@@ -10,6 +10,7 @@ Part of sessions.py, one module per area (j207)."""
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -32,6 +33,9 @@ TEMP = 'temp'  # D10 machine-only folder: the only place `history --out` writes
 DEFAULT_OWNER_ONLY = 'docs/'  # D10: owner-only when the repo has it and privacy.json names none
 NEED_NAME = ('privacy.json is created with a public identity: give --name NAME, the name this repo\'s commits carry '
              '(a public one, never your own).')
+NAME_HINT = "needs --name NAME: the public name this repo's commits carry, never your own"  # plan lines (M5)
+NO_REMOTE = ('  no remote here: every commit on every branch is scanned (fail closed); old findings: sessions.py privacy '
+             'history reports them, --since REF scans only after REF')
 SHARE_RULE = ('Invite colleagues to that new shared repo only. Never make this repo public, invite people to it, or push '
               'it to a remote others read.')
 
@@ -67,6 +71,19 @@ def add_lines(path: Path, lines: Sequence[str]) -> None:
     except BaseException:
         Path(temp_name).unlink(missing_ok=True)
         raise
+
+
+def home_shown(path: Path | str, env: Mapping[str, str]) -> str:
+    """`path` with the home folder as `~`: D3 shows list and repo paths, D20 prints no home path (a run-time term)."""
+    text = Path(path).as_posix()
+    for key in ('USERPROFILE', 'HOME'):
+        home = env.get(key, '').replace(chr(92), '/').rstrip('/')
+        if not home or re.fullmatch(r'[A-Za-z]:', home):
+            continue  # a bare root or drive is no one's home
+        held, prefix = (text.lower(), home.lower()) if os.name == 'nt' else (text, home)
+        if held == prefix or held.startswith(prefix + '/'):
+            return '~' + text[len(home):]
+    return text
 
 
 def project_list_path(env: Mapping[str, str], config: Mapping[str, Any]) -> Path:
@@ -108,14 +125,26 @@ def config_or_refusal(top: Path) -> dict[str, Any] | None:
 
 # -- scan, history -------------------------------------------------------------------------------------------------
 
+def _has_refs(top: Path, prefix: str) -> bool:
+    return bool(git(top, 'for-each-ref', '--count=1', '--format=%(refname)', prefix).strip())
+
+
+def has_remote(top: Path) -> bool:
+    """Any remote-tracking ref: without one `--not --remotes` excludes nothing (every commit is scanned)."""
+    return _has_refs(top, 'refs/remotes')
+
+
 def commits_of(top: Path, since: str | None, full: bool) -> list[str]:
+    """full: every ref's history; since: REF..HEAD; default: every local branch's commits no remote has."""
     if full:
         return git(top, 'rev-list', '--all').decode('ascii').split()
-    if run_git(top, 'rev-parse', '--verify', '-q', 'HEAD^{commit}').returncode != 0:
-        return []  # no commit yet
     if since is not None:
+        if run_git(top, 'rev-parse', '--verify', '-q', 'HEAD^{commit}').returncode != 0:
+            return []  # no commit yet
         return git(top, 'rev-list', f'{since}..HEAD').decode('ascii').split()
-    return git(top, 'rev-list', 'HEAD', '--not', '--remotes').decode('ascii').split()
+    if not _has_refs(top, 'refs/heads'):
+        return []  # no branch yet
+    return git(top, 'rev-list', '--branches', '--not', '--remotes').decode('ascii').split()
 
 
 def tree_findings(top: Path, scope: Scope) -> tuple[int, list[Finding]]:
@@ -172,13 +201,17 @@ def run_scan(top: Path, env: Mapping[str, str], since: str | None, full: bool) -
         hooks_ok, hooks_line = privacy_hooks.hooks_active(top) if scope.mode else (True, '')
         files, found = tree_findings(top, scope)
         commits = commits_of(top, since, full)
+        remote = full or since is not None or has_remote(top)
         found += scan_commits(top, commits, real_identity(top), scope=scope)
         refs, named = ref_findings(top, scope)
         found += named
     except Exception as error:  # fail closed: the gate fails when the scan cannot run
         return _failed('scan', error, scope)
-    span = 'whole history' if full else f'since {scope.mask(since)}' if since else 'not on any remote'
+    span = 'whole history' if full else f'since {scope.mask(since)}' if since else \
+        'not on any remote' if remote else 'no remote: every branch'
     print(f'privacy scan: {files} tracked files, {len(commits)} commits ({span}), {refs} ref names')
+    if not remote:
+        print(NO_REMOTE)
     blocking = _print_findings(found)
     if not hooks_ok:
         print(f'  hooks: {scope.mask(hooks_line)}')
@@ -234,9 +267,12 @@ def history_report(top: Path, env: Mapping[str, str], out: str | None = None) ->
 
 # -- share (D18) ---------------------------------------------------------------------------------------------------
 
-def _publish_ignore(entry: str) -> str:
+def _publish_ignore(top: Path, entry: str) -> str:
+    """A folder (trailing `/`, or a folder in the work tree) -> `/<folder>/**`: a gitattributes pattern naming a
+    folder never applies to the files inside, and publish reads the attribute per file."""
     bare = entry.strip().strip('/')
-    return f'/{bare}/** publish-ignore' if entry.strip().endswith('/') else f'/{bare} publish-ignore'
+    folder = entry.strip().endswith('/') or (top / bare).is_dir()
+    return f'/{bare}/** publish-ignore' if folder else f'/{bare} publish-ignore'
 
 
 def run_share(top: Path, env: Mapping[str, str], apply: bool, name: str | None) -> int:
@@ -249,7 +285,7 @@ def run_share(top: Path, env: Mapping[str, str], apply: bool, name: str | None) 
         config = completed(config, name)  # refuses before anything is written
     history_report(top, env)
     owner_only = list((config or {}).get('owner_only') or ([DEFAULT_OWNER_ONLY] if (top / 'docs').is_dir() else []))
-    attributes = missing_lines(top / '.gitattributes', [_publish_ignore(entry) for entry in owner_only])
+    attributes = missing_lines(top / '.gitattributes', [_publish_ignore(top, entry) for entry in owner_only])
     kept = (config or {}).get('shared')
     shared = kept if isinstance(kept, dict) and kept.get('source_ref') else {'source_ref': branch}
     print(f'privacy share{"" if apply else ": plan (nothing written; run again with --apply to do it)"}:')
@@ -257,9 +293,9 @@ def run_share(top: Path, env: Mapping[str, str], apply: bool, name: str | None) 
     print(f'  .gitattributes: {"add " + ", ".join(attributes) if attributes else "holds the publish-ignore lines"}')
     if not apply:
         if config is None and not name:
-            print(f'  needs --name NAME with --apply: {NEED_NAME}')
+            print(f'  {NAME_HINT} (with --apply)')
         listed = project_list_path(env, config) if config and config.get('id') else None
-        print(f'  project list: {listed.as_posix() + " (created empty if missing)" if listed else "created empty"}')
+        print(f'  project list: {home_shown(listed, env) + " (created empty if missing)" if listed else "created empty"}')
     else:
         assert config is not None
         config['shared'] = shared
@@ -268,8 +304,8 @@ def run_share(top: Path, env: Mapping[str, str], apply: bool, name: str | None) 
         add_lines(top / '.gitattributes', attributes)
         listed = project_list_path(env, config)
         made = create_empty(listed)
-        print(f'  project list: {listed.as_posix()} ({"created empty: " if made else ""}you fill it: clients, code '
+        print(f'  project list: {home_shown(listed, env)} ({"created empty: " if made else ""}you fill it: clients, code '
               f'names, colleagues; Claude never reads or writes it)')
     print(f'{"Then" if apply else "After --apply"}, from the Sinter folder: python sinter.py publish --repo '
-          f'{top.as_posix()} (into a new shared repo). {SHARE_RULE}')
+          f'{home_shown(top, env)} (into a new shared repo). {SHARE_RULE}')
     return 0
