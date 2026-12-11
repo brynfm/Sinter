@@ -196,8 +196,8 @@ def _failed(verb: str, error: Exception, scope: Scope | None, env: Mapping[str, 
     """No scope to mask with (D20, final-b M4): a list problem as its path from home and its fix, else the type."""
     text = ' '.join(str(error).split()) or type(error).__name__
     if scope is None:
-        listed = isinstance(error, ListsProblem)
-        text = f'{home_shown(error.path, env)}: {error.fix}' if listed else type(error).__name__
+        text = (f'{home_shown(error.path, env)}: {error.fix}' if isinstance(error, ListsProblem)
+                else type(error).__name__)
     print(f'privacy {verb}: the check could not run: {scope.mask(text) if scope else text}')
     return 2
 
