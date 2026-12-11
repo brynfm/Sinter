@@ -175,6 +175,7 @@ def test_shim_present_scanner_missing_refuses(repo, tmp_path, moved):
     refused = run(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'clean')
     assert refused.returncode != 0 and head(repo) == before
     assert 'missing' in err(refused) and privacy_hooks.FIX in err(refused)
+    assert 'Sinter removed for good: delete this hook' in err(refused) and 'hooks/pre-commit' in err(refused)
     assert not privacy_hooks.hooks_active(repo)[0]
     with pytest.raises(privacy_hooks.HooksRefused, match='missing'):
         privacy_hooks.install_plan(repo, hooks_py=hooks_py, python=str(python))
@@ -307,6 +308,19 @@ def husky(folder):
     hook_file(generated, '.gitignore', '*\n')
     git(folder, 'config', 'core.hooksPath', '.husky/_')
     return generated
+
+
+@pytest.mark.parametrize('wrap', ['# {}', '  #{}', "echo '{}'"])
+def test_guarded_line_in_a_comment_or_echo_is_not_active(repo, wrap):
+    """final-a M2: a guarded line inside a comment or an echo runs nothing: hooks inactive, install adds it again."""
+    hook_file(repo / '.husky', 'pre-commit', 'echo team >&2\n')
+    husky(repo)
+    privacy_hooks.install(repo, lambda change: True)
+    script = repo / '.husky' / 'pre-commit'
+    line = privacy_hooks.GUARDED_LINE.format(name='pre-commit')
+    script.write_bytes(script.read_bytes().replace(line.encode(), wrap.format(line).encode()))
+    assert line in script.read_text(encoding='utf-8') and not privacy_hooks.hooks_active(repo)[0]
+    assert [change for change in privacy_hooks.install_plan(repo) if change.path == script]
 
 
 def test_husky_guarded_line_in_tracked_script_survives_regeneration(repo, tmp_path):

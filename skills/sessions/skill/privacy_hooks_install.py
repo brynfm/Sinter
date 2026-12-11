@@ -37,6 +37,8 @@ GUARD_NOTE = "# sinter privacy-hook guard: runs this clone's privacy hook when i
 CHAIN_NOTE = '# sinter privacy-hook chain: the privacy hook runs first; uninstall removes these lines'
 CHANGED = 'changed under me, run again'
 FIX = 'install the hooks again: sessions.py privacy on (an autonomous project: switch mode autonomous again)'
+# The shim's way out once Sinter is gone for good (FIX needs Sinter; final-a M3).
+GONE = 'or, Sinter removed for good: delete this hook ($0) and the sinter lines that run it'
 NO_GIT = 'git cannot say where this repository runs its hooks (not a git repository, or git missing)'
 SHARED = 'hooks folder {hooks} is shared by other repos'
 SHELLS = frozenset({'sh', 'bash', 'dash', 'zsh', 'ksh', 'ash'})
@@ -94,7 +96,7 @@ def shim_text(name: str, python: str, hooks_py: Path) -> str:
             f"# Sinter's {name} hook (privacy hooks; an autonomous project's push scan); each install rewrites it.\n"
             f'py={sh_quoted(Path(python).as_posix())}\nhooks={sh_quoted(Path(hooks_py).as_posix())}\n'
             'if [ ! -f "$py" ] || [ ! -f "$hooks" ]; then\n'
-            f'  echo "sinter {name}: refused, $py or $hooks is missing (Python or Sinter moved). Fix: {FIX}" >&2\n'
+            f'  echo "sinter {name}: refused, $py or $hooks is missing (Python or Sinter moved). Fix: {FIX}; {GONE}" >&2\n'
             '  exit 2\nfi\n'
             f'exec "$py" "$hooks" {name} "$@"\n')
 
@@ -196,7 +198,12 @@ def install_plan(root: Path, hooks: Iterable[str] = HOOKS, python: str | None = 
 
 
 def _holds(data: bytes | None, line: str, name: str) -> bool:
-    return data is not None and line.format(name=name).encode() in data
+    return data is not None and _runs_line(data, line.format(name=name))
+
+
+def _runs_line(data: bytes, line: str) -> bool:
+    """`line` starts a line (after blanks): inside a comment or an echo it runs nothing (final-a M2)."""
+    return any(raw.lstrip().startswith(line.encode()) for raw in data.splitlines())
 
 
 def _hook_lines(place: Place, hook: Path, name: str, current: bytes | None) -> list[Change]:
@@ -349,7 +356,7 @@ def hook_state(root: Path, name: str) -> Literal['ours', 'foreign', 'absent']:
 
 
 def _runs_shim(data: bytes, name: str) -> bool:
-    return any(line.format(name=name).encode() in data for line in (GUARDED_LINE, CHAIN_LINE))
+    return any(_runs_line(data, line.format(name=name)) for line in (GUARDED_LINE, CHAIN_LINE))
 
 
 def hooks_active(root: Path, hooks: Iterable[str] = HOOKS) -> tuple[bool, str]:

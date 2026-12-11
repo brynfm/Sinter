@@ -307,6 +307,8 @@ Otherwise it restores nothing, only removes, and names the oldest backup so you 
 you changed since the install stays, and the list names it with the path of your copy from before Sinter. Your backups and
 `<claude>/sinter/own.md` stay in `<claude>/sinter/`. The plan also lists what you remove yourself: plugins, marketplaces,
 VS Code extensions and, on Windows, the logon task that restores sessions, with the `schtasks` command that deletes it.
+In a repo with privacy hooks, run `sessions.py privacy off` before you uninstall: afterwards those hooks refuse
+every commit and push, and their message names the hook file to delete.
 
 ## Problems
 
