@@ -200,6 +200,36 @@ def test_the_policy_in_server_managed_settings_counts(tmp_path, monkeypatch, den
     refused('refused-no-deny', gate_on, outside_file(tmp_path), 'qwen', ABSENT, deny_settings)
 
 
+def test_server_managed_source_wins_alone_over_the_file_tier(tmp_path, monkeypatch, deny_settings):
+    """E1 N3 (Claude Code docs, managed-settings: first-wins by default): the server-managed cache holds the policy and
+    delivers a key, so the file tier is ignored: its deny does not count; `managedSourcesBehavior: merge` unites them."""
+    local_setup()
+    deny = {'permissions': {'deny': [private.deny_line(state())]}}
+    folder = managed_policy(tmp_path, monkeypatch, {'managed-settings.json': POLICY,
+                                                    'managed-settings.d/20-sinter.json': deny})
+    remote = deny_settings.parent / sessions_setup.REMOTE_SETTINGS
+    remote.write_text(json.dumps(POLICY), encoding='utf-8')
+    text = refused('refused-no-deny', gate_on, outside_file(tmp_path), 'qwen', ABSENT, deny_settings)
+    assert str(remote) in text and str(folder / 'managed-settings.json') not in text
+    (folder / 'managed-settings.d' / '20-sinter.json').write_text(json.dumps({**deny, 'managedSourcesBehavior': 'merge'}),
+                                                                  encoding='utf-8')
+    assert gate_on(outside_file(tmp_path), 'qwen', ABSENT, deny_settings).trust == 'machine'
+
+
+def test_policy_in_an_ignored_file_tier_leaves_the_user_deny_deciding(tmp_path, monkeypatch, deny_settings):
+    """E1 N3: the server-managed cache delivers a key without the policy: Claude Code ignores the file tier, policy
+    included, so the user's deny counts. An empty cache delivers nothing: the file tier wins."""
+    local_setup()
+    managed_policy(tmp_path, monkeypatch, {'managed-settings.json': POLICY})
+    remote = deny_settings.parent / sessions_setup.REMOTE_SETTINGS
+    remote.write_text(json.dumps({'cleanupPeriodDays': 30}), encoding='utf-8')
+    assert gate_on(outside_file(tmp_path), 'qwen', ABSENT, deny_settings).trust == 'machine'
+    remote.write_text('{}', encoding='utf-8')
+    refused('refused-no-deny', gate_on, outside_file(tmp_path), 'qwen', ABSENT, deny_settings)
+    remote.write_text('{not json', encoding='utf-8')  # cannot be read: it may hold anything (fail closed)
+    refused('refused-no-deny', gate_on, outside_file(tmp_path), 'qwen', ABSENT, deny_settings)
+
+
 def test_managed_settings_without_the_policy_leave_the_user_deny_deciding(tmp_path, monkeypatch, deny_settings):
     local_setup()
     managed_policy(tmp_path, monkeypatch, {'managed-settings.json': {private.MANAGED_ONLY: False}})

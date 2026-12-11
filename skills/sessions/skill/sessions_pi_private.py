@@ -47,6 +47,7 @@ GLOB_CHARS = '*?['
 NO_DENY = ("private runs wait for the run-folder deny {line} in {settings}: install this machine's Sinter settings "
            'first')
 MANAGED_ONLY = 'allowManagedPermissionRulesOnly'  # Claude Code then ignores user and project permission rules
+SOURCES_KEY, MERGE = 'managedSourcesBehavior', 'merge'  # Claude Code: default first-wins; `merge` unites the sources
 NO_MANAGED_DENY = ('private runs wait for the run-folder deny {line} in the managed settings ({settings}): one sets '
                    f'{MANAGED_ONLY} or cannot be read, so the deny in your own settings does not count; your '
                    "administrator's managed settings must hold it (Sinter's admin kit lists it)")
@@ -212,17 +213,43 @@ def _managed_only(path: Path) -> bool:
     return not isinstance(data, dict) or data.get(MANAGED_ONLY) is True
 
 
+def _managed_data(path: Path) -> dict[str, Any] | None:
+    """A present managed file's object; None when unreadable, not JSON or not an object."""
+    try:
+        data = json.loads(path.read_bytes().decode('utf-8'))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _winning_source(files: list[Path], remote: Path) -> list[Path]:
+    """E1 N3: the managed files Claude Code applies (its managed-settings docs, read 2026-12-11): first-wins by
+    default, the highest source delivering a key wins alone: the server-managed cache `remote`, then the file tier
+    (`files`, merged); `managedSourcesBehavior: merge` in any file -> every source. A file that cannot be read
+    delivers (it may hold anything: fail closed). MDM and registry policy (between the two) are not read (j456)."""
+    present = [path for path in (remote, *files) if os.path.lexists(path)]
+    data = {path: _managed_data(path) for path in present}
+    if any(value is not None and value.get(SOURCES_KEY) == MERGE for value in data.values()):
+        return present
+    for source in ([remote], files):
+        held = [path for path in source if path in data]
+        if any(data[path] is None or data[path] for path in held):
+            return held
+    return []
+
+
 def managed_deny_files(settings: Path) -> list[Path] | None:
     """T18 review I1: None when the user's `settings` deny counts; else the managed files whose deny counts (policy
-    on in any managed scope). A drop-in folder that cannot be listed counts as policy on: its folder is returned, and
-    run_folder_denied finds no deny there."""
+    on in the managed source Claude Code applies, E1 N3). A drop-in folder that cannot be listed counts as policy on:
+    its folder is returned, and run_folder_denied finds no deny there."""
     try:
-        managed = privacy_sandbox.managed_scope_files(settings.parent)
+        *files, remote = privacy_sandbox.managed_scope_files(settings.parent)  # the server-managed cache last
     except OSError:
         return [folder / privacy_sandbox.DROP_INS for folder in sessions_setup.managed_folders()]
-    if not any(_managed_only(path) for path in managed):
+    winner = _winning_source(files, remote)
+    if not any(_managed_only(path) for path in winner):
         return None
-    return [path for path in managed if os.path.lexists(path)]
+    return winner
 
 
 def check_run_folder_denied(settings: Path, state: Path) -> None:
