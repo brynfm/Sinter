@@ -60,6 +60,12 @@ def test_hump_after_nfkc_before_casefold():
     fullwidth = 'my' + chr(0xFF31) + 'uillon'  # a fullwidth Q: NFKC turns it into Q, a hump after `my`
     assert hit(['quillon'], fullwidth)
     assert not hit(['quillon'], 'myquillon') and not hit(['quillon'], 'MYQUILLON')
+    modifier = 'my' + chr(0x1D34) + 'ovrin'  # review M3 (T3): U+1D34 is lowercase until NFKC makes it H
+    assert hit(['hovrin'], modifier) and not hit(['hovrin'], 'myhovrin')
+
+
+def test_invisibles_dropped_before_edges():  # review M3 (T3): a soft hyphen inside a word is no token edge
+    assert not hit(['quillon'], 'my' + chr(0xAD) + 'quillon') and hit(['quillon'], 'my ' + chr(0xAD) + 'quillon')
 
 
 def test_tilde_substring():
@@ -83,6 +89,26 @@ def test_nfkc_lookalike_hits():
     bold = ''.join(chr(0x1D41A + ord(letter) - ord('a')) for letter in 'quillon')  # mathematical bold
     for text in (fullwidth, bold, 'quil' + chr(0x200B) + 'lon', 'quil' + chr(0xAD) + 'lon'):
         assert hit(['quillon'], text), ascii(text)
+
+
+def test_combining_mark_on_a_letter_hits():  # review M1 (T3): a second form with nonspacing marks dropped
+    acute = chr(0x301)
+    for text in ('Quillon' + acute, 'Quil' + acute + 'lon', 'Quill' + chr(0xF6) + 'n'):
+        assert hit(['quillon'], text), ascii(text)
+    assert hit(['quill' + chr(0xF6) + 'n'], 'Quillon')  # the entry's form without marks too
+    assert privacy_scan.matcher_of(['quillon']).mask('a Quil' + acute + 'lon b') == 'a *** b'  # mark inside the span
+    assert not hit(['quillon'], 'my' + acute + 'quillon') and not hit(['quillon'], 'Quillons' + acute)
+
+
+def test_conjoining_sequences_hit_their_composed_entry():  # review M2 (T3): prefilter and spans see one form
+    syllable, jamo = chr(0xAC00), chr(0x1100) + chr(0x1161)
+    matcher = privacy_scan.matcher_of([syllable])
+    assert matcher.may_hit(jamo) and matcher.hits(jamo) and matcher.mask('x ' + jamo + ' y') == 'x *** y'
+    assert privacy_scan.matcher_of([jamo]).hits(syllable)
+    assert hit([chr(0x30AC)], chr(0xFF76) + chr(0xFF9E))  # halfwidth KA + voiced sound mark -> GA
+    assert hit([chr(0x995) + chr(0x9CB)], chr(0x995) + chr(0x9C7) + chr(0x9BE))  # Bengali two-part vowel sign
+    odd = 'Quillon x' + chr(0x301) * 40 + chr(0xFF9E)  # past CLUSTER_LIMIT the parts do not add up: the line masks whole
+    assert privacy_scan.matcher_of(['quillon']).mask(odd + '\nok\n') == '***\nok\n'
 
 
 def test_minus_phrase_passes(root, lists_folder):

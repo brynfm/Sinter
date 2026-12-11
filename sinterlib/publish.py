@@ -36,7 +36,7 @@ RECREATED = _recreated(SHARED_REF)
 CHECK_FILES = ('sinterlib/publish.py', 'sinterlib/publish_checks.py', 'sinterlib/pack.py',
                'skills/sessions/skill/prepush_scan.py', 'skills/sessions/skill/privacy_scan.py',
                'skills/sessions/skill/privacy_readings.py', 'skills/sessions/skill/privacy_terms.py',
-               'skills/sessions/skill/outside_hook_privacy.py',
+               'skills/sessions/skill/privacy_text.py', 'skills/sessions/skill/outside_hook_privacy.py',
                'skills/sessions/skill/outside_hook_core.py')
 CAUSE_PREFIXES = ('!', 'error:', 'fatal:', 'remote:')
 PLAIN_ARGUMENT = re.compile(r'[A-Za-z0-9_./:@%+=,-]+')

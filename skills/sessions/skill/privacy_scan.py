@@ -6,15 +6,13 @@ D4 order: NFKC + invisible marks dropped -> token edges (string edge, non-letter
 -> casefold. `name` token any case; `~name` substring any case; `!name` token exact case; an entry with spaces matches
 its words joined by any run of space/`_`/`-`/`.` or by none; a `-phrase` line is an allowed phrase.
 
-Stdlib plus its siblings outside_hook_privacy (read_config), privacy_readings and privacy_terms, never a
-sessions module: hooks run
-it by path and sinterlib loads it from this folder."""
+Stdlib plus its siblings outside_hook_privacy (read_config), privacy_readings, privacy_terms and privacy_text (D4
+text forms), never a sessions module: hooks run it by path and sinterlib loads it from this folder."""
 from __future__ import annotations
 
 import functools
 import re
 import sys
-import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +22,7 @@ from outside_hook_privacy import CONFIG, ConfigUnreadable, matches, read_config
 from privacy_readings import line_readings, readings
 from privacy_terms import (GENERIC_TERMS, PUBLIC_MAIL_HOSTS, RESERVED_SUFFIXES, ScanFailed, normalise_url,
                            run_time_terms, term_forms)
+from privacy_text import View, bare, folded, normal, quick, views
 
 __all__ = ['line_readings', 'readings', 'GENERIC_TERMS', 'PUBLIC_MAIL_HOSTS', 'RESERVED_SUFFIXES', 'ScanFailed',
            'normalise_url', 'run_time_terms', 'term_forms']  # re-exported: callers import this module alone
@@ -56,7 +55,6 @@ EMAIL = re.compile(r"[A-Za-z0-9._%+'-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
 SCP_REMOTE = re.compile(r':\S')  # after an EMAIL match: `user@host:path` is an scp-form clone URL (`addr: text` is not)
 SEPARATORS = r'[ \t_.\-]*'  # between the words of a spaced entry: any run of them, or none
 MASK = '***'
-VARIATION_SELECTORS = (*range(0xFE00, 0xFE10), *range(0xE0100, 0xE01F0), 0x034F, 0x180B, 0x180C, 0x180D)
 TOKEN, SUBSTRING, EXACT = 'token', 'substring', 'exact'
 
 
@@ -193,55 +191,6 @@ def _compat_roots(root: Path) -> list[Path]:
 
 # -- matcher (D4) ----------------------------------------------------------------------------------------------------
 
-@functools.cache
-def _invisible() -> dict[int, None]:
-    """str.translate table dropping format characters (Cf: zero-width, soft hyphen, BOM, bidi) and variation marks."""
-    table: dict[int, None] = dict.fromkeys(VARIATION_SELECTORS)
-    table.update(dict.fromkeys(code for code in range(sys.maxunicode + 1) if unicodedata.category(chr(code)) == 'Cf'))
-    return table
-
-
-def _normal(text: str) -> str:
-    return text if text.isascii() else unicodedata.normalize('NFKC', text).translate(_invisible())
-
-
-def _quick(text: str) -> str:
-    return text.lower() if text.isascii() else _normal(text).casefold()
-
-
-def _mapped(line: str) -> tuple[str, list[int], list[int]]:
-    """`line` normalised per base character with its combining marks, and each result character's span in `line`."""
-    if line.isascii():
-        return line, list(range(len(line))), list(range(1, len(line) + 1))
-    chars: list[str] = []
-    starts: list[int] = []
-    ends: list[int] = []
-    index = 0
-    while index < len(line):
-        end = index + 1
-        while end < len(line) and unicodedata.combining(line[end]):
-            end += 1
-        for char in _normal(line[index:end]):
-            chars.append(char)
-            starts.append(index)
-            ends.append(end)
-        index = end
-    return ''.join(chars), starts, ends
-
-
-def _folded(norm: str) -> tuple[str, list[int]]:
-    """casefold, and for each folded character the index of the normalised one it came from."""
-    if norm.isascii():
-        return norm.lower(), list(range(len(norm)))
-    chars: list[str] = []
-    origin: list[int] = []
-    for index, char in enumerate(norm):
-        for folded in char.casefold():
-            chars.append(folded)
-            origin.append(index)
-    return ''.join(chars), origin
-
-
 def _core(text: str) -> str:
     return SEPARATORS.join(re.escape(word) for word in text.split())
 
@@ -254,55 +203,77 @@ def _edge_after(norm: str, end: int) -> bool:
     return end >= len(norm) or not norm[end].isalpha() or (norm[end - 1].islower() and norm[end].isupper())
 
 
+Prepared = tuple[View, str, list[int], list[tuple[int, int]]]  # view, its casefold, fold origin, allowed spans
+
+
+def _hits(entry: Entry, form: str, pattern: re.Pattern[str], prepared: Prepared) -> list[tuple[Entry, int, int]]:
+    """One entry's hits on one view: (entry, start, end in the line)."""
+    (norm, starts, ends), folded_text, origin, allowed = prepared
+    found: list[tuple[Entry, int, int]] = []
+    for match in pattern.finditer(norm if form == EXACT else folded_text):
+        start, end = match.start(1), match.end(1)
+        if end == start:
+            continue
+        if form != EXACT:  # back to the form text; a hit inside one character's folding is no token
+            whole = (start == 0 or origin[start - 1] != origin[start]) and (
+                end == len(folded_text) or origin[end] != origin[end - 1])
+            start, end = origin[start], origin[end - 1] + 1
+            if form == TOKEN and not whole:
+                continue
+        if form != SUBSTRING and not (_edge_before(norm, start) and _edge_after(norm, end)):
+            continue
+        if any(low <= start and end <= high for low, high in allowed):
+            continue
+        found.append((entry, starts[start], ends[end - 1]))
+    return found
+
+
 class Matcher:
-    """D4 over a fixed set of entries and allowed phrases. Never returns matched text: entries, lines, masked text."""
+    """D4 over a fixed set of entries and allowed phrases: each entry's `normal` form on the text's `normal` form,
+    its `bare` form (marks dropped) on the text's `bare` form. Never returns matched text: entries, lines, masks."""
 
     def __init__(self, entries: Sequence[Entry], allowed: Sequence[str] = ()) -> None:
         self.entries = tuple(entries)
-        self._compiled: list[tuple[Entry, str, re.Pattern[str]]] = []
-        quick: list[str] = []
+        self._compiled: list[tuple[Entry, str, tuple[re.Pattern[str], re.Pattern[str] | None]]] = []
+        quick_cores: list[str] = []
         for entry in self.entries:
             form = SUBSTRING if entry.text[:1] == '~' else EXACT if entry.text[:1] == '!' else TOKEN
-            body = _normal(entry.text[1:] if form != TOKEN else entry.text)
-            if not _core(body):
+            bodies = [shape(entry.text[1:] if form != TOKEN else entry.text) for shape in (normal, bare)]
+            cores = [_core(body if form == EXACT else body.casefold()) for body in bodies]
+            if not cores[0]:
                 continue
-            core = _core(body if form == EXACT else body.casefold())
-            self._compiled.append((entry, form, re.compile(f'(?=({core}))')))  # lookahead: overlapping hits too
-            quick.append(_core(body.casefold()))
-        self._quick = re.compile('|'.join(quick)) if quick else None
-        self._allowed = [re.compile(_core(_normal(phrase).casefold())) for phrase in allowed if _core(phrase)]
+            first = re.compile(f'(?=({cores[0]}))')  # lookahead: overlapping hits too
+            second = first if cores[1] == cores[0] else re.compile(f'(?=({cores[1]}))') if cores[1] else None
+            self._compiled.append((entry, form, (first, second)))
+            quick_cores += [_core(body.casefold()) for body in bodies]
+        cores = [core for core in dict.fromkeys(quick_cores) if core]
+        self._quick = re.compile('|'.join(cores)) if cores else None
+        self._allowed = tuple([re.compile(core) for core in (_core(shape(phrase).casefold()) for phrase in allowed)
+                               if core] for shape in (normal, bare))
 
     def may_hit(self, text: str) -> bool:
-        """False = no entry can hit anywhere in `text` (one pass; the per-line work is skipped)."""
-        return self._quick is not None and self._quick.search(_quick(text)) is not None
+        """False = no entry can hit anywhere in `text` (one pass per form; the per-line work is skipped)."""
+        return self._quick is not None and any(self._quick.search(shape) for shape in quick(text))
 
     def _spans(self, line: str) -> list[tuple[Entry, int, int]]:
-        """(entry, start, end in `line`) per hit, allowed phrases left out."""
+        """(entry, start, end in `line`) per hit, allowed phrases left out. The `bare` pass is skipped where it
+        would repeat the `normal` one (same view, same pattern)."""
         if not self.may_hit(line):
             return []
-        norm, starts, ends = _mapped(line)
-        folded, origin = _folded(norm)
-        allowed = [(origin[match.start()], origin[match.end() - 1] + 1) for pattern in self._allowed
-                   for match in pattern.finditer(folded) if match.end() > match.start()]
+        pair = views(line)
+        prepared: dict[int, Prepared] = {}
         found: list[tuple[Entry, int, int]] = []
-        for entry, form, pattern in self._compiled:
-            subject = norm if form == EXACT else folded
-            for match in pattern.finditer(subject):
-                start, end = match.start(1), match.end(1)
-                if end == start:
+        for entry, form, patterns in self._compiled:
+            for index, pattern in enumerate(patterns):
+                if pattern is None or (index and pattern is patterns[0] and pair[1] is pair[0]):
                     continue
-                if form != EXACT:  # back to the normalised text; a hit inside one character's folding is no token
-                    whole = (start == 0 or origin[start - 1] != origin[start]) and (
-                        end == len(folded) or origin[end] != origin[end - 1])
-                    start, end = origin[start], origin[end - 1] + 1
-                    if form == TOKEN and not whole:
-                        continue
-                if form != SUBSTRING and not (_edge_before(norm, start) and _edge_after(norm, end)):
-                    continue
-                if any(low <= start and end <= high for low, high in allowed):
-                    continue
-                found.append((entry, starts[start], ends[end - 1]))
-        return found
+                if index not in prepared:
+                    folded_text, origin = folded(pair[index][0])
+                    prepared[index] = (pair[index], folded_text, origin, [
+                        (origin[match.start()], origin[match.end() - 1] + 1) for allowed in self._allowed[index]
+                        for match in allowed.finditer(folded_text) if match.end() > match.start()])
+                found += _hits(entry, form, pattern, prepared[index])
+        return list(dict.fromkeys(found))
 
     def findings(self, text: str) -> list[tuple[int, Entry]]:
         """(line in `text` from 1, entry) per entry hitting a line."""
@@ -320,7 +291,7 @@ class Matcher:
             return text
         out: list[str] = []
         for line in text.splitlines(keepends=True):
-            spans = sorted((start, end) for _, start, end in self._spans(line))
+            spans = sorted((start, end) for _, start, end in self._spans(line.splitlines()[0]))  # break never masked
             merged: list[list[int]] = []
             for start, end in spans:
                 if merged and start <= merged[-1][1]:
