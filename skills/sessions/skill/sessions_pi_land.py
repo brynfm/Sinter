@@ -81,8 +81,8 @@ UNCHECKED_MERGE = ('UNCHECKED_MERGE {target} now holds merge commit {after}, who
                    'landed).')
 LEFT_CHANGED = 'Main tree {repo} left changed by a failed merge of {branch}: stop for the user. git status:'
 LANDED = 'LANDED {run}: {branch} merged into {target} ({how}) at {commit}.'
-HOOK_REFUSED = ("HOOK_REFUSED {branch}: the project's commit-msg hook refused commit {commit} ({detail}); {target} "
-                'unchanged. Its message comes from the job title: fix the title, then run the work again.')
+HOOK_REFUSED = ("HOOK_REFUSED {branch}: the project's commit-msg hook or privacy scan refused commit {commit} "
+                '({detail}); {target} unchanged. Its message comes from the job title: fix it or the work, run again.')
 UNLANDED = ('UNLANDED {runs}: accepted and not landed. pi land first; only the user\'s terminal drops accepted work '
             '(pi clean {run} --force).')
 UNJUDGED = ('UNJUDGED {runs}: ended, no verdict yet. Its dispatcher reviews it (pi verdict) or cleans it; only the '
@@ -546,6 +546,9 @@ def _land(state: Path, run: str, record: Mapping[str, Any], main: Path, where: t
         print(IDENTITY.format(run=run, sha=stranger[0], who=stranger[1], expected=_who(*commit_identity(record))))
         return REFUSED
     refused = _hook_refusal(main, before, tip)
+    if refused is None:  # D8(3): privacy mode scans each incoming commit; lazy: mode-off never loads privacy modules
+        from privacy_landing import incoming_refusal
+        refused = incoming_refusal(main, before, tip)
     if refused is not None:
         print(HOOK_REFUSED.format(branch=branch, commit=refused[0], detail=refused[1], target=target))
         return REFUSED
