@@ -22,7 +22,7 @@ These apply whether or not you install the kit.
 | Policy | What Sinter loses |
 |---|---|
 | `allowManagedHooksOnly` | The hooks in the user's own settings stop: the note restored after a compaction or clear (compaction shortens a long conversation), the update notice at session start, the prompt to record what was learned, session clean-up after a clear, and the hook that redirects a question dialog while the user is away. The user does these by hand. |
-| `allowManagedPermissionRulesOnly` | Sinter ships no allow rules, so there is nothing to copy across. Prompts increase and Sinter's deny rules stop; the section below has the detail. |
+| `allowManagedPermissionRulesOnly` | The allow rules in the user's own settings stop, so the rules the kit lists below have to come from your policy. Prompts increase and Sinter's deny rules stop; the section below has the detail. |
 | `strictPluginOnlyCustomization` | Set to `true`, or a list naming `skills`, Sinter's skills stop loading, because they are not from a plugin. That is most of Sinter. Whether to narrow that list is your call. |
 | `allowManagedMcpServersOnly` | Not tested with Sinter. The coordinator registers a `sessions` tool; if it is refused, sessions call the same script through the shell. |
 | `strictKnownMarketplaces: []` | The user's other plugins are blocked, and the mods too until the kit's entry is listed. Skill copies shipped with Sinter stand in for most plugin skills. |
@@ -37,9 +37,10 @@ If you refuse `coordinator`, the session board stops updating by itself, and the
 |---|---|---|
 | Allow `mcp__coordinator__sessions` | Sessions record their status and message each other through this tool many times a day. It runs only Sinter's sessions script | A prompt each time |
 | Allow `Bash(python3 ~/.claude/skills/testing/testing.py *)` (`python` on Windows) | Sinter's test runner, run after each change | A prompt each time |
+| Allow `Bash(python3 ~/.claude/skills/stacks/stacks.py *)` (`python` on Windows) | The stacks script lists and shows Sinter's stacks and, when your organisation has its own stacks folder, those too. It reads that folder and writes nothing except one machine-list file when someone registers a folder. Whether a rule written with `~/` matches the absolute path a session types is unverified, as for the test runner's rule | A prompt each time a session chooses a stack |
 | Deny the two `Read(...)` rules | Sinter's machine list denies reading the login file and shell history; that rule is ignored under this policy | Claude can read those files unless your policy covers them |
 
-Both allow rules run code the user can edit, as the README says. If your managed rules do not cover `git add` and `git commit`, each commit prompts as well.
+The three allow rules run code the user can edit, as the README says. If your managed rules do not cover `git add` and `git commit`, each commit prompts as well.
 
 ## Sandbox
 

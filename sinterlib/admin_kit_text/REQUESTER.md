@@ -107,3 +107,15 @@ A machine that cannot use other marketplaces takes skill copies from `third-part
 - `playwright`: off by default anyway; the `toolbox` skill sets it up per project, and that needs the plugin.
 
 The admin's ask then shrinks to the mods' settings.
+
+## 8. Organisation stacks
+
+Only if your organisation wants stacks of its own; `README.md` explains what that is. You get the folder to the machines, and the admin sets `SINTER_ORG_STACKS` in managed `env`.
+
+- Start from `org-stacks-template/`: copy it into a Git repository, replace the two `example-` entries, then run `python3 ~/.claude/skills/stacks/stacks.py check <folder>`. It exits 1 and names the file or entry for each problem, and it reports an `example-` entry left in a real folder. The same command runs in the repository's CI when the job has a clone of Sinter (`python3 <clone>/skills/stacks/skill/stacks.py check .`).
+- Desktop and laptop: clone the repository to a path under each user's home folder and set `SINTER_ORG_STACKS` to `~/<folder>`. That one value works on every system. Pull it as you pull Sinter.
+- Coder workspaces: add a `coder_script` that clones the repository before the Sinter one, and set `SINTER_ORG_STACKS` in the `coder_agent` `env` (see Coder workspaces in `INSTALL.md`). A private repository clones through Coder's external auth, and the URL follows the same rules as `SINTER_URL`: no password in it, and a user name only on ssh.
+- Claude Code on the web: add the repository as a second repository on the session and set the variable to its folder.
+- A plain terminal does not see the managed settings `env`, so `stacks.py index` there reports no folder. Check from inside a session, or with `!` in the prompt, which runs the command with the session's environment.
+- If you would rather not set `env`, `stacks.py register <folder>` in a plain terminal records the folder for that user. Both paths are refused when they point into `~/.claude` or a Sinter clone.
+- Your repository decides what to hide. `hide` is a deny list, so every Sinter update that ships a new entry shows it to your users until you add the name. Run `check` after each update.

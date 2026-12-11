@@ -5,6 +5,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 from datetime import datetime
@@ -294,3 +295,70 @@ def test_a_deny_that_is_not_a_list_refuses_the_kit(tmp_path):
     git(folder, 'commit', '-q', '-m', 'two')
     with pytest.raises(Refusal, match='deny list'):
         admin_kit._permissions(folder, 'windows')
+
+
+# j460: the kit carries how an organisation adds its own stacks.
+TEMPLATE_FILES = ('org.json', 'README.md', 'stacks/example-platform-app.md', 'pieces/example-cluster-deploy.md')
+
+
+def _stacks_script():
+    import importlib.util
+    path = ROOT / 'skills' / 'stacks' / 'skill' / 'stacks.py'
+    sys.path.insert(0, str(path.parent))
+    try:
+        spec = importlib.util.spec_from_file_location('stacks_under_test', path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(path.parent))
+    return module
+
+
+def test_kit_carries_org_stacks_template(tmp_path):
+    files, _ = built(tmp_path)
+    for name in TEMPLATE_FILES:
+        assert f'org-stacks-template/{name}' in files, name
+    assert json.loads(files['org-stacks-template/org.json'])['hide'] == []
+    assert any(name == 'SHA256SUMS' for name in files) and 'org-stacks-template/org.json' in files['SHA256SUMS'].decode()
+
+
+def test_template_passes_check_but_examples(tmp_path, monkeypatch):
+    monkeypatch.delenv('SINTER_ORG_STACKS', raising=False)
+    copy = tmp_path / 'template'
+    shutil.copytree(admin_kit.TEXT / 'org-stacks-template', copy)
+    problems = _stacks_script().check(copy, {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config')})
+    assert len(problems) == 2, problems
+    assert all('example-' in problem for problem in problems), problems
+
+
+def test_permissions_allow_stacks_script(tmp_path):
+    for system in admin_kit.FOLDERS:
+        rules = admin_kit._permissions(repo(tmp_path / system), system)['permissions']['allow']
+        python = 'python' if system == 'windows' else 'python3'
+        assert f'Bash({python} ~/.claude/skills/stacks/stacks.py *)' in rules
+        assert f'Bash({python} ~/.claude/skills/testing/testing.py *)' in rules
+
+
+def test_policy_effects_names_stacks_rule():
+    text = (admin_kit.TEXT / 'POLICY-EFFECTS.md').read_text(encoding='utf-8')
+    assert 'skills/stacks/stacks.py' in text and 'unverified' in text
+    assert 'Sinter ships no allow rules' not in text
+
+
+def test_kit_text_org_stacks_section():
+    readme = (admin_kit.TEXT / 'README.md').read_text(encoding='utf-8')
+    requester = (admin_kit.TEXT / 'REQUESTER.md').read_text(encoding='utf-8')
+    assert '## Organisation stacks' in readme and 'org-stacks-template' in readme
+    for text in (readme, requester):
+        assert 'SINTER_ORG_STACKS' in text
+    both = readme + requester
+    for term in ('`env`', '~/', 'additionalDirectories', 'network share', 'plain terminal', '`!`', 'coder_script',
+                 'external auth', 'SINTER_URL', 'stacks.py check', 'Sinter clone', 'deny list', 'second repository'):
+        assert term in both, term
+    assert 'until' in both and 'hid' in both  # new shipped entries appear until hidden
+
+
+def test_install_coder_names_org_stacks():
+    text = (ROOT / 'INSTALL.md').read_text(encoding='utf-8')
+    coder = text.split('## Coder workspaces', 1)[1].split('\n## ', 1)[0]
+    assert 'SINTER_ORG_STACKS' in coder and coder.count('SINTER_ORG_STACKS') >= 2

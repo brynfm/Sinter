@@ -17,6 +17,7 @@ from sinterlib import doctor, pack, process
 from sinterlib.config import Refusal, home_dir, posix
 
 TEXT = Path(__file__).parent / 'admin_kit_text'
+TEMPLATE = 'org-stacks-template'  # folder under admin_kit_text/, copied into the zip whole (j460)
 TEXT_FILES = ('README.md', 'REQUESTER.md', 'MODS.md', 'POLICY-EFFECTS.md')
 MARKETPLACE_FILE = 'mods/.claude-plugin/marketplace.json'
 DENY_SOURCE = 'machines/linux-sandbox.json'  # the machine list that holds Sinter's deny rules
@@ -56,7 +57,8 @@ def _permissions(sinter: Path, system: str) -> dict:
         raise Refusal(f'HEAD:{DENY_SOURCE} holds no settings.permissions.deny list ({error!r}).') from error
     python = 'python' if system == 'windows' else 'python3'
     return {'permissions': {'allow': ['mcp__coordinator__sessions',
-                                      f'Bash({python} ~/.claude/skills/testing/testing.py *)'], 'deny': deny}}
+                                      f'Bash({python} ~/.claude/skills/testing/testing.py *)',
+                                      f'Bash({python} ~/.claude/skills/stacks/stacks.py *)'], 'deny': deny}}
 
 
 def _settings(market: dict, folder: str) -> tuple[dict, dict]:
@@ -144,6 +146,9 @@ def _contents(sinter: Path, stamp: str, claude: str | None) -> dict[str, bytes]:
     files = {f'marketplace/{name}': data for name, data in mods.items()}
     for name in TEXT_FILES:
         files[name] = (TEXT / name).read_text(encoding='utf-8').replace('{{release}}', stamp).encode('utf-8')
+    for path in sorted((TEXT / TEMPLATE).rglob('*')):  # the organisation's starter folder, as written, no {{release}}
+        if path.is_file():
+            files[f'{TEMPLATE}/{path.relative_to(TEXT / TEMPLATE).as_posix()}'] = path.read_bytes()
     for system, folder in FOLDERS.items():
         main, allowlist = _settings(market, folder)
         files[f'settings/{system}/10-sinter-mods.json'] = (json.dumps(main, indent=2) + '\n').encode('utf-8')
