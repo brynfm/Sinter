@@ -82,10 +82,14 @@ def privacy_section() -> str:
 
 
 def sandbox_promises(section: str) -> list:
-    """Sentences that say the sandbox blocks, protects, refuses or stops, without saying that is untested."""
+    """Sentences naming the sandbox (any case) without T17's disclaimer ('not tested', 'do not count on it'); one
+    exception: a sentence opening 'Without a sandbox,' and naming it once (what happens with none, no promise)."""
+    def fine(sentence: str) -> bool:
+        lowered = sentence.lower()
+        return ('not tested' in lowered and 'do not count on it' in lowered) or (
+            lowered.startswith('without a sandbox,') and lowered.count('sandbox') == 1)
     return [sentence for sentence in re.split(r'(?<=\.) ', section)
-            if 'sandbox' in sentence.lower() and re.search(r'block|protect|refus|stop', sentence)
-            and not ('not tested' in sentence and 'do not count on it' in sentence)]
+            if 'sandbox' in sentence.lower() and not fine(sentence)]
 
 
 def test_the_privacy_section_names_real_verbs_keeps_the_private_repo_closed_and_promises_no_sandbox():
@@ -104,6 +108,17 @@ def test_the_privacy_section_names_real_verbs_keeps_the_private_repo_closed_and_
     mark = section[section.index('`sessions.py privacy mark'):]
     assert "Claude's file tools are refused it" in mark and 'a shell command Claude runs can still read it' in mark
     assert not sandbox_promises(section)
+
+
+def test_sandbox_promises_flags_any_sandbox_sentence_without_the_disclaimer():
+    # j277 T19 fix M4: any verb, any case; only the T17 disclaimer or the no-sandbox sentence passes
+    for bad in ('Then the sandbox keeps Claude from reading it.', 'The Sandbox prevents that.',
+                'With SANDBOX on, Claude cannot read marked files.'):
+        assert sandbox_promises(bad) == [bad], bad
+    for fine in ('On Linux the sandbox refuses shell reads too, but Sinter has not tested that, so do not count on it.',
+                 'Without a sandbox, which is the default, a shell command Claude runs can still read it.',
+                 'Claude cannot read marked files.'):
+        assert sandbox_promises(fine) == [], fine
 
 
 def test_privacy_texts_claim_no_sandbox_protection():

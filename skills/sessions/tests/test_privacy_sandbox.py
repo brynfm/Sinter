@@ -1,10 +1,9 @@
-"""j277 T19: the sandbox default (decision d178, spec D22/D23): `sandbox_on` by platform, T1's env marker
-(SANDBOX_RUNTIME) and `sandbox.enabled` in any settings scope; `pi run --private` from a sandboxed session refused with
-the line for the user's terminal. Temp config, project and managed folders only (conftest replaces the machine's
-managed folders and process list)."""
-import argparse
+"""j277 T19: the sandbox default (decisions d178, d181; spec D22/D23): `sandbox_on` by platform, T1's env marker
+(SANDBOX_RUNTIME) and `sandbox.enabled` in any settings scope; `pi run --private` refused whenever it is on, whoever
+calls (no terminal route: pi run needs a session caller). Temp config, project and managed folders only (conftest
+replaces the machine's managed folders and process list)."""
 import json
-import shlex
+import os
 
 import pytest
 
@@ -17,7 +16,8 @@ from test_pi_server import machine  # noqa: F401 - machine: rig's fake PC fixtur
 
 SANDBOX_ON = {'sandbox': {'enabled': True}}
 SANDBOX_OFF = {'sandbox': {'enabled': False}}
-REFUSED = 'a private run started from a sandboxed session cannot reach its run folder: run it from your terminal: '
+REFUSED = ('private runs are not available from a sandboxed session yet: Sinter has not tested them under the sandbox '
+           '(probe j447)')
 
 
 def write_json(path, data):
@@ -35,13 +35,6 @@ def scopes(tmp_path, monkeypatch):
              'user': config / 'settings.json', 'project': project / '.claude' / 'settings.json',
              'local': project / '.claude' / 'settings.local.json'}
     return {'CLAUDE_CONFIG_DIR': str(config)}, project, files
-
-
-def run_args(tmp_path, **changes):
-    values = dict(job='j7', model='qwen', tier='mechanical', brief=str(tmp_path / 'brief.md'),
-                  private=str(tmp_path / 'people.csv'), want='headers', out=str(tmp_path / 'handed'), test=None,
-                  read_only=False, resume=None, no_wait=False, keep_up=False)
-    return argparse.Namespace(**{**values, **changes})
 
 
 def test_windows_never_sandboxed(tmp_path, monkeypatch):
@@ -81,25 +74,54 @@ def test_unreadable_settings_counts_sandbox_on(tmp_path, monkeypatch):
     assert privacy_sandbox.sandbox_on(env, project, 'linux') is False
 
 
-def test_private_run_from_terminal_on_sandbox_machine_passes_check(tmp_path, monkeypatch):
+def test_unlistable_drop_in_folder_counts_sandbox_on(tmp_path, monkeypatch):
     env, project, files = scopes(tmp_path, monkeypatch)
-    write_json(files['user'], SANDBOX_ON)
+    drop_ins = files['drop-in'].parent
+    write_json(files['drop-in'], SANDBOX_OFF)
+    assert privacy_sandbox.sandbox_on(env, project, 'linux') is False
+    real_scandir = os.scandir
+
+    def scandir(path='.'):
+        if os.path.normcase(os.fspath(path)) == os.path.normcase(str(drop_ins)):
+            raise PermissionError(13, 'Permission denied', str(path))
+        return real_scandir(path)
+
+    monkeypatch.setattr(os, 'scandir', scandir)  # a root-only managed-settings.d: present, cannot be listed
+    assert privacy_sandbox.sandbox_on(env, project, 'linux') is True
+
+
+def test_refusal_holds_when_caller_looks_like_a_terminal(tmp_path, monkeypatch):
+    env, project, files = scopes(tmp_path, monkeypatch)
     monkeypatch.setattr(privacy_sandbox, 'PLATFORM', 'linux')
-    privacy_sandbox.refuse_sandboxed(env, project, run_args(tmp_path))  # no session variable, no Claude Code above
+    for caller in (env, {**env, 'CLAUDE_CODE_SESSION_ID': 'a'}):  # no session variable, no process rows: terminal-like
+        with pytest.raises(Refusal) as caught:
+            privacy_sandbox.refuse_sandboxed({**caller, 'SANDBOX_RUNTIME': '1'}, project)  # the marker alone
+        assert str(caught.value) == REFUSED
+    privacy_sandbox.refuse_sandboxed(env, project)  # sandbox off: passes
+    write_json(files['user'], SANDBOX_ON)
     with pytest.raises(Refusal) as caught:
-        privacy_sandbox.refuse_sandboxed({**env, 'CLAUDE_CODE_SESSION_ID': 'a'}, project, run_args(tmp_path))
-    assert str(caught.value).startswith(REFUSED)
-    monkeypatch.setattr(privacy_sandbox, 'PLATFORM', 'win32')  # Windows: never sandboxed, a session passes too
-    privacy_sandbox.refuse_sandboxed({**env, 'CLAUDE_CODE_SESSION_ID': 'a'}, project, run_args(tmp_path))
+        privacy_sandbox.refuse_sandboxed(env, project)
+    assert str(caught.value) == REFUSED
+    monkeypatch.setattr(privacy_sandbox, 'PLATFORM', 'win32')  # Windows: never sandboxed
+    privacy_sandbox.refuse_sandboxed({**env, 'SANDBOX_RUNTIME': '1', 'CLAUDE_CODE_SESSION_ID': 'a'}, project)
 
 
-def test_private_run_from_sandboxed_session_refused_with_terminal_line(rig, tmp_path, monkeypatch, capsys):
+def sandbox_settings(tmp_path, monkeypatch):
     monkeypatch.setattr(privacy_sandbox, 'PLATFORM', 'linux')
     settings = tmp_path / 'settings.json'  # deny_settings' file: the session's user settings (config root = tmp_path)
     write_json(settings, {**json.loads(settings.read_text(encoding='utf-8')), **SANDBOX_ON})
+
+
+def test_private_run_from_sandboxed_session_refused(rig, tmp_path, monkeypatch, capsys):
+    sandbox_settings(tmp_path, monkeypatch)
     assert private_run(rig, '--read-only') != 0
-    line = shlex.join(['python3', str(privacy_sandbox.SESSIONS_SCRIPT), 'pi', 'run', 'j7', '--model', 'qwen',
-                       '--tier', 'mechanical', '--brief', str(rig.brief), '--private', str(rig.source), '--want',
-                       'headers', '--out', str(rig.out), '--read-only', '--no-wait'])
-    assert REFUSED + line in ' '.join(capsys.readouterr().out.split())
+    assert REFUSED in ' '.join(capsys.readouterr().out.split())
     assert pi_state.read_run(rig.state, 'j7-1') is None and not (rig.state / 'private' / 'j7-1').exists()
+
+
+def test_missing_source_from_sandboxed_session_refused_as_sandboxed(rig, tmp_path, monkeypatch, capsys):
+    """A sandbox may hide a Read-denied file (probe item 1 open): the sandbox refusal comes before 'not there'."""
+    sandbox_settings(tmp_path, monkeypatch)
+    assert private_run(rig, source=tmp_path / 'private-data' / 'hidden.csv') != 0
+    out = ' '.join(capsys.readouterr().out.split())
+    assert REFUSED in out and 'is not there' not in out

@@ -1,12 +1,10 @@
-"""The sandbox default for private Pi runs (j277 T19; decision d178, spec D22/D23): shipped before the Linux sandbox
-probe (job j447), so the coded default is the probe's expected outcome: a sandboxed session cannot reach a private
-run's folder, and `pi run --private` started from one is refused with the line for the user's own terminal."""
+"""The sandbox default for private Pi runs (j277 T19; decisions d178, d181; spec D22/D23): shipped before the Linux
+sandbox probe (job j447). Untested under the sandbox -> `pi run --private` refused whenever the sandbox may be on. No
+terminal route: pi run needs a session caller."""
 from __future__ import annotations
 
-import argparse
 import json
 import os
-import shlex
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -16,10 +14,9 @@ from sessions_base import Refusal, config_root
 
 PLATFORM = sys.platform  # the seam tests replace (refuse_sandboxed reads it per call)
 SANDBOX_MARKER = 'SANDBOX_RUNTIME'  # set in Claude Code's sandboxed Bash (T1 spike (d); sessions_check reads it too)
-SESSIONS_SCRIPT = Path(__file__).resolve().parent / 'sessions.py'
-SANDBOXED = ('a private run started from a sandboxed session cannot reach its run folder: run it from your terminal: '
-             '{line}')
-RUN_FLAGS = (('--read-only', 'read_only'), ('--no-wait', 'no_wait'), ('--keep-up', 'keep_up'))
+SANDBOXED = ('private runs are not available from a sandboxed session yet: Sinter has not tested them under the sandbox '
+             '(probe j447)')
+DROP_INS = 'managed-settings.d'  # sessions_setup.managed_files' drop-in folder
 
 
 def _scope_files(env: Mapping[str, str], project: Path) -> list[Path]:
@@ -27,6 +24,9 @@ def _scope_files(env: Mapping[str, str], project: Path) -> list[Path]:
     the server-managed cache beside it, the project's shared and local files."""
     files: list[Path] = []
     for folder in sessions_setup.managed_folders():
+        if os.path.lexists(folder / DROP_INS):  # Path.glob swallows a listing error: list it once here, raising
+            with os.scandir(folder / DROP_INS):
+                pass
         files += sessions_setup.managed_files(folder)
     root = config_root(env)
     return [*files, root / 'settings.json', root / sessions_setup.REMOTE_SETTINGS,
@@ -57,29 +57,12 @@ def sandbox_on(env: Mapping[str, str], project: Path, platform: str = sys.platfo
         return True
     try:
         files = _scope_files(env, project)
-    except OSError:  # a managed drop-in folder that cannot be listed
+    except OSError:  # a managed drop-in folder present but not listable (or a file in its place)
         return True
     return any(_enabled_in(path) for path in files)
 
 
-def run_line(args: argparse.Namespace) -> str:
-    """The `pi run --private` line the caller gave, rebuilt for a terminal (paths made absolute). --test and --resume
-    never reach here: private runs refuse both first."""
-    words = ['python3', str(SESSIONS_SCRIPT), 'pi', 'run', args.job, '--model', args.model, '--tier', args.tier,
-             '--brief', os.path.abspath(args.brief), '--private', os.path.abspath(args.private), '--want', args.want]
-    if args.out is not None:
-        words += ['--out', os.path.abspath(args.out)]
-    words += [flag for flag, name in RUN_FLAGS if getattr(args, name, False)]
-    return shlex.join(words)
-
-
-def refuse_sandboxed(env: Mapping[str, str], project: Path, args: argparse.Namespace) -> None:
-    """`pi run --private`: sandbox on and the caller not the user's terminal (`_terminal_only` refuses) -> refused
-    with SANDBOXED. From the terminal the check passes."""
-    if not sandbox_on(env, project, PLATFORM):
-        return
-    import sessions_directory  # lazy: a large module; its process-list seam is read per call
-    try:
-        sessions_directory._terminal_only(env)
-    except Refusal:
-        raise Refusal(SANDBOXED.format(line=run_line(args))) from None
+def refuse_sandboxed(env: Mapping[str, str], project: Path) -> None:
+    """`pi run --private`: sandbox on -> refused with SANDBOXED, whoever calls (d181)."""
+    if sandbox_on(env, project, PLATFORM):
+        raise Refusal(SANDBOXED)

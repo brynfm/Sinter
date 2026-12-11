@@ -396,10 +396,10 @@ def prepare_private(root: Path, env: Mapping[str, str], args: argparse.Namespace
     """`pi run --private`: argument refusals, the gate on this machine's store and installed settings, --out and the
     result folder checked; before any job check. `root` (the caller's folder) is not read: paths are cwd-relative."""
     _argument_refusals(args)
+    privacy_sandbox.refuse_sandboxed(env, project_root(Path.cwd()))  # T19: before 'not there' (a sandbox may hide it)
     source = Path(os.path.abspath(args.private))
     if not os.path.lexists(source):
         raise Refusal(SOURCE_MISSING.format(path=source))
-    privacy_sandbox.refuse_sandboxed(env, project_root(Path.cwd()), args)  # T19: a sandboxed session -> terminal
     store = privacy.current_store()
     gated = gate(source, args.model, state, store, config_root(env) / 'settings.json')
     if args.out is not None:
