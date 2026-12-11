@@ -356,6 +356,35 @@ def test_darwin_case_variants_of_the_private_folder_refused(guard, rig, monkeypa
     assert_denied(ask_on(guard, rig, 'darwin', 'grep', rig.tmp, pattern='x', path=str(rig.tmp / 'PISTATE')))
 
 
+def test_alias_of_the_private_folder_refused_by_identity(guard, rig, monkeypatch):
+    """G1 N1: a path whose text never matches the private folder (a link alias kept as written, no case folding) but
+    names the same folder: only the identity step of _under refuses it (review C1)."""
+    keep_case(guard, monkeypatch)
+    alias = rig.tmp / 'alias'
+    link_folder(alias, rig.state / 'private')
+    assert guard.core.names_below(str(alias / 'j7-2'), str(rig.state / 'private'), False) is None  # text: no match
+    reason = assert_denied(ask_on(guard, rig, 'linux', 'read', rig.tmp, path=str(alias / 'j7-2' / 'secret.txt')))
+    assert "another private run's files" in reason
+    assert_denied(ask_on(guard, rig, 'linux', 'write', rig.tmp, path=str(alias / f'{RUN}.agent' / 'auth.json'),
+                         content='{}'))
+
+
+def test_strict_search_over_an_unlistable_folder_refused(guard, rig, monkeypatch):
+    """G1 N2: a search under a mark walks strictly: a folder below it that cannot be listed refuses the search (never
+    counted `restricted`, which machine trust would pass)."""
+    store = ConfirmingStore()
+    assert_allowed(ask(guard, rig, 'grep', rig.data, 'machine', store, pattern='A', path=str(rig.data)), rig.data)
+    unlistable, scandir = os.path.normcase(real(rig.data / 'sub')), os.scandir
+
+    def refusing(path='.'):
+        if os.path.normcase(os.path.realpath(path)) == unlistable:
+            raise PermissionError('denied')
+        return scandir(path)
+    monkeypatch.setattr(os, 'scandir', refusing)
+    reason = assert_denied(ask(guard, rig, 'grep', rig.data, 'machine', store, pattern='A', path=str(rig.data)))
+    assert 'cannot be listed' in reason
+
+
 def test_search_over_a_git_entry_refused(guard, rig):
     (rig.data / 'sub' / '.git').mkdir()
     (rig.data / 'sub' / '.git' / 'config').write_text('[remote]\n', encoding='utf-8')
