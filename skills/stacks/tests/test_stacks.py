@@ -208,3 +208,14 @@ def test_index_top_line_points_at_script():
     assert lines[0] == '# Stacks index'
     top = next(line for line in lines[1:] if line.strip())
     assert not top.startswith(('-', '*', '#')) and 'stacks.py' in top and 'index' in top and 'shipped' in top
+
+
+def test_hidden_entries_never_proposed():
+    # j460 review: show prints a hidden entry (exit 0, stderr `hidden by <label>`); the text must stop the proposal
+    for name in ('SKILL.md', 'choose.md'):
+        text = ' '.join((SKILL / name).read_text(encoding='utf-8').split())
+        assert 'the index lacks' in text and 'hidden by' in text, name
+        assert 'never propose' in text and 'while choosing' in text, name
+        assert 'one line' in text, name
+    text = ' '.join((SKILL / 'SKILL.md').read_text(encoding='utf-8').split())
+    assert "Sinter's own tooling reads" in text

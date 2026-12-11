@@ -6,7 +6,7 @@ import re
 from helpers import ROOT
 
 DIRECT_INDEX = re.compile(r'INDEX\.md')
-DIRECT_ENTRY = re.compile(r'(?<![\w/])stacks/[a-z0-9<>-]+\.md')
+DIRECT_ENTRY = re.compile(r'(?<![\w.])stacks/[a-z0-9<>-]+\.md')
 SCRIPT = 'stacks.py'
 
 
@@ -30,7 +30,10 @@ def test_no_skill_reads_stacks_index_directly():
 def test_the_detector_flags_stacks_paths_only():
     assert direct_reads("the stacks skill's `INDEX.md` picks the stack")
     assert direct_reads('stacks skill, `stacks/<name>.md`, `## Sessions`')
+    assert direct_reads('read skills/stacks/skill/stacks/local-data-web-app.md')
+    assert direct_reads('read ~/.claude/skills/stacks/stacks/x.md')
     assert not direct_reads('docs/knowledge/INDEX.md lists the notes')
+    assert not direct_reads('open skills/stacks/skill/SKILL.md')
     assert not direct_reads('see pieces/security-scanners.md and skills/stacks/skill')
     assert not direct_reads('read `.claude/stacks.md` rules')
 

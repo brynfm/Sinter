@@ -155,8 +155,8 @@
       "variant": "chat/skills/stacks/SKILL.md",
       "variant_of": "skills/stacks/skill/SKILL.md",
       "pins": {
-        "skills/stacks/skill/SKILL.md": "184b12b3fd5ffc93d1f3d01ae01ca4e8e985b9cb094ba3e23dc8817ceb80bbfc",
-        "skills/stacks/skill/choose.md": "ad7961b875162c595f05314c6076f7f00fe4d2ab36efcf1bb1bd182c38ac0ca6",
+        "skills/stacks/skill/SKILL.md": "2dda467bd8c304784791b55e60abd78d4faa0f1473f25c908df871e1c87c2b71",
+        "skills/stacks/skill/choose.md": "0df86e6644e25d368a5df97035f79ac99b346a7bb426ea497f360a05c26fccd4",
         "skills/stacks/skill/pieces/ci-pipelines.md": "a1e6a99d83b91b91212c5497f39535f975cf998267f3bd071602002fb8ea09b4",
         "skills/stacks/skill/pieces/python.md": "d08e251980334bf342339178d61d38716a7bc680a95a907089e6d79c623a29e1",
         "skills/stacks/skill/stacks/public-web-site.md": "93815d0d868f0465e43b1856533734034766cbad5d2d969b2304353cec0ae9ef",
