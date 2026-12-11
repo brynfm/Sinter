@@ -504,6 +504,8 @@ test('the guide button with a record but no page opens nothing', () => {
 test('the guide button with an unusable record names sinter.py install', () => {
   for (const text of ['{', '{}', '{"sinter": 3}', '{"sinter": ""}', 'null']) {
     withConfig(config => {
+      fake.told = []
+      fake.opened = []
       fs.mkdirSync(path.join(config, 'sinter'))
       fs.writeFileSync(path.join(config, 'sinter', 'installed.json'), text)
       open()
