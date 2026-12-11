@@ -2,6 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import { judgeCommand, type GuardFs, type Shell } from '../hooks/command.ts'
 import { claudeFileRefusal, claudeText, claudeWords, globParse, type ClaudeFile } from '../hooks/claudefiles.ts'
 import { parse } from '../hooks/shell.ts'
+import { GROWTH_BOUND, growth, type Shape } from './growth.ts'
 
 // G10 (j411): a shell command naming Claude's login file, its history or the account file. Made-up paths only: the
 // rule reads text, never the disk (the fake disk answers nothing). `@` stands for a backslash: none in this file's text.
@@ -233,17 +234,19 @@ test('G10: a home outside Users/ and home/ is known by the session home the host
   expect(await inProfile('cat D:/Profiles/robinson/.claude.json', 'C:/Work/App')).toBeNull()
 })
 
-test('G10 (M3): a long run of config-folder segments in one piece is judged in linear time', async () => {
-  const crafted = ['['.repeat(100000), '[a'.repeat(50000), '[!a'.repeat(33000)] // R1: bracket runs
-  for (const command of [
-    'cat ' + '.claude/'.repeat(12800),
-    'cat ~/.claude/' + '*?'.repeat(20000) + 'x',
-    ...crafted.map(glob => 'cat ~/.claude/' + glob),
-    'cat ~/.claude/backups/' + '['.repeat(160000) + ' ~/.claude/.credentials.json', // I2: every copy shape, one parse
-  ]) {
-    const started = Date.now() // from the second: a crafted glob (M2, R1)
-    await judged(command)
-    expect(Date.now() - started).toBeLessThan(1000)
+// From the second: a crafted glob (M2); R1: bracket runs; I2: every copy shape, one parse. Growth ratio: growth.ts.
+const CONFIG_RUNS: [string, Shape][] = [
+  ['a .claude/ run', size => 'cat ' + '.claude/'.repeat(12800 * size)],
+  ['a *? run', size => 'cat ~/.claude/' + '*?'.repeat(20000 * size) + 'x'],
+  ['a [ run', size => 'cat ~/.claude/' + '['.repeat(100000 * size)],
+  ['a [a run', size => 'cat ~/.claude/' + '[a'.repeat(50000 * size)],
+  ['a [!a run', size => 'cat ~/.claude/' + '[!a'.repeat(33000 * size)],
+  ['a [ run in backups/', size => 'cat ~/.claude/backups/' + '['.repeat(160000 * size) + ' ~/.claude/.credentials.json'],
+]
+
+describe('G10 (M3): a long run of config-folder segments in one piece is judged in linear time', () => {
+  for (const [label, shape] of CONFIG_RUNS) {
+    test(label, async () => expect(await growth(shape, command => judged(command))).toBeLessThan(GROWTH_BOUND))
   }
 })
 

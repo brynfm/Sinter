@@ -10,6 +10,7 @@ import time
 
 import pytest
 
+from growth import GROWTH_BOUND, growth, times
 from helpers import ROOT
 
 GUARD_PATH = ROOT / 'harness' / 'antigravity' / 'guard.py'
@@ -732,13 +733,21 @@ def test_g10_r3_history_relative_from_the_home(platform, home):
     assert 'conversation history' in said, said
 
 
+# From the second: crafted globs (M2, R1). Growth ratio: tests/growth.py.
+G10_CONFIG_RUNS = [
+    pytest.param(lambda size: 'cat ' + times('.claude/', 12800 * size), id='dot-claude-run'),
+    pytest.param(lambda size: 'cat ~/.claude/' + times('*?', 20000 * size) + 'x', id='star-question-run'),
+    pytest.param(lambda size: 'cat ~/.claude/' + times('[', 100000 * size), id='bracket-run'),
+    pytest.param(lambda size: 'cat ~/.claude/' + times('[a', 50000 * size), id='bracket-a-run'),
+    pytest.param(lambda size: 'cat ~/.claude/' + times('[!a', 33000 * size), id='bracket-not-a-run'),
+]
+
+
 @pytest.mark.parametrize('platform', ['win32', 'linux'])
-def test_g10_m3_long_config_runs_are_linear(platform, home):
-    crafted = ('*?' * 20000 + 'x', '[' * 100000, '[a' * 50000, '[!a' * 33000)  # crafted globs (M2, R1)
-    for command in ('cat ' + '.claude/' * 12800, *('cat ~/.claude/' + glob for glob in crafted)):
-        started = time.perf_counter()
-        g10(command, home, platform)
-        assert time.perf_counter() - started < 1, command[:30]
+@pytest.mark.parametrize('shape', G10_CONFIG_RUNS)
+def test_g10_m3_long_config_runs_are_linear(shape, platform, home):
+    single, quadruple, ratio = growth(shape, lambda command: g10(command, home, platform))
+    assert ratio < GROWTH_BOUND, (single, quadruple)
 
 
 @pytest.mark.parametrize('platform', ['win32', 'linux'])
@@ -877,18 +886,28 @@ def test_g11_raw_half_denies_without_the_windows_dialect(home, monkeypatch):
         assert said['decision'] == 'deny' and 'guard G11' in said['reason']
 
 
+# Growth ratio: tests/growth.py. The cd walk with `>r` is the j441 test below.
+G11_CRAFTED = [
+    pytest.param(lambda size: 'echo x > ' + times('session-roles/dashboard/', 4000 * size), id='dashboard-run'),
+    pytest.param(lambda size: 'python sessions.py ' + times('pi models ', 10000 * size), id='pi-models-run'),
+    pytest.param(lambda size: 'cat ' + times('session-roles/', 7000 * size), id='session-roles-run'),
+    pytest.param(lambda size: 'cp x ' + times('.claude/session-roles/dashboard/r*', 3000 * size), id='r-star-run'),
+    # I5: each redirect resolved in its own command's folder; R5: the same, four times as many (before j452)
+    pytest.param(lambda size: times('cd a; ', 400 * size) + times('echo >x ', 400 * size), id='cd-then-redirects'),
+    pytest.param(lambda size: times('cd a; ', 1600 * size) + times('echo >x ', 1600 * size), id='more-cd-then-redirects'),
+    # cd targets walked once each
+    pytest.param(lambda size: times('cd ' + 'a/' * 200 + '; ', 100 * size) + times('echo >requests; ', 500 * size),
+                 id='cd-walk-then-requests'),
+    pytest.param(lambda size: 'cd .claude/session-roles/' + times('a/../', 6000 * size) + ' && cat requests',
+                 id='parents-in-a-cd'),
+]
+
+
 @pytest.mark.parametrize('platform', ['win32', 'linux'])
-def test_g11_long_crafted_commands_are_linear(platform, home):
-    for command in ('echo x > ' + 'session-roles/dashboard/' * 4000, 'python sessions.py ' + 'pi models ' * 10000,
-                    'cat ' + 'session-roles/' * 7000, 'cp x ' + '.claude/session-roles/dashboard/r*' * 3000,
-                    'cd a; ' * 400 + 'echo >x ' * 400,  # I5: each redirect resolved in its own command's folder
-                    'cd a; ' * 1600 + 'echo >x ' * 1600,  # R5
-                    ('cd ' + 'a/' * 200 + '; ') * 100 + 'echo >r; ' * 500,
-                    ('cd ' + 'a/' * 200 + '; ') * 100 + 'echo >requests; ' * 500,  # cd targets walked once each
-                    'cd .claude/session-roles/' + 'a/../' * 6000 + ' && cat requests'):
-        started = time.perf_counter()
-        g10(command, home, platform)
-        assert time.perf_counter() - started < 1, command[:30]
+@pytest.mark.parametrize('shape', G11_CRAFTED)
+def test_g11_long_crafted_commands_are_linear(shape, platform, home):
+    single, quadruple, ratio = growth(shape, lambda command: g10(command, home, platform))
+    assert ratio < GROWTH_BOUND, (single, quadruple)
 
 
 def _best_seconds(command, home, platform, runs):
@@ -1158,11 +1177,11 @@ def test_g10_fix_4_smart_quotes_dropped(platform, home):
 
 @pytest.mark.parametrize('platform', ['win32', 'linux'])
 def test_g11_fix_4_many_parents_fold_in_linear_time(platform, home):
-    """S8: `.` and `..` folded in one pass: a session folder and a command word of 20000 `..`."""
-    path = 'a/' * 20000 + '../' * 20000 + 'x'
-    started = time.perf_counter()
-    judged_raw(f'cat {path}', home, platform, path)
-    assert time.perf_counter() - started < 1
+    """S8: `.` and `..` folded in one pass: a session folder and a command word of 20000 `..` (growth ratio)."""
+    def parents(size):
+        return times('a/', 20000 * size) + times('../', 20000 * size) + 'x'
+    single, quadruple, ratio = growth(parents, lambda path: judged_raw(f'cat {path}', home, platform, path))
+    assert ratio < GROWTH_BOUND, (single, quadruple)
 
 
 # Fix round 5 (j422 re-review U1-U6). Control characters and backslashes built by code.
@@ -1334,16 +1353,27 @@ def test_g11_j452_allows_a_class_or_brace_spelling_no_name(platform, command, ho
     assert g10(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') is None
 
 
+G11_J452_CRAFTED = [
+    pytest.param(lambda size: 'cp x ' + times('.claude/s[e]ssion-roles/d[a]shboard/r{e,x}', 1500 * size),
+                 id='spelled-folder-run'),
+    pytest.param(lambda size: 'cp x .claude/s' + times('[e', 20000 * size), id='bracket-e-run'),
+    pytest.param(lambda size: 'cp x .claude/s' + times('{e,', 20000 * size), id='brace-e-comma-run'),
+    pytest.param(lambda size: 'cp x .claude/s' + times('{e,x}', 15000 * size) + 'ssion-roles', id='brace-pair-run'),
+    pytest.param(lambda size: 'cp x .claude/s' + times('{', 15000 * size) + 'e,x' + times('}', 15000 * size)
+                 + 'ssion-roles', id='brace-nest'),
+    pytest.param(lambda size: 'cp x .claude/s' + times('{e..x}', 15000 * size), id='brace-range-run'),
+    pytest.param(lambda size: 'cp x .claude/s' + times(',s', 20000 * size), id='list-items'),
+    pytest.param(lambda size: 'cp x .claude/s' + times('{s,', 10000 * size) + times('}', 10000 * size),
+                 id='nested-alternation'),
+]
+
+
 @pytest.mark.parametrize('platform', ['win32', 'linux'])
-def test_g11_j452_crafted_classes_and_braces_are_linear(platform, home):
-    for command in ('cp x ' + '.claude/s[e]ssion-roles/d[a]shboard/r{e,x}' * 1500, 'cp x .claude/s' + '[e' * 20000,
-                    'cp x .claude/s' + '{e,' * 20000, 'cp x .claude/s' + '{e,x}' * 15000 + 'ssion-roles',
-                    'cp x .claude/s' + '{' * 15000 + 'e,x' + '}' * 15000 + 'ssion-roles',
-                    'cp x .claude/s' + '{e..x}' * 15000, 'cp x .claude/s' + ',s' * 20000,  # list items
-                    'cp x .claude/s' + '{s,' * 10000 + '}' * 10000):  # nested alternation
-        started = time.perf_counter()
-        g10(command, home, platform)
-        assert time.perf_counter() - started < 1, command[:30]
+@pytest.mark.parametrize('shape', G11_J452_CRAFTED)
+def test_g11_j452_crafted_classes_and_braces_are_linear(shape, platform, home):
+    """Growth ratio: tests/growth.py."""
+    single, quadruple, ratio = growth(shape, lambda command: g10(command, home, platform))
+    assert ratio < GROWTH_BOUND, (single, quadruple)
 
 # --- j396 M6: an exception in G5 never skips the other rules ---
 

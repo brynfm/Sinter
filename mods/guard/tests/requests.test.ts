@@ -2,6 +2,7 @@ import type { On } from 'claude-code'
 import { describe, expect, mock, test } from 'claude-code/testing'
 import { judgeCommand, type GuardFs, type Shell } from '../hooks/command.ts'
 import { requestsLine } from '../hooks/requests.ts'
+import { GROWTH_BOUND, growth, type Shape } from './growth.ts'
 
 // G11 (j422): a paid spending cap is raised only by the user. A model may not write into a board's request folder
 // (`.claude/session-roles/dashboard/requests/`, where the board's Set cap control drops a `pi-cap` request) nor run
@@ -254,25 +255,30 @@ test('G11: a parse that throws still meets the raw half (a redirect into the fol
   expect((await raw('python sessions.py pi models budget x')) ?? '').toContain('guard G11')
 })
 
-test('G11: long crafted commands are judged in linear time', async () => {
-  for (const command of [
-    'echo x > ' + 'session-roles/dashboard/'.repeat(4000),
-    'python sessions.py ' + 'pi models '.repeat(10000),
-    'cat ' + 'session-roles/'.repeat(7000),
-    'cp x ' + '.claude/session-roles/dashboard/r*'.repeat(3000),
-    'cd a; '.repeat(400) + 'echo >x '.repeat(400), // I5: each redirect resolved in its own command's folder only
-    'cd a; '.repeat(1600) + 'echo >x '.repeat(1600), // R5
-    ('cd ' + 'a/'.repeat(200) + '; ').repeat(100) + 'echo >r; '.repeat(500),
-    ('cd ' + 'a/'.repeat(200) + '; ').repeat(100) + 'echo >requests; '.repeat(500), // cd targets walked once each
-    'cd .claude/session-roles/' + 'a/../'.repeat(6000) + ' && cat requests',
-  ]) {
-    const started = Date.now()
-    await judged(command)
-    expect(Date.now() - started).toBeLessThan(1000)
+// Growth ratio: growth.ts. The cd walk with `>r` is the j441 test below.
+const CRAFTED: [string, Shape][] = [
+  ['a session-roles/dashboard/ run', size => 'echo x > ' + 'session-roles/dashboard/'.repeat(4000 * size)],
+  ['a pi models run', size => 'python sessions.py ' + 'pi models '.repeat(10000 * size)],
+  ['a session-roles/ run', size => 'cat ' + 'session-roles/'.repeat(7000 * size)],
+  ['a dashboard/r* run', size => 'cp x ' + '.claude/session-roles/dashboard/r*'.repeat(3000 * size)],
+  // I5: each redirect resolved in its own command's folder only; R5: the same, four times as many (before j452)
+  ['cd a then redirects', size => 'cd a; '.repeat(400 * size) + 'echo >x '.repeat(400 * size)],
+  ['more cd a then redirects', size => 'cd a; '.repeat(1600 * size) + 'echo >x '.repeat(1600 * size)],
+  // cd targets walked once each
+  [
+    'a cd walk then >requests',
+    size => ('cd ' + 'a/'.repeat(200) + '; ').repeat(100 * size) + 'echo >requests; '.repeat(500 * size),
+  ],
+  ['a/../ run in a cd', size => 'cd .claude/session-roles/' + 'a/../'.repeat(6000 * size) + ' && cat requests'],
+]
+
+describe('G11: long crafted commands are judged in linear time', () => {
+  for (const [label, shape] of CRAFTED) {
+    test(label, async () => expect(await growth(shape, command => judged(command))).toBeLessThan(GROWTH_BOUND))
   }
 })
 
-// j441: the bound above passed a quadratic cd walk on a fast machine; a ratio holds on any machine. Fastest of three
+// j441: an absolute bound passed a quadratic cd walk on a fast machine; a ratio holds on any machine. Fastest of three
 // (scale 4: of two, as the Python test; j441 M2: three took 59.5 s on quadratic code): a pause for garbage collection
 // is no growth.
 test('G10, G11 (j441): a crafted cd walk four times as long is judged in at most six times as long', async () => {
@@ -429,15 +435,16 @@ describe('G11 fix round 4 (S1-S8)', () => {
   })
 })
 
-test('G11 (S8): a path of many `..` is folded in linear time, in a shell line and a file tool', async ($, on) => {
-  const path = 'a/'.repeat(20000) + '../'.repeat(20000) + 'x'
-  world(on)
-  let started = Date.now()
-  await fileCall($, 'Write', path)
-  expect(Date.now() - started).toBeLessThan(1000)
-  started = Date.now()
-  await judgeCommand(nothing, path, HOME, `cat ${path}`, 'bash', () => {})
-  expect(Date.now() - started).toBeLessThan(1000)
+describe('G11 (S8): a path of many `..` is folded in linear time, in a shell line and a file tool', () => {
+  const parents: Shape = size => 'a/'.repeat(20000 * size) + '../'.repeat(20000 * size) + 'x'
+  test('a file tool', async ($, on) => {
+    world(on)
+    expect(await growth(parents, path => fileCall($, 'Write', path))).toBeLessThan(GROWTH_BOUND)
+  })
+  test('a shell line run there', async () => {
+    const judgedThere = (path: string) => judgeCommand(nothing, path, HOME, `cat ${path}`, 'bash', () => {})
+    expect(await growth(parents, judgedThere)).toBeLessThan(GROWTH_BOUND)
+  })
 })
 
 // Fix round 5 (j422 re-review U1-U6). Control characters and backslashes built by code.
@@ -621,20 +628,23 @@ describe('G11 (j452): a name spelled with classes or braces counts', () => {
   for (const item of J452_ALLOWED) {
     test(`allows ${JSON.stringify(item)}`, async () => expect(await judgedCase(item)).toBeNull())
   }
-  test('crafted classes and braces: the line check is linear', () => {
-    for (const command of [
-      'cp x ' + '.claude/s[e]ssion-roles/d[a]shboard/r{e,x}'.repeat(1500),
-      'cp x .claude/s' + '[e'.repeat(20000),
-      'cp x .claude/s' + '{e,'.repeat(20000),
-      'cp x .claude/s' + '{e,x}'.repeat(15000) + 'ssion-roles',
-      'cp x .claude/s' + '{'.repeat(15000) + 'e,x' + '}'.repeat(15000) + 'ssion-roles',
-      'cp x .claude/s' + '{e..x}'.repeat(15000),
-      'cp x .claude/s' + ',s'.repeat(20000), // list items
-      'cp x .claude/s' + '{s,'.repeat(10000) + '}'.repeat(10000), // nested alternation
-    ]) {
-      const started = Date.now()
-      requestsLine(command, 'C:/Work/App')
-      expect(Date.now() - started).toBeLessThan(1000)
-    }
-  })
+})
+
+const SPELLED: [string, Shape][] = [
+  ['a spelled folder run', size => 'cp x ' + '.claude/s[e]ssion-roles/d[a]shboard/r{e,x}'.repeat(1500 * size)],
+  ['a [e run', size => 'cp x .claude/s' + '[e'.repeat(20000 * size)],
+  ['a {e, run', size => 'cp x .claude/s' + '{e,'.repeat(20000 * size)],
+  ['a {e,x} run', size => 'cp x .claude/s' + '{e,x}'.repeat(15000 * size) + 'ssion-roles'],
+  ['a {{e,x}} nest', size => 'cp x .claude/s' + '{'.repeat(15000 * size) + 'e,x' + '}'.repeat(15000 * size) + 'ssion-roles'],
+  ['a {e..x} run', size => 'cp x .claude/s' + '{e..x}'.repeat(15000 * size)],
+  ['list items', size => 'cp x .claude/s' + ',s'.repeat(20000 * size)],
+  ['nested alternation', size => 'cp x .claude/s' + '{s,'.repeat(10000 * size) + '}'.repeat(10000 * size)],
+]
+
+describe('G11 (j452): crafted classes and braces: the line check is linear', () => {
+  for (const [label, shape] of SPELLED) {
+    test(label, async () => {
+      expect(await growth(shape, command => requestsLine(command, 'C:/Work/App'))).toBeLessThan(GROWTH_BOUND)
+    })
+  }
 })

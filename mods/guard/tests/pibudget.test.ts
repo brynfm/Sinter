@@ -2,6 +2,7 @@ import type { On } from 'claude-code'
 import { describe, expect, mock, test } from 'claude-code/testing'
 import { judgeCommand, type GuardFs, type Shell } from '../hooks/command.ts'
 import { requestsLine } from '../hooks/requests.ts'
+import { GROWTH_BOUND, growth, type Shape } from './growth.ts'
 
 // G11, Pi's budget file (j437): `{pi_state}/models.json` holds each provider's paid monthly cap; the user sets it from
 // a terminal with `sessions.py pi models budget`. A model may not write it, by a file tool or a shell line; reading
@@ -111,40 +112,42 @@ describe("G11: Pi's budget file in a shell line", () => {
   })
 })
 
-test("G11: long crafted lines naming Pi's budget file are judged in linear time", async () => {
-  for (const command of [
-    'cp x ' + 'sinter/pi/'.repeat(20000),
-    'cp x ' + 's*/p*/'.repeat(20000),
-    'cp x ' + 'sinter/pi/a/../'.repeat(10000) + 'models.json',
-    'cp x $SINTER_PI_STATE' + '/m*'.repeat(30000),
-    'cp x s' + '*'.repeat(100000) + '/pi/models.json',
-    'cat a/sinter/pi/models.json' + ' | sort'.repeat(20000),
-  ]) {
-    const started = Date.now()
-    await judged(command, 'bash')
-    expect(Date.now() - started).toBeLessThan(1000)
+// Growth ratio: growth.ts.
+const CRAFTED: [string, Shape][] = [
+  ['a sinter/pi/ run', size => 'cp x ' + 'sinter/pi/'.repeat(20000 * size)],
+  ['a s*/p*/ run', size => 'cp x ' + 's*/p*/'.repeat(20000 * size)],
+  ['a sinter/pi/a/../ run', size => 'cp x ' + 'sinter/pi/a/../'.repeat(10000 * size) + 'models.json'],
+  ['a /m* run', size => 'cp x $SINTER_PI_STATE' + '/m*'.repeat(30000 * size)],
+  ['a * run', size => 'cp x s' + '*'.repeat(100000 * size) + '/pi/models.json'],
+  ['a | sort run', size => 'cat a/sinter/pi/models.json' + ' | sort'.repeat(20000 * size)],
+]
+
+describe("G11: long crafted lines naming Pi's budget file are judged in linear time", () => {
+  for (const [label, shape] of CRAFTED) {
+    test(label, async () => expect(await growth(shape, line => judged(line, 'bash'))).toBeLessThan(GROWTH_BOUND))
   }
 })
 
 // j437 review I3: the glob and brace forms, timed on the line check alone (a line it lets through goes on to the parse).
-test("G11: long glob and brace lines naming Pi's budget file: the line check is linear", () => {
-  for (const command of [
-    'cp x ~/.local/state/sinter/pi/' + '{a,'.repeat(30000) + '}'.repeat(30000),
-    'cp x sinter/pi/' + '{'.repeat(50000) + ',' + '}'.repeat(50000),
-    'cp x sinter/pi/' + '{'.repeat(50000) + 'a,' + '}'.repeat(49999),
-    'cp x sinter/pi/' + '[a'.repeat(30000) + ']',
-    'cp x sinter/pi/' + '[[:a:]'.repeat(20000),
-    'cp x sinter/pi/' + '[[:a:]'.repeat(6700), // under MAX_LINE: the POSIX class scan runs
-    'cp x ' + '*/'.repeat(30000),
-    'cp x $SINTER_PI_STATE/' + 'm*'.repeat(50000),
-    'cp x ' + 'sinter,pi,'.repeat(10000) + '{,'.repeat(20000),
-    'cp x ' + 'a* '.repeat(30000) + 'models.json',
-    'cp x ' + 's* p* '.repeat(20000) + 'models.json',
-    'cp x ' + '{a,b}/'.repeat(30000),
-  ]) {
-    const started = Date.now()
-    requestsLine(command, 'C:/Users/x/AppData/Local/sinter/pi/' + 'a/'.repeat(1000))
-    expect(Date.now() - started).toBeLessThan(1000)
+const PI_CWD = 'C:/Users/x/AppData/Local/sinter/pi/' + 'a/'.repeat(1000)
+const GLOBS_AND_BRACES: [string, Shape][] = [
+  ['a {a, nest', size => 'cp x ~/.local/state/sinter/pi/' + '{a,'.repeat(30000 * size) + '}'.repeat(30000 * size)],
+  ['a {{,}} nest', size => 'cp x sinter/pi/' + '{'.repeat(50000 * size) + ',' + '}'.repeat(50000 * size)],
+  ['a {{a,} nest', size => 'cp x sinter/pi/' + '{'.repeat(50000 * size) + 'a,' + '}'.repeat(50000 * size - 1)],
+  ['a [a run', size => 'cp x sinter/pi/' + '[a'.repeat(30000 * size) + ']'],
+  ['a [[:a:] run', size => 'cp x sinter/pi/' + '[[:a:]'.repeat(20000 * size)],
+  ['a shorter [[:a:] run', size => 'cp x sinter/pi/' + '[[:a:]'.repeat(6700 * size)], // under MAX_LINE: POSIX class scan
+  ['a */ run', size => 'cp x ' + '*/'.repeat(30000 * size)],
+  ['a m* run', size => 'cp x $SINTER_PI_STATE/' + 'm*'.repeat(50000 * size)],
+  ['list items then {,', size => 'cp x ' + 'sinter,pi,'.repeat(10000 * size) + '{,'.repeat(20000 * size)],
+  ['a* words', size => 'cp x ' + 'a* '.repeat(30000 * size) + 'models.json'],
+  ['s* p* words', size => 'cp x ' + 's* p* '.repeat(20000 * size) + 'models.json'],
+  ['a {a,b}/ run', size => 'cp x ' + '{a,b}/'.repeat(30000 * size)],
+]
+
+describe("G11: long glob and brace lines naming Pi's budget file: the line check is linear", () => {
+  for (const [label, shape] of GLOBS_AND_BRACES) {
+    test(label, async () => expect(await growth(shape, line => requestsLine(line, PI_CWD))).toBeLessThan(GROWTH_BOUND))
   }
 })
 

@@ -3,10 +3,10 @@ one plain read. Twin of mods/guard/tests/pibudget.test.ts: the same shell cases,
 platforms (the rule reads raw text, before any parse). Antigravity has no file-tool hook: the file half is the mod's
 and the Pi extension's only. Made-up paths only; `@` stands for a backslash."""
 import importlib.util
-import time
 
 import pytest
 
+from growth import GROWTH_BOUND, growth, times
 from helpers import ROOT
 
 GUARD_PATH = ROOT / 'harness' / 'antigravity' / 'guard.py'
@@ -117,33 +117,51 @@ def test_g11_allows_a_plain_read_from_inside_the_state_folder(platform, home):
     assert judged('jq . models.json', home, platform, STATE_CWD) is None
 
 
+# Growth ratio: tests/growth.py.
+CRAFTED = [
+    pytest.param(lambda size: 'cp x ' + times('sinter/pi/', 20000 * size), id='sinter-pi-run'),
+    pytest.param(lambda size: 'cp x ' + times('s*/p*/', 20000 * size), id='s-star-p-star-run'),
+    pytest.param(lambda size: 'cp x ' + times('sinter/pi/a/../', 10000 * size) + 'models.json', id='parents-run'),
+    pytest.param(lambda size: 'cp x $SINTER_PI_STATE' + times('/m*', 30000 * size), id='slash-m-star-run'),
+    pytest.param(lambda size: 'cp x s' + times('*', 100000 * size) + '/pi/models.json', id='star-run'),
+    pytest.param(lambda size: 'cat a/sinter/pi/models.json' + times(' | sort', 20000 * size), id='sort-run'),
+]
+
+
 @pytest.mark.parametrize('platform', ['win32', 'linux'])
-def test_g11_pi_budget_file_long_crafted_lines_are_linear(platform, home):
-    for command in ('cp x ' + 'sinter/pi/' * 20000, 'cp x ' + 's*/p*/' * 20000,
-                    'cp x ' + 'sinter/pi/a/../' * 10000 + 'models.json', 'cp x $SINTER_PI_STATE' + '/m*' * 30000,
-                    'cp x s' + '*' * 100000 + '/pi/models.json', 'cat a/sinter/pi/models.json' + ' | sort' * 20000):
-        started = time.perf_counter()
-        judged(command, home, platform)
-        assert time.perf_counter() - started < 1, command[:30]
+@pytest.mark.parametrize('shape', CRAFTED)
+def test_g11_pi_budget_file_long_crafted_lines_are_linear(shape, platform, home):
+    single, quadruple, ratio = growth(shape, lambda command: judged(command, home, platform))
+    assert ratio < GROWTH_BOUND, (single, quadruple)
 
 
-def test_g11_pi_budget_file_long_glob_and_brace_lines_are_linear():
+PI_CWD = 'C:/Users/x/AppData/Local/sinter/pi/' + 'a/' * 1000
+GLOBS_AND_BRACES = [
+    pytest.param(lambda size: 'cp x ~/.local/state/sinter/pi/' + times('{a,', 30000 * size) + times('}', 30000 * size),
+                 id='brace-a-nest'),
+    pytest.param(lambda size: 'cp x sinter/pi/' + times('{', 50000 * size) + ',' + times('}', 50000 * size),
+                 id='empty-brace-nest'),
+    pytest.param(lambda size: 'cp x sinter/pi/' + times('{', 50000 * size) + 'a,' + times('}', 50000 * size - 1),
+                 id='brace-nest-one-short'),
+    pytest.param(lambda size: 'cp x sinter/pi/' + times('[a', 30000 * size) + ']', id='bracket-a-run'),
+    pytest.param(lambda size: 'cp x sinter/pi/' + times('[[:a:]', 20000 * size), id='posix-class-run'),
+    pytest.param(lambda size: 'cp x sinter/pi/' + times('[[:a:]', 6700 * size),  # under MAX_LINE: the class scan runs
+                 id='shorter-posix-class-run'),
+    pytest.param(lambda size: 'cp x ' + times('*/', 30000 * size), id='star-slash-run'),
+    pytest.param(lambda size: 'cp x $SINTER_PI_STATE/' + times('m*', 50000 * size), id='m-star-run'),
+    pytest.param(lambda size: 'cp x ' + times('sinter,pi,', 10000 * size) + times('{,', 20000 * size),
+                 id='list-items-then-braces'),
+    pytest.param(lambda size: 'cp x ' + times('a* ', 30000 * size) + 'models.json', id='a-star-words'),
+    pytest.param(lambda size: 'cp x ' + times('s* p* ', 20000 * size) + 'models.json', id='s-star-p-star-words'),
+    pytest.param(lambda size: 'cp x ' + times('{a,b}/', 30000 * size), id='brace-pair-run'),
+]
+
+
+@pytest.mark.parametrize('shape', GLOBS_AND_BRACES)
+def test_g11_pi_budget_file_long_glob_and_brace_lines_are_linear(shape):
     """j437 review I3: the glob and brace forms, timed on the line check alone (pibudget.test.ts twin)."""
-    for command in ('cp x ~/.local/state/sinter/pi/' + '{a,' * 30000 + '}' * 30000,
-                    'cp x sinter/pi/' + '{' * 50000 + ',' + '}' * 50000,
-                    'cp x sinter/pi/' + '{' * 50000 + 'a,' + '}' * 49999,
-                    'cp x sinter/pi/' + '[a' * 30000 + ']',
-                    'cp x sinter/pi/' + '[[:a:]' * 20000,
-                    'cp x sinter/pi/' + '[[:a:]' * 6700,  # under MAX_LINE: the POSIX class scan runs
-                    'cp x ' + '*/' * 30000,
-                    'cp x $SINTER_PI_STATE/' + 'm*' * 50000,
-                    'cp x ' + 'sinter,pi,' * 10000 + '{,' * 20000,
-                    'cp x ' + 'a* ' * 30000 + 'models.json',
-                    'cp x ' + 's* p* ' * 20000 + 'models.json',
-                    'cp x ' + '{a,b}/' * 30000):
-        started = time.perf_counter()
-        guard.requests_line_refusal(command, 'C:/Users/x/AppData/Local/sinter/pi/' + 'a/' * 1000)
-        assert time.perf_counter() - started < 1, command[:30]
+    single, quadruple, ratio = growth(shape, lambda command: guard.requests_line_refusal(command, PI_CWD))
+    assert ratio < GROWTH_BOUND, (single, quadruple)
 
 
 def test_g11_pi_budget_file_texts_are_the_mods():
