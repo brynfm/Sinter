@@ -59,7 +59,7 @@ const FILE_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "write", "edit"])
 const CUSTOM_TYPE = "sinter"; // every message this extension sends, and the wake it recognises (tests read it here)
 const SHELL_TOOLS = new Map<string, Shell>([["bash", "bash"], ["powershell", "powershell"]]);
 const WALK_TOOLS = new Set(["find", "grep"]); // G5: a search over a whole drive or home folder
-// guard shell.ts CD (a test pins parity): a cd only moves the folder the next commands run in, which the woken check
+// guard folders.ts CD (a test pins parity): a cd only moves the folder the next commands run in, which the woken check
 // reads; exempt only as a bare word (a program named cd with a path runs where the turn stands)
 const CD_COMMANDS: Record<Shell, Set<string>> = {
   bash: new Set(["cd", "pushd", "popd"]),
