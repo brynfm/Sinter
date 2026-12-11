@@ -54,6 +54,8 @@ def _permissions(sinter: Path, system: str) -> dict:
             raise TypeError(f'deny is {type(deny).__name__}')
     except (ValueError, KeyError, TypeError) as error:
         raise Refusal(f'HEAD:{DENY_SOURCE} holds no settings.permissions.deny list ({error!r}).') from error
+    deny = [rule for rule in deny if not (isinstance(rule, str) and '{' in rule)]  # {placeholder}: one value per
+    # machine, none for an organization ({pi_state_rule}, j277 T18); the machine's own install writes those
     python = 'python' if system == 'windows' else 'python3'
     return {'permissions': {'allow': ['mcp__coordinator__sessions',
                                       f'Bash({python} ~/.claude/skills/testing/testing.py *)'], 'deny': deny}}

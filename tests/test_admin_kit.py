@@ -88,6 +88,8 @@ def test_settings_give_the_organization_route_for_every_system(tmp_path):
         assert entry == {'strictKnownMarketplaces': [{'source': 'directory', 'path': folder}]}
         rules = json.loads(files[f'settings/{system}/permissions.json'])['permissions']
         assert 'Read(~/.claude/.credentials.json)' in rules['deny'] and 'mcp__coordinator__sessions' in rules['allow']
+        # j277 T18: a {placeholder} rule has one value per machine, none for an organization's managed settings
+        assert not [rule for rule in rules['deny'] if '{' in rule]
         python = 'python' if system == 'windows' else 'python3'
         assert f'Bash({python} ~/.claude/skills/testing/testing.py *)' in rules['allow']
 

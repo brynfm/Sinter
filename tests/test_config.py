@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from helpers import World
-from sinterlib import config
+from sinterlib import config, placeholders
 
 
 def ctx(world, name='home'):
@@ -16,7 +16,8 @@ def test_placeholders_expand_through_objects_and_lists(tmp_path):
     context = ctx(world)
     home = config.posix(world.home)
     assert context.values == {'claude': f'{home}/.claude', 'home': home, 'python': 'python', 'root': f'{home}/dev',
-                              'sinter': config.posix(world.sinter)}
+                              'sinter': config.posix(world.sinter),
+                              'pi_state_rule': placeholders.pi_state_rule_value(world.env)}
     assert config.expand({'a': ['{root}/Sinter', 7]}, context.values) == {'a': [f'{home}/dev/Sinter', 7]}
     assert config.expand('{sinter}/mods', context.values) == f'{config.posix(world.sinter)}/mods'
 
@@ -26,7 +27,8 @@ def test_a_linux_home_works_on_windows_too(tmp_path):
     world.env = {'HOME': '/home/x'}
     world.machine({'system': 'linux', 'root': '{home}/dev', 'python': 'python3', 'rules': ['one']})
     assert ctx(world).values == {'claude': '/home/x/.claude', 'home': '/home/x', 'python': 'python3',
-                                 'root': '/home/x/dev', 'sinter': config.posix(world.sinter)}
+                                 'root': '/home/x/dev', 'sinter': config.posix(world.sinter),
+                                 'pi_state_rule': placeholders.pi_state_rule_value(world.env)}
 
 
 def test_claude_config_dir_is_honoured(tmp_path):

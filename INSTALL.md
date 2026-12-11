@@ -149,7 +149,7 @@ A files-only list (`cloud`) writes `CLAUDE.md`, skills, agents and `sinter/insta
 | `modelSettings` | `autoCompactWindow` 400000 for opus, fable, sonnet, haiku | all but `cloud` | the conversation size at which a session compacts, per model |
 | `outputStyle` | `"Concise"` | all but `cloud` | shorter answers, so fewer output tokens |
 | `permissions.additionalDirectories` | `["{claude}"]` | `linux-sandbox`, `linux` | sessions may edit the Claude config folder, where handoff notes and Sinter's state live |
-| `permissions.deny` | `["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)"]` | all but `cloud` | sessions never read Claude Code's stored credentials or prompt history |
+| `permissions.deny` | `["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)", "Read({pi_state_rule}/private/**)"]` | all but `cloud` | sessions never read Claude Code's stored credentials or prompt history, nor a private Pi run's folder |
 
 ### Hooks
 

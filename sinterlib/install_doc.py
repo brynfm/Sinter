@@ -27,7 +27,8 @@ REASONS = {
     'permissions.allow': 'sessions write their handoff notes without a prompt',
     'permissions.additionalDirectories': 'sessions may edit the Claude config folder, where handoff notes and '
                                          "Sinter's state live",
-    'permissions.deny': "sessions never read Claude Code's stored credentials or prompt history",
+    'permissions.deny': "sessions never read Claude Code's stored credentials or prompt history, nor a private "
+                        "Pi run's folder",
     'modelSettings': 'the conversation size at which a session compacts, per model',
     'outputStyle': 'shorter answers, so fewer output tokens',
     'skillOverrides': 'off: a skill another installed skill duplicates; name-only: a skill used now and then, listed '

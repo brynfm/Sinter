@@ -46,7 +46,8 @@
     "permissions": {
       "deny": [
         "Read(~/.claude/.credentials.json)",
-        "Read(~/.claude/history*)"
+        "Read(~/.claude/history*)",
+        "Read({pi_state_rule}/private/**)"
       ]
     },
     "enabledPlugins": {
