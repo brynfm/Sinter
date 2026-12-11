@@ -13,14 +13,6 @@ TIMEOUT_MS = 5000
 POSITION = r"() => (document.body.innerText.match(/\d+ of \d+/) || [''])[0]"
 IN_SLIDES = "document.documentElement.classList.contains('slides')"
 CURRENT = "document.querySelector('.slide.current')"
-# Pieces of table-cell code spans (text between <wbr>s, cut after each hyphen or space) that the browser broke over two lines.
-BROKEN_PATHS = r"""(root) => [...root.querySelectorAll('td code')].flatMap(code => [...code.childNodes]
-    .filter(node => node.nodeType === Node.TEXT_NODE).flatMap(node => {
-      const pieces = []; let start = 0;
-      for (const part of node.textContent.split(/(?<=[-\s])/)) { pieces.push([start, start + part.length]); start += part.length; }
-      return pieces.filter(([from, to]) => { const range = document.createRange(); range.setStart(node, from);
-        range.setEnd(node, to); return new Set([...range.getClientRects()].map(rect => Math.round(rect.top))).size > 1; })
-        .map(([from, to]) => node.textContent.slice(from, to)); }))"""
 
 
 def _launch(playwright):
@@ -138,17 +130,6 @@ def test_no_slide_of_the_real_page_overflows_its_frame(slides):
             title = slides.evaluate(f"() => {CURRENT}.querySelector('h2, .slide-title').textContent")
             overflowing.append(f'{number}: {title} ({sizes[0]} > {sizes[1]})')
     assert overflowing == []
-
-
-def test_table_paths_wrap_only_at_a_folder_or_hyphen(slides):
-    total = total_of(slides)
-    broken = []
-    for number in range(1, total + 1):
-        if number > 1:
-            press_until(slides, 'ArrowRight', f'{number} of {total}')
-        broken += slides.evaluate(f'() => ({BROKEN_PATHS})({CURRENT})')
-    assert slides.evaluate("document.querySelectorAll('td code wbr').length") > 0
-    assert broken == []
 
 
 def test_reduced_motion_has_no_transitions(browser):

@@ -1,5 +1,5 @@
-"""Source collectors of the guide page (spec docs/2026-12-11-j454-guide-page-design.md, "Sources"): read README
-sections, machine skill lists, SKILL.md descriptions, the stacks INDEX, core roles and design tokens into plain data.
+"""Source collectors of the guide page (spec docs/2026-12-11-j454-guide-page-design.md, "Sources"): read the README
+intro, machine skill lists, SKILL.md descriptions, the stacks INDEX, core roles and design tokens into plain data.
 Every read normalises CRLF to LF; a missing or unreadable source -> Refusal naming file + heading/line. Order is
 source order or sorted, never set iteration. Rendering lives in guide_markdown / the page builder."""
 import ast
@@ -18,7 +18,7 @@ STACKS_DIR = Path('skills/stacks/skill')
 TOKENS_FILE = Path('mods/design-system/sinter/build/tokens.css')
 
 # README heading -> guide section heading (id = slug(text)); None = not in the guide, cited as README.md, "<heading>".
-# Task 4's guide/source.md `##` headings equal these texts.
+# For cross-references in the README intro; guide/source.md `##` headings equal these texts.
 GUIDE_SECTIONS: dict[str, str | None] = {
     'Where it runs': 'Where it runs',
     'Install': 'Installing',
@@ -61,27 +61,6 @@ def _headings(lines: list[str]) -> list[tuple[int, int, str]]:
         elif not fenced and (match := HEADING.match(line)):
             found.append((index, len(match.group(1)), match.group(2)))
     return found
-
-
-def _trimmed(lines: list[str], start: int, end: int) -> tuple[str, int]:
-    while start < end and not lines[start].strip():
-        start += 1
-    while end > start and not lines[end - 1].strip():
-        end -= 1
-    return '\n'.join(lines[start:end]), start + 1
-
-
-def readme_section(sinter: Path, heading: str) -> Section:
-    """The `##`/`###` README section with exactly this heading: body to the next heading of the same or higher level."""
-    lines = read_text(sinter / README).split('\n')
-    found = _headings(lines)
-    for position, (index, level, text) in enumerate(found):
-        if level in (2, 3) and text == heading:
-            end = next((later for later, lower, _ in found[position + 1:] if lower <= level), len(lines))
-            body, first_line = _trimmed(lines, index + 1, end)
-            return Section(heading, level, body, first_line)
-    raise Refusal(f'{README} has no "## {heading}" or "### {heading}" heading. The guide pulls that section: '
-                  f'restore the heading or update the section list in sinterlib/guide_sources.py.')
 
 
 def readme_intro(sinter: Path) -> Section:

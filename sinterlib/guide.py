@@ -2,7 +2,9 @@
 one self-contained `guide/index.html` (scroll mode, slide mode); `sinter.py guide` writes, checks or opens it.
 
 source.md: `# ` title (first heading), `## ` hand sections (id = slug of the text), `<!-- generated: NAME -->` a block of
-BLOCKS, `<!-- slide -->` a new slide; anything else is Markdown for guide_markdown.render. A Refusal writes nothing."""
+BLOCKS, `<!-- slide -->` a new slide; anything else is Markdown for guide_markdown.render. A HAND_LISTS marker is
+followed on the next line by its hand list, "- `name`: line" per skill or stack (d182: people-facing lines, checked
+against the source names); the parser takes it, never renders it as prose. A Refusal writes nothing."""
 import html
 import os
 import re
@@ -22,34 +24,16 @@ README = sources.README
 WRITE_COMMAND = 'python sinter.py guide --write'
 GENERATED = re.compile(r'<!--\s*generated:\s*(\S+?)\s*-->')
 SLIDE = re.compile(r'<!--\s*slide\s*-->')
-HEADING_LINE = re.compile(r'<h[34][ >]')
-HEADING_TEXT = re.compile(r'^<h[34][^>]*>(.*)</h[34]>$', re.M)
+HAND_ITEM = re.compile(r'- `([^`]+)`: (\S.*)')
 CONSOLE_BROWSERS = ('lynx', 'w3m', 'links', 'elinks', 'www-browser')
 RESERVED_IDS = ('slides',)  # page.js: `#slides` = slide mode
 
 # Items per slide in slide mode (list blocks: one item = one `<li>`; types: one item = one area). Scroll mode unchanged.
-SLIDE_ITEMS: dict[str, int] = {'roles': 12, 'skills': 4, 'statuses': 8, 'types': 3}
-# Body rows per slide for a README table: a longer table shows whole in scroll mode, split (header repeated) in slides.
-TABLE_ROWS = 3
+# One section ~ one slide; types split at an area (all areas on one slide overflow the 960x540 frame; guide-browser
+# checks overflow).
+SLIDE_ITEMS: dict[str, int] = {'roles': 12, 'skills': 10, 'statuses': 8, 'types': 4}
 # Continued slides of these blocks name what they list after the section title ("What day one gives you: skills").
 BLOCK_TITLES: dict[str, str] = {'skills': 'skills'}
-
-
-def _readme_html(section: sources.Section) -> str:
-    """A whole README section, its own heading kept: `##` -> h3, `###` -> h4; ids prefixed `readme-`."""
-    body = sources.cross_references(section.body, README, section.first_line)
-    level = section.level + 1
-    title = inline(section.heading, README, '../', section.first_line - 1)
-    heading = f'<h{level} id="readme-{slug(section.heading)}">{title}</h{level}>'
-    return heading + '\n' + render(body, README, link_prefix='../', first_line=section.first_line,
-                                   id_prefix='readme-', heading_offset=1)
-
-
-def _readme_block(*headings: str) -> Callable[[Path], tuple[str, str]]:
-    def collect(sinter: Path) -> tuple[str, str]:
-        label = README + ', ' + ', '.join(f'"{heading}"' for heading in headings)
-        return label, '\n'.join(_readme_html(sources.readme_section(sinter, heading)) for heading in headings)
-    return collect
 
 
 def _intro(sinter: Path) -> tuple[str, str]:
@@ -63,30 +47,55 @@ def _roles(sinter: Path) -> tuple[str, str]:
     return f'{sources.ROLES_FILE.as_posix()}, CORE_ROLE_NAMES', '\n'.join(['<ul class="inline">', *items, '</ul>'])
 
 
-def _skills(sinter: Path) -> tuple[str, str]:
-    items = []
-    for skill in sources.skills(sinter):
+HandList = list[tuple[int, str]]  # (source.md line number, line) of a block's hand list; empty for other blocks
+
+
+def _hand_lines(block: str, marker: int, items: HandList, names: list[str], kind: str) -> dict[str, str]:
+    """name -> rendered hand line; every source name has exactly one line, every line a source name."""
+    found: dict[str, str] = {}
+    for number, line in items:
+        match = HAND_ITEM.fullmatch(line.rstrip())
+        if not match:
+            raise Refusal(f'{SOURCE} line {number}: "{line.strip()[:80]}" is not "- `name`: line" in the {block} list. '
+                          f'Write each {kind} on one line in that shape.')
+        name, text = match.groups()
+        if name in found:
+            raise Refusal(f'{SOURCE} line {number}: a second line for `{name}` in the {block} list. Remove one.')
+        if name not in names:
+            raise Refusal(f'{SOURCE} line {number}: `{name}` is not a {kind} Sinter has; remove it.')
+        found[name] = inline(text, SOURCE, '', number)
+    for name in names:
+        if name not in found:
+            raise Refusal(f'{SOURCE} line {marker}: no line for `{name}`: add a line for `{name}` under '
+                          f'<!-- generated: {block} --> in {SOURCE}.')
+    return found
+
+
+def _skills(sinter: Path, marker: int, items: HandList) -> tuple[str, str]:
+    found = sources.skills(sinter)
+    lines = _hand_lines('skills', marker, items, [skill.name for skill in found], 'skill on a machine list')
+    rows = []
+    for skill in found:
         note = f' <span class="note">not on: {html.escape(", ".join(skill.missing_on))}</span>' if skill.missing_on else ''
-        description = html.escape(' '.join(skill.description.split()))
-        items.append(f'<li><code>{html.escape(skill.name)}</code>: {description}{note}</li>')
-    return 'machines/*.json skills, skills/<name>/skill/SKILL.md descriptions', '\n'.join(['<ul>', *items, '</ul>'])
+        rows.append(f'<li><code>{html.escape(skill.name)}</code>: {lines[skill.name]}{note}</li>')
+    return f'machines/*.json skills, {SOURCE} lines', '\n'.join(['<ul>', *rows, '</ul>'])
 
 
-def _types(sinter: Path) -> tuple[str, str]:
-    lines = []
-    for area in sources.stack_areas(sinter):
+def _types(sinter: Path, marker: int, items: HandList) -> tuple[str, str]:
+    areas = sources.stack_areas(sinter)
+    lines = _hand_lines('types', marker, items, [stack.name for area in areas for stack in area.stacks],
+                        f'stack in {(sources.STACKS_DIR / "INDEX.md").as_posix()}')
+    rows = []
+    for area in areas:
         if not area.stacks:
             continue  # pieces only: nothing to list, and an empty heading says nothing
-        counts = [f'{len(area.stacks)} stack{"" if len(area.stacks) == 1 else "s"}']
-        if area.pieces:
-            counts.append(f'{area.pieces} piece{"" if area.pieces == 1 else "s"}')
         name = area.name[:1].upper() + area.name[1:]  # sentence case; INDEX keeps its ids
-        lines.append(f'<h3>{html.escape(name)} <span class="count">{", ".join(counts)}</span></h3>')
-        lines.append('<ul>')
-        lines.extend(f'<li><code>{html.escape(stack.name)}</code>, {html.escape(stack.status)}: '
-                     f'{html.escape(stack.line)}</li>' for stack in area.stacks)
-        lines.append('</ul>')
-    return (sources.STACKS_DIR / 'INDEX.md').as_posix(), '\n'.join(lines)
+        rows.extend([f'<h3>{html.escape(name)}</h3>', '<ul>'])
+        rows.extend(f'<li><code>{html.escape(stack.name)}</code> '
+                    f'<span class="note">{html.escape(stack.status)}</span>: {lines[stack.name]}</li>'
+                    for stack in area.stacks)
+        rows.append('</ul>')
+    return f'{(sources.STACKS_DIR / "INDEX.md").as_posix()}, {SOURCE} lines', '\n'.join(rows)
 
 
 def _statuses(sinter: Path) -> tuple[str, str]:
@@ -95,71 +104,39 @@ def _statuses(sinter: Path) -> tuple[str, str]:
     return f'{(sources.STACKS_DIR / "SKILL.md").as_posix()}, Statuses', '\n'.join(['<ul>', *items, '</ul>'])
 
 
-# Block name -> (source label, HTML). README blocks keep every paragraph, list, table and subsection of their section.
-BLOCKS: dict[str, Callable[[Path], tuple[str, str]]] = {
-    'intro': _intro,
-    'worth': _readme_block('Is it worth installing?'),
-    'gives': _readme_block('What it gives you'),
-    'contents': _readme_block('What is in it'),
-    'runs': _readme_block('Where it runs'),
-    'install': _readme_block('Install'),
-    'using': _readme_block('Using it'),
-    'roles': _roles,
+def _sources_only(collect: Callable[[Path], tuple[str, str]]) -> Callable[[Path, int, HandList], tuple[str, str]]:
+    return lambda sinter, marker, items: collect(sinter)
+
+
+# Block name -> (source label, HTML), from the Sinter folder, the marker's line and its hand list.
+BLOCKS: dict[str, Callable[[Path, int, HandList], tuple[str, str]]] = {
+    'intro': _sources_only(_intro),
+    'roles': _sources_only(_roles),
     'skills': _skills,
     'types': _types,
-    'statuses': _statuses,
-    'daily': _readme_block('Every day', 'Updates are proven on one machine first', 'Removing Sinter'),
+    'statuses': _sources_only(_statuses),
 }
+HAND_LISTS = ('skills', 'types')
 
 
 def _chunks(items: list, size: int) -> list:
     return [items[start:start + size] for start in range(0, len(items), size)] or [[]]
 
 
-def _table_parts(lines: list[str]) -> list[str]:
-    """One README part, its tables over TABLE_ROWS rows split: the whole table for scroll mode (`scroll-only`), then
-    TABLE_ROWS-row pieces with the header repeated for slides (`slide-only`), each piece after the first a new part."""
-    parts: list[list[str]] = [[]]
-    index = 0
-    while index < len(lines):
-        if lines[index] != '<table>':
-            parts[-1].append(lines[index])
-            index += 1
-            continue
-        end = lines.index('</table>', index)
-        header, rows = lines[index + 1], lines[index + 2:end]
-        if len(rows) <= TABLE_ROWS:
-            parts[-1].extend(lines[index:end + 1])
-        else:
-            parts[-1].extend(['<table class="scroll-only">', header, *rows, '</table>'])
-            for number, chunk in enumerate(_chunks(rows, TABLE_ROWS)):
-                if number:
-                    parts.append([])
-                parts[-1].extend(['<table class="slide-only">', header, *chunk, '</table>'])
-        index = end + 1
-    return ['\n'.join(part) for part in parts]
-
-
 def _slide_parts(name: str, body: str) -> list[str]:
-    """A block's HTML cut into slide parts: list blocks by SLIDE_ITEMS; README blocks at a heading once the part holds
-    one (a lead paragraph rides with the first subsection), long tables by TABLE_ROWS."""
+    """A block's HTML cut into slide parts by SLIDE_ITEMS (a list by `<li>`, types by area); other blocks whole."""
+    if name not in SLIDE_ITEMS:
+        return [body]
     lines = body.split('\n')
-    if name in SLIDE_ITEMS:
-        size = SLIDE_ITEMS[name]
-        if lines[0].startswith('<ul') and lines[-1] == '</ul>':
-            return ['\n'.join([lines[0], *chunk, lines[-1]]) for chunk in _chunks(lines[1:-1], size)]
-        groups: list[list[str]] = []
-        for line in lines:
-            if line.startswith('<h3') or not groups:
-                groups.append([])
-            groups[-1].append(line)
-        return ['\n'.join(line for group in chunk for line in group) for chunk in _chunks(groups, size)]
-    parts: list[list[str]] = [[]]
+    size = SLIDE_ITEMS[name]
+    if lines[0].startswith('<ul') and lines[-1] == '</ul>':
+        return ['\n'.join([lines[0], *chunk, lines[-1]]) for chunk in _chunks(lines[1:-1], size)]
+    groups: list[list[str]] = []
     for line in lines:
-        if HEADING_LINE.match(line) and any(HEADING_LINE.match(earlier) for earlier in parts[-1]):
-            parts.append([])
-        parts[-1].append(line)
-    return [piece for part in parts for piece in _table_parts(part)]
+        if line.startswith('<h3') or not groups:
+            groups.append([])
+        groups[-1].append(line)
+    return ['\n'.join(line for group in chunk for line in group) for chunk in _chunks(groups, size)]
 
 
 class _Section:
@@ -188,28 +165,18 @@ class _Section:
             self.slides[-1].append(rendered)
         self.prose = []
 
-    def add_block(self, name: str, sinter: Path) -> None:
+    def add_block(self, name: str, sinter: Path, marker: int, items: HandList) -> None:
         self.flush()
-        label, body = BLOCKS[name](sinter)
-        # README heading = this section's heading (same slug, or GUIDE_SECTIONS maps it here): said once.
-        same = {self.anchor} | {slug(readme) for readme, target in sources.GUIDE_SECTIONS.items()
-                                if target and slug(target) == self.anchor}
-        if any(body.startswith(f'<h3 id="readme-{anchor}">') for anchor in sorted(same)):
-            body = body.split('\n', 1)[1] if '\n' in body else ''
+        label, body = BLOCKS[name](sinter, marker, items)
         attribute = html.escape(label, quote=True)
-        subsection = ''  # last heading text seen: a part that opens without one continues it ("...: What code enforces")
         for index, part in enumerate(_slide_parts(name, body)):
             if index:
-                opens_with_heading = HEADING_LINE.match(part) is not None
-                self.new_slide(BLOCK_TITLES.get(name, '') if opens_with_heading or not subsection else subsection)
+                self.new_slide(BLOCK_TITLES.get(name, ''))
                 self.slides[-1].append(f'<div class="block continued" data-source="{attribute}">')
             else:
                 self.slides[-1].append(f'<!-- generated: {name}, source: {label} -->')
                 self.slides[-1].append(f'<div class="block" data-source="{attribute}">')
             self.slides[-1].extend([part, '</div>'])
-            headings = HEADING_TEXT.findall(part)
-            if headings:
-                subsection = html.unescape(re.sub(r'<[^>]+>', '', headings[-1]))
 
     def html(self) -> str:
         self.flush()
@@ -220,7 +187,11 @@ class _Section:
 def _parse(sinter: Path) -> tuple[str, list[_Section]]:
     text = sources.read_text(sinter / SOURCE, f'Restore {SOURCE}: the guide page is built from it.')
     title, sections = None, []
-    for number, line in enumerate(text.split('\n'), 1):
+    lines = text.split('\n')
+    index = 0
+    while index < len(lines):
+        line, number = lines[index], index + 1
+        index += 1
         stripped = line.strip()
         if line.startswith('# '):
             if title is not None or sections:
@@ -244,7 +215,15 @@ def _parse(sinter: Path) -> tuple[str, list[_Section]]:
             if name not in BLOCKS:
                 raise Refusal(f'{SOURCE} line {number}: unknown generated block "{name}". Known: '
                               f'{", ".join(sorted(BLOCKS))}; fix the marker or add the block to sinterlib/guide.py.')
-            sections[-1].add_block(name, sinter)
+            items: HandList = []
+            if name in HAND_LISTS:
+                if index >= len(lines) or not lines[index].startswith('- '):
+                    raise Refusal(f'{SOURCE} line {number}: <!-- generated: {name} --> needs its hand list on the next '
+                                  f'line, one "- `name`: line" each, no blank line between. Add the list.')
+                while index < len(lines) and lines[index].strip():  # to a blank line or the end
+                    items.append((index + 1, lines[index]))
+                    index += 1
+            sections[-1].add_block(name, sinter, number, items)
         elif slide:
             sections[-1].new_slide()
         else:
@@ -258,9 +237,9 @@ def _check_anchors(page: str) -> None:
     problems = guide_page.anchor_problems(page)
     if problems:
         raise Refusal(f'The guide page would be broken: {"; ".join(problems)}. Ids come from headings in {SOURCE} '
-                      f'(section ids = heading slugs) and README blocks (ids start "readme-"); an in-page link comes '
-                      f'from a hand link [text](#id) in {SOURCE} or a README cross-reference (GUIDE_SECTIONS in '
-                      f'sinterlib/guide_sources.py). Fix that source.')
+                      f'(section ids = heading slugs); an in-page link comes from a hand link [text](#id) in {SOURCE} '
+                      f'or a cross-reference in the README intro (GUIDE_SECTIONS in sinterlib/guide_sources.py). '
+                      f'Fix that source.')
 
 
 def generate(sinter: Path) -> str:

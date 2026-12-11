@@ -8,29 +8,63 @@ Sinter is for people who run Claude Code on real projects and want work proven b
 
 ## Is it worth installing
 
-<!-- generated: worth -->
+- Some checks are code, so they hold whatever the model decides: a guard refuses commands that once filled a disk or slowed a machine for hours, and caps how much a helper agent can load.
+- The rest is advice: written rules the model is asked to follow. Setup lets you drop the ones you do not share.
+- Install shows its plan and changes nothing until you approve it. It backs up what it replaces, and uninstall puts your own files back.
+- The session team keeps each session on its own part, but it uses more tokens in total than one long chat.
+- Plugins do not load in a sandboxed session or on the web, so the guard is missing there.
+
+The evidence for each check, the measured costs and the limits are in the README, under [Is it worth installing?](../README.md#is-it-worth-installing).
 
 ## What day one gives you
 
-<!-- generated: gives -->
+- A team of sessions for each project, with a coordinator and a board that shows what needs you.
+- Checks before anything is called done: tests run when a change could affect them, and the full suite at milestones.
+- Independent reviews of specs, plans and finished work, more of them where a mistake would cost more.
+- Guards against unsafe commands, and setup never reads your login or credential files.
+- The same rules, skills and settings on every machine you install it on.
 
 <!-- slide -->
 
-<!-- generated: contents -->
-
-<!-- slide -->
-
-The skills each machine gets. A skill is a written method Claude follows for one kind of work; the text beside each name is the description Claude reads when it decides whether the skill fits.
+The skills each machine gets. A skill is a written method Claude follows for one kind of work.
 
 <!-- generated: skills -->
+- `backup`: finds what a project could lose, plans its backup and proves a restore works.
+- `design-systems`: gives a project a shared look: colours, type, spacing and tone.
+- `knowledge`: records what was learned and decided, so later sessions can find it.
+- `new-project`: sets up a project, its checks and its session team from the first day.
+- `private-data`: makes a stand-in for confidential data on your PC, so Claude builds on the stand-in.
+- `production-change`: writes a change request and runbook for a production system, with a gate at each step.
+- `project-analysis`: takes a need to a decision: requirements, a fair comparison of options, costs and a recommendation.
+- `project-design`: turns a chosen option into a design across sessions, then into ordered build tasks.
+- `project-report`: writes a status report on your projects for people outside the sessions.
+- `project-tracker`: copies a project into a tracker such as Jira or Asana, and reports what colleagues changed there.
+- `redesign-page`: redesigns a page of a Dash app from a mockup, through one shared set of styles.
+- `routine`: saves a task that repeats as a routine, with a check that proves each run.
+- `security-test`: tests a web app you run: attack scans on a local copy only, read-only checks on the live site.
+- `sessions`: finds the session that owns a piece of work, passes work between sessions and runs the coordinator.
+- `stacks`: suggests languages, tools and hosting for a project, with the pros and cons of each.
+- `testing`: gives a project a test map, so a change runs only the tests it can affect.
+- `token-audit`: reports where tokens go and what wastes them; it changes nothing.
+- `toolbox`: points a project at vetted outside tools, such as browser automation or binary analysis.
+- `website`: builds or checks a public web page: honest content, no generated look, a checker run until clean.
 
 ## Where it runs
 
-<!-- generated: runs -->
+- Everything, the session team included: Claude Code in a terminal, in VS Code or in the desktop app's Code tab, on Windows, macOS and Linux, and in Coder workspaces.
+- Most skills, as a pack: Claude chat and Claude Code on the web. There is no session team there.
+- Skills, rules and a small guard: Google Antigravity.
+
+The full table, with what each place leaves out: the README, [Where it runs](../README.md#where-it-runs).
 
 ## Installing
 
-<!-- generated: install -->
+1. Install Git and Claude Code. Setup tells you if Python is missing.
+1. Clone Sinter, or unpack a zip, into a folder you keep: Claude Code reads parts of it every time.
+1. Open Claude Code in that folder and say "set up Sinter on this machine".
+1. Answer its questions one at a time, read the plan it shows, and say yes.
+
+Step by step, for a machine with no session to run it: [INSTALL.md](../INSTALL.md).
 
 <!-- slide -->
 
@@ -48,7 +82,9 @@ Jobs, decisions and handovers are recorded, so work carries over a restart or a 
 
 <!-- slide -->
 
-<!-- generated: using -->
+- New project: in an empty folder, say "new project". Sinter sets up the coordinator, the board and the core sessions.
+- Existing project: run `/sessions`. It sets the project up and names the sessions to open.
+- The board sits in VS Code's side bar and shows each session, what it is doing and what needs you. Without VS Code, it opens in a browser.
 
 ## A day's work
 
@@ -63,6 +99,15 @@ Jobs, decisions and handovers are recorded, so work carries over a restart or a 
 The `new-project` skill sets a project up from its first day. The `stacks` skill suggests the languages and tools, grouped by kind of project:
 
 <!-- generated: types -->
+- `local-data-web-app`: a small data app with charts and tables that runs on your own machine.
+- `public-web-site`: a web site or web app that many people use.
+- `local-desktop-app`: a desktop app; so far only proven as a local web app in the browser.
+- `unreal-multiplayer-game`: a multiplayer game in Unreal Engine.
+- `claude-tooling`: tools and add-ons for Claude sessions.
+- `media-production`: trailers, stills and posts for a project's audience.
+- `dashboard`: figures read at a glance, made once or refreshed.
+- `presentation`: slides for a meeting or to send.
+- `recurring-report`: a report made again on a rhythm, from daily to yearly.
 
 <!-- slide -->
 
@@ -88,4 +133,10 @@ How proven each stack is:
 
 ## Updating and undoing
 
-<!-- generated: daily -->
+- Update: pull the new Sinter into your folder, then run the install again. It shows what would change before it changes anything.
+- Every install backs up what it replaces first, and checks itself when it is done.
+- Undo the last install: `sinter.py rollback`. A file you edited since is kept, and rollback names it.
+- Remove Sinter: `sinter.py uninstall`. It puts your own settings back and lists what you remove yourself.
+- The shared repository gets only versions that one test machine has installed cleanly first.
+
+Every command and option: the README, [Every day](../README.md#every-day), [Updates are proven on one machine first](../README.md#updates-are-proven-on-one-machine-first) and [Removing Sinter](../README.md#removing-sinter).

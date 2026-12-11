@@ -17,12 +17,20 @@ import pytest
 from helpers import ROOT, installer
 from sinterlib import config, guide, guide_page, guide_sources
 from sinterlib.config import Refusal
-from sinterlib.guide_markdown import slug
 
 COPIED = ('README.md', 'INSTALL.md', 'AGENTS.md', 'mods/README.md', 'skills/stacks/skill/INDEX.md',
           'skills/stacks/skill/SKILL.md', 'skills/sessions/skill/sessions_base.py',
           'mods/design-system/sinter/build/tokens.css')
-FIXTURE = '''# Sinter guide
+SKILL_NAMES = [skill.name for skill in guide_sources.skills(ROOT)]
+STACK_NAMES = [stack.name for area in guide_sources.stack_areas(ROOT) for stack in area.stacks]
+
+
+def hand_list(names) -> str:
+    return '\n'.join(f'- `{name}`: a line for `{name}` with R&D.' for name in names)
+
+
+SKILLS_LIST, TYPES_LIST = hand_list(SKILL_NAMES), hand_list(STACK_NAMES)
+FIXTURE = f'''# Sinter guide
 
 ## Sinter in one page
 
@@ -32,25 +40,24 @@ It is for people who want work proven by checks. Read `README.md` for more.
 
 ## Is it worth installing
 
-<!-- generated: worth -->
+- Checks are code.
 
 ## What day one gives you
 
-<!-- generated: gives -->
+- A team of sessions.
 
 <!-- slide -->
 
-<!-- generated: contents -->
+The skills each machine gets.
 
 <!-- generated: skills -->
+{SKILLS_LIST}
 
 ## Where it runs
 
-<!-- generated: runs -->
+- Everywhere Claude Code runs.
 
 ## Installing
-
-<!-- generated: install -->
 
 The steps without a session: [the install guide](../INSTALL.md).
 
@@ -60,17 +67,18 @@ Core roles:
 
 <!-- generated: roles -->
 
-<!-- generated: using -->
-
 ## Project types
 
 <!-- generated: types -->
+{TYPES_LIST}
+
+<!-- slide -->
 
 <!-- generated: statuses -->
 
 ## Updating and undoing
 
-<!-- generated: daily -->
+- Run the install again.
 '''
 
 
@@ -174,86 +182,72 @@ def test_ids_unique_and_nav_matches(folder):
     assert page.count('<h1>') == 1 and '<h1>Sinter guide</h1>' in page
 
 
-def test_block_headings_kept_unless_section(folder):
-    page = guide.generate(folder)
-    assert 'id="readme-where-it-runs"' not in page  # same slug as its hand section: dropped
-    assert 'id="readme-install"' not in page  # GUIDE_SECTIONS maps Install to the Installing section: dropped
-    for heading in ('Every day', 'Updates are proven on one machine first', 'Removing Sinter', 'What it gives you'):
-        assert f'<h3 id="readme-{guide.slug(heading)}">{heading}</h3>' in page
-    assert '<h4 id="readme-what-code-enforces">What code enforces</h4>' in page
-    assert '<h4 id="readme-limits">Limits</h4>' in page
-    assert '<a href="../INSTALL.md">' in page and '<a href="#where-it-runs">Where it runs</a>' in page
+def block_of(page: str, name: str) -> tuple[str, str]:
+    """(source label, HTML of every part) of a generated block on the page."""
+    label = html.unescape(re.search(rf'<!-- generated: {name}, source: (.*?) -->', page).group(1))
+    attribute = re.escape(html.escape(label, quote=True))
+    parts = re.findall(rf'<div class="block(?: continued)?" data-source="{attribute}">\n(.*?)\n</div>', page, re.S)
+    return label, '\n'.join(parts)
 
 
 def test_block_names_source(folder):
     page = guide.generate(folder)
-    assert set(guide.BLOCKS) == {'intro', 'worth', 'gives', 'contents', 'runs', 'install', 'using', 'roles', 'skills',
-                                 'types', 'statuses', 'daily'}
-    for name, collect in guide.BLOCKS.items():
-        label, body = collect(folder)
+    assert set(guide.BLOCKS) == {'intro', 'roles', 'skills', 'types', 'statuses'}
+    for name in guide.BLOCKS:
+        label, body = block_of(page, name)
         assert label and '--' not in label and body.strip()
         attribute = guide.html.escape(label, quote=True)
-        assert f'<!-- generated: {name}, source: {label} -->' in page
         assert f'<div class="block" data-source="{attribute}">' in page
     blocks = re.findall(r'<div class="block[^"]*"([^>]*)>', page)
     assert blocks and all(' data-source="' in attributes for attributes in blocks)
-    assert guide.BLOCKS['worth'](folder)[0] == 'README.md, "Is it worth installing?"'
+    assert '<a href="../INSTALL.md">' in page
 
 
-def test_description_escaped_not_rendered(folder):
+def test_hand_lines_rendered_inline_not_as_prose(folder):
     page = guide.generate(folder)
-    assert 'p&lt;id&gt;' in page and 'p<id>' not in page
-    assert '<code>new-project</code>' in page
+    skills = block_of(page, 'skills')[1]
+    assert skills.count('<li>') == len(SKILL_NAMES)
+    assert '<li><code>new-project</code>: a line for <code>new-project</code> with R&amp;D.' in skills
+    assert '- `' not in page  # the list is consumed, never rendered as Markdown text
+    stack = STACK_NAMES[0]
+    status = next(item.status for area in guide_sources.stack_areas(ROOT) for item in area.stacks if item.name == stack)
+    assert (f'<li><code>{stack}</code> <span class="note">{status}</span>: a line for <code>{stack}</code> '
+            f'with R&amp;D.</li>') in block_of(page, 'types')[1]
+
+
+def test_skills_in_source_order_with_machine_note(tmp_path):
+    reordered = FIXTURE.replace(SKILLS_LIST, hand_list(reversed(SKILL_NAMES)))
+    folder = copy_of_sinter(tmp_path / 'sinter', reordered)
+    write(folder / 'machines' / 'zz-small.json', '{"system": "zz-small", "skills": ["backup"]}')
+    skills = block_of(guide.generate(folder), 'skills')[1]
+    assert re.findall(r'<li><code>([^<]+)</code>:', skills) == SKILL_NAMES
+    assert '<span class="note">not on: zz-small</span></li>' in skills
 
 
 def test_slide_split_marker(folder):
-    page = guide.generate(folder)
-    slides = slides_of(page, 'what-day-one-gives-you')
-    assert 'id="readme-what-it-gives-you"' in slides[0] and 'id="readme-what-is-in-it"' not in slides[0]
-    assert 'id="readme-what-is-in-it"' in slides[1]
+    slides = slides_of(guide.generate(folder), 'project-types')
+    assert 'data-source="skills/stacks/skill/INDEX.md' in slides[0] and 'SKILL.md, Statuses' not in slides[0]
+    statuses = [slide for slide in slides if 'SKILL.md, Statuses' in slide]
+    assert len(statuses) == 1 and 'INDEX.md' not in statuses[0]  # the marker opened a slide of its own
 
 
 def test_slide_items_split_large_block(folder, monkeypatch):
     monkeypatch.setitem(guide.SLIDE_ITEMS, 'skills', 5)
     page = guide.generate(folder)
-    count = len(guide.BLOCKS['skills'](folder)[1].split('<li>')) - 1
-    label = guide.html.escape(guide.BLOCKS['skills'](folder)[0], quote=True)
+    label = html.escape(block_of(page, 'skills')[0], quote=True)
     parts = [slide for slide in slides_of(page, 'what-day-one-gives-you') if f'data-source="{label}"' in slide]
     blocks = [re.search(rf'data-source="{re.escape(label)}">\n(.*?)\n</div>', part, re.S).group(1) for part in parts]
-    assert len(parts) == -(-count // 5) > 1
-    assert sum(block.count('<li>') for block in blocks) == count
+    assert len(parts) == -(-len(SKILL_NAMES) // 5) > 1
+    assert sum(block.count('<li>') for block in blocks) == len(SKILL_NAMES)
     assert all(block.count('<li>') <= 5 for block in blocks)
-    worth = slides_of(page, 'is-it-worth-installing')  # one slide per README ### subsection
-    subsections = guide.sources.readme_section(folder, 'Is it worth installing?').body.count('\n### ')
-    assert subsections > 1 and sum(1 for slide in worth if '<h4 ' in slide) == subsections
-    assert all(slide.count('<h4 ') <= 1 for slide in worth)
 
 
-def test_lead_rides_with_first_subsection(folder):
-    worth = slides_of(guide.generate(folder), 'is-it-worth-installing')
-    assert '<p>For a person' in worth[0] and '<h4 id="readme-what-code-enforces">' in worth[0]
+def test_real_skills_take_two_slides():
+    assert -(-len(SKILL_NAMES) // guide.SLIDE_ITEMS['skills']) == 2
 
 
-def test_table_split_by_rows_header_repeated(folder):
-    page = guide.generate(folder)
-    assert guide.TABLE_ROWS >= 1
-    for section_id in ('is-it-worth-installing', 'where-it-runs'):
-        slides = slides_of(page, section_id)
-        full = re.findall(r'<table class="scroll-only">\n(.*?)\n</table>', section_of(page, section_id), re.S)
-        assert full, section_id  # scroll mode: the whole table, once
-        rows = full[0].count('<tr><td>')
-        assert rows > guide.TABLE_ROWS
-        chunks = [chunk for slide in slides
-                  for chunk in re.findall(r'<table class="slide-only">\n(.*?)\n</table>', slide, re.S)]
-        assert all(slide.count('<table class="slide-only">') <= 1 for slide in slides)
-        first_table = chunks[:-(-rows // guide.TABLE_ROWS)]
-        assert len(first_table) == -(-rows // guide.TABLE_ROWS)
-        assert all(chunk.startswith('<thead>') and chunk.count('<tr><td>') <= guide.TABLE_ROWS for chunk in first_table)
-        assert sum(chunk.count('<tr><td>') for chunk in first_table) == rows
-
-
-def test_types_areas_sentence_case_counts_no_empty(folder):
-    body = guide.BLOCKS['types'](folder)[1]
+def test_types_areas_sentence_case_no_counts_no_empty(folder):
+    body = block_of(guide.generate(folder), 'types')[1]
     areas = guide_sources.stack_areas(folder)
     assert any(not area.stacks and area.pieces for area in areas)  # the INDEX holds an area with pieces only
     for area in areas:
@@ -261,31 +255,79 @@ def test_types_areas_sentence_case_counts_no_empty(folder):
         if not area.stacks:
             assert f'<h3>{name}' not in body and f'<h3>{area.name}' not in body
             continue
-        count = f'{len(area.stacks)} stack{"" if len(area.stacks) == 1 else "s"}'
-        if area.pieces:
-            count += f', {area.pieces} piece{"" if area.pieces == 1 else "s"}'
-        assert f'<h3>{name} <span class="count">{count}</span></h3>' in body
+        assert f'<h3>{name}</h3>' in body
+    assert 'class="count"' not in body
     lines = body.split('\n')
     assert all(lines[index + 1] == '<ul>' for index, line in enumerate(lines) if line.startswith('<h3>'))
 
 
 def test_continued_skill_slides_titled(folder):
-    slides = slides_of(guide.generate(folder), 'what-day-one-gives-you')
-    label = html.escape(guide.BLOCKS['skills'](folder)[0], quote=True)
+    page = guide.generate(folder)
+    slides = slides_of(page, 'what-day-one-gives-you')
+    label = html.escape(block_of(page, 'skills')[0], quote=True)
     continued = [slide for slide in slides if f'<div class="block continued" data-source="{label}">' in slide]
     assert continued and all('<p class="slide-title">What day one gives you: skills</p>' in slide for slide in continued)
 
 
-def test_continued_table_slides_carry_subsection(folder):
-    slides = slides_of(guide.generate(folder), 'is-it-worth-installing')
-    heading, checked = '', 0
-    for slide in slides:
-        found = re.findall(r'<h4 id="[^"]*">(.*?)</h4>', slide)
-        if '<div class="block continued"' in slide and not found:
-            assert f'<p class="slide-title">Is it worth installing: {heading}</p>' in slide, heading
-            checked += 1
-        heading = re.sub(r'<[^>]+>', '', found[-1]) if found else heading
-    assert checked and heading
+# Hand lists: each Refusal names guide/source.md, the line and what to do; nothing is written.
+
+def refusal_with(tmp_path, source: str) -> str:
+    folder = copy_of_sinter(tmp_path / 'sinter', source)
+    with pytest.raises(Refusal) as caught:
+        guide.generate(folder)
+    return str(caught.value)
+
+
+def marker_line(source: str, name: str) -> int:
+    return source.split('\n').index(f'<!-- generated: {name} -->') + 1
+
+
+@pytest.mark.parametrize('name, listed', [('skills', SKILLS_LIST), ('types', TYPES_LIST)])
+def test_hand_list_missing_refused(tmp_path, name, listed):
+    source = FIXTURE.replace(listed + '\n', '')
+    message = refusal_with(tmp_path, source)
+    assert f'guide/source.md line {marker_line(source, name)}' in message and 'list' in message
+
+
+@pytest.mark.parametrize('name, listed', [('skills', SKILLS_LIST), ('types', TYPES_LIST)])
+def test_hand_list_blank_line_before_list_refused(tmp_path, name, listed):
+    source = FIXTURE.replace(listed, '\n' + listed)
+    assert f'guide/source.md line {marker_line(source, name)}' in refusal_with(tmp_path, source)
+
+
+@pytest.mark.parametrize('bad', ['- backup: no code span.', '- `backup` makes backups.', '* `backup`: star.',
+                                 '- `backup`:', '  goes on from the line before'])
+def test_hand_list_item_shape_refused(tmp_path, bad):
+    source = FIXTURE.replace(SKILLS_LIST, SKILLS_LIST + '\n' + bad)
+    message = refusal_with(tmp_path, source)
+    line = marker_line(source, 'skills') + len(SKILL_NAMES) + 1
+    assert f'guide/source.md line {line}' in message and '- `name`: ' in message
+
+
+@pytest.mark.parametrize('name, listed, item', [('skills', SKILLS_LIST, SKILL_NAMES[0]),
+                                                ('types', TYPES_LIST, STACK_NAMES[0])])
+def test_hand_list_duplicate_refused(tmp_path, name, listed, item):
+    source = FIXTURE.replace(listed, listed + f'\n- `{item}`: again.')
+    message = refusal_with(tmp_path, source)
+    line = marker_line(source, name) + len(listed.split('\n')) + 1
+    assert f'guide/source.md line {line}' in message and f'`{item}`' in message and 'Remove' in message
+
+
+@pytest.mark.parametrize('name, listed, item', [('skills', SKILLS_LIST, SKILL_NAMES[-1]),
+                                                ('types', TYPES_LIST, STACK_NAMES[-1])])
+def test_hand_list_source_name_without_line_refused(tmp_path, name, listed, item):
+    source = FIXTURE.replace(listed, '\n'.join(line for line in listed.split('\n') if f'`{item}`:' not in line))
+    message = refusal_with(tmp_path, source)
+    assert f'guide/source.md line {marker_line(source, name)}' in message
+    assert f'add a line for `{item}` under <!-- generated: {name} --> in guide/source.md' in message
+
+
+@pytest.mark.parametrize('name, listed', [('skills', SKILLS_LIST), ('types', TYPES_LIST)])
+def test_hand_list_unknown_name_refused(tmp_path, name, listed):
+    source = FIXTURE.replace(listed, listed + '\n- `no-such-thing`: made up.')
+    message = refusal_with(tmp_path, source)
+    line = marker_line(source, name) + len(listed.split('\n')) + 1
+    assert f'guide/source.md line {line}' in message and '`no-such-thing`' in message and 'remove it' in message
 
 
 def test_self_contained(folder):
@@ -343,7 +385,7 @@ def test_page_css_screenshot_review_rules():
     assert 'code { font-family: var(--font-mono); font-size: var(--font-size-2); color: var(--text-strong); }' in rules
     assert 'h4 { font-size: var(--font-size-4); }' in rules
     assert 'gap: var(--space-1) var(--space-6);' in css  # inline role list: item gap wider than a word gap
-    assert 'table.slide-only { display: none; }' in rules and 'html.slides table.scroll-only { display: none; }' in rules
+    assert 'slide-only' not in css and 'scroll-only' not in css and '.count' not in css  # README tables, counts: gone
 
 
 def test_page_script_focus_and_keys():
@@ -397,13 +439,9 @@ def test_refusal_leaves_page_unchanged(folder):
     assert main(folder, '--write')[0] == 0
     page = folder / 'guide' / 'index.html'
     before = page.read_bytes()
-    readme = folder / 'README.md'
-    text = readme.read_text(encoding='utf-8')
-    marker = 'A project runs as a team from its first day.'
-    assert marker in text
-    readme.write_bytes(text.replace(marker, marker + ' A **bold** claim.').encode('utf-8'))
+    write(folder / 'guide' / 'source.md', FIXTURE.replace(SKILLS_LIST, SKILLS_LIST + '\n- `no-such-skill`: made up.'))
     code, out = main(folder, '--write')
-    assert code == 1 and 'README.md line' in out and 'bold' in out
+    assert code == 1 and 'guide/source.md line' in out and 'no-such-skill' in out
     assert page.read_bytes() == before
     assert not list((folder / 'guide').glob('*.tmp'))
 
@@ -520,10 +558,6 @@ def real_sections() -> set[str]:
     return {line[3:] for line in REAL_SOURCE.read_text(encoding='utf-8').splitlines() if line.startswith('## ')}
 
 
-def heading_texts(page: str) -> set[str]:
-    return {re.sub(r'<[^>]+>', '', inner) for inner in re.findall(r'<h[234][^>]*>(.*?)</h[234]>', page)}
-
-
 def sessions_commands() -> set[str]:
     """Top-level sessions.py commands: `commands.add_parser('<name>'` in sessions.py and sessions_*.py, by AST."""
     names = set()
@@ -558,26 +592,82 @@ def test_committed_page_matches_sources():
     assert fresh == committed, 'guide/index.html is out of date with its sources: run python sinter.py guide --write'
 
 
-def test_every_skill_and_stack_listed():
+def real_hand_lines(name: str) -> dict[str, str]:
+    """`- `x`: line` items right under `<!-- generated: NAME -->` in the real source.md: name -> line."""
+    lines = REAL_SOURCE.read_text(encoding='utf-8').splitlines()
+    found = {}
+    for line in lines[lines.index(f'<!-- generated: {name} -->') + 1:]:
+        match = re.fullmatch(r'- `([^`]+)`: (.+)', line)
+        if not match:
+            break
+        found[match.group(1)] = match.group(2)
+    return found
+
+
+def test_every_skill_and_stack_on_the_page_with_its_hand_line():
     page = REAL_PAGE.read_text(encoding='utf-8')
-    assert guide_sources.skills(ROOT) and any(area.stacks for area in guide_sources.stack_areas(ROOT))
-    for skill in guide_sources.skills(ROOT):
-        assert f'>{skill.name}<' in page and html.escape(' '.join(skill.description.split())) in page, skill.name
-    for area in guide_sources.stack_areas(ROOT):
-        for stack in area.stacks:
-            assert f'>{stack.name}<' in page and html.escape(stack.line) in page, stack.name
+    skills, stacks = real_hand_lines('skills'), real_hand_lines('types')
+    assert set(skills) == set(SKILL_NAMES) and set(stacks) == set(STACK_NAMES)
+    for name, line in [*skills.items(), *stacks.items()]:
+        rendered = guide.inline(line, guide.SOURCE)
+        assert re.search(rf'<li><code>{re.escape(name)}</code>[^\n]*: {re.escape(rendered)}', page), name
 
 
-def test_every_pulled_heading_present():
-    from test_guide_markdown import SECTIONS
-    texts = heading_texts(REAL_PAGE.read_text(encoding='utf-8'))
-    section_slugs = {slug(name) for name in real_sections()}
-    for heading in SECTIONS:
-        body = guide_sources.readme_section(ROOT, heading).body
-        nested = [line.lstrip('#').strip() for line in body.splitlines() if line.startswith('###')]
-        for text in [heading] + nested:
-            mapped = guide_sources.GUIDE_SECTIONS.get(text) in real_sections()  # dropped: the section says it
-            assert slug(text) in section_slugs or mapped or html.escape(text) in texts, text
+def github_slug(heading: str) -> str:
+    """GitHub's heading anchor: lowercase, punctuation dropped (hyphen and underscore kept), spaces to `-`."""
+    return re.sub(r'[^\w\- ]', '', heading.strip().lower()).replace(' ', '-')
+
+
+def doc_link_problems(source: str, root: Path) -> list[str]:
+    """Each `](../README.md#anchor)` or `](../INSTALL.md...)` in source: the file exists; an anchor names a heading."""
+    problems = []
+    for target, anchor in re.findall(r'\]\(\.\./((?:README|INSTALL)\.md)(?:#([^)]*))?\)', source):
+        path = root / target
+        if not path.is_file():
+            problems.append(f'{target}: no such file')
+            continue
+        headings = re.findall(r'^#{1,6}\s+(.+?)\s*$', path.read_text(encoding='utf-8'), re.M)
+        if anchor and anchor not in {github_slug(heading) for heading in headings}:
+            problems.append(f'{target}#{anchor}: no heading with that anchor')
+    return problems
+
+
+def test_doc_link_checker_reports_each_kind(tmp_path):
+    write(tmp_path / 'README.md', '# Sinter\n\n## Is it worth installing?\n')
+    assert github_slug('Is it worth installing?') == 'is-it-worth-installing'
+    assert github_slug('Updates are proven on one machine first') == 'updates-are-proven-on-one-machine-first'
+    planted = ('[a](../README.md#is-it-worth-installing) [b](../README.md#no-such) [c](../INSTALL.md) '
+               '[d](../README.md)')
+    assert doc_link_problems(planted, tmp_path) == ['README.md#no-such: no heading with that anchor',
+                                                    'INSTALL.md: no such file']
+
+
+def test_source_links_to_readme_and_install_resolve():
+    source = REAL_SOURCE.read_text(encoding='utf-8')
+    assert '](../README.md#' in source and '](../INSTALL.md' in source
+    assert doc_link_problems(source, ROOT) == []
+
+
+# Owner (d182): people read the guide in a few minutes; README holds the depth behind links.
+# Visible words, tags stripped.
+MAX_SECTION_WORDS = 400
+MAX_PAGE_WORDS = 2500
+
+
+def visible_words(fragment: str) -> int:
+    text = re.sub(r'<(script|style)\b.*?</\1>', ' ', fragment, flags=re.S)
+    text = re.sub(r'<!--.*?-->', ' ', text, flags=re.S)
+    return len(html.unescape(re.sub(r'<[^>]+>', ' ', text)).split())
+
+
+def test_page_short_enough_to_read_in_minutes():
+    page = REAL_PAGE.read_text(encoding='utf-8')
+    sections = re.findall(r'<section id="([^"]+)">\n(.*?)\n</section>', page, re.S)
+    assert sections
+    long = {name: words for name, body in sections if (words := visible_words(body)) > MAX_SECTION_WORDS}
+    assert long == {}
+    body = re.search(r'<body[^>]*>(.*)</body>', page, re.S).group(1)
+    assert visible_words(body) <= MAX_PAGE_WORDS
 
 
 def test_guide_sections_match_map():
@@ -610,6 +700,8 @@ def prose_problems(lines: list[tuple[int, str]]) -> list[str]:
             if command:
                 if command.group(2) not in commands[command.group(1)]:
                     problems.append(f'line {number}: no such command: {span}')
+            elif span.startswith('/') and span[1:] in skill_names:
+                continue  # a skill's slash command
             elif span not in skill_names and span not in index_entries and not (ROOT / span).exists():
                 problems.append(f'line {number}: code span names nothing real: {span}')
     return problems
@@ -618,13 +710,18 @@ def prose_problems(lines: list[tuple[int, str]]) -> list[str]:
 def test_hand_prose_rules():
     lines = hand_prose()
     assert sum(1 for _, line in lines if line.strip()) > len(real_sections())  # prose present, not an emptied file
+    checked = {line for _, line in lines}
+    for name, text in [*real_hand_lines('skills').items(), *real_hand_lines('types').items()]:
+        assert f'`{name}`: {text}' in checked, name  # hand list lines are hand prose too
     assert prose_problems(lines) == []
 
 
 def test_hand_prose_checker_reports_each_kind():
     planted = [(1, 'the 5 core sessions'), (2, 'about twelve skills'), (3, 'run `sessions.py nosuch`'),
-               (4, 'see `no-such-skill`'), (5, 'run `python sinter.py guide`, the `testing` skill, `README.md`')]
-    assert [problem.split(':')[0] for problem in prose_problems(planted)] == ['line 1', 'line 2', 'line 3', 'line 4']
+               (4, 'see `no-such-skill`'), (5, 'run `python sinter.py guide`, the `testing` skill, `README.md`'),
+               (6, 'run `/no-such-skill`'), (7, 'run `/sessions`')]
+    assert [problem.split(':')[0] for problem in prose_problems(planted)] == ['line 1', 'line 2', 'line 3', 'line 4',
+                                                                              'line 6']
 
 
 def test_hand_prose_checker_catches_numbers_and_unknown_names():

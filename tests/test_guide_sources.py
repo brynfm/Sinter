@@ -8,7 +8,6 @@ import pytest
 
 from sinterlib import guide_sources as sources
 from sinterlib.config import Refusal
-from test_guide_markdown import SECTIONS
 
 ROOT = Path(__file__).resolve().parent.parent
 BASE_ROLES = "CORE_ROLE_NAMES = frozenset({'b', 'a'})\n"
@@ -31,37 +30,12 @@ def refusal_of(call, *args):
     return str(caught.value)
 
 
-def test_section_whole_with_subsections():
-    section = sources.readme_section(ROOT, 'Is it worth installing?')
-    assert section.level == 2 and section.heading == 'Is it worth installing?'
-    assert '### What code enforces' in section.body and '### Limits' in section.body
-    assert '## For an AI agent' not in section.body
-    lines = (ROOT / 'README.md').read_text(encoding='utf-8').replace('\r\n', '\n').split('\n')
-    assert lines[section.first_line - 1] == section.body.split('\n')[0]
-    assert lines[section.first_line - 2] == ''
-    assert lines[section.first_line - 3] == '## Is it worth installing?'
-
-
-def test_subsection_stops_at_next_same_level(tmp_path):
-    readme = fixture_readme(tmp_path, '# T\n\n## A\n\n### B\n\nb text\n\n### C\n\nc text\n\n## D\n\nd\n')
-    section = sources.readme_section(readme, 'B')
-    assert (section.level, section.body, section.first_line) == (3, 'b text', 7)
-
-
-def test_missing_heading_refused(tmp_path):
-    readme = fixture_readme(tmp_path, '# T\n\n## A\n\ntext\n')
-    message = refusal_of(sources.readme_section, readme, 'Nope')
-    assert 'README.md' in message and 'Nope' in message
-
-
 def test_missing_readme_refused(tmp_path):
-    assert 'README.md' in refusal_of(sources.readme_section, tmp_path, 'A')
+    assert 'README.md' in refusal_of(sources.readme_intro, tmp_path)
 
 
 def test_crlf_normalised(tmp_path):
     readme = fixture_readme(tmp_path, '# Sinter\n\nintro\n\n## A\n\nline one\nline two\n', newline='\r\n')
-    section = sources.readme_section(readme, 'A')
-    assert '\r' not in section.body and section.body == 'line one\nline two'
     assert sources.readme_intro(readme).body == 'intro'
 
 
@@ -265,13 +239,13 @@ def test_tokens_font_face_blocks_cut(tmp_path):
     assert sources.tokens_css(tmp_path) == ':root {\n  --accent: red;\n}\n'
 
 
-@pytest.mark.parametrize('heading', SECTIONS)
-def test_every_real_cross_reference_mapped(heading):
-    section = sources.readme_section(ROOT, heading)
-    sources.cross_references(section.body, 'README.md', section.first_line)
+def test_real_intro_cross_references_mapped():
+    intro = sources.readme_intro(ROOT)
+    sources.cross_references(intro.body, 'README.md', intro.first_line)
 
 
 def test_every_guide_section_heading_is_a_real_readme_heading():
-    for heading in sources.GUIDE_SECTIONS:
-        sources.readme_section(ROOT, heading)
+    readme = (ROOT / 'README.md').read_text(encoding='utf-8')
+    headings = set(re.findall(r'^#{2,3} (.+?)\s*$', readme, re.M))
+    assert set(sources.GUIDE_SECTIONS) <= headings
     assert re.fullmatch(r'[A-Za-z ]+', sources.GUIDE_SECTIONS['Install'])

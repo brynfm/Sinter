@@ -216,14 +216,13 @@ ul.inline { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-6); 
 ul.inline li + li { margin-top: 0; }
 a { color: var(--accent); text-decoration: underline; transition: color 150ms; }
 code { font-family: var(--font-mono); font-size: var(--font-size-2); color: var(--text-strong); }
-.note, .count { color: var(--text-muted); font-weight: var(--weight-regular); }
+.note { color: var(--text-muted); font-weight: var(--weight-regular); }
 table { border-collapse: collapse; font-size: var(--font-size-2); }
 /* Scroll mode: tables wider than the reading column, centred on it. */
 main table { --table-width: min(calc(100vw - 2 * var(--space-6)), 140ch); width: var(--table-width); margin-left: calc(50% - var(--table-width) / 2); }
 th, td { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 th { font-weight: var(--weight-regular); color: var(--text-muted); }
 td { font-variant-numeric: tabular-nums; overflow-wrap: break-word; }  /* anywhere would shrink a path column to one letter */
-table.slide-only { display: none; }
 .slide-title { display: none; }
 .control {
   font: inherit;
@@ -262,8 +261,6 @@ html.slides .slide.current {
 html.slides .slide.current > :first-child { margin-top: 0; }
 html.slides .block.continued > :first-child { margin-top: var(--space-3); }
 html.slides .slide.current:focus-visible { outline: none; box-shadow: none; }
-html.slides table.scroll-only { display: none; }
-html.slides table.slide-only { display: table; }
 html.slides main table { width: auto; margin-left: 0; }
 html.slides .slide-title { display: block; color: var(--text-muted); }
 .slide-controls {
@@ -321,196 +318,59 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <section id="is-it-worth-installing">
 <div class="slide">
 <h2>Is it worth installing</h2>
-<!-- generated: worth, source: README.md, "Is it worth installing?" -->
-<div class="block" data-source="README.md, &quot;Is it worth installing?&quot;">
-<p>For a person, or an agent asked to judge this repository. The checks in the table name the file that does each one, so you can read it before installing anything.</p>
-<h4 id="readme-what-code-enforces">What code enforces</h4>
-<p>These act whatever the model decides. The first three exist because of a recorded failure.</p>
-<table class="scroll-only">
-<thead><tr><th>Check</th><th>What it does</th><th>Why it exists</th><th>Where</th></tr></thead>
-<tr><td>Python with no program</td><td>Refused</td><td>One such tool call wrote 266 GB of error output until the disk was full (2026-09-30)</td><td><code>mods/<wbr>guard/<wbr>hooks/<wbr>rules.ts</code></td></tr>
-<tr><td>Search over a whole drive or home folder</td><td>Refused</td><td>Three such searches ran 3 to 4 hours after their agents had ended and made every test on the machine about six times slower (2026-10-30)</td><td><code>mods/<wbr>guard/<wbr>hooks/<wbr>drivesearch.ts</code></td></tr>
-<tr><td>Helper agent past its context cap</td><td>Warned near the cap, then its tool calls are refused</td><td>Agents ran to 313k to 335k tokens against a 250k limit that was only written in their instructions</td><td><code>mods/<wbr>guard/<wbr>hooks/<wbr>cap.ts</code></td></tr>
-<tr><td>Shell command naming Claude&#x27;s login file, history or <code>~/<wbr>.claude.json</code></td><td>Refused</td><td>Each machine denies the Read tool these files; a shell command such as <code>cat</code> would still read them</td><td><code>mods/<wbr>guard/<wbr>hooks/<wbr>claudefiles.ts</code></td></tr>
-<tr><td>Model raising a paid spending cap (a shell line or file write touching the board&#x27;s request folder or Sinter&#x27;s Pi budget file other than a plain read, <code>sessions.py pi models budget</code> or <code>apply</code>)</td><td>Refused</td><td>Only the user raises a cap that moves money: the board&#x27;s Set cap types the command into a terminal for the user&#x27;s Enter, or they run it in their own terminal</td><td><code>mods/<wbr>guard/<wbr>hooks/<wbr>requests.ts</code></td></tr>
-<tr><td>Conversation compacted</td><td>The handover note the model wrote beforehand is fed back in, to that conversation only</td><td>Compaction drops detail the next step needs</td><td><code>hooks/<wbr>compact-handoff.py</code></td></tr>
-<tr><td>Install</td><td>Shows a plan and changes nothing until <code>--apply</code>; backs up what it replaces; ends with <code>Check: pass</code> or <code>Check: FAIL</code>; <code>uninstall</code> puts your own files back</td><td></td><td><code>sinter.py</code></td></tr>
-<tr><td>Releases</td><td>This repository receives only versions that one test machine installed with <code>Check: pass</code> first</td><td></td><td><code>sinterlib/<wbr>proven.py</code></td></tr>
-</table>
-<table class="slide-only">
-<thead><tr><th>Check</th><th>What it does</th><th>Why it exists</th><th>Where</th></tr></thead>
-<tr><td>Python with no program</td><td>Refused</td><td>One such tool call wrote 266 GB of error output until the disk was full (2026-09-30)</td><td><code>mods/<wbr>guard/<wbr>hooks/<wbr>rules.ts</code></td></tr>
-<tr><td>Search over a whole drive or home folder</td><td>Refused</td><td>Three such searches ran 3 to 4 hours after their agents had ended and made every test on the machine about six times slower (2026-10-30)</td><td><code>mods/<wbr>guard/<wbr>hooks/<wbr>drivesearch.ts</code></td></tr>
-<tr><td>Helper agent past its context cap</td><td>Warned near the cap, then its tool calls are refused</td><td>Agents ran to 313k to 335k tokens against a 250k limit that was only written in their instructions</td><td><code>mods/<wbr>guard/<wbr>hooks/<wbr>cap.ts</code></td></tr>
-</table>
-</div>
-</div>
-<div class="slide">
-<p class="slide-title">Is it worth installing: What code enforces</p>
-<div class="block continued" data-source="README.md, &quot;Is it worth installing?&quot;">
-<table class="slide-only">
-<thead><tr><th>Check</th><th>What it does</th><th>Why it exists</th><th>Where</th></tr></thead>
-<tr><td>Shell command naming Claude&#x27;s login file, history or <code>~/<wbr>.claude.json</code></td><td>Refused</td><td>Each machine denies the Read tool these files; a shell command such as <code>cat</code> would still read them</td><td><code>mods/<wbr>guard/<wbr>hooks/<wbr>claudefiles.ts</code></td></tr>
-<tr><td>Model raising a paid spending cap (a shell line or file write touching the board&#x27;s request folder or Sinter&#x27;s Pi budget file other than a plain read, <code>sessions.py pi models budget</code> or <code>apply</code>)</td><td>Refused</td><td>Only the user raises a cap that moves money: the board&#x27;s Set cap types the command into a terminal for the user&#x27;s Enter, or they run it in their own terminal</td><td><code>mods/<wbr>guard/<wbr>hooks/<wbr>requests.ts</code></td></tr>
-<tr><td>Conversation compacted</td><td>The handover note the model wrote beforehand is fed back in, to that conversation only</td><td>Compaction drops detail the next step needs</td><td><code>hooks/<wbr>compact-handoff.py</code></td></tr>
-</table>
-</div>
-</div>
-<div class="slide">
-<p class="slide-title">Is it worth installing: What code enforces</p>
-<div class="block continued" data-source="README.md, &quot;Is it worth installing?&quot;">
-<table class="slide-only">
-<thead><tr><th>Check</th><th>What it does</th><th>Why it exists</th><th>Where</th></tr></thead>
-<tr><td>Install</td><td>Shows a plan and changes nothing until <code>--apply</code>; backs up what it replaces; ends with <code>Check: pass</code> or <code>Check: FAIL</code>; <code>uninstall</code> puts your own files back</td><td></td><td><code>sinter.py</code></td></tr>
-<tr><td>Releases</td><td>This repository receives only versions that one test machine installed with <code>Check: pass</code> first</td><td></td><td><code>sinterlib/<wbr>proven.py</code></td></tr>
-</table>
-<p>The first four need the guard mod, which loads as a Claude Code plugin. A sandboxed session that cannot load plugins runs without them. The guard reads the command&#x27;s text: what it cannot read, such as a path held in a variable, passes. The context cap lets a call through when the cap&#x27;s own check fails. The handover is only as good as the note the model wrote.</p>
-<p>Sinter&#x27;s own suite holds more than 8,000 automated tests (counted 2026-12-09), in <code>tests/</code>, <code>skills/*/tests/</code> and <code>mods/*/tests/</code>.</p>
-</div>
-</div>
-<div class="slide">
-<p class="slide-title">Is it worth installing</p>
-<div class="block continued" data-source="README.md, &quot;Is it worth installing?&quot;">
-<h4 id="readme-what-is-advice">What is advice</h4>
-<p>The rules in <code>rules/</code> are instructions the model is asked to follow. Nothing refuses a breach unless the table above lists it. Some describe a way of working that you may not share. Setup lists eight and asks which to drop: which model and effort each agent gets, how much process work gets by its risk, writing style, programming language choice, usage pacing, AI credit in commits, where changeable values live, and when conversations compact. The rest are kept: testing, heavy work, Python use and your profile.</p>
-<p>The test runner (<code>skills/testing/skill/testing.py</code>) sits between the two. Given a path map the project keeps in <code>.claude/tests.json</code>, it runs only the tests a change can affect, runs the whole suite when asked with <code>--full</code>, and reuses a pass on unchanged code. The rules ask the model to use it and to keep the whole suite for milestones; nothing forces a session to call it.</p>
-</div>
-</div>
-<div class="slide">
-<p class="slide-title">Is it worth installing</p>
-<div class="block continued" data-source="README.md, &quot;Is it worth installing?&quot;">
-<h4 id="readme-what-install-changes">What install changes</h4>
-<p>Install writes into your Claude config folder: a global <code>CLAUDE.md</code> built from the rules, the skills, the hooks, an agent definition and settings values. It adds Sinter&#x27;s plugins, where VS Code is present its extensions, and where the Pi coding agent is present its session extension. A Windows logon task that reopens sessions exists only if you ask for it. The plan lists every file and setting before anything changes, and your own <code>CLAUDE.md</code> and replaced settings are backed up. <code>uninstall</code> puts those back and lists what is left for you to remove: the plugins, marketplaces, VS Code extensions and the logon task. It needs Git, Python 3.10 or later and Claude Code. The licence is Apache 2.0.</p>
-</div>
-</div>
-<div class="slide">
-<p class="slide-title">Is it worth installing</p>
-<div class="block continued" data-source="README.md, &quot;Is it worth installing?&quot;">
-<h4 id="readme-what-it-costs">What it costs</h4>
-<p>Preliminary measurements, taken on the author&#x27;s machine. Their methods are not in this repository yet.</p>
 <ul>
-<li>Always-loaded instructions: about 9,000 tokens in a fresh session of about 63,000, of which Claude Code&#x27;s own tool definitions are about 35,000 (7 days of sessions to 2026-12-09, every optional rule kept, 15 fresh sessions).</li>
-<li>Helper agents: each starts with the same rules, about 8,000 tokens of its 26,000 (same window).</li>
-<li>Reviews: independent reviews of specs, plans and finished work took about 30% of helper-agent use, about 17% of all use (7 days to 2026-12-08, six projects). The rules scale them with risk; you can run fewer.</li>
-<li>Coordinator sessions: about 8% of all use (same window).</li>
+<li>Some checks are code, so they hold whatever the model decides: a guard refuses commands that once filled a disk or slowed a machine for hours, and caps how much a helper agent can load.</li>
+<li>The rest is advice: written rules the model is asked to follow. Setup lets you drop the ones you do not share.</li>
+<li>Install shows its plan and changes nothing until you approve it. It backs up what it replaces, and uninstall puts your own files back.</li>
+<li>The session team keeps each session on its own part, but it uses more tokens in total than one long chat.</li>
+<li>Plugins do not load in a sandboxed session or on the web, so the guard is missing there.</li>
 </ul>
-<p>No controlled comparison with plain Claude Code has been run yet. <code>benchmark/</code> (in a clone, not a zip) holds a kit that runs the same tasks with and without Sinter; it has no results so far.</p>
-</div>
-</div>
-<div class="slide">
-<p class="slide-title">Is it worth installing</p>
-<div class="block continued" data-source="README.md, &quot;Is it worth installing?&quot;">
-<h4 id="readme-what-the-session-team-costs-and-buys">What the session team costs and buys</h4>
-<p>Sinter runs a project as a team of Claude sessions, each owning one part, with a coordinator pacing them. It does not promise lower token use: each session carries its own instructions, so total use can be higher than one long chat.</p>
-<p>What it buys: each session&#x27;s context stays on its own part; tests, security and backups have an owner from the first day; you open each session once, then the coordinator passes work between them; jobs, decisions and handovers are recorded, so work survives restarts and new chats.</p>
-<p>Preliminary measurements suggest it holds up at size: in the 28 days to 2026-12-07 a game project&#x27;s 20 working sessions finished 789 recorded jobs, and Sinter&#x27;s own 5 finished 248. That is throughput with nothing to compare it against, and it says nothing about quality. You can decline any session at setup; the default is the full team.</p>
-</div>
-</div>
-<div class="slide">
-<p class="slide-title">Is it worth installing</p>
-<div class="block continued" data-source="README.md, &quot;Is it worth installing?&quot;">
-<h4 id="readme-what-works-in-a-single-chat">What works in a single chat</h4>
-<p>The guard, the handover across compaction, the test runner, the knowledge skill and the install&#x27;s plan, backup and uninstall need no coordinator and no second session. The board, the coordinator and work passing between sessions need the team.</p>
-</div>
-</div>
-<div class="slide">
-<p class="slide-title">Is it worth installing</p>
-<div class="block continued" data-source="README.md, &quot;Is it worth installing?&quot;">
-<h4 id="readme-limits">Limits</h4>
-<ul>
-<li>Plugins do not load in a sandboxed session or in Claude Code on the web, so the guard is missing there, and the web has no session team at all (<a href="#where-it-runs">Where it runs</a>).</li>
-<li>The session team needs you to open each session, and it uses more tokens in total than one chat.</li>
-<li>The numbers above come from one machine and a few projects.</li>
-</ul>
-</div>
+<p>The evidence for each check, the measured costs and the limits are in the README, under <a href="../README.md#is-it-worth-installing">Is it worth installing?</a>.</p>
 </div>
 </section>
 <section id="what-day-one-gives-you">
 <div class="slide">
 <h2>What day one gives you</h2>
-<!-- generated: gives, source: README.md, "What it gives you" -->
-<div class="block" data-source="README.md, &quot;What it gives you&quot;">
-<h3 id="readme-what-it-gives-you">What it gives you</h3>
 <ul>
-<li>A team of sessions. A new project starts with a coordinator, a project manager and sessions for tests, security and backup, plus sessions for the parts its stack needs. Each keeps its own context, and they hand work to each other. A session board shows what each one is doing and what needs you: in VS Code&#x27;s side bar, elsewhere in a browser.</li>
-<li>Checks before done. Builds, tests and gates run before anything is called finished. Tests run when a change could affect them, and the full suite runs at milestones such as a merge or a release.</li>
-<li>Review gates. Specs, plans and finished work get independent reviews, and the effort scales with the risk: history, data, deployments and security get a spec, reviews and a plan, while smaller work is built, shown and improved from use.</li>
-<li>Guards. A guard refuses unsafe commands and caps how much each helper agent can load, and setup never reads or copies login or credential files.</li>
-<li>Usage pacing (an optional rule): the cheapest method that does each job well, spread across the week.</li>
-<li>One setup everywhere. Install it on each machine and every session follows the same rules, skills and settings.</li>
+<li>A team of sessions for each project, with a coordinator and a board that shows what needs you.</li>
+<li>Checks before anything is called done: tests run when a change could affect them, and the full suite at milestones.</li>
+<li>Independent reviews of specs, plans and finished work, more of them where a mistake would cost more.</li>
+<li>Guards against unsafe commands, and setup never reads your login or credential files.</li>
+<li>The same rules, skills and settings on every machine you install it on.</li>
 </ul>
-</div>
 </div>
 <div class="slide">
 <p class="slide-title">What day one gives you</p>
-<!-- generated: contents, source: README.md, "What is in it" -->
-<div class="block" data-source="README.md, &quot;What is in it&quot;">
-<h3 id="readme-what-is-in-it">What is in it</h3>
+<p>The skills each machine gets. A skill is a written method Claude follows for one kind of work.</p>
+<!-- generated: skills, source: machines/*.json skills, guide/source.md lines -->
+<div class="block" data-source="machines/*.json skills, guide/source.md lines">
 <ul>
-<li>Skills: written instructions for a kind of work, such as new projects, testing, backups, security audits and project reports.</li>
-<li>Sessions: the skill and script that find each session, carry handovers, and track jobs and projects.</li>
-<li>Pi sessions: a Pi agent you run can join a project&#x27;s board; its file edits stay in its folder (shell not checked).</li>
-<li>Mods: changes to Claude Code itself, such as the guard and the session board (<a href="../mods/README.md">mods/README.md</a>).</li>
-<li>Stacks: starter languages, tools and hosting for a new project, with the pros and cons of each.</li>
-<li>Rules and settings: the shared instructions, agent types, hooks and settings each machine gets.</li>
-<li>Benchmarks: a kit in <code>benchmark/</code> for measuring what Sinter costs and whether a change improved it. A clone has it; a zip leaves it out.</li>
-</ul>
-<p>The full setup runs in Claude Code, in a terminal, VS Code or the Claude desktop app&#x27;s Code tab, on Windows, macOS and Linux, Coder workspaces included. Claude chat (claude.ai and the desktop app&#x27;s Chat tab) and Claude Code on the web get its skills as a pack, and Google Antigravity gets its skills and rules.</p>
-</div>
-</div>
-<div class="slide">
-<p class="slide-title">What day one gives you</p>
-<p>The skills each machine gets. A skill is a written method Claude follows for one kind of work; the text beside each name is the description Claude reads when it decides whether the skill fits.</p>
-<!-- generated: skills, source: machines/*.json skills, skills/<name>/skill/SKILL.md descriptions -->
-<div class="block" data-source="machines/*.json skills, skills/&lt;name&gt;/skill/SKILL.md descriptions">
-<ul>
-<li><code>backup</code>: Use when setting up a project, when asked to back up or protect work, or as a project&#x27;s backup role: find this machine&#x27;s backup resources and what the project could lose, then plan, prove and check its backup.</li>
-<li><code>design-systems</code>: Use when a project should take a shared look (colours, type, spacing tokens, component and tone guidance): list, show, adopt or check drift of a design system, register a private one, or start one from Sinter&#x27;s. Read the adopted one before styling.</li>
-<li><code>knowledge</code>: Use when researching a question, recording what was learned (research, an analysis, a decision, a lesson, a project word), checking a project&#x27;s knowledge is still true, or setting up a project&#x27;s knowledge base.</li>
-<li><code>new-project</code>: Use when starting or setting up a project in a folder: empty, an existing repo, or a folder of repos (web app, desktop app, game, tool, work deployment, documents, media), to set it up with gates first.</li>
+<li><code>backup</code>: finds what a project could lose, plans its backup and proves a restore works.</li>
+<li><code>design-systems</code>: gives a project a shared look: colours, type, spacing and tone.</li>
+<li><code>knowledge</code>: records what was learned and decided, so later sessions can find it.</li>
+<li><code>new-project</code>: sets up a project, its checks and its session team from the first day.</li>
+<li><code>private-data</code>: makes a stand-in for confidential data on your PC, so Claude builds on the stand-in.</li>
+<li><code>production-change</code>: writes a change request and runbook for a production system, with a gate at each step.</li>
+<li><code>project-analysis</code>: takes a need to a decision: requirements, a fair comparison of options, costs and a recommendation.</li>
+<li><code>project-design</code>: turns a chosen option into a design across sessions, then into ordered build tasks.</li>
+<li><code>project-report</code>: writes a status report on your projects for people outside the sessions.</li>
+<li><code>project-tracker</code>: copies a project into a tracker such as Jira or Asana, and reports what colleagues changed there.</li>
 </ul>
 </div>
 </div>
 <div class="slide">
 <p class="slide-title">What day one gives you: skills</p>
-<div class="block continued" data-source="machines/*.json skills, skills/&lt;name&gt;/skill/SKILL.md descriptions">
+<div class="block continued" data-source="machines/*.json skills, guide/source.md lines">
 <ul>
-<li><code>private-data</code>: Use when a file&#x27;s data is confidential: a stand-in is made on the user&#x27;s PC and Claude builds on it.</li>
-<li><code>production-change</code>: Plan a production change as a gated change request and runbook, for any ITSM or none, then record its outcome; or hand out a project&#x27;s rollout changes (p&lt;id&gt; rollout). Use for a change request, a maintenance window, a version or firmware upgrade, a config rollback or a migration needing approval.</li>
-<li><code>project-analysis</code>: Take a project&#x27;s need to a recorded decision - requirements, a fair options study (what we have, do nothing, products), money cost, a recommendation, the user&#x27;s decision. Use when choosing which product or approach delivers a capability (&quot;which SIEM&quot;), or for p&lt;id&gt; analysis.</li>
-<li><code>project-design</code>: Drive a project&#x27;s design phase (p&lt;id&gt; design) across domains (network, compute, storage, identity) and sessions - questions per domain session, seams recorded, an exit gate, build pieces as ordered tasks. Use for a chosen product&#x27;s architecture, a feature built across sessions, or closing a design.</li>
-</ul>
-</div>
-</div>
-<div class="slide">
-<p class="slide-title">What day one gives you: skills</p>
-<div class="block continued" data-source="machines/*.json skills, skills/&lt;name&gt;/skill/SKILL.md descriptions">
-<ul>
-<li><code>project-report</code>: Write a status report on one or every open project for people outside the sessions (a boss, a team) from Sinter&#x27;s numbers - state, % done, due date, done since last, in progress, blocked, decisions, next. Use for &quot;status report&quot;, &quot;how is p&lt;id&gt; going&quot;, &quot;weekly update for my boss&quot;, &quot;all projects&quot;.</li>
-<li><code>project-tracker</code>: Mirror a Sinter project one way into an outside tracker (Asana, Jira, GitHub Projects, Linear) through the session&#x27;s connector, and report what colleagues changed there. Use for &quot;put p&lt;id&gt; in Asana&quot;, &quot;sync the tracker&quot;, &quot;push the project to Jira&quot;. Run by the project&#x27;s lead.</li>
-<li><code>redesign-page</code>: Redesign or create a Dash GUI page via Claude Design, then merge the returned HTML mockup into code through one shared design-token + component-class system. Use for /redesign-page, redesigning or creating a GUI page, a Claude Design artifact into Dash code, or the app&#x27;s styling/theme setup. <span class="note">not on: cloud, linux</span></li>
-<li><code>routine</code>: Use when a task repeats, daily to yearly: makes it a saved routine with a check that proves each run. Not Claude Code&#x27;s /schedule.</li>
-</ul>
-</div>
-</div>
-<div class="slide">
-<p class="slide-title">What day one gives you: skills</p>
-<div class="block continued" data-source="machines/*.json skills, skills/&lt;name&gt;/skill/SKILL.md descriptions">
-<ul>
-<li><code>security-test</code>: Use ONLY when the user asks for a security test or scan of their running web app (Nuclei, ZAP, sslyze, TLS or header graders): attack scans on a local copy only; live = read-only graders with the owner&#x27;s OK. A code or design review is security-audit.</li>
-<li><code>sessions</code>: Find and message this project&#x27;s other Claude sessions, each owning a part. Use before asking or handing work to another session; when work is another&#x27;s part; when told to contact one; when its question, handover or hand-back arrives; to set a project up, register, list sessions, or the coordinator.</li>
-<li><code>stacks</code>: Use when starting a project, or choosing its language, framework, library, database, UI toolkit, test tool, hosting or packaging (a new piece too), a presentation or dashboard format, or to contribute pieces or lessons. Starter stacks and swappable pieces with pros, cons, lessons and proof.</li>
-<li><code>testing</code>: Use when giving a project its test map, when a test run flags OVER BUDGET, SLOWER, FELL BACK or CHECK DUE, when checking review findings, done-when lines or subagent models, or as a project&#x27;s testing role: adopt mode writes .claude/tests.json, check mode keeps tests cheap and the map whole.</li>
-</ul>
-</div>
-</div>
-<div class="slide">
-<p class="slide-title">What day one gives you: skills</p>
-<div class="block continued" data-source="machines/*.json skills, skills/&lt;name&gt;/skill/SKILL.md descriptions">
-<ul>
-<li><code>token-audit</code>: Use when asked to audit token use or the setup for token waste, when a limit runs out sooner than it should, or as the routine of the session that owns tokens; also after a new plugin, MCP server, scheduled task or major instruction file. Reports only, changes nothing.</li>
-<li><code>toolbox</code>: Outside tools per project: binary, APK or firmware without source -&gt; REA; drive a web page -&gt; Playwright CLI; Claude Code automations -&gt; claude-code-setup; HTML diagram -&gt; archify; isometric figure -&gt; anatomy; page that must not look AI-made -&gt; Hallmark; Blender checks, exports -&gt; blender-skills.</li>
-<li><code>website</code>: Use when building or auditing a public web page or site (landing page, product or game site, docs page). Honest content with marked gaps, rules against the generated look, a Python checker run until clean, a light SEO check. With Node, the toolbox&#x27;s Hallmark is the heavier option.</li>
+<li><code>redesign-page</code>: redesigns a page of a Dash app from a mockup, through one shared set of styles. <span class="note">not on: cloud, linux</span></li>
+<li><code>routine</code>: saves a task that repeats as a routine, with a check that proves each run.</li>
+<li><code>security-test</code>: tests a web app you run: attack scans on a local copy only, read-only checks on the live site.</li>
+<li><code>sessions</code>: finds the session that owns a piece of work, passes work between sessions and runs the coordinator.</li>
+<li><code>stacks</code>: suggests languages, tools and hosting for a project, with the pros and cons of each.</li>
+<li><code>testing</code>: gives a project a test map, so a change runs only the tests it can affect.</li>
+<li><code>token-audit</code>: reports where tokens go and what wastes them; it changes nothing.</li>
+<li><code>toolbox</code>: points a project at vetted outside tools, such as browser automation or binary analysis.</li>
+<li><code>website</code>: builds or checks a public web page: honest content, no generated look, a checker run until clean.</li>
 </ul>
 </div>
 </div>
@@ -518,52 +378,24 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <section id="where-it-runs">
 <div class="slide">
 <h2>Where it runs</h2>
-<!-- generated: runs, source: README.md, "Where it runs" -->
-<div class="block" data-source="README.md, &quot;Where it runs&quot;">
-<table class="scroll-only">
-<thead><tr><th>Where</th><th>Rules</th><th>Skills</th><th>Sessions</th><th>Mods</th><th>How to install</th></tr></thead>
-<tr><td>Claude Code in a terminal or VS Code (Windows, macOS, Linux)</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td><a href="#installing">Installing</a></td></tr>
-<tr><td>Claude desktop app, Code tab</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes; whether the coordinator mod loads there is not yet checked</td><td><a href="#installing">Installing</a>. The board opens in a browser; without the coordinator mod, <code>sessions.py board --publish --loop</code> in the coordinator&#x27;s session writes it</td></tr>
-<tr><td>Claude Code on the web</td><td>As the working-habits skill (not yet checked live)</td><td>Most</td><td>No</td><td>No</td><td>Build the pack with <code>python sinter.py chat-pack</code> in a clone, then chat/HOW-TO.md. Or <code>sinter.py install --machine cloud</code> from the environment&#x27;s setup script: INSTALL.md, &quot;Claude Code cloud sessions&quot;</td></tr>
-<tr><td>Claude chat (claude.ai, desktop app&#x27;s Chat tab)</td><td>Pasted into a Project, and the working-habits skill</td><td>Most</td><td>No</td><td>No</td><td>Build the pack with <code>python sinter.py chat-pack</code> in a clone, then chat/HOW-TO.md</td></tr>
-<tr><td>Coder workspaces (Linux)</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td>INSTALL.md, &quot;Coder workspaces&quot;</td></tr>
-<tr><td>Google Antigravity</td><td>Most, in one AGENTS.md</td><td>Most</td><td>No</td><td>A guard only (stops bare <code>python</code>, whole-drive searches and shell reads of Claude&#x27;s login file and history; not yet checked live)</td><td>INSTALL.md, &quot;Google Antigravity&quot;</td></tr>
-</table>
-<table class="slide-only">
-<thead><tr><th>Where</th><th>Rules</th><th>Skills</th><th>Sessions</th><th>Mods</th><th>How to install</th></tr></thead>
-<tr><td>Claude Code in a terminal or VS Code (Windows, macOS, Linux)</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td><a href="#installing">Installing</a></td></tr>
-<tr><td>Claude desktop app, Code tab</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes; whether the coordinator mod loads there is not yet checked</td><td><a href="#installing">Installing</a>. The board opens in a browser; without the coordinator mod, <code>sessions.py board --publish --loop</code> in the coordinator&#x27;s session writes it</td></tr>
-<tr><td>Claude Code on the web</td><td>As the working-habits skill (not yet checked live)</td><td>Most</td><td>No</td><td>No</td><td>Build the pack with <code>python sinter.py chat-pack</code> in a clone, then chat/HOW-TO.md. Or <code>sinter.py install --machine cloud</code> from the environment&#x27;s setup script: INSTALL.md, &quot;Claude Code cloud sessions&quot;</td></tr>
-</table>
-</div>
-</div>
-<div class="slide">
-<p class="slide-title">Where it runs</p>
-<div class="block continued" data-source="README.md, &quot;Where it runs&quot;">
-<table class="slide-only">
-<thead><tr><th>Where</th><th>Rules</th><th>Skills</th><th>Sessions</th><th>Mods</th><th>How to install</th></tr></thead>
-<tr><td>Claude chat (claude.ai, desktop app&#x27;s Chat tab)</td><td>Pasted into a Project, and the working-habits skill</td><td>Most</td><td>No</td><td>No</td><td>Build the pack with <code>python sinter.py chat-pack</code> in a clone, then chat/HOW-TO.md</td></tr>
-<tr><td>Coder workspaces (Linux)</td><td>Yes</td><td>Yes</td><td>Yes</td><td>Yes</td><td>INSTALL.md, &quot;Coder workspaces&quot;</td></tr>
-<tr><td>Google Antigravity</td><td>Most, in one AGENTS.md</td><td>Most</td><td>No</td><td>A guard only (stops bare <code>python</code>, whole-drive searches and shell reads of Claude&#x27;s login file and history; not yet checked live)</td><td>INSTALL.md, &quot;Google Antigravity&quot;</td></tr>
-</table>
-<p>Chat, the web and Antigravity leave out the skills that need Claude Code on your own machine, such as sessions. chat/HOW-TO.md lists the chat skills, and INSTALL.md lists what Antigravity leaves out.</p>
-</div>
+<ul>
+<li>Everything, the session team included: Claude Code in a terminal, in VS Code or in the desktop app&#x27;s Code tab, on Windows, macOS and Linux, and in Coder workspaces.</li>
+<li>Most skills, as a pack: Claude chat and Claude Code on the web. There is no session team there.</li>
+<li>Skills, rules and a small guard: Google Antigravity.</li>
+</ul>
+<p>The full table, with what each place leaves out: the README, <a href="../README.md#where-it-runs">Where it runs</a>.</p>
 </div>
 </section>
 <section id="installing">
 <div class="slide">
 <h2>Installing</h2>
-<!-- generated: install, source: README.md, "Install" -->
-<div class="block" data-source="README.md, &quot;Install&quot;">
 <ol>
-<li>Install Git and Claude Code. The setup tells you if Python 3.10 or later is missing, and how to get it.</li>
-<li>Get Sinter in a folder you choose. Clone this repository there (<code>git clone &lt;url&gt; &quot;&lt;your folder&gt;&quot;</code>, where <code>&lt;url&gt;</code> is this repository&#x27;s link), or unpack a zip: GitHub&#x27;s Download ZIP, or one made with <code>sinter.py pack</code>. The default is <code>~/sinter</code> in your home folder; an AI agent doing this for you asks where first, by the rule in README.md, &quot;For an AI agent asked to install Sinter&quot;. A path with a space works. Keep the folder: Claude Code reads the mods from it every time.</li>
-<li>Open Claude Code in the folder that holds <code>sinter.py</code>: in a terminal, <code>cd</code> into that folder and run <code>claude</code>; or open the folder in VS Code and open the Claude panel. Unpacking can nest it one level down: a <code>sinter.py pack</code> zip unpacks to <code>Sinter-2026-10-30-abc1234/Sinter/</code>, so open the inner <code>Sinter</code> folder. GitHub&#x27;s Download ZIP, unpacked with Windows&#x27; Extract All, gives <code>Sinter-main/Sinter-main/</code>: open the inner one there too.</li>
-<li>Say &quot;set up Sinter on this machine&quot;. The session checks the machine first and changes nothing until you answer. It asks one thing at a time: where your projects live, VS Code, the mods (all recommended), which of Sinter&#x27;s optional rules to keep (keeping all is recommended). Then it shows the install plan and runs it on your yes. If your Bash is sandboxed, it gives you one command to run in your own terminal instead.</li>
+<li>Install Git and Claude Code. Setup tells you if Python is missing.</li>
+<li>Clone Sinter, or unpack a zip, into a folder you keep: Claude Code reads parts of it every time.</li>
+<li>Open Claude Code in that folder and say &quot;set up Sinter on this machine&quot;.</li>
+<li>Answer its questions one at a time, read the plan it shows, and say yes.</li>
 </ol>
-<p>The same install step by step, for a machine with no session to run it or an AI session asked to follow it: <a href="../INSTALL.md">INSTALL.md</a>.</p>
-<p>Updating an install made under the old name: INSTALL.md, &quot;A machine with an older install&quot;.</p>
-</div>
+<p>Step by step, for a machine with no session to run it: <a href="../INSTALL.md">INSTALL.md</a>.</p>
 </div>
 <div class="slide">
 <p class="slide-title">Installing</p>
@@ -589,12 +421,11 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 </div>
 <div class="slide">
 <p class="slide-title">Your session team</p>
-<!-- generated: using, source: README.md, "Using it" -->
-<div class="block" data-source="README.md, &quot;Using it&quot;">
-<h3 id="readme-using-it">Using it</h3>
-<p>A project runs as a team from its first day. In an empty folder, say &quot;new project&quot;: the <code>new-project</code> skill sets up the coordinator and the session board from the start, then the project&#x27;s checks, the core sessions (project manager, tests, security, backup) and the sessions its stack needs. In an existing project, run <code>/sessions</code>: it sets the project up, makes one session the coordinator and names the sessions to open. Name each session after its part. <code>sessions.py ready</code> says whether the set is complete and what to run for a missing piece.</p>
-<p>The VS Code side bar holds the session board, which shows each session, what it is doing and what needs you. Buttons in its toolbar open the board in a browser, open the Sinter guide and open the roadmap page. That page shows what finished and when, what is active and what comes next, by project. <code>sessions.py roadmap</code> writes it, and a project manager session groups the tasks and sets their order. Without VS Code, open <code>&lt;project&gt;/.claude/session-roles/dashboard/index.html</code> in a browser. Claude Code on the web has no board.</p>
-</div>
+<ul>
+<li>New project: in an empty folder, say &quot;new project&quot;. Sinter sets up the coordinator, the board and the core sessions.</li>
+<li>Existing project: run <code>/sessions</code>. It sets the project up and names the sessions to open.</li>
+<li>The board sits in VS Code&#x27;s side bar and shows each session, what it is doing and what needs you. Without VS Code, it opens in a browser.</li>
+</ul>
 </div>
 </section>
 <section id="a-day-s-work">
@@ -613,39 +444,39 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <div class="slide">
 <h2>Project types</h2>
 <p>The <code>new-project</code> skill sets a project up from its first day. The <code>stacks</code> skill suggests the languages and tools, grouped by kind of project:</p>
-<!-- generated: types, source: skills/stacks/skill/INDEX.md -->
-<div class="block" data-source="skills/stacks/skill/INDEX.md">
-<h3>Web <span class="count">2 stacks, 15 pieces</span></h3>
+<!-- generated: types, source: skills/stacks/skill/INDEX.md, guide/source.md lines -->
+<div class="block" data-source="skills/stacks/skill/INDEX.md, guide/source.md lines">
+<h3>Web</h3>
 <ul>
-<li><code>local-data-web-app</code>, proven: Python + Dash app served on localhost: data, charts, tables, one user on own machine.</li>
-<li><code>public-web-site</code>, suggested: Public web site or web app for many users: TypeScript, typecheck, unit + Playwright end-to-end gates.</li>
+<li><code>local-data-web-app</code> <span class="note">proven</span>: a small data app with charts and tables that runs on your own machine.</li>
+<li><code>public-web-site</code> <span class="note">suggested</span>: a web site or web app that many people use.</li>
 </ul>
-<h3>Desktop <span class="count">1 stack, 3 pieces</span></h3>
+<h3>Desktop</h3>
 <ul>
-<li><code>local-desktop-app</code>, gap: Desktop app for the user: proven only as a local web app in the browser; one native route tried, not proven.</li>
+<li><code>local-desktop-app</code> <span class="note">gap</span>: a desktop app; so far only proven as a local web app in the browser.</li>
 </ul>
-<h3>Game <span class="count">1 stack, 9 pieces</span></h3>
+<h3>Game</h3>
 <ul>
-<li><code>unreal-multiplayer-game</code>, proven: Unreal 5 C++ multiplayer game: plugins, CSV tuning, scripted editor and Blender content, gated runs.</li>
+<li><code>unreal-multiplayer-game</code> <span class="note">proven</span>: a multiplayer game in Unreal Engine.</li>
+</ul>
+<h3>Tools</h3>
+<ul>
+<li><code>claude-tooling</code> <span class="note">proven</span>: tools and add-ons for Claude sessions.</li>
 </ul>
 </div>
 </div>
 <div class="slide">
 <p class="slide-title">Project types</p>
-<div class="block continued" data-source="skills/stacks/skill/INDEX.md">
-<h3>Tools <span class="count">1 stack, 4 pieces</span></h3>
+<div class="block continued" data-source="skills/stacks/skill/INDEX.md, guide/source.md lines">
+<h3>Media</h3>
 <ul>
-<li><code>claude-tooling</code>, proven: Tools for Claude sessions: stdlib Python CLIs, TypeScript plugins with committed JS, Electron-run tests.</li>
+<li><code>media-production</code> <span class="note">suggested</span>: trailers, stills and posts for a project&#x27;s audience.</li>
 </ul>
-<h3>Media <span class="count">1 stack, 4 pieces</span></h3>
+<h3>Office</h3>
 <ul>
-<li><code>media-production</code>, suggested: Trailers, stills and carousels for a project&#x27;s audience: shots as data, ffmpeg cut lists, one review page; the user posts.</li>
-</ul>
-<h3>Office <span class="count">3 stacks, 7 pieces</span></h3>
-<ul>
-<li><code>dashboard</code>, suggested: Figures read at a glance from a table, once or on a refresh: a Data artifact by default; an Excel workbook when readers filter or the data is confidential.</li>
-<li><code>presentation</code>, suggested: Slides for a meeting or to send: a Slides artifact by default; a PowerPoint file for a company template, PowerPoint editors, offline use or confidential figures.</li>
-<li><code>recurring-report</code>, suggested: A report or note made again on a rhythm, daily to yearly: the routine skill saves the steps and checks; a Docs artifact by default, a Data artifact or an Excel workbook when the reader needs figures.</li>
+<li><code>dashboard</code> <span class="note">suggested</span>: figures read at a glance, made once or refreshed.</li>
+<li><code>presentation</code> <span class="note">suggested</span>: slides for a meeting or to send.</li>
+<li><code>recurring-report</code> <span class="note">suggested</span>: a report made again on a rhythm, from daily to yearly.</li>
 </ul>
 </div>
 </div>
@@ -690,34 +521,14 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <section id="updating-and-undoing">
 <div class="slide">
 <h2>Updating and undoing</h2>
-<!-- generated: daily, source: README.md, "Every day", "Updates are proven on one machine first", "Removing Sinter" -->
-<div class="block" data-source="README.md, &quot;Every day&quot;, &quot;Updates are proven on one machine first&quot;, &quot;Removing Sinter&quot;">
-<h3 id="readme-every-day">Every day</h3>
 <ul>
-<li><code>sinter.py status</code>: how this machine differs from Sinter. A session start says so in one line when it does.</li>
-<li><code>sinter.py adopt &lt;id&gt;</code>: keep this machine&#x27;s edit (copies it into Sinter). <code>sinter.py keep-local &lt;path&gt;</code>: this machine&#x27;s only.</li>
-<li>Update a clone: <code>git -C &quot;&lt;sinter&gt;&quot; pull</code>, then <code>sinter.py install</code> then <code>--apply</code>: bring this machine up to Sinter. <code>--apply</code> refuses while a shipped file has uncommitted changes, since install copies the folder as it is: commit it, or pass <code>--uncommitted</code> to send it anyway.</li>
-<li>Update from a zip: rename the old Sinter folder away, unpack the new zip at the same path, then <code>sinter.py install</code> then <code>--apply</code>. Unpacking over the old folder leaves deleted files behind, and the install would copy them. The path matters because the install records it and the mods are read from it.</li>
-<li>An update first backs up everything it replaces, to <code>&lt;claude&gt;/sinter/backup/</code>. A changed mod needs <code>/reload-plugins</code> in each open session; a newly installed one, VS Code&#x27;s &quot;Developer: Reload Window&quot; (or a restart of the session).</li>
-<li>Every install checks itself when it is done. Its last line is <code>Check: pass</code> or <code>Check: FAIL</code>, and the lines above a FAIL say what is wrong.</li>
-<li><code>sinter.py rollback</code> shows how it would undo the last install, and <code>sinter.py rollback --apply</code> undoes it. A file or setting you edited since that install is kept: rollback refuses and names it. <code>--discard &lt;id&gt;</code> rolls that one back too, and your edit stays in the backup.</li>
+<li>Update: pull the new Sinter into your folder, then run the install again. It shows what would change before it changes anything.</li>
+<li>Every install backs up what it replaces first, and checks itself when it is done.</li>
+<li>Undo the last install: <code>sinter.py rollback</code>. A file you edited since is kept, and rollback names it.</li>
+<li>Remove Sinter: <code>sinter.py uninstall</code>. It puts your own settings back and lists what you remove yourself.</li>
+<li>The shared repository gets only versions that one test machine has installed cleanly first.</li>
 </ul>
-</div>
-</div>
-<div class="slide">
-<p class="slide-title">Updating and undoing</p>
-<div class="block continued" data-source="README.md, &quot;Every day&quot;, &quot;Updates are proven on one machine first&quot;, &quot;Removing Sinter&quot;">
-<h3 id="readme-updates-are-proven-on-one-machine-first">Updates are proven on one machine first</h3>
-<p>One machine installs each update before the others: the machine you mark with <code>&quot;canary&quot;: true</code> in its <code>machine.local.json</code>. When its install ends with <code>Check: pass</code> on a commit that is on GitHub, the install marks that commit as proven on the branch <code>good</code>. Put it on the shared repository with <code>python sinter.py publish</code> (a plan first, then <code>--apply</code>). Other machines read the shared repository.</p>
-<p>The other machines install only what that machine installed cleanly. When a clone is ahead of that, the plan says so and <code>--apply</code> refuses. Once that machine has installed the same commit and published it, <code>git fetch origin good</code> (or a plain <code>git pull</code>) lets the install go ahead. <code>--apply --unproven</code> installs it anyway, only when you mean to. A clone that has never fetched a <code>good</code> branch installs as before.</p>
-</div>
-</div>
-<div class="slide">
-<p class="slide-title">Updating and undoing</p>
-<div class="block continued" data-source="README.md, &quot;Every day&quot;, &quot;Updates are proven on one machine first&quot;, &quot;Removing Sinter&quot;">
-<h3 id="readme-removing-sinter">Removing Sinter</h3>
-<p><code>sinter.py uninstall</code> shows what would come out and changes nothing. <code>sinter.py uninstall --apply</code> removes the files and settings Sinter installed. It also puts back your own <code>CLAUDE.md</code> and the settings values Sinter replaced, taken from the backup made before the first install. That backup is never deleted. A machine installed by an older Sinter has no such backup. There, uninstall restores from the oldest backup only when fewer backups exist than Sinter keeps (<code>BACKUPS_KEPT</code> in <code>sinterlib/apply.py</code>), because then none has been pruned and the oldest is the first install&#x27;s. Otherwise it restores nothing, only removes, and names the oldest backup so you can check it by hand. A file or setting you changed since the install stays, and the list names it with the path of your copy from before Sinter. Your backups and <code>&lt;claude&gt;/sinter/own.md</code> stay in <code>&lt;claude&gt;/sinter/</code>. The plan also lists what you remove yourself: plugins, marketplaces, VS Code extensions and, on Windows, the logon task that restores sessions, with the <code>schtasks</code> command that deletes it.</p>
-</div>
+<p>Every command and option: the README, <a href="../README.md#every-day">Every day</a>, <a href="../README.md#updates-are-proven-on-one-machine-first">Updates are proven on one machine first</a> and <a href="../README.md#removing-sinter">Removing Sinter</a>.</p>
 </div>
 </section>
 </main>
