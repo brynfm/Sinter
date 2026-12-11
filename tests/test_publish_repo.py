@@ -308,6 +308,14 @@ def test_owner_only_unmarked_refused_case_folded(project):
     assert heads(project) == {}
 
 
+@pytest.mark.parametrize('entry', ['notes/*.draft.md', 'doc?', 'docs/[ab].md'])
+def test_owner_only_glob_refused(tmp_path, entry):  # final-b M6: compared literally, a glob would guard nothing
+    p = make_project(tmp_path, privacy_config(owner_only=['docs/', entry]))
+    code, lines = first_publish(p, apply=True)
+    assert code == 1 and 'glob' in text_of(lines), lines
+    assert heads(p) == {}
+
+
 def test_owner_only_backslash_refused(tmp_path):
     p = make_project(tmp_path, privacy_config(owner_only=['docs' + chr(92)]))
     code, lines = first_publish(p, apply=True)

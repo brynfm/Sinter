@@ -218,10 +218,13 @@ def build_tree(repo: Path, good: str, *, owner_only: Sequence[str] | None = None
 
 def _owner_only_guard(kept: list[str], owner_only: Sequence[str]) -> None:
     """A path at or under a privacy.json `owner_only` entry that would publish -> Refusal (fail closed). An entry with
-    a backslash matches no git path, so it would guard nothing: refused."""
+    a backslash or a glob matches no git path here, so it would guard nothing: refused."""
     if any(isinstance(entry, str) and chr(92) in entry for entry in owner_only):
         raise Refusal('privacy.json owner_only holds an entry with a backslash, which matches no path: use / '
                       'between folder names')
+    if any(isinstance(entry, str) and any(char in entry for char in '*?[') for entry in owner_only):
+        raise Refusal('privacy.json owner_only holds a glob (*, ? or [), which this guard compares literally, so it '
+                      'would guard nothing: name the folder or file instead')
     entries = [entry.strip().strip('/').casefold() for entry in owner_only
                if isinstance(entry, str) and entry.strip().strip('/')]
     if len(entries) != len(owner_only):
