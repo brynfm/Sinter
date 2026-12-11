@@ -190,6 +190,23 @@ def test_compressed_magic_not_fully_checked(form):  # review I1 (T3): D5 compres
     assert 'not fully checked' in [f.kind for f in privacy_scan.scan_text('a.tar.' + form, data, matcher, [])]
 
 
+def test_text_starting_bzh_is_read_as_text():  # S1 N3: only a whole bz2 header is compressed data
+    matcher = privacy_scan.matcher_of(['quillon'])
+    texts, complete = privacy_scan.readings(b'BZhang wrote this with quillon\n')
+    assert complete is True and any(matcher.hits(text) for text in texts)
+    assert privacy_scan.readings(bz2.compress(b''))[1] is False  # an empty stream: end-of-stream header
+
+
+def test_opaque_verdict_survives_an_appended_zip():  # S1 N1: a prefixed zip's members never vouch for the prefix
+    zipped = io.BytesIO()
+    with zipfile.ZipFile(zipped, 'w') as archive:
+        archive.writestr('note.txt', 'clean')
+    stream = zlib.compress(b'BT (Quillon) Tj ET')
+    pdf = b'%PDF-1.4\n1 0 obj << /Filter /FlateDecode >>\nstream\n' + stream + b'\nendstream\nendobj\n'
+    for prefix in (bz2.compress(b'by quillon\n'), pdf):
+        assert privacy_scan.readings(prefix + zipped.getvalue())[1] is False
+
+
 def test_pdf_filter_stream_not_fully_checked():  # review I1
     stream = zlib.compress(b'BT (Quillon) Tj ET')
     data = (b'%PDF-1.4\n1 0 obj << /Length ' + str(len(stream)).encode() + b' /Filter /FlateDecode >>\nstream\n' + stream

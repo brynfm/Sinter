@@ -13,8 +13,10 @@ SCAN_LIMIT = 4 * 1024 * 1024  # one blob or member past it: UTF-8 and printable 
 ZIP_MAGIC = (b'PK\x03\x04', b'PK\x05\x06')
 GZIP_MAGIC = b'\x1f\x8b'
 ARCHIVE_MAGIC = (*ZIP_MAGIC, GZIP_MAGIC)
-# never unpacked -> not fully checked: bz2, xz, 7z, zstd, rar, lz4 frame
-COMPRESSED_MAGIC = (b'BZh', b'\xfd7zXZ\x00', b'7z\xbc\xaf\x27\x1c', b'\x28\xb5\x2f\xfd', b'Rar!', b'\x04\x22\x4d\x18')
+# never unpacked -> not fully checked: xz, 7z, zstd, rar, lz4 frame; bz2 by its whole header (BZIP2_HEADER)
+COMPRESSED_MAGIC = (b'\xfd7zXZ\x00', b'7z\xbc\xaf\x27\x1c', b'\x28\xb5\x2f\xfd', b'Rar!', b'\x04\x22\x4d\x18')
+# bz2: `BZh`, level digit, then a block's or the end of stream's magic; text starting `BZh` is text (S1 N3)
+BZIP2_HEADER = re.compile(rb'BZh[1-9](?:1AY&SY|\x17rE8P\x90)')
 PDF_MAGIC = b'%PDF-'
 PDF_HEADER_WINDOW = 1024  # readers accept junk before the PDF header within this many bytes
 UTF16_BOMS = (b'\xff\xfe', b'\xfe\xff')
@@ -34,7 +36,9 @@ def readings(data: bytes) -> tuple[list[str], bool]:
     compressed data (COMPRESSED_MAGIC, a PDF `/Filter`)."""
     found, complete = _texts(data)
     if data.startswith(ARCHIVE_MAGIC) or _prefixed_zip(data):
+        opaque = _opaque(data)  # S1 N1: compressed data with a zip glued behind stays not fully checked
         members, complete = _members(data)  # an archive's own bytes are packed: its members decide, whatever its size
+        complete = complete and not opaque
         for name, content in members:
             found.append(name)
             if content is not None:
@@ -55,8 +59,9 @@ def _texts(data: bytes) -> tuple[list[str], bool]:
 
 
 def _opaque(data: bytes) -> bool:
-    """Compressed data never unpacked here: a COMPRESSED_MAGIC start, or a PDF holding a filtered stream."""
-    return data.startswith(COMPRESSED_MAGIC) or (PDF_MAGIC in data[:PDF_HEADER_WINDOW] and b'/Filter' in data)
+    """Compressed data never unpacked here: a COMPRESSED_MAGIC or bz2 start, or a PDF holding a filtered stream."""
+    return data.startswith(COMPRESSED_MAGIC) or BZIP2_HEADER.match(data) is not None \
+        or (PDF_MAGIC in data[:PDF_HEADER_WINDOW] and b'/Filter' in data)
 
 
 def _prefixed_zip(data: bytes) -> bool:
