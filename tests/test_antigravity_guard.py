@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from growth import GROWTH_BOUND, growth, times
+from growth import GROWTH_BOUND, growth, growth_bound, times
 from helpers import ROOT
 
 GUARD_PATH = ROOT / 'harness' / 'antigravity' / 'guard.py'
@@ -902,9 +902,6 @@ G11_CRAFTED = [
     # I5: each redirect resolved in its own command's folder; R5: the same, four times as many (before j452)
     pytest.param(lambda size: times('cd a; ', 400 * size) + times('echo >x ', 400 * size), id='cd-then-redirects'),
     pytest.param(lambda size: times('cd a; ', 1600 * size) + times('echo >x ', 1600 * size), id='more-cd-then-redirects'),
-    # cd targets walked once each
-    pytest.param(lambda size: times('cd ' + 'a/' * 200 + '; ', 100 * size) + times('echo >requests; ', 500 * size),
-                 id='cd-walk-then-requests'),
     pytest.param(lambda size: 'cd .claude/session-roles/' + times('a/../', 6000 * size) + ' && cat requests',
                  id='parents-in-a-cd'),
 ]
@@ -915,6 +912,17 @@ G11_CRAFTED = [
 def test_g11_long_crafted_commands_are_linear(shape, platform, home):
     single, quadruple, ratio = growth(shape, lambda command: g10(command, home, platform))
     assert ratio < GROWTH_BOUND, (single, quadruple)
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g11_cd_walk_then_requests_is_linear(platform, home):
+    """cd targets walked once each. Full 8008 characters: at factor 8 the longest text stays under _MAX_LINE (64 KB),
+    over which a line holding `requests` is refused unread, nothing walked. Factor 8: quadratic code (cee71968) shows
+    x6.5 at 4, x19.5-19.8 at 8."""
+    def shape(size):
+        return times('cd ' + 'a/' * 250 + '; ', 8 * size) + times('echo >requests; ', 248 * size)
+    single, scaled, ratio = growth(shape, lambda command: g10(command, home, platform), 8)
+    assert ratio < growth_bound(8), (single, scaled)
 
 
 def _best_seconds(command, home, platform, runs):

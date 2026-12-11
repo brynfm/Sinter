@@ -1,36 +1,47 @@
-// Linear-time checks as a growth ratio (j452): an absolute bound fails on a slow runner (the plugin runner is 10-30x
-// slower than node) and passes quadratic code on a fast machine (j441); the ratio of two sizes holds on any machine.
-// A shape builds its crafted text at `size` times its full repeat counts. Scale 1 = BASE of full, fastest of three;
-// scale 4, fastest of two (j441 M2: three took 59.5 s on quadratic code): a pause for garbage collection is no growth.
-// Linear = 4x; GROWTH_BOUND fails. Scale 4 = half of full: about 1.5 s or less in the runner (5000 ms per test).
-export const GROWTH_BOUND = 6
+// Linear-time checks as a growth ratio (twin of tests/growth.py): an absolute bound fails on a slow runner (the plugin
+// runner is 10-30x slower than node) and passes quadratic code on a fast machine; the ratio of two sizes holds on any
+// machine. A shape builds its crafted text at `size` times its full repeat counts. Scale 1 = BASE of full, fastest of
+// three; scale `factor`, fastest of two: a pause for garbage collection is no growth. Linear = factor; fails at
+// growthBound(factor). Default factor 4; a shape whose quadratic code shows under about 12 at 4 uses 8: a scale-1 time
+// slowed by load cannot pull it under the bound. Each test has 5000 ms in the runner: the scaled run stays well under.
+export const GROWTH_BOUND = 6 // at factor 4
 const BASE = 1 / 8
 const FLOOR_MS = 20 // a scale-1 time under this is mostly noise (5 ms: a [ run in backups/ hit 6x): size doubles, up to full
 export type Shape = (size: number) => string
+type Judge = (text: string) => unknown
 
-const fastest = async (text: string, judge: (text: string) => unknown, rounds: number): Promise<number> => {
+// The bound at a factor: GROWTH_BOUND at 4, in proportion to linear growth (= factor).
+export const growthBound = (factor = 4): number => (GROWTH_BOUND * factor) / 4
+
+const fastest = async (text: string, judge: Judge, rounds: number, now: () => number): Promise<number> => {
   let best = Infinity
   for (let round = 0; round < rounds; round++) {
-    const started = performance.now()
+    const started = now()
     await judge(text)
-    best = Math.min(best, performance.now() - started)
+    best = Math.min(best, now() - started)
   }
   return best
 }
 
-const measured = async (shape: Shape, judge: (text: string) => unknown): Promise<number> => {
+// time(scale factor) / time(scale 1) for one shape. At or over growthBound(factor), both scales measured once more at
+// the same size and each one's fastest time kept, then one ratio: noise only adds time, so the lower of two ratios
+// would favour a slow scale-1 time (parallel load hit x6.26 on linear code). now: ms, injected by growth.test.ts.
+export const growth = async (
+  shape: Shape,
+  judge: Judge,
+  factor = 4,
+  now: () => number = () => performance.now(),
+): Promise<number> => {
   let size = BASE
-  let once = await fastest(shape(size), judge, 3)
-  while (once < FLOOR_MS && size < 1) {
+  let single = await fastest(shape(size), judge, 3, now)
+  while (single < FLOOR_MS && size < 1) {
     size *= 2
-    once = await fastest(shape(size), judge, 3)
+    single = await fastest(shape(size), judge, 3, now)
   }
-  return (await fastest(shape(4 * size), judge, 2)) / once
-}
-
-// time(scale 4) / time(scale 1) for one shape. At or over GROWTH_BOUND, measured once more and the lower kept: load
-// from parallel work hit x6.26 once on linear code (Python twin); quadratic code fails both.
-export const growth = async (shape: Shape, judge: (text: string) => unknown): Promise<number> => {
-  const first = await measured(shape, judge)
-  return first < GROWTH_BOUND ? first : Math.min(first, await measured(shape, judge))
+  let scaled = await fastest(shape(factor * size), judge, 2, now)
+  if (scaled / single >= growthBound(factor)) {
+    single = Math.min(single, await fastest(shape(size), judge, 3, now))
+    scaled = Math.min(scaled, await fastest(shape(factor * size), judge, 2, now))
+  }
+  return scaled / single
 }

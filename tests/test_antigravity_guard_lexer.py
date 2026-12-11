@@ -9,7 +9,7 @@ import shlex
 
 import pytest
 
-from growth import GROWTH_BOUND, growth, times
+from growth import growth, growth_bound, times
 from helpers import ROOT
 
 GUARD_PATH = ROOT / 'harness' / 'antigravity' / 'guard.py'
@@ -20,8 +20,9 @@ _spec.loader.exec_module(guard)
 BACKSLASH = chr(92)
 
 
-# One token each, about 400k characters at full: scale 1 = 50k, scale 4 = 200k. Timed on segments(), the POSIX
+# One token each, about 400k characters at full: scale 1 = 50k, scale 8 = 400k. Timed on segments(), the POSIX
 # parse: in the whole judge other stages hide the lexer's share (escapes: x5.2 judged, x8.0 parsed, before j452).
+# Factor 8: stdlib shlex (cee71968) shows x7.5-9.5 at 4, x25-40 at 8.
 LONG_TOKENS = [
     pytest.param(lambda size: 'echo ' + times('a', 400000 * size), id='word'),
     pytest.param(lambda size: 'echo "' + times('a', 400000 * size) + '"', id='double-quoted'),
@@ -35,8 +36,8 @@ LONG_TOKENS = [
 
 @pytest.mark.parametrize('shape', LONG_TOKENS)
 def test_a_long_token_is_lexed_in_linear_time(shape):
-    single, quadruple, ratio = growth(shape, guard.segments)
-    assert ratio < GROWTH_BOUND, (single, quadruple)
+    single, scaled, ratio = growth(shape, guard.segments, 8)
+    assert ratio < growth_bound(8), (single, scaled)
 
 
 def _lexed(lexer_class, text, posix, punctuation_chars, whitespace_split):

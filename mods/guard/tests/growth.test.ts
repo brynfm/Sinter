@@ -1,0 +1,61 @@
+import { describe, expect, test } from 'claude-code/testing'
+import { GROWTH_BOUND, growth, growthBound, type Shape } from './growth.ts'
+
+// growth.ts on a fake clock: a judge costs a*n + b*n^2 fake ms for n characters, times a load factor per call, so each
+// measurement is exact and takes no real time. Twin of tests/test_growth.py.
+const A = 0.1
+const B = 7.65e-5 // at n = 1000: a*n = 100 ms, b*n^2 = 76.5 ms -> quadratic share gives x9.2 at factor 4 (as BASE)
+type Cost = (n: number) => number
+type Load = (call: number, n: number) => number
+const shape: Shape = size => 'x'.repeat(8000 * size) // scale 1 = 1000 characters: over the floor, no doubling
+const mixed: Cost = n => A * n + B * n * n
+const linear: Cost = n => A * n
+const steady: Load = () => 1
+
+// judge(cost, load) for one text costs cost(n) * load(call, n) on the fake clock `now`; lengths: n of each call
+const fakeClock = () => {
+  let now = 0
+  const lengths: number[] = []
+  const judge = (cost: Cost, load: Load) => (text: string) => {
+    lengths.push(text.length)
+    now += cost(text.length) * load(lengths.length, text.length)
+  }
+  return { judge, lengths, now: () => now }
+}
+
+describe('growth.ts (j441 final review I1): a second measurement keeps the fastest time per scale', () => {
+  test('a slow scale 1 on the second measurement does not pass quadratic code', async () => {
+    // calls 1-3 scale 1, 4-5 scale 4 (x9.2: measured again), 6-8 scale 1 under load x1.55: the lower of two ratios
+    // (x5.94) would pass; the fastest time per scale keeps x9.2
+    const clock = fakeClock()
+    const ratio = await growth(shape, clock.judge(mixed, call => (call >= 6 && call <= 8 ? 1.55 : 1)), 4, clock.now)
+    expect(Math.abs(ratio - 9.2)).toBeLessThan(0.01)
+    expect(ratio).toBeGreaterThanOrEqual(GROWTH_BOUND)
+  })
+  test('a slow scaled run on linear code is measured again', async () => {
+    const clock = fakeClock()
+    const ratio = await growth(shape, clock.judge(linear, call => (call === 4 || call === 5 ? 1.57 : 1)), 4, clock.now)
+    expect(Math.abs(ratio - 4)).toBeLessThan(1e-6)
+    expect(clock.lengths).toEqual([1000, 1000, 1000, 4000, 4000, 1000, 1000, 1000, 4000, 4000])
+  })
+  test('the second measurement reuses the size after the floor doubling', async () => {
+    // scale 1 at BASE costs 6 ms, under the 20 ms floor: doubled twice to 24 ms; the first scaled pair under load
+    const clock = fakeClock()
+    const load: Load = call => (call === 10 || call === 11 ? 1.6 : 1)
+    const ratio = await growth(shape, clock.judge(n => 0.006 * n, load), 4, clock.now)
+    const runs = (n: number, count: number) => Array<number>(count).fill(n)
+    expect(clock.lengths).toEqual([
+      ...runs(1000, 3), ...runs(2000, 3), ...runs(4000, 3), ...runs(16000, 2), ...runs(4000, 3), ...runs(16000, 2),
+    ])
+    expect(Math.abs(ratio - 4)).toBeLessThan(1e-6)
+  })
+  test('a larger factor scales the run and the bound', async () => {
+    expect(growthBound()).toBe(GROWTH_BOUND)
+    expect(growthBound(8)).toBe(2 * GROWTH_BOUND)
+    const clock = fakeClock()
+    expect(Math.abs((await growth(shape, clock.judge(linear, steady), 8, clock.now)) - 8)).toBeLessThan(1e-6)
+    expect(clock.lengths).toEqual([1000, 1000, 1000, 8000, 8000])
+    // x9.2 at factor 4 -> about x32 at 8
+    expect(await growth(shape, clock.judge(mixed, steady), 8, clock.now)).toBeGreaterThanOrEqual(growthBound(8))
+  })
+})
