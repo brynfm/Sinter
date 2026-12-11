@@ -43,6 +43,7 @@ const fake = {
   openThrows: false, // set: claude-vscode.editor.open throws at once
   openHold: false, // set: claude-vscode.editor.open resolves only when the test calls `openHeld`
   openHeld: null,
+  focusHangs: false, // set: workbench.action.focus*EditorGroup never resolves (j445)
   frontColumn: 1, // the viewColumn of the active tab group
   openShows: null, // set: claude-vscode.editor.open adds a Claude tab of this label and puts it in front, as Claude Code does
   openColumn: null, // set: the group that tab opens in (null: the active group)
@@ -175,6 +176,7 @@ const vscode = {
       if (args[0] === 'claude-vscode.editor.open' && fake.openHold) return new Promise(r => { fake.openHeld = r })
       if (args[0] === 'claude-vscode.editor.open' && fake.openShows && fake.openFirst) showOpened()
       const focused = ORDINALS.findIndex(n => args[0] === `workbench.action.focus${n}EditorGroup`)
+      if (focused >= 0 && fake.focusHangs) return new Promise(() => {})
       if (focused >= 0) {
         fake.groupFront[fake.frontColumn] = fake.front
         fake.frontColumn = focused + 1
@@ -282,6 +284,7 @@ beforeEach(() => {
   fake.openThrows = false
   fake.openHold = false
   fake.openHeld = null
+  fake.focusHangs = false
   fake.frontColumn = 1
   fake.openShows = null
   fake.openColumn = null
@@ -3313,4 +3316,182 @@ test('j433 review M3: a route D session (terminalTab) with a Claude tab of its n
   assert.equal(fake.execs.length, 0)
   assert.deepEqual(fake.ran, [])
   assert.deepEqual(fake.status, ['weapons is open in this window already.'])
+})
+
+// ---- j445: every claimed reopen ask either starts its session or says why (reopen.refused.json, j427) ---------------
+const HOLD_SECONDS = REOPEN_HOLD_MS / 1000
+const TAB_DID_NOT_START = `weapons had not started ${HOLD_SECONDS} s after its open: look at its tab.`
+const TERMINAL_DID_NOT_START = `weapons had not started ${HOLD_SECONDS} s after its terminal opened: look at that terminal.`
+const NO_ANSWER = { error: Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }), stdout: '' }
+const terminalBoard = () => {
+  const board = closedBoard()
+  board.board.notRunning[0].terminalTab = true
+  return board
+}
+
+test('j445: an ask whose id is no session id says why by the claim', () => {
+  writeBoard(closedBoard())
+  const text = writeReopen('not an id')
+  fake.foldersChanged()
+  assert.deepEqual(fake.execs, [])
+  assert.deepEqual(withoutMoment(refusalOf()), { ...JSON.parse(text), refused: 'The ask names no session id: not opened.' })
+})
+
+test('j445: an asked reopen whose state check cannot start says why; the next ask checks again', () => {
+  writeBoard(closedBoard())
+  fake.throwOnce = true
+  askReopen()
+  assert.equal(withoutMoment(refusalOf()).refused, 'Could not check whether weapons is running: spawn EMFILE')
+  assert.equal(boardView().reopening.has(LOST), false)
+  askReopen()
+  assert.equal(fake.execs.length, 2)
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST]])
+})
+
+test('j445: a throw once state said not running says why, frees the lock and the hold', () => {
+  writeBoard(closedBoard())
+  boardView().openInTab = () => { throw new Error('no tab API') }
+  askReopen()
+  assert.equal(withoutMoment(refusalOf()).refused, 'Could not open weapons: no tab API')
+  assert.equal(boardView().reopening.has(LOST), false)
+  freeToOthers(LOST)
+})
+
+test('j445: the terminal route with no terminal opener says why and frees the lock', async () => {
+  writeBoard(terminalBoard())
+  boardView().reopenTerminal = null
+  askReopen()
+  await tick()
+  assert.equal(withoutMoment(refusalOf()).refused, "Could not open weapons's terminal.")
+  freeToOthers(LOST)
+})
+
+test('j445: an asked open still not running after the hold says why by the claim', async (t) => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  writeBoard(closedBoard())
+  askReopen()
+  await tick()
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST]])
+  mock.timers.tick(REOPEN_HOLD_MS - 1)
+  assert.equal(fake.execs.length, 1)
+  assert.equal(fs.existsSync(refusedFile()), false)
+  mock.timers.tick(1)
+  assert.deepEqual(fake.execs.map(([, args]) => args.slice(1)), [['state', LOST], ['state', LOST]])
+  assert.equal(withoutMoment(refusalOf()).refused, TAB_DID_NOT_START)
+})
+
+test('j445: an asked open that started says nothing after the hold; a click is never checked again', async (t) => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  const v = ready(closedBoard())
+  fake.answers = [{ error: null, stdout: 'not running\n' }, { error: null, stdout: 'running\n' }]
+  askReopen()
+  await tick()
+  mock.timers.tick(REOPEN_HOLD_MS)
+  assert.equal(fake.execs.length, 2)
+  assert.equal(fs.existsSync(refusedFile()), false)
+  assert.deepEqual(fake.status, [])
+  boardView().reopening.clear()
+  v.say({ type: 'reopen', id: LOST })
+  await tick()
+  mock.timers.tick(REOPEN_HOLD_MS)
+  assert.equal(fake.execs.length, 3)
+  assert.deepEqual(fake.status, [])
+})
+
+test('j445: an asked open whose open never resolves says why after the hold', async (t) => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  writeBoard(closedBoard())
+  fake.openHold = true
+  askReopen()
+  await tick()
+  mock.timers.tick(REOPEN_HOLD_MS)
+  assert.equal(withoutMoment(refusalOf()).refused, TAB_DID_NOT_START)
+  assert.equal(boardView().frontPending.has(LOST), false)
+})
+
+test('j445: an asked open that state cannot tell about after the hold says so', async (t) => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  writeBoard(closedBoard())
+  fake.answers = [{ error: null, stdout: 'not running\n' }, NO_ANSWER]
+  askReopen()
+  await tick()
+  mock.timers.tick(REOPEN_HOLD_MS)
+  assert.equal(fake.execs.length, 2)
+  assert.equal(withoutMoment(refusalOf()).refused, 'Could not tell whether weapons started after its open.')
+})
+
+test('j445: an asked terminal reopen that made a terminal, still not running after the hold, says why', async (t) => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  writeBoard(terminalBoard())
+  boardView().reopenTerminal = async () => true
+  askReopen()
+  await tick()
+  assert.equal(fs.existsSync(refusedFile()), false)
+  mock.timers.tick(REOPEN_HOLD_MS)
+  assert.equal(withoutMoment(refusalOf()).refused, TERMINAL_DID_NOT_START)
+})
+
+test('j445: no open command: an asked reopen resumed in a terminal, still not running after the hold, says why', async (t) => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  await withClaudeCode('2.9.0', false)
+  writeBoard(closedBoard())
+  askReopen()
+  await tick()
+  assert.equal(fake.created.length, 1)
+  assert.equal(fs.existsSync(refusedFile()), false)
+  mock.timers.tick(REOPEN_HOLD_MS)
+  assert.equal(withoutMoment(refusalOf()).refused, TERMINAL_DID_NOT_START)
+})
+
+test('j445: an asked revive that state cannot tell about after the hold says so by the claim', async (t) => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  writeBoard(closedBoard())
+  fake.tabs = [['weapons', CLAUDE_TAB]]
+  fake.answers = [{ error: null, stdout: 'not running\n' }, NO_ANSWER]
+  askReopen()
+  await tick()
+  assert.equal(fake.front, 'weapons')
+  mock.timers.tick(REOPEN_HOLD_MS)
+  assert.equal(fake.execs.length, 2)
+  assert.equal(withoutMoment(refusalOf()).refused, "Could not tell whether weapons's restored tab started.")
+  assert.equal(boardView().reopening.has(LOST), false)
+})
+
+test('j445: the window stopping during an asked revive wait says why by the claim; no state after', async (t) => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  writeBoard(closedBoard())
+  fake.tabs = [['weapons', CLAUDE_TAB]]
+  askReopen()
+  await tick()
+  assert.equal(fake.front, 'weapons')
+  assert.equal(fs.existsSync(refusedFile()), false)
+  for (const s of context.subscriptions) s.dispose()
+  context = { subscriptions: [] }
+  assert.equal(withoutMoment(refusalOf()).refused, 'This window closed before it could check that weapons started.')
+  mock.timers.tick(REOPEN_HOLD_MS)
+  assert.equal(fake.execs.length, 1)
+})
+
+test('j445: an asked revive whose bringing forward never resolves, not running after the hold, says why, lock freed', async (t) => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  writeBoard(closedBoard())
+  fake.tabs = [['weapons', CLAUDE_TAB]]
+  fake.focusHangs = true
+  askReopen()
+  await tick()
+  assert.equal(fs.existsSync(refusedFile()), false)
+  mock.timers.tick(REOPEN_HOLD_MS)
+  assert.equal(withoutMoment(refusalOf()).refused, RESTORED_DID_NOT_START)
+  assert.equal(boardView().reopening.has(LOST), false)
+  assert.equal(boardView().frontPending.has(LOST), false)
+  freeToOthers(LOST)
 })

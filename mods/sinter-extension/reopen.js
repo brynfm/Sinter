@@ -30,7 +30,18 @@ const REOPEN_REFUSED = 'reopen.refused.json' // j427 review m2: why the claimed 
 const OPENED = 'opened.json' // {id: openedAt ms}: sessions the coordinator's reopen ask opened; Python's closeByCoordinator reads it
 const OPENED_KEEP_MS = 7 * 24 * 3_600_000 // older entries are pruned on each write
 const STATE_TIMEOUT_MS = 15_000 // sessions.py state reads the records and the files: seconds at most
-const REVIVE_CHECK_MS = REOPEN_HOLD_MS // j433: a revived tab's session asked about again after the reopen hold
+// j433: a revived tab's session asked about again after the reopen hold; j445: an asked start by any route too
+const START_CHECK_MS = REOPEN_HOLD_MS
+const START_CHECK_SECONDS = Math.round(START_CHECK_MS / 1000)
+
+
+
+const errorText = (error         )         => (error instanceof Error ? error.message : String(error))
+// j445: an asked start still not running after the hold (checkStarted)
+const tabDidNotStart = (name        )         =>
+  `${name} had not started ${START_CHECK_SECONDS} s after its open: look at its tab.`
+const terminalDidNotStart = (name        )         =>
+  `${name} had not started ${START_CHECK_SECONDS} s after its terminal opened: look at that terminal.`
 
 // BoardView's reopen half (extension.ts: BoardView extends it): the state a start of a closed session keeps, the
 // start itself, why one did not start, and opened.json.
@@ -42,7 +53,7 @@ class Reopener {
 
 
                                     // coordinator opens whose focus back is pending (focusback.ts): SeenStamp skips them
-                                      // those waits' and revive checks' end functions, run on deactivate
+                                      // those waits' and start checks' end functions, run on deactivate
 
   constructor() {
     this.route = new OpenRoute()
@@ -57,62 +68,137 @@ class Reopener {
 
   // A closed session's conversation in a Claude tab (spec D3): only one the latest board lists as not running, and only
   // when `sessions.py state` says not running at that moment (S5): Claude Code starts a second copy of a running one.
-  // Its Claude tab here (j433, restored after a restart): revived, never opened again. One check at a time per session. The coordinator's ask (ReopenAsks) brings
-  // its own data and folder: the side bar may be closed. Claude Code's editor.open has no way to keep the focus where
-  // it is (j161 4b: it never passes preserveFocus). `asked`: the coordinator's ask, whose open, once it resolves, is
-  // recorded as coordinator-opened (j169 D3) and gives the front back to the tab that held it (rev 3 R5: putBack);
-  // a click keeps the new tab in front (the user asked for it).
+  // Its Claude tab here (j433, restored after a restart): revived, never opened again. One check at a time per session.
+  // The coordinator's ask (ReopenAsks) brings its own data and folder: the side bar may be closed. Claude Code's
+  // editor.open has no way to keep the focus where it is (j161 4b: it never passes preserveFocus). `asked`: the
+  // coordinator's ask, whose open, once it resolves, is recorded as coordinator-opened (j169 D3) and gives the front back
+  // to the tab that held it (rev 3 R5: putBack); a click keeps the new tab in front (the user asked for it). j445: an
+  // asked one that starts nothing says why on every path (a bad id, a throw, no answer), by its claim.
   reopen(id        , data                       = this.latest, folder                = this.folder, asked = false)       {
-    if (!folder || typeof id !== 'string' || !SESSION_ID.test(id)) return
-    const allowed = reopenAllowed(data, id, claudeTabs().map(tab => tab.label))
-    if ((this.reopening.get(id) || 0) > Date.now()) {
-      // j427 review m1: this window checks or just started it; an ask says why, a click's second press stays quiet
-      if (asked) this.notStarted(id, folder, true, allowed.ok ? `${allowed.name} is being opened in this window already.` : allowed.why)
+    if (!folder) return
+    if (typeof id !== 'string' || !SESSION_ID.test(id)) {
+      if (asked && typeof id === 'string') this.notStarted(id, folder, true, 'The ask names no session id: not opened.')
       return
     }
-    if (!allowed.ok) {
-      this.notStarted(id, folder, asked, allowed.why)
-      return
-    }
-    const { python, script } = sessionsScript(process.env, process.platform, os.homedir())
-    const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
-    const options = { cwd: projectFolder(folder, roots), timeout: STATE_TIMEOUT_MS, windowsHide: true }
-    this.reopening.set(id, Infinity)
-    childProcess.execFile(python, [script, 'state', id], options, (error, stdout) => {
-      const said = String(stdout || '').trim()
-      if (!error && said === 'not running') {
-        // j365: another window's click or ask may have passed state too: one start across windows (board.ts)
-        const lockAt = Date.now()
-        if (takeReopenLock(fs, folder, id, lockAt, process.pid) === 'held') {
-          this.reopening.delete(id)
-          this.notStarted(id, folder, asked, `${allowed.name} is being opened in another window.`)
-          return
-        }
-        const failed = ()       => dropReopenLock(fs, folder, id, lockAt, process.pid) // review m3: free it at once
-        const askState = (answer                        )       => {
-          childProcess.execFile(python, [script, 'state', id], options, (stateError, stateOut) =>
-            answer(stateError ? '' : String(stateOut || '').trim()))
-        }
-        if (allowed.restored !== undefined) this.revive(id, allowed.name, allowed.restored, folder, asked, askState, failed)
-        else if (allowed.terminal) {
-          this.reopening.set(id, Date.now() + REOPEN_HOLD_MS)
-          void this.reopenTerminal?.(id, allowed.name, options.cwd, folder, asked).then(started => started, () => false)
-            .then(started => {
-              if (started) return
-              failed()
-              if (asked) this.recordRefused(id, folder, `Could not open ${allowed.name}'s terminal.`)
-            })
-        } else if (this.route.ok()) this.openInTab(id, allowed.name, folder, asked, failed)
-        else {
-          this.reopening.set(id, Date.now() + REOPEN_HOLD_MS)
-          this.resumeInTerminal(id, allowed.name, folder, asked, failed)
-        }
+    let name = id.slice(0, 8)
+    let checking = false // this call holds `reopening` for its state check
+    try {
+      const allowed = reopenAllowed(data, id, claudeTabs().map(tab => tab.label))
+      if (allowed.ok) name = allowed.name
+      if ((this.reopening.get(id) || 0) > Date.now()) {
+        // j427 review m1: this window checks or just started it; an ask says why, a click's second press stays quiet
+        if (asked) this.notStarted(id, folder, true, allowed.ok ? `${allowed.name} is being opened in this window already.` : allowed.why)
         return
       }
+      if (!allowed.ok) {
+        this.notStarted(id, folder, asked, allowed.why)
+        return
+      }
+      const { python, script } = sessionsScript(process.env, process.platform, os.homedir())
+      const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
+      const options = { cwd: projectFolder(folder, roots), timeout: STATE_TIMEOUT_MS, windowsHide: true }
+      this.reopening.set(id, Infinity)
+      checking = true
+      childProcess.execFile(python, [script, 'state', id], options, (error, stdout) => {
+        const said = String(stdout || '').trim()
+        if (!error && said === 'not running') {
+          // j445: asked again after a start; a spawn refused at once is a cannot tell
+          const askState           = answer => {
+            try {
+              childProcess.execFile(python, [script, 'state', id], options, (stateError, stateOut) =>
+                answer(stateError ? '' : String(stateOut || '').trim()))
+            } catch {
+              answer('')
+            }
+          }
+          this.startReopen(id, allowed, folder, options.cwd, asked, askState)
+          return
+        }
+        this.reopening.delete(id)
+        this.notStarted(id, folder, asked,
+          reopenRefused(allowed.name, allowed.terminal === true, said, allowed.restored !== undefined))
+      })
+    } catch (error) {
+      // j445: a throw before state answered (a spawn refused at once): nothing started; this call's hold freed
+      if (checking) this.reopening.delete(id)
+      this.notStarted(id, folder, asked, `Could not check whether ${name} is running: ${errorText(error)}`)
+    }
+  }
+
+  // After state said not running: one start across windows (j365, board.ts), then the route's own. j445: a throw on the
+  // way starts nothing (each route's start is its last step): said, its lock and hold freed.
+  startReopen(id        , allowed         , folder        , cwd        , asked         , askState          )       {
+    let failed = ()       => {}
+    try {
+      const lockAt = Date.now()
+      if (takeReopenLock(fs, folder, id, lockAt, process.pid) === 'held') {
+        this.reopening.delete(id)
+        this.notStarted(id, folder, asked, `${allowed.name} is being opened in another window.`)
+        return
+      }
+      failed = () => dropReopenLock(fs, folder, id, lockAt, process.pid) // review m3: free it at once
+      if (allowed.restored !== undefined) this.revive(id, allowed.name, allowed.restored, folder, asked, askState, failed)
+      else if (allowed.terminal) this.openTerminalTab(id, allowed.name, cwd, folder, asked, askState, failed)
+      else if (this.route.ok()) this.openInTab(id, allowed.name, folder, asked, failed, askState)
+      else {
+        this.reopening.set(id, Date.now() + REOPEN_HOLD_MS)
+        this.resumeInTerminal(id, allowed.name, folder, asked, failed, askState)
+      }
+    } catch (error) {
+      failed()
       this.reopening.delete(id)
-      this.notStarted(id, folder, asked,
-        reopenRefused(allowed.name, allowed.terminal === true, said, allowed.restored !== undefined))
-    })
+      this.frontPending.delete(id)
+      this.notStarted(id, folder, asked, `Could not open ${allowed.name}: ${errorText(error)}`)
+    }
+  }
+
+  // j404 review I2: route D's session as its launch terminal (OpenRequests.reopen). None made, or no opener: said, lock
+  // freed. j445: one made, asked: checked after the hold, as a revive is.
+  openTerminalTab(id        , name        , cwd        , folder        , asked         , askState          ,
+    failed            )       {
+    this.reopening.set(id, Date.now() + REOPEN_HOLD_MS)
+    const opener = this.reopenTerminal
+    const cancel = asked ? this.checkStarted(id, name, folder, true, askState, {
+      notRunning: () => this.notStarted(id, folder, true, terminalDidNotStart(name)),
+      cannotTell: `Could not tell whether ${name} started after its terminal opened.`,
+    }) : () => {}
+    void new Promise         (resolve => resolve(opener ? opener(id, name, cwd, folder, asked) : false))
+      .then(started => started, () => false)
+      .then(started => {
+        if (started) return
+        cancel()
+        failed()
+        if (asked) this.recordRefused(id, folder, `Could not open ${name}'s terminal.`)
+      })
+  }
+
+  // j445: an asked start checked once the hold is over (START_CHECK_MS), as j433's revive: `state` again. Not running ->
+  // `notRunning`; else `started` (its lock lapses), and cannot tell (no answer, other text) also, when asked, why; this
+  // window stopping first (deactivate runs focusBacks): asked, why. Answers its cancel: a start that failed says why itself.
+  checkStarted(id        , name        , folder        , asked         , askState          ,
+    then                                                                      )             {
+    let over = false
+    const cancel = ()       => {
+      over = true
+      clearTimeout(timer)
+      this.focusBacks.delete(stop)
+    }
+    const stop = ()       => {
+      if (over) return
+      cancel()
+      if (asked) this.recordRefused(id, folder, `This window closed before it could check that ${name} started.`)
+    }
+    const timer = setTimeout(() => {
+      cancel()
+      askState(said => {
+        if (said === 'not running') return then.notRunning()
+        then.started?.()
+        if (said !== 'running' && asked) this.recordRefused(id, folder, then.cannotTell)
+      })
+    }, START_CHECK_MS)
+    timer.unref?.() // never holds a process open (tests)
+    this.focusBacks.add(stop)
+    return cancel
   }
 
   // j433: a Claude tab Claude Code restored after a VS Code restart, its session not running: shown, Claude Code resumes
@@ -120,42 +206,39 @@ class Reopener {
   // closed (j169: never auto-close the user's tab). Not brought (review M1): said why, its lock freed, nothing else.
   // `asked` (review I1): the front given back as openInTab's (rev 3 R5), by putBackAfterOpen once bringToFront's commands
   // resolved with the tab in front (openInTab's signal: its open resolved, the tab in front), and not stamped seen
-  // meanwhile (frontPending); a click keeps it in front. After REVIVE_CHECK_MS `state` again: still not running -> said
-  // (an asked one in reopen.refused.json too), its lock freed. Out of opened.json, as a click's: whose tab it was is
-  // unknown, so the coordinator never closes it.
-  revive(id        , name        , label        , folder        , asked         ,
-    askState                                          , failed            )       {
+  // meanwhile (frontPending); a click keeps it in front. checkStarted from the start (j445: a bringing forward that never
+  // resolves is checked too): still not running -> said (an asked one in reopen.refused.json too), its lock freed. Out
+  // of opened.json, as a click's: whose tab it was is unknown, so the coordinator never closes it.
+  revive(id        , name        , label        , folder        , asked         , askState          ,
+    failed            )       {
     this.reopening.set(id, Infinity)
     const before = asked ? beforeOpen() : null
-    if (asked) this.frontPending.add(id)
+    let over = false // said why already: a later bringing forward changes nothing
     const notRevived = (why        )       => {
+      if (over) return
+      over = true
+      cancel()
       failed()
       this.reopening.delete(id)
       this.frontPending.delete(id)
       this.notStarted(id, folder, asked, why)
     }
+    const cancel = this.checkStarted(id, name, folder, asked, askState, {
+      notRunning: () => notRevived(restoredDidNotStart(name)),
+      started: () => { if (!over) this.reopening.delete(id) },
+      cannotTell: `Could not tell whether ${name}'s restored tab started.`,
+    })
+    if (asked) this.frontPending.add(id)
     const revived = (tab        )          => isClaudeTab(tab) && tab.label === label
     void new Promise         (resolve => resolve(bringToFront(revived))).then(brought => {
+      if (over) return
       if (brought === 'gone') return notRevived(`${name}'s tab closed or moved meanwhile: not opened; reopen it again.`)
       if (brought === 'unreachable')
         return notRevived(`${name}'s tab is in a group the keyboard commands cannot reach: bring it to the front by hand.`)
       if (brought === 'missed') return notRevived(`Could not bring ${name}'s tab to the front: bring it to the front by hand.`)
       this.forgetOpened(id, folder)
       if (asked) putBackAfterOpen(before, revived, () => this.frontPending.delete(id), this.focusBacks)
-      const end = ()       => {
-        clearTimeout(timer)
-        this.focusBacks.delete(end)
-      }
-      const timer = setTimeout(() => {
-        end()
-        askState(said => {
-          if (said === 'not running') notRevived(restoredDidNotStart(name))
-          else this.reopening.delete(id) // started (its lock lapses), or cannot tell: nothing to say
-        })
-      }, REVIVE_CHECK_MS)
-      timer.unref?.() // never holds a process open (tests)
-      this.focusBacks.add(end)
-    }, error => notRevived(`Could not bring ${name}'s tab to the front: ${error instanceof Error ? error.message : String(error)}`))
+    }, error => notRevived(`Could not bring ${name}'s tab to the front: ${errorText(error)}`))
   }
 
   // j427: a reopen that did not start says why on the status bar; the coordinator's ask (`asked`) also in
@@ -179,14 +262,28 @@ class Reopener {
     if (refused !== null) writeAtomicRetried(path.join(folder, REOPEN_REFUSED), refused)
   }
 
-  // reopen's open by Claude Code's command, after state said not running; `failed` frees its lock.
-  openInTab(id        , name        , folder        , asked         , failed            )       {
+  // reopen's open by Claude Code's command, after state said not running; `failed` frees its lock. j445: an asked one
+  // checked after the hold (an open that never resolves too); its frontPending dropped then if the open never resolved.
+  openInTab(id        , name        , folder        , asked         , failed            , askState          )       {
     const openedAt = Date.now() // before editor.open: a late resolve must not pass the start of the run it made
     this.reopening.set(id, openedAt + REOPEN_HOLD_MS)
     const before = asked ? beforeOpen() : null
     if (asked) this.frontPending.add(id) // m1: not stamped seen while its tab passes the front
+    let settled = false
+    const unsettled = ()       => {
+      if (!settled) this.frontPending.delete(id)
+    }
+    const cancel = asked ? this.checkStarted(id, name, folder, true, askState, {
+      notRunning: () => {
+        unsettled()
+        this.notStarted(id, folder, true, tabDidNotStart(name))
+      },
+      started: unsettled,
+      cannotTell: `Could not tell whether ${name} started after its open.`,
+    }) : () => {}
     // In a promise: a synchronous throw is a failed open too (T6 re-review M2).
     void new Promise(resolve => resolve(vscode.commands.executeCommand(OPEN_COMMAND, id))).then(() => {
+      settled = true
       if (asked) {
         try {
           this.recordOpened(id, folder, openedAt)
@@ -199,21 +296,26 @@ class Reopener {
           () => this.frontPending.delete(id), this.focusBacks)
       } else this.forgetOpened(id, folder) // reopened by hand: the user's, never auto-closed (review M2)
     }, error => {
+      settled = true
+      cancel()
       failed()
       this.frontPending.delete(id)
       vscode.window.setStatusBarMessage(`Could not open ${name}.`, 5000)
-      if (asked) this.recordRefused(id, folder, `Could not open ${name}: ${error instanceof Error ? error.message : String(error)}`)
+      if (asked) this.recordRefused(id, folder, `Could not open ${name}: ${errorText(error)}`)
     })
   }
 
   // j347 D3: Claude Code has no open command: the conversation resumes in a terminal of its own, in the project folder,
   // after state said not running. No tab, so never in opened.json (the close path closes Claude tabs only; an older
   // entry goes) and no focus back. The guard test (test_no_headless_model_call RESUME_TERMINAL) allows this one line.
-  // `failed` frees its lock; `asked`: the coordinator's ask, whose failure says why (j427 review m1).
-  resumeInTerminal(id        , name               , folder        , asked         , failed            )       {
+  // `failed` frees its lock; `asked`: the coordinator's ask, whose failure says why (j427 review m1), and (j445) checked
+  // after the hold once its terminal is made.
+  resumeInTerminal(id        , name               , folder        , asked         , failed            ,
+    askState          )       {
     this.forgetOpened(id, folder)
     const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
     const session = { id, name, shortId: id.slice(0, 8) }
+    const shown = name || session.shortId
     try {
       const terminal = vscode.window.createTerminal({ name: resumeTerminalName(session), cwd: projectFolder(folder, roots) })
       terminal.show()
@@ -221,9 +323,14 @@ class Reopener {
     } catch (error) {
       failed()
       this.reopening.delete(id) // as a failed tab open: the next click tries again
-      vscode.window.setStatusBarMessage(`Could not open ${name || session.shortId}.`, 5000)
-      if (asked) this.recordRefused(id, folder, `Could not open ${name || session.shortId} in a terminal: ${error instanceof Error ? error.message : String(error)}`)
+      vscode.window.setStatusBarMessage(`Could not open ${shown}.`, 5000)
+      if (asked) this.recordRefused(id, folder, `Could not open ${shown} in a terminal: ${errorText(error)}`)
+      return
     }
+    if (asked) this.checkStarted(id, shown, folder, true, askState, {
+      notRunning: () => this.notStarted(id, folder, true, terminalDidNotStart(shown)),
+      cannotTell: `Could not tell whether ${shown} started after its terminal opened.`,
+    })
   }
 
   // A coordinator-asked open that resolved (j169 D3): this window's set, and `opened.json` for Python's closeByCoordinator rule.
