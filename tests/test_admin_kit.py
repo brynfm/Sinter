@@ -342,6 +342,10 @@ def test_permissions_allow_stacks_script(tmp_path):
 def test_policy_effects_names_stacks_rule():
     text = (admin_kit.TEXT / 'POLICY-EFFECTS.md').read_text(encoding='utf-8')
     assert 'skills/stacks/stacks.py' in text and 'unverified' in text
+    row = next(line for line in text.splitlines() if 'skills/stacks/stacks.py' in line)
+    # review I1: sessions type other forms than the rule's, so the rule may match none of them
+    assert '"$HOME/.claude/skills/stacks/stacks.py"' in row and '${CLAUDE_SKILL_DIR}' in row
+    assert 'may match neither' in row and "test runner's rule" in row
     assert 'Sinter ships no allow rules' not in text
 
 
@@ -351,14 +355,23 @@ def test_kit_text_org_stacks_section():
     assert '## Organisation stacks' in readme and 'org-stacks-template' in readme
     for text in (readme, requester):
         assert 'SINTER_ORG_STACKS' in text
-    both = readme + requester
-    for term in ('`env`', '~/', 'additionalDirectories', 'network share', 'plain terminal', '`!`', 'coder_script',
-                 'external auth', 'SINTER_URL', 'stacks.py check', 'Sinter clone', 'deny list', 'second repository'):
-        assert term in both, term
-    assert 'until' in both and 'hid' in both  # new shipped entries appear until hidden
+    section = readme.split('## Organisation stacks', 1)[1].split('\n## ', 1)[0]
+    step = requester.split('## 8. Organisation stacks', 1)[1]
+    for term in ('`env`', '~/', 'additionalDirectories', 'network share', 'plain terminal', 'stacks.py check',
+                 'Sinter clone', 'second repository'):
+        assert term in section, term
+    assert 'additionalDirectories' in section and 'writable' in section and 'does not stop them' not in section
+    assert 'deny list' in section and 'until you add its name' in section  # new shipped entries show until hidden
+    for term in ('`!`', 'coder_script', 'external auth', 'SINTER_URL', 'stacks.py check', 'Sinter clone',
+                 'deny list', 'second repository', '`python` on Windows'):
+        assert term in step, term
+    for text in (section, step):
+        assert 'not yet tried' in text  # the web second repository and `!` mode
+    assert 'before the Sinter one' not in step and 'only Sinter' in step
 
 
 def test_install_coder_names_org_stacks():
     text = (ROOT / 'INSTALL.md').read_text(encoding='utf-8')
     coder = text.split('## Coder workspaces', 1)[1].split('\n## ', 1)[0]
     assert 'SINTER_ORG_STACKS' in coder and coder.count('SINTER_ORG_STACKS') >= 2
+    assert 'before the Sinter one' not in coder and "only Sinter's" in coder

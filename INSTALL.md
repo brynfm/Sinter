@@ -460,7 +460,7 @@ clone already has it. A workspace following main installs the copy it already ha
 not be installed yet, and the extensions then arrive on the next start.
 
 To give the workspaces your organisation's own stacks, clone the repository that holds them with a second `coder_script`
-that runs before the Sinter one, and set `SINTER_ORG_STACKS` on the agent to the clone, written as `~/<folder>` so one
+(set `start_blocks_login = true`, since a session that starts before the clone finishes sees only Sinter's stacks), and set `SINTER_ORG_STACKS` on the agent to the clone, written as `~/<folder>` so one
 value works everywhere. A private repository clones through Coder's external auth, and the URL follows the same rules as
 `SINTER_URL`. The admin kit's README.md ("Organisation stacks") has the folder layout and a starter folder.
 

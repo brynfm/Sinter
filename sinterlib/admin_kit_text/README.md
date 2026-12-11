@@ -68,7 +68,7 @@ How a machine finds the folder:
 - A user can instead run `stacks.py register <folder>` once in a plain terminal. That writes one small file in the user's Sinter state folder. The environment variable wins over it.
 - The folder must sit outside `~/.claude` and outside any Sinter clone. The script refuses those two places.
 
-Sessions read the folder through the stacks script, so a block on file reads outside the working directories does not stop them. If your policy blocks the script's reads too, list the folder in the managed `permissions.additionalDirectories`. The Bash allow rule for the script is in [POLICY-EFFECTS.md](POLICY-EFFECTS.md). Do not put the folder on a network share: a slow mount delays every session, and an absent one only produces a note.
+Sessions read the folder through the stacks script. Under a block on reads outside the working directories, Claude's own skill files stay readable, but sandboxed commands lose read access to the home folder, where `~/<folder>` sits. In that case list the folder in the managed `permissions.additionalDirectories`. Entries there count as working folders, so they are also writable inside the sandbox: protect the organisation repository the way you protect code (review before merge). The Bash allow rule for the script is in [POLICY-EFFECTS.md](POLICY-EFFECTS.md). Do not put the folder on a network share: a slow mount delays every session, and an absent one only produces a note.
 
 What to expect:
 
@@ -76,7 +76,7 @@ What to expect:
 - `hide` in `org.json` is a deny list: a stack that a later Sinter update ships is offered until you add its name. Hiding stops a session proposing an entry; Sinter's own skills still read the entries they depend on.
 - A mistake in the folder never stops sessions. The listing shows Sinter's entries and a warning line.
 - Run `python3 ~/.claude/skills/stacks/stacks.py check <folder>` (`python` on Windows) to see every problem, from any machine with Sinter, or from your repository's CI with a Sinter clone. It exits 1 when it finds any.
-- Claude Code on the web has no machine of yours to hold the folder. Add the organisation repository as a second repository on the session and set `SINTER_ORG_STACKS` to its folder there.
+- Claude Code on the web has no machine of yours to hold the folder. Add the organisation repository as a second repository on the session and set `SINTER_ORG_STACKS` to its folder there. This is not yet tried.
 
 [REQUESTER.md](REQUESTER.md) section 8 covers getting the folder onto machines and workspaces.
 
