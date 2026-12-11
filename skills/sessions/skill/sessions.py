@@ -142,6 +142,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_spaces             space, survey
     sessions_merge_files        merge's file planner: Spaces with former names, routing lines, mentions, prompts (j219)
     sessions_style              check: the work-style lines, split-board warnings (j226)
+    sessions_check              check: run_check and its lines (records, agreement, retention, spaces, sandbox, lost transcripts)
     sessions_raised             raise, raised: Sinter work noticed in any project (j1)
     sessions_gh_closed          ask --check-closed; the board's clearing of asks for closed GitHub issues (j189)
     sessions_busy               busy
@@ -292,6 +293,7 @@ import sessions_advance
 import sessions_spaces
 import sessions_merge_files
 import sessions_style
+import sessions_check
 import sessions_busy
 import sessions_closed
 import sessions_worktrees
@@ -389,193 +391,7 @@ from sessions_roadmap import run_roadmap
 from sessions_go import run_go
 from sessions_advance import run_advance, run_plan
 from sessions_spaces import run_space, run_survey
-
-
-def _spaces_checks(project: Path, text: str) -> list[tuple[bool, str]]:
-    """check's lines on the agreement's spaces and the order of its sections."""
-    results: list[tuple[bool, str]] = []
-    if _spaces_part(text):
-        parsed = parse_spaces(_spaces_part(text))
-        results.append((not parsed.lost, f'its spaces: {", ".join(space.name for space in parsed.spaces)}'
-                        if not parsed.lost else 'its spaces section has lines a space command would drop: '
-                        + '; '.join(parsed.lost) + ' (fix them by hand)'))
-        if parsed.doubled:
-            results.append((False, 'sessions in more than one space (the first wins): ' + ', '.join(parsed.doubled)))
-        missing = [f'{folder} ({space.name})' for space in parsed.spaces for folder in space.folders
-                   if not (project / folder).is_dir()]
-        if missing:
-            results.append((False, 'space folders that no longer exist: ' + ', '.join(missing)))
-    project_at = _project_at(text)
-    for heading in (SPACES_PART, COORDINATOR_PART) if project_at >= 0 else ():
-        # Final review I2: appended after `## This project`, a section is that part's text, so nothing reads it.
-        if _heading_at(text[project_at:], heading) >= 0:
-            results.append((False, f"a {heading} heading sits inside {PROJECT_PART}, which makes it the project's "
-                                   'own text: move it above that heading'))
-    if not _in_order(text):
-        results.append((False, 'its sections are out of order: the next setup --refresh or space write puts them '
-                               'back'))
-    return results
-
-
-def _sandbox_checks(root: Path, env: Mapping[str, str], project: Path, set_up: bool) -> list[tuple[bool, str]]:
-    """CIDE #9: inside Claude Code's Bash sandbox (SANDBOX_RUNTIME=1), which .claude folders it mounts read-only, the
-    commands that then need the user's own terminal, whether the global CLAUDE.md holds Sinter's sandbox rules (#21:
-    seen only from inside, installed from outside), and, in a set-up project, whether the sessions state can be
-    written (a link out of .claude: setup --state-dir). Nothing outside a sandbox."""
-    if env.get('SANDBOX_RUNTIME') != '1':
-        return []
-    writable = sessions_state_dir._writable
-    folders = ', '.join(f'{folder.as_posix()} {"writable" if writable(folder) else "read-only"}'
-                        for folder in (root, project / '.claude'))
-    results = [(True, f'Bash sandboxed (SANDBOX_RUNTIME=1): {folders}; {len(TERMINAL_ONLY)} commands need the '
-                      f'user\'s own terminal: {"; ".join(TERMINAL_ONLY)} (Sinter docs/linux-team-sandbox.md)')]
-    rules = root / 'CLAUDE.md'
-    try:
-        has_rules = SANDBOX_RULE_HEADING in rules.read_text(encoding='utf-8').splitlines()
-    except (OSError, UnicodeDecodeError):
-        has_rules = False
-    results.append((True, f'sandbox rules in {rules.as_posix()} (Sinter rules/sandbox.md)') if has_rules
-                   else (False, NO_SANDBOX_RULE.format(path=rules.as_posix())))
-    if set_up:
-        state = project / FILES_DIR
-        if writable(state if state.exists() or state.is_symlink() else state.parent):
-            link = f' -> {os.readlink(state)}' if state.is_symlink() else ''
-            results.append((True, f'sessions state writable: {state.as_posix()}{link}'))
-        else:
-            results.append((False, READ_ONLY.format(path=state.as_posix())))
-    return results
-
-
-def _retention_check(root: Path, path: Path, settings: dict | None, problem: str | None) -> tuple[bool, str]:
-    """The check line for how long Claude Code keeps an unused conversation: the effective value, managed policy first
-    (GitHub #42), and the risk and fix when it is the default or less."""
-    found = effective_kept_days(root, settings or {})
-    if settings is None and not found.managed:
-        return False, f'could not read {path.as_posix()} ({problem})'
-    days = found.days
-    where = f' (managed: {found.source})' if found.managed else ''
-    ignored = ''
-    if found.managed and settings and 'cleanupPeriodDays' in settings:
-        ignored = f"; the user's cleanupPeriodDays {settings['cleanupPeriodDays']} in settings.json does not apply"
-    if days > CLAUDE_DEFAULT_CLEANUP_DAYS:
-        return True, f'Claude Code keeps conversations {days} days{where}{ignored}'
-    if not found.managed:
-        return False, (f'Claude Code deletes a conversation left unused {days} days: keep them longer with the '
-                       "user's OK (/sessions setup --refresh)")
-    return False, (f'Claude Code deletes a conversation left unused {days} days{where}{ignored}: idle sessions lose '
-                   f'their transcript after {days} days unused. The policy owner raises it, or keep each session in '
-                   f'use: touch it within {days} days')
-
-
-LOST_LINES_MAX = 3  # check: lost transcripts named one line each up to this many, else one summary line
-
-
-def _transcripts_gone(root: Path, env: Mapping[str, str]) -> list[tuple[bool, str]]:
-    """A failing line per closed session here whose transcript is gone (GitHub #43): its role survives in its file,
-    its context does not. Over LOST_LINES_MAX of them: one summary line (a mass loss is not N near-identical lines)."""
-    try:
-        directory = build_directory(root, env, datetime.now(timezone.utc))
-    except (RecordsUnavailable, store.StoreError):
-        return []  # the records line above says why; the database's own trouble shows in every other command
-    lost = [entry for entry in (*directory.dormant, *directory.old) if entry.transcript_gone]
-    way_out = "or, closed by choice, sessions.py forget \"{}\" on the user's word"
-    if len(lost) > LOST_LINES_MAX:
-        names = ', '.join(entry.name or entry.short_id for entry in lost[:LOST_LINES_MAX])
-        return [(False, f'{len(lost)} closed sessions lost their transcript: {names} '
-                        f'(+{len(lost) - LOST_LINES_MAX} more; the listing names them); '
-                        f'recover one in a new session: sessions.py recover-prompt "<name>"; '
-                        + way_out.format('<name>'))]
-    return [(False, f'closed session {entry.name or entry.short_id} ({entry.short_id}): its transcript is gone. '
-                    f'Recover it in a new session: sessions.py recover-prompt "{entry.name or entry.short_id}"; '
-                    + way_out.format(entry.name or entry.short_id))
-            for entry in lost]
-
-
-def run_check(root: Path, env: Mapping[str, str]) -> int:
-    """`check`: does this work on this machine, for this session?"""
-    results: list[tuple[bool, str]] = []
-    results.append((True, f'platform {sys.platform}, Python {sys.version.split()[0]}'))
-    stamp, stamp_from = this_machine_stamp(root, env)
-    records = None
-    try:
-        records, _ = load_records(root, stamp)
-        census = Counter('unreadable' if data is None else _record_kind(data, stamp)
-                         for data in map(_record_data, sorted((root / 'sessions').glob('*.json'))))
-        out_of_view = census['out of view']
-        results.append((True, f'{sum(census.values())} session record(s): {census["listed"]} this machine\'s '
-                              + (f'sessions, {out_of_view} this machine\'s from another PID namespace (the Bash '
-                                 'sandbox), ' if out_of_view else 'sessions, ')
-                              + f'{census["hidden"]} spare or background, {census["foreign"]} another '
-                              f'machine\'s, {census["unreadable"]} unreadable (stamp {stamp}, {stamp_from})'))
-    except RecordsForeign as error:
-        results.append((False, f'{error.foreign} session record(s), none carrying this machine\'s stamp ({stamp})'))
-    except RecordsUnavailable:
-        results.append((False, f'no readable session records in {(root / "sessions").as_posix()}'))
-    own = None
-    if records is not None:
-        own_pid = _int_or_none(env.get('CLAUDE_PID'))
-        own = next((record for record in records if record.pid == own_pid), None)
-        if own is None:
-            results.append((False, 'this session\'s own record was not found (run check from inside a session)'))
-        else:
-            if own.out_of_view:  # CIDE #5: no process outside the sandbox can be checked from inside it
-                results.append((True, f'this session (pid {own.pid}) runs outside this command\'s PID namespace '
-                                      '(the Bash sandbox): its record is trusted, its process not checked'))
-            else:
-                state = record_state(own)
-                timed = own.proc_start is not None
-                results.append((state is State.RUNNING and timed,
-                                f'this session (pid {own.pid}) is judged {state.value}'
-                                + ('' if timed else ', with no start time to check it by')))
-            transcript = find_transcript(root, own.session_id)
-            title = read_title(transcript, own.session_id) if transcript else None
-            results.append((transcript is not None,
-                            'its transcript ' + ('was found' if transcript else 'was not found')
-                            + (f', name "{title}"' if title else ', no name yet' if transcript else '')))
-    folder = Path(own.cwd) if own is not None and own.cwd else Path(os.getcwd())
-    project = project_root(folder)
-    agreement = project / AGREEMENT
-    if agreement.is_file():
-        text = agreement.read_text(encoding='utf-8')
-        changed = datetime.fromtimestamp(agreement.stat().st_mtime).strftime('%Y-%m-%d %H:%M')
-        owner = _agreement_user(text)
-        results.append((True, f'project {project.as_posix()} is set up: agreement {len(text.split())} words, '
-                              f'last changed {changed}'))
-        try:
-            current = owner is not None and _without_style(_standard_part(text)) == render_agreement(
-                _template(), owner, _script_path(root), '').strip()
-            results.append((current, 'its standard part matches the installed agreement.md' if current else
-                            'its standard part differs from the installed agreement.md: refresh it with the user\'s '
-                            'OK (/sessions setup --refresh)'))
-            section = _coordinator_part(text)
-            if section:
-                same = owner is not None and section == render_coordinator_part(owner, _script_path(root))
-                results.append((same, 'its coordinator section matches the installed coordinator-rules.md' if same
-                                else 'its coordinator section differs from the installed coordinator-rules.md: '
-                                     'refresh it with the user\'s OK (/sessions setup --refresh)'))
-        except Refusal as missing:  # a skill folder copied in part
-            results.append((False, str(missing)))
-        results += sessions_style.style_checks(project, text) + sessions_style.split_board_checks(project, text)
-        results += _spaces_checks(project, text)
-        path, settings, problem = read_settings(root)
-        results.append(_retention_check(root, path, settings, problem))
-        role = project_coordinator(project)
-        if role is None:
-            results.append((True, 'no coordinator: sessions.py ready says what the full setup lacks'))
-        else:
-            running = records is not None and holder_running(role, records)
-            results.append((True, f'coordinator: {_holder_name(root, role, records or [])}, '
-                                  + ('running' if running else 'not running')))
-        if records is not None:
-            results += _transcripts_gone(root, env)
-    else:
-        results += sessions_style.unset_checks(project)  # inside a workspace: the folder to open, not setup
-    results += _sandbox_checks(root, env, project, agreement.is_file())
-    for ok, line in results:
-        print(('ok    ' if ok else 'FAIL  ') + line)
-    failed = sum(1 for ok, _ in results if not ok)
-    print('All checks passed.' if not failed else f'{failed} check(s) failed.')
-    return 0 if not failed else 1
+from sessions_check import run_check, _spaces_checks, _sandbox_checks, _retention_check, _transcripts_gone
 
 
 def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now: datetime) -> int:
@@ -1438,7 +1254,7 @@ _PARTS = (outside_hook_process, sessions_base, sessions_decisions, sessions_file
           sessions_claude_md, sessions_autonomous, sessions_routes, sessions_restore, sessions_park, sessions_workload, sessions_reopen, sessions_state_dir, sessions_setup,
           sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_outside, sessions_ag, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy, sessions_closed,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
-          sessions_merge_proof, sessions_merge_suggest, sessions_board_outside, sessions_board, sessions_reach, sessions_publish, sessions_decline, sessions_ready, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_worktrees,
+          sessions_merge_proof, sessions_merge_suggest, sessions_board_outside, sessions_board, sessions_reach, sessions_publish, sessions_decline, sessions_ready, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_check, sessions_worktrees,
           sessions_rename, sessions_rename_names, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,
           sessions_merge, sessions_merge_fold, sessions_merge_check, sessions_merge_text, sessions_merge_apply,
           sessions_pi_state, sessions_pi_identity, sessions_pi_models, sessions_pi_job, sessions_pi_runner, sessions_pi_clone, sessions_room, sessions_outside_takeover, sessions_pi_session, sessions_pi_land, sessions_land_branch, sessions_pi_tree, sessions_pi_board, sessions_pi, sessions_worktrees_pi,
