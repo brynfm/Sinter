@@ -505,10 +505,10 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     lines += [BOARD_ORPHANS.format(count=orphans)] if orphans else []
     if relayed is None:  # j377 G10: brief too, for the user to spot a stray; run_board passes the rows it stamps
         relayed = sessions_relayed.relayed_of(caller.root, now, _names_of(directory))
-    shown = sessions_relayed.newest(relayed)
-    more = [f'  +{len(relayed) - len(shown)} more (board --json)'] if len(shown) < len(relayed) else []
+    newest = sessions_relayed.newest(relayed)  # own name: `shown` above holds another type
+    more = [f'  +{len(relayed) - len(newest)} more (board --json)'] if len(newest) < len(relayed) else []
     lines += ['Relayed answers:', *(f'  {sessions_relayed.relay_line(item, BOARD_LINE_MAX - 2)}'
-                                    for item in shown), *more] if relayed else []
+                                    for item in newest), *more] if relayed else []
     if brief:
         at_risk = _projects_at_risk(caller.root, now)
         lines += ([f'Stuck work: {len(stuck)} (board)'] if stuck else []) + (
