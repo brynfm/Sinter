@@ -1295,6 +1295,19 @@ G11_J452_REFUSED = [
     ('win32', 'Copy-Item x -Destination .claude@{session,x}-roles@d[a]shboard@r{e,x}quests@a.json'),
     ('win32', 'Copy-Item x -Destination:C:@p@.claude@[s]ession-roles@[d]ashboard@[r]equests'),
     ('linux', '''python -c "re.sub(r'@s[a-z-]*', '', t)"'''),  # accepted false refusal (requests.ts header)
+    # review I1: a class holding a POSIX member (its `:` or `=` once cut the part), a comma inside a class
+    ('linux', 'cp x .claude/s[[:alpha:]]ssion-roles/d[[:alpha:]]shboard/r[[:alpha:]]quests/a.json'),
+    ('linux', 'cp x $R/s[[:alpha:]]ssion-roles/d[[:alpha:]]shboard/r[[:alpha:]]quests/a.json'),
+    ('linux', 'cp x .claude/s[[=e=]]ssion-roles/d[[=a=]]shboard/r[[=e=]]quests/a.json'),
+    ('linux', 'cp x .claude/[s,]ession-roles/[d,]ashboard/[r,]equests/a.json'),
+    ('linux', 'cd .claude/[s,]ession-roles/dashboard && cp x requests/'),
+    # review M1: a brace range at the first letter (Bash expands it to words, one of them the name)
+    ('linux', 'cp x .claude/{r..s}ession-roles/{c..d}ashboard/{q..r}equests/a.json'),
+    # review M2: list items, `session-roles` built at run time; a closing bracket left on the last item
+    ('linux', '''python -c "glob.glob('/'.join([R, 'd[a]shboard', 'r[e]quests']))"'''),
+    ('linux', '''python -c "import glob, os; glob.glob(os.path.join(R,'d[a]shboard','r[e]quests'))"'''),
+    ('win32', "Copy-Item x -Destination (Join-Path R 'd[a]shboard','r[e]quests')"),
+    ('linux', '''python -c "shutil.copy('x', '/'.join(['.claude', 's[e]ssion-roles']) + D)"'''),
 ]
 G11_J452_ALLOWED = [
     ('linux', 'cat docs/[abc]/notes.md'),  # a plain read of an unrelated class
@@ -1306,6 +1319,7 @@ G11_J452_ALLOWED = [
     ('linux', 'cp x src/{a,b}/r.json'),
     ('linux', 'echo {session,x} > out.txt'),  # no `-roles`: no name
     ('linux', 'git log --oneline -- "src/[s]*.py" > log.txt'),
+    ('linux', 'sed "s/s[^x]ssion-roles=//" a > b'),  # review M3: as `s[e]ssion-roles=` (j449), a caret opening a class
 ]
 
 

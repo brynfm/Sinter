@@ -5,7 +5,7 @@ import bisect
 import re
 
 from guard_claudefiles import (
-    _CONTINUATION, _HIDDEN, _WILDCARD, _folded, _glob_matches, _program, _tokens_match, _tokens_of)
+    _CONTINUATION, _HIDDEN, _WILDCARD, _class_ends, _folded, _glob_matches, _program, _tokens_match, _tokens_of)
 
 
 # G11 (j422): only the user raises a paid cap. Port of mods/guard/hooks/requests.ts (its header holds the rule): same
@@ -93,7 +93,8 @@ def _pins(token, letter):
     return all(token(other) == (other == letter) for other in _LETTERS)
 
 
-def _advanced(states, token, name):
+def _advanced(states, token, name, pinned=True):
+    """pinned False: a brace range at the first letter (review M1: Bash expands it to words)."""
     if token == '*':
         later = states & ~1
         return states if later == 0 else (states & 1) | ((1 << (len(name) + 1)) - (later & -later))
@@ -103,7 +104,7 @@ def _advanced(states, token, name):
         low = bits & -bits
         bits ^= low
         at = low.bit_length() - 1
-        if token(name[at]) and (at > 0 or _pins(token, name[0])):
+        if token(name[at]) and (at > 0 or not pinned or _pins(token, name[0])):
             following |= low << 1
     return following
 
@@ -112,12 +113,35 @@ _BRACE_MARKS = re.compile(r'[{},]')
 _DOUBLE_DOTS = re.compile(r'(?=\.\.)')
 
 
-def _brace_roles(part):
+def _in_classes(part):
+    """requests.ts inClasses (review I1): the (start, close) of each closed class, as _glob_parts reads them."""
+    spans, ends, at = [], _class_ends(part), part.find('[')
+    while at >= 0:
+        first = at + 1
+        if part[first:first + 1] in ('!', '^'):
+            first += 1
+        if part[first:first + 1] == ']':
+            first += 1
+        close = ends[first] if first < len(part) else -1
+        if close < 0:
+            at = part.find('[', at + 1)
+        else:
+            spans.append((at, close))
+            at = part.find('[', close + 1)
+    return spans
+
+
+def _brace_roles(part, classes=False):
     """requests.ts braceRoles, by regex (a per-character loop is slow here): each `{` paired by one stack; a pair with a
     comma of its own alternates (_OPEN, _COMMA, _CLOSE), one holding `..` is a range (`{a..e}`: a class) or else `*`
     (_ANY); any other brace is literal; a comma outside every pair ends a list item (_SPLIT). Returns (marks in order,
     roles by index, close_at by index)."""
     marks = [match.start() for match in _BRACE_MARKS.finditer(part)]
+    if classes:  # `{ } ,` inside a closed class are members, literal (`[s,]ession-roles`)
+        spans = _in_classes(part)
+        starts = [start for start, _ in spans]
+        marks = [at for at in marks
+                 if not ((index := bisect.bisect_right(starts, at) - 1) >= 0 and spans[index][1] >= at)]
     close_at, owner, commas, opened = {}, {}, {}, []
     for at in marks:
         char = part[at]
@@ -151,9 +175,15 @@ def _range_token(start, end):
 
 
 def _spells(part, name):
-    if name[0] not in part:
-        return False  # a pinned first letter is written out: most parts unparsed
-    marks, roles, close_at = _brace_roles(part)
+    if name[0] not in part and '..' not in part:
+        return False  # a pinned first letter is written out or a range: most parts unparsed
+    if _spells_by(part, name, _brace_roles(part)):
+        return True
+    return '[' in part and bool(_BRACE_MARKS.search(part)) and _spells_by(part, name, _brace_roles(part, True))
+
+
+def _spells_by(part, name, brace_roles):
+    marks, roles, close_at = brace_roles
     frames = []  # per open group: its start set, then the set its finished alternatives reach
     whole = 1 << len(name)
     states, run_start, skip_to = 1, 0, -1
@@ -186,7 +216,7 @@ def _spells(part, name):
             frames.pop()
         else:
             token = _range_token(part[at + 1], part[at + 4]) if role == _RANGE else '*'
-            states = _advanced(states, token, name)
+            states = _advanced(states, token, name, role != _RANGE)
             skip_to = close_at[at]
             run_start = skip_to + 1
     return bool(run(states, len(part)) & whole)
@@ -267,12 +297,34 @@ def _push_segments(word, into):
 _SPELLED_PIECE_STOPS = re.compile(rf'[{_JS_SPACE}\x85;|&<>()+]+')  # j452: `,` and brackets kept: classes, braces
 
 
+_ITEM_MARKS = re.compile(r'[,\]]')
+
+
+def _list_items(word):
+    """requests.ts listItems (review M2): cut at commas outside brace pairs, a trailing unpaired `]` dropped."""
+    items, start = [], 0
+    splits = [at for at, role in _brace_roles(word)[1].items() if role == _SPLIT] if ',' in word else []
+    for end in sorted(splits) + [len(word)]:
+        item = word[start:end]
+        items.append(item[:-1] if item.endswith(']') and item.count(']') > item.count('[') else item)
+        start = end + 1
+    return items
+
+
 def _holds_run(visible, spelled=False):
-    """U3: `dashboard` then `requests` alone (`session-roles` may be built at run time)."""
+    """U3: `dashboard` then `requests` alone (`session-roles` may be built at run time); M2: spelled, as list items too."""
     segments_ = []
     for word in (_SPELLED_PIECE_STOPS if spelled else _G11_PIECE_STOPS).split(visible):
         _push_segments(word, segments_)
-    return bool(_mention_ends(segments_, _REQUEST_NAMES[1:], spelled))
+    if _mention_ends(segments_, _REQUEST_NAMES[1:], spelled):
+        return True
+    if not spelled or not _ITEM_MARKS.search(visible):
+        return False
+    items = []
+    for word in _SPELLED_PIECE_STOPS.split(visible):
+        for item in _list_items(word):
+            _push_segments(item, items)
+    return bool(_mention_ends(items, _REQUEST_NAMES[1:], True))
 
 
 def _js_trimmed(text):
@@ -292,10 +344,16 @@ def _holds_part(text, name):
 _SPELLED_PARTS = re.compile(rf'''[{_JS_SPACE}\x85'"`=:/\\();|&<>+]+''')  # j452: _PARTS but `[ ] { } ,` kept whole
 
 
+def _spelled_part_names(part, name):
+    return (_request_named(part.rstrip('. '), *name, True)
+            or (bool(_ITEM_MARKS.search(part))
+                and any(item != part and _request_named(item.rstrip('. '), *name, True) for item in _list_items(part))))
+
+
 def _holds_spelled_part(text, name):
-    """j452: a part holding a class or brace may spell the name."""
-    return bool(_SPELLING.search(text)) and any(
-        _SPELLING.search(part) and _spells(part.rstrip('. ').lower(), name[0]) for part in _SPELLED_PARTS.split(text))
+    """j452: a part holding a glob, class or brace may name it, whole or as list items (M2)."""
+    return bool(_SPELLED_GLOB_CHAR.search(text)) and any(
+        _SPELLED_GLOB_CHAR.search(part) and _spelled_part_names(part, name) for part in _SPELLED_PARTS.split(text))
 
 
 # requests.ts globsBeforeStopsMarked (j449): a glob right before `=` or `:` names no folder (a regex's `\s*=`); marked
@@ -304,7 +362,7 @@ def _holds_spelled_part(text, name):
 _NAME_ENDS = re.compile(rf'''([{_JS_SPACE}\x85'"`=:/\\(),;|&<>{{}}+\[\]^\u2018-\u201f]+)''')  # _PARTS, ^, smart quotes
 _GLOB_CHAR = re.compile(r'[*?]')  # `[` is a stop: a piece holds no class
 # j452: the same on parts keeping `[ ] { } ,` whole, for a glob, class or brace (`s[e]ssion-roles=`).
-_SPELLED_NAME_ENDS = re.compile(rf'''([{_JS_SPACE}\x85'"`=:/\\();|&<>+^\u2018-\u201f]+)''')
+_SPELLED_NAME_ENDS = re.compile(rf'''((?:[{_JS_SPACE}\x85'"`=:/\\();|&<>+\u2018-\u201f]|(?<!\[)\^)+)''')  # M3: `[^` kept
 _SPELLED_GLOB_CHAR = re.compile(r'[*?\[{]')
 _SPELLED_HIDDEN = re.compile('[\'"`\u2018-\u201f]|(?<!\\[)\\^')  # _HIDDEN but a caret opening a class: negation
 _NAME_END_CHAR = re.compile(r'[=:]')
@@ -482,6 +540,18 @@ def _names_budget_file(visible, unslashed, cwd):
     return bool(cwd) and any(_mention_ends(_request_segments(cwd), row) for row in _STATE_ROWS)
 
 
+def _spelled_readings(joined):
+    """requests.ts spelledReadings: parts keeping classes and braces, marked as j449's; again with each POSIX member
+    class as `?` (review I1: `s[[:alpha:]]ssion-roles`, whose `:` would cut the part)."""
+    texts = []
+    posix = _posix_classes_as_any(joined)
+    for source in [joined] if posix == joined else [joined, posix]:
+        text = _SPELLED_HIDDEN.sub('', _globs_before_stops_marked(source, _SPELLED_NAME_ENDS, _SPELLED_GLOB_CHAR))
+        unslashed = text.replace('\\', '')
+        texts += [text] if unslashed == text else [text, unslashed]
+    return texts
+
+
 def requests_line_refusal(command, cwd):
     """G11 for a shell line (requests.ts requestsLine): needs no parse. cwd: the session's folder, None if unknown."""
     joined = _CONTINUATION.sub('', command)
@@ -496,10 +566,7 @@ def requests_line_refusal(command, cwd):
     names = visible if marked is joined else _HIDDEN.sub('', marked)
     names_unslashed = unslashed if marked is joined else names.replace('\\', '')
     # j452: names spelled with classes or braces, on parts keeping them whole, marked as j449's.
-    spelled_names = (_SPELLED_HIDDEN.sub('', _globs_before_stops_marked(joined, _SPELLED_NAME_ENDS, _SPELLED_GLOB_CHAR))
-                     if _SPELLING.search(visible) else '')
-    spelled_unslashed = spelled_names.replace('\\', '')
-    spelled_texts = [spelled_names] + ([] if spelled_unslashed == spelled_names else [spelled_unslashed])
+    spelled_texts = _spelled_readings(joined) if _SPELLING.search(visible) else []
 
     def spelled_part(name):
         return any(_holds_spelled_part(text, name) for text in spelled_texts)

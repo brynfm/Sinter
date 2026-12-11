@@ -182,7 +182,7 @@ const underConfig = (name: RegExp, text: string): boolean => {
 type GlobToken = '*' | ((char: string) => boolean)
 const MEMBER_MARKS = ':.=' // `[:name:]`, `[.x.]`, `[=x=]`
 // S1, T1: where a class whose members start at each index ends (-1: none), by one pass from the right: linear.
-const classEnds = (glob: string): Int32Array => {
+export const classEnds = (glob: string): Int32Array => {
   const size = glob.length
   const marks = new Map<string, Int32Array>() // per mark: the nearest `X]` at or after each index
   for (const mark of MEMBER_MARKS) {
