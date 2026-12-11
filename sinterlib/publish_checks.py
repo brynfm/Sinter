@@ -589,7 +589,8 @@ def content_clean(o: Outgoing, names: list[str], terms: list[tuple[str, str]], a
             published = shared.get(entry.path) == entry.object  # on the shared tip already: not `not fully checked`
             c2 += [f'C2 {reason}' for reason in meta.refusals(where, blobs[entry.object], lists.matcher,
                                                                allowed=allowed or published,
-                                                               location_allowed=configured)]
+                                                               location_allowed=configured, names=lists.names,
+                                                               terms=lists.terms)]
         if state == UNREADABLE:  # content no check read: refused whatever the binary rule or allow list says
             c2.append(f'C2 {where}: archive not fully readable')
         elif state == BINARY and binary_rule and shared.get(entry.path) != entry.object and not allowed:

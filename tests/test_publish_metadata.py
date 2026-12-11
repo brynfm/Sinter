@@ -9,6 +9,7 @@ import io
 import json
 import struct
 import subprocess
+import time
 import zipfile
 import zlib
 from pathlib import Path
@@ -106,6 +107,61 @@ def docx(creator):
                                               '</cp:coreProperties>')
         archive.writestr('docProps/app.xml', '<Properties><Application>Fixture Writer</Application></Properties>')
     return buffer.getvalue()
+
+
+def office(members):
+    """An OOXML zip holding `members` (name -> bytes) beside its content types."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr('[Content_Types].xml', '<?xml version="1.0"?><Types/>')
+        for name, content in members.items():
+            archive.writestr(name, content)
+    return buffer.getvalue()
+
+
+EXIF = b'Exif' + bytes(2)
+LISTED = USER_NAME.encode()
+
+
+def ifd(entries, next_at=0):
+    """One little-endian IFD: (tag, type, count, 4 value-or-offset bytes) per entry."""
+    out = struct.pack('<H', len(entries))
+    for tag, kind, count, value in entries:
+        out += struct.pack('<HHI', tag, kind, count) + value
+    return out + struct.pack('<I', next_at)
+
+
+def tiff_with(entries, pool):
+    """TIFF whose IFD0 holds `entries`; `pool` starts right after IFD0 (offsets from `pool_at(len(entries))`)."""
+    return b'II' + struct.pack('<HI', 42, 8) + ifd(entries) + pool
+
+
+def pool_at(count):
+    return 8 + 2 + 12 * count + 4
+
+
+def gps_jpeg():
+    return jpeg((0xE1, EXIF + tiff()))
+
+
+def pdf_stream(number, entries, content):
+    return (f'{number} 0 obj\n<< '.encode() + entries + f' /Length {len(content)} >>\nstream\n'.encode() + content
+            + b'\nendstream\nendobj\n')
+
+
+def raw_profile(kind, payload):
+    """ImageMagick's PNG text body for a profile: type, length, hex lines."""
+    digits = payload.hex()
+    lines = '\n'.join(digits[at:at + 72] for at in range(0, len(digits), 72))
+    return f'\n{kind}\n{len(payload):8d}\n{lines}\n'.encode()
+
+
+def unchecked(lines):
+    return any('not fully checked' in line for line in lines)
+
+
+def xmp_of(body):
+    return b'<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF><rdf:Description>' + body + b'</rdf:Description></rdf:RDF></x:xmpmeta>'
 
 
 # -- the field checks ------------------------------------------------------------------------------------------------
@@ -235,26 +291,23 @@ def test_sinter_publish_reads_no_metadata(monkeypatch, tmp_path):
     def refused():
         raise AssertionError('privacy_metadata loaded outside --repo')
     monkeypatch.setattr(checks, '_metadata', refused)
-    repo = tmp_path / 'kit'
-    repo.mkdir()
-    for args in (['init', '-q', '-b', 'main'], ['config', 'user.name', 'Fixture'],
-                 ['config', 'user.email', 'fixture@example.invalid']):
-        subprocess.run(['git', *args], cwd=repo, check=True, capture_output=True)
-    (repo / 'pic.bin').write_bytes(jpeg((0xE1, b'Exif' + bytes(2) + tiff())))
-    subprocess.run(['git', 'add', '-A'], cwd=repo, check=True, capture_output=True)
-    subprocess.run(['git', 'commit', '-q', '-m', 'one'], cwd=repo, check=True, capture_output=True)
-    head = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=repo, check=True, capture_output=True,
-                          text=True).stdout.strip()
-    o = checks.Outgoing(repo, head, head, None, frozenset(), 'message', checks.datetime.now(checks.timezone.utc))
+    o = committed_repo(tmp_path, {'pic.bin': jpeg((0xE1, b'Exif' + bytes(2) + tiff()))})
     c2, _ = checks.content_clean(o, [USER_NAME], [], ['pic.bin'])
     assert not any('location' in line for line in c2), c2
 
 
+METADATA_MODULES = ('privacy_metadata.py', 'privacy_metadata_fields.py', 'privacy_metadata_image.py',
+                    'privacy_metadata_pdf.py')  # a new metadata module -> add it here
+
+
 def test_metadata_module_in_check_files():
-    module = 'skills/sessions/skill/privacy_metadata.py'
+    skill = ROOT / 'skills' / 'sessions' / 'skill'
+    assert sorted(path.name for path in skill.glob('privacy_metadata*.py')) == sorted(METADATA_MODULES)
     targets = json.loads((ROOT / '.claude' / 'tests.json').read_text(encoding='utf-8'))['targets']
     target = next(target for target in targets if target['name'] == 'publish')
-    assert module in publish.CHECK_FILES and module in target['paths']
+    for name in METADATA_MODULES:
+        module = f'skills/sessions/skill/{name}'
+        assert module in publish.CHECK_FILES and module in target['paths'], module
     assert 'tests/test_publish_metadata.py' in target['command']
 
 
@@ -262,3 +315,260 @@ def test_metadata_module_in_check_files():
                                                     ('/x.bin', 'y/x.bin', False), ('[', 'x.bin', False)])
 def test_allowed_patterns(pattern, path, allowed):
     assert metadata().allowed(path, [pattern]) is allowed
+
+
+# -- fix round 1: whatever a reader does not read is not fully checked (review-t11 I1-I3, M1-M9) ----------------------
+
+def raw_png(kind, payload):
+    return png((b'zTXt', f'Raw profile type {kind}'.encode() + bytes(2) + zlib.compress(raw_profile(kind, payload))))
+
+
+IPTC_CITY = b'\x1c\x02\x5a' + struct.pack('>H', 10) + b'Fernhollow'
+
+
+def test_png_raw_profile_exif_read_as_exif():
+    lines = refusals(raw_png('exif', EXIF + tiff()))
+    assert any('EXIF GPS' in line and 'location' in line for line in lines), lines
+    assert refusals(raw_png('exif', EXIF + tiff(gps=False, artist=b'Pat Unlisted'))) == []
+
+
+def test_png_raw_profile_xmp_iptc_read():
+    lines = refusals(raw_png('xmp', xmp_of(b'<dc:creator>' + LISTED + b'</dc:creator>')))
+    assert any('XMP' in line and 'private name' in line for line in lines), lines
+    for kind, payload in (('iptc', IPTC_CITY), ('8bim', b'8BIM\x04\x04' + bytes(2) + struct.pack('>I', 15) + IPTC_CITY)):
+        lines = refusals(raw_png(kind, payload))
+        assert any('IPTC City' in line and 'location' in line for line in lines), (kind, lines)
+
+
+def test_png_raw_profile_unreadable_not_fully_checked():
+    for body in (b'\nexif\n       2\nzz\n', b'\nexif\n      99\n00ff\n'):  # bad hex; length not as said
+        assert unchecked(refusals(png((b'zTXt', b'Raw profile type exif' + bytes(2) + zlib.compress(body))))), body
+    assert unchecked(refusals(raw_png('icc', bytes(40))))  # a type no reader knows
+
+
+def test_pdf_embedded_file_read():
+    named = b'<meta><dc:creator>' + LISTED + b'</dc:creator></meta>'
+    for entries, content in ((b'/Type /EmbeddedFile /Filter /FlateDecode', zlib.compress(named)),
+                             (b'/Type /EmbeddedFile /Filter /ASCIIHexDecode', named.hex().encode() + b'>')):
+        lines = refusals(pdf(b'<< >>', pdf_stream(5, entries, content)))
+        assert any('private name' in line for line in lines) and not unchecked(lines), (entries, lines)
+    lines = refusals(pdf(b'<< >>', pdf_stream(5, b'/Type /EmbeddedFile /Filter /FlateDecode', zlib.compress(gps_jpeg()))))
+    assert any('location' in line for line in lines), lines
+
+
+def test_pdf_image_under_filter_chain_read():
+    image = b'/Type /XObject /Subtype /Image /Filter [/FlateDecode /DCTDecode]'
+    lines = refusals(pdf(b'<< >>', pdf_stream(6, image, zlib.compress(gps_jpeg()))))
+    assert any('EXIF GPS' in line and 'location' in line for line in lines), lines
+    page = pdf_stream(8, b'/Filter /FlateDecode', zlib.compress(b'BT (page text) Tj ET'))  # page content: not metadata
+    assert refusals(pdf(b'<< >>', page)) == []
+
+
+def test_pdf_stream_no_reader_decodes_not_fully_checked():
+    for entries in (b'/Type /EmbeddedFile /Filter /LZWDecode', b'/Subtype /Image /Filter [/LZWDecode /DCTDecode]',
+                    b'/Subtype /Image /Filter /JPXDecode'):
+        assert unchecked(refusals(pdf(b'<< >>', pdf_stream(7, entries, b'opaque bytes')))), entries
+
+
+def test_file_after_the_image_read():
+    for image in (jpeg(), png()):
+        lines = refusals(image + gps_jpeg())
+        assert any('EXIF GPS' in line and 'location' in line for line in lines), lines
+    lines = refusals(jpeg() + jpeg() + gps_jpeg())  # MPF / Ultra HDR: several images in turn
+    assert any('EXIF GPS' in line for line in lines) and not unchecked(lines), lines
+
+
+def test_other_data_after_the_image_not_fully_checked():
+    for image in (jpeg(), png()):
+        assert unchecked(refusals(image + b'MotionPhoto_Data' + bytes(64)))
+        lines = refusals(image + b'udta by ' + LISTED + bytes(8))
+        assert any('private name' in line for line in lines), lines
+        assert refusals(image + bytes(32)) == []  # padding
+
+
+def test_progressive_jpeg_scans_read_to_the_end():
+    scan = b'\xff\xda' + struct.pack('>H', 8) + b'\x01\x01\x00\x00\x3f\x00'
+    table = b'\xff\xc4' + struct.pack('>H', 4) + bytes(2)
+    progressive = b'\xff\xd8' + scan + b'\x12\xff\x00\x34\xff\xd0\x56' + table + scan + b'\x78\xff\xff\xd9'
+    assert refusals(progressive) == []
+
+
+def test_shared_offset_ifd_read_as_each_kind():
+    shared = pool_at(2)
+    gps_ifd = ifd([(2, 5, 1, struct.pack('<I', shared + 2 + 12 + 4))]) + struct.pack('<II', 51, 1)
+    data = tiff_with([(0x8825, 4, 1, struct.pack('<I', shared)), (0x8769, 4, 1, struct.pack('<I', shared))], gps_ifd)
+    lines = refusals(jpeg((0xE1, EXIF + data)))
+    assert any('EXIF GPS' in line for line in lines), lines
+
+
+class Counting:
+    """A matcher counting the characters it is asked to read."""
+
+    def __init__(self, inner):
+        self.inner, self.characters = inner, 0
+
+    def hits(self, text):
+        self.characters += len(text)
+        return self.inner.hits(text)
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+
+def test_exif_value_shared_by_entries_read_once():
+    value, count = b'A' * 1000, 50
+    entries = [(0x010E, 2, len(value), struct.pack('<I', pool_at(count)))] * count
+    counting = Counting(matcher())
+    assert metadata().refusals('p.jpg', jpeg((0xE1, EXIF + tiff_with(entries, value))), counting) == []
+    assert counting.characters < 10 * len(value), counting.characters
+
+
+def test_parts_past_bound_not_fully_checked(monkeypatch):
+    monkeypatch.setattr(metadata(), 'PART_LIMIT', 20)
+    assert unchecked(refusals(jpeg((0xE1, EXIF + tiff_with([(0x010E, 2, 4, b'abc' + bytes(1))] * 50, b'')))))
+
+
+def test_text_past_bound_not_fully_checked(monkeypatch):
+    monkeypatch.setattr(metadata(), 'MATCH_LIMIT', 1000)
+    big = b'B' * 5000
+    assert unchecked(refusals(jpeg((0xE1, EXIF + tiff_with([(0x010E, 2, len(big), struct.pack('<I', pool_at(1)))],
+                                                           big)))))
+
+
+def test_nested_zip_shares_one_read_budget(monkeypatch):
+    monkeypatch.setattr(metadata(), 'READ_LIMIT', 1500)
+    inner = office({'word/document.xml': '<w:t>' + 'words ' * 200 + '</w:t>'})  # about 1250 bytes read inside
+    outer = office({'word/embeddings/inner.docx': inner})
+    assert len(inner) < 1000 and unchecked(refusals(outer)), len(inner)
+
+
+def test_hostile_xmp_and_pdf_strings_take_linear_time():
+    """Unclosed XMP location tags and nested PDF literals once took minutes (quadratic)."""
+    xmp = pdf_stream(5, b'/Type /Metadata /Subtype /XML /Filter /FlateDecode',
+                     zlib.compress(b'<photoshop:City>' * 15000))
+    for data in (pdf(b'<< >>', xmp), pdf(b'<< ' + b'/a(' * 6000 + b')' * 6000 + b' >>')):
+        start = time.monotonic()
+        refusals(data)
+        assert time.monotonic() - start < 3
+
+
+def test_pdf_doc_encoding_read():
+    name = chr(0x17D) + 'ofrin ' + chr(0x141) + 'astvek'  # PDFDocEncoding 0x99, 0x95; Latin-1 reads controls
+    lines = refusals(pdf(b'<< /Author (\x99ofrin \x95astvek) >>'), names=(name,))
+    assert any('PDF Author' in line and 'private name' in line for line in lines), lines
+
+
+def test_xmp_wide_encodings_read():
+    body = b'<exif:GPSLatitude>51,30N</exif:GPSLatitude><dc:creator>' + LISTED + b'</dc:creator>'
+    bom = chr(0xFEFF)
+    packet = f'<?xpacket begin="{bom}" id="W5M0MpCehiHzreSzNTczkc9d"?>' + xmp_of(body).decode() + '<?xpacket end="w"?>'
+    for encoded in [packet.encode(codec) for codec in ('utf-16-be', 'utf-16-le', 'utf-32-be', 'utf-32-le')] + [
+            (bom + packet).encode('utf-16-le')]:
+        stream = pdf_stream(5, b'/Type /Metadata /Subtype /XML /Filter /FlateDecode', zlib.compress(encoded))
+        lines = refusals(pdf(b'<< >>', stream))
+        assert any('location' in line for line in lines) and any('private name' in line for line in lines), lines
+
+
+def test_xmp_encoding_unknown_not_fully_checked():
+    stream = pdf_stream(5, b'/Type /Metadata /Subtype /XML', 'no packet marker here'.encode('utf-16-le'))
+    assert unchecked(refusals(pdf(b'<< >>', stream)))
+
+
+def test_character_references_read():
+    referenced = ''.join(f'&#{ord(char)};' for char in USER_NAME)
+    lines = refusals(jpeg((0xE1, XMP_NAMESPACE + xmp_of(f'<dc:creator>{referenced}</dc:creator>'.encode()))))
+    assert any('private name' in line for line in lines), lines
+    lines = refusals(docx(''.join(f'&#x{ord(char):x};' for char in USER_NAME)), 'docs/report.docx')
+    assert any('private name' in line for line in lines), lines
+
+
+def test_pdf_strings_away_from_keys_read():
+    hexed = b'<FEFF' + USER_NAME.encode('utf-16-be').hex().upper().encode() + b'>'
+    lines = refusals(pdf(b'<< /Author 5 0 R >>', b'5 0 obj\n' + hexed + b'\nendobj\n'))  # indirect Info value
+    assert any('PDF string' in line and 'private name' in line for line in lines), lines
+    lines = refusals(pdf(b'<< /Keywords [(alpha) (' + LISTED + b')] >>'))
+    assert any('private name' in line for line in lines), lines
+
+
+def test_exif_xmp_and_iptc_tags_read():
+    xmp = xmp_of(b'<photoshop:City>Fernhollow</photoshop:City>')
+    iptc = IPTC_CITY + bytes(-len(IPTC_CITY) % 4)
+    entries = [(0x02BC, 1, len(xmp), struct.pack('<I', pool_at(2))),
+               (0x83BB, 4, len(iptc) // 4, struct.pack('<I', pool_at(2) + len(xmp)))]
+    lines = refusals(jpeg((0xE1, EXIF + tiff_with(entries, xmp + iptc))))
+    assert any('XMP: location' in line for line in lines), lines
+    assert any('IPTC City: location' in line for line in lines), lines
+
+
+def test_xmp_sidecar_and_svg_metadata_location():
+    body = b'<exif:GPSLatitude>51,30N</exif:GPSLatitude><dc:creator>' + LISTED + b'</dc:creator>'
+    sidecar = b'<?xpacket begin="\xef\xbb\xbf" id="W5M0MpCehiHzreSzNTczkc9d"?>\n' + xmp_of(body) + b'\n'
+    lines = refusals(sidecar, 'photos/trip.jpg.xmp')
+    assert any('location' in line for line in lines), lines
+    assert not any('private name' in line for line in lines), lines  # names in a text blob: C2's own lines
+    svg = (b'<svg xmlns="http://www.w3.org/2000/svg"><metadata>' + xmp_of(b'<photoshop:City>Fernhollow</photoshop:City>')
+           + b'</metadata><rect/></svg>\n')
+    assert any('location' in line for line in refusals(svg, 'art/logo.svg'))
+    assert refusals(b'<svg><metadata/><text>City: Fernhollow</text></svg>\n', 'art/plain.svg') == []
+    assert refusals(b'notes on photoshop:City tags\n', 'notes.txt') == []
+
+
+def committed_repo(tmp_path, files):
+    repo = tmp_path / 'kit'
+    repo.mkdir()
+    for args in (['init', '-q', '-b', 'main'], ['config', 'user.name', 'Fixture'],
+                 ['config', 'user.email', 'fixture@example.invalid']):
+        subprocess.run(['git', *args], cwd=repo, check=True, capture_output=True)
+    for name, data in files.items():
+        (repo / name).write_bytes(data)
+    subprocess.run(['git', 'add', '-A'], cwd=repo, check=True, capture_output=True)
+    subprocess.run(['git', 'commit', '-q', '-m', 'one'], cwd=repo, check=True, capture_output=True)
+    head = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=repo, check=True, capture_output=True,
+                          text=True).stdout.strip()
+    return checks.Outgoing(repo, head, head, None, frozenset(), 'message', checks.datetime.now(checks.timezone.utc))
+
+
+def test_run_time_term_labelled_as_term(tmp_path):
+    comment = png((b'zTXt', b'Comment' + bytes(2) + zlib.compress(b'built on QBOX-4471')))
+    o = committed_repo(tmp_path, {'pic.png': comment})
+    c2, _ = checks.content_clean(o, [USER_NAME], [('host name', 'QBOX-4471')], ['pic.png'], metadata=True)
+    assert 'C2 pic.png: metadata PNG Comment: run-time term (host name)' in c2, c2
+    assert not any('private name' in line for line in c2), c2
+
+
+def test_hostile_exif_fails_closed_or_reads():
+    loop = b'II' + struct.pack('<HI', 42, 8) + struct.pack('<HI', 0, 8)  # IFD0's next IFD is itself
+    assert refusals(jpeg((0xE1, EXIF + loop))) == []
+    huge = b'II' + struct.pack('<HI', 42, 8) + struct.pack('<H', 65535)  # entry count past the data
+    assert unchecked(refusals(jpeg((0xE1, EXIF + huge))))
+
+
+def test_hostile_png_fails_closed():
+    assert unchecked(refusals(b'\x89PNG\r\n\x1a\n' + struct.pack('>I', 100) + b'zTXt' + b'abc'))  # chunk cut short
+    short = (b'\x89PNG\r\n\x1a\n' + struct.pack('>I', 2) + b'iTXt' + b'k' + bytes(1) + bytes(4)
+             + struct.pack('>I', 0) + b'IEND' + bytes(4))  # iTXt too short for its fields
+    assert unchecked(refusals(short))
+
+
+def test_pdf_hex_and_escaped_strings():
+    assert unchecked(refusals(pdf(b'<< /Author <ZZ> >>')))
+    hexed = b'<FEFF' + USER_NAME.encode('utf-16-be').hex().encode() + b'>'
+    octal = b'(\\376\\377' + b''.join(b'\\000' + bytes([char]) for char in LISTED) + b')'
+    for value in (hexed, octal):
+        lines = refusals(pdf(b'<< /Author ' + value + b' >>'))
+        assert any('PDF Author' in line and 'private name' in line for line in lines), (value, lines)
+
+
+def test_zip_past_read_limit_not_fully_checked(monkeypatch):
+    monkeypatch.setattr(metadata(), 'READ_LIMIT', 1000)
+    assert unchecked(refusals(office({'word/document.xml': 'words ' * 1000})))
+
+
+def test_encrypted_zip_member_not_fully_checked():
+    data = bytearray(docx('Pat Unlisted'))
+    for head, flag_at in ((b'PK\x03\x04', 6), (b'PK\x01\x02', 8)):  # general purpose bit 0: encrypted
+        at = data.find(head)
+        while at >= 0:
+            data[at + flag_at] |= 1
+            at = data.find(head, at + 4)
+    assert unchecked(refusals(bytes(data)))
