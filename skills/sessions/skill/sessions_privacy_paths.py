@@ -61,6 +61,8 @@ def mark_pattern(root: Path, target: str) -> str:
     if any(char in GLOB_CHARS for char in text):
         return _checked(text[2:] if text.startswith('./') else text, target)
     top, path = os.path.abspath(root), os.path.abspath(target)
+    if not _under(top, path) and _under(os.path.realpath(top), os.path.realpath(path)):
+        top, path = os.path.realpath(top), os.path.realpath(path)  # the current folder reached through a link
     folder = text.endswith('/') or os.path.isdir(path)
     if not _under(top, path):
         if os.path.normcase(path) == os.path.normcase(top):

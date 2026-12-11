@@ -56,6 +56,7 @@ class Plan:
     create: Path | None = None  # the folder `mark` with no path makes
     block: str = 'same'  # the private-paths block: write, remove or same
     secrets: set[str] = field(default_factory=set)  # rules and the workspace prefix: hidden when nothing can mask
+    kept: list[str] = field(default_factory=list)  # unmark: the marks left, whose deny lines stay
 
     def add(self, change: Change | None, line: str) -> None:
         if change is not None:
@@ -119,7 +120,9 @@ def _deny_pieces(plan: Plan, add: bool) -> None:
     top, pattern = plan.top, plan.pattern
     rule = deny_rule(pattern)
     plan.secrets.add(rule)
-    _settings_piece(plan, top / SETTINGS, SETTINGS.as_posix(), [rule] if add else [], [] if add else [rule])
+    needed = {deny_rule(kept) for kept in plan.kept}  # another mark's same rule (`/a/` and `/a/**`) stays
+    _settings_piece(plan, top / SETTINGS, SETTINGS.as_posix(), [rule] if add else [],
+                    [] if add or rule in needed else [rule])
     workspace = workspace_of(top)
     if workspace is None:
         return
@@ -132,7 +135,7 @@ def _deny_pieces(plan: Plan, add: bool) -> None:
     ours = deny_rule(pattern, prefix)
     plan.secrets.update((prefix, ours, *stale))
     _settings_piece(plan, path, f'{_label(top, path)} (workspace)', [ours] if add else [],
-                    stale + ([] if add else [ours]))
+                    stale + ([] if add or ours in {deny_rule(kept, prefix) for kept in plan.kept} else [ours]))
 
 
 def _block_state(top: Path) -> str:
@@ -203,9 +206,9 @@ def unmark_plan(root: Path, target: str) -> Plan:
                      None)
     if found is None or config is None:
         raise Refusal(f'{target}: no such mark in {CONFIG} `private`')
-    left = [entry for entry in entries if entry is not found]
+    left = [entry for entry in entries if not _same(entry['path'], found['path'])]  # a doubled entry goes too
     data = {**config, 'private': left}
-    plan = Plan(top, found['path'], level_value(found.get('level')))
+    plan = Plan(top, found['path'], level_value(found.get('level')), kept=[str(entry['path']) for entry in left])
     plan.add(_config_change(top, before, data), f'{CONFIG}: `private` entry {plan.pattern} removed')
     plan.add(_gitignore_change(top / '.gitignore', plan.pattern, keep=False), f'.gitignore: take out {plan.pattern}')
     _deny_pieces(plan, add=False)

@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,7 @@ import sessions
 import sessions_claude_md as section
 import sessions_privacy
 import sessions_privacy_mark as marks
-from outside_hook_privacy import CONFIG, read_config
+from outside_hook_privacy import read_config
 from sessions_base import Refusal
 
 pytestmark = pytest.mark.usefixtures('privacy_git')
@@ -144,6 +145,25 @@ def test_mark_existing_path_stored_anchored(repo, tmp_path, monkeypatch):
         marks.mark_pattern(repo, str(repo))
 
 
+def link_folder(target, link):
+    """A symbolic link, else (Windows without Developer Mode) a junction."""
+    try:
+        os.symlink(target, link, target_is_directory=True)
+    except OSError:
+        if sys.platform != 'win32':
+            pytest.skip('symbolic links not allowed here')
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+
+
+def test_mark_from_a_linked_folder_stays_in_the_repo(repo, tmp_path, monkeypatch):
+    (repo / 'a').mkdir()
+    (repo / 'a' / 'b.xlsx').write_bytes(b'x')
+    link_folder(repo, tmp_path / 'linked')
+    monkeypatch.chdir(tmp_path / 'linked' / 'a')
+    assert marks.mark_pattern(repo, 'b.xlsx') == '/a/b.xlsx'
+
+
 def test_glob_mark_deny_and_gitignore_forms(repo, capsys):
     (repo / 'data').mkdir()
     (repo / 'a').mkdir()
@@ -174,6 +194,27 @@ def test_unmark_removes_them(repo, capsys):
     assert read_config(repo)['private'] == []
     assert '/data/' not in ignored(repo) and denied(repo) == []
     assert block_state(repo) == 'missing'  # mode off, no mark left: the block goes too
+
+
+def test_unmark_keeps_a_rule_another_mark_needs(repo, capsys):
+    (repo / 'data').mkdir()
+    assert privacy(capsys, 'mark', 'data', '--apply')[0] == 0
+    assert privacy(capsys, 'mark', '/data/**', '--apply')[0] == 0  # a glob giving the same deny line
+    assert denied(repo) == ['Read(/data/**)']
+    code, said = privacy(capsys, 'unmark', '/data/**', '--apply')
+    assert code == 0, said
+    assert denied(repo) == ['Read(/data/**)'] and read_config(repo)['private'] == [{'path': '/data/', 'level': 'restricted'}]
+    assert '/data/' in ignored(repo) and '/data/**' not in ignored(repo)
+
+
+def test_unmark_takes_a_doubled_entry_out_whole(repo, capsys):
+    (repo / 'data').mkdir()
+    assert privacy(capsys, 'mark', 'data', '--apply')[0] == 0
+    config = read_config(repo)
+    config['private'].append({'path': '/data/', 'level': 'own'})  # doubled by hand
+    (repo / '.claude' / 'privacy.json').write_bytes(json.dumps(config).encode('utf-8'))
+    assert privacy(capsys, 'unmark', 'data', '--apply')[0] == 0
+    assert read_config(repo)['private'] == [] and denied(repo) == []
 
 
 def test_mark_works_with_mode_off(repo, tmp_path, capsys):
