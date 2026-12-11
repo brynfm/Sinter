@@ -412,6 +412,21 @@ def test_gate_default_range_covers_every_local_branch(repo, tmp_path, capsys):
     assert code == 1 and side[:12] in said and 'no remote' not in said, said
 
 
+def test_gate_default_range_covers_detached_head(repo, tmp_path, capsys):
+    """X1 N1: a commit on a detached HEAD (no branch points at it) is in the default range, also once no branch is
+    left (fail closed)."""
+    with_remote(repo, tmp_path)
+    git(repo, 'push', '-q', 'origin', 'main')
+    git(repo, 'checkout', '-q', '--detach')
+    loose = commit(repo, 'd.md', 'd\n', 'detached notes for Quillon')
+    turn_on(capsys)
+    code, said = privacy(capsys, 'scan')
+    assert code == 1 and loose[:12] in said, said
+    git(repo, 'branch', '-q', '-D', 'main')
+    code, said = privacy(capsys, 'scan')
+    assert code == 1 and loose[:12] in said, said
+
+
 def test_gate_with_no_remote_scans_everything_and_says_so(repo, capsys):
     """M4: no remote -> every branch's whole history (fail closed), one line pointing at privacy history."""
     old = commit(repo, 'a.md', 'a\n', 'notes for Quillon')

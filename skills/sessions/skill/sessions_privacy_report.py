@@ -135,16 +135,18 @@ def has_remote(top: Path) -> bool:
 
 
 def commits_of(top: Path, since: str | None, full: bool) -> list[str]:
-    """full: every ref's history; since: REF..HEAD; default: every local branch's commits no remote has."""
+    """full: every ref's history; since: REF..HEAD; default: HEAD's and every local branch's commits no remote has
+    (HEAD too: a detached HEAD's commits are on no branch, X1 N1)."""
     if full:
         return git(top, 'rev-list', '--all').decode('ascii').split()
     if since is not None:
         if run_git(top, 'rev-parse', '--verify', '-q', 'HEAD^{commit}').returncode != 0:
             return []  # no commit yet
         return git(top, 'rev-list', f'{since}..HEAD').decode('ascii').split()
-    if not _has_refs(top, 'refs/heads'):
-        return []  # no branch yet
-    return git(top, 'rev-list', '--branches', '--not', '--remotes').decode('ascii').split()
+    head = run_git(top, 'rev-parse', '--verify', '-q', 'HEAD^{commit}').returncode == 0
+    if not head and not _has_refs(top, 'refs/heads'):
+        return []  # no commit yet
+    return git(top, 'rev-list', *(['HEAD'] if head else []), '--branches', '--not', '--remotes').decode('ascii').split()
 
 
 def tree_findings(top: Path, scope: Scope) -> tuple[int, list[Finding]]:
