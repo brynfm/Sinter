@@ -1,0 +1,408 @@
+"""pi run --private, CLI side (j277 T12; spec D23, plan P1, P6, P11-P13): the model gate, the run-folder deny check,
+the per-run model file, the run folder and private config, the refusals. The runner side: sessions_pi_private_runner.
+Part of sessions.py, one module per area (j207)."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, Literal, NamedTuple
+
+import outside_hook_privacy as privacy
+import sessions_pi_local
+from outside_hook_privacy import TRUSTS, DestinationFields, Level, Mark, StoreView, Trust
+from sessions_base import Refusal, config_root
+from sessions_pi_clone import CONTEXT_ABOVE, CONTEXT_FILES
+from sessions_pi_local import PI_MODELS_FILE, PROVIDER_CHANGED, _is_private, check_unchanged_data, is_loopback
+from sessions_pi_state import RUN, RUNS_FOLDER, load_models, read_run
+
+Reason = Literal['done', 'refused-level', 'refused-local-only', 'refused-store', 'refused-out', 'schema-refused',
+                 'model-changed', 'worker-failed', 'test-failed', 'stopped', 'refused-no-deny']
+REASONS: tuple[Reason, ...] = ('done', 'refused-level', 'refused-local-only', 'refused-store', 'refused-out',
+                               'schema-refused', 'model-changed', 'worker-failed', 'test-failed', 'stopped',
+                               'refused-no-deny')  # the record's `reason` of a private run: code-chosen, never text
+WANTS = ('stand-in', 'headers', 'result')
+TABULAR = ('.csv', '.xlsx')  # suffixes stand-in and headers read (case-folded)
+REFUSED_VERBS = ('report', 'diff', 'verdict', 'land')  # D23: verbs that hand a run's work to Claude
+PRIVATE_FOLDER = 'private'  # <pi state>/private/<run>/ (run folder), <run>.agent/ (Pi agent dir, P11)
+AGENT_SUFFIX = '.agent'
+CONFIG_SUFFIX = '.private.json'  # runs/<run>.private.json: not a run record (RUN.fullmatch fails on its stem)
+RESULT_FOLDER = 'pi-out'  # P6: <F>/pi-out/<run>/
+RUN_FOLDER_DENY = 'Read({pi_state_rule}/private/**)'  # T18's machine line, same text (PF15 placeholder)
+DENY_RULE = re.compile(r'Read\((?P<folder>.+)/\*\*\)')
+GLOB_CHARS = '*?['
+
+NO_DENY = ("private runs wait for the run-folder deny {line} in {settings}: install this machine's Sinter settings "
+           'first')
+STORE_UNJUDGED = ('A machine privacy store is present, and this version cannot judge it yet: no private run goes ahead '
+                  'until one can (plan P1).')
+LOCAL_ONLY = 'private data goes only to a local model: {why}.'
+BELOW_RULE = ('The private path is {level}: it needs a model trusted {rule}, and {model} is trusted {trust}. Give it '
+              'to a model trusted for {level}.')
+UNKNOWN_MODEL = '{name} is not on the Pi model list (pi models shows it).'
+RESOLVE_REFUSED = 'Pi models.json does not resolve {name}: {detail}.'
+PRIVATE_RESUME = '--private runs never resume: start a new run.'
+WANT_NEEDED = '--private needs --want stand-in, headers or result.'
+OUT_NEEDED = '--want {want} needs --out <folder>: where the {want} goes.'
+TEST_RESULT_ONLY = '--test goes with --want result only: a stand-in or headers run builds nothing to test.'
+TABULAR_ONLY = ('--want {want} reads a .csv or .xlsx file; {path} is not one: give its structure in words, or use '
+                '--want result.')
+SOURCE_MISSING = '{path} is not there: --private takes an existing file or folder.'
+OUT_PRIVATE = '--out {out} lies under a private mark: nothing handed over may land there. Pick a folder outside every mark.'
+RESULT_NEEDS_FOLDER = ('{path} is marked by file or pattern only: mark its folder first, so the result has a private '
+                       'place beside it.')
+CONFIG_UNREADABLE = '{config} cannot be read: fix it first (a private run fails closed on it).'
+PRIVATE_VERB = ('pi {verb} refuses {run}: a private run hands back code-made output only (pi status {run} shows it, '
+                'pi clean {run} removes its folders).')
+_RANK = {trust: rank for rank, trust in enumerate(TRUSTS)}
+
+
+class PrivateRefused(Refusal):
+    """A refusal of the private-run gate: `reason` is one of REASONS (the text is for the caller only)."""
+
+    def __init__(self, reason: Reason, text: str) -> None:
+        super().__init__(text)
+        self.reason: Reason = reason
+
+
+class Gate(NamedTuple):
+    level: Level
+    trust: Trust
+    fields: DestinationFields
+    provider_object: dict[str, Any]  # what write_model_file writes: the gated provider holding the gated model only
+
+
+# -- the run-folder deny (PF15) -------------------------------------------------------------------------------------
+
+
+def _absolute_rule(path: str) -> str:
+    """Claude Code's POSIX form of an absolute path behind `//`: win32 `C:\\a` -> `//c/a` (drive lower-case, colon
+    dropped), UNC `\\\\h\\s` -> `//h/s`; POSIX `/a` -> `//a`."""
+    if sys.platform != 'win32':
+        return '/' + path
+    drive, rest = os.path.splitdrive(path)
+    rest = rest.replace('\\', '/')
+    if len(drive) == 2 and drive[1] == ':':
+        return '//' + drive[0].lower() + rest
+    return '//' + (drive.replace('\\', '/') + rest).lstrip('/')
+
+
+def rule_forms(state: Path) -> list[str]:
+    """Every rule form of {pi_state}: `~/<rel>` when it lies under the home folder (first: T18's line), then the
+    absolute `//` form."""
+    path, home = os.path.abspath(state), os.path.abspath(Path.home())
+    forms = []
+    try:
+        inside = os.path.commonpath([os.path.normcase(path), os.path.normcase(home)]) == os.path.normcase(home)
+    except ValueError:  # another drive
+        inside = False
+    if inside:
+        relative = os.path.relpath(path, home).replace('\\', '/')
+        forms.append('~' if relative == '.' else '~/' + relative)
+    return forms + [_absolute_rule(path)]
+
+
+def pi_state_rule(state: Path) -> str:
+    return rule_forms(state)[0]
+
+
+def deny_line(state: Path) -> str:
+    """RUN_FOLDER_DENY expanded for this {pi_state}."""
+    return RUN_FOLDER_DENY.format(pi_state_rule=pi_state_rule(state))
+
+
+def run_folder_denied(settings: Path, state: Path) -> bool:
+    """`permissions.deny` of `settings` holds a `Read(<D>/**)` with D = {pi_state}/private or an ancestor, in either
+    rule form (win32: case-folded). Missing, unreadable or not JSON -> False (the gate refuses)."""
+    try:
+        data = json.loads(Path(settings).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return False
+    permissions = data.get('permissions') if isinstance(data, dict) else None
+    deny = permissions.get('deny') if isinstance(permissions, dict) else None
+    if not isinstance(deny, list):
+        return False
+    fold = (lambda text: text.casefold()) if sys.platform == 'win32' else (lambda text: text)
+    targets = [fold(form + '/' + PRIVATE_FOLDER) for form in rule_forms(state)]
+    for entry in deny:
+        found = DENY_RULE.fullmatch(entry) if isinstance(entry, str) else None
+        if found is None or any(char in found['folder'] for char in GLOB_CHARS):
+            continue
+        folder = fold(found['folder']).rstrip('/') + '/'
+        if any(target + '/' == folder or target.startswith(folder) for target in targets):
+            return True
+    return False
+
+
+# -- the gate (D23, S3, S4, P1, P12) --------------------------------------------------------------------------------
+
+
+def _pi_models(provider: str) -> object:
+    """Pi's own models.json, read once per gate; unreadable -> refused as check_unchanged does."""
+    try:
+        return json.loads((sessions_pi_local.PI_AGENT_DIR / PI_MODELS_FILE).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        raise PrivateRefused('model-changed', PROVIDER_CHANGED.format(name=provider)) from None
+
+
+def _resolved(name: str, provider: str, model_id: str, data: object) -> tuple[DestinationFields, dict[str, Any]]:
+    try:
+        return privacy.resolve_fields(provider, model_id, data if isinstance(data, Mapping) else {})
+    except privacy.ResolveRefused as error:  # PF1: T2's exception, the CLI's Refusal
+        raise PrivateRefused('model-changed', RESOLVE_REFUSED.format(name=name, detail=error)) from None
+
+
+def _local_only(name: str, provider: str, model_id: str,
+                record: sessions_pi_local.LocalProvider | None) -> tuple[DestinationFields, dict[str, Any]]:
+    """P12: a `pi local setup` record, unchanged, resolved to the address it recorded, that address loopback (or a
+    private one the user confirmed). URLs are never printed: one may carry a key."""
+    if record is None:
+        raise PrivateRefused('refused-local-only', LOCAL_ONLY.format(why=f'{name} is not a model pi local setup made'))
+    data = _pi_models(provider)
+    try:
+        check_unchanged_data(record, data)
+    except Refusal as error:
+        raise PrivateRefused('model-changed', str(error)) from None
+    fields, provider_object = _resolved(name, provider, model_id, data)
+    try:
+        same = privacy.canonical_url(fields.base_url) == privacy.canonical_url(record.base_url)
+    except privacy.ResolveRefused:
+        same = False
+    if not same:
+        raise PrivateRefused('refused-local-only', LOCAL_ONLY.format(
+            why=f'{name} resolves to another address than the one setup recorded'))
+    if not (is_loopback(fields.base_url) or (record.private_ok and _is_private(fields.base_url))):
+        raise PrivateRefused('refused-local-only', LOCAL_ONLY.format(
+            why=f'{name} is neither on loopback nor on a private address confirmed at setup'))
+    return fields, provider_object
+
+
+def gate(path: Path, model: str, state: Path, store: StoreView, settings: Path) -> Gate:
+    """D23: the run-folder deny first; a store present but unjudged refuses (P1); no trusted store -> S4 (P12, trust
+    `machine`); trusted -> the store's trust for the resolved fields, refused below its rule for the path's level."""
+    if not run_folder_denied(settings, state):
+        raise PrivateRefused('refused-no-deny', NO_DENY.format(line=deny_line(state), settings=settings))
+    if not store.trusted and store.reason not in ('absent', 'untrusted'):
+        raise PrivateRefused('refused-store', STORE_UNJUDGED)
+    level: Level = privacy.level_of(path, store) or 'restricted'  # S3: under no mark
+    models = load_models(state)
+    entry = models.entries.get(model)
+    if entry is None:
+        raise Refusal(UNKNOWN_MODEL.format(name=model))
+    provider, model_id = entry.provider, entry.model.split('/', 1)[-1]
+    trust: Trust
+    if store.trusted:
+        fields, provider_object = _resolved(model, provider, model_id, _pi_models(provider))
+        trust = store.trust_for_fields(fields)
+    else:
+        fields, provider_object = _local_only(model, provider, model_id, models.local.get(provider))
+        trust = 'machine'
+    rule = store.rule_for(level)
+    if _RANK.get(trust, -1) < _RANK.get(rule, len(TRUSTS)):
+        raise PrivateRefused('refused-level', BELOW_RULE.format(level=level, rule=rule, model=model, trust=trust))
+    return Gate(level, trust, fields, provider_object)
+
+
+# -- marks above a path: --out, the result folder (D22, P6) ---------------------------------------------------------
+
+
+def _at_or_below(path: Path, ceiling: Path) -> bool:
+    try:
+        top = os.path.normcase(os.path.abspath(ceiling))
+        return os.path.commonpath([os.path.normcase(str(path)), top]) == top
+    except ValueError:
+        return False
+
+
+def _marks(root: Path, store: StoreView | None) -> list[Mark]:
+    try:
+        marks = privacy.marks_at(root)
+    except privacy.ConfigUnreadable:
+        raise PrivateRefused('refused-out', CONFIG_UNREADABLE.format(config=root / privacy.CONFIG)) from None
+    floor = store.floor_for_root(root) if store is not None and store.trusted else None
+    return marks + [Mark(root, pattern, privacy.level_value(level)) for pattern, level in
+                    (floor.marks.items() if floor is not None else ())]
+
+
+def _covering(path: str, store: StoreView | None = None) -> list[tuple[Mark, str]]:
+    """Every written (and, with a trusted store, floor) mark of a root above `path` covering it, with `path`
+    relative to that root; the walk stops at privacy.WALK_CEILING (tests)."""
+    parts, ceiling = Path(path).parts, privacy.WALK_CEILING
+    fold = sys.platform in ('win32', 'darwin')
+    found = []
+    for depth in range(len(parts) - 1, 0, -1):
+        root = Path(*parts[:depth])
+        if ceiling is not None and not _at_or_below(root, ceiling):
+            break
+        relative = '/'.join(parts[depth:])
+        found += [(mark, relative) for mark in _marks(root, store) if privacy.matches(mark.pattern, relative, fold)]
+    return found
+
+
+def check_out(out: Path, store: StoreView) -> None:
+    """D22: `--out` under a mark (lexical or real path) -> refused-out."""
+    for candidate in dict.fromkeys((os.path.abspath(out), os.path.realpath(out))):
+        if _covering(candidate, store):
+            raise PrivateRefused('refused-out', OUT_PRIVATE.format(out=out))
+
+
+def _nearest_folder(path: str) -> tuple[Path | None, bool]:
+    """(nearest folder F with F/pi-out under a mark covering `path`, whether any mark covers it)."""
+    fold = sys.platform in ('win32', 'darwin')
+    best: Path | None = None
+    covering = _covering(path)
+    for mark, relative in covering:
+        segments = relative.split('/')
+        for count in range(1, len(segments) + (1 if os.path.isdir(path) else 0)):
+            prefix = '/'.join(segments[:count])
+            if privacy.matches(mark.pattern, f'{prefix}/{RESULT_FOLDER}', fold):
+                folder = mark.root / prefix
+                best = folder if best is None or len(folder.parts) > len(best.parts) else best
+                break
+    return best, bool(covering)
+
+
+def result_dir(path: Path, run: str) -> Path:
+    """P6: `<F>/pi-out/<run>/`, F = the nearest marked folder covering `path` (the folder a file or glob mark covers
+    is not one: refused); under no mark (outside every project) F = its folder."""
+    covered = False
+    for candidate in dict.fromkeys((os.path.abspath(path), os.path.realpath(path))):
+        folder, marked = _nearest_folder(candidate)
+        if folder is not None:
+            return folder / RESULT_FOLDER / run
+        covered = covered or marked
+    if covered:
+        raise PrivateRefused('refused-out', RESULT_NEEDS_FOLDER.format(path=path))
+    return Path(os.path.abspath(path)).parent / RESULT_FOLDER / run
+
+
+# -- the model file, the run prep (P11, P13) ------------------------------------------------------------------------
+
+
+def write_model_file(agent_dir: Path, gate: Gate) -> tuple[Path, str]:
+    """`<agent_dir>/models.json` = the gated provider and model only (P11); (its path, the sha256 of its bytes)."""
+    agent_dir.mkdir(parents=True, exist_ok=True)
+    data = (json.dumps(gate.provider_object, indent=2, sort_keys=True) + '\n').encode('utf-8')
+    path = agent_dir / PI_MODELS_FILE
+    path.write_bytes(data)
+    return path, hashlib.sha256(data).hexdigest()
+
+
+def config_path(state: Path, run: str) -> Path:
+    return Path(os.path.abspath(state)) / RUNS_FOLDER / f'{run}{CONFIG_SUFFIX}'
+
+
+class PrivateRunPrep:
+    """sessions_pi.RunPrep of a private run: no repo, clone, branch or commit; the run folder (the worker's cwd, PF17)
+    and its agent dir under {pi_state}/private/, the private config beside the record."""
+
+    def __init__(self, gate: Gate, args: argparse.Namespace) -> None:
+        self.gate, self.args = gate, args
+        self.source = Path(os.path.abspath(args.private))
+        self.out = Path(os.path.abspath(args.out)) if args.out else None
+
+    def locate(self, cwd: Path, project: Path) -> Path:
+        return project  # no repository: the job's project stands for it in the model's project check
+
+    def check(self, state: Path, resumed: dict[str, Any] | None) -> None:
+        """Under start.lock: no resume; no Pi context file above the run folders (Pi loads them from cwd up)."""
+        if resumed is not None:
+            raise Refusal(PRIVATE_RESUME)
+        folder = Path(os.path.abspath(state)) / PRIVATE_FOLDER
+        for above in (folder, *folder.parents):
+            for name in CONTEXT_FILES:
+                if (above / name).is_file():
+                    raise Refusal(CONTEXT_ABOVE.format(path=above / name))
+        if not os.path.lexists(self.source):
+            raise Refusal(SOURCE_MISSING.format(path=self.source))
+
+    def fields(self) -> dict[str, Any]:
+        """Record fields: code-made and enums only, never the path (spec D23)."""
+        return {'private': True, 'want': self.args.want, 'level': self.gate.level, 'trust': self.gate.trust,
+                'test': self.args.test}
+
+    def prepare(self, state: Path, run: str) -> dict[str, Any]:
+        base = Path(os.path.abspath(state)) / PRIVATE_FOLDER
+        result = result_dir(self.source, run) if self.args.want == 'result' else None
+        run_folder, agent_dir = base / run, base / f'{run}{AGENT_SUFFIX}'
+        run_folder.mkdir(parents=True)  # one already there: OSError, the run never starts
+        agent_dir.mkdir()
+        _, digest = write_model_file(agent_dir, self.gate)
+        config = {'runFolder': str(run_folder), 'source': str(self.source), 'trust': self.gate.trust,
+                  'agentDir': str(agent_dir), 'modelSha256': digest, 'want': self.args.want,
+                  'out': str(self.out) if self.out is not None else None,
+                  'resultDir': str(result) if result is not None else None}
+        path = config_path(state, run)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(config, indent=2) + '\n', encoding='utf-8')
+        return {}
+
+    def started_line(self, run: str, model: str, tier: str, where: dict[str, Any]) -> str:
+        return f'{run}: Pi private run started ({model}, {tier}, --want {self.args.want}).'
+
+
+def _argument_refusals(args: argparse.Namespace) -> None:
+    if args.resume:
+        raise Refusal(PRIVATE_RESUME)
+    if args.want is None:
+        raise Refusal(WANT_NEEDED)
+    if args.test is not None and args.want != 'result':
+        raise Refusal(TEST_RESULT_ONLY)
+    if args.want in ('stand-in', 'headers'):
+        if Path(args.private).suffix.casefold() not in TABULAR:
+            raise Refusal(TABULAR_ONLY.format(want=args.want, path=args.private))
+        if args.out is None:
+            raise Refusal(OUT_NEEDED.format(want=args.want))
+
+
+def prepare_private(root: Path, env: Mapping[str, str], args: argparse.Namespace, state: Path) -> PrivateRunPrep:
+    """`pi run --private`: argument refusals, the gate on this machine's store and installed settings, --out and the
+    result folder checked; before any job check. `root` (the caller's folder) is not read: paths are cwd-relative."""
+    _argument_refusals(args)
+    source = Path(os.path.abspath(args.private))
+    if not os.path.lexists(source):
+        raise Refusal(SOURCE_MISSING.format(path=source))
+    store = privacy.current_store()
+    gated = gate(source, args.model, state, store, config_root(env) / 'settings.json')
+    if args.out is not None:
+        check_out(Path(args.out), store)
+    if args.want == 'result':
+        result_dir(source, 'check')
+    return PrivateRunPrep(gated, args)
+
+
+# -- verbs on a private run -----------------------------------------------------------------------------------------
+
+
+def is_private(state: Path, run: str) -> bool:
+    if not isinstance(run, str) or not RUN.fullmatch(run):
+        return False
+    view = read_run(state, run)
+    return (view is not None and view.record.get('private') is True) or os.path.lexists(config_path(state, run))
+
+
+def refuse_verb(state: Path, verb: str, run: str) -> None:
+    """D23: report, diff, verdict and land hand a run's work to Claude: refused on a private run."""
+    if is_private(state, run):
+        raise Refusal(PRIVATE_VERB.format(verb=verb, run=run))
+
+
+def clean_private(state: Path, run: str) -> list[str]:
+    """`pi clean`: the run folder, agent dir and private config; what went, for the clean line ([] for a clone run)."""
+    if not isinstance(run, str) or not RUN.fullmatch(run):
+        return []
+    from sessions_pi_land import remove_tree  # lazy: sessions_pi_land imports this module
+    base = Path(os.path.abspath(state)) / PRIVATE_FOLDER
+    removed = []
+    for path, what in ((base / run, 'private run folder'), (base / f'{run}{AGENT_SUFFIX}', 'private agent folder'),
+                       (config_path(state, run), 'private config')):
+        if os.path.lexists(path):
+            remove_tree(str(path))
+            removed.append(f'{what} {path.name}')
+    return removed

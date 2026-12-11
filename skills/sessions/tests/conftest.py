@@ -138,6 +138,20 @@ def privacy_git(tmp_path, monkeypatch):
     monkeypatch.setenv('GIT_CONFIG_NOSYSTEM', '1')
 
 
+@pytest.fixture
+def deny_settings(tmp_path):
+    """j277 T12: the machine settings the private-run gate reads (helpers.cli's config root = tmp_path), holding the
+    run-folder deny for this test's {pi_state}. Every private-run test (T12, T14, T15, T19) uses it."""
+    import json
+    import sessions_pi_private
+    path = tmp_path / 'settings.json'
+    data = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+    line = sessions_pi_private.deny_line(sessions_pi_private.Path(os.environ['SINTER_PI_STATE']))
+    data.setdefault('permissions', {}).setdefault('deny', []).append(line)
+    path.write_text(json.dumps(data), encoding='utf-8')
+    return path
+
+
 @pytest.fixture(autouse=True)
 def no_process_list(monkeypatch):
     """No terminal-only gate reads the machine's processes (F2): a run inside Claude Code would refuse, one outside

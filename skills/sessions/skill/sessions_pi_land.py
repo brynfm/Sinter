@@ -27,6 +27,7 @@ from sessions_files import load_session_files
 from sessions_land_state import LandError, common_dir, land_lock, run_git
 from sessions_pi_state import (ENDED_STATES, RUN, RUNS_FOLDER, RunView, append_ledger, commit_identity, read_ledger,
                                read_run, reconcile, runs, start_lock, write_record)
+from sessions_pi_private import clean_private
 from sessions_store import sanitize
 
 VERDICTS = ('accepted', 'rejected')
@@ -778,6 +779,7 @@ def _clean(state: Path, run: str, force: bool, caller: Collection[str], now: dat
     for path in _transcripts(state, view.record, run):
         path.unlink()
         removed.append(f'transcript {path.name}')
+    removed += clean_private(state, run)  # D23: a private run's run folder, agent dir and private config
     for other in group:
         tests = state / RUNS_FOLDER / f'{other.run}.tests'
         if os.path.lexists(tests):

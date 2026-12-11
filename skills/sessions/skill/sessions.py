@@ -194,6 +194,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_pi_runner          pi: the detached runner: Pi rounds, live cost and caps, tests, commit; launch (j240)
     sessions_pi_clone           pi run: the clone outside the project, room and workspace checks (j240)
     sessions_room               tree room: checkout estimate vs cap, disk floor; the worktree hook loads it (j353 R7)
+    sessions_pi_private         pi run --private: model gate, run-folder deny, per-run model file, run folder (j277)
     sessions_outside_takeover   pi session join: a successor's takeover of an ended Pi row's role (j353 D3)
     sessions_pi_session         `pi session <verb>`: PI harness verbs, a joined row's own worktree (j353 D3)
     sessions_pi_join_intent     `pi session join --add`: the one-shot intent the extension writes after the confirm (j403)
