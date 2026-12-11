@@ -129,9 +129,15 @@ def _entries(value: object, ended: bool = False) -> list[dict]:
     return [entry for entry in value if whole(entry)] if isinstance(value, list) else []
 
 
+def _moment(stamp: str) -> datetime:
+    """A stamp `_entries` already checked parses."""
+    moment = _parse_moment(stamp)
+    assert moment is not None
+    return moment
+
+
 def _fresh(entry: dict, now: datetime) -> bool:
-    ended = _parse_moment(entry['endedAt'])
-    return ended is not None and now - ended < timedelta(minutes=BACKGROUND_ENDED_MINUTES)
+    return now - _moment(entry['endedAt']) < timedelta(minutes=BACKGROUND_ENDED_MINUTES)
 
 
 def _what(task: Mapping) -> str:
@@ -217,14 +223,15 @@ def background_state(record: Record, project: Path, now: datetime) -> tuple[int,
     running = saved.get('running')
     at = _parse_moment(saved.get('at'))
     count = (max(running, 0) if trusted and isinstance(running, int) and not isinstance(running, bool)
-             and at is not None and at >= since - timedelta(seconds=STOP_SLACK_SECONDS) else 0)
-    tasks = sorted(_entries(saved.get('tasks')), key=lambda entry: _parse_moment(entry['since']), reverse=True)
+             and at is not None and since is not None and at >= since - timedelta(seconds=STOP_SLACK_SECONDS)
+             else 0)
+    tasks = sorted(_entries(saved.get('tasks')), key=lambda entry: _moment(entry['since']), reverse=True)
     ended = sorted((entry for entry in _entries(saved.get('ended'), ended=True) if _fresh(entry, now)),
-                   key=lambda entry: _parse_moment(entry['endedAt']), reverse=True)
+                   key=lambda entry: _moment(entry['endedAt']), reverse=True)
     lines = [{'what': entry['what'], 'kind': entry['type'], 'state': 'running',
-              'since': _stamp(_parse_moment(entry['since'])), 'endedAt': None} for entry in tasks if count] + [
+              'since': _stamp(_moment(entry['since'])), 'endedAt': None} for entry in tasks if count] + [
              {'what': entry['what'], 'kind': entry['type'], 'state': entry['outcome'],
-              'since': _stamp(_parse_moment(entry['since'])), 'endedAt': _stamp(_parse_moment(entry['endedAt']))}
+              'since': _stamp(_moment(entry['since'])), 'endedAt': _stamp(_moment(entry['endedAt']))}
              for entry in ended]
     return count, tuple(lines[:LINES_MOST])
 

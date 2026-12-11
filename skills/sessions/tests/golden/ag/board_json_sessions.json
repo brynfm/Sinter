@@ -2,6 +2,8 @@
   {
     "agents": 0,
     "asks": [],
+    "background": [],
+    "backgroundRunning": 0,
     "canClose": false,
     "cleared": null,
     "closeByCoordinator": false,
@@ -42,6 +44,8 @@
   {
     "agents": 0,
     "asks": [],
+    "background": [],
+    "backgroundRunning": 0,
     "canClose": false,
     "cleared": null,
     "closeByCoordinator": false,
