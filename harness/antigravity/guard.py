@@ -551,23 +551,23 @@ def judge(payload, home, platform='linux'):
     previous = []
     scope = WindowsScope()
     here = cwd  # G10's folder on POSIX: cd followed (G5 keeps the payload's cwd there)
-    named = names_claude(cwd)  # j441: G10's folder holds 'claude'; carried per cd, never rescanned whole
+    folder_named = names_claude(cwd)  # j441: G10's folder holds 'claude'; carried per cd, never rescanned whole
     for argv, stdin in parsed:
         if not argv:
             continue
         if windows:
             text = (python_refusal(argv, stdin, True) or _drive_search(argv, cwd, home, True)
                     or session_refusal(argv, 0, True, scope, stdin, (cwd, home, True))
-                    or claude_words_refusal(argv, cwd, home, named))
+                    or claude_words_refusal(argv, cwd, home, folder_named))
             before, cwd = cwd, windows_location(argv, cwd, home)
-            named = folder_named_after(argv, before, cwd, named, home)
+            folder_named = folder_named_after(argv, before, cwd, folder_named, home)
         else:
             text = (python_refusal(argv, stdin) or _drive_search(argv, cwd, home)
                     or session_refusal(argv, place=(cwd, home, False))
                     or (stdin and piped_shell_refusal(previous, argv))
-                    or claude_words_refusal(argv, here, home, named))
+                    or claude_words_refusal(argv, here, home, folder_named))
             before, here = here, windows_location(argv, here, home)
-            named = folder_named_after(argv, before, here, named, home)
+            folder_named = folder_named_after(argv, before, here, folder_named, home)
         previous = argv
         if text:
             return text
