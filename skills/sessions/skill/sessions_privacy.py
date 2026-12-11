@@ -1,0 +1,321 @@
+"""`privacy` (j277 T7; spec D3, D6, D8, D10, D13, D16, D18, D20, D24): privacy mode for the git repo this command
+runs in (its top level). `on` / `off` show a plan; `--apply` does it. `on`: privacy.json (mode true, project id,
+public identity), D10 gitignore lines, the local git identity, the hooks (privacy_hooks), the empty project list,
+the CLAUDE.md privacy and private-paths blocks. `off`: mode false, our hooks and the privacy block out; lists,
+private-paths block and identity kept; an autonomous project keeps its pre-push. `check`: the `privacy:` line
+`sessions.py check` shows. `scan`, `history`, `share`: sessions_privacy_report. No verb prints a listed name, identity
+value or run-time term (D20); list paths are shown where the user must edit them (D3).
+Part of sessions.py, one module per area (j207)."""
+from __future__ import annotations
+
+import argparse
+import os
+from collections.abc import Callable, Mapping
+from datetime import datetime
+from pathlib import Path
+
+import privacy_hooks
+import privacy_scan
+import sessions_privacy_report as report
+import sessions_store as store
+from outside_hook_privacy import CONFIG, ConfigUnreadable, read_config
+from privacy_commits import MACHINE_ONLY, MACHINE_ONLY_EXCEPTIONS, GitFailed, mode_of, run_git
+from privacy_config import identity_ok, identity_refused, set_identity, write_config
+from privacy_hooks_install import ASKED
+from privacy_scan import GENERIC_TERMS, ListsMissing, ListsProblem, Matcher, load_lists, mask_path, matcher_of, \
+    run_time_terms, term_forms
+from sessions_base import Refusal
+from sessions_claude_md import CLAUDE_MD, HEADING, remove_section, section_hash, section_state, write_section, \
+    _written_hash
+from sessions_files import _reading, _writing
+from sessions_mode import AUTONOMOUS, read_mode
+
+PRIVACY_HEADING = '## Privacy mode'
+PRIVATE_HEADING = '## Private paths'  # D24: written by `on` (and later `mark`); `off` keeps it
+PRIVACY_KEY = 'sectionWritten:privacy'  # settings keys: each block's hash as written (sessions_claude_md N3)
+PRIVATE_KEY = 'sectionWritten:private'
+PRIVACY_BLOCK = Path(__file__).with_name('privacy-block.md')
+PRIVATE_BLOCK = Path(__file__).with_name('private-block.md')
+GITIGNORE_LINES = (*MACHINE_ONLY, *(f'!{name}' for name in MACHINE_ONLY_EXCEPTIONS))  # D10
+ON_FIX = 'sessions.py privacy on --apply'
+NOT_GIT = 'privacy works in a git repository: none here (git rev-parse --show-toplevel found none, or git is missing).'
+PUBLIC_NAME = '--name holds a listed name or a run-time term (user, host, home, git identity): give a public name.'
+USER_LIST_HELP = 'one name a line: your own names, family, employer, accounts, machine names'
+
+
+def privacy_block_text() -> str:
+    return PRIVACY_BLOCK.read_text(encoding='utf-8')
+
+
+def private_block_text() -> str:
+    return PRIVATE_BLOCK.read_text(encoding='utf-8')
+
+
+def add_privacy_parser(commands: argparse._SubParsersAction) -> None:
+    """`privacy` and its verbs, on sessions.py's command parser."""
+    privacy = commands.add_parser('privacy', help='privacy mode for this git repo: on, off, check, scan, history, share')
+    verbs = privacy.add_subparsers(dest='privacy_verb', required=True)
+    on = verbs.add_parser('on', help='plan privacy mode here; --apply turns it on')
+    on.add_argument('--apply', action='store_true')
+    on.add_argument('--name', help="the public name this repo's commits carry (needed the first time)")
+    off = verbs.add_parser('off', help='plan turning it off; --apply removes our hooks and the block, keeps the lists')
+    off.add_argument('--apply', action='store_true')
+    verbs.add_parser('check', help="the privacy line of sessions.py check")
+    scan = verbs.add_parser('scan', help='the gate: tracked tree, new commits, ref names, hooks')
+    span = scan.add_mutually_exclusive_group()
+    span.add_argument('--since', metavar='REF', help='commits after REF (default: the commits no remote has)')
+    span.add_argument('--full', action='store_true', help='every ref\'s whole history')
+    history = verbs.add_parser('history', help='read-only report of the whole history: counts by kind')
+    history.add_argument('--out', metavar='temp/FILE', help='each finding into this file under temp/')
+    share = verbs.add_parser('share', help='plan sharing through a new shared repo; --apply prepares it')
+    share.add_argument('--apply', action='store_true')
+    share.add_argument('--name', help='the public identity, when privacy.json does not exist yet')
+
+
+def run_privacy(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:
+    """One verb on the repo the command runs in. `root` (the Claude config) and `now` are unused: lists come from
+    `env` (privacy_scan.LISTS_DIR_OF)."""
+    top = repo_top(Path.cwd())
+    verb = args.privacy_verb
+    if verb == 'on':
+        return _on(top, env, args.apply, args.name)
+    if verb == 'off':
+        return _off(top, env, args.apply)
+    if verb == 'check':
+        lines = check_lines(top, env)
+        for ok, line in lines or [(True, 'privacy: not on in this repo (no .claude/privacy.json)')]:
+            print(('ok    ' if ok else 'FAIL  ') + line)
+        return 0 if all(ok for ok, _ in lines) else 1
+    if verb == 'scan':
+        return report.run_scan(top, env, args.since, args.full)
+    if verb == 'history':
+        return report.history_report(top, env, args.out)
+    return report.run_share(top, env, args.apply, args.name)
+
+
+def repo_top(folder: Path) -> Path:
+    try:
+        done = run_git(folder, 'rev-parse', '--show-toplevel')
+    except GitFailed:
+        raise Refusal(NOT_GIT) from None
+    top = done.stdout.decode('utf-8', 'surrogateescape').strip()
+    if done.returncode != 0 or not top:
+        raise Refusal(NOT_GIT)
+    return Path(top)
+
+
+def _terms(top: Path, env: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
+    return tuple((kind, value) for kind, value in run_time_terms(env, top, [], owner_terms=False)
+                 if value.strip().lower() not in GENERIC_TERMS)
+
+
+def _masker(top: Path, env: Mapping[str, str]) -> Callable[[str], str] | None:
+    """Text -> names and run-time terms as `***`; None when the terms or lists cannot be read (callers say less)."""
+    try:
+        terms = matcher_of([form for forms in term_forms(_terms(top, env)).values() for form in forms])
+        lists = load_lists(top, env, None, required=False)
+    except Exception:
+        return None
+    names = privacy_scan.matcher(lists)
+    return lambda text: mask_path(mask_path(text, names), terms)
+
+
+def _shown(top: Path, line: str, masker: Callable[[str], str] | None) -> str:
+    """A hook line: `/` separators, paths under the repo relative, then masked (D20)."""
+    line = line.replace(os.sep, '/').replace(f'{top.as_posix()}/', '')
+    return masker(line) if masker else line
+
+
+# -- check line (D8 (1)) -------------------------------------------------------------------------------------------
+
+def _identity_set(top: Path) -> bool:
+    """Local user.name/user.email = privacy.json identity, or the accepted real pair (D6)."""
+    try:
+        values = [run_git(top, 'config', '--local', '--get', key) for key in ('user.name', 'user.email')]
+        if any(done.returncode != 0 for done in values):
+            return False
+        name, email = (done.stdout.decode('utf-8', 'surrogateescape').strip() for done in values)
+        return identity_ok(top, f'{name} <{email}>')
+    except Exception:
+        return False
+
+
+def check_lines(project: Path, env: Mapping[str, str] | None = None) -> list[tuple[bool, str]]:
+    """`privacy: hooks active, identity set, lists user N + project N`, or one fail line with each fix; none when the
+    repo has no privacy.json (and so no marks). Never an identity value, list path or run-time term (D20)."""
+    env = os.environ if env is None else env
+    try:
+        top = repo_top(project)
+    except Refusal:
+        return []
+    try:
+        config = read_config(top)
+        if config is None:
+            return []
+        if not mode_of(config):
+            return [(True, 'privacy: off (sessions.py privacy on turns it on)')]
+    except ConfigUnreadable:
+        return [(False, f'privacy: {CONFIG} unreadable: the hooks refuse every commit until it is fixed (fix the file, '
+                        f'then {ON_FIX})')]
+    problems = []
+    active, said = privacy_hooks.hooks_active(top)
+    if not active:
+        masker = _masker(top, env)
+        problems.append(_shown(top, said, masker) if masker else f'hooks inactive; fix: {ON_FIX}')
+    if not _identity_set(top):
+        problems.append(f'identity not set; fix: {ON_FIX}')
+    try:
+        lists = load_lists(top, env, config, required=True)
+    except ListsProblem as problem:
+        lists = None
+        state = 'missing or empty' if isinstance(problem, ListsMissing) else 'unreadable'
+        problems.append(f'a names list is {state}, names not checked; fix: create or repair it (sessions.py privacy '
+                        f'on shows its path)')
+    if section_state(top / CLAUDE_MD, privacy_block_text(), heading=PRIVACY_HEADING) == 'missing':
+        problems.append(f'the privacy block is gone from CLAUDE.md; fix: {ON_FIX}')
+    if problems or lists is None:
+        return [(False, 'privacy: ' + '; '.join(problems))]  # lists None only with a problem said
+    return [(True, f'privacy: hooks active, identity set, lists user {len(lists.user)} + project {len(lists.project)}')]
+
+
+# -- on / off ------------------------------------------------------------------------------------------------------
+
+def _list_state(path: Path) -> str:
+    try:
+        text = privacy_scan.read_list(path)
+    except ListsProblem:
+        return 'unreadable: make it a UTF-8 text file'
+    if text is None:
+        return 'missing'
+    count = len(privacy_scan.parse_list(text, 'U')[0])
+    return f'{count} name(s)' if count else 'empty'
+
+
+def _store_hashes(top: Path, values: Mapping[str, str]) -> None:
+    """Each written block's hash, in the project's sessions database when it has one (none is made for it)."""
+    with _reading(top) as conn:
+        if conn is None:
+            return
+    with _writing(top) as conn:
+        for key, value in values.items():
+            store.set_setting(conn, key, value)
+
+
+def _write_blocks(top: Path) -> bool:
+    """The privacy and private-paths blocks into CLAUDE.md; False when one was edited by hand (kept)."""
+    stored, complete = {}, True
+    for heading, key, text in ((PRIVACY_HEADING, PRIVACY_KEY, privacy_block_text()),
+                               (PRIVATE_HEADING, PRIVATE_KEY, private_block_text())):
+        result = write_section(top / CLAUDE_MD, text, written=_written_hash(top, key), heading=heading)
+        if result == 'refused-edited':
+            complete = False
+            print(f'  CLAUDE.md {heading}: edited by hand, kept; remove it by hand to have it written again')
+        else:
+            stored[key] = section_hash(text)
+            print(f'  CLAUDE.md {heading}: {result}')
+    _store_hashes(top, stored)
+    return complete
+
+
+def _on(top: Path, env: Mapping[str, str], apply: bool, name: str | None) -> int:
+    config = report.config_or_refusal(top)
+    if name is not None:
+        try:
+            lists = load_lists(top, env, {}, required=False)
+            refused = identity_refused(name, Matcher(lists.user, lists.allowed_phrases), _terms(top, env))
+        except Exception as error:  # a list or git config that cannot be read: the name cannot be checked
+            raise Refusal(f'--name could not be checked: {error}') from None
+        if refused:
+            raise Refusal(PUBLIC_NAME)
+    try:
+        data = report.completed(config, name)
+    except Refusal:
+        if apply:
+            raise
+        data = None  # the plan says --name is needed
+    try:
+        changes = privacy_hooks.install_plan(top)
+    except privacy_hooks.HooksRefused as refused:
+        raise Refusal(f'the privacy hooks cannot be installed here: {refused}') from None
+    ignore = report.missing_lines(top / '.gitignore', GITIGNORE_LINES)
+    user_path = privacy_scan.LISTS_DIR_OF(env) / privacy_scan.USER_LIST
+    masker = _masker(top, env)
+    if not apply:
+        print('privacy on: plan (nothing written; run again with --apply to do it):')
+        what = 'create it' if config is None else 'mode on' + (', public identity from --name' if name else '')
+        print(f'  {CONFIG}: {what}' + ('' if data else f' (needs --name NAME: {report.NEED_NAME})'))
+        print(f'  .gitignore: {"add " + ", ".join(ignore) if ignore else "holds the machine-only lines"}')
+        print('  git identity: this repo\'s local user.name and user.email = the privacy.json identity')
+        for change in changes:
+            print(f'  hooks: {change.kind} {_shown(top, change.path.as_posix(), masker)}')
+            if change.kind in ASKED:
+                print(_shown(top, privacy_hooks.diff_text(change), masker))
+        if not changes:
+            print('  hooks: installed already')
+        print(f'  CLAUDE.md: the {PRIVACY_HEADING} and {PRIVATE_HEADING} blocks')
+        print(f'  user list: {user_path.as_posix()} ({_list_state(user_path)}; you fill it, {USER_LIST_HELP})')
+        listed = report.project_list_path(env, data) if data and config else None
+        print(f'  project list: {listed.as_posix() + " (" + _list_state(listed) + ")" if listed else "created empty"}')
+        return 0
+    assert data is not None
+    data['mode'] = True
+    write_config(top, data)
+    report.add_lines(top / '.gitignore', ignore)
+    set_identity(top)
+    print(f'privacy on: {CONFIG} mode on; .gitignore {"+ " + ", ".join(ignore) if ignore else "unchanged"}; '
+          f'git identity set')
+    said = privacy_hooks.apply_changes(changes, lambda change: True)  # --apply = yes to the plan it showed
+    for line in said:
+        print(f'  hooks: {_shown(top, line, masker)}')
+    complete = _write_blocks(top) and not any(line.endswith(privacy_hooks.CHANGED) for line in said)
+    listed = report.project_list_path(env, data)
+    made = report.create_empty(listed)
+    state = _list_state(user_path)
+    print(f'  user list: {user_path.as_posix()} ({state}; you fill it, {USER_LIST_HELP}'
+          + ('; until then every commit is refused)' if state in ('missing', 'empty') else ')'))
+    print(f'  project list: {listed.as_posix()} ({"created empty; " if made else ""}you fill it: clients, code names, '
+          f'colleagues)')
+    print('Claude never reads or writes either list.')
+    return 0 if complete else 1
+
+
+def _autonomous(top: Path) -> bool:
+    """The autonomous section in CLAUDE.md, or the switch on: its pre-push scan stays (sessions_claude_md)."""
+    return section_state(top / CLAUDE_MD, '', heading=HEADING) != 'missing' or read_mode(top) == AUTONOMOUS
+
+
+def _off(top: Path, env: Mapping[str, str], apply: bool) -> int:
+    config = report.config_or_refusal(top)
+    keep_push = _autonomous(top)
+    names = tuple(name for name in privacy_hooks.HOOKS if not (keep_push and name == 'pre-push'))
+    masker = _masker(top, env)
+    kept = (f'kept: the names lists, {CONFIG} (mode off), the {PRIVATE_HEADING} block, the local git identity'
+            + ('; the pre-push scan (this autonomous project relies on it)' if keep_push else ''))
+    if not apply:
+        print('privacy off: plan (nothing written; run again with --apply to do it):')
+        print(f'  {CONFIG}: mode off' if config else f'  {CONFIG}: none')
+        print(f'  hooks: our {", ".join(names)} removed (a foreign hook keeps its own lines)')
+        print(f'  CLAUDE.md: the {PRIVACY_HEADING} block removed')
+        print(f'  {kept}')
+        return 0
+    complete = True
+    if config is not None and config.get('mode') is not False:
+        config['mode'] = False
+        write_config(top, config)
+    try:
+        said = privacy_hooks.uninstall(top, hooks=names)
+    except privacy_hooks.HooksRefused as refused:
+        said, complete = [str(refused)], False
+    print('privacy off:' + ('' if config is None else f' {CONFIG} mode off'))
+    for line in said:
+        complete = complete and not line.endswith(privacy_hooks.CHANGED)
+        print(f'  hooks: {_shown(top, line, masker)}')
+    removed = remove_section(top / CLAUDE_MD, privacy_block_text(), written=_written_hash(top, PRIVACY_KEY),
+                             heading=PRIVACY_HEADING)
+    if removed == 'edited-kept':
+        complete = False
+        print(f'  CLAUDE.md {PRIVACY_HEADING}: edited by hand, kept; remove it yourself')
+    else:
+        print(f'  CLAUDE.md {PRIVACY_HEADING}: {removed}')
+    print(f'  {kept}')
+    return 0 if complete else 1

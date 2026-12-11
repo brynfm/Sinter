@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 
+import sessions_privacy
 import sessions_state_dir
 import sessions_store as store
 import sessions_style
@@ -205,6 +206,7 @@ def run_check(root: Path, env: Mapping[str, str]) -> int:
     else:
         results += sessions_style.unset_checks(project)  # inside a workspace: the folder to open, not setup
     results += _sandbox_checks(root, env, project, agreement.is_file())
+    results.extend(sessions_privacy.check_lines(project, env))
     for ok, line in results:
         print(('ok    ' if ok else 'FAIL  ') + line)
     failed = sum(1 for ok, _ in results if not ok)

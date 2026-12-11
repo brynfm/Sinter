@@ -23,6 +23,7 @@ from sessions_mode import ATTENDED, AUTONOMOUS, read_mode
 
 TEMPLATE_PATH = Path(__file__).with_name('autonomous.md')
 HEADING = '## Decisions: autonomous project'
+WRITTEN_KEY = 'sectionWritten'  # settings key: hash of the autonomous section as written (N3)
 CLAUDE_MD = 'CLAUDE.md'
 CLAUDE_MD_LOCK = 'claude-md.lock'
 _BOM = b'\xef\xbb\xbf'
@@ -47,7 +48,7 @@ def mode_label(root: Path) -> str:
     section still in CLAUDE.md (kept as edited by hand): `attended (section left)`, the section still grants (D3)."""
     if read_mode(root) == ATTENDED:
         return f'{ATTENDED} (section left)' if section_state(root / CLAUDE_MD, '') != 'missing' else ATTENDED
-    state = section_state(root / CLAUDE_MD, template_text(), _written_hash(root))
+    state = section_state(root / CLAUDE_MD, template_text(), _written_hash(root, WRITTEN_KEY))
     label = AUTONOMOUS if state == 'same' else f'{AUTONOMOUS} (section {state})'
     return label if hook_state(root) == 'ours' else label + NO_PUSH_SCAN
 
@@ -171,12 +172,12 @@ def _split(data: bytes) -> tuple[bytes, bytes, bytes]:
 _TOP_HEADING = re.compile(rb'##?(?:[ \t]|$)')  # `# ` or `## ` ends the section; `### ` stays inside
 
 
-def _locate(body: bytes) -> tuple[tuple[int, int, bool] | None, int]:
+def _locate(body: bytes, heading_text: str = HEADING) -> tuple[tuple[int, int, bool] | None, int]:
     """The first section in `body`: (its heading line's offset, the offset after its last non-blank line, runs to
     EOF), None when absent; and how many heading lines the file holds (2+ = a copy: `edited`, T2-M2). Lines inside a
     ``` or ~~~ fence are text, never a heading (T2-M1). Blank lines after it stay outside: bytes outside the section
-    are never touched."""
-    heading = HEADING.encode('utf-8')
+    are never touched. `heading_text`: the section's heading line (the autonomous one, or a privacy block's)."""
+    heading = heading_text.encode('utf-8')
     offset, end, copies = 0, 0, 0
     start: int | None = None
     found: tuple[int, int, bool] | None = None
@@ -212,15 +213,17 @@ def section_hash(template: str) -> str:
     return hashlib.sha256('\n'.join(_normal(template)).encode('utf-8')).hexdigest()
 
 
-def _written_hash(project: Path) -> str | None:
+def _written_hash(project: Path, key: str) -> str | None:
+    """The hash stored under `key` (WRITTEN_KEY; a privacy block's own key) when its section was written."""
     with _reading(project) as conn:
-        value = store.get_setting(conn, 'sectionWritten') if conn is not None else None
+        value = store.get_setting(conn, key) if conn is not None else None
     return value if isinstance(value, str) else None
 
 
-def _state(body: bytes, template: str, written: str | None) -> tuple[str, tuple[int, int, bool] | None]:
+def _state(body: bytes, template: str, written: str | None,
+           heading: str = HEADING) -> tuple[str, tuple[int, int, bool] | None]:
     """(`same`, `older template` (equal to `written`, the hash of what was written), `edited` or `missing`; where)."""
-    found, copies = _locate(body)
+    found, copies = _locate(body, heading)
     if found is None:
         return 'missing', None
     if copies > 1:
@@ -251,7 +254,7 @@ def _separator(prefix: bytes, at_eof: bool) -> int:
     return first if not rest or _ending_length(rest) else 0
 
 
-def section_state(path: Path, template: str, written: str | None = None) -> str:
+def section_state(path: Path, template: str, written: str | None = None, heading: str = HEADING) -> str:
     """`same` (equal to the template), `older template` (equal to `written`: what `mode` last wrote), `edited`, or
     `missing` (no file, or no section in it)."""
     try:
@@ -259,7 +262,7 @@ def section_state(path: Path, template: str, written: str | None = None) -> str:
     except FileNotFoundError:
         return 'missing'
     _, body, _ = _split(data)
-    return _state(body, template, written)[0]
+    return _state(body, template, written, heading)[0]
 
 
 def _seen(path: Path) -> tuple[int, int] | None:
@@ -306,7 +309,8 @@ def _edit_claude_md(path: Path, change: Callable[[bytes | None], tuple[str, byte
 
 
 def write_section(path: Path, template: str, rewrite: bool = False,
-                  before_write: Callable[[], None] | None = None, written: str | None = None) -> str:
+                  before_write: Callable[[], None] | None = None, written: str | None = None,
+                  heading: str = HEADING) -> str:
     """Put the template's section in CLAUDE.md: appended when absent (a new file holds it alone), in the file's line
     ending, after one separating line ending. `written` (appended), `same` (already equal: file untouched),
     `replaced` (an older template's, `written` = its hash; an edited one only with `rewrite`), or `refused-edited`
@@ -316,7 +320,7 @@ def write_section(path: Path, template: str, rewrite: bool = False,
     def change(data: bytes | None) -> tuple[str, bytes | None]:
         bom, body, ending = _split(data or b'')
         section = ending.join(line.encode('utf-8') for line in lines) + ending
-        state, found = _state(body, template, written)
+        state, found = _state(body, template, written, heading)
         if found is None:
             return 'written', bom + (body + ending if body else b'') + section
         if state == 'same':
@@ -329,7 +333,7 @@ def write_section(path: Path, template: str, rewrite: bool = False,
 
 
 def remove_section(path: Path, template: str, before_write: Callable[[], None] | None = None,
-                   written: str | None = None) -> str:
+                   written: str | None = None, heading: str = HEADING) -> str:
     """Take a template-equal section (or an older template's, `written` = its hash) out with its separator,
     restoring the bytes it was written over (a file left empty is deleted: it was made for the section). `removed`,
     `edited-kept` (file untouched), or `absent`."""
@@ -337,7 +341,7 @@ def remove_section(path: Path, template: str, before_write: Callable[[], None] |
         if data is None:
             return 'absent', None
         bom, body, _ = _split(data)
-        state, found = _state(body, template, written)
+        state, found = _state(body, template, written, heading)
         if found is None:
             return 'absent', None
         if state == 'edited':

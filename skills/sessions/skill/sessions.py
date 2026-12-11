@@ -215,6 +215,8 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_pi_server_stop     pi local: the server's record files, ownership check, the stop and the clear that frees
                                 its GPU hold and waiters; a failed start or stop carries the waiters it woke (j272)
     sessions_pi_lease           pi session lease: a live Pi process's lease keeps its local model server up (j350)
+    sessions_privacy            privacy on, off, check: privacy mode for a git repo; the check line, CLAUDE.md blocks (j277)
+    sessions_privacy_report     privacy scan (the gate), history, share (j277)
 """
 
 from __future__ import annotations
@@ -332,6 +334,7 @@ import sessions_pi
 import sessions_gpu
 import sessions_pi_server_stop
 import sessions_pi_lease
+import sessions_privacy
 from sessions_busy import run_busy
 from sessions_closed import run_closed
 from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
@@ -549,6 +552,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return sessions_pi.run_pi(root, env, now, args)
     if args.command == 'gpu':
         return sessions_gpu.run_gpu(root, env, now, args)
+    if args.command == 'privacy':
+        return sessions_privacy.run_privacy(root, env, now, args)
     if args.command == 'queue':
         return run_queue(root, env, now, args.session, args.job, args.text_file, args.drop, project=args.project,
                          phase=args.phase, text=args.text)
@@ -902,6 +907,7 @@ def build_parser() -> argparse.ArgumentParser:
     sessions_bridge.add_bridge_parser(commands)
     sessions_pi.add_pi_parser(commands)
     sessions_gpu.add_gpu_parser(commands)
+    sessions_privacy.add_privacy_parser(commands)
     working = commands.add_parser('job', help="this session's current job, or one by handle; correct its stage, "
                                               'close, start, switch or merge jobs')
     working.add_argument('words', nargs='*', help='[j<id>] [done | drop | current], or new "<title>"')
