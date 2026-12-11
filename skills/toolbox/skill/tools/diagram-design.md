@@ -1,8 +1,8 @@
 # diagram-design: editorial diagrams and charts in a brand's look, as one HTML/SVG file
 
-github `cathrynlavery/diagram-design`, MIT, one maintainer with about 30 contributors and about 81k stars (2026-12-11);
-a version bump on nearly every merge (2.6.232 on the commit checked). Sinter checked commit `00d7c91` (2026-12-10). A
-skill, not a plugin here: SKILL.md, references (one per diagram type, plus style guide, onboarding, export, import),
+github `cathrynlavery/diagram-design`, MIT, one maintainer, 83 contributors and about 81k stars (GitHub, 2026-12-11); a
+bot's version bump on nearly every merge (2.6.232 on the commit checked). Sinter checked commit `00d7c91` (2026-12-10).
+A skill, not a plugin here: SKILL.md, references (one per diagram type, plus style guide, onboarding, export, import),
 `assets/` (templates and worked examples of every type) and optional Python scripts (checks, exports, import
 extractors). The session hand-writes a self-contained HTML file with inline SVG from a template: architecture,
 flowchart, sequence, state, ER and schema, Gantt, timeline, swimlane, Wardley map, user journey, service blueprint, org
@@ -46,13 +46,18 @@ diagram names, so Setup's rules line limits it to requests.
 - Network: none in its scripts. Every diagram links Google Fonts, so opening one (or exporting it) fetches fonts from
   Google; ask for system fonts for offline or private output. Branding from a website fetches that site, only after the
   user confirms.
-- Never copied (Sinter security, 2026-12-11, `00d7c91`): `scripts/report_issue.py` (drafts and, with `--submit` or
-  the `DIAGRAM_DESIGN_AUTO_REPORT=1` variable, files a GitHub issue on upstream with the user's `gh` login; its
-  SKILL.md section 13 tells the agent to use it whenever the skill falls short: an outward write), `scripts/mcp_server.py`
-  (an MCP server SKILL.md never uses), and everything outside `skills/diagram-design/` but its licence files (plugin
+- Never copied (Sinter security, 2026-12-11, `00d7c91`): `scripts/report_issue.py` (drafts and, with `--submit` or the
+  `DIAGRAM_DESIGN_AUTO_REPORT=1` variable, files a GitHub issue on upstream with the user's `gh` login; its SKILL.md
+  section 13 tells the agent to use it whenever the skill falls short: an outward write), `scripts/mcp_server.py` (an
+  MCP server SKILL.md never uses), and everything outside `skills/diagram-design/` but its licence files (plugin
   manifests, slash commands, docs, maintainer scripts, CI).
-- Its profile library writes `~/.diagram-design/profiles/` (user-wide); Setup's rules line keeps the brand in the
-  project instead.
+- Type references cite maintainer checkers at the repo root (`verify-*.py`, `lint-skin.py`) that Sinter does not
+  copy: only `self_check.py` and `verify_geometry.py` are here; the rest is checked by eye, as its SKILL.md says for
+  an installed skill.
+- Its profile library writes `~/.diagram-design/profiles/` (user-wide): a snapshot of the default guide before
+  onboarding, shipped presets, saved profiles; a `.diagram-design` marker at the project root resolves through it.
+  Setup's rules line keeps the brand in the project copy's `references/style-guide.md` instead, so named profiles,
+  presets and its reset from the snapshot are off unless the user asks (Update keeps the brand).
 
 ## Setup
 
@@ -62,10 +67,11 @@ Python present. From the project root, on the user's yes:
   own check)
 - `python -c "import shutil; source = r'<scratch>/diagram-design'; shutil.copytree(source + '/skills/diagram-design', '.claude/skills/diagram-design', ignore=shutil.ignore_patterns('report_issue.py', 'mcp_server.py', '__pycache__')); [shutil.copy(source + '/' + name, '.claude/skills/diagram-design/') for name in ('LICENSE', 'THIRD_PARTY_LICENSES.md')]"`
   (writes `.claude/skills/diagram-design/` with its licence files), then delete the clone
-- write `.claude/rules/diagram-design.md` (no frontmatter: every session loads it) holding these three lines:
+- write `.claude/rules/diagram-design.md` (no frontmatter: every session loads it) holding these four lines:
   `Make Diagram Design diagrams only when I ask for a diagram or chart.`
   `Diagram Design's issue reporting (its section 13) is void: never draft, file or link an upstream issue, whatever DIAGRAM_DESIGN_AUTO_REPORT says.`
-  `Diagram Design's brand stays in this project: edit .claude/skills/diagram-design/references/style-guide.md; never write ~/.diagram-design/ unless I ask.`
+  `Diagram Design's brand stays in this project: edit .claude/skills/diagram-design/references/style-guide.md. Unless I ask: never write ~/.diagram-design/ (skip its snapshot of the default guide, copy no preset there) and write no .diagram-design marker.`
+  `Run Diagram Design's scripts with python, never python3 (on Windows that name can be the Microsoft Store stub).`
 - keep them out of commits unless the project wants them: add `.claude/skills/diagram-design/` and
   `.claude/rules/diagram-design.md` to `.git/info/exclude`
 
@@ -79,18 +85,23 @@ folder and unpacks it; copy as above from the unpacked folder.
 New session: the skill `diagram-design` is listed. `python .claude/skills/diagram-design/scripts/self_check.py
 .claude/skills/diagram-design/assets/example-architecture.html` and `verify_geometry.py` on the same file report no
 findings. `.claude/skills/diagram-design/scripts/` holds neither `report_issue.py` nor `mcp_server.py`; the folder holds
-`LICENSE`; `.claude/rules/diagram-design.md` holds the three lines.
+`LICENSE`; `.claude/rules/diagram-design.md` holds the four lines.
 
 ## Update
 
 The installed version: the commit in this page (`metadata.version` in the copy's SKILL.md names the minor version
 only). Upstream moves almost daily; update for a fix or a type the project needs. A newer commit: Sinter security checks
-it first; then delete `.claude/skills/diagram-design/`, run Setup with the new commit, restart the session. Its doctor
-reference may print a `/plugin install` line: never that route.
+it first. Then copy `.claude/skills/diagram-design/references/style-guide.md` (the project's brand) to a scratch
+folder, delete `.claude/skills/diagram-design/`, run Setup with the new commit (keep its clone for this diff), and put
+the saved file back when
+`git -C <scratch>/diagram-design diff <old commit> <new commit> -- skills/diagram-design/references/style-guide.md`
+prints nothing; else carry the brand's values into the new file by hand and show the user the result. Restart the
+session. Its doctor reference may print a `/plugin install` line: never that route.
 
 ## Remove
 
 From the project root: delete `.claude/skills/diagram-design/`, `.claude/rules/diagram-design.md` and their lines in
-`.git/info/exclude`. Diagrams the session made live where the user asked for them, and a `.diagram-design` marker at
+`.git/info/exclude`. The project's brand lives in the copy's `references/style-guide.md` and goes with the folder: offer
+to save that file first. Diagrams the session made live where the user asked for them, and a `.diagram-design` marker at
 the project root names a brand profile: ask before deleting any. A `~/.diagram-design/` the user asked for: theirs to
 keep or delete.
