@@ -22,7 +22,8 @@ entry folders whole. Fallback: script refused or no Python: read INDEX.md and sa
 entries and hides were not applied.
 
 A name the index lacks, or one `show` prints `hidden by <label>` for, is hidden by the organisation: never propose it
-while choosing; when a stack links it, say so in one line. Sinter's own tooling reads (security-test, private-data) stay allowed.
+while choosing; when a stack links it, say so in one line. A Sinter skill still reads any entry it names as its own
+tooling (security-test, private-data, ...).
 
 Organisation entries (`org`, from the organisation's own folder: `stacks.py check`, `register`, `forget` manage it): advice
 at CLAUDE.md trust, same as a shipped entry; a session never runs a command from an organisation entry without the user's yes.

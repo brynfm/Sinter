@@ -200,8 +200,8 @@ design document.
 
 Kind of project (mix where it spans two):
 
-**Code** (web, desktop, game, tool): the stacks skill's merged index (`python "$HOME/.claude/skills/stacks/stacks.py" index`,
-`python3` where `python` is absent) picks the stack by realm in step 3, `show NAME` reads it; the stack's
+**Code** (web, desktop, game, tool): the stacks skill's merged index (`python "$HOME/.claude/skills/stacks/stacks.py" index`
+(`$CLAUDE_CONFIG_DIR/skills/...` when set; `python3` where `python` is absent)) picks the stack by realm in step 3, `show NAME` reads it; the stack's
 entry holds its pieces (gates and layout among them), sessions and tools. `.gitignore` per its kind (step 1's list). A
 package it ships (installer, bundle): building it and starting the result is a gate.
 Split code by area from the start, one reason to change per file; `testing.py sizes` checks file length.

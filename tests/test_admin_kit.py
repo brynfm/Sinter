@@ -322,11 +322,28 @@ def test_kit_carries_org_stacks_template(tmp_path):
     assert any(name == 'SHA256SUMS' for name in files) and 'org-stacks-template/org.json' in files['SHA256SUMS'].decode()
 
 
+def test_kit_template_is_tracked_files_only(tmp_path, monkeypatch):
+    # final review M6: an ignored or untracked file in the template folder (Thumbs.db, editor swap) stays out
+    text = tmp_path / 'text-clone' / 'admin_kit_text'
+    shutil.copytree(admin_kit.TEXT, text)
+    git(text, 'init', '-q')
+    (text / '.gitignore').write_text('Thumbs.db\n', encoding='utf-8')
+    git(text, 'add', '-A')
+    git(text, 'commit', '-q', '-m', 'text')
+    (text / admin_kit.TEMPLATE / 'Thumbs.db').write_bytes(b'ignored')
+    (text / admin_kit.TEMPLATE / 'pieces' / 'draft.md.swp').write_bytes(b'untracked')
+    monkeypatch.setattr(admin_kit, 'TEXT', text)
+    files, _ = built(tmp_path)
+    template = sorted(name for name in files if name.startswith('org-stacks-template/'))
+    assert template == sorted(f'org-stacks-template/{name}' for name in TEMPLATE_FILES)
+
+
 def test_template_passes_check_but_examples(tmp_path, monkeypatch):
     monkeypatch.delenv('SINTER_ORG_STACKS', raising=False)
     copy = tmp_path / 'template'
     shutil.copytree(admin_kit.TEXT / 'org-stacks-template', copy)
-    problems = _stacks_script().check(copy, {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config')})
+    problems, warnings = _stacks_script().check(copy, {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config')})
+    assert warnings == [], warnings
     assert len(problems) == 2, problems
     assert all('example-' in problem for problem in problems), problems
 
@@ -365,6 +382,9 @@ def test_kit_text_org_stacks_section():
     for term in ('`!`', 'coder_script', 'external auth', 'SINTER_URL', 'stacks.py check', 'Sinter clone',
                  'deny list', 'second repository', '`python` on Windows'):
         assert term in step, term
+    template = (admin_kit.TEXT / 'org-stacks-template' / 'README.md').read_text(encoding='utf-8')
+    for text in (section, step, template):  # final review I1: warnings never fail a CI run
+        assert '`warning:`' in ' '.join(text.split()) and 'do not fail' in ' '.join(text.split())
     for text in (section, step):
         assert 'not yet tried' in text  # the web second repository and `!` mode
     assert 'before the Sinter one' not in step and 'only Sinter' in step

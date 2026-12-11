@@ -140,15 +140,24 @@ def _sums(files: dict[str, bytes]) -> str:
     return ''.join(f'{hashlib.sha256(files[name]).hexdigest()}  {name}\n' for name in sorted(files))
 
 
+def _template_names() -> list[str]:
+    """TEMPLATE's files git tracks, relative to TEXT: an ignored or untracked file there (Thumbs.db, an editor's
+    swap file) passes build's change check, so listing the folder from disk would zip it."""
+    done = pack._git(TEXT, 'ls-files', '-z', '--', TEMPLATE)
+    names = sorted(name for name in done.stdout.split('\0') if name)
+    if done.returncode != 0 or not names:
+        raise Refusal(f'git lists no tracked files in {posix(TEXT / TEMPLATE)}: {done.stderr.strip()}')
+    return names
+
+
 def _contents(sinter: Path, stamp: str, claude: str | None) -> dict[str, bytes]:
     market = _marketplace(sinter)
     mods = _archive(sinter, market)
     files = {f'marketplace/{name}': data for name, data in mods.items()}
     for name in TEXT_FILES:
         files[name] = (TEXT / name).read_text(encoding='utf-8').replace('{{release}}', stamp).encode('utf-8')
-    for path in sorted((TEXT / TEMPLATE).rglob('*')):  # the organisation's starter folder, as written, no {{release}}
-        if path.is_file():
-            files[f'{TEMPLATE}/{path.relative_to(TEXT / TEMPLATE).as_posix()}'] = path.read_bytes()
+    for name in _template_names():  # the organisation's starter folder, as written, no {{release}}
+        files[name] = (TEXT / name).read_bytes()
     for system, folder in FOLDERS.items():
         main, allowlist = _settings(market, folder)
         files[f'settings/{system}/10-sinter-mods.json'] = (json.dumps(main, indent=2) + '\n').encode('utf-8')

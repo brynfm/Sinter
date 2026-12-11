@@ -218,4 +218,15 @@ def test_hidden_entries_never_proposed():
         assert 'never propose' in text and 'while choosing' in text, name
         assert 'one line' in text, name
     text = ' '.join((SKILL / 'SKILL.md').read_text(encoding='utf-8').split())
-    assert "Sinter's own tooling reads" in text
+    # final review M1: one generic clause, so a skill the text does not name (sessions, toolbox) is not refused
+    assert 'A Sinter skill still reads any entry it names as its own tooling (security-test, private-data' in text
+
+
+def test_other_skills_call_stacks_script_with_config_dir_note():
+    # final review M2: a CLAUDE_CONFIG_DIR machine has no ~/.claude/skills; the note form Antigravity rewrites away
+    root = SKILL.parents[2]
+    note = '(`$CLAUDE_CONFIG_DIR/skills/...` when set; `python3` where `python` is absent)'
+    for path in (root / 'skills' / 'new-project' / 'skill' / 'SKILL.md',
+                 root / 'skills' / 'sessions' / 'skill' / 'suggest.md'):
+        after = path.read_text(encoding='utf-8').split('$HOME/.claude/skills/stacks/stacks.py', 1)[1][:160]
+        assert note in ' '.join(after.split()), path.name

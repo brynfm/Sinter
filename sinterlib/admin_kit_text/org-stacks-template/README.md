@@ -30,7 +30,7 @@ From a machine with Sinter installed:
 
     python3 ~/.claude/skills/stacks/stacks.py check <this folder>
 
-(`python` on Windows.) It prints one line per problem and exits 1 when there are any. The same command can run in your repository's CI with a clone of Sinter: `python3 <clone>/skills/stacks/skill/stacks.py check .`.
+(`python` on Windows.) It prints one line per problem and exits 1 when there are any. Lines starting `warning:`, such as a Sinter stack that links an entry you hide, do not fail it. The same command can run in your repository's CI with a clone of Sinter: `python3 <clone>/skills/stacks/skill/stacks.py check .`.
 
 ## Point Sinter at it
 

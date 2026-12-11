@@ -75,7 +75,7 @@ What to expect:
 - Entries are advice with the same standing as a project's CLAUDE.md. A session does not run a command written in one without the user's yes.
 - `hide` in `org.json` is a deny list: a stack that a later Sinter update ships is offered until you add its name. Hiding stops a session proposing an entry; Sinter's own skills still read the entries they depend on.
 - A mistake in the folder never stops sessions. The listing shows Sinter's entries and a warning line.
-- Run `python3 ~/.claude/skills/stacks/stacks.py check <folder>` (`python` on Windows) to see every problem, from any machine with Sinter, or from your repository's CI with a Sinter clone. It exits 1 when it finds any.
+- Run `python3 ~/.claude/skills/stacks/stacks.py check <folder>` (`python` on Windows) to see every problem, from any machine with Sinter, or from your repository's CI with a Sinter clone. It exits 1 when it finds any. Lines starting `warning:`, such as a Sinter stack that links an entry you hide, are advice and do not fail it.
 - Claude Code on the web has no machine of yours to hold the folder. Add the organisation repository as a second repository on the session and set `SINTER_ORG_STACKS` to its folder there. This is not yet tried.
 
 [REQUESTER.md](REQUESTER.md) section 8 covers getting the folder onto machines and workspaces.

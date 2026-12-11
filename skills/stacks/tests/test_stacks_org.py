@@ -472,9 +472,9 @@ def copy_skill(target: Path) -> Path:
     return target / 'stacks.py'
 
 
-def run(script: Path, *args, env=None):
+def run(script: Path, *args, env=None, cwd=None):
     return subprocess.run([sys.executable, str(script), *args], capture_output=True, text=True, encoding='utf-8',
-                          env=env or dict(os.environ), timeout=60)
+                          env=env or dict(os.environ), timeout=60, cwd=cwd)
 
 
 def test_cli_runs_alone_with_exit_codes(tmp_path):
@@ -522,10 +522,28 @@ def test_check_reports_each_problem(tmp_path, capsys):
     put(folder, 'pieces', 'twice')
     put(folder, 'stacks', 'twice')
     put(folder, 'pieces', 'fine-one')
+    put(folder, 'pieces', 'hidden-linker', piece('hidden-linker').replace(
+        '## Instead\n\n- x', '## Instead\n\n- [python-stdlib-cli](../pieces/python-stdlib-cli.md): x'))
+    put(folder, 'pieces', 'long-one', piece('long-one', description='Long ' * (LONGEST // 5 + 2)))
+    (folder / 'stacks' / 'typo.markdown').write_text('x\n', encoding='utf-8')
+    (folder / 'pieces' / 'sub').mkdir()
+    (folder / 'stack').mkdir()
+    (folder / '.github').mkdir()
+    (folder / 'README.md').write_text('About this folder.\n', encoding='utf-8')
     assert stacks.main(['check', str(folder)]) == 1
     found = problem_lines(capsys.readouterr().err)
     def with_all(*words):
         return [line for line in found if all(word in line for word in words)]
+    problems = [line for line in found if not line.startswith('warning: ')]
+    # review T3 M2: an organisation entry linking a hidden shipped one stays a problem
+    assert len([line for line in with_all('pieces/hidden-linker.md', 'python-stdlib-cli') if line in problems]) == 1
+    # review M3: what index drops or cuts is reported; folders beside stacks/ and pieces/ only warn
+    assert len([line for line in with_all('stacks/typo.markdown') if line in problems]) == 1
+    assert len([line for line in with_all('pieces/sub') if line in problems]) == 1
+    assert len([line for line in with_all('stack/') if line.startswith('warning: ')]) == 1
+    long_lines = with_all('pieces/long-one.md', 'description', str(LONGEST))
+    assert len(long_lines) == 1 and long_lines[0].startswith('warning: ')
+    assert with_all('.github') == [] and with_all('README.md') == []
     assert len(with_all('pieces/bad-fields.md', 'realm')) == 1  # every problem, one line each
     assert len(with_all('pieces/bad-fields.md', 'status')) == 1
     assert len(with_all('no-such-entry')) == 1
@@ -536,20 +554,53 @@ def test_check_reports_each_problem(tmp_path, capsys):
     assert len(with_all('twice')) == 1
     assert with_all('fine-one') == []
     visible = [line for line in found if 'claude-tooling' in line and 'python-stdlib-cli' in line]
-    assert len(visible) == 1 and 'org.json' in visible[0]
+    assert len(visible) == 1 and 'org.json' in visible[0] and visible[0].startswith('warning: ')
     broken = org(tmp_path / 'broken', raw='{not json')
     assert stacks.main(['check', str(broken)]) == 1
     assert 'org.json' in capsys.readouterr().err
+    typo = org(tmp_path / 'typo', raw=json.dumps({'name': 'Typo Org', 'hides': ['vercel']}))
+    assert stacks.main(['check', str(typo)]) == 1  # review M3: a typo'd key hides nothing
+    assert len(with_all_in(capsys.readouterr().err, 'org.json', "'hides'")) == 1
+
+
+def with_all_in(text: str, *words) -> list[str]:
+    return [line for line in problem_lines(text) if all(word in line for word in words)]
+
+
+def test_check_visible_shipped_link_to_hidden_is_warning(tmp_path, capsys):
+    # review I1: the admin may accept a shipped stack linking a piece they hide; an org CI gate stays green
+    folder = org(tmp_path / 'org', hide=['python-stdlib-cli'])
+    put(folder, 'pieces', 'fine-one')
+    assert stacks.main(['check', str(folder)]) == 0
+    captured = capsys.readouterr()
+    lines = problem_lines(captured.err)
+    assert len(lines) == 1 and lines[0].startswith('warning: ')
+    assert 'claude-tooling' in lines[0] and 'python-stdlib-cli' in lines[0]
+    assert captured.out == 'check: no problems (1 warning)\n'
+    assert stacks.check(folder, os.environ) == ([], [lines[0].removeprefix('warning: ')])
+
+
+def test_check_dot_from_inside_org_folder_cli(tmp_path):
+    # review I1: the relative form the admin text gives for CI, run from the organisation folder
+    script = copy_skill(tmp_path / 'clone' / 'skills' / 'stacks' / 'skill')
+    folder = org(tmp_path / 'org', hide=['python-stdlib-cli'])
+    put(folder, 'pieces', 'fine-one')
+    done = run(script, 'check', '.', cwd=folder)
+    assert done.returncode == 0, done.stderr
+    assert 'warning: ' in done.stderr and 'no problems (1 warning)' in done.stdout
+    put(folder, 'pieces', 'bad-one', piece('bad-one', realm='nowhere'))
+    done = run(script, 'check', '.', cwd=folder)
+    assert done.returncode == 1 and 'pieces/bad-one.md' in done.stderr
 
 
 def test_check_clean_folder_exit_0(tmp_path, capsys):
     folder = org(tmp_path / 'org')
     put(folder, 'pieces', 'clean-piece')
     put(folder, 'stacks', 'clean-stack')
-    assert stacks.check(folder, os.environ) == []
+    assert stacks.check(folder, os.environ) == ([], [])
     assert stacks.main(['check', str(folder)]) == 0
     captured = capsys.readouterr()
-    assert captured.err == '' and 'no problems' in captured.out
+    assert captured.err == '' and captured.out == 'check: no problems\n'
     assert stacks.main(['check', str(tmp_path / 'nowhere')]) == 2
 
 
@@ -625,6 +676,7 @@ def test_register_sandbox_write_refusal_says_plain_terminal(tmp_path, config, mo
         monkeypatch.setattr(stacks, 'write_atomic', refusing)
         code, message = stacks.register(str(folder), os.environ)
         assert code == 2 and 'plain terminal' in message, error
+        assert errno.errorcode[error.errno] in message, message  # review T3 M5: a locked file shows its cause
         code, message = stacks.forget(os.environ)
         assert code == 0  # nothing registered: no write attempted
     machine_list(config, str(folder))
@@ -713,3 +765,50 @@ def test_description_cleaned_to_nothing_is_skipped(tmp_path, monkeypatch):
     assert 'empty-one' not in '\n'.join(entry_lines(text))
     assert len(warnings(text)) == 1 and 'empty-one.md' in warnings(text)[0] and 'description' in warnings(text)[0]
     assert '- [spaced-one](org:pieces/spaced-one.md) piece, org, suggested: Red text here.' in text.splitlines()
+    problems, _ = stacks.check(folder, os.environ)  # review T3 M1: check agrees with index
+    assert [line for line in problems if 'empty-one.md' in line] == [
+        'pieces/empty-one.md: description: empty after removing control characters']
+    assert [line for line in problems if 'spaced-one' in line] == []
+
+
+def test_register_refuses_folder_in_installed_skill_tree(tmp_path):
+    # review M4: on Antigravity the skill tree is not <config>; an organisation folder there is refused too
+    plugin = tmp_path / 'aghome' / '.gemini' / 'config' / 'plugins' / 'sinter'
+    script = copy_skill(plugin / 'skills' / 'stacks')
+    inside = org(plugin / 'org')
+    done = run(script, 'register', str(inside))
+    assert done.returncode == 2 and 'refused' in done.stderr and 'installed' in done.stderr, done.stderr
+    outside = org(tmp_path / 'elsewhere' / 'org')
+    assert run(script, 'register', str(outside)).returncode == 0
+
+
+def test_state_folder_stat_error_is_one_warning(tmp_path, monkeypatch, capsys):
+    # review M5: Python 3.10-3.12 is_file() raises on EACCES; index still lists shipped, register/forget exit 2
+    def denied(*args, **kwargs):
+        raise PermissionError(errno.EACCES, 'denied')
+    monkeypatch.setattr(stacks, 'state_dir', denied)
+    assert stacks.main(['index']) == 0
+    text = capsys.readouterr().out
+    assert entry_lines(text) == SHIPPED_LINES
+    assert len(warnings(text)) == 1 and 'stacks.json' in warnings(text)[0]
+    folder = org(tmp_path / 'org')
+    code, message = stacks.register(str(folder), os.environ)
+    assert code == 2 and 'stacks.json' in message and 'EACCES' in message
+    code, message = stacks.forget(os.environ)
+    assert code == 2 and 'stacks.json' in message
+
+
+def test_register_and_forget_say_env_wins_only_when_usable(tmp_path, monkeypatch, config):
+    # review M7 + T3 M4: one rule for both notes, from the source actually in force
+    folder = org(tmp_path / 'org')
+    monkeypatch.setenv(ENV, 'relative/org')
+    for code, message in (stacks.register(str(folder), os.environ), stacks.forget(os.environ)):
+        assert code == 0 and 'wins' not in message and 'set but unusable' in message, message
+    monkeypatch.setenv(ENV, str(org(config / 'inside')))  # refused: also unusable
+    assert 'set but unusable' in stacks.register(str(folder), os.environ)[1]
+    monkeypatch.setenv(ENV, str(folder))
+    for code, message in (stacks.register(str(folder), os.environ), stacks.forget(os.environ)):
+        assert code == 0 and 'wins' in message and 'unusable' not in message, message
+    monkeypatch.delenv(ENV)
+    for code, message in (stacks.register(str(folder), os.environ), stacks.forget(os.environ)):
+        assert code == 0 and 'note' not in message, message
