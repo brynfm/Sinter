@@ -18,8 +18,7 @@ const fastest = async (text: string, judge: (text: string) => unknown, rounds: n
   return best
 }
 
-// time(scale 4) / time(scale 1) for one shape.
-export const growth = async (shape: Shape, judge: (text: string) => unknown): Promise<number> => {
+const measured = async (shape: Shape, judge: (text: string) => unknown): Promise<number> => {
   let size = BASE
   let once = await fastest(shape(size), judge, 3)
   while (once < FLOOR_MS && size < 1) {
@@ -27,4 +26,11 @@ export const growth = async (shape: Shape, judge: (text: string) => unknown): Pr
     once = await fastest(shape(size), judge, 3)
   }
   return (await fastest(shape(4 * size), judge, 2)) / once
+}
+
+// time(scale 4) / time(scale 1) for one shape. At or over GROWTH_BOUND, measured once more and the lower kept: load
+// from parallel work hit x6.26 once on linear code (Python twin); quadratic code fails both.
+export const growth = async (shape: Shape, judge: (text: string) => unknown): Promise<number> => {
+  const first = await measured(shape, judge)
+  return first < GROWTH_BOUND ? first : Math.min(first, await measured(shape, judge))
 }

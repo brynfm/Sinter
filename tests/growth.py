@@ -30,8 +30,7 @@ def _fastest(text, judge, rounds):
     return best
 
 
-def growth(shape, judge):
-    """time(scale 4) / time(scale 1) for one shape: (single, quadruple, ratio)."""
+def _measured(shape, judge):
     size = BASE
     single = _fastest(shape(size), judge, 3)
     while single < FLOOR_SECONDS and size < 1:
@@ -39,3 +38,12 @@ def growth(shape, judge):
         single = _fastest(shape(size), judge, 3)
     quadruple = _fastest(shape(4 * size), judge, 2)
     return single, quadruple, quadruple / single
+
+
+def growth(shape, judge):
+    """time(scale 4) / time(scale 1) for one shape: (single, quadruple, ratio). At or over GROWTH_BOUND, measured once
+    more and the lower kept: load from parallel workers hit x6.26 once on linear code; quadratic code fails both."""
+    first = _measured(shape, judge)
+    if first[2] < GROWTH_BOUND:
+        return first
+    return min(first, _measured(shape, judge), key=lambda measured: measured[2])
