@@ -10,6 +10,7 @@ import pytest
 
 import sessions
 import sessions_store as store
+import sessions_reopen
 from helpers import NOW, SID_A, SID_B, SID_C, SID_D, alive, jsonl, me, project, put_file, title, write_record, write_transcript
 from sessions_base import (Refusal, FILES_DIR, REOPEN_CLAIMED_FILE, REOPEN_FAILED_FILE, REOPEN_FILE, REOPEN_REFUSED_FILE,
                            REOPEN_WAIT_MINUTES)
@@ -270,6 +271,46 @@ def test_a_reason_not_for_this_closed_run_is_left_out(tmp_path, capsys, case):
     assert 'reopenWhy' not in closed_entry(board_json(tmp_path, sid=SID_C, pid=102), SID_D)
     text = board_text(tmp_path, capsys)
     assert 'it did not start' not in text and 'open me: UI' in text
+
+
+# -- j445: a claimed ask that lapsed with no reason (a window on an extension build older than j427) ----------------
+
+def lapsed(root):
+    """The extension's claim of UI's ask, the mod's failed mark today, no reason; the transcript an hour before."""
+    claimed(root)
+    failed(root)
+    quiet = (NOW - timedelta(hours=1)).timestamp()
+    os.utime(sessions.find_transcript(root, SID_D), (quiet, quiet))
+
+
+def test_a_lapsed_claim_with_no_reason_shows_the_fallback_on_both_entries_and_the_text_board(tmp_path, capsys):
+    setting(tmp_path)
+    closed_session(tmp_path, status=status('panel'))
+    lapsed(tmp_path)
+    data = board_json(tmp_path, sid=SID_C, pid=102)
+    for entry in (closed_entry(data, SID_D), bar(data, SID_D)):
+        assert (entry['reopenFailed'], entry['reopenWhy']) == (True, sessions_reopen.NO_REASON)
+    # the text board may cut a long line: its start shows the reason is this one
+    assert 'opened UI, it did not start: no VS Code window said why' in board_text(tmp_path, capsys)
+
+
+@pytest.mark.parametrize('case', ['no failed mark', 'mark another day', 'claim of another id', 'ran since'])
+def test_no_fallback_unless_this_claim_lapsed_today(tmp_path, capsys, case):
+    setting(tmp_path)
+    closed_session(tmp_path, status=status('panel'))
+    lapsed(tmp_path)
+    folder = project(tmp_path) / FILES_DIR / 'dashboard'
+    if case == 'no failed mark':
+        (folder / REOPEN_FAILED_FILE).unlink()
+    elif case == 'mark another day':
+        failed(tmp_path, day='2026-10-05')
+    elif case == 'claim of another id':
+        ask(tmp_path, sid=SID_E)
+        (folder / REOPEN_FILE).replace(folder / REOPEN_CLAIMED_FILE)
+    else:
+        os.utime(sessions.find_transcript(tmp_path, SID_D), (NOW.timestamp() + 60, NOW.timestamp() + 60))
+    assert sessions_reopen.NO_REASON not in json.dumps(board_json(tmp_path, sid=SID_C, pid=102))
+    assert 'Sinter extension' not in board_text(tmp_path, capsys)
 
 
 # -- j433 Part B: a granted session that closed (a restart) keeps its place, plan order before open sessions ----------
