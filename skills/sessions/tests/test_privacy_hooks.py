@@ -266,7 +266,7 @@ def test_pre_push_refuses_cherry_pick_and_merge(repo, capsys):
     picked = commit(repo, 'side.md', 'Moraine called.\n')
     git(repo, 'push', '-q', 'origin', 'side')  # on the remote already: the side commit itself is not scanned again
     git(repo, 'checkout', '-q', 'main')
-    git(repo, 'cherry-pick', picked)
+    git(repo, 'cherry-pick', '-x', picked)  # -x: a new commit even within one second (else the same sha)
     assert push(repo, remote_sha=base) == 1
     assert 'side.md:1: private name P1' in told(capsys)
     git(repo, 'reset', '-q', '--hard', base)
