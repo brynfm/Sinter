@@ -60,6 +60,20 @@ def _seed(run: str) -> int:
     return int.from_bytes(hashlib.sha256(run.encode('utf-8')).digest()[:8], 'big')
 
 
+def _withhold_listed(status: dict[str, Any], project: Path) -> dict[str, Any]:
+    """result_status keeps a shape-fitting output name: one a private-names list hits is withheld the same way (name
+    None, size and rows kept); lists unreadable -> every name withheld (fail closed). Never refuses the result."""
+    try:
+        names = matcher(load_lists(project, os.environ, None, required=False))
+    except ListsProblem:
+        names = None
+    for output in status['outputs']:
+        name = output['name']
+        if name is not None and (names is None or scan_text(name, name.encode('utf-8'), names, ())):
+            output['name'] = None
+    return status
+
+
 def _names_listed(schema: Schema, lists: Lists) -> bool:
     """write_stand_in takes no lists (T13): its sheet and column names scanned as write_headers scans its text."""
     names = [name for sheet in schema.sheets for name in (sheet.name, *(column.name for column in sheet.columns))]
@@ -129,7 +143,7 @@ class PrivateRunner(_Runner):
             if code == 0:
                 return self.commit()
             if fixes >= self.budget.fix_rounds:
-                self.record['result'] = result_status(code, self.folder / OUT_FOLDER)  # nothing moved
+                self.record['result'] = self.result_status(code, self.folder / OUT_FOLDER)  # nothing moved
                 return 'failed', 'test-failed'
             fixes += 1
             prompt = self.folder / FIX_FILE.format(number=fixes)
@@ -199,9 +213,12 @@ class PrivateRunner(_Runner):
                 raise _Ended('failed', PRIVATE_FAILED)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(out), str(target))
-        status = result_status(self.test_exit, target)
+        status = self.result_status(self.test_exit, target)
         self.record['result'] = status
         return ('done', 'done') if status['error'] == 'none' else ('failed', PRIVATE_FAILED)
+
+    def result_status(self, test_exit: int | None, out_dir: Path) -> dict[str, Any]:
+        return _withhold_listed(result_status(test_exit, out_dir), Path(str(self.record.get('project'))))
 
     def finish(self, status: str, reason: str) -> None:
         super().finish(status, private_reason(reason))

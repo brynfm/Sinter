@@ -302,7 +302,8 @@ def _end_unstarted(state: Path, run: str, reason: str, now: datetime) -> bool:
     if view is not None and 'runnerPid' in view.record:
         return False
     record = view.record if view is not None else {'run': run}
-    write_record(state, run, {**record, 'state': 'failed', 'reason': reason, 'ended': _stamp(now)})
+    write_record(state, run, {**record, 'state': 'failed', 'reason': sessions_pi_state.ended_reason(record, reason),
+                              'ended': _stamp(now)})
     reconcile(state, now)
     return True
 
