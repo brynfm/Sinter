@@ -271,6 +271,24 @@ test('G11: long crafted commands are judged in linear time', async () => {
   }
 })
 
+// j441: the bound above passed a quadratic cd walk on a fast machine; a ratio holds on any machine. Fastest of three:
+// a pause for garbage collection is no growth.
+test('G10, G11 (j441): a crafted cd walk four times as long is judged in at most six times as long', async () => {
+  const crafted = (scale: number) => ('cd ' + 'a/'.repeat(200) + '; ').repeat(100 * scale) + 'echo >r; '.repeat(500 * scale)
+  const fastest = async (command: string) => {
+    let best = Infinity
+    for (let round = 0; round < 3; round++) {
+      const started = performance.now()
+      await judged(command)
+      best = Math.min(best, performance.now() - started)
+    }
+    return best
+  }
+  const once = await fastest(crafted(1))
+  const fourfold = await fastest(crafted(4))
+  expect(fourfold / once).toBeLessThan(6)
+})
+
 test('G11 text: who raises a cap and where; nothing to work around', async () => {
   for (const said of [await judged(`cp cap.json ${REQUESTS}/`), await judged('python sessions.py pi models budget x')]) {
     expect(said ?? '').toContain('A paid spending cap is raised only by the user')

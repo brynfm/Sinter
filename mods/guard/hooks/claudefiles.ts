@@ -411,6 +411,15 @@ const RECURSIVE_SEARCHES = new Map<string, RegExp | null>([
   ['sls', /^-recurse$/i],
   ['findstr', /^[/-]s$/i],
 ])
+// j441: every pattern above that claudeFile, root and backups match holds `claude` (FOLDER, CONFIG_VARIABLE, ACCOUNT's
+// `.claude.` on, ACCOUNT_COPY), and folded and resolvePath keep a separator between the segments they join, so
+// `claude` in their output stands whole in one input. A word resolved against its command's folder joins the folder,
+// the word and, for a `~` word, home: when none holds `claude`, it names no Claude file and is not resolved (a long
+// cd walk is not resolved again per word). Pinned by claudefiles.test.ts (j441).
+const CLAUDE = /claude/i
+const mayName = (cmd: Command, word: string, home?: string): boolean =>
+  cmd.dirHoldsClaude !== false || CLAUDE.test(word) || (word.startsWith('~') && home !== undefined && CLAUDE.test(home))
+
 const searchedRoot = (cmd: Command, home?: string): string | undefined => {
   const program = cmdName(cmd.argv[0] ?? '')
   if (!RECURSIVE_SEARCHES.has(program)) return undefined
@@ -419,6 +428,7 @@ const searchedRoot = (cmd: Command, home?: string): string | undefined => {
   if (flag && !words.some(word => flag.test(word))) return undefined
   const { root } = homePatterns(home)
   return words.find(word => {
+    if (!mayName(cmd, word, home)) return false
     const full = resolved(cmd.dir, word, home)
     return root.test(folded(word)) || (full !== null && root.test(folded(full)))
   })
@@ -430,7 +440,7 @@ export const claudeWords = (parsed: Parsed): string | null => {
     const searched = searchedRoot(cmd, parsed.home)
     if (searched !== undefined) return claudeFileRefusal(searched, 'login')
     for (const word of cmd.argv.slice(1)) {
-      if (BARE_WORD.test(word)) continue
+      if (BARE_WORD.test(word) || !mayName(cmd, word, parsed.home)) continue
       const full = resolved(cmd.dir, word, parsed.home)
       const kind = full === null ? null : claudeFile(full, parsed.home)
       if (kind) return claudeFileRefusal(word, kind)

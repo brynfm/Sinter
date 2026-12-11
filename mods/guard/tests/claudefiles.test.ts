@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { judgeCommand, type GuardFs, type Shell } from '../hooks/command.ts'
-import { claudeText, globParse } from '../hooks/claudefiles.ts'
+import { claudeFileRefusal, claudeText, claudeWords, globParse, type ClaudeFile } from '../hooks/claudefiles.ts'
+import { parse } from '../hooks/shell.ts'
 
 // G10 (j411): a shell command naming Claude's login file, its history or the account file. Made-up paths only: the
 // rule reads text, never the disk (the fake disk answers nothing). `@` stands for a backslash: none in this file's text.
@@ -243,6 +244,82 @@ test('G10 (M3): a long run of config-folder segments in one piece is judged in l
     const started = Date.now() // from the second: a crafted glob (M2, R1)
     await judged(command)
     expect(Date.now() - started).toBeLessThan(1000)
+  }
+})
+
+// j441: G10's words half resolves a word only when it, its command's folder or (a `~` word) home holds `claude`
+// (claudefiles.ts mayName); the parser carries the folder's fact through cds (shell.ts Folder). Each line below names
+// a Claude file only through its folder, so the raw half misses it and the words half alone refuses it, word and kind
+// as before the skip: odd case, 8.3 name, `..` back into the folder, pushd/popd, `( )`, nested runs, home.
+const FOLDER_ONLY: [string, string, ClaudeFile, Shell?][] = [
+  ['cd D:/Data/.CLAUDE && cat .credentials.json', '.credentials.json', 'login'],
+  ['cd D:/Data/Claude~1 && cat history.jsonl', 'history.jsonl', 'history'],
+  ['cd D:/Data/.claude-work/projects && cd .. && cat .credentials.json', '.credentials.json', 'login'],
+  ['cd D:/Data/.claude && cd a/b && cd ../.. && cat history.jsonl', 'history.jsonl', 'history'],
+  [`cd D:/Data/.claude && cd ${'a/'.repeat(50)} && cd ${'../'.repeat(50)} && cat .credentials.json`, '.credentials.json', 'login'],
+  ['cd D:/Data && cd .Claude && cat .credentials.json', '.credentials.json', 'login'],
+  ['cd D:/Data/.claude && pushd C:/Work && popd && cat .credentials.json', '.credentials.json', 'login'],
+  ['pushd D:/Data/.claude && cat history.jsonl', 'history.jsonl', 'history'],
+  ['Set-Location D:@Data@.claude; Push-Location C:@; Pop-Location; Get-Content .credentials.json', '.credentials.json', 'login', 'powershell'],
+  ['cd D:/Data/.claude && (cd C:/Work; ls) && cat .credentials.json', '.credentials.json', 'login'],
+  ['(cd D:/Data/.claude && cat .credentials.json)', '.credentials.json', 'login'],
+  ['cd D:/Data/.claude && bash -c "cat .credentials.json"', '.credentials.json', 'login'],
+  ['bash -c "cd D:/Data/.claude && cat history.jsonl"', 'history.jsonl', 'history'],
+  ['cd D:/Data/.claude && X=1 bash -c "cat .credentials.json"', '.credentials.json', 'login'],
+  ['cd D:/Data/.claude && echo $(cat .credentials.json)', '.credentials.json', 'login'],
+  ['cd D:/Data/.claude && eval cat .credentials.json', '.credentials.json', 'login'],
+  ['Set-Location D:@Data@.claude; powershell -Command "Get-Content .credentials.json"', '.credentials.json', 'login', 'powershell'],
+  ['Set-Location D:@Data; Start-Process cat -WorkingDirectory .claude -ArgumentList .credentials.json', '.credentials.json', 'login', 'powershell'],
+  ['cd ~/.claude && grep -r token .', '.', 'login'], // a recursive search of the home config folder
+]
+
+describe('G10 (j441): the words half still refuses a Claude file named only through its folder', () => {
+  for (const [command, word, kind, shell = 'bash'] of FOLDER_ONLY) {
+    test(command.slice(0, 90), async () => {
+      expect(claudeText(win(command), 'C:/Users/Robin')).toBeNull()
+      expect(await judged(command, shell)).toBe(claudeFileRefusal(word, kind))
+    })
+  }
+})
+
+// A home holding `claude`: a `~` word, a cd home (bare, `~`, `$HOME`) resolve into it; the raw half misses these.
+test('G10 (j441): a word resolved into a home that holds `claude` is refused by the words half', async () => {
+  const home = 'D:/Profiles/.claude-box'
+  const inHome = (command: string) => judgeCommand(nothing, 'C:/Work/App', home, command, 'bash', () => {})
+  for (const command of ['cat ~/.credentials.json', 'cd ~ && cat .credentials.json', 'cd && cat .credentials.json', 'cd $HOME && cat .credentials.json']) {
+    const word = command.split(' ').at(-1) ?? ''
+    expect(claudeText(command, home)).toBeNull()
+    expect(await inHome(command)).toBe(claudeFileRefusal(word, 'login'))
+  }
+})
+
+// The words half on its own, where the raw half refuses first: `~`, `$HOME` into `.claude`, a long walk back.
+test('G10 (j441): the words half alone refuses through ~, $HOME and a walk back into .claude', () => {
+  const words = (command: string, shell: Shell = 'bash') =>
+    claudeWords(parse(win(command), shell, { cwd: 'C:/Work/App', home: 'C:/Users/Robin' }))
+  expect(words('cd ~ && cd .claude && cat .credentials.json')).toBe(claudeFileRefusal('.credentials.json', 'login'))
+  expect(words('cd $HOME && cd .CLAUDE && cat history.jsonl')).toBe(claudeFileRefusal('history.jsonl', 'history'))
+  expect(words('cd ~/.claude/projects/x && cd ../.. && cat history.jsonl')).toBe(claudeFileRefusal('history.jsonl', 'history'))
+  expect(words('cd ~ && cat .claude.json')).toBe(claudeFileRefusal('.claude.json', 'account'))
+  expect(words('cd ~/.claude/backups && cat .claude.json.backup')).toBe(claudeFileRefusal('.claude.json.backup', 'account'))
+  expect(words('cd ~/.claude && ls *')).toBe(claudeFileRefusal('*', 'login'))
+  expect(words('Set-Location ~@.claude; Get-Content .credentials.json', 'powershell')).toBe(
+    claudeFileRefusal('.credentials.json', 'login'),
+  )
+  expect(words(`cd ~/.claude && ${'cd a/; '.repeat(300)}cd ${'../'.repeat(300)} && cat .credentials.json`)).toBe(
+    claudeFileRefusal('.credentials.json', 'login'),
+  )
+})
+
+// A config folder named by a variable: the raw half's (the words half reads no `$`), unchanged.
+test('G10 (j441): a config folder by variable is still refused', async () => {
+  for (const [command, shell] of [
+    ['cd $CLAUDE_CONFIG_DIR && cat .credentials.json', 'bash'],
+    ['cat ${CLAUDE_CONFIG_DIR}/history.jsonl', 'bash'],
+    ['Get-Content $env:CLAUDE_CONFIG_DIR@history.jsonl', 'powershell'],
+    ['type %CLAUDE_CONFIG_DIR%@.credentials.json', 'bash'],
+  ] as [string, Shell][]) {
+    expect((await judged(command, shell)) ?? '').toContain('guard G10')
   }
 })
 

@@ -7,7 +7,16 @@
 export type Shell = 'bash' | 'powershell'
 // env: the `NAME=value` assignments the command's own prefix sets (`X=1 cmd`, `env X=1 cmd`, PowerShell `$env:X = 1`);
 // present only when there are any.
-export type Command = { argv: string[]; stdin: boolean; dir: string | null; shell: Shell; env?: string[] }
+// dirHoldsClaude (j441): false = `dir` holds no `claude` in any case, so G10 resolves no word naming none
+// (claudefiles.ts claudeWords); absent = unknown, read as true.
+export type Command = {
+  argv: string[]
+  stdin: boolean
+  dir: string | null
+  shell: Shell
+  env?: string[]
+  dirHoldsClaude?: boolean
+}
 // fallbackDir: the session's folder, where a command whose folder cannot be read is judged (D-F1).
 export type Parsed = { commands: Command[]; uncertain: boolean; home?: string; fallbackDir: string | null }
 
@@ -30,7 +39,7 @@ const HEREDOC_MARK = '<< \u0001'
 
 export const parse = (text: string, shell: Shell, where: Where): Parsed => {
   const st: State = { uncertain: false, depth: 0 }
-  const commands = run(text, shell, where.cwd, where.home, false, st)
+  const commands = run(text, shell, folderAt(where.cwd), where.home, false, st)
   return { commands, uncertain: st.uncertain, home: where.home, fallbackDir: where.cwd }
 }
 
@@ -108,10 +117,62 @@ export const resolvePath = (
   return out.length === 1 ? out[0] + '/' : out.join('/')
 }
 
+// j441: the folder a command runs in, with facts carried beside it so a long walk of cds stays linear: no step reads
+// the whole folder again (a long one is built by joins, which an engine may keep unflattened until read).
+// claude: the path may hold `claude` (any case; false = it does not), set from each cd's word (G10, claudefiles.ts).
+// segments: the path is resolvePath's own output (`resolvePath(x, '.') === x`) with this many segments (posix `/`: 0;
+// Windows `X/`: 1), so a relative cd extends it; -1: not known so, the next cd resolves whole. posix: starts with `/`.
+type Folder = { path: string | null; claude: boolean; segments: number; posix: boolean }
+const CLAUDE = /claude/i
+const holdsClaude = (text: string | undefined): boolean => text !== undefined && CLAUDE.test(text)
+const UNKNOWN: Folder = { path: null, claude: false, segments: -1, posix: false } // a relative word resolves to null
+// A path read whole, O(its length): the session's folder, home, a result no longer than its cd word, a first cd.
+const folderAt = (path: string | null, claude = holdsClaude(path ?? undefined)): Folder => {
+  if (path === null) return UNKNOWN
+  const posix = path.startsWith('/')
+  let segments = -1
+  if (path !== '' && resolvePath(path, '.') === path) {
+    if (posix) segments = path === '/' ? 0 : path.split('/').length - 1
+    else segments = path.endsWith('/') ? 1 : path.split('/').length
+  }
+  return { path, claude, segments, posix }
+}
+
+// resolvePath(from.path, path, home) as a Folder; O(path) for a relative path from a formed folder: its segments kept,
+// the cd's own walked and appended, a `..` past them cut at the folder's last slash (that one reads the folder).
+const stepPath = (from: Folder, path: string, home?: string): Folder => {
+  const base = from.path
+  const { posix } = from
+  const alone = resolvePath(null, path, home, posix)
+  if (alone !== null || base === null) return folderAt(alone) // no base read: the result holds only path and home
+  const p = posix ? path : path.replace(/\\/g, '/')
+  if (/[$`*?]/.test(path) || (!posix && p.startsWith('/'))) return UNKNOWN // resolvePath's null
+  if (from.segments < 0 || p === '~' || p.startsWith('~/')) {
+    const whole = resolvePath(base, path, home, posix)
+    return folderAt(whole, from.claude || holdsClaude(path) || holdsClaude(home))
+  }
+  let kept = posix && from.segments === 0 ? '' : !posix && from.segments === 1 ? base.slice(0, -1) : base
+  let keptSegments = from.segments
+  const added: string[] = []
+  for (const part of p.split('/')) {
+    if (part === '' || part === '.') continue
+    if (part !== '..') added.push(part)
+    else if (added.length > 0) added.pop()
+    else if (keptSegments > (posix ? 0 : 1)) { // Windows keeps its first segment (the drive)
+      kept = kept.slice(0, kept.lastIndexOf('/'))
+      keptSegments--
+    }
+  }
+  const segments = keptSegments + added.length
+  const joined = added.length > 0 ? `${kept}/${added.join('/')}` : kept
+  const result = posix ? (segments === 0 ? '/' : joined) : segments === 1 ? `${joined}/` : joined
+  return { path: result, claude: from.claude || holdsClaude(path), segments, posix }
+}
+
 const run = (
   text: string,
   shell: Shell,
-  cwd: string | null,
+  cwd: Folder,
   home: string | undefined,
   stdin: boolean,
   st: State,
@@ -609,15 +670,15 @@ const REDIRECTS = new Set(['<', '<<', '<<<', '>', '<&', '>&'])
 const build = (
   toks: Tok[],
   shell: Shell,
-  cwd: string | null,
+  cwd: Folder,
   home: string | undefined,
   stdinIn: boolean,
   st: State,
 ): Command[] => {
   const out: Command[] = []
   let dir = cwd
-  const scopes: (string | null)[] = []
-  const pushed: (string | null)[] = []
+  const scopes: Folder[] = []
+  const pushed: Folder[] = []
   let words: Word[] = []
   let pipedIn = stdinIn
   let redirectedIn = false
@@ -637,7 +698,8 @@ const build = (
       env,
     )
     if (argv.length === 0) return
-    out.push(env.length > 0 ? { argv, stdin, dir, shell, env } : { argv, stdin, dir, shell })
+    const at = { dir: dir.path, dirHoldsClaude: dir.claude }
+    out.push(env.length > 0 ? { argv, stdin, ...at, shell, env } : { argv, stdin, ...at, shell })
     const name = cmdName(argv[0])
     if (CD[shell].has(name)) dir = changeDir(name, argv, shell, dir, home, pushed)
     // A prefix's assignments reach what the command starts (`X=1 bash -c "..."`).
@@ -661,7 +723,7 @@ const build = (
     finish()
     pipedIn = tok.v === '|'
     if (tok.v === '(' && shell === 'bash') scopes.push(dir)
-    else if (tok.v === ')' && shell === 'bash' && scopes.length > 0) dir = scopes.pop() ?? null
+    else if (tok.v === ')' && shell === 'bash' && scopes.length > 0) dir = scopes.pop() ?? UNKNOWN
   }
   finish()
   return out
@@ -676,11 +738,11 @@ const changeDir = (
   name: string,
   argv: string[],
   shell: Shell,
-  dir: string | null,
+  dir: Folder,
   home: string | undefined,
-  pushed: (string | null)[],
-): string | null => {
-  if (name === 'popd' || name === 'pop-location') return pushed.length > 0 ? (pushed.pop() ?? null) : null
+  pushed: Folder[],
+): Folder => {
+  if (name === 'popd' || name === 'pop-location') return pushed.pop() ?? UNKNOWN
   const args: string[] = []
   for (let i = 1; i < argv.length; i++) {
     const a = argv[i]
@@ -700,17 +762,17 @@ const changeDir = (
   if (name === 'pushd' || name === 'push-location') pushed.push(dir)
   if (args.length === 0) {
     if (shell === 'powershell') return dir
-    if (name === 'pushd' || !home) return null
-    return resolvePath(null, home, undefined, home.startsWith('/'))
+    if (name === 'pushd' || !home) return UNKNOWN
+    return folderAt(resolvePath(null, home, undefined, home.startsWith('/')))
   }
   const variable = args[0].replace(/\\/g, '/').replace(/\/+$/, '')
   if (VARIABLE.test(variable)) {
     // $HOME, ${HOME}, %USERPROFILE%: home; a drive variable: unknown (j439 M5, as guard_windows.py)
-    if (home === undefined || !/HOME\}?$|USERPROFILE/i.test(variable)) return null
-    return resolvePath(null, home, undefined, home.startsWith('/'))
+    if (home === undefined || !/HOME\}?$|USERPROFILE/i.test(variable)) return UNKNOWN
+    return folderAt(resolvePath(null, home, undefined, home.startsWith('/')))
   }
-  if (/^\/+$/.test(args[0])) return '/' // Git Bash's root: resolvePath takes `/`-rooted paths as unknown on Windows
-  return args[0] === '-' ? null : resolvePath(dir, args[0], home)
+  if (/^\/+$/.test(args[0])) return folderAt('/') // Git Bash's root: resolvePath takes `/`-rooted paths as unknown on Windows
+  return args[0] === '-' ? UNKNOWN : stepPath(dir, args[0], home)
 }
 
 // ---- Words before the command word that are not the command: keywords, assignments, launch prefixes.
@@ -822,7 +884,7 @@ const nested = (
   name: string,
   argv: string[],
   shell: Shell,
-  dir: string | null,
+  dir: Folder,
   home: string | undefined,
   stdin: boolean,
   st: State,
@@ -870,12 +932,13 @@ const nested = (
       } else if (START_VALUES.has(lower)) {
         const value = argv[++i] ?? ''
         if (lower === '-filepath') file = value
-        if (lower === '-workingdirectory') workDir = resolvePath(dir, value, home)
+        if (lower === '-workingdirectory') workDir = stepPath(dir, value, home)
         if (lower === '-redirectstandardinput') redirected = true
       } else if (file === null) file = a
       else args.push(...a.split(/\s+/).filter(Boolean))
     }
-    return file === null ? [] : [{ argv: [file, ...args], stdin: redirected, dir: workDir, shell }]
+    const at = { dir: workDir.path, dirHoldsClaude: workDir.claude }
+    return file === null ? [] : [{ argv: [file, ...args], stdin: redirected, ...at, shell }]
   }
   return []
 }
