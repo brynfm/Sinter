@@ -4,7 +4,11 @@ runs hooks from (`git rev-parse --git-path hooks`):
 - git's own folder: the shim is the hook. A foreign hook there is never overwritten: after yes it gains a chain block
   running the shim kept in `<git common dir>/sinter-hooks/<name>` (shim gone -> that hook fails: closed).
 - a folder in the work tree (husky, `.githooks`; may be tracked): shim in `<git common dir>/sinter-hooks/<name>`; after
-  yes the hook gains one path-free guarded line: a clone without the shim commits as before (I7).
+  yes the hook gains one path-free guarded line: a clone without the shim commits as before (I7). husky v9 (git runs
+  its generated `.husky/_`): the line goes in the tracked `.husky/<name>` its stubs run.
+- a folder outside both (a global core.hooksPath: other repos run it too): refused, nothing written there; the guarded
+  lines are printed to add by hand, then the install writes this repo's shims only.
+A hook that is a symlink is never written through or over: refused, lines printed (NotShell).
 Every write: the file's bytes still as planned (else refused), temp + replace. privacy_hooks re-exports these names;
 mode autonomous (sessions_claude_md) installs pre-push through them. Stdlib only: never a sessions module."""
 from __future__ import annotations
@@ -34,6 +38,7 @@ CHAIN_NOTE = '# sinter privacy-hook chain: the privacy hook runs first; uninstal
 CHANGED = 'changed under me, run again'
 FIX = 'install the hooks again: sessions.py privacy on (an autonomous project: switch mode autonomous again)'
 NO_GIT = 'git cannot say where this repository runs its hooks (not a git repository, or git missing)'
+SHARED = 'hooks folder {hooks} is shared by other repos'
 SHELLS = frozenset({'sh', 'bash', 'dash', 'zsh', 'ksh', 'ash'})
 ASKED = frozenset({'chain', 'tracked-line'})
 DONE = {'write': 'wrote', 'chain': 'chained the privacy hook into', 'tracked-line': 'added the guarded line to',
@@ -47,7 +52,11 @@ class HooksRefused(Exception):
 
 
 class NotShell(HooksRefused):
-    """A foreign hook in another language: no line of ours can go in it."""
+    """A foreign hook no line of ours can go in (another language, a symlink): the person adds the lines by hand."""
+
+
+class SharedHooks(HooksRefused):
+    """The hooks folder is outside this repo: other repos run it too, so nothing is written there."""
 
 
 @dataclass(frozen=True)
@@ -62,8 +71,15 @@ class Change:
 @dataclass(frozen=True)
 class Place:
     hooks: Path  # the folder git runs hooks from
+    scripts: Path  # the folder whose `<name>` takes our shim or line: `hooks`, or husky v9's `.husky` (hooks = `.husky/_`)
     shims: Path  # <git common dir>/sinter-hooks
     in_tree: bool  # hooks folder inside the work tree (husky, .githooks)
+    shared: bool  # hooks folder outside the work tree and the git dir: other repos run it too
+
+    @property
+    def guarded(self) -> bool:
+        """The hooks take the guarded line (a repo or clone without the shim passes), never the shim or a chain."""
+        return self.in_tree or self.shared
 
 
 def sh_quoted(text: str) -> str:
@@ -113,16 +129,18 @@ def baked(data: bytes) -> dict[str, str]:
 
 
 def place_of(root: Path) -> Place:
-    """Where git runs this repo's hooks from, and whether that folder is in the work tree."""
+    """Where git runs this repo's hooks from: its git dir, its work tree, or a folder shared with other repos."""
     found = _rev_parse(root, '--is-bare-repository', '--git-path', 'hooks', '--git-common-dir', '--absolute-git-dir')
     if found is None or len(found) != 4:
         raise HooksRefused(NO_GIT)
     bare, hooks, common, git_dir = found
     hooks_path, common_path = (root / hooks).resolve(), (root / common).resolve()
     top = _rev_parse(root, '--show-toplevel') if bare == 'false' else None
-    in_tree = top is not None and hooks_path.is_relative_to(Path(top[0]).resolve()) and not any(
-        hooks_path.is_relative_to(inside) for inside in (common_path, Path(git_dir).resolve()))
-    return Place(hooks_path, common_path / SHIM_FOLDER, in_tree)
+    in_git = any(hooks_path.is_relative_to(inside) for inside in (common_path, Path(git_dir).resolve()))
+    in_tree = not in_git and top is not None and hooks_path.is_relative_to(Path(top[0]).resolve())
+    husky = in_tree and hooks_path.name == '_' and ((hooks_path / 'h').is_file() or hooks_path.parent.name == '.husky')
+    return Place(hooks_path, hooks_path.parent if husky else hooks_path, common_path / SHIM_FOLDER, in_tree,
+                 shared=not in_git and not in_tree)
 
 
 def _rev_parse(root: Path, *args: str) -> list[str] | None:
@@ -152,25 +170,50 @@ def install_plan(root: Path, hooks: Iterable[str] = HOOKS, python: str | None = 
         raise HooksRefused(f'the Python to bake ({python or "none"}) is missing: run the install with an installed Python')
     if not Path(hooks_py).is_file():
         raise HooksRefused(f'{hooks_py} is missing: install Sinter again (sinter.py install), then run again')
-    place, changes = place_of(root), []
+    place, changes, by_hand = place_of(root), [], []
     for name in hooks:
-        hook, current = place.hooks / name, _read(place.hooks / name)
-        shim = shim_text(name, python, hooks_py).encode('utf-8')
-        if not place.in_tree and (current is None or is_ours(current)):
-            changes += _write(hook, current, shim)
+        hook, side = place.scripts / name, place.shims / name
+        current, shim = _read(hook), shim_text(name, python, hooks_py).encode('utf-8')
+        if place.shared and not _holds(current, GUARDED_LINE, name):  # a folder other repos run: nothing written
+            by_hand.append(name)
             continue
-        side = place.shims / name
-        changes += _write(side, _read(side), shim)
-        if not place.in_tree:  # a foreign hook in git's own folder
-            if current is not None and CHAIN_LINE.format(name=name).encode() not in current:
-                changes.append(Change(hook, 'chain', current, _inserted(hook, current, chain_block(name))))
-        elif current is None:
-            changes.append(Change(hook, 'tracked-line', None, f'#!/bin/sh\n{guard_block(name)}\n'.encode('utf-8')))
-        elif is_ours(current):  # our full shim in the work tree (pre-j277 autonomous) held home paths
-            changes.append(Change(hook, 'write', current, f'#!/bin/sh\n{guard_block(name)}\n'.encode('utf-8')))
-        elif GUARDED_LINE.format(name=name).encode() not in current:
-            changes.append(Change(hook, 'tracked-line', current, _inserted(hook, current, guard_block(name))))
+        if not place.guarded and (current is None or is_ours(current)):
+            hook_changes = _write(hook, current, shim)
+        else:
+            changes += _write(side, _read(side), shim)
+            hook_changes = [] if place.shared else _hook_lines(place, hook, name, current)
+        if hook_changes and hook.is_symlink():  # a replace would drop the link; through it edits a tracked script
+            raise NotShell(f'{hook} is a link: Sinter writes neither through it nor over it. {_by_hand(place, name)}')
+        changes += hook_changes
+    if by_hand:
+        raise SharedHooks('\n'.join([
+            f'{SHARED.format(hooks=place.hooks)}: Sinter writes nothing there. To run the privacy hooks in this repo, '
+            'add these lines by hand (a repo without its own privacy hook passes them), then run the install again.',
+            *(f'{place.hooks / name}, right after its shebang line (a new file: #!/bin/sh first):\n{guard_block(name)}'
+              for name in by_hand)]))
     return changes
+
+
+def _holds(data: bytes | None, line: str, name: str) -> bool:
+    return data is not None and line.format(name=name).encode() in data
+
+
+def _hook_lines(place: Place, hook: Path, name: str, current: bytes | None) -> list[Change]:
+    """A foreign hook in git's own folder: the chain block (asked). A work-tree hook: the guarded line (asked; our old
+    full shim there held home paths: rewritten to the path-free stub)."""
+    if not place.in_tree:
+        return [] if _holds(current, CHAIN_LINE, name) else [
+            Change(hook, 'chain', current, _inserted(hook, current or b'', chain_block(name)))]
+    stub = f'#!/bin/sh\n{guard_block(name)}\n'.encode('utf-8')
+    if current is None or is_ours(current):
+        return [Change(hook, 'tracked-line' if current is None else 'write', current, stub)]
+    return [] if _holds(current, GUARDED_LINE, name) else [
+        Change(hook, 'tracked-line', current, _inserted(hook, current, guard_block(name)))]
+
+
+def _by_hand(place: Place, name: str) -> str:
+    block = (guard_block if place.guarded else chain_block)(name)
+    return f'Add these lines right after its shebang line by hand, then run the install again:\n{block}'
 
 
 def _write(path: Path, current: bytes | None, data: bytes) -> list[Change]:
@@ -254,21 +297,30 @@ def install(root: Path, yes: Callable[[Change], bool], hooks: Iterable[str] = HO
 
 def uninstall(root: Path, hooks: Iterable[str] = HOOKS) -> list[str]:
     """Ours only: our shims go, our chain block leaves a foreign hook. A guarded line in a work-tree hook stays (it
-    passes without the shim; the folder may be shared)."""
+    passes without the shim). Nothing written in a shared hooks folder or through a link. A side shim a hook still
+    runs (our chain line pasted by hand, or the edit refused) stays: removed, every commit or push would fail."""
     place, said = place_of(root), []
     for name in hooks:
-        hook = place.hooks / name
+        hook = place.scripts / name
         current = _read(hook)
         block = chain_block(name).encode('utf-8') + b'\n'
-        if is_ours(current):
+        if place.shared and (is_ours(current) or (current is not None and _runs_shim(current, name))):
+            said.append(f'kept {hook}: {SHARED.format(hooks=place.hooks)} (take Sinter\'s lines out by hand if wanted)')
+        elif is_ours(current):
             said.append(_remove(hook, current))
+        elif current is not None and block in current and hook.is_symlink():
+            said.append(f'kept {hook}: a link (take Sinter\'s lines out of the file it points to by hand)')
         elif current is not None and block in current:
             said += apply_changes([Change(hook, 'edit', current, current.replace(block, b'', 1))], lambda change: True)
-        elif current is not None and GUARDED_LINE.format(name=name).encode() in current:
+        elif _holds(current, GUARDED_LINE, name):
             said.append(f'kept {hook}: its guarded line passes without the shim (take it out by hand if wanted)')
         side = place.shims / name
         shim = _read(side)
-        if is_ours(shim):
+        if not is_ours(shim):
+            continue
+        if _holds(_read(hook), CHAIN_LINE, name):
+            said.append(f'kept {side}: {hook} still runs it, take its lines out first')
+        else:
             said.append(_remove(side, shim))
     return said
 
@@ -285,7 +337,7 @@ def hook_state(root: Path, name: str) -> Literal['ours', 'foreign', 'absent']:
     cannot say where hooks live."""
     place = place_of(root)
     try:
-        current = _read(place.hooks / name)
+        current = _read(place.scripts / name)
         if current is None:
             return 'absent'
         return 'ours' if is_ours(current) or (_runs_shim(current, name) and is_ours(_read(place.shims / name))) \
@@ -313,10 +365,16 @@ def hooks_active(root: Path, hooks: Iterable[str] = HOOKS) -> tuple[bool, str]:
 
 
 def _inactive(place: Place, name: str) -> str | None:
-    path = place.hooks / name
+    runs, path = place.hooks / name, place.scripts / name  # git runs `runs`; `path` holds our shim or line (husky)
     data = _read(path)
+    if place.shared and not _holds(data, GUARDED_LINE, name):
+        return f'{SHARED.format(hooks=place.hooks)}: add the guarded line by hand (the install prints it)'
     if data is None:
         return f'no hook at {path}'
+    if runs != path and _read(runs) is None:
+        return f'no hook at {runs}'
+    if not _executable(runs):
+        return f'{runs} is not executable'
     if not is_ours(data):
         if not _runs_shim(data, name):
             return f'{path} is not ours and does not run ours'
@@ -324,10 +382,15 @@ def _inactive(place: Place, name: str) -> str | None:
         data = _read(path)
         if data is None or not is_ours(data):
             return f'no shim at {path}'
-    if sys.platform != 'win32' and not os.access(path, os.X_OK):
-        return f'{path} is not executable'
+        if not _executable(path):
+            return f'{path} is not executable'
     paths = baked(data)
     if set(paths) != {'py', 'hooks'}:
         return f'{path} is an older hook'
     missing = [value for value in (paths['py'], paths['hooks']) if not Path(value).is_file()]
     return f'{missing[0]} is missing' if missing else None
+
+
+def _executable(path: Path) -> bool:
+    """git skips a hook without its execute bit ("hook was ignored"); Windows has none."""
+    return sys.platform == 'win32' or os.access(path, os.X_OK)

@@ -69,12 +69,20 @@ def hooks_dir(project: Path) -> Path | None:
 def chain_line(project: Path | None = None) -> str:
     """The lines a foreign pre-push hook takes, right after its shebang, to run the scan first (final review I4): git's
     ref lines read once, fed to the scan, then to the hook's own work (git-lfs reads them). A hooks folder in the work
-    tree takes the guarded line instead (a clone without the shim pushes as before)."""
+    tree or shared with other repos takes the guarded line instead (a clone or repo without the shim pushes as before)."""
     try:
-        in_tree = project is not None and privacy_hooks.place_of(project).in_tree
+        guarded = project is not None and privacy_hooks.place_of(project).guarded
     except privacy_hooks.HooksRefused:
-        in_tree = False
-    return (privacy_hooks.guard_block if in_tree else privacy_hooks.chain_block)(HOOK_NAME)
+        guarded = False
+    return (privacy_hooks.guard_block if guarded else privacy_hooks.chain_block)(HOOK_NAME)
+
+
+def hook_file(project: Path) -> Path:
+    """The pre-push file that takes the scan's lines (husky v9: `.husky/pre-push`, not its generated `.husky/_`)."""
+    try:
+        return privacy_hooks.place_of(project).scripts / HOOK_NAME
+    except privacy_hooks.HooksRefused:
+        return (hooks_dir(project) or project / '.git' / 'hooks') / HOOK_NAME
 
 
 def hook_state(project: Path) -> str:
@@ -89,8 +97,9 @@ def hook_state(project: Path) -> str:
 
 
 def install_hook(project: Path, scanner: Path = SCANNER_PATH) -> str:
-    """`installed` (the pre-push shim, new or ours rewritten), or `foreign`: another hook is there and is never changed
-    here (chain_line shows the lines to add). A work-tree hooks folder with no pre-push gets the guarded one (it
+    """`installed` (the pre-push shim, new or ours rewritten), `foreign`: another hook is there and is never changed
+    here (chain_line shows the lines to add), or `shared`: the hooks folder is other repos' too, nothing written
+    (chain_line shows the guarded lines). A work-tree hooks folder with no pre-push gets the guarded one (it
     overwrites nothing). Refusal: git cannot say where hooks live, Python or the hooks script missing, a file changed
     while installing. P15: privacy off gains no commit hook, so pre-push only."""
     if hooks_dir(project) is None:
@@ -106,6 +115,8 @@ def install_hook(project: Path, scanner: Path = SCANNER_PATH) -> str:
         said = privacy_hooks.install(project, new_file_only, hooks=(HOOK_NAME,), hooks_py=scanner)
     except privacy_hooks.NotShell:
         return 'foreign'
+    except privacy_hooks.SharedHooks:
+        return 'shared'
     except privacy_hooks.HooksRefused as refused:
         raise Refusal(str(refused)) from refused
     stale = [line for line in said if line.endswith(privacy_hooks.CHANGED)]
@@ -124,7 +135,8 @@ def _privacy_keeps(project: Path) -> bool:
 
 def remove_hook(project: Path) -> str:
     """`removed` when ours was there (our shim goes, our chain lines leave a foreign hook); `unknown` when git cannot
-    say where hooks live; else `none` (absent, foreign, or privacy mode keeps it). A guarded line in a work-tree hook
+    say where hooks live, a file changed while removing, or git still runs ours (lines pasted by hand, a shared folder
+    or a link kept); else `none` (absent, foreign, or privacy mode keeps it). A guarded line in a work-tree hook
     stays: it passes without the shim."""
     if hooks_dir(project) is None:
         return 'unknown'
@@ -132,7 +144,10 @@ def remove_hook(project: Path) -> str:
         return 'none'
     try:
         was = privacy_hooks.hook_state(project, HOOK_NAME)
-        privacy_hooks.uninstall(project, hooks=(HOOK_NAME,))
+        said = privacy_hooks.uninstall(project, hooks=(HOOK_NAME,))
+        if any(line.endswith(privacy_hooks.CHANGED) for line in said) or \
+                privacy_hooks.hook_state(project, HOOK_NAME) == 'ours':
+            return 'unknown'
     except privacy_hooks.HooksRefused:
         return 'unknown'
     return 'removed' if was == 'ours' else 'none'

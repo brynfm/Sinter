@@ -21,7 +21,8 @@ from privacy_commits import (EMAIL_KIND, WARNING_KINDS, ZERO_SHA, GitFailed, Sco
                              path_kinds, run_git, scan_commits, scope_of, staged, tag_findings)
 from privacy_config import identity_ok, real_identity
 from privacy_hooks_install import (CHAIN_LINE, CHANGED, FIX, GUARDED_LINE, HOOKS, HOOKS_PY, MARKER,  # noqa: F401
-                                   Change, HooksRefused, NotShell, apply_changes, chain_block, diff_text,
+                                   SHARED, Change, HooksRefused, NotShell, SharedHooks, apply_changes, chain_block,
+                                   diff_text,
                                    guard_block, hook_state, hooks_active, install, install_plan, is_ours, place_of,
                                    sh_quoted, shim_text, uninstall)
 from privacy_scan import Finding, scan_text, shown
