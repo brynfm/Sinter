@@ -217,6 +217,14 @@ def test_footer_names_versions_and_browsers():
     assert 'Tested in Edge and Chrome on Windows. Other browsers were not tested.' in page
 
 
+def test_the_page_alone_reaches_the_sheetjs_licence_text():
+    """Apache-2.0 s4(a): the page goes to people without the repo; its SheetJS note names where the licence text is.
+    No scheme: own code holds no `https:` (OWN_CODE_BANS), as the note's source pointer."""
+    page = PAGE.read_bytes().decode('utf-8')
+    note = page[:page.index('<script>')].rsplit('<!--', 1)[1]
+    assert 'SheetJS' in note and 'www.apache.org/licenses/LICENSE-2.0' in note
+
+
 def copy_parts(tmp: Path) -> None:
     for relative in ('skills/private-data/page/shell.html', 'skills/private-data/page/maker.js',
                      'third-party/sheetjs/xlsx.mini.min.js', 'third-party/sheetjs/SOURCE.md',
