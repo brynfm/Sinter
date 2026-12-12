@@ -70,21 +70,10 @@
                 "skills/sessions/skill/privacy_config.py", "skills/sessions/skill/privacy_metadata.py",
                 "skills/sessions/skill/privacy_metadata_fields.py", "skills/sessions/skill/privacy_metadata_image.py",
                 "skills/sessions/skill/privacy_metadata_pdf.py"],
-      "inputs": ["sinterlib/**", "sinter.py", "tests/helpers.py", "tests/conftest.py"],
+      "inputs": ["sinterlib/**", "sinter.py", "tests/helpers.py", "tests/conftest.py", ".claude/tests.json"],
       "command": ["{python}", "-m", "pytest", "tests/test_publish.py", "tests/test_publish_checks.py", "tests/test_publish_scanner.py",
                   "tests/test_publish_repo.py", "tests/test_publish_metadata.py", "tests/test_join_lines.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}", "-n", "4",
                   "--junitxml={junit}"],
-      "junit": true,
-      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
-    },
-    {
-      "name": "replace-history",
-      "budget_seconds": 40,
-      "paths": ["docs/j214/**"],
-      "inputs": ["sinterlib/**", "skills/sessions/skill/prepush_scan.py", "skills/sessions/skill/privacy_*.py",
-                 "skills/sessions/skill/outside_hook_*.py"],
-      "command": ["{python}", "-m", "pytest", "docs/j214", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
-                  "-n", "4", "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
     },

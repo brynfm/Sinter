@@ -1,8 +1,10 @@
 """j205 D4/D5 (spec docs/2026-11-27-two-repos-spec.md): the outgoing tree of a publish and the checks before its push
 (sinterlib/publish_checks.py). Temp repos under tmp_path only; home and git config redirected; the private-names list
 is a temp file of invented words. Fake keys are built from parts at run time: no key-shaped literal in this file."""
+import fnmatch
 import gzip
 import io
+import json
 import os
 import re
 import shutil
@@ -255,6 +257,22 @@ def test_publish_ignore_only_on_docs():
     for unchanged in ('/tests export-ignore', '/tests/** export-ignore', '/CLAUDE.md export-ignore',
                       '/benchmark export-ignore', '/.github export-ignore'):
         assert unchanged in rules
+
+
+def test_no_test_target_names_a_path_that_never_publishes():
+    """j214 final I3: .claude/tests.json publishes, publish-ignore paths do not: a target naming one fails every full
+    run on a public clone (pytest exit 4). Such suites run by hand (docs/j489, docs/j214)."""
+    ignored = [line.split()[0].lstrip('/') for line in EXPECTED_MARKED if ' publish-ignore' in line]
+    kept = {line.split()[0].lstrip('/') for line in EXPECTED_MARKED if ' -publish-ignore' in line}
+
+    def private(text: str) -> bool:
+        probe = text.split('*', 1)[0].rstrip('/') + '/x'  # a file under the path, or under a glob's fixed part
+        return text not in kept and any(fnmatch.fnmatchcase(probe, pattern) for pattern in ignored)
+    targets = json.loads((ROOT / '.claude' / 'tests.json').read_text(encoding='utf-8'))['targets']
+    found = [(target['name'], text) for target in targets
+             for text in [*target.get('paths', []), *target['command']]
+             if not text.startswith('-') and '{' not in text and private(text)]
+    assert found == []
 
 
 # C1, C1b: tree
