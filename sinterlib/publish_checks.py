@@ -79,6 +79,7 @@ class Outgoing:
     message: str
     now: datetime
     identity: str = IDENTITY
+    sinter_path: bool = False  # Sinter's own publish (j214 D2): rebuilt-history waivers; `--repo`: never
 
 
 @dataclass(frozen=True)
@@ -720,7 +721,7 @@ def _reach_reasons(o: Outgoing) -> list[str]:
                for commit in reached if commit not in expected]
     reasons += [f"C6 commit {commit}: in the published tip's history, not reachable from new"
                 for commit in before if commit not in set(reached)]
-    rebuilt = rebuilt_commits(o.repo, o.shared_tip) if o.identity == IDENTITY else frozenset()
+    rebuilt = rebuilt_commits(o.repo, o.shared_tip) if o.sinter_path else frozenset()
     raws = _objects(o.repo, [commit for commit in reached if commit not in rebuilt], 'commit')
     reasons += [f'C6 commit {commit}: not a publish commit' for commit in reached
                 if commit not in rebuilt and not publish_identity_ok(o.repo, raws[commit], o.identity)]
@@ -728,21 +729,24 @@ def _reach_reasons(o: Outgoing) -> list[str]:
 
 
 def tip_is_publish(repo: Path, tip: str | None, *, names: Sequence[str] = (),
-                   terms: Sequence[tuple[str, str]] = (), identity: str = IDENTITY) -> list[str]:
+                   terms: Sequence[tuple[str, str]] = (), identity: str = IDENTITY, sinter_path: bool = False
+                   ) -> list[str]:
     """C7: the published tip, when there is one, is a publish commit (made by `identity`) or, on Sinter's path only,
     exactly REBUILT_TIP. Reasons masked."""
-    if tip is None or (identity == IDENTITY and tip == REBUILT_TIP and tip in rebuilt_commits(repo, tip)) \
+    if tip is None or (sinter_path and tip == REBUILT_TIP and tip in rebuilt_commits(repo, tip)) \
             or is_publish_commit(repo, tip, identity):
         return []
     return mask_reasons([f'C7 published tip {tip}: not a publish commit'], names, terms)
 
 
-def run_time_terms(env: Mapping[str, str], repo: Path, urls: list[str]) -> list[tuple[str, str]]:
+def run_time_terms(env: Mapping[str, str], repo: Path, urls: list[str], *, sinter_path: bool = False
+                   ) -> list[tuple[str, str]]:
     """C2's run-time terms as (kind, text): the scanner's, URL owners included (publish only), minus the publish
-    identity, current and former (a value dropped there never hid another: the scanner dedupes by kind and value).
+    identity: former always, current on Sinter's path only (j214 M2: `--repo` as before) (a value dropped there
+    never hid another: the scanner dedupes by kind and value).
     A git failure -> Refusal."""
     scanner = _scanner()
-    public = PUBLIC_TERMS | FORMER_PUBLIC_TERMS
+    public = FORMER_PUBLIC_TERMS | (PUBLIC_TERMS if sinter_path else frozenset())
     try:
         terms = scanner.run_time_terms(env, repo, urls, owner_terms=True)
     except scanner.ScanFailed as error:

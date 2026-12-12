@@ -637,6 +637,55 @@ def test_audit_key_elsewhere_in_rebuilt_commit_fails_c3(fresh, monkeypatch):
     assert 'fixture.txt' not in audit[0] and KEY not in chr(10).join(lines), lines
 
 
+def test_audit_a_hand_made_commit_past_the_pin_fails_c5(fresh, monkeypatch):
+    """j214 final M3: the C5 waiver covers the rebuilt commits only, never a commit on top of them."""
+    chain = rebuilt_chain(fresh, [good_tree(fresh)] * 2)
+    pin_rebuilt(monkeypatch, chain)
+    other = git(fresh.home, 'commit-tree', good_tree(fresh), '-p', chain[-1], '-m', 'hand')
+    git(fresh.home, 'push', '-q', str(fresh.shared), f'{other}:refs/heads/main')
+    code, audit, lines = audit_lines(fresh)
+    assert code == 1 and audit[:2] == [f'Audit {commit}: pass' for commit in chain], lines
+    assert audit[2].startswith(f'Audit {other}: FAIL C5 '), audit
+
+
+def test_audit_fixture_blob_in_a_publish_commit_past_the_pin_fails_c3(fresh, monkeypatch):
+    """j214 final M3: a REBUILT_FIXTURE_BLOBS blob is a note only inside a rebuilt commit; in a publish commit on top
+    of the pin it fails C3."""
+    tree = tree_with(fresh, good_tree(fresh), {'fixture.txt': 'sample ' + KEY + chr(10)})
+    chain = rebuilt_chain(fresh, [good_tree(fresh)])
+    pin_rebuilt(monkeypatch, chain, [git(fresh.home, 'rev-parse', f'{tree}:fixture.txt')])
+    good = git(fresh.home, 'rev-parse', 'refs/heads/good')
+    when = EARLIER + timedelta(hours=1)
+    top = git(fresh.home, '-c', 'commit.gpgsign=false', 'commit-tree', tree, '-p', chain[-1], '-F', '-',
+              env=publish_env(when), stdin=checks.publish_message(when, good).encode('utf-8'))
+    git(fresh.home, 'push', '-q', str(fresh.shared), f'{top}:refs/heads/main')
+    code, audit, lines = audit_lines(fresh)
+    assert code == 1 and audit[0] == f'Audit {chain[0]}: pass', lines
+    assert audit[1].startswith(f'Audit {top}: FAIL C3 fixture.txt:1: ') and 'C5' not in audit[1], lines
+    assert not [line for line in lines if ': note ' in line] and KEY not in chr(10).join(lines), lines
+
+
+def test_audit_rebuilt_commit_with_another_identity_or_header_fails_c5(fresh, monkeypatch):
+    """j214 final M6: a rebuilt commit's author and committer are IDENTITY (any time zone) and it has no header beyond
+    tree, parent, author, committer."""
+    tree = good_tree(fresh)
+    stamp = f'{int(EARLIER.timestamp())} +0100'
+
+    def raw_commit(parent, person, extra=()):
+        lines = [f'tree {tree}', *([f'parent {parent}'] if parent else []), f'author {person} {stamp}',
+                 f'committer {person} {stamp}', *extra]
+        return git(fresh.home, 'hash-object', '-t', 'commit', '-w', '--stdin',
+                   stdin=(chr(10).join(lines) + chr(10) + chr(10) + 'rebuilt' + chr(10)).encode('utf-8'))
+    first = raw_commit(None, checks.IDENTITY)
+    second = raw_commit(first, 'Other Person <other@example.invalid>')
+    third = raw_commit(second, checks.IDENTITY, ['encoding ISO-8859-1'])
+    git(fresh.home, 'push', '-q', str(fresh.shared), f'{third}:refs/heads/main')
+    pin_rebuilt(monkeypatch, [first, second, third])
+    code, audit, lines = audit_lines(fresh)
+    failed = 'FAIL C5 rebuilt commit: unexpected identity or header'
+    assert (code, audit) == (1, [f'Audit {first}: pass', f'Audit {second}: {failed}', f'Audit {third}: {failed}']), lines
+
+
 def test_apply_onto_rebuilt_chain_adds_one_publish_commit(fresh, monkeypatch):
     """j214 D2-D4 end to end: the public repo holds the rebuilt history (tip B = REBUILT_TIP, no publish commit);
     --apply adds one `Publish <stamp>` commit on B made by IDENTITY; the public repo holds main alone."""
@@ -715,7 +764,7 @@ def test_cli_publish_wired(tmp_path):
 
 def test_host_name_is_the_invented_one(world):
     """T3-M5: the real host name never meets fixture words (and never shows in a failure)."""
-    terms = publish._terms(world.home, ENV, str(world.shared), [])
+    terms = publish._terms(world.home, ENV, str(world.shared), [], sinter_path=True)
     redirected = socket.gethostname() == HOST and ('host name', HOST) in terms
     assert redirected
 

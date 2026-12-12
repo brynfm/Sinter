@@ -749,7 +749,8 @@ def test_boundary_missing_fails_closed(repo, neutral_people, monkeypatch, tmp_pa
 def test_public_terms_hold_old_and_current(repo, monkeypatch):
     monkeypatch.setattr(checks, 'PUBLIC_TERMS', {'newname', 'newname@example.invalid'})
     monkeypatch.setattr(checks, 'FORMER_PUBLIC_TERMS', frozenset({'oldname', 'oldname@example.invalid'}))
-    terms = checks.run_time_terms({'USERNAME': 'OldName', 'USERPROFILE': 'NewName', 'HOME': 'qtester2'}, repo, [])
+    terms = checks.run_time_terms({'USERNAME': 'OldName', 'USERPROFILE': 'NewName', 'HOME': 'qtester2'}, repo, [],
+                                  sinter_path=True)
     assert ('user name', 'OldName') not in terms and ('home path', 'NewName') not in terms
     assert ('home path', 'qtester2') in terms
 
@@ -803,8 +804,17 @@ def test_a_url_owner_equal_to_the_identity_name_is_no_term(repo):
     """j214 I1: the public URL's owner is the identity's own login: dropped from C2 terms; any other owner stays one."""
     owner = checks.IDENTITY.split(' <')[0]
     urls = [f'https://github.com/{owner}/kit.git', 'https://github.com/zarnwick/kit.git']
-    terms = checks.run_time_terms({}, repo, urls)
+    terms = checks.run_time_terms({}, repo, urls, sinter_path=True)
     assert [value for kind, value in terms if kind == 'url owner'] == ['zarnwick'], terms
+
+
+def test_the_repo_path_keeps_the_identity_login_as_a_url_owner_term(repo):
+    """j214 final M2: PUBLIC_TERMS drops only on Sinter's path; `--repo` keeps its terms as before j214."""
+    owner = checks.IDENTITY.split(' <')[0]
+    urls = [f'https://github.com/{owner}/kit.git', 'https://github.com/zarnwick/kit.git']
+    terms = checks.run_time_terms({}, repo, urls)
+    assert [value for kind, value in terms if kind == 'url owner'] == [owner.lower(), 'zarnwick'], terms
+    assert not {value for _, value in terms} & checks.FORMER_PUBLIC_TERMS
 
 
 # j214 D1/D2: the rebuilt public history (REBUILT_TIP) accepted on Sinter's path only; its content is still audited.
@@ -832,10 +842,10 @@ def on_top(repo, parent, *, person=PERSON, published=True):
     return stored(repo, ('\n'.join(lines) + '\n\n' + message).encode())
 
 
-def reach(repo, tip, new, identity=PERSON):
+def reach(repo, tip, new, identity=PERSON, sinter_path=True):
     good = head(repo)
     o = checks.Outgoing(repo=repo, new=new, good=good, shared_tip=tip, ignored=frozenset(),
-                        message=publish_message(good), now=NOW, identity=identity)
+                        message=publish_message(good), now=NOW, identity=identity, sinter_path=sinter_path)
     return checks.reach_only_publish(o)
 
 
@@ -850,10 +860,10 @@ def test_rebuilt_constants_unset_or_full_hashes():
 
 def test_c7_accepts_the_rebuilt_tip_alone(repo, monkeypatch):
     first, tip = rebuilt_chain(repo)
-    assert checks.tip_is_publish(repo, tip) == [f'C7 published tip {tip}: not a publish commit']  # unset: none
+    assert checks.tip_is_publish(repo, tip, sinter_path=True) == [f'C7 published tip {tip}: not a publish commit']  # unset: none
     monkeypatch.setattr(checks, 'REBUILT_TIP', tip)
-    assert checks.tip_is_publish(repo, tip) == []
-    assert checks.tip_is_publish(repo, first) == [f'C7 published tip {first}: not a publish commit']  # behind it
+    assert checks.tip_is_publish(repo, tip, sinter_path=True) == []
+    assert checks.tip_is_publish(repo, first, sinter_path=True) == [f'C7 published tip {first}: not a publish commit']  # behind it
     assert checks.rebuilt_commits(repo, first) == frozenset()  # the boundary is not on that history
     assert checks.rebuilt_commits(repo, tip) == frozenset({first, tip})
 
@@ -872,14 +882,14 @@ def test_c6_refuses_a_non_publish_commit_after_the_boundary(repo, monkeypatch):
     for stray in (on_top(repo, tip, person=REBUILT_PERSON, published=False),  # rebuilt-shaped, past the boundary
                   on_top(repo, tip, published=False)):  # the publish identity without a Published-from line: forged
         assert reach(repo, stray, on_top(repo, stray)) == not_publish(stray), stray
-        assert checks.tip_is_publish(repo, stray) == [f'C7 published tip {stray}: not a publish commit']
+        assert checks.tip_is_publish(repo, stray, sinter_path=True) == [f'C7 published tip {stray}: not a publish commit']
 
 
 def test_a_missing_rebuilt_tip_object_waives_nothing(repo, monkeypatch):
     first, tip = rebuilt_chain(repo)
     monkeypatch.setattr(checks, 'REBUILT_TIP', 'f' * 40)
     assert reach(repo, tip, on_top(repo, tip)) == not_publish(tip, first)
-    assert checks.tip_is_publish(repo, tip) == [f'C7 published tip {tip}: not a publish commit']
+    assert checks.tip_is_publish(repo, tip, sinter_path=True) == [f'C7 published tip {tip}: not a publish commit']
     assert checks.rebuilt_commits(repo, tip) == frozenset()
 
 
@@ -887,5 +897,17 @@ def test_rebuilt_waivers_are_off_on_the_repo_path(repo, monkeypatch):
     first, tip = rebuilt_chain(repo)
     monkeypatch.setattr(checks, 'REBUILT_TIP', tip)
     project = 'Project Person <project@example.invalid>'
-    assert reach(repo, tip, on_top(repo, tip, person=project), identity=project) == not_publish(tip, first)
+    assert reach(repo, tip, on_top(repo, tip, person=project), identity=project,
+                 sinter_path=False) == not_publish(tip, first)
     assert checks.tip_is_publish(repo, tip, identity=project) == [f'C7 published tip {tip}: not a publish commit']
+
+
+def test_rebuilt_waivers_follow_the_path_not_the_identity(repo, monkeypatch):
+    """j214 final M1: a `--repo` project whose identity equals IDENTITY gets no rebuilt waiver; Sinter's path does."""
+    first, tip = rebuilt_chain(repo)
+    monkeypatch.setattr(checks, 'REBUILT_TIP', tip)
+    new = on_top(repo, tip)
+    assert reach(repo, tip, new, sinter_path=False) == not_publish(tip, first)
+    assert checks.tip_is_publish(repo, tip) == [f'C7 published tip {tip}: not a publish commit']  # default: no waiver
+    assert reach(repo, tip, new) == []
+    assert checks.tip_is_publish(repo, tip, sinter_path=True) == []

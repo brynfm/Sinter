@@ -88,7 +88,7 @@ def publish(sinter: Path, env: Mapping[str, str], *, apply: bool, canary: bool, 
         if config is None:
             names = _names(sinter, env)
         remotes = _remote_urls(root)
-        terms = _terms(root, env, url, remotes)
+        terms = _terms(root, env, url, remotes, sinter_path=config is None)
         project = None if config is None else publish_repo.open_project(root, config, env,
                                                                         config_changed=config_changed)
         _refuse_remote_match(url, remotes, target)
@@ -113,10 +113,11 @@ def _names(sinter: Path, env: Mapping[str, str]) -> list[str]:
     return list(dict.fromkeys([*pack._names(sinter), *user]))
 
 
-def _terms(sinter: Path, env: Mapping[str, str], url: str, remotes: Sequence[tuple[str, str]]
+def _terms(sinter: Path, env: Mapping[str, str], url: str, remotes: Sequence[tuple[str, str]], *, sinter_path: bool
            ) -> list[tuple[str, str]]:
     generic = checks._scanner().GENERIC_TERMS  # leak nothing
-    return [term for term in checks.run_time_terms(env, sinter, [url, *(value for _, value in remotes)])
+    return [term for term in checks.run_time_terms(env, sinter, [url, *(value for _, value in remotes)],
+                                                   sinter_path=sinter_path)
             if term[1].lower() not in generic]
 
 
@@ -131,7 +132,7 @@ def audit_shared(sinter: Path, env: Mapping[str, str]) -> tuple[int, list[str]]:
         if url is None:
             return 1, [NO_URL]
         names = _names(sinter, env)
-        terms = _terms(sinter, env, url, _remote_urls(sinter))
+        terms = _terms(sinter, env, url, _remote_urls(sinter), sinter_path=True)
         pairs = _ls_remote(sinter, url, target=PUBLIC_REPO)
         tip = _fetch_shared(sinter, url, _heads(pairs), target=PUBLIC_REPO)
         if not any(ref != 'HEAD' for _, ref in pairs):
@@ -180,9 +181,23 @@ def _audit_commit(sinter: Path, commit: str, names: list[str], terms: list[tuple
     notes: list[str] = []
     c2, c3 = checks.content_clean(o, names, terms, [], binary_rule=False, blob_findings=cache, notes=notes,
                                   note_blobs=checks.REBUILT_FIXTURE_BLOBS if commit in rebuilt else frozenset())
-    c5 = [] if commit in rebuilt or checks.is_publish_commit(sinter, commit) else [
-        'C5 not made by publish (author, committer or Published-from line differs)']
+    if commit in rebuilt:
+        c5 = [] if _rebuilt_shape_ok(raw) else ['C5 rebuilt commit: unexpected identity or header']
+    else:
+        c5 = [] if checks.is_publish_commit(sinter, commit) else [
+            'C5 not made by publish (author, committer or Published-from line differs)']
     return [*c2, *c3, *c5], notes
+
+
+def _rebuilt_shape_ok(raw: str) -> bool:
+    """j214 M6: a rebuilt commit's headers are one tree, parents, one author, one committer; both people IDENTITY at
+    any time zone. C2/C3 read only tree and message, so no other header may carry text."""
+    head = raw.partition('\n\n')[0].split('\n')
+    labels = [line.split(' ', 1)[0] for line in head]
+    person = re.compile(re.escape(checks.IDENTITY) + r' [0-9]+ [+-][0-9]{4}')
+    people = [line.split(' ', 1)[1] for line in head if line.startswith(('author ', 'committer '))]
+    return (set(labels) <= {'tree', 'parent', 'author', 'committer'} and labels.count('tree') == 1
+            and labels.count('author') == labels.count('committer') == 1 and all(map(person.fullmatch, people)))
 
 
 def _flow(sinter: Path, url: str, names: list[str], terms: list[tuple[str, str]], *, apply: bool, canary: bool,
@@ -205,7 +220,7 @@ def _flow(sinter: Path, url: str, names: list[str], terms: list[tuple[str, str]]
     others = [ref for ref in remote if ref != 'HEAD']
     if tip is None and others:
         raise Refusal(f'Refused: the {target} is not empty ({others[0]}): a first publish needs an empty repo.')
-    c7 = checks.tip_is_publish(sinter, tip, names=names, terms=terms, identity=identity)
+    c7 = checks.tip_is_publish(sinter, tip, names=names, terms=terms, identity=identity, sinter_path=project is None)
     if c7:
         return 1, [*_check_lines('C7', c7), _recreated(shared_ref(sinter), target), NOTHING_PUSHED]
     tree, ignored = checks.build_tree(sinter, good, owner_only=None if project is None else project.owner_only)
@@ -215,7 +230,7 @@ def _flow(sinter: Path, url: str, names: list[str], terms: list[tuple[str, str]]
     gated = [] if project is None else publish_repo.gate(project, tip)  # D15 (first publish: all counts as changed)
     message = checks.publish_message(now, good)
     new = _commit(sinter, tree, tip, message, now, identity)
-    o = checks.Outgoing(sinter, new, good, tip, ignored, message, now, identity)
+    o = checks.Outgoing(sinter, new, good, tip, ignored, message, now, identity, sinter_path=project is None)
     lines, totals = _plan_lines(o, names, terms)
     lines += checks.mask_reasons(gated, names, terms)
     c2, c3 = checks.content_clean(o, names, terms, allow_binary, emails=None if project is None else project.emails,
