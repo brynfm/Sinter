@@ -335,6 +335,25 @@ def test_writing_skills_links_the_best_practices_page_and_ships_no_copy_of_it():
     assert 'writing-skills/SKILL.md' in changes and BEST_PRACTICES in changes
 
 
+LICENCE_KINDS = {'MIT License': 'MIT', 'Apache License': 'Apache-2.0'}  # first line of a LICENSE -> NOTICE's name
+
+
+def test_notice_names_every_third_party_pack_with_its_licence_and_holder():
+    # j214 small M3: a new pack, or a changed licence or holder, must reach NOTICE.
+    notice = (ROOT / 'NOTICE').read_text(encoding='utf-8')
+    lines = {line.split(':', 1)[0]: line for line in notice.splitlines() if line.startswith('third-party/')}
+    packs = sorted(path.parent.name for path in (ROOT / 'third-party').glob('*/LICENSE'))
+    assert packs and sorted(lines) == [f'third-party/{pack}' for pack in packs], sorted(lines)
+    for pack in packs:
+        licence = (ROOT / 'third-party' / pack / 'LICENSE').read_text(encoding='utf-8')
+        kind = LICENCE_KINDS.get(licence.strip().splitlines()[0].strip())
+        assert kind, f'{pack}: licence kind unknown: add its first line to LICENCE_KINDS'
+        line = lines[f'third-party/{pack}']
+        assert kind in line, (pack, kind)
+        for holder in re.findall(r'^Copyright \(c\) .+$', licence, re.M | re.I):  # MIT's holder line
+            assert holder.strip() in line, (pack, holder)
+
+
 def test_implement_calls_the_kept_tdd_skill():
     # j92 review I1: tdd is off on Claude Code (skillOverrides); implement's test-first step names the winner.
     text = (MATTPOCOCK / 'implement' / 'SKILL.md').read_text(encoding='utf-8')
