@@ -280,6 +280,8 @@ def test_the_board_header_shows_the_mode_and_the_day_only_when_autonomous(tmp_pa
     auto.write_section(folder / 'CLAUDE.md', auto.template_text())
     assert board(tmp_path).splitlines()[1] == 'mode: autonomous (no push scan) · day: auto'
     auto.install_hook(folder)
+    assert board(tmp_path).splitlines()[1] == 'mode: autonomous (no commit scan) · day: auto'  # j261
+    auto.install_hook(folder, name='commit-msg')
     assert board(tmp_path).splitlines()[1] == 'mode: autonomous · day: auto'
 
 

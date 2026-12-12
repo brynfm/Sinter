@@ -1,6 +1,6 @@
 """The autonomous mode's files in the project (j68, spec 2026-11-10 D2, D3; T3): the root CLAUDE.md's decision section,
-written from autonomous.md and removed only when unedited, and the pre-push secret scan hook (privacy_hooks' pre-push
-shim, j277 spec D7), installed, and removed only when ours. `mode_label`: the mode as `mode` and the board header show it. No command: the
+written from autonomous.md and removed only when unedited, and the scan hooks (privacy_hooks' pre-push and, j261,
+commit-msg shims, j277 spec D7), installed, and removed only when ours. `mode_label`: the mode as `mode` and the board header show it. No command: the
 switch is sessions_autonomous. Part of sessions.py, one module per area (j207)."""
 from __future__ import annotations
 
@@ -32,7 +32,11 @@ EDITED_REFUSED = 'edited by hand: run with --rewrite to replace it'
 EDITED_KEPT = 'edited by hand: remove it yourself'
 SCANNER_PATH = privacy_hooks.HOOKS_PY  # the shim runs it; pre-push with privacy off = prepush_scan's path (P15)
 HOOK_NAME = 'pre-push'
+COMMIT_HOOK = 'commit-msg'  # j261 (audit I1): mode off it scans the message for keys and listed names
+HOOK_NAMES = (HOOK_NAME, COMMIT_HOOK)
+SCAN_OF = {HOOK_NAME: 'push scan', COMMIT_HOOK: 'commit scan'}
 NO_PUSH_SCAN = ' (no push scan)'
+NO_COMMIT_SCAN = ' (no commit scan)'
 NO_GIT = ('mode autonomous needs git: the project is not a git repository, or git is missing; the pre-push secret '
           'scan cannot be installed.')
 
@@ -44,16 +48,19 @@ def template_text() -> str:
 
 def mode_label(root: Path) -> str:
     """The mode as `mode` and the board header show it: autonomous, with the CLAUDE.md section's integrity and
-    ` (no push scan)` unless our pre-push hook is in place (absent, foreign, or git cannot say). Attended with a
-    section still in CLAUDE.md (kept as edited by hand): `attended (section left)`, the section still grants (D3)."""
+    ` (no push scan)` unless our pre-push hook is in place (absent, foreign, or git cannot say), else ` (no commit
+    scan)` unless our commit-msg hook is (j261; one switch fixes both). Attended with a section still in CLAUDE.md
+    (kept as edited by hand): `attended (section left)`, the section still grants (D3)."""
     if read_mode(root) == ATTENDED:
         return f'{ATTENDED} (section left)' if section_state(root / CLAUDE_MD, '') != 'missing' else ATTENDED
     state = section_state(root / CLAUDE_MD, template_text(), _written_hash(root, WRITTEN_KEY))
     label = AUTONOMOUS if state == 'same' else f'{AUTONOMOUS} (section {state})'
-    return label if hook_state(root) == 'ours' else label + NO_PUSH_SCAN
+    if hook_state(root) != 'ours':
+        return label + NO_PUSH_SCAN
+    return label if hook_state(root, COMMIT_HOOK) == 'ours' else label + NO_COMMIT_SCAN
 
 
-# -- the pre-push hook (j68 T3) ------------------------------------------------------------------------------------
+# -- the scan hooks: pre-push (j68 T3), commit-msg (j261) ------------------------------------------------------------------------------------
 
 
 def hooks_dir(project: Path) -> Path | None:
@@ -67,42 +74,43 @@ def hooks_dir(project: Path) -> Path | None:
     return (project / path).resolve() if done.returncode == 0 and path else None
 
 
-def chain_line(project: Path | None = None) -> str:
-    """The lines a foreign pre-push hook takes, right after its shebang, to run the scan first (final review I4): git's
-    ref lines read once, fed to the scan, then to the hook's own work (git-lfs reads them). A hooks folder in the work
-    tree or shared with other repos takes the guarded line instead (a clone or repo without the shim pushes as before)."""
+def chain_line(project: Path | None = None, name: str = HOOK_NAME) -> str:
+    """The lines a foreign hook takes, right after its shebang, to run the scan first (final review I4): pre-push reads
+    git's ref lines once, feeds them to the scan, then to the hook's own work (git-lfs reads them). A hooks folder in
+    the work tree or shared with other repos takes the guarded line instead (a clone or repo without the shim works as
+    before)."""
     try:
         guarded = project is not None and privacy_hooks.place_of(project).guarded
     except privacy_hooks.HooksRefused:
         guarded = False
-    return (privacy_hooks.guard_block if guarded else privacy_hooks.chain_block)(HOOK_NAME)
+    return (privacy_hooks.guard_block if guarded else privacy_hooks.chain_block)(name)
 
 
-def hook_file(project: Path) -> Path:
-    """The pre-push file that takes the scan's lines (husky v9: `.husky/pre-push`, not its generated `.husky/_`)."""
+def hook_file(project: Path, name: str = HOOK_NAME) -> Path:
+    """The hook file that takes the scan's lines (husky v9: `.husky/<name>`, not its generated `.husky/_`)."""
     try:
-        return privacy_hooks.place_of(project).scripts / HOOK_NAME
+        return privacy_hooks.place_of(project).scripts / name
     except privacy_hooks.HooksRefused:
-        return (hooks_dir(project) or project / '.git' / 'hooks') / HOOK_NAME
+        return (hooks_dir(project) or project / '.git' / 'hooks') / name
 
 
-def hook_state(project: Path) -> str:
-    """`ours` (git runs our pre-push shim: as the hook, or through our chain or guarded line), `foreign`, `absent` or
-    `unknown` (git cannot say where hooks live)."""
+def hook_state(project: Path, name: str = HOOK_NAME) -> str:
+    """`ours` (git runs our shim for `name`: as the hook, or through our chain or guarded line), `foreign`, `absent`
+    or `unknown` (git cannot say where hooks live)."""
     if hooks_dir(project) is None:
         return 'unknown'
     try:
-        return privacy_hooks.hook_state(project, HOOK_NAME)
+        return privacy_hooks.hook_state(project, name)
     except privacy_hooks.HooksRefused:
         return 'unknown'
 
 
-def install_hook(project: Path, scanner: Path = SCANNER_PATH) -> str:
-    """`installed` (the pre-push shim, new or ours rewritten), `foreign`: another hook is there and is never changed
+def install_hook(project: Path, scanner: Path = SCANNER_PATH, name: str = HOOK_NAME) -> str:
+    """`installed` (the shim for `name`, new or ours rewritten), `foreign`: another hook is there and is never changed
     here (chain_line shows the lines to add), or `shared`: the hooks folder is other repos' too, nothing written
-    (chain_line shows the guarded lines). A work-tree hooks folder with no pre-push gets the guarded one (it
+    (chain_line shows the guarded lines). A work-tree hooks folder with no such hook gets the guarded one (it
     overwrites nothing). Refusal: git cannot say where hooks live, Python or the hooks script missing, a file changed
-    while installing. P15: privacy off gains no commit hook, so pre-push only."""
+    while installing. Privacy off gains no pre-commit (P15); commit-msg scans the message mode off (j261)."""
     if hooks_dir(project) is None:
         raise Refusal(NO_GIT)
     declined: list[privacy_hooks.Change] = []
@@ -113,7 +121,7 @@ def install_hook(project: Path, scanner: Path = SCANNER_PATH) -> str:
         declined.append(change)
         return False
     try:
-        said = privacy_hooks.install(project, new_file_only, hooks=(HOOK_NAME,), hooks_py=scanner)
+        said = privacy_hooks.install(project, new_file_only, hooks=(name,), hooks_py=scanner)
     except privacy_hooks.NotShell:
         return 'foreign'
     except privacy_hooks.SharedHooks:
@@ -127,31 +135,31 @@ def install_hook(project: Path, scanner: Path = SCANNER_PATH) -> str:
 
 
 def _privacy_keeps(project: Path) -> bool:
-    """Privacy mode on (or privacy.json unreadable: fail closed) keeps the pre-push shim when autonomous goes."""
+    """Privacy mode on (or privacy.json unreadable: fail closed) keeps the scan shims when autonomous goes."""
     try:
         return mode_of(read_config(project))
     except ConfigUnreadable:
         return True
 
 
-def remove_hook(project: Path) -> str:
-    """`removed` when ours was there (our shim goes, our chain lines leave a foreign hook); `unknown` when git cannot
-    say where hooks live, a file changed while removing, or git still runs ours (lines pasted by hand, a shared folder
-    or a link kept); else `none` (absent, foreign, or privacy mode keeps it). A guarded line in a work-tree hook
-    stays: it passes without the shim."""
+def remove_hook(project: Path, hooks: tuple[str, ...] = HOOK_NAMES) -> str:
+    """`removed` when one of ours was there (our shim goes, our chain lines leave a foreign hook); `unknown` when git
+    cannot say where hooks live, a file changed while removing, or git still runs one of ours (lines pasted by hand, a
+    shared folder or a link kept); else `none` (absent, foreign, or privacy mode keeps them). A guarded line in a
+    work-tree hook stays: it passes without the shim."""
     if hooks_dir(project) is None:
         return 'unknown'
     if _privacy_keeps(project):
         return 'none'
     try:
-        was = privacy_hooks.hook_state(project, HOOK_NAME)
-        said = privacy_hooks.uninstall(project, hooks=(HOOK_NAME,))
+        was = [name for name in hooks if privacy_hooks.hook_state(project, name) == 'ours']
+        said = privacy_hooks.uninstall(project, hooks=hooks)
         if any(line.endswith(privacy_hooks.CHANGED) for line in said) or \
-                privacy_hooks.hook_state(project, HOOK_NAME) == 'ours':
+                any(privacy_hooks.hook_state(project, name) == 'ours' for name in hooks):
             return 'unknown'
     except privacy_hooks.HooksRefused:
         return 'unknown'
-    return 'removed' if was == 'ours' else 'none'
+    return 'removed' if was else 'none'
 
 
 def _normal(text: str) -> list[str]:

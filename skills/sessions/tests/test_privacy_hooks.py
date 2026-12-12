@@ -511,12 +511,42 @@ def test_mode_off_pre_push_ref_name_with_name(repo, capsys):
     assert 'refs/heads/feature-*** (ref name): private name' in told(capsys)
 
 
-def test_mode_off_commit_hooks_pass(repo, tmp_path, capsys):
+def test_mode_off_pre_commit_passes_commit_msg_scans(repo, tmp_path, capsys):
+    """j261 (audit I1): mode off, pre-commit passes (P15); commit-msg scans the message as mode-off pre-push does:
+    keys always, names from every list present."""
     change_config(repo, mode=False)
     stage(repo, 'notes.md', 'Quillon\n')
     assert privacy_hooks.pre_commit(repo) == 0
-    assert privacy_hooks.commit_msg(repo, message_file(tmp_path, 'Quillon\n')) == 0
     assert told(capsys) == ''
+    assert privacy_hooks.commit_msg(repo, message_file(tmp_path, 'Fix\n\nasked by Quillon\n')) == 1
+    assert 'private name at line 3' in told(capsys)
+    assert privacy_hooks.commit_msg(repo, message_file(tmp_path, f'Fix\n\nkey {KEY}\n')) == 1
+    assert 'AWS access key at line 3' in told(capsys)
+    cut = f'Fix\n# ------------------------ >8 ------------------------\ndiff --git a/x b/x\n+{KEY} Quillon\n'
+    assert privacy_hooks.commit_msg(repo, message_file(tmp_path, cut)) == 0  # commit -v: the diff is no message
+    assert privacy_hooks.commit_msg(repo, message_file(tmp_path, 'Fix the scan\n')) == 0
+    assert told(capsys) == ''
+
+
+def test_mode_off_commit_msg_list_unreadable_refuses(repo, tmp_path, capsys):
+    change_config(repo, mode=False)
+    user_list(tmp_path).unlink()
+    user_list(tmp_path).mkdir()
+    assert privacy_hooks.commit_msg(repo, message_file(tmp_path, 'Fix\n')) == 2
+    assert str(user_list(tmp_path)) in told(capsys)
+    user_list(tmp_path).rmdir()
+    assert privacy_hooks.commit_msg(repo, message_file(tmp_path, 'Quillon\n')) == 0  # absent: no user names
+
+
+def test_mode_off_git_runs_the_autonomous_commit_msg_hook(repo):
+    """j261: the commit-msg shim mode autonomous installs refuses a listed name in a real `git commit`."""
+    change_config(repo, mode=False)
+    assert auto.install_hook(repo, name='commit-msg') == 'installed'
+    stage(repo, 'notes.md', 'clean\n')
+    refused = subprocess.run(['git', 'commit', '-m', 'about moraine'], cwd=repo, capture_output=True)
+    assert refused.returncode == 1 and b'private name at line 1' in refused.stderr
+    assert b'moraine' not in refused.stderr.lower()
+    assert subprocess.run(['git', 'commit', '-qam', 'tidy'], cwd=repo, capture_output=True).returncode == 0
 
 
 def test_hook_refuses_corrupt_config(repo, tmp_path, capsys):

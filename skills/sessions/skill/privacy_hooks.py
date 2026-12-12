@@ -4,8 +4,8 @@ run-time term, identity value or key (D20): masked path, line, kind, `U<n>`/`P<n
 path (its fix needs it).
 
 The shim (T6, privacy_hooks_install: installed there, its names re-exported here) runs `python privacy_hooks.py <hook>
-[git's arguments]` in the repo; prepush_scan's entry calls pre_push. privacy.json absent or `mode` false: the commit
-hooks pass, pre-push runs prepush_scan's path (P15). Stdlib plus privacy_* / outside_hook_privacy / prepush_scan only:
+[git's arguments]` in the repo; prepush_scan's entry calls pre_push. privacy.json absent or `mode` false: pre-commit
+passes, commit-msg and pre-push run prepush_scan's mode-off scan (P15; commit-msg j261). Stdlib plus privacy_* / outside_hook_privacy / prepush_scan only:
 never a sessions module."""
 from __future__ import annotations
 
@@ -53,15 +53,15 @@ def commit_msg(root: Path, message_file: Path) -> int:
     (`--author` reaches only this hook)."""
     scope = None
     try:
-        if not mode_of(read_config(root)):
-            return 0
-        scope = scope_of(root, os.environ)
         data = Path(message_file).read_bytes()
         cut = SCISSORS.search(data)
         if cut is not None and VERBOSE_DIFF.search(data, cut.end()) is None:  # no diff below: git keeps it all
             cut = None
-        found = [replace(finding, path='commit message')
-                 for finding in scan_text('', data[:cut.start()] if cut else data, scope.matcher, scope.terms)]
+        kept = data[:cut.start()] if cut else data
+        if not mode_of(read_config(root)):  # j261: keys and present lists, as mode-off pre-push
+            return prepush_scan.run_message(root, kept)
+        scope = scope_of(root, os.environ)
+        found = [replace(finding, path='commit message') for finding in scan_text('', kept, scope.matcher, scope.terms)]
         found += _identity(root)
     except Exception as error:
         return _failed('commit-msg', error, scope)

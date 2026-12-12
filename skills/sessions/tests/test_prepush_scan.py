@@ -321,12 +321,18 @@ def test_mode_autonomous_installs_and_attended_removes(repo, capsys):
     assert cli(root, 'mode', 'autonomous') == 0
     assert capsys.readouterr().out == 'mode: autonomous\nstart 08:00, no share: the week is not gated\n'
     assert auto.hook_state(folder) == 'ours' and auto.mode_label(folder) == 'autonomous'
+    message_hook = folder / '.git' / 'hooks' / 'commit-msg'  # j261 (audit I1): the commit scan beside the push scan
+    assert auto.hook_state(folder, 'commit-msg') == 'ours'
+    assert 'exec "$py" "$hooks" commit-msg "$@"' in message_hook.read_text(encoding='utf-8').split('\n')
+    message_hook.unlink()
+    assert auto.mode_label(folder) == 'autonomous (no commit scan)'
     hook.unlink()
     assert auto.mode_label(folder) == 'autonomous (no push scan)'
     assert cli(root, 'mode', 'autonomous') == 0
+    assert auto.mode_label(folder) == 'autonomous' and message_hook.is_file()
     assert cli(root, 'mode', 'attended') == 0
     assert capsys.readouterr().out.endswith('mode: attended\n')
-    assert not hook.exists()
+    assert not hook.exists() and not message_hook.exists()
 
 
 def test_a_foreign_hook_is_kept_and_the_chaining_shown(repo, capsys):
