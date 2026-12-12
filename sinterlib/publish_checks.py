@@ -525,6 +525,18 @@ def mask_reasons(reasons: Sequence[str], names: Sequence[str] = (),
     return [_shown(reason, scanner, lists) for reason in reasons]
 
 
+def blob_name_hits(data: bytes, names: Sequence[str]) -> list[str] | None:
+    """None for plain UTF-8 text with no NUL (the caller reads it); else where one blob holds a listed name, as C2
+    reads it (UTF-16 readings, zip and gzip members): `''` = the blob, `!member`, ` (unpacked)`; names masked (D20).
+    pack's binaries (j261, audit M6)."""
+    if _kind(data) == TEXT and b'\x00' not in data:
+        return None
+    scanner = _scanner()
+    lists = _lists(list(names), [], scanner)
+    found, _ = _scan_blob(scanner, data, lists)
+    return list(dict.fromkeys(_shown(suffix, scanner, lists) for suffix, _, kind in found if kind == 'private name'))
+
+
 BlobScan = tuple[list[tuple[str, int | None, str]], str]  # ((where suffix, line, kind) per finding, content state)
 
 

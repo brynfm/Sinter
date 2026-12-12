@@ -294,7 +294,6 @@ def test_a_shipped_file_holding_a_private_name_stops_the_pack_and_says_which(tmp
 def test_a_private_name_counts_as_a_whole_word_in_every_tracked_text_file(tmp_path):
     folder = repo(tmp_path)
     (folder / 'rules/one.md').write_text('trustapp and rustapp5 are other words.\n', encoding='utf-8')
-    (folder / 'mods/guard/hook.py').write_bytes(b'\0binary rustapp\n')
     git(folder, 'add', '-A')
     git(folder, 'commit', '-q', '-m', 'two')
     names_file(folder, 'rustapp\n')
@@ -303,6 +302,29 @@ def test_a_private_name_counts_as_a_whole_word_in_every_tracked_text_file(tmp_pa
     git(folder, 'add', '-A')
     git(folder, 'commit', '-q', '-m', 'three')
     assert pack.private_hits(folder) == ['tests/test_sinter.py: rustapp']
+
+
+def test_binaries_and_archive_members_are_read_as_publish_reads_them(tmp_path):
+    """j261 (audit M6): a file with a NUL byte, a zip member, a gzip are scanned (publish_checks' blob scan); the
+    finding never shows the name."""
+    import gzip
+    import io
+    folder = repo(tmp_path)
+    (folder / 'mods/guard/hook.py').write_bytes(b'\0binary rustapp\n')
+    packed = io.BytesIO()
+    with zipfile.ZipFile(packed, 'w', zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr('inner/notes.txt', 'made by Rustapp\n')
+    (folder / 'rules/bundle.zip').write_bytes(packed.getvalue())
+    (folder / 'rules/log.gz').write_bytes(gzip.compress(b'rustapp was here\n'))
+    (folder / 'rules/clean.bin').write_bytes(b'\0\x01 nothing listed\n')
+    git(folder, 'add', '-A')
+    git(folder, 'commit', '-q', '-m', 'two')
+    names_file(folder, 'rustapp\n')
+    hits = pack.private_hits(folder)
+    assert hits == ['mods/guard/hook.py: private name', 'rules/bundle.zip!inner/notes.txt: private name',
+                    'rules/log.gz (unpacked): private name']
+    with pytest.raises(config.Refusal):
+        pack.pack(folder, tmp_path / 'out', NOW)
 
 
 def test_private_hits_skip_publish_ignored(tmp_path):

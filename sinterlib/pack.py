@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from sinterlib import process
+from sinterlib import process, publish_checks
 from sinterlib.config import Refusal, posix
 
 GIT_TIMEOUT_S = 120  # an archive of the whole repo; local only
@@ -135,7 +135,8 @@ def unchecked_note(sinter: Path) -> list[str]:
 
 def private_hits(sinter: Path) -> list[str]:
     """`path: name` for each tracked file holding a listed name (j7): a clone holds them all, so export-ignore is no
-    shelter. Binaries skipped. Paths marked publish-ignore (docs/, never published; spec D7) are skipped: the private
+    shelter. A binary or archive is read as publish reads it (publish_checks.blob_name_hits; j261, audit M6), its hit
+    named `path: private name`. Paths marked publish-ignore (docs/, never published; spec D7) are skipped: the private
     repo may name names there."""
     names = _names(sinter)
     if not names:
@@ -152,9 +153,12 @@ def private_hits(sinter: Path) -> list[str]:
             raw = (sinter / path).read_bytes()
         except OSError:
             continue
-        if b'\0' not in raw:
-            found = pattern.findall(raw.decode('utf-8', 'replace'))
-            hits += [f'{path}: {name}' for name in sorted({each.lower() for each in found})]
+        binary = publish_checks.blob_name_hits(raw, names)
+        if binary is not None:
+            hits += [f'{path}{where}: private name' for where in binary]
+            continue
+        found = pattern.findall(raw.decode('utf-8', 'replace'))
+        hits += [f'{path}: {name}' for name in sorted({each.lower() for each in found})]
     return hits
 
 
