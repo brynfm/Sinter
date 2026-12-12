@@ -10,5 +10,5 @@ The user's own stop, pause or wrap-up is obeyed at once, whatever the reason, us
 rule): no second ask. Never stop on your own for usage, pace or a reset to come: only the user's word, a hard limit or
 the paid-credit guard stops work.
 
-The session set is not a method choice: never trimmed for cost. Why: README.md, "Is it worth installing?".
+The session set is not a method choice: never trimmed for cost. Why: WHY.md, "What the session team costs and buys".
 
