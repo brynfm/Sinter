@@ -100,6 +100,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_resolve            name -> session: the resolver, a merged session's retired names (j219)
     sessions_park               parks: the data a parked session is read from (j55)
     sessions_workload           each session's work and ready counts; open me (j161)
+    sessions_placement          offline preview of job requirements against a local session binding and host capabilities
     sessions_reopen             reopen files read: an ask's held place, failed reopens, why one did not start (j427)
     sessions_mode               autonomous mode's store: the switch, day start, shares of the week (j68)
     sessions_state_dir          setup --state-dir: the state outside .claude, linked
