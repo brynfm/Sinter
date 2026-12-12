@@ -1,11 +1,11 @@
 """j172 D3/D4: the proven branch `good`. A canary's clean install moves local `good` to the commit it installed (fast-
 forward only); other machines install only what origin/good holds, else --unproven. Every git call for it lives here.
-Never fetches, never pushes: sharing is the user's `python sinter.py publish`."""
+Never fetches, never pushes: sharing is the maintainer's `python sinter.py publish`."""
 import subprocess
 from pathlib import Path
 
 from sinterlib.config import CLAUDE
-from sinterlib.old_names import OLD_PROVEN_REFLOG
+from sinterlib.old_names import OLD_PROVEN_REFLOG, OLD_SHARED_URL_KEY
 
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 GIT_TIMEOUT_SECONDS = 10
@@ -13,7 +13,9 @@ GOOD = 'refs/heads/good'
 ORIGIN_MAIN = 'refs/remotes/origin/main'  # full names: a local branch called origin/main never stands in
 ORIGIN_GOOD = 'refs/remotes/origin/good'
 NOT_PROVEN = 'Not proven: this tree is not on origin/main (push, then install again).'
-PROVEN = 'Proven: good = {short} (publish it: python sinter.py publish).'
+PROVEN = 'Proven: good = {short}.'
+PUBLISH_HINT = ' Publish it: python sinter.py publish.'  # j214 M8: only where the public URL is set (the maintainer)
+SHARED_URL_KEY = 'sinter.sharedUrl'  # = prepush_scan.SHARED_URL_KEY (test_proven pins it): publish's URL key
 KEPT = 'Proven: {short}; good stays at {good} (it moves only forward).'
 NOT_MOVED = 'Proven: {short}; good not moved: {reason}'
 UNPROVEN = ('Not yet installed cleanly on the canary machine: {head}. Proven: origin/good = {good}{behind}. Fetch it: '
@@ -110,7 +112,7 @@ def _move_good(sinter: Path, commit: str) -> str:
     found = own_commits(sinter, f'{GOOD}^{{commit}}')
     old = found[0] if found else None
     if old == commit:
-        return PROVEN.format(short=short(commit))
+        return _proven_line(sinter, commit)
     forward = True if old is None else _is_ancestor(sinter, old, commit)
     if forward is None:
         return NOT_MOVED.format(short=short(commit), reason=f'git could not compare {short(old)} and {short(commit)}.')
@@ -120,6 +122,16 @@ def _move_good(sinter: Path, commit: str) -> str:
     if done is None or done.returncode != 0:
         said = done.stderr.decode(errors='replace').strip().splitlines() if done is not None else []
         return NOT_MOVED.format(short=short(commit), reason=said[0] if said else 'git did not run or did not finish.')
+    return _proven_line(sinter, commit)
+
+
+def _proven_line(sinter: Path, commit: str) -> str:
+    """PROVEN, plus the publish hint where publish has a URL (read as publish.shared_url reads it: the first key that
+    is set decides, blank = none). A stranger's canary has none: publish authors as the maintainer."""
+    for key in (SHARED_URL_KEY, OLD_SHARED_URL_KEY):
+        done = _git(sinter, 'config', '--local', '--get-all', key)
+        if done is not None and done.returncode == 0 and done.stdout:
+            return PROVEN.format(short=short(commit)) + (PUBLISH_HINT if done.stdout.strip() else '')
     return PROVEN.format(short=short(commit))
 
 

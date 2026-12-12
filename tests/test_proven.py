@@ -100,7 +100,7 @@ def prove(repo, canary=True, harness=config.CLAUDE, dirty=(), extensions_failed=
 
 
 def proven_line(sha: str) -> str:
-    return f'Proven: good = {sha[:7]} (publish it: python sinter.py publish).'
+    return f'Proven: good = {sha[:7]}.'
 
 
 # D2: the canary key.
@@ -141,6 +141,21 @@ def test_a_tree_equal_to_origin_main_proves_origin_main_and_creates_good(tmp_pat
     assert ref(repo, 'HEAD') != one
     assert prove(repo) == [proven_line(one)]
     assert ref(repo, 'refs/heads/good') == one
+
+
+def test_the_publish_hint_shows_only_where_the_public_url_is_set(tmp_path):
+    """j214 final M8: publish is the maintainer's command (it authors as IDENTITY); a stranger's canary is never told
+    to publish. sinter.sharedUrl (or the old key) set -> the hint."""
+    from sinterlib import publish_checks
+    assert proven.SHARED_URL_KEY == publish_checks._prepush().SHARED_URL_KEY
+    repo, one = new_repo(tmp_path / 'Sinter')
+    git(repo, 'config', '--local', proven.SHARED_URL_KEY, '')  # blank = unset, as publish reads it
+    assert prove(repo) == [proven_line(one)]
+    for key in (proven.SHARED_URL_KEY, proven.OLD_SHARED_URL_KEY):
+        git(repo, 'config', '--local', '--unset-all', proven.SHARED_URL_KEY, check=False)
+        git(repo, 'config', '--local', key, str(tmp_path / 'public.git'))
+        assert prove(repo) == [proven_line(one) + ' Publish it: python sinter.py publish.'], key
+        git(repo, 'config', '--local', '--unset-all', key)
 
 
 def test_head_behind_origin_main_proves_head(tmp_path):
