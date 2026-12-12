@@ -8,7 +8,7 @@ the sinter dev window removes it.
 ## Your steps
 
 1. In the sinter dev window, type `yes`. It installs the probe and tells you when it is done.
-2. Open Antigravity and start a new chat in the folder `C:/Dev/Sinter`.
+2. Open Antigravity and start a new chat in the folder `{sinter}`.
 3. Open the Automations dashboard in Antigravity. Find the helper named `Sinter probe` and switch it on. The agent
    cannot do this for you.
 4. Add this allow rule in Antigravity's permission settings (the list of commands it may run without asking):

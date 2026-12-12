@@ -253,6 +253,8 @@ def test_prompt_and_sidecar_are_filled(tmp_path):
     assert f'command({PYTHON} {sessions})' in prompt and f'{PYTHON} --version' in prompt
     assert 'sinter-probe-deny.txt' in prompt and '{' not in prompt.replace('{}', '')
     assert prompt.startswith('<!-- Follows ')  # names the doc it follows
+    template = (Path(ROOT) / 'harness' / 'antigravity' / 'probe' / 'PROMPT.md').read_text(encoding='utf-8')
+    assert '{sinter}' in template and ':/' not in template  # j261 audit M3: no owner path in shipped text
     sidecar = json.loads(files[tmp_path / '.gemini' / 'config' / 'sidecars' / 'sinter-probe' / 'sidecar.json'])
     assert sidecar['command'] == PYTHON and sidecar['args'][0] == '-B'  # no __pycache__ beside the installed files
     assert sidecar['args'][1].endswith('sinter-probe/probe_sidecar.py')
