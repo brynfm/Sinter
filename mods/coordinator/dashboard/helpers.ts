@@ -231,6 +231,19 @@ const agentBoxes = (count: number | null | undefined): number =>
   Math.max(0, Math.min(AGENT_BOXES_MOST, Math.floor(Number(count) || 0)))
 const agentsText = (count: number | null | undefined): string =>
   !count || count < 1 ? '' : `${count} agent${count === 1 ? '' : 's'} running`
+// j475: a background task's line under its session (board.ts BackgroundLine): running -> kind, what, how long;
+// ended -> how, what, how long it ran, how long ago. A bad stamp drops its part.
+const backgroundLineText = (line: BackgroundLine, now: number): { text: string; tone: string } => {
+  const since = ms(line.since)
+  if (line.state === 'running')
+    return { text: `${line.kind}: ${line.what}${Number.isFinite(since) ? ` · ${span((now - since) / 60_000)}` : ''}`, tone: 'on' }
+  const ended = ms(line.endedAt)
+  const ran = Number.isFinite(since) && Number.isFinite(ended) ? ` · ran ${span((ended - since) / 60_000)}` : ''
+  const ago = Number.isFinite(ended) ? ` · ${span((now - ended) / 60_000)} ago` : ''
+  return { text: `${line.state}: ${line.what}${ran}${ago}`, tone: line.state === 'failed' ? 'warn' : 'dim' }
+}
+// One hollow box per running background task under its session's bar, after its agents' boxes (j475).
+const backgroundBoxes = agentBoxes
 const agentsTotal = (board: Board): number =>
   board.sessions.reduce((sum, s) => sum + (s.agents || 0), 0) + (board.coordinator && board.coordinator.running ? board.coordinator.agents || 0 : 0)
 

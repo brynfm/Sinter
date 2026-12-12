@@ -12,7 +12,7 @@ if (typeof module === 'object' && module.exports)
     doingOf,
     spaceGroups, boardView, foldKey,
     signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
-    accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, gaugeFableText, fableMarkView, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, usageItems, readoutWords, placeWhy, placeHolders, agEntries, agBlock, piEntries, piBlock,
+    accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, gaugeFableText, fableMarkView, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, backgroundLineText, backgroundBoxes, usageItems, readoutWords, placeWhy, placeHolders, agEntries, agBlock, piEntries, piBlock,
     stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD, GRAPH_FLOOR, closedColumns, openMeText, canCloseMark, unseenMark, closeControl,
     jobsByStage, jobsBySession, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
     jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,

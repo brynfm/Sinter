@@ -234,6 +234,19 @@ const agentBoxes = (count                           )         =>
   Math.max(0, Math.min(AGENT_BOXES_MOST, Math.floor(Number(count) || 0)))
 const agentsText = (count                           )         =>
   !count || count < 1 ? '' : `${count} agent${count === 1 ? '' : 's'} running`
+// j475: a background task's line under its session (board.ts BackgroundLine): running -> kind, what, how long;
+// ended -> how, what, how long it ran, how long ago. A bad stamp drops its part.
+const backgroundLineText = (line                , now        )                                 => {
+  const since = ms(line.since)
+  if (line.state === 'running')
+    return { text: `${line.kind}: ${line.what}${Number.isFinite(since) ? ` · ${span((now - since) / 60_000)}` : ''}`, tone: 'on' }
+  const ended = ms(line.endedAt)
+  const ran = Number.isFinite(since) && Number.isFinite(ended) ? ` · ran ${span((ended - since) / 60_000)}` : ''
+  const ago = Number.isFinite(ended) ? ` · ${span((now - ended) / 60_000)} ago` : ''
+  return { text: `${line.state}: ${line.what}${ran}${ago}`, tone: line.state === 'failed' ? 'warn' : 'dim' }
+}
+// One hollow box per running background task under its session's bar, after its agents' boxes (j475).
+const backgroundBoxes = agentBoxes
 const agentsTotal = (board       )         =>
   board.sessions.reduce((sum, s) => sum + (s.agents || 0), 0) + (board.coordinator && board.coordinator.running ? board.coordinator.agents || 0 : 0)
 
@@ -1154,6 +1167,7 @@ const renderPiSpend = (board                          )       => {
 
 const bars = new Map                     () // session id -> its column
 const closedIds = new Set        () // the columns drawn as closed now: a click reopens (side bar) rather than opens
+const drawnBoxes = new WeakMap                     () // a column's boxes as drawn: agents+background (j475)
 const agentCols = new Map                     () // session id -> its agents' column, in the strip under the graph
 
 // Why a session holds one of the day's places: the capped columns' meaning, and the readout's words for one.
@@ -1204,10 +1218,14 @@ const agentColOf = (id        , name               )              => {
   }
   return col
 }
-const setAgents = (col             , id        , count                    , coordinator         )              => {
+const setAgents = (col             , id        , count                    , coordinator         , background = 0)              => {
   col.className = `agent-col${coordinator ? ' coordinator' : ''}${pointed === id ? ' pointed' : ''}`
   const boxes = agentBoxes(count)
-  if (col.childElementCount !== boxes) col.replaceChildren(...Array.from({ length: boxes }, () => h('i')))
+  const hollow = Math.min(backgroundBoxes(background), AGENT_BOXES_MOST - boxes) // j475: its background tasks, after
+  if (drawnBoxes.get(col) !== `${boxes}+${hollow}`) {
+    drawnBoxes.set(col, `${boxes}+${hollow}`)
+    col.replaceChildren(...Array.from({ length: boxes }, () => h('i')), ...Array.from({ length: hollow }, () => h('i.bg')))
+  }
   return col
 }
 
@@ -1226,7 +1244,7 @@ const renderGraph = (board              , needs        )       => {
     setColumn(bar, co)
     bar.setAttribute('aria-label', `${co.name}, the coordinator, counted in nothing${agents ? `, ${agentsText(agents)}` : ''}`)
     box.append(bar)
-    if (strip) strip.append(setAgents(agentColOf(co.id, co.name), co.id, agents, true))
+    if (strip) strip.append(setAgents(agentColOf(co.id, co.name), co.id, agents, true, board && board.coordinator ? board.coordinator.backgroundRunning : 0))
   }
   if (board) list.forEach((s, index) => {
     seen.add(s.id)
@@ -1239,7 +1257,7 @@ const renderGraph = (board              , needs        )       => {
     const { st, what } = describe(s, board)
     bar.setAttribute('aria-label', `${nameOf(s)}, ${st.text}${s.place ? `, ${placeWhy(s)}` : ''}${s.agents ? `, ${agentsText(s.agents)}` : ''}${what ? `, ${what}` : ''}`)
     box.append(bar) // in order; an existing column moves and keeps its transition
-    if (strip) strip.append(setAgents(agentColOf(s.id, s.name), s.id, s.agents, false))
+    if (strip) strip.append(setAgents(agentColOf(s.id, s.name), s.id, s.agents, false, s.backgroundRunning))
   })
   // A closed bar carries the reopen click for a row with a session file. A stale-opening row with a file has started,
   // so that click is right; a did-not-start row has no file and never reaches closedColumns (j404 review M4).
@@ -2232,6 +2250,10 @@ const sessionRow = (s              , board       , changed             , showSpa
   return h(classes, { id: `row-${s.id}`, onclick }, ...top,
     h('div.row-body', {},
       park !== null ? h('p.parked', {}, h('span.dim', {}, 'Parked: '), park) : null,
+      ...(s.background || []).map(line => { // j475: what it waits on while it looks idle
+        const shown = backgroundLineText(line, Date.now())
+        return h(`p.bg.${shown.tone}`, { title: `Background ${line.kind}: ${line.what}` }, shown.text)
+      }),
       s.state === 'waiting' ? h('p.question', {}, h('span.dim', {}, 'Waiting for: '), s.waitingFor || 'your answer in its window') : null,
       status && status.stuck ? h('p.question', {}, h('span.dim', {}, stuckLabel(status)), status.stuck) : null,
       doingOf(status) ? h('p.doing', {}, ...withHandle(doingOf(status))) : null,
@@ -2679,7 +2701,7 @@ if (typeof module === 'object' && module.exports)
     doingOf,
     spaceGroups, boardView, foldKey,
     signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
-    accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, gaugeFableText, fableMarkView, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, usageItems, readoutWords, placeWhy, placeHolders, agEntries, agBlock, piEntries, piBlock,
+    accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, gaugeFableText, fableMarkView, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, backgroundLineText, backgroundBoxes, usageItems, readoutWords, placeWhy, placeHolders, agEntries, agBlock, piEntries, piBlock,
     stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD, GRAPH_FLOOR, closedColumns, openMeText, canCloseMark, unseenMark, closeControl,
     jobsByStage, jobsBySession, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
     jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,

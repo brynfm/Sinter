@@ -81,7 +81,7 @@ def test_the_coordinator_is_described_apart_and_the_caller_knows_whether_it_is_i
     assert board_json(tmp_path)['caller'] == {'name': 'guns', 'id': SID_A, 'isCoordinator': False}
 
 
-GRAPH_KEYS = ('isBusy', 'idleMinutes', 'context', 'cold', 'warmUntil', 'agents')
+GRAPH_KEYS = ('isBusy', 'idleMinutes', 'context', 'cold', 'warmUntil', 'agents', 'background', 'backgroundRunning')
 
 
 def test_the_coordinator_carries_what_a_sessions_bar_is_drawn_from_as_its_row_would(tmp_path):
@@ -109,7 +109,8 @@ def test_a_coordinator_not_running_is_named_and_marked_so(tmp_path):
     data = board_json(tmp_path)
     assert data['coordinator']['running'] is False and data['coordinator']['state'] is None
     assert {key: data['coordinator'][key] for key in GRAPH_KEYS} == {
-        'isBusy': False, 'idleMinutes': None, 'context': None, 'cold': False, 'warmUntil': None, 'agents': 0}
+        'isBusy': False, 'idleMinutes': None, 'context': None, 'cold': False, 'warmUntil': None, 'agents': 0,
+        'background': [], 'backgroundRunning': 0}
 
 
 def test_the_day_and_each_sessions_clearance_and_whether_it_counts_as_working(tmp_path):

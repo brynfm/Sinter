@@ -393,6 +393,7 @@ button { font: inherit; color: inherit; }
 }
 .agent-col.coordinator { margin-right: 6px; }
 .agent-col > i { flex: 0 1 4px; min-height: 2px; background: var(--accent); border-radius: 1px; }
+.agent-col > i.bg { background: transparent; box-shadow: inset 0 0 0 1px var(--accent); } /* j475: a background task */
 .agent-col:hover > i, .agent-col.pointed > i { filter: brightness(1.25); }
 
 .readout {
@@ -638,6 +639,11 @@ input.cap { width: 7em; } /* j417 Set cap: room for 10000.00 in a narrow side ba
 }
 .question { margin-top: var(--space-1); color: var(--text); overflow-wrap: anywhere; }
 p.parked { margin-top: var(--space-1); color: var(--amber); overflow-wrap: anywhere; } /* j55: a parked session's why, by, since */
+/* j475: a background task under its session: running in the accent, failed amber, else dim. */
+p.bg { margin-top: var(--space-1); overflow-wrap: anywhere; }
+p.bg.on { color: var(--accent); }
+p.bg.warn { color: var(--amber); }
+p.bg.dim { color: var(--text-dim); }
 
 /* A command a session asks you to run (sessions.py ask): in the side bar a button that types it, unrun, into the
    session's terminal; on the browser page the command alone. */

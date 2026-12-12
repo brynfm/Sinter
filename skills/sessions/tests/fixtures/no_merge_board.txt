@@ -92,6 +92,8 @@ VFX: closed, 1 held
  "coordinator": {
   "agents": 0,
   "asks": [],
+  "background": [],
+  "backgroundRunning": 0,
   "cold": false,
   "context": null,
   "fableMark": null,
@@ -565,6 +567,8 @@ VFX: closed, 1 held
      "why": "Question 1?"
     }
    ],
+   "background": [],
+   "backgroundRunning": 0,
    "canClose": false,
    "cleared": null,
    "closeByCoordinator": false,
