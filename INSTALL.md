@@ -34,12 +34,13 @@ Terms used on this page:
 2. Clone Sinter or unpack its zip into a folder you choose. The README's rule and default for that folder apply.
 3. `python "<sinter>/sinter.py" install --machine <kind> --root "<folder>"` shows the plan and writes nothing. `<kind>`
    names one of Sinter's machine lists, and `<folder>` is your projects folder, which must exist. "Machine lists",
-   below, also covers writing your own list and machines whose policy sandboxes Bash. Read the plan. Until you answer
-   it, the plan asks whether to contribute back to Sinter (README, "Problems"); contributing stays off until then. An
-   AI installing for you asks you; it never answers for you.
+   below, also covers writing your own list and machines whose policy sandboxes Bash. Read the plan. The plan also
+   asks whether to contribute back to Sinter (README, "Problems"). Contributing stays off, and the plan asks again,
+   until you answer. An AI installing for you asks you; it never answers for you.
 4. `python "<sinter>/sinter.py" install --machine <kind> --root "<folder>" --apply` writes it; the plan's `Write it:`
    line prints this command. Add `--contribute yes` or `--contribute no` to answer the question once; change it later
-   with `python "<sinter>/sinter.py" install --contribute yes --apply` (or `no`). The apply checks its own work and
+   with `python "<sinter>/sinter.py" install --contribute yes --apply` (or `no`). That runs a full install of your
+   Sinter folder as it is now, with the same checks as an update. The apply checks its own work and
    ends with `Check: pass` or `Check: FAIL`. Its "Reload Window" line can wait until after step 5.
 5. Add the two marketplaces, then install the mods and plugins:
 

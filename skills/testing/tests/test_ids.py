@@ -34,6 +34,7 @@ def test_id_survives_commit_crlf(make_repo, simple_map):
     repo.write_map(simple_map())
     repo.commit()
     repo.write_bytes('a/text.py', b'one\r\ntwo\r\n')
+    repo.git('add', 'a/text.py')  # staged = tracked: an untracked file's id differs by its mark (j502)
     dirty_full, dirty_targets, dirty_entries = _ids(repo)
     repo.commit('a/text.py')
     assert repo.git('status', '--porcelain') == ''
@@ -57,6 +58,7 @@ def test_id_survives_commit_lfs(repo, simple_map, tmp_path):
     repo.commit()
     data = bytes(range(256)) * 40 + b'\r\n tail'
     path = repo.write_bytes('a/model.bin', data)
+    repo.git('add', 'a/model.bin')  # staged = tracked (j502)
     dirty_full, dirty_targets, dirty_entries = _ids(repo)
     assert dirty_entries['a/model.bin'] == testing.lfs_pointer_blob(path)
     repo.commit('a/model.bin')
@@ -385,8 +387,24 @@ def test_removed_from_index_but_on_disk(repo, simple_map):
     full, _, entries = _ids(repo)
     repo.git('rm', '-q', '--cached', 'a/x.py')
     full2, _, entries2 = _ids(repo)
-    assert entries2['a/x.py'] == entries['a/x.py']
-    assert full2 == full
+    assert entries2['a/x.py'] == entries['a/x.py'] + testing.UNTRACKED_MARK  # still there, now marked untracked (j502)
+    assert full2 != full
+
+
+def test_a_new_file_changes_the_id_when_it_gets_tracked(repo, simple_map):
+    """j502: a runner that lists tracked files only skips an untracked test: the pass from that run must not be reused
+    after the commit. Staging alone already makes the file tracked."""
+    repo.write_map(simple_map())
+    repo.commit()
+    repo.write('a/test_new.py', 'x = 1\n')
+    untracked, targets_untracked, entries = _ids(repo)
+    assert entries['a/test_new.py'].endswith(testing.UNTRACKED_MARK)
+    repo.git('add', 'a/test_new.py')
+    staged, targets_staged, entries = _ids(repo)
+    assert not entries['a/test_new.py'].endswith(testing.UNTRACKED_MARK)
+    assert staged != untracked and targets_staged['a'] != targets_untracked['a']
+    repo.commit()
+    assert _ids(repo)[0] == staged
 
 
 def test_unborn_head(repo, simple_map):

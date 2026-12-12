@@ -106,7 +106,7 @@
       "name": "chat-pack",
       "budget_seconds": 60,
       "tier": "full",
-      "paths": ["chat/**", "sinterlib/chat_pack.py", "tests/test_chat_pack.py", "tests/helpers.py", "skills/testing/**", "skills/stacks/skill/pieces/**"],
+      "paths": ["chat/**", "sinterlib/chat_pack.py", "tests/test_chat_pack.py", "tests/helpers.py", "skills/testing/**", "skills/improve-codebase-architecture-sinter/skill/**", "skills/knowledge/skill/**", "skills/new-project/skill/**", "skills/private-data/skill/**", "skills/production-change/skill/**", "skills/project-analysis/skill/**", "skills/project-design/skill/**", "skills/project-report/skill/**", "skills/routine/skill/**", "skills/stacks/skill/**", "skills/website/skill/**", "rules/**", "third-party/**"],
       "inputs": ["sinterlib/**", "sinter.py", "tests/helpers.py", ".gitattributes", "skills/**",
                  "third-party/**", "rules/**", ".claude/tests.json", "tests/conftest.py"],
       "command": ["{python}", "-m", "pytest", "tests/test_chat_pack.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",

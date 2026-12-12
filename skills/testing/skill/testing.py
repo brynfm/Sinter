@@ -666,6 +666,14 @@ def _status_paths(status: str) -> set[str]:
     return set(_outside_agent_worktrees(paths))
 
 
+UNTRACKED_MARK = ':untracked'  # appended to an untracked file's blob id: committing it changes the content id
+
+
+def _untracked_paths(status: str) -> set[str]:
+    """Paths status shows as `??` (not in the index). A staged-new file is tracked: a tracked-only runner sees it."""
+    return set(_outside_agent_worktrees({record[3:] for record in status.split('\0') if record.startswith('?? ')}))
+
+
 def _lfs_paths(root: Path, paths: Sequence[str]) -> set[str] | None:
     out = _git(root, 'check-attr', '-z', '--stdin', 'filter', stdin=_encode(''.join(p + '\0' for p in paths)))
     if out is None:
@@ -744,6 +752,9 @@ def tree_entries(root: Path) -> dict[str, str] | None:
     if blobs is None:
         return None
     entries.update(blobs)
+    for path in _untracked_paths(status):  # a runner that lists tracked files only skips these
+        if path in entries:
+            entries[path] += UNTRACKED_MARK
     return entries
 
 
