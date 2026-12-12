@@ -90,7 +90,7 @@ const CRASH_SWAPS: readonly (readonly [string, string])[] = [
   [" (the error is in ~/.claude/mods/guard-errors.log)", " (the error: {error})"],
 ];
 const CHECK_OPENED =
-  "guard: its check failed on {count} different {tool} commands in a row, so Pi now runs them unchecked until one is judged again. The guard is broken: raise it for Sinter.";
+  "guard: its check failed on {count} different {tool} commands in a row, so Pi now runs them unchecked until one is judged again. The guard is broken: tell the user.";
 // The rule texts are the guard's, shared with Claude sessions (a parity test pins the copies), so a model reading one in
 // Pi needs to know whose rules they are: this line says so, and a refusal that sends the model to `sessions.py ask
 // --run` (a Pi caller cannot run `ask`) gets the Pi form after it.

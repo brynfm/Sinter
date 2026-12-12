@@ -17,7 +17,7 @@ export const CRASHES_BEFORE_OPEN = 3
 export const CRASHED =
   'guard: its check failed on this command (a crash or a runaway check), so the command did not run (the error is ' +
   'in ~/.claude/mods/guard-errors.log). Do not retry it unchanged: split it into simpler commands. If different ' +
-  'commands keep being refused this way, the guard is broken: raise it for Sinter.'
+  'commands keep being refused this way, the guard is broken: tell the user.'
 
 export type CrashStreak = {
   failed: (command: string) => string | null // the refusal, or null to let the command through

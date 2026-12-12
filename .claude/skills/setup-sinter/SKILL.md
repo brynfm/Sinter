@@ -128,6 +128,8 @@ Show its `Machine "` line (machine, Sinter folder, projects folder; find it by t
 or policy line may come first) and a count of adds. `extra` VS Code lines = their own extensions, left
 alone; never offer `--remove-extension`. Any `remove` or `replace` line on a first install: Stop section.
 Plugins path: check the plan's `sinter-mods` marketplace path is `<sinter>/mods`.
+A `Contribute back to Sinter?` line: ask it as written, one message; never answer it. Answer -> `--contribute
+yes|no` on the apply.
 
 Existing config: an `edited ... (no record)` line = theirs differs from Sinter's: read `existing-config.md` beside this
 file, ask per item, re-plan.
@@ -135,7 +137,7 @@ file, ask per item, re-plan.
 Run, once the plan shows no unanswered `edited` line:
 - Not sandboxed: on yes, step 5's plan command plus `--apply` and each `--discard <id>`.
 - Sandboxed (`~/.claude` is read-only to this Bash): give ONE command for their terminal:
-  `<py> "<sinter>/sinter.py" install --harness claude --machine-file "<sinter>/machine.local.json" --root "<root>" --apply --discard <id>`.
+  `<py> "<sinter>/sinter.py" install --harness claude --machine-file "<sinter>/machine.local.json" --root "<root>" --contribute <answer> --apply --discard <id>`.
   Wait for them to say it ran; ask for its last lines.
 
 ## 6. After
@@ -164,8 +166,9 @@ naming another machine), shows `remove` or `replace` lines on a first install, o
 cover: stop. Show the output; say plainly what it means and what to do next. Never guess past one: no retry with
 other flags, no hand edit of `~/.claude`. An apply that wrote files and then exits 1 (VS Code's command line `code`
 not found, `sinterlib/extensions.py`): say what was written (the `Written:` line) and what was not (the extension
-commands it printed; hand those to the user), then step 6. Anything left unexplained: write it up per README
-"Problems" (`"<sinter>/issues/<YYYY-MM-DD>-<short name>.md"`); the user reads and posts it, never post.
+commands it printed; hand those to the user), then step 6. Anything left unexplained: point at README
+"Problems"; write `"<sinter>/issues/<YYYY-MM-DD>-<short name>.md"` only when the contribute answer (step 5's or
+the record's) is yes; never post.
 
 ## 7. End
 

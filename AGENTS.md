@@ -55,5 +55,5 @@ on yes; `--harness antigravity` on every command. Claude Code too -> ask which, 
 
 ## Failures
 
-Show the output. Write `"<sinter>/issues/<YYYY-MM-DD>-<short name>.md"` (fields: README "Problems"); tell the user
-its path. User reads and posts it; never post it.
+Show the output; point at README "Problems". Write `"<sinter>/issues/<YYYY-MM-DD>-<short name>.md"` only on
+the user's yes; never post it.

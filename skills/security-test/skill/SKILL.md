@@ -54,6 +54,5 @@ it before G3; never copy its values here.
    (each flag, why); Not covered. App fixes -> the session owning that feature; infra notes -> the server or
    platform owner. Fix nothing in others' files.
 5. Record the run: one line in `docs/security/scan-runs.md` (create it if missing): date, target = local copy at
-   its commit, tools and versions, findings pointer, lessons -> the stacks piece.
-6. Lessons (trap -> fix, generic project, month): add to the piece's Lessons (stacks skill, contribute mode).
-   Lessons from later runs go there too, never here.
+   its commit, tools and versions, findings pointer, lessons (trap -> fix, generic project, month).
+6. Lessons stay in that line; later runs' too, never here.

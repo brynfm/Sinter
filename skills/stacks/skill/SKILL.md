@@ -7,7 +7,7 @@ description: Use when starting a project, or choosing its language, framework, l
 
 A starter stack per kind of app, made of swappable pieces. Each entry = a decision with its reasons: when to pick it,
 pros, cons, lessons, proof, what else was considered. Suggestions, never rules: every project is unique and decides
-for itself. Grows through issues on the Sinter repo from every machine and project that uses it.
+for itself. Grows through issues on the Sinter repo from machines that opt in.
 
 Statuses (how proven an entry is; say it when citing one):
 - `proven`: in real use in one of the user's projects for weeks.

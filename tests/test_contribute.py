@@ -5,7 +5,7 @@ from datetime import datetime
 
 import pytest
 
-from helpers import World
+from helpers import ROOT, World
 from sinterlib import config, contribute, notice, plan
 
 NOW = datetime(2026, 12, 12, 9, 0, 0)
@@ -154,3 +154,27 @@ def test_the_session_start_notice_on_a_yes_machine_shows_no_drift(world):
     assert notice.brief_line(world.sinter, world.env) == ''
     world.live_file('CLAUDE.md', '# One\n\nText.\n')  # the notice does see a real edit
     assert notice.brief_line(world.sinter, world.env) != ''
+
+
+def read(relative: str) -> str:
+    return ' '.join((ROOT / relative).read_text(encoding='utf-8').split())
+
+
+def test_no_shipped_text_starts_a_contribution_unasked():
+    """Test 14: only rules/contribute.md (installed on a yes) raises or offers; everything else waits for the user."""
+    assert 'sessions.py raise' not in read('rules/working-with-the-user.md')
+    rule = read('rules/contribute.md')
+    assert rule.startswith(HEADING) and 'sessions.py raise' in rule
+    assert "post only on the person's yes to that one item" in rule
+    assert 'contribute it' not in read('skills/stacks/skill/choose.md')
+    assert 'stacks contribution' not in read('skills/sessions/skill/suggest.md')
+    when = read('skills/stacks/skill/contribute.md').split('When: ')[1].split('. ')[0]
+    assert 'the user asks' in when and 'contribute rule' in when and 'offer once' not in when
+    assert 'contribute mode' not in read('skills/security-test/skill/SKILL.md')
+    assert 'every machine and project' not in read('skills/stacks/skill/SKILL.md')
+    for relative in ('mods/guard/hooks/crash.ts', 'skills/sessions/skill/pi/sinter-session/guard/crash.ts',
+                     'skills/sessions/skill/pi/sinter-session/index.ts'):
+        assert 'raise it for Sinter' not in read(relative), relative
+    assert '--contribute' in read('.claude/skills/setup-sinter/SKILL.md')
+    failures = read('AGENTS.md').split('## Failures')[1]
+    assert "only on the user's yes" in failures and 'issues/' in failures

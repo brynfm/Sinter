@@ -4,7 +4,7 @@
     "pins": {
       "rules/testing.md": "8c7a387c9833db07cd1a7640acd0072b5b8f450c878c22a85d4f1f61763b00ce",
       "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
-      "rules/working-with-the-user.md": "8d15d2f88e203101881e90f5caf30d618afcebca0ffb93b96cce30834fc13221",
+      "rules/working-with-the-user.md": "abab959a85fd35a98c5d7f0ea275fd1779968e56c03de48d63132c625e7c2b74",
       "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77"
     }
   },
@@ -155,8 +155,8 @@
       "variant": "chat/skills/stacks/SKILL.md",
       "variant_of": "skills/stacks/skill/SKILL.md",
       "pins": {
-        "skills/stacks/skill/SKILL.md": "199acaef521742a9bb1e60139a72e965a6e30e8dfa012d379d2d1de26a0a9d2e",
-        "skills/stacks/skill/choose.md": "0df86e6644e25d368a5df97035f79ac99b346a7bb426ea497f360a05c26fccd4",
+        "skills/stacks/skill/SKILL.md": "61abc7e7117fe98563e6e83a3c0eb74abeac3f2e7150d20c704baa6c230dfc9d",
+        "skills/stacks/skill/choose.md": "39c21347d054b14fd7f63963c003d34b1f66b37301dfab5fcc790c18b7e7b1c8",
         "skills/stacks/skill/pieces/ci-pipelines.md": "a1e6a99d83b91b91212c5497f39535f975cf998267f3bd071602002fb8ea09b4",
         "skills/stacks/skill/pieces/python.md": "d08e251980334bf342339178d61d38716a7bc680a95a907089e6d79c623a29e1",
         "skills/stacks/skill/stacks/public-web-site.md": "93815d0d868f0465e43b1856533734034766cbad5d2d969b2304353cec0ae9ef",
@@ -187,7 +187,7 @@
         {
           "source": "skills/stacks/skill/choose.md",
           "action": "drop",
-          "why": "steps 6-7 are Sinter-only (/sessions, contribute.md, the toolbox skill): the routing is in the chat SKILL.md"
+          "why": "step 6 is Sinter-only (/sessions, the toolbox skill): the routing is in the chat SKILL.md"
         },
         {
           "source": "skills/stacks/skill/contribute.md",
@@ -1021,7 +1021,7 @@
       "variant_of": "rules/working-with-the-user.md",
       "pins": {
         "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
-        "rules/working-with-the-user.md": "8d15d2f88e203101881e90f5caf30d618afcebca0ffb93b96cce30834fc13221",
+        "rules/working-with-the-user.md": "abab959a85fd35a98c5d7f0ea275fd1779968e56c03de48d63132c625e7c2b74",
         "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77",
         "rules/testing.md": "8c7a387c9833db07cd1a7640acd0072b5b8f450c878c22a85d4f1f61763b00ce",
         "rules/budget.md": "5a235e1db1313a8770aba82728256665f1568285e503586bbd57197d390a3445",

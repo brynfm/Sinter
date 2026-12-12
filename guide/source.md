@@ -122,7 +122,7 @@ The `new-project` skill sets a project up from its first day. The `stacks` skill
 - Open the day: tell the coordinator to start the day. It proposes the order; you approve.
 - Answer questions: they wait on the board under Needs you.
 - Step away: tell a session you are heading out. While remote mode is on, questions go to the board, and those that block work reach your phone through Remote Control.
-- Report a problem with Sinter: a session with the `sessions` skill writes it up with `sessions.py raise`; you read the report and post it yourself.
+- Report a problem with Sinter: ask a session to write it up (`sessions.py raise`, with the `sessions` skill); you read the report and post it yourself. Sessions offer this on their own only if you said yes to contributing back at install.
 
 ## Updating and undoing
 
