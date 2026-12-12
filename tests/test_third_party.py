@@ -321,6 +321,20 @@ def test_every_shipped_tdd_skill_confines_a_destructive_bug_before_its_red_run()
     source = (ROOT / 'third-party' / 'superpowers' / 'SOURCE.md').read_text(encoding='utf-8')
     assert '## Local changes' in source and 'test-driven-development/SKILL.md' in source.split('## Local changes')[1]
 
+BEST_PRACTICES = 'https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices'
+
+
+def test_writing_skills_links_the_best_practices_page_and_ships_no_copy_of_it():
+    # j214 O1: the upstream copy of Anthropic's page has no licence; a copy-plugins refresh brings it back.
+    writing = ROOT / 'third-party' / 'superpowers' / 'writing-skills'
+    assert not (writing / 'references' / 'anthropic-best-practices.md').exists()
+    text = (writing / 'SKILL.md').read_text(encoding='utf-8')
+    assert BEST_PRACTICES in text and 'Sinter local change' in text
+    source = (ROOT / 'third-party' / 'superpowers' / 'SOURCE.md').read_text(encoding='utf-8')
+    changes = source.split('## Local changes')[1].split('\n## ')[0]
+    assert 'writing-skills/SKILL.md' in changes and BEST_PRACTICES in changes
+
+
 def test_implement_calls_the_kept_tdd_skill():
     # j92 review I1: tdd is off on Claude Code (skillOverrides); implement's test-first step names the winner.
     text = (MATTPOCOCK / 'implement' / 'SKILL.md').read_text(encoding='utf-8')

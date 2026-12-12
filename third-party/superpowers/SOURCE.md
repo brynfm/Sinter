@@ -12,5 +12,5 @@ Skills: brainstorming, diagnosing-superpowers, dispatching-parallel-agents, exec
 - `test-driven-development/SKILL.md`, Verify RED: the rule "A bug that deletes, overwrites or writes outside the test: confine the test before its first run" (as `third-party/mattpocock/tdd`), marked `Sinter local change`. A fresh `sinter.py copy-plugins` overwrites it: re-apply by hand (tests/test_third_party.py fails until then). The chat pack strips the marker (chat/manifest.json).
 - `writing-skills/references/anthropic-best-practices.md` deleted (2026-12-12): a copy of Anthropic's documentation page, with no licence
   for its text. `writing-skills/SKILL.md` ("Official guidance" line) links to
-  https://docs.claude.com/en/docs/agents-and-tools/agent-skills/best-practices instead, marked `Sinter local change`.
+  https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices instead, marked `Sinter local change`.
   A fresh `sinter.py copy-plugins` brings the file back: delete it again and re-apply the link by hand.
