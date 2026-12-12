@@ -264,12 +264,18 @@ def edited_route(ctx) -> str:
         discard = f"install --apply --discard <id>{flag} takes Sinter's version"
         if ctx.machine_name != LOCAL:
             return f"{discard}; adopt <id>{flag} keeps this machine's."
-        return f'''{discard}; to keep this machine's, drop the skill from "skills" in {context_list_label(ctx)}.'''
+        return f'''{discard}; to keep this machine's, {drop_skill(ctx)} in {context_list_label(ctx)}.'''
     if ctx.machine_name != LOCAL:
         return "--discard <id> takes Sinter's version; adopt <id> keeps this machine's."
     label = context_list_label(ctx)
     return (f"--discard <id> takes Sinter's version; to keep this machine's: a setting, adopt <id> (into {label}); a "
-            f'skill\'s file, drop the skill from "skills" in {label}.')
+            f'skill\'s file, {drop_skill(ctx)} in {label}.')
+
+
+def drop_skill(ctx, name: str = 'the skill') -> str:
+    """How a local list drops a skill: from its "skills"; a based one without its own, into "skills_remove" (j493)."""
+    own = read_json(ctx.overlay_path, 'The local list') if ctx.overlay_path is not None else {'skills': []}
+    return f'drop {name} from "skills"' if 'skills' in own else f'add {name} to "skills_remove"'
 
 
 def own_route(ctx, items: list) -> str:

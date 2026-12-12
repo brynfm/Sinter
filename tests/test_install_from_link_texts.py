@@ -348,16 +348,15 @@ def test_python_floor_is_named_once_and_matches_sinter_py():
     assert 'version check' in one_line(INSTALL.read_text(encoding='utf-8'))
 
 
-def test_install_example_repeats_the_kind_deny_list_verbatim():
-    """j488 review I1: --machine-file reads the example as the whole list (no `base`), so its deny entries are the
-    machine's only ones; they must equal the kind's, and the text says `base` is not read there."""
-    text = INSTALL.read_text(encoding='utf-8')
+def test_install_example_leaves_the_deny_list_to_its_kind():
+    """j493 (d201) replaces j488 review I1's verbatim copy: a list with `base` lies over its kind under --machine and
+    --machine-file alike, and its deny adds to the kind's; the example carries none, the text names the one removal."""
+    text = one_line(INSTALL.read_text(encoding='utf-8'))
     example = titled('Machine lists', INSTALL).split('```json\n')[1].split('```')[0]
     kind = re.search(r'"base": "([a-z-]+)"', example).group(1)
-    listed = json.loads((ROOT / 'machines' / f'{kind}.json').read_text(encoding='utf-8'))
-    deny = re.search(r'"deny": (\[[^\]]*\])', example)
-    assert deny is not None and json.loads(deny.group(1)) == listed['settings']['permissions']['deny']
-    assert f'machines/{kind}.json' in one_line(text) and '`base` is not read' in one_line(text)
+    assert (ROOT / 'machines' / f'{kind}.json').is_file() and '"deny"' not in example
+    assert '`base` is not read' not in text and 'only deny list' not in text
+    assert 'adds to the kind' in text and '`settings.permissions.deny_remove`' in text
 
 
 def test_agents_md_points_to_the_value_section():

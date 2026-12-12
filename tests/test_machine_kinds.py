@@ -5,7 +5,8 @@ import json
 from datetime import datetime
 
 from helpers import ROOT, World
-from sinterlib import config
+from sinterlib import apply as applying
+from sinterlib import config, plan, status
 from sinterlib.config import posix
 
 NOW = datetime(2026, 11, 12, 9, 0, 0)
@@ -369,6 +370,7 @@ def test_a_machine_file_with_a_suffix_key_is_refused(tmp_path):
     except config.Refusal as error:
         assert 'only a local list laid over its kind' in str(error) and '"rules_add"' in str(error), error
         assert '--machine <kind>' in str(error) and 'machine.local.json' in str(error), error
+        assert 'give this file a "base"' in str(error), error  # j493 M3: the other way that works now
     else:
         raise AssertionError('no Refusal')
 
@@ -461,18 +463,21 @@ def test_a_machine_file_with_a_base_carries_its_kinds_deny_lines(tmp_path):
     assert ctx.machine_name == config.LOCAL and ctx.machine_path == (tmp_path / 'mine.json').absolute()
 
 
-def test_a_based_machine_file_installs_and_its_copy_still_lies_over_the_kind(tmp_path):
+def test_a_based_machine_file_installs_and_its_copy_still_lies_over_the_kind(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, 'managed_folders', lambda: [tmp_path / 'managed'])  # review M5: no host sandbox
     world = kind_world(tmp_path)
     world.machine({**KIND, 'settings': {'permissions': {'deny': DENY}}}, 'windows')
     world.sinter_file('rules/two.md', '# Two\n\nB.\n')
-    source = given_file(tmp_path, {**OWN, 'base': 'home', 'rules_add': ['two']})  # an old name reads its kind
+    own_deny = {'settings': {'permissions': {'deny': [SECRET]}}}
+    source = given_file(tmp_path, {**OWN, 'base': 'home', 'rules_add': ['two'], **own_deny})  # an old name: its kind
     code, out = world.run('install', '--machine-file', str(source), '--apply', now=NOW)
     assert code == 0, out
-    assert world.settings()['permissions']['deny'] == DENY
+    assert world.settings()['permissions']['deny'] == [*DENY, SECRET]
     code, out = world.run('install')  # recorded `local`: the copy in <claude>/sinter/machine.json
     assert code == 0 and ', base home)' in out.splitlines()[0], out
     ctx = config.load(world.sinter, world.env, 'local')
     assert ctx.machine['rules'] == ['profile', 'one', 'two'] and ctx.machine['profile'] == PROFILE, ctx.machine
+    assert config.desired_settings(ctx)['permissions']['deny'] == [*DENY, SECRET]
 
 
 def test_a_machine_file_without_a_base_is_still_the_whole_list(tmp_path):
@@ -485,6 +490,7 @@ def test_a_machine_file_without_a_base_is_still_the_whole_list(tmp_path):
 
 def test_a_machine_file_whose_base_names_no_kind_is_refused(tmp_path):
     world = kind_world(tmp_path)
+    world.machine(KIND, 'local')  # review M6: a planted machines/local.json; the base != local guard alone refuses
     for index, base in enumerate(('nosuch', 'local', '../machines/windows', 5, None)):
         source = given_file(tmp_path, {'base': base}, f'bad{index}.json')
         try:
@@ -505,3 +511,89 @@ def test_install_sandbox_with_a_based_machine_file_adds_to_the_kinds_rules(tmp_p
     copy = json.loads((world.claude / 'sinter' / 'machine.json').read_text(encoding='utf-8'))
     assert copy == {**OWN, 'rules_add': ['sandbox']}, copy
     assert config.load(world.sinter, world.env, 'local').machine['rules'] == ['profile', 'one', 'sandbox']
+
+
+# -- j493 fix round (d201): over a kind, permissions.deny adds to the kind's; a kind entry goes only by deny_remove
+
+SECRET = 'Read(~/secrets/**)'
+
+
+def deny_world(tmp_path):
+    world = kind_world(tmp_path)
+    world.machine({**KIND, 'settings': {'permissions': {'deny': DENY}}}, 'windows')
+    return world
+
+
+def overlaid_permissions(tmp_path, own, via) -> dict:
+    """settings.permissions as install would write them, `own` laid over the windows kind by `via`: a based
+    --machine-file, or machine.local.json under --machine windows."""
+    world = deny_world(tmp_path / via)
+    if via == 'file':
+        ctx = config.load(world.sinter, world.env, 'local', machine_file=given_file(tmp_path / via, {**OWN, **own}))
+    else:
+        world.sinter_file(config.LOCAL_LIST_DEFAULT, json.dumps({**OWN, **own}))
+        ctx = config.load(world.sinter, world.env, 'windows')
+    return config.desired_settings(ctx)['permissions']
+
+
+def test_an_own_deny_line_adds_to_the_kinds_deny_on_both_overlay_paths(tmp_path):
+    own = {'settings': {'permissions': {'deny': [DENY[1], SECRET]}}}  # one kind line again: not doubled
+    for via in ('file', 'local'):
+        assert overlaid_permissions(tmp_path, own, via)['deny'] == [*DENY, SECRET], via
+
+
+def test_deny_remove_drops_exactly_that_kind_entry_on_both_overlay_paths(tmp_path):
+    own = {'settings': {'permissions': {'deny': [SECRET], 'deny_remove': [DENY[0]]}}}
+    for via in ('file', 'local'):
+        permissions = overlaid_permissions(tmp_path, own, via)
+        assert permissions['deny'] == [DENY[1], SECRET] and 'deny_remove' not in permissions, (via, permissions)
+
+
+def test_deny_remove_in_a_whole_list_is_refused(tmp_path):
+    world = deny_world(tmp_path)
+    source = given_file(tmp_path, {**KIND, 'settings': {'permissions': {'deny_remove': [DENY[0]]}}})
+    try:
+        config.load(world.sinter, world.env, 'local', machine_file=source)
+    except config.Refusal as error:
+        assert '"settings.permissions.deny_remove"' in str(error) and 'give this file a "base"' in str(error), error
+    else:
+        raise AssertionError('no Refusal')
+
+
+def test_install_sandbox_on_a_based_file_whose_kind_has_the_rule_copies_the_file_as_given(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, 'managed_folders', lambda: [tmp_path / 'managed'])
+    world = kind_world(tmp_path)
+    world.sinter_file('rules/sandbox.md', '# Sandboxed\n\nText.\n')
+    world.machine({**KIND, 'rules': ['profile', 'one', 'sandbox']}, 'windows')
+    source = given_file(tmp_path, OWN)
+    code, out = world.run('install', '--machine-file', str(source), '--sandbox', '--apply', now=NOW)
+    assert code == 0, out
+    assert (world.claude / 'sinter' / 'machine.json').read_bytes() == source.read_bytes()
+
+
+def test_a_base_whose_kind_file_is_no_object_is_refused_in_one_line(tmp_path):
+    world = kind_world(tmp_path)
+    world.sinter_file('machines/listy.json', '[1]')
+    code, out = world.run('install', '--machine-file', str(given_file(tmp_path, {'base': 'listy'})))
+    assert code == 1 and 'is not a JSON object' in out and len(out.strip().splitlines()) == 1, out
+
+
+def test_a_refused_base_on_apply_writes_nothing(tmp_path):
+    world = kind_world(tmp_path)
+    before = {path: path.read_bytes() for path in world.claude.rglob('*') if path.is_file()}
+    code, out = world.run('install', '--machine-file', str(given_file(tmp_path, {'base': 'nosuch'})), '--apply', now=NOW)
+    assert code == 1 and 'names no kind' in out, out
+    assert {path: path.read_bytes() for path in world.claude.rglob('*') if path.is_file()} == before
+
+
+def test_the_edited_skill_route_of_a_based_list_without_skills_names_skills_remove(tmp_path):
+    world = kind_world(tmp_path)
+    world.machine({**KIND, 'skills': ['a']}, 'windows')
+    ctx = config.load(world.sinter, world.env, 'local', machine_file=given_file(tmp_path, OWN))
+    assert 'add the skill to "skills_remove" in ' in plan.edited_route(ctx)
+    assert 'add the skill to "skills_remove" in ' in status.hints(ctx)[status.EDITED_HERE]
+    assert applying._drop_skill(ctx, 'skills/a/SKILL.md').startswith(', or add "a" to "skills_remove" in ')
+    listed = given_file(tmp_path, {**OWN, 'skills': ['a']}, 'listed.json')
+    ctx = config.load(world.sinter, world.env, 'local', machine_file=listed)
+    assert 'drop the skill from "skills" in ' in plan.edited_route(ctx)
+    assert applying._drop_skill(ctx, 'skills/a/SKILL.md').startswith(', or drop "a" from "skills" in ')

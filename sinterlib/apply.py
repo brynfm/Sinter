@@ -290,8 +290,9 @@ def _with_sandbox_rule(ctx, listed):
     except ValueError as error:
         raise Refusal(f'The local list cannot be read: {posix(target)} ({error}). Nothing was written.') from None
     key = 'rules' if 'rules' in data or 'base' not in data else 'rules_add'  # j493: a based list adds to its kind's
+    held = config.base_list(ctx.sinter, data['base'], posix(target))[1].get('rules', []) if key == 'rules_add' else []
     rules = list(data.get(key, []))
-    if SANDBOX_RULE in rules:
+    if SANDBOX_RULE in rules or SANDBOX_RULE in held:  # review M1: the kind already lists it
         return listed
     new = (json.dumps({**data, key: [*rules, SANDBOX_RULE]}, indent=2, ensure_ascii=False) + '\n').encode('utf-8')
     why = (listed.why + ', ' if listed is not None else '') + 'rules/sandbox.md added (install --sandbox)'
@@ -646,9 +647,9 @@ def _local_file_refusal(ctx, record, item_id: str, wants: dict) -> str:
 
 
 def _drop_skill(ctx, item_id: str) -> str:
-    """`, or drop "<skill>" from "skills" in <list>` when the item is in a skill the local list names; else ''."""
+    """`, or <drop_skill> in <list>` when the item is in a skill the local list installs; else ''."""
     parts = item_id.split('/')
-    return (f', or drop "{parts[1]}" from "skills" in {context_list_label(ctx)}'
+    return (f', or {planning.drop_skill(ctx, json.dumps(parts[1]))} in {context_list_label(ctx)}'
             if parts[0] == 'skills' and len(parts) >= 2 and parts[1] in ctx.machine.get('skills', []) else '')
 
 

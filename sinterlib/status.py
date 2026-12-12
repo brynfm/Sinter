@@ -38,8 +38,8 @@ def hints(ctx) -> dict:
         return HINTS
     label = context_list_label(ctx)
     return {**HINTS,
-            EDITED_HERE: f'keep it: a setting, sinter.py adopt <id> (into {label}); a skill\'s file, drop the skill from '
-                         f'"skills" in {label}; drop it: sinter.py install --apply --discard <id>',
+            EDITED_HERE: f'keep it: a setting, sinter.py adopt <id> (into {label}); a skill\'s file, '
+                         f'{planning.drop_skill(ctx)} in {label}; drop it: sinter.py install --apply --discard <id>',
             BOTH: f"a setting: adopt <id> keeps this machine's (into {label}); --discard <id> takes Sinter's",
             UNKNOWN: 'sinter.py keep-local <path> (a local list adopts no files)'}
 
@@ -54,7 +54,7 @@ def _antigravity_hints(ctx, flag: str) -> dict:
                 MISSING_HERE: f'sinter.py install{flag}, then --apply',
                 UNKNOWN: f'sinter.py adopt <path>{flag}, or {keep}'}
     label = context_list_label(ctx)
-    return {EDITED_HERE: f'keep it: drop the skill from "skills" in {label}; drop it: {discard}',
+    return {EDITED_HERE: f'keep it: {planning.drop_skill(ctx)} in {label}; drop it: {discard}',
             NEWER: f'sinter.py install{flag}, then --apply',
             BOTH: f"{discard} takes Sinter's",
             MISSING_HERE: f'sinter.py install{flag}, then --apply',

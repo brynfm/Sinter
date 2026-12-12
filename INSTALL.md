@@ -224,8 +224,9 @@ Guided setup asks about `attribution` and `modelSettings`. Any other setting lea
 - `linux-sandbox`, for a Linux machine whose policy sandboxes Bash and blocks marketplaces
 - `cloud`, for a Claude Code cloud session ("Claude Code cloud sessions", below)
 
-`--machine-file "<file>"` takes your own whole list instead (default `"<sinter>/machine.local.json"`, which the guided
-setup writes): the file names every key itself, and its `base` is not read. `--root "<folder>"` names your projects folder; it must exist, and the install records it. The list's
+`--machine-file "<file>"` installs from your own file instead (default `"<sinter>/machine.local.json"`, which the
+guided setup writes). A file with `"base"` lies over that kind, as below; a file without one is the whole list and
+names every key itself. `--root "<folder>"` names your projects folder; it must exist, and the install records it. The list's
 `"python"` is the command the hooks run.
 
 On a machine whose policy sandboxes Bash (a Team plan on Linux), docs/linux-team-sandbox.md says which steps to run
@@ -233,12 +234,13 @@ from your own terminal. Its CLAUDE.md takes `rules/sandbox.md`. A policy kept on
 machine to detect, so pass `--sandbox` to `install` once there.
 
 A kind list holds no profile and no projects folder; the rules that read the profile keep their generic lines. Put
-yours in `<sinter>/machine.local.json` (gitignored) with `"base"` naming the kind, and install with `--machine <kind>`.
-The file lies over that list: each key it names replaces the list's (a list whole, an object key by key).
+yours in `<sinter>/machine.local.json` (gitignored) with `"base"` naming the kind, and install with `--machine <kind>`
+or `--machine-file` and that file. The file lies over that list: each key it names replaces the list's (a list whole, an object key by key).
 
 - `settings` keeps a value of yours over Sinter's, and `settings_remove` leaves one of Sinter's out. Objects in
-  `settings` merge key by key, but a list replaces Sinter's whole list: a `permissions.deny` of yours drops Sinter's
-  deny entries unless it repeats them (the `permissions.deny` row under "What the install writes").
+  `settings` merge key by key, and a list replaces Sinter's whole list, with one exception: a `permissions.deny` of
+  yours adds to the kind's deny entries, so an entry Sinter adds later still reaches you. To drop one of the kind's
+  entries, name it in `settings.permissions.deny_remove`.
 - `<key>_add` and `<key>_remove` add to or drop from the kind's lists (for example `"skills_remove": ["redesign-page"]`),
   so later additions to the kind still reach you. They work only for lists the kind has, and an item named in both ends
   up removed.
@@ -255,15 +257,13 @@ An example, placeholders in angle brackets:
   "root": "<your projects folder>",
   "profile": {"reviews_code": <true or false>, "tier": "<full or standard>", "languages": ["<language>", "<language>"]},
   "vscode_extensions": ["anthropic.claude-code", "sinter.sinter", "<extension id>"],
-  "settings": {"permissions": {
-    "additionalDirectories": ["{claude}", "<a scratch folder>"],
-    "deny": ["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)", "Read({pi_state_rule}/private/**)"]
-  }}
+  "settings": {"permissions": {"additionalDirectories": ["{claude}", "<a scratch folder>"]}}
 }
 ```
 
-With `--machine <kind>` the file lies over the kind as above. With `--machine-file` it is the whole list and `base` is
-not read, so a file like the example would install no skills and no rules: use `--machine <kind>` for it.
+With `--machine <kind>` or `--machine-file`, the file lies over the kind its `base` names. A file without `base` is a
+whole list: it installs only the skills, rules and settings it names, deny entries included, and takes no `_add` or
+`_remove` keys.
 
 The profile describes how you work; a key left out gets the generic line.
 
@@ -275,11 +275,9 @@ The profile describes how you work; a key left out gets the generic line.
 - `languages`: the languages Claude may pick for new code. Left out: those the project already uses.
 
 `additionalDirectories` with `{claude}` lets sessions edit the Claude config folder, where handoff notes and Sinter's
-state live. Add your own folders after it. The example's `permissions.deny` stops sessions reading Claude's login file,
-its history and the Pi agent's private state. Its entries are copied verbatim from `settings.permissions.deny` in
-`machines/windows.json`, the kind's own list: take yours from your kind's file, and copy them again when an update
-changes that list. Under `--machine <kind>` the copy replaces the kind's list with the same entries; under
-`--machine-file` it is the only deny list the machine gets.
+state live. Add your own folders after it. The example names no `permissions.deny`: the kind's entries (the
+`permissions.deny` row under "What the install writes") stop sessions reading Claude's login file, its history and the
+Pi agent's private state, and a `deny` of yours adds to the kind's list.
 
 ## Claude chat
 

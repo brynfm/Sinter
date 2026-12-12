@@ -243,50 +243,7 @@ def deep_merge(base: dict, over: dict) -> dict:
     return out
 
 
-LIST_SUFFIXES = ('_add', '_remove')
 SETTINGS_REMOVE = 'settings_remove'  # its own meaning (desired_settings), not a list edit
-
-
-def _suffix_keys(data: dict) -> list[str]:
-    return [key for key in data if key.endswith(LIST_SUFFIXES) and key != SETTINGS_REMOVE]
-
-
-def refuse_list_suffixes(machine: dict, label: str) -> None:
-    """j114: `<key>_add`/`<key>_remove` only in a local list laid over its kind; anywhere else a whole list."""
-    for key in _suffix_keys(machine):
-        raise Refusal(f'"{key}" in {label}: only a local list laid over its kind takes `<key>_add` / `<key>_remove`; '
-                      'a list given whole names every item itself. To keep additive keys, put the list in '
-                      'machine.local.json beside sinter.py (with its "base") and install with --machine <kind>.')
-
-
-def _is_string_list(value) -> bool:
-    return isinstance(value, list) and all(isinstance(item, str) for item in value)
-
-
-def apply_list_suffixes(kind: dict, own: dict, label: str) -> dict:
-    """`own` (the local list) laid over `kind` (j114): objects merge, a list `own` gives replaces, then each
-    `<key>_add` appends the items not yet there (kind order kept, added in given order), then `<key>_remove` drops
-    the listed ones; the suffix keys are gone from the result. `<key>` must be a list of strings in `kind`."""
-    plain = {key: value for key, value in own.items() if key not in _suffix_keys(own)}
-    out = deep_merge(kind, plain)
-    for suffix in LIST_SUFFIXES:  # all adds, then all removes: a remove wins over an add of the same item
-        for key in _suffix_keys(own):
-            if not key.endswith(suffix):
-                continue
-            target, items = key[:-len(suffix)], own[key]
-            if not _is_string_list(items):
-                raise Refusal(f'"{key}" in {label} must be a list of strings.')
-            held = kind.get(target)
-            if not _is_string_list(held):
-                raise Refusal(f'"{key}" in {label}: "{target}" is not a list of strings in the machine list this one '
-                              'lies over.')
-            if not _is_string_list(out[target]):
-                raise Refusal(f'"{target}" in {label} must be a list of strings to take "{key}".')
-            if suffix == '_add':
-                out[target] = [*out[target], *[item for item in dict.fromkeys(items) if item not in out[target]]]
-            else:
-                out[target] = [item for item in out[target] if item not in items]
-    return out
 
 
 def managed_folders() -> list[Path]:
@@ -457,7 +414,10 @@ def base_list(sinter: Path, base, label: str) -> tuple[Path, dict]:
     """j493: the repo list a `local` list's `base` names (an old name counts, as overlay_source); else refused."""
     path = sinter / 'machines' / f'{list_name(sinter, str(base))}.json'
     if isinstance(base, str) and NAME.fullmatch(base) and base != LOCAL and path.is_file():
-        return path, read_json(path, f'The machine list "{path.stem}"')
+        kind = read_json(path, f'The machine list "{path.stem}"')
+        if not isinstance(kind, dict):  # review M2: deep_merge would raise
+            raise Refusal(f'The machine list {posix(path)} is not a JSON object. Nothing was written.')
+        return path, kind
     kinds = ', '.join(sorted(each.stem for each in (sinter / 'machines').glob('*.json')))
     raise Refusal(f'"base" in {label} names no kind: {json.dumps(base)} (Sinter has {kinds}). Nothing was written.')
 
@@ -573,14 +533,15 @@ def load(sinter: Path, env, machine_name: str, record=None, machine_file=None, r
     machine, changed = map_old_tokens(machine)
     mapped = [posix(kind_path)] if changed else []
     own, own_label = {}, label  # the local list laid on top (token-mapped), and its label
+    from sinterlib import list_overlay  # here: list_overlay imports config (a cycle at the top)
     if overlay is not None:
         (own, changed), own_label = map_old_tokens(overlay[1]), posix(overlay[0])
         mapped += [own_label] if changed else []
         if 'profile' in own:
             check_profile(own['profile'], own_label)
-        machine = apply_list_suffixes(machine, own, own_label)
+        machine = list_overlay.apply_list_suffixes(machine, own, own_label)
     else:
-        refuse_list_suffixes(machine, label)
+        list_overlay.refuse_list_suffixes(machine, label)
     root_label = own_label if 'root' in own else label
     selected = choice.name
     if 'harness' in machine:
