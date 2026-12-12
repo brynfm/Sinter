@@ -79,14 +79,15 @@ def test_not_installed_says_how_to_start(tmp_path):
     assert 'install --machine NAME' in World(tmp_path).run('status')[1]
 
 
-# The hook gives its notice check 1 s (BUDGET_SECONDS): a Python start on a loaded machine (CPU 95%, compile, AV scan)
-# can pass it, and no line prints (j330/j332). This loader lifts that budget only; tests assert output, not speed.
+# The hook gives its notice check 1 s (BUDGET_SECONDS) and the Fable verdict 2 s (FABLE_SECONDS): a Python start on a loaded
+# machine (CPU 95%, compile, AV scan) can pass either, and no line prints (j330/j332/j492). This loader lifts those
+# budgets only; tests assert output, not speed.
 # -I keeps cwd off sys.path, as running the hook as a script does: a planted json.py in cwd must still not run.
 NOTICE_LOADER = ('import importlib.util, sys\n'
                  'spec = importlib.util.spec_from_file_location("sinter_notice_hook", sys.argv[1])\n'
                  'hook = importlib.util.module_from_spec(spec)\n'
                  'spec.loader.exec_module(hook)\n'
-                 'hook.BUDGET_SECONDS = 25\n'
+                 'hook.BUDGET_SECONDS = hook.FABLE_SECONDS = 25\n'
                  'sys.exit(hook.main())\n')
 
 
@@ -165,10 +166,12 @@ def test_the_notice_hook_prints_nothing_before_the_copy_exists(tmp_path):
 NUDGE = 'No Sinter project here: the new-project skill sets one up.'
 
 
-def load_hook():
+def load_hook(patient=False):
     spec = importlib.util.spec_from_file_location('sinter_notice_hook', ROOT / 'hooks' / 'sinter-notice.py')
     hook = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(hook)
+    if patient:  # budgets lifted: a loaded machine must not turn a verdict into silence
+        hook.FABLE_SECONDS = 25
     return hook
 
 
@@ -484,7 +487,7 @@ def test_the_hook_fable_predicate(model, expected):
 def test_a_fable_session_past_its_share_is_told_to_switch(tmp_path, model):
     world = World(tmp_path)
     fake_sessions(world, json.dumps({'verdict': 'opus', 'reason': 'Fable week 85% >= share 80% (SINTER_FABLE_SHARE)'}))
-    line = load_hook().fable_line(world.claude, model)
+    line = load_hook(patient=True).fable_line(world.claude, model)
     assert line is not None and '/model opus' in line and 'SINTER_FABLE_SHARE' in line
 
 
@@ -492,7 +495,7 @@ def test_a_fable_session_past_its_share_is_told_to_switch(tmp_path, model):
 def test_a_fable_session_under_its_share_or_without_a_verdict_hears_nothing(tmp_path, said):
     world = World(tmp_path)
     fake_sessions(world, said)
-    assert load_hook().fable_line(world.claude, 'fable') is None
+    assert load_hook(patient=True).fable_line(world.claude, 'fable') is None
 
 
 def test_no_sessions_script_means_no_fable_line(tmp_path):
@@ -502,9 +505,18 @@ def test_no_sessions_script_means_no_fable_line(tmp_path):
 def test_the_hook_reads_the_model_from_its_input_and_says_the_fable_line(tmp_path):
     world = World(tmp_path)
     fake_sessions(world, json.dumps({'verdict': 'opus', 'reason': 'Fable week 85% >= share 80% (SINTER_FABLE_SHARE)'}))
-    done = subprocess.run([sys.executable, str(ROOT / 'hooks' / 'sinter-notice.py')], input=b'{"model": "fable"}',
-                          capture_output=True, env=hook_env(world), cwd=world.home, timeout=30)
+    done = run_notice_hook(hook_env(world), world.home, b'{"model": "fable"}')
     assert any('/model opus' in line for line in done.stdout.decode().splitlines())
+
+
+def test_the_fable_tests_survive_a_slow_verdict(tmp_path):
+    # j492: a verdict slower than the hook's 2 s (a loaded machine) prints nothing from a plain load; patient prints it.
+    world = World(tmp_path)
+    world.live_file('skills/sessions/sessions.py', 'import sys, time\ntime.sleep(2.6)\n'
+                    'sys.stdout.write(%r)\n' % json.dumps({'verdict': 'opus', 'reason': 'Fable week 85% (SINTER_FABLE_SHARE)'}))
+    assert load_hook().fable_line(world.claude, 'fable') is None
+    line = load_hook(patient=True).fable_line(world.claude, 'fable')
+    assert line is not None and '/model opus' in line
 
 LATER = datetime(2026, 10, 15, 9, 31, 0)
 
