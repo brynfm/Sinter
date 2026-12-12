@@ -118,7 +118,16 @@ const setIcon = (state: 'needs' | 'stale' | 'ok'): void => {
 // ---- Rendering ---------------------------------------------------------------------------------------------------
 
 let seenSignatures: Map<string, string> | null = null // at the last new data
-let seenNeeds: Set<string> | null = null
+let seenNeeds: Map<string, boolean> | null = null
+
+// A prompt can start waiting for a reply without changing its ask ID.
+const needChanges = (before: Map<string, boolean> | null, needs: Need[]) => {
+  const current = new Map(needs.map(n => [needKey(n), Boolean(n.now)] as const))
+  const arrived = new Set<string>()
+  if (before) for (const [key, urgent] of current)
+    if (!before.has(key) || (urgent && !before.get(key))) arrived.add(key)
+  return { current, arrived }
+}
 
 // `fresh`: new data, so flash what changed; a re-render of the same data (idle times moving on) flashes nothing.
 const render = (fresh?: boolean): void => {
@@ -132,17 +141,16 @@ const render = (fresh?: boolean): void => {
     const now = signatures(board)
     changed = changedIds(seenSignatures, now)
     seenSignatures = now
-    const keys = needs.map(needKey)
-    const before = seenNeeds
-    arrived = new Set(before ? keys.filter(k => !before.has(k)) : [])
-    seenNeeds = new Set(keys)
+    const changes = needChanges(seenNeeds, needs)
+    arrived = changes.arrived
+    seenNeeds = changes.current
   }
   const rise = !rendered && board && !still
   if (rise) root.classList.add('rising')
   renderHeader(board, needs)
   keepFocus(document, () => byId('needs-rows'), () => renderNeeds(board, needs, arrived))
-  renderProjects(board)
-  renderJobs(board)
+  keepFocus(document, () => byId('projects-rows'), () => renderProjects(board))
+  keepFocus(document, () => byId('jobs-body'), () => renderJobs(board))
   renderSessions(board, changed)
   renderSide(board)
   renderNotice(board)

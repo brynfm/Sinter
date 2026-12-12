@@ -137,6 +137,7 @@ body {
   --text-muted: #999fa6;
   --ghost: #5e646a;
   --accent: #8abee7;
+  --success: #8fd4a1;
   --amber: #f6cf6d;
   --red: #fb7668;
   --tint-accent: rgba(138, 190, 231, 0.14);
@@ -168,6 +169,7 @@ body.vscode-light {
   --text-muted: #545c64;
   --ghost: #80878e;
   --accent: #00538b;
+  --success: #15632f;
   --amber: #7c5000;
   --red: #ac1a1c;
   --tint-accent: rgba(0, 83, 139, 0.14);
@@ -199,6 +201,7 @@ body[data-vscode-theme-name="Sinter Dark"] {
   --text-muted: #adb5be;
   --ghost: #6e757e;
   --accent: #8dc5f1;
+  --success: #8fdca4;
   --amber: #f7cb65;
   --red: #ff948a;
   --tint-accent: rgba(141, 197, 241, 0.14);

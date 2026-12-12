@@ -39,14 +39,20 @@
   </section>
 
   <section class="w-needs" id="needs" aria-labelledby="needs-title">
-    <h2 class="label" id="needs-title">Needs you</h2>
+    <div class="section-head">
+      <h2 class="label" id="needs-title">Needs you</h2>
+      <button class="ctl" id="needs-toggle" type="button" aria-expanded="true" aria-controls="needs-rows" hidden>Collapse</button>
+    </div>
     <p class="ask-summary muted" id="needs-summary" hidden></p>
     <ul class="relayed muted" id="needs-relayed" hidden></ul>
     <ul class="rows" id="needs-rows"></ul>
   </section>
 
   <section class="w-sessions" id="sessions" aria-labelledby="sessions-title">
-    <h2 class="label" id="sessions-title">Sessions</h2>
+    <div class="section-head">
+      <h2 class="label" id="sessions-title">Sessions</h2>
+      <div id="activity-filter" role="group" aria-label="Filter sessions by activity"></div>
+    </div>
     <div class="groups" id="groups"></div>
     <details class="fold" id="gone-box" hidden>
       <summary id="gone-title">Not running</summary>

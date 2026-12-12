@@ -55,10 +55,32 @@ def test_the_hex_rule_catches_a_colour_and_leaves_a_template_text():
     assert not HEX.search('throw new Error(`index.html has no #${id}`)')
 
 
-def test_a_track_keeps_a_block_for_every_task_in_progress():
-    # A narrow track gave the segment less than its blocks need: they ran over the queued part beside it.
+def test_track_keeps_exact_counts_with_blocks_for_small_sets_and_a_solid_dense_segment():
+    # The DOM tests exercise both the whole and project tracks. Check the shipped drawing and CSS together.
+    source = (PAGE / 'app.js').read_text(encoding='utf-8')
+    track = source.split('const track =', 1)[1].split('return line', 1)[0]
+    assert "line.setAttribute('aria-label', countsText(jobs))" in track
+    assert "const count = jobs[kind].length" in track and 'part.style.flexGrow = String(count)' in track
+    assert ("if (kind === 'now' && count <= 32) for (let task = 0; task < count; task++) "
+            "part.append(element('b', ''))") in track
+    assert track.count('part.append(') == 1 and 'line.append(part)' in track
     css = (PAGE / 'style.css').read_text(encoding='utf-8')
-    assert re.search(r'(?m)^[.]track [.]now [{][^}]*min-width: min-content;', css)
+    assert '.track .now:empty { background: var(--accent); }' in css
+
+
+def test_narrow_track_blocks_and_gaps_fit_before_the_queued_segment():
+    # Even a 320px page can give Now only a few pixels beside a large queue. The blocks can shrink to
+    # zero and the 31 gaps at the last individual-block count must leave space for the blocks themselves.
+    css = (PAGE / 'style.css').read_text(encoding='utf-8')
+    assert re.search(r'(?m)^[.]track i [{] flex-basis: 0; flex-shrink: 1; [^}]*min-width: 2px;', css)
+    now = re.findall(r'(?m)^[.]track [.]now [{]([^}]*)[}]', css)
+    assert len(now) == 1 and 'display: flex;' in now[0] and 'min-width:' not in now[0]
+    gap = re.search(r'gap: min\((\d+)px, (\d+)%\);', now[0])
+    assert gap
+    pixels, percent = map(int, gap.groups())
+    assert re.search(r'(?m)^[.]track [.]now b [{] flex: 1 1 0; min-width: 0; background: var\(--accent\);', css)
+    for width in (2, 24, 296):  # minimum segment, small share, entire 320px track after page padding
+        assert 0 < 31 * min(pixels, width * percent / 100) < width
 
 
 def test_date_warning_draws_amber():

@@ -1600,6 +1600,18 @@ const renderNeeds = (board              , needs        , arrived             )  
   const box = byId('needs')
   box.classList.toggle('has-items', needs.length > 0)
   const count = needsCount(needs)
+  const toggle = document.getElementById('needs-toggle')
+  if (toggle) {
+    toggle.hidden = !count
+    const rows = byId('needs-rows')
+    const expand = (open         )       => {
+      rows.hidden = !open
+      toggle.setAttribute('aria-expanded', String(open))
+      toggle.textContent = open ? 'Collapse' : 'Show all'
+    }
+    expand(!rows.hidden || !count || arrived.size > 0)
+    toggle.onclick = () => expand(Boolean(rows.hidden))
+  }
   fill(byId('needs-title'), 'Needs you', count ? h('span.count', {}, ` ${count}`) : null)
   const summary = byId('needs-summary')                       // absent in a page from before j171
   if (summary) {
@@ -1612,6 +1624,9 @@ const renderNeeds = (board              , needs        , arrived             )  
   const groups = needGroups(needs)
   const read = readNeedsOpen()
   const chosen = needChoicesKept(read, groups, board)
+  // A previously urgent item may have cooled and become urgent again since the fold.
+  for (const group of groups)
+    if (chosen[group.key]?.open === false && nowKeys(group).some(key => arrived.has(key))) delete chosen[group.key]
   if (Object.keys(chosen).length !== Object.keys(read).length) writeNeedsOpen(chosen)
   const rows = groups.map(group =>
     group.needs.length === 1 ? needRow(board, group.needs[0], arrived) : needGroupRow(board, group, arrived, needGroupOpen(group, chosen)))
@@ -2003,6 +2018,7 @@ const termControl = (board                          , id               )        
 // The coordinator's row (j363, the user 2026-10-20: they run commands in its window): first in Sessions, in a group of its
 // own, counted in nothing (sessions.py leaves it out of `sessions` and of the day's working). Null with no coordinator
 // or when the filter leaves it out.
+const coordinatorBusy = (co                  )          => co.isBusy ?? (co.state === 'busy')
 const coordinatorEntry = (board                          , query = '')                                                                             => {
   const co = board && board.coordinator
   if (!co) return null
@@ -2011,7 +2027,7 @@ const coordinatorEntry = (board                          , query = '')          
   if (q && !name.toLowerCase().includes(q) && !'coordinator'.includes(q)) return null
   const state = !co.running ? { text: 'not running', tone: 'warn' }
     : co.state === 'waiting' ? { text: 'waiting for you', tone: 'warn' }
-      : co.state === 'busy' ? { text: 'busy', tone: 'on' } : { text: co.state || 'idle', tone: '' }
+      : coordinatorBusy(co) ? { text: 'busy', tone: 'on' } : { text: co.state === 'busy' ? 'idle' : co.state || 'idle', tone: '' }
   return { id: co.id, name, state }
 }
 const coordinatorRow = (board       , query        )                     => {
@@ -2020,7 +2036,7 @@ const coordinatorRow = (board       , query        )                     => {
   return h('div.group.honorary', {},
     h('h3.group-title', { title: "Never counted toward the day's sessions at once" }, 'Coordinator'),
     h('ul.group-rows', {}, h('li.row.coordinator', { id: `row-${co.id}` },
-      h('div.row-top.wraps', {}, sessionLink(co.id, co.name),
+      h('div.row-top.wraps', {}, rowLink(co.id, co.name),
         h(`span.state${co.state.tone ? `.${co.state.tone}` : ''}`, {}, co.state.text),
         fableMarkSpan(board.coordinator && board.coordinator.fableMark), termControl(board, co.id)))))
 }
@@ -2210,14 +2226,14 @@ const sessionRow = (s              , board       , changed             , showSpa
   // an asleep row stays one line while it fits and wraps the rest below the name when it does not.
   if (sleeping)
     return h(classes, { id: `row-${s.id}`, title: s.status ? s.status.doing : '' },
-      h('div.row-top.wraps', {}, sessionLink(s.id, nameOf(s), s.name), underMark(under),
+      h('div.row-top.wraps', {}, rowLink(s.id, nameOf(s), s.name), underMark(under),
         park !== null ? h('span.counts', { title: park }, 'parked') : null,
         state, unseenSpan(s), canCloseSpan(s), termControl(board, s.id)))
   const counts = folded ? foldedCounts(s) : []
-  const fold = h('button.ctl.fold', { type: 'button', 'aria-expanded': String(!folded),
+  const fold = h('button.ctl.fold', { type: 'button', 'aria-expanded': String(!folded), 'data-focus': `session-fold:${s.id}`,
     title: folded ? 'Show all of it' : 'Fold it to a few lines', onclick: e => { e.stopPropagation(); toggleRow(s.id) } },
     foldMark(!folded))
-  const top = [h('div.row-name', {}, sessionLink(s.id, nameOf(s), s.name), underMark(under)),
+  const top = [h('div.row-name', {}, rowLink(s.id, nameOf(s), s.name), underMark(under)),
     h('div.row-top', {}, fold, counts.length ? h('span.counts', {}, counts.join(' · ')) : null, state, unseenSpan(s),
       canCloseSpan(s), termControl(board, s.id))]
 
@@ -2263,6 +2279,24 @@ const sessionRow = (s              , board       , changed             , showSpa
 
 // The filter box's text (j92): Jobs and Sessions draw the board filterBoard leaves; Esc clears it.
 let filterText = ''
+
+
+let activityFilter                 = 'all'
+
+// Use the same signals as the running graph. Unknown processes, quiet workers
+// and sessions waiting for a reply remain reachable under All.
+const byActivity = (board       , pick                )        => {
+  if (pick === 'all') return board
+  const co = board.coordinator
+  const outside = (row            )          => Number.isFinite(ms(row.seenAt)) &&
+    !Number.isFinite(row.quietSeconds) && Boolean(row.busy) === (pick === 'busy')
+  return { ...board,
+    coordinator: co?.running && co.state !== 'waiting' && coordinatorBusy(co) === (pick === 'busy') ? co : null,
+    sessions: board.sessions.filter(s => !s.unverified && s.state !== 'waiting' && busyNow(s) === (pick === 'busy')),
+    antigravity: board.antigravity?.filter(outside),
+    piSessions: board.piSessions?.filter(outside),
+    notRunning: [] }
+}
 
 // Sessions under their spaces, in the agreement's order, then those in none (a session whose space is not listed
 // goes there too, never dropped); null when the board has no spaces: the kind groups and #gone stand as before.
@@ -2415,7 +2449,7 @@ const spaceGroup = (g            , board       , changed             )          
   return h('div.group.space', {},
     h('h3.group-title', { title: g.purpose || '' },
       h('button.ctl.fold', { type: 'button', 'aria-expanded': String(open), title: open ? 'Fold this space' : 'Unfold this space',
-        onclick: toggle }, foldMark(open)), ' ', g.name, ' ', h('span.count', {}, String(g.running.length)),
+        'data-focus': `space-fold:${key}`, onclick: toggle }, foldMark(open)), ' ', g.name, ' ', h('span.count', {}, String(g.running.length)),
       g.needs ? h('span.warn', {}, ` ${g.needs} need${g.needs === 1 ? 's' : ''} you`) : null),
     open ? h('ul.group-rows', {}, spaceRows(g).map(r => r.running
       ? sessionRow(r.item                , board, changed, false, r.depth, r.depth ? null : otherParent(r.item, board))
@@ -2425,6 +2459,7 @@ const spaceGroup = (g            , board       , changed             )          
 // The two views as a pair of switches; drawn only when the board has spaces.
 const viewSwitch = (view        )              => h('div.view-switch', {}, 'Group by ',
   ['activity', 'space'].map(choice => h('button.ctl', { type: 'button', 'aria-pressed': String(view === choice),
+    'data-focus': `session-view:${choice}`,
     title: choice === 'activity' ? 'Group sessions by what they are doing' : 'Group sessions by space',
     onclick: () => {
       sessionsView.write(choice)
@@ -2432,23 +2467,30 @@ const viewSwitch = (view        )              => h('div.view-switch', {}, 'Grou
       renderSide(data && data.board)
     } }, choice)))
 
-const renderSessions = (whole                          , changed             )       => {
+const renderSessions = (whole                          , changed             )       =>
+  keepFocus(document, () => byId('groups'), () => drawSessions(whole, changed))
+
+const drawSessions = (whole                          , changed             )       => {
   const groups = byId('groups')
   if (!whole) return fill(groups)
   openRows = readOpenRows()
-  const board = filterBoard(whole, filterText)
-  if (!board) return fill(groups) // never: a board filtered is a board
-  const none = filterText.trim() ? `Nothing here matches "${filterText.trim()}".` : 'No session is running.'
+  const matches = filterBoard(whole, filterText)
+  if (!matches) return fill(groups)
+  const board = byActivity(matches, activityFilter)
+  byId('sessions').classList.toggle('filtered', activityFilter !== 'all')
+  const none = activityFilter !== 'all' ? `No matching ${activityFilter} sessions.`
+    : filterText.trim() ? `Nothing here matches "${filterText.trim()}".` : 'No session is running.'
   const bySpace = spaceGroups(board)
   const view = boardView(board, sessionsView.read())
   const switcher = bySpace ? viewSwitch(view) : null
-  const tabs = emptyTabsLine(board)
+  const tabs = activityFilter === 'all' ? emptyTabsLine(board) : null
   const quiet = tabs ? h('p.muted.empty-tabs', {}, tabs) : null
-  const co = coordinatorRow(whole, filterText)
-  const ag = agBlock(whole, filterText)
-  const pi = piBlock(whole, filterText)
+  const co = coordinatorRow(board, filterText)
+  const ag = agBlock(board, filterText)
+  const pi = piBlock(board, filterText)
+  const empty = co || ag || pi ? null : h('p.nothing', {}, none)
   if (view === 'space' && bySpace)
-    return fill(groups, switcher, co, bySpace.length ? bySpace.map(g => spaceGroup(g, board, changed)) : h('p.nothing', {}, none), ag, pi, quiet)
+    return fill(groups, switcher, co, bySpace.length ? bySpace.map(g => spaceGroup(g, board, changed)) : empty, ag, pi, quiet)
   const list = sorted(board)
   const out                = []
   for (const group of GROUPS) {
@@ -2458,7 +2500,7 @@ const renderSessions = (whole                          , changed             )  
       h('h3.group-title', {}, group.title, ' ', h('span.count', {}, String(members.length))),
       h('ul.group-rows', {}, members.map(r => sessionRow(r.item, board, changed, Boolean(bySpace), r.depth, r.depth ? null : otherParent(r.item, board))))))
   }
-  fill(groups, switcher, co, out.length ? out : h('p.nothing', {}, none), ag, pi, quiet)
+  fill(groups, switcher, co, out.length ? out : empty, ag, pi, quiet)
 }
 
 // What a session is doing, as one string: a change in it flashes the row when new data comes.
@@ -2487,9 +2529,39 @@ const sessionLink = (id               , label        , name                = lab
   id ? h('button.name.link', { type: 'button', title: vscode ? `Open ${label}` : label, onclick: () => openSession(id, name) }, label)
     : h('span.name', {}, label)
 
+const spaceForRow = (board       , id        )                     =>
+  spaceGroups(board)?.find(group => group.running.some(s => s.id === id))?.name
+
+// Unlike job links, a session's own row has a unique button for its name.
+const rowLink = (id        , label        , name                = label)              => {
+  const link = sessionLink(id, label, name)
+  link.setAttribute('data-focus', `session-name:${id}`)
+  return link
+}
+
 const showRow = (id        )       => {
+  // The graph always shows every running session. Reveal its target when a
+  // filter would otherwise make a browser click look like it did nothing.
+  if (!byId(`row-${id}`) && activityFilter !== 'all') {
+    document.querySelector                   ('#activity-filter button')?.click()
+  }
+  if (!byId(`row-${id}`) && filterText) {
+    const field = byId('filter')
+    field.value = ''
+    field.dispatchEvent(new Event('input'))
+  }
+  const board = data?.board
+  if (!byId(`row-${id}`) && board && sessionsView.read() === 'space') {
+    const name = spaceForRow(board, id)
+    const folded = readFolded()
+    if (name !== undefined && folded.delete(foldKey(board, name))) {
+      writeFolded(folded)
+      renderSessions(board, new Set())
+    }
+  }
   const row = byId(`row-${id}`)
   if (!row) return
+  row.querySelector                   ('button.name')?.focus({ preventScroll: true })
   row.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'center' })
   row.classList.remove('unflash')
   row.classList.add('flash')
@@ -2616,7 +2688,16 @@ const setIcon = (state                          )       => {
 // ---- Rendering ---------------------------------------------------------------------------------------------------
 
 let seenSignatures                             = null // at the last new data
-let seenNeeds                     = null
+let seenNeeds                              = null
+
+// A prompt can start waiting for a reply without changing its ask ID.
+const needChanges = (before                             , needs        ) => {
+  const current = new Map(needs.map(n => [needKey(n), Boolean(n.now)]         ))
+  const arrived = new Set        ()
+  if (before) for (const [key, urgent] of current)
+    if (!before.has(key) || (urgent && !before.get(key))) arrived.add(key)
+  return { current, arrived }
+}
 
 // `fresh`: new data, so flash what changed; a re-render of the same data (idle times moving on) flashes nothing.
 const render = (fresh          )       => {
@@ -2630,17 +2711,16 @@ const render = (fresh          )       => {
     const now = signatures(board)
     changed = changedIds(seenSignatures, now)
     seenSignatures = now
-    const keys = needs.map(needKey)
-    const before = seenNeeds
-    arrived = new Set(before ? keys.filter(k => !before.has(k)) : [])
-    seenNeeds = new Set(keys)
+    const changes = needChanges(seenNeeds, needs)
+    arrived = changes.arrived
+    seenNeeds = changes.current
   }
   const rise = !rendered && board && !still
   if (rise) root.classList.add('rising')
   renderHeader(board, needs)
   keepFocus(document, () => byId('needs-rows'), () => renderNeeds(board, needs, arrived))
-  renderProjects(board)
-  renderJobs(board)
+  keepFocus(document, () => byId('projects-rows'), () => renderProjects(board))
+  keepFocus(document, () => byId('jobs-body'), () => renderJobs(board))
   renderSessions(board, changed)
   renderSide(board)
   renderNotice(board)
@@ -2698,7 +2778,7 @@ const accept = (next         )       => {
 // Loaded by a test (sinter-extension/test/page.test.js): hand over the pure parts and draw nothing.
 if (typeof module === 'object' && module.exports)
   module.exports = { themeForVsCode, browserTheme, stillChoice, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, askMarks, needsCount, boardNeedsCount, askSummaryText, askNudgeText, relayedText, renderRelayed, needGroups, needCount, needWhenText, needGroupOpen, needGroupToggled, needChoicesKept, merge,
-    doingOf,
+    doingOf, byActivity, needChanges, spaceForRow,
     spaceGroups, boardView, foldKey,
     signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
     accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, gaugeFableText, fableMarkView, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, backgroundLineText, backgroundBoxes, usageItems, readoutWords, placeWhy, placeHolders, agEntries, agBlock, piEntries, piBlock,
@@ -2713,6 +2793,17 @@ const start = ()       => {
   // ---- Filter box (j92): typing filters Jobs and Sessions; Esc clears it ------------------------------------------
 
   const filterBox = byId('filter')
+  const activity = document.getElementById('activity-filter')
+  if (activity) {
+    for (const [value, label] of [['all', 'All'], ['busy', 'Busy'], ['idle', 'Idle']]         ) {
+      const control = h('button.ctl', { type: 'button', 'aria-pressed': String(activityFilter === value), onclick: () => {
+        activityFilter = value
+        for (const other of Array.from(activity.children)) other.setAttribute('aria-pressed', String(other === control))
+        renderSessions(data && data.board, new Set())
+      } }, label)
+      activity.append(control)
+    }
+  }
   if (filterBox instanceof HTMLInputElement) {
     const refilter = () => {
       filterText = filterBox.value

@@ -9,7 +9,7 @@
 // Loaded by a test (sinter-extension/test/page.test.js): hand over the pure parts and draw nothing.
 if (typeof module === 'object' && module.exports)
   module.exports = { themeForVsCode, browserTheme, stillChoice, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, askMarks, needsCount, boardNeedsCount, askSummaryText, askNudgeText, relayedText, renderRelayed, needGroups, needCount, needWhenText, needGroupOpen, needGroupToggled, needChoicesKept, merge,
-    doingOf,
+    doingOf, byActivity, needChanges, spaceForRow,
     spaceGroups, boardView, foldKey,
     signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
     accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, gaugeFableText, fableMarkView, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, backgroundLineText, backgroundBoxes, usageItems, readoutWords, placeWhy, placeHolders, agEntries, agBlock, piEntries, piBlock,
@@ -24,6 +24,17 @@ const start = (): void => {
   // ---- Filter box (j92): typing filters Jobs and Sessions; Esc clears it ------------------------------------------
 
   const filterBox = byId('filter')
+  const activity = document.getElementById('activity-filter')
+  if (activity) {
+    for (const [value, label] of [['all', 'All'], ['busy', 'Busy'], ['idle', 'Idle']] as const) {
+      const control = h('button.ctl', { type: 'button', 'aria-pressed': String(activityFilter === value), onclick: () => {
+        activityFilter = value
+        for (const other of Array.from(activity.children)) other.setAttribute('aria-pressed', String(other === control))
+        renderSessions(data && data.board, new Set())
+      } }, label)
+      activity.append(control)
+    }
+  }
   if (filterBox instanceof HTMLInputElement) {
     const refilter = () => {
       filterText = filterBox.value

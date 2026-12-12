@@ -29,6 +29,7 @@ const termControl = (board: Board | null | undefined, id: string | null): HTMLEl
 // The coordinator's row (j363, the user 2026-10-20: they run commands in its window): first in Sessions, in a group of its
 // own, counted in nothing (sessions.py leaves it out of `sessions` and of the day's working). Null with no coordinator
 // or when the filter leaves it out.
+const coordinatorBusy = (co: BoardCoordinator): boolean => co.isBusy ?? (co.state === 'busy')
 const coordinatorEntry = (board: Board | null | undefined, query = ''): { id: string; name: string; state: { text: string; tone: string } } | null => {
   const co = board && board.coordinator
   if (!co) return null
@@ -37,7 +38,7 @@ const coordinatorEntry = (board: Board | null | undefined, query = ''): { id: st
   if (q && !name.toLowerCase().includes(q) && !'coordinator'.includes(q)) return null
   const state = !co.running ? { text: 'not running', tone: 'warn' }
     : co.state === 'waiting' ? { text: 'waiting for you', tone: 'warn' }
-      : co.state === 'busy' ? { text: 'busy', tone: 'on' } : { text: co.state || 'idle', tone: '' }
+      : coordinatorBusy(co) ? { text: 'busy', tone: 'on' } : { text: co.state === 'busy' ? 'idle' : co.state || 'idle', tone: '' }
   return { id: co.id, name, state }
 }
 const coordinatorRow = (board: Board, query: string): HTMLElement | null => {
@@ -46,7 +47,7 @@ const coordinatorRow = (board: Board, query: string): HTMLElement | null => {
   return h('div.group.honorary', {},
     h('h3.group-title', { title: "Never counted toward the day's sessions at once" }, 'Coordinator'),
     h('ul.group-rows', {}, h('li.row.coordinator', { id: `row-${co.id}` },
-      h('div.row-top.wraps', {}, sessionLink(co.id, co.name),
+      h('div.row-top.wraps', {}, rowLink(co.id, co.name),
         h(`span.state${co.state.tone ? `.${co.state.tone}` : ''}`, {}, co.state.text),
         fableMarkSpan(board.coordinator && board.coordinator.fableMark), termControl(board, co.id)))))
 }
@@ -236,14 +237,14 @@ const sessionRow = (s: BoardSession, board: Board, changed: Set<string>, showSpa
   // an asleep row stays one line while it fits and wraps the rest below the name when it does not.
   if (sleeping)
     return h(classes, { id: `row-${s.id}`, title: s.status ? s.status.doing : '' },
-      h('div.row-top.wraps', {}, sessionLink(s.id, nameOf(s), s.name), underMark(under),
+      h('div.row-top.wraps', {}, rowLink(s.id, nameOf(s), s.name), underMark(under),
         park !== null ? h('span.counts', { title: park }, 'parked') : null,
         state, unseenSpan(s), canCloseSpan(s), termControl(board, s.id)))
   const counts = folded ? foldedCounts(s) : []
-  const fold = h('button.ctl.fold', { type: 'button', 'aria-expanded': String(!folded),
+  const fold = h('button.ctl.fold', { type: 'button', 'aria-expanded': String(!folded), 'data-focus': `session-fold:${s.id}`,
     title: folded ? 'Show all of it' : 'Fold it to a few lines', onclick: e => { e.stopPropagation(); toggleRow(s.id) } },
     foldMark(!folded))
-  const top = [h('div.row-name', {}, sessionLink(s.id, nameOf(s), s.name), underMark(under)),
+  const top = [h('div.row-name', {}, rowLink(s.id, nameOf(s), s.name), underMark(under)),
     h('div.row-top', {}, fold, counts.length ? h('span.counts', {}, counts.join(' · ')) : null, state, unseenSpan(s),
       canCloseSpan(s), termControl(board, s.id))]
 
@@ -289,6 +290,24 @@ const sessionRow = (s: BoardSession, board: Board, changed: Set<string>, showSpa
 
 // The filter box's text (j92): Jobs and Sessions draw the board filterBoard leaves; Esc clears it.
 let filterText = ''
+
+type ActivityFilter = 'all' | 'busy' | 'idle'
+let activityFilter: ActivityFilter = 'all'
+
+// Use the same signals as the running graph. Unknown processes, quiet workers
+// and sessions waiting for a reply remain reachable under All.
+const byActivity = (board: Board, pick: ActivityFilter): Board => {
+  if (pick === 'all') return board
+  const co = board.coordinator
+  const outside = (row: AgBoardRow): boolean => Number.isFinite(ms(row.seenAt)) &&
+    !Number.isFinite(row.quietSeconds) && Boolean(row.busy) === (pick === 'busy')
+  return { ...board,
+    coordinator: co?.running && co.state !== 'waiting' && coordinatorBusy(co) === (pick === 'busy') ? co : null,
+    sessions: board.sessions.filter(s => !s.unverified && s.state !== 'waiting' && busyNow(s) === (pick === 'busy')),
+    antigravity: board.antigravity?.filter(outside),
+    piSessions: board.piSessions?.filter(outside),
+    notRunning: [] }
+}
 
 // Sessions under their spaces, in the agreement's order, then those in none (a session whose space is not listed
 // goes there too, never dropped); null when the board has no spaces: the kind groups and #gone stand as before.
@@ -441,7 +460,7 @@ const spaceGroup = (g: SpaceGroup, board: Board, changed: Set<string>): HTMLElem
   return h('div.group.space', {},
     h('h3.group-title', { title: g.purpose || '' },
       h('button.ctl.fold', { type: 'button', 'aria-expanded': String(open), title: open ? 'Fold this space' : 'Unfold this space',
-        onclick: toggle }, foldMark(open)), ' ', g.name, ' ', h('span.count', {}, String(g.running.length)),
+        'data-focus': `space-fold:${key}`, onclick: toggle }, foldMark(open)), ' ', g.name, ' ', h('span.count', {}, String(g.running.length)),
       g.needs ? h('span.warn', {}, ` ${g.needs} need${g.needs === 1 ? 's' : ''} you`) : null),
     open ? h('ul.group-rows', {}, spaceRows(g).map(r => r.running
       ? sessionRow(r.item as BoardSession, board, changed, false, r.depth, r.depth ? null : otherParent(r.item, board))
@@ -451,6 +470,7 @@ const spaceGroup = (g: SpaceGroup, board: Board, changed: Set<string>): HTMLElem
 // The two views as a pair of switches; drawn only when the board has spaces.
 const viewSwitch = (view: string): HTMLElement => h('div.view-switch', {}, 'Group by ',
   ['activity', 'space'].map(choice => h('button.ctl', { type: 'button', 'aria-pressed': String(view === choice),
+    'data-focus': `session-view:${choice}`,
     title: choice === 'activity' ? 'Group sessions by what they are doing' : 'Group sessions by space',
     onclick: () => {
       sessionsView.write(choice)
@@ -458,23 +478,30 @@ const viewSwitch = (view: string): HTMLElement => h('div.view-switch', {}, 'Grou
       renderSide(data && data.board)
     } }, choice)))
 
-const renderSessions = (whole: Board | null | undefined, changed: Set<string>): void => {
+const renderSessions = (whole: Board | null | undefined, changed: Set<string>): void =>
+  keepFocus(document, () => byId('groups'), () => drawSessions(whole, changed))
+
+const drawSessions = (whole: Board | null | undefined, changed: Set<string>): void => {
   const groups = byId('groups')
   if (!whole) return fill(groups)
   openRows = readOpenRows()
-  const board = filterBoard(whole, filterText)
-  if (!board) return fill(groups) // never: a board filtered is a board
-  const none = filterText.trim() ? `Nothing here matches "${filterText.trim()}".` : 'No session is running.'
+  const matches = filterBoard(whole, filterText)
+  if (!matches) return fill(groups)
+  const board = byActivity(matches, activityFilter)
+  byId('sessions').classList.toggle('filtered', activityFilter !== 'all')
+  const none = activityFilter !== 'all' ? `No matching ${activityFilter} sessions.`
+    : filterText.trim() ? `Nothing here matches "${filterText.trim()}".` : 'No session is running.'
   const bySpace = spaceGroups(board)
   const view = boardView(board, sessionsView.read())
   const switcher = bySpace ? viewSwitch(view) : null
-  const tabs = emptyTabsLine(board)
+  const tabs = activityFilter === 'all' ? emptyTabsLine(board) : null
   const quiet = tabs ? h('p.muted.empty-tabs', {}, tabs) : null
-  const co = coordinatorRow(whole, filterText)
-  const ag = agBlock(whole, filterText)
-  const pi = piBlock(whole, filterText)
+  const co = coordinatorRow(board, filterText)
+  const ag = agBlock(board, filterText)
+  const pi = piBlock(board, filterText)
+  const empty = co || ag || pi ? null : h('p.nothing', {}, none)
   if (view === 'space' && bySpace)
-    return fill(groups, switcher, co, bySpace.length ? bySpace.map(g => spaceGroup(g, board, changed)) : h('p.nothing', {}, none), ag, pi, quiet)
+    return fill(groups, switcher, co, bySpace.length ? bySpace.map(g => spaceGroup(g, board, changed)) : empty, ag, pi, quiet)
   const list = sorted(board)
   const out: HTMLElement[] = []
   for (const group of GROUPS) {
@@ -484,7 +511,7 @@ const renderSessions = (whole: Board | null | undefined, changed: Set<string>): 
       h('h3.group-title', {}, group.title, ' ', h('span.count', {}, String(members.length))),
       h('ul.group-rows', {}, members.map(r => sessionRow(r.item, board, changed, Boolean(bySpace), r.depth, r.depth ? null : otherParent(r.item, board))))))
   }
-  fill(groups, switcher, co, out.length ? out : h('p.nothing', {}, none), ag, pi, quiet)
+  fill(groups, switcher, co, out.length ? out : empty, ag, pi, quiet)
 }
 
 // What a session is doing, as one string: a change in it flashes the row when new data comes.
@@ -513,9 +540,39 @@ const sessionLink = (id: string | null, label: string, name: string | null = lab
   id ? h('button.name.link', { type: 'button', title: vscode ? `Open ${label}` : label, onclick: () => openSession(id, name) }, label)
     : h('span.name', {}, label)
 
+const spaceForRow = (board: Board, id: string): string | undefined =>
+  spaceGroups(board)?.find(group => group.running.some(s => s.id === id))?.name
+
+// Unlike job links, a session's own row has a unique button for its name.
+const rowLink = (id: string, label: string, name: string | null = label): HTMLElement => {
+  const link = sessionLink(id, label, name)
+  link.setAttribute('data-focus', `session-name:${id}`)
+  return link
+}
+
 const showRow = (id: string): void => {
+  // The graph always shows every running session. Reveal its target when a
+  // filter would otherwise make a browser click look like it did nothing.
+  if (!byId(`row-${id}`) && activityFilter !== 'all') {
+    document.querySelector<HTMLButtonElement>('#activity-filter button')?.click()
+  }
+  if (!byId(`row-${id}`) && filterText) {
+    const field = byId('filter') as HTMLInputElement
+    field.value = ''
+    field.dispatchEvent(new Event('input'))
+  }
+  const board = data?.board
+  if (!byId(`row-${id}`) && board && sessionsView.read() === 'space') {
+    const name = spaceForRow(board, id)
+    const folded = readFolded()
+    if (name !== undefined && folded.delete(foldKey(board, name))) {
+      writeFolded(folded)
+      renderSessions(board, new Set())
+    }
+  }
   const row = byId(`row-${id}`)
   if (!row) return
+  row.querySelector<HTMLButtonElement>('button.name')?.focus({ preventScroll: true })
   row.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'center' })
   row.classList.remove('unflash')
   row.classList.add('flash')

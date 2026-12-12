@@ -272,6 +272,18 @@ const renderNeeds = (board: Board | null, needs: Need[], arrived: Set<string>): 
   const box = byId('needs')
   box.classList.toggle('has-items', needs.length > 0)
   const count = needsCount(needs)
+  const toggle = document.getElementById('needs-toggle')
+  if (toggle) {
+    toggle.hidden = !count
+    const rows = byId('needs-rows')
+    const expand = (open: boolean): void => {
+      rows.hidden = !open
+      toggle.setAttribute('aria-expanded', String(open))
+      toggle.textContent = open ? 'Collapse' : 'Show all'
+    }
+    expand(!rows.hidden || !count || arrived.size > 0)
+    toggle.onclick = () => expand(Boolean(rows.hidden))
+  }
   fill(byId('needs-title'), 'Needs you', count ? h('span.count', {}, ` ${count}`) : null)
   const summary = byId('needs-summary') as HTMLElement | null // absent in a page from before j171
   if (summary) {
@@ -284,6 +296,9 @@ const renderNeeds = (board: Board | null, needs: Need[], arrived: Set<string>): 
   const groups = needGroups(needs)
   const read = readNeedsOpen()
   const chosen = needChoicesKept(read, groups, board)
+  // A previously urgent item may have cooled and become urgent again since the fold.
+  for (const group of groups)
+    if (chosen[group.key]?.open === false && nowKeys(group).some(key => arrived.has(key))) delete chosen[group.key]
   if (Object.keys(chosen).length !== Object.keys(read).length) writeNeedsOpen(chosen)
   const rows = groups.map(group =>
     group.needs.length === 1 ? needRow(board, group.needs[0], arrived) : needGroupRow(board, group, arrived, needGroupOpen(group, chosen)))

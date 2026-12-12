@@ -24,6 +24,7 @@
   --text-muted: #999fa6;
   --ghost: #5e646a;
   --accent: #8abee7;
+  --success: #8fd4a1;
   --amber: #f6cf6d;
   --red: #fb7668;
   --tint-accent: rgba(138, 190, 231, 0.14);
@@ -55,6 +56,7 @@
   --text-muted: #545c64;
   --ghost: #80878e;
   --accent: #00538b;
+  --success: #15632f;
   --amber: #7c5000;
   --red: #ac1a1c;
   --tint-accent: rgba(0, 83, 139, 0.14);
@@ -86,6 +88,7 @@
   --text-muted: #adb5be;
   --ghost: #6e757e;
   --accent: #8dc5f1;
+  --success: #8fdca4;
   --amber: #f7cb65;
   --red: #ff948a;
   --tint-accent: rgba(141, 197, 241, 0.14);
@@ -167,6 +170,7 @@ button { font: inherit; color: inherit; }
 }
 /* Needs you with something in it: the board's one filled area (D3), edge to edge, no rule above. */
 .w-needs.has-items {
+  border-left: 3px solid var(--amber);
   margin-left: calc(-1 * var(--gutter));
   margin-right: calc(-1 * var(--gutter));
   padding: var(--space-3) var(--gutter);
@@ -187,7 +191,7 @@ button { font: inherit; color: inherit; }
 }
 
 .label {
-  font-size: 12px;
+  font-size: 15px;
   font-weight: var(--bold);
   color: var(--text-dim);
   margin-bottom: var(--space-2);
@@ -196,6 +200,24 @@ button { font: inherit; color: inherit; }
 .label .count { color: var(--text-muted); font-weight: 400; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .w-needs.has-items .label, .w-needs.has-items .label .count { color: var(--amber); }
 .label.sub { margin-top: var(--space-4); }
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+.section-head .label { margin: 0; }
+.section-head .ctl { min-height: 32px; padding-inline: var(--space-2); }
+#activity-filter { display: flex; }
+#activity-filter .ctl { border-radius: 0; }
+#activity-filter .ctl + .ctl { margin-left: -1px; }
+#activity-filter .ctl[aria-pressed="true"] { background: var(--tint-accent); z-index: 1; }
+#activity-filter .ctl:focus-visible { z-index: 2; }
+.w-sessions.filtered #gone-box { display: none; }
+#needs-toggle { color: var(--amber); border-color: transparent; }
+#needs-toggle:hover { text-decoration: underline; }
 /* A display rule beats the hidden attribute: an empty side list (Accounts, Tokens) hides with its title. */
 .label[hidden], .gauges[hidden], details.fold[hidden] { display: none; }
 .label + .gauges { margin-top: 0; }
@@ -924,14 +946,16 @@ summary:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
 
 @media (min-width: 760px) {
   body { font-size: 14px; }
-  .display { font-size: 18px; }
+  .display { font-size: 22px; }
+  .section-head .label, .w-jobs > .label, .w-side > .label:first-child { font-size: 17px; color: var(--text); }
+  .section-head .ctl { padding-inline: var(--space-3); }
   .w-sessions .row-name .name { font-size: 16px; }
   /* Needs you and Usage/System left, Sessions and Tasks right (j105 D15). The columns do not hold each other up:
      Sessions spans the row Needs you ends in, Usage/System the rows Tasks starts in, and the last row takes what
      the left column has over. */
   .board {
     grid-template-columns: minmax(320px, 400px) minmax(0, 1fr);
-    column-gap: 28px;
+    column-gap: var(--space-6);
     grid-template-areas:
       "head head"
       "live live"
@@ -957,11 +981,11 @@ summary:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
   .w-head > .gauges { grid-column: 2; grid-row: 1 / -1; margin-top: 0; }
   .filter-row { grid-column: 3; grid-row: 1; margin-top: 0; }
   .w-head .notice { grid-column: 1 / -1; }
-  .group-rows {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-    column-gap: var(--space-5);
-  }
+  .w-sessions { container-type: inline-size; }
+  .w-sessions .section-head { justify-content: flex-start; gap: var(--space-4); }
+  .w-sessions .group-title { font-weight: var(--bold); }
+  .w-sessions .row { padding-block: var(--space-3); }
+  .w-sessions .row:hover { background-color: var(--raised); }
   .job-groups {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
@@ -971,8 +995,25 @@ summary:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
   .job-groups > .group + .group { margin-top: 0; }
 }
 
-@media (min-width: 1500px) {
-  .board { grid-template-columns: 400px minmax(0, 1fr); max-width: 1900px; margin: 0 auto; }
+@container (min-width: 600px) {
+  /* Keep the controls and counts with their session. Expanded detail uses the full row. */
+  .group-rows .row:has(> .row-name) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2.6fr);
+    align-items: baseline;
+    gap: var(--space-1) var(--space-4);
+  }
+  .row-name + .row-top { grid-column: 2; }
+  .group-rows .row-name + .row-top > .counts { flex-basis: 34%; }
+  .group-rows .row-name + .row-top > .state { flex: 1 1 42%; text-align: right; }
+  .group-rows .row-body, .group-rows .meta { grid-column: 1 / -1; min-width: 0; }
+  .group-rows .row-top > .state { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+}
+
+@media (min-width: 1100px) {
+  .board { max-width: 1420px; margin: 0 auto; padding: var(--space-6); }
+  .display { font-size: 26px; }
+  .w-sessions, .w-jobs { padding-left: var(--space-5); border-left: 1px solid var(--outline); }
 }
 
 /* The page's motion switch (app.js), off: everything holds still. */

@@ -11,6 +11,7 @@ const SOURCE = fs.readFileSync(path.join(__dirname, '..', '..', 'coordinator', '
 class FakeElement {
   constructor(tag) {
     this.tag = tag
+    this.clientWidth = 410
     this.attributes = {}
     this.children = []
     this.listeners = {}
@@ -32,6 +33,7 @@ class FakeElement {
   append(...items) { this.children.push(...items) }
   appendChild(item) { this.children.push(item) }
   after(item) { this.next = item }
+  focus() { this.focused = true }
   setAttribute(key, value) { this.attributes[key] = String(value) }
   getAttribute(key) { return this.attributes[key] ?? null }
   addEventListener(kind, listener) { this.listeners[kind] = listener }
@@ -60,7 +62,8 @@ const draw = (data, theme, wide, silent = false, light) => {
     title: '',
     documentElement: { dataset: {} },
   }
-  const matchMedia = query => query.includes('prefers-color-scheme') ? { matches: light === true } : media
+  const matchMedia = query => query.includes('prefers-color-scheme') ? { matches: light === true }
+    : query.includes('max-width') ? { matches: !wide } : media
   const window = { __ROADMAP__: data, __THEME__: theme, ...(wide === undefined && light === undefined ? {} : { matchMedia }) }
   vm.runInNewContext(SOURCE, { window, document })
   Object.defineProperty(ids, 'root', { value: document.documentElement })
@@ -87,6 +90,124 @@ const column = (project, name) => classed(project, 'column').find(item => item.c
 const shown = box => box.children.filter(item => typeof item !== 'string' && item.className === 'items').flatMap(list => list.children)
 const fold = box => classed(box, 'more')[0]
 const segments = track => track.children.map(item => [item.className, item.style.flexGrow])
+
+const switchTo = (ids, name) => tagged(ids.views, 'button').find(tab => tab.textContent === name).listeners.click()
+
+test('the map groups crowded arcs, carries the selected task to the timeline and keeps the original list', () => {
+  const tasks = [moving(11), ...[12, 13, 14, 15, 16].map(id => job(id)), done(17, '2026-11-02')]
+  const ids = draw(page({ groups: [group(1, { jobs: tasks, open: 6, done: 1 })] }), undefined, true)
+  assert.deepEqual(texts(tagged(ids.views, 'button')), ['Map', 'Links', 'Timeline', 'List'])
+  const nodes = classed(ids.explore, 'node')
+  assert.equal(nodes.length, 3)
+  assert.equal(nodes[1].getAttribute('aria-pressed'), 'true')
+  assert.equal(nodes[2].textContent, '5')
+  nodes[2].listeners.click()
+  const detail = classed(ids.explore, 'detail')[0]
+  const tasksInArc = classed(detail, 'task-link')
+  assert.equal(tasksInArc.length, 5)
+  tasksInArc[3].listeners.click()
+  assert.equal(tagged(detail, 'h3')[0].textContent, 'Task 15')
+  switchTo(ids, 'Timeline')
+  const chosen = classed(classed(ids.explore, 'canvas')[0], 'task-link').filter(row => row.getAttribute('aria-pressed') === 'true')
+  assert.equal(chosen.length, 1)
+  assert.match(chosen[0].textContent, /Task 15/)
+  switchTo(ids, 'List')
+  assert.equal(ids.explore.hidden, true)
+  assert.equal(ids.projects.hidden, false)
+  assert.equal(projects(ids).length, 1)
+})
+
+test('a narrow timeline separates open work from newest-first dates, with no invented links', () => {
+  const tasks = [job(1), moving(2), done(3, '2026-10-01'), done(4, '2026-12-04')]
+  const ids = draw(page({ groups: [group(1, { jobs: tasks })] }), undefined, false)
+  const periods = classed(ids.explore, 'period')
+  assert.deepEqual(periods.map(row => row.children[0].textContent), ['In progress 1', 'Queued 1', '2026-12-04 1', '2026-10-01 1'])
+  assert.equal(periods[3].open, false)
+  const picker = classed(ids.explore, 'picker')[0]
+  picker.value = '3'
+  picker.listeners.change()
+  assert.equal(periods[3].open, true)
+  switchTo(ids, 'Links')
+  assert.equal(classed(ids.explore, 'edge').length, 0)
+  assert.match(ids.explore.textContent, /No open dependencies/)
+})
+
+test('links run from prerequisite to dependent, including cycles and missing targets as plain text', () => {
+  const ids = draw(page({ groups: [group(1, { jobs: [moving(1, { waitsOn: [2, 99] }),
+    job(2, { title: '<script>job</script>', waitsOn: [1] })] })] }), undefined, true)
+  switchTo(ids, 'Links')
+  const edges = classed(ids.explore, 'edge')
+  assert.equal(edges.length, 3)
+  assert.deepEqual(texts(classed(edges[0], 'task-title')), ['<script>job</script>', 'Task 1'])
+  assert.match(edges[1].textContent, /j99 · outside this snapshot/)
+  assert.equal(tagged(ids.explore, 'script').length, 0)
+  const detail = classed(ids.explore, 'detail')[0]
+  assert.deepEqual(texts(tagged(detail, 'h4')), ['Depends on', 'Leads to'])
+  classed(edges[0], 'task-link')[0].listeners.click()
+  assert.equal(tagged(detail, 'h3')[0].textContent, '<script>job</script>')
+})
+
+test('selecting a job on another map page brings its sector and only that page’s count into view', () => {
+  const groups = Array.from({ length: 6 }, (_, i) => group(i, { open: 1, jobs: [job(i)] }))
+  const ids = draw(page({ groups }), undefined, true)
+  const picker = classed(ids.explore, 'picker')[0]
+  assert.equal(classed(ids.explore, 'sector').length, 5)
+  picker.value = '5'
+  picker.listeners.change()
+  assert.equal(classed(ids.explore, 'sector').length, 1)
+  assert.match(classed(ids.explore, 'sector')[0].textContent, /Project 5/)
+  assert.equal(classed(ids.explore, 'centre')[0].textContent, '1open here')
+  assert.equal(classed(ids.explore, 'node')[0].getAttribute('aria-pressed'), 'true')
+})
+
+test('missing waitsOn on queued and active work leaves the map, facts and Links usable', () => {
+  const jobs = [moving(1, { waitsOn: null }), job(2, { waitsOn: undefined })]
+  const ids = draw(page({ groups: [group(1, { jobs })] }), undefined, true)
+  assert.equal(classed(ids.explore, 'node').length, 2)
+  classed(ids.explore, 'node')[1].listeners.click()
+  assert.match(classed(ids.explore, 'detail')[0].textContent, /Task 2/)
+  switchTo(ids, 'Links')
+  assert.equal(classed(ids.explore, 'edge').length, 0)
+  assert.match(ids.explore.textContent, /No open dependencies/)
+})
+
+test('compact plots batch by ring and return focus to a dependency on the replacement page', () => {
+  const groups = Array.from({ length: 6 }, (_, i) => group(i, { open: 2, jobs: [
+    moving(2 * i + 1, { waitsOn: i ? [] : [12] }), moving(2 * i + 2)] }))
+  const ids = draw(page({ groups }), undefined, false)
+  ids.document.createElement = tag => {
+    const el = new FakeElement(tag)
+    el.clientWidth = 280
+    if (tag === 'dialog') {
+      el.showModal = () => {}
+      el.remove = () => {}
+    }
+    return el
+  }
+  switchTo(ids, 'Map')
+  const dots = classed(ids.explore, 'node')
+  assert.deepEqual(texts(dots), ['2', '2', '2', '2', '2'])
+  dots[0].listeners.click()
+  const dialog = tagged(ids.explore, 'dialog')[0]
+  const links = classed(dialog, 'task-link')
+  assert.deepEqual(texts(classed(dialog, 'task-title')), ['Task 12', 'Task 1', 'Task 2'])
+  links[0].listeners.click()
+  dialog.listeners.close()
+  const replacement = classed(ids.explore, 'node')
+  assert.equal(replacement.length, 1)
+  assert.equal(replacement[0].getAttribute('aria-pressed'), 'true')
+  assert.equal(replacement[0].focused, true)
+})
+
+test('dense progress tracks keep exact segment weights without a minimum width per task', () => {
+  const jobs = [done(1, '2026-12-05'), ...Array.from({ length: 98 }, (_, i) => moving(i + 2)), job(100)]
+  const ids = draw(page({ groups: [group(1, { jobs })] }))
+  for (const track of [ids.whole.children[0], classed(ids.projects, 'track')[0]]) {
+    assert.deepEqual(segments(track), [['done', '1'], ['now', '98'], ['next', '1']])
+    assert.equal(track.children[1].children.length, 0)
+    assert.equal(track.getAttribute('aria-label'), '1 done, 98 now, 1 next')
+  }
+})
 
 test('the header says the name, the first plain line of the overview and when the data was read', () => {
   const ids = draw(page({ overview: '# Acme\n\nShips anvils.\nMore.', generatedAt: 'soon' }))

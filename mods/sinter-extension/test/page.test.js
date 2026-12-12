@@ -23,6 +23,60 @@ const board = (sessions, coordinator = null) => ({
 const status = over => ({ doing: 'd', next: [], stuck: '', at: NOW_ISO(), ageMinutes: 0, ...over })
 const coordinator = over => ({ name: 'coordinator', id: 'co', running: true, state: 'idle', stuck: '', open: [], waitsOn: null, ...over })
 
+test('activity filters compose with search, leave the source alone and keep uncertain or waiting rows under All', () => {
+  const b = board([session({ name: 'build', isBusy: true }), session({ name: 'docs' }),
+    session({ name: 'waiting', state: 'waiting' }), session({ name: 'unknown', isBusy: true, unverified: true })], coordinator())
+  b.notRunning = [{ name: 'gone' }]
+  b.piSessions = [{ name: 'pi', seenAt: NOW_ISO(), busy: true }, { name: 'quiet', seenAt: NOW_ISO(), quietSeconds: 40 }]
+  b.antigravity = [{ name: 'ag', seenAt: NOW_ISO(), busy: false }, { name: 'missing', seenAt: null }]
+  assert.equal(page.byActivity(b, 'all'), b)
+  const busy = page.byActivity(b, 'busy'), idle = page.byActivity(b, 'idle')
+  assert.deepEqual(busy.sessions.map(s => s.name), ['build'])
+  assert.deepEqual(idle.sessions.map(s => s.name), ['docs'])
+  assert.equal(busy.coordinator, null)
+  assert.equal(idle.coordinator, b.coordinator)
+  assert.deepEqual(busy.piSessions.map(s => s.name), ['pi'])
+  assert.deepEqual(idle.piSessions, [])
+  assert.deepEqual(idle.antigravity.map(s => s.name), ['ag'])
+  assert.deepEqual(busy.notRunning, [])
+  assert.deepEqual(page.byActivity(page.filterBoard(b, 'docs'), 'busy').sessions, [])
+  assert.equal(b.sessions.length, 4)
+  assert.equal(b.notRunning.length, 1)
+})
+
+test('a new urgency reopens Needs you once even when the ask id stays the same', () => {
+  const a = { session: 's', askId: 7, now: false }
+  const b = { ...a, askId: 8 }
+  const first = page.needChanges(null, [a, b])
+  assert.equal(first.arrived.size, 0)
+  const urgent = [{ ...a, now: true }, b]
+  const promoted = page.needChanges(first.current, urgent)
+  assert.deepEqual([...promoted.arrived], ['s#a7'])
+  assert.equal(page.needChanges(promoted.current, urgent).arrived.size, 0)
+  const cooled = page.needChanges(promoted.current, [a, b])
+  assert.equal(cooled.arrived.size, 0)
+  assert.deepEqual([...page.needChanges(cooled.current, [...urgent, { ...a, askId: 9 }]).arrived], ['s#a7', 's#a9'])
+})
+
+test('coordinator activity follows isBusy over state, falling back on older boards', () => {
+  for (const [fields, expected] of [[{ isBusy: true }, 'busy'], [{ state: 'busy', isBusy: false }, 'idle'],
+    [{ state: 'busy' }, 'busy'], [{ state: 'waiting' }, 'waiting for you']]) {
+    const b = board([], coordinator(fields))
+    for (const pick of ['busy', 'idle'])
+      assert.equal(page.byActivity(b, pick).coordinator, pick === expected ? b.coordinator : null)
+    assert.equal(page.coordinatorEntry(b).state.text, expected)
+  }
+})
+
+test('graph navigation resolves a folded space from the full board, including unlisted spaces', () => {
+  const b = board([session({ id: 'a', space: 'A' }), session({ id: 'b', space: 'unknown' })])
+  assert.equal(page.spaceForRow(b, 'a'), undefined)
+  b.spaces = [{ name: 'A' }, { name: 'B' }]
+  assert.equal(page.spaceForRow(b, 'a'), 'A')
+  assert.equal(page.spaceForRow(b, 'b'), 'No space')
+  assert.equal(page.spaceForRow(b, 'gone'), undefined)
+})
+
 test('roadmapLink: null means no page yet, its title names the command; a stamp or older data opens', () => {
   assert.deepEqual(page.roadmapLink({ roadmapAt: null }), { missing: true, title: 'No roadmap page yet: run sessions.py roadmap' })
   assert.equal(page.roadmapLink({ roadmapAt: '2026-10-31T09:00:00Z' }).missing, false)

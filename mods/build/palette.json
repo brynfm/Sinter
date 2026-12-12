@@ -38,6 +38,7 @@
     "--text-muted": "muted",
     "--ghost": "ghost",
     "--accent": "accent",
+    "--success": "green",
     "--amber": "amber",
     "--red": "red",
     "--tint-accent": { "role": "accent", "alpha": 0.14 },

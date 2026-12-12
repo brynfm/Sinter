@@ -44,6 +44,7 @@
     return made
   }
   const isMoving = (job            )          => !job.closed && job.stage !== 'intake'
+  const dependencies = (job            )           => Array.isArray(job.waitsOn) ? job.waitsOn : []
 
   // Done newest first (the data gives oldest first; same day: the later one first), now and next in data order.
   const sorted = (jobs              )         => ({
@@ -56,11 +57,12 @@
   const nowFacts = (job            )         => {
     const plan = job.planTotal !== null ? `, plan ${job.planDone ?? 0} of ${job.planTotal}` : ''
     const level = job.model ? `, hardest agent ${[job.model, job.effort].filter(Boolean).join(' ')}` : ''
-    const waits = job.waitsOn.length ? `, waits on ${job.waitsOn.map(id => `j${id}`).join(', ')}` : ''
+    const ids = dependencies(job)
+    const waits = ids.length ? `, waits on ${ids.map(id => `j${id}`).join(', ')}` : ''
     return job.stage + plan + level + waits
   }
 
-  // A segment per kind, as wide as its count; a block per task in progress. The `#whole` sentence is its legend.
+  // Preserve the proportions and exact counts. Dense tracks use one solid segment for work in progress.
   const track = (jobs        )              => {
     const total = jobs.done.length + jobs.now.length + jobs.next.length
     const line = element('div', total ? 'track' : 'track empty')
@@ -71,7 +73,7 @@
       if (!count) continue
       const part = element('i', kind)
       part.style.flexGrow = String(count)
-      if (kind === 'now') for (let task = 0; task < count; task++) part.append(element('b', ''))
+      if (kind === 'now' && count <= 32) for (let task = 0; task < count; task++) part.append(element('b', ''))
       line.append(part)
     }
     return line
@@ -260,6 +262,308 @@
     return box
   }
 
+
+  const phases          = ['done', 'now', 'next']
+  const phaseOf = (job            )        => job.closed ? 'done' : isMoving(job) ? 'now' : 'next'
+  const button = (style        , text        , action            )                    => {
+    const node = element('button', style, text)
+    node.type = 'button'
+    node.addEventListener('click', action)
+    return node
+  }
+
+  // Five fixed sectors leave room for project labels. A crowded arc gets one count
+  // opening the whole bucket, so the hit targets never shrink as the backlog grows.
+  const sectors = 5
+  const rings = { done: 21, now: 33, next: 45 }
+  const place = (node             , angle        , radius        )       => {
+    node.style.setProperty('--x', (50 + Math.sin(angle) * radius) + '%')
+    node.style.setProperty('--y', (50 - Math.cos(angle) * radius) + '%')
+  }
+  // At 320px the 8% buttons have room for a 24px target even on the diagonal.
+  // Smaller plots give each project one button per ring, with the full list in the inspector.
+  const compactPlot = (plot             )          => plot.clientWidth < 320
+  const orbit = (canvas             , groups                , pick                                           )              => {
+    const map = element('div', 'map')
+    const plot = element('div', 'plot')
+    const key = element('div', 'map-key')
+    map.append(plot, key)
+    canvas.append(map)
+    const compact = compactPlot(plot)
+    if (compact) plot.className += ' compact'
+    const open = groups.reduce((sum, group) => sum + group.open, 0)
+    const centre = element('div', 'centre')
+    centre.append(element('strong', '', String(open)), element('span', '', 'open here'))
+    plot.append(centre)
+    for (const phase of phases) {
+      const ring = element('span', 'orbit')
+      ring.style.width = (rings[phase] * 2) + '%'
+      plot.append(ring)
+    }
+    groups.forEach((group, index) => {
+      const angle = index * 2 * Math.PI / sectors
+      const name = element('p', 'sector sector-' + index)
+      name.title = groupName(group)
+      name.append(element('b', 'sector-number', String(index + 1)), element('strong', '', groupName(group)),
+        element('span', 'meta', group.done + ' / ' + group.jobs.length + ' done'))
+      key.append(name)
+      const number = element('span', 'sector-number', String(index + 1))
+      place(number, angle, 56)
+      plot.append(number)
+      const divider = element('span', 'divider')
+      divider.style.transform = 'rotate(' + (index + 0.5) / sectors + 'turn)'
+      plot.append(divider)
+      const buckets = sorted(group.jobs)
+      phases.forEach((phase, row) => {
+        const jobs = buckets[phase]
+        const dots = jobs.length > (compact ? 1 : row + 2) ? [jobs] : jobs.map(job => [job])
+        dots.forEach((batch, i) => {
+          const dot = pick(batch)
+          const offset = (i - (dots.length - 1) / 2) * 12 / rings[phase]
+          place(dot, angle + offset, rings[phase])
+          plot.append(dot)
+        })
+      })
+    })
+    return plot
+  }
+
+  const explore = (data             )       => {
+    const views = document.getElementById('views'), panel = document.getElementById('explore')
+    if (!views || !panel) return // older page
+    const groups = data.groups.filter(group => group.jobs.length)
+      .sort((a, b) => Number(!a.open) - Number(!b.open))
+    if (!groups.length) return
+    const jobs = groups.flatMap(group => group.jobs)
+    const byNumber = new Map(jobs.map(job => [job.id, job]))
+    const owners = new Map(groups.flatMap(group => group.jobs.map(job => [job.id, group]         )))
+    const owner = (job            )               => owners.get(job.id)
+    const all = sorted(jobs)
+    const edges = jobs.flatMap(job => dependencies(job).map(id => ({ id, job })))
+    const modes = ['Map', 'Links', 'Timeline', 'List']
+
+    let mode       = wide?.matches ? 'Map' : 'Timeline'
+    let selected = all.now[0] ?? all.next[0] ?? all.done[0]
+    const pageOf = (job            )         => Math.floor(groups.indexOf(owner(job)) / sectors)
+    let page = pageOf(selected)
+    const canvas = element('div', 'canvas')
+    const inspector = element('aside', 'inspector')
+    const picker = element('select', 'picker')
+    picker.setAttribute('aria-label', 'Inspect task')
+    for (const group of groups) {
+      const section = element('optgroup', '')
+      section.label = groupName(group)
+      for (const job of group.jobs) {
+        const option = element('option', '', 'j' + job.id + ' · ' + job.title)
+        option.value = String(job.id)
+        section.append(option)
+      }
+      picker.append(section)
+    }
+    const detail = element('div', 'detail')
+    detail.setAttribute('aria-live', 'polite')
+    inspector.append(element('span', 'hint', 'Inspect task'), picker, detail)
+    panel.append(canvas, inspector)
+    views.hidden = false
+
+    // Update the inspector in place. Clicking a node keeps keyboard focus on the
+    // graph, and choosing a task in another view follows it back to its sector.
+    const marks = new Map                                 ()
+    const focusMark = (job            )       => {
+      for (const [mark, tasks] of marks) if (tasks.includes(job)) return mark.focus()
+    }
+    const periods = new Map                            ()
+    const choose = (job            , batch               )       => {
+      const oldPage = page
+      selected = job
+      page = pageOf(job)
+      if (mode === 'Map' && oldPage !== page) paint()
+      const period = periods.get(job.id)
+      if (period) period.open = true
+      for (const [mark, tasks] of marks) mark.setAttribute('aria-pressed', String(tasks.includes(job)))
+      picker.value = String(job.id)
+      detail.textContent = ''
+      detail.append(element('p', 'meta', groupName(owner(job))), element('h3', '', job.title),
+        element('p', 'meta', 'j' + job.id + ' · ' + (job.closed ? 'Done ' + job.closed : nowFacts(job))))
+      if (!job.closed && job.planTotal) {
+        const meter = element('progress', 'plan')
+        meter.setAttribute('aria-label', 'Plan steps')
+        meter.max = job.planTotal
+        meter.value = job.planDone ?? 0
+        detail.append(meter)
+      }
+      const related = (label        , ids          , keep               )       => {
+        if (!ids.length) return
+        detail.append(element('h4', '', label))
+        for (const id of ids) {
+          const task = byNumber.get(id)
+          if (!task) detail.append(element('p', 'hint', 'j' + id + ' · outside this snapshot'))
+          else {
+            const link = taskButton(task, () => {
+              choose(task, keep)
+              picker.focus()
+            })
+            link.setAttribute('aria-pressed', String(task === job))
+            detail.append(link)
+          }
+        }
+      }
+      related('Depends on', dependencies(job))
+      related('Leads to', edges.filter(edge => edge.id === job.id).map(edge => edge.job.id))
+      if (batch && batch.length > 1) related('Tasks in this group', batch.map(task => task.id), batch)
+    }
+    picker.addEventListener('change', () => {
+      const job = byNumber.get(Number(picker.value))
+      if (job) choose(job)
+    })
+    const taskButton = (job            , action            )                    => {
+      const link = button('task-link', '', action)
+      link.append(element('span', 'symbol ' + phaseOf(job), job.closed ? '✓' : isMoving(job) ? '●' : '○'),
+        element('span', 'meta', 'j' + job.id), element('span', 'task-title', job.title))
+      return link
+    }
+    // On a phone the inspector might be a hundred rows below the tapped task.
+    // Borrow the same inspector for a dialog and return focus to that task on close.
+    const inspect = (job            , batch               )       => {
+      choose(job, batch)
+      inspector.scrollTop = 0
+      if (!window.matchMedia?.('(max-width: 899px)').matches) return
+      const dialog = element('dialog', 'sheet')
+      if (!dialog.showModal) return picker.focus()
+      dialog.setAttribute('aria-label', 'Task details')
+      dialog.append(button('dismiss', 'Close', () => dialog.close()), inspector)
+      dialog.addEventListener('close', () => {
+        panel.append(inspector)
+        dialog.remove()
+        // Following a dependency can replace the entire map, including the opener.
+        if (mode === 'Map') focusMark(selected)
+      })
+      panel.append(dialog)
+      dialog.showModal()
+    }
+    const row = (job            )              => {
+      const link = taskButton(job, () => inspect(job))
+      link.append(element('span', 'group-tag', groupName(owner(job))))
+      marks.set(link, [job])
+      return link
+    }
+
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(([entry]) => {
+      const plot = entry.target
+      if (!plot.isConnected || compactPlot(plot) === plot.classList.contains('compact')) return
+      const active = document.activeElement
+      const tasks = active instanceof HTMLButtonElement ? marks.get(active) : undefined
+      const nav = active?.closest('.map-nav') ? active.className : null
+      paint()
+      if (tasks) focusMark(tasks.includes(selected) ? selected : tasks[0])
+      if (nav) canvas.querySelector                   ('.map-nav .' + nav)?.focus()
+    })
+    const drawMap = ()       => {
+      const start = page * sectors
+      const slice = groups.slice(start, start + sectors)
+      if (groups.length > sectors) {
+        const nav = element('div', 'map-nav')
+        const move = (delta        )       => {
+          page += delta
+          const set = sorted(groups[page * sectors].jobs)
+          paint()
+          choose(set.now[0] ?? set.next[0] ?? set.done[0])
+          const target = canvas.querySelector                   (delta > 0 ? '.map-nav .next' : '.map-nav .prev')
+          if (target?.disabled) canvas.querySelector                   ('.map-nav button:enabled')?.focus()
+          else target?.focus()
+        }
+        const prev = button('prev', 'Previous', () => move(-1))
+        const next = button('next', 'Next', () => move(1))
+        prev.disabled = !start
+        next.disabled = start + sectors >= groups.length
+        nav.append(prev, element('span', 'meta', 'Projects ' + (start + 1) + '–' + (start + slice.length) + ' of ' + groups.length), next)
+        canvas.append(nav)
+      }
+      const plot = orbit(canvas, slice, batch => {
+        const job = batch[0], phase = phaseOf(job)
+        const dot = button('node ' + phase + (batch.length >= 100 ? ' large-count' : ''),
+          batch.length > 1 ? String(batch.length) : job.closed ? '✓' : isMoving(job) ? '●' : '',
+          () => inspect(batch.includes(selected) ? selected : job, batch))
+        dot.title = groupName(owner(job)) + ' · ' + phase + ' · ' +
+          (batch.length > 1 ? counted(batch.length, 'task') : 'j' + job.id + ' ' + job.title)
+        dot.setAttribute('aria-label', dot.title)
+        marks.set(dot, batch)
+        return dot
+      })
+      resize?.observe(plot)
+      canvas.append(element('p', 'hint', 'The rings show done, in progress and queued from the centre out. Select a numbered dot to see its tasks.'))
+    }
+
+    const timeline = ()       => {
+      const buckets = new Map                      ([['In progress', all.now], ['Queued', all.next]])
+      for (const job of all.done) {
+        const date = job.closed
+        if (!buckets.has(date)) buckets.set(date, [])
+        buckets.get(date) .push(job)
+      }
+      for (const [label, tasks] of buckets) {
+        if (!tasks.length) continue
+        const block = element('details', 'period ' + phaseOf(tasks[0]))
+        block.open = !tasks[0].closed || tasks.includes(selected) || tasks[0] === all.done[0]
+        for (const job of tasks) periods.set(job.id, block)
+        const head = element('summary', '', label + ' ')
+        head.append(element('span', 'meta', String(tasks.length)))
+        block.append(head, ...tasks.map(row))
+        canvas.append(block)
+      }
+    }
+    const links = ()       => {
+      if (!edges.length) {
+        canvas.append(element('p', 'hint', 'No open dependencies recorded in this snapshot.'))
+        if (all.now.length) canvas.append(element('h3', '', 'In progress'), ...all.now.map(row))
+        return
+      }
+      canvas.append(element('p', 'hint', 'Each arrow points from a prerequisite to the task waiting on it.'))
+      for (const { id, job } of edges) {
+        const edge = element('div', 'edge')
+        const before = byNumber.get(id)
+        edge.append(before ? row(before) : element('span', 'meta', 'j' + id + ' · outside this snapshot'),
+          element('span', 'arrow', '→'), row(job))
+        canvas.append(edge)
+      }
+    }
+
+    const paint = ()       => {
+      const list = mode === 'List'
+      byId('projects').hidden = byId('finished').hidden = !list
+      panel.hidden = list
+      resize?.disconnect()
+      canvas.textContent = ''
+      marks.clear()
+      periods.clear()
+      if (list) return
+      const heading = element('div', 'view-head')
+      heading.append(element('h2', '', mode === 'Map' ? 'Tasks by project' : mode === 'Links' ? 'Dependencies' : 'Work timeline'))
+      const legend = element('div', 'legend')
+      for (const phase of phases) {
+        legend.append(element('span', 'symbol ' + phase, phase === 'done' ? '✓' : phase === 'now' ? '●' : '○'),
+          element('span', '', phase === 'done' ? 'Done' : phase === 'now' ? 'Now' : 'Next'))
+      }
+      heading.append(legend)
+      canvas.append(heading)
+      if (mode === 'Map') drawMap()
+      if (mode === 'Links') links()
+      if (mode === 'Timeline') timeline()
+      for (const [mark, tasks] of marks) mark.setAttribute('aria-pressed', String(tasks.includes(selected)))
+    }
+    for (const name of modes) {
+      const tab = button('', name, () => {
+        mode = name
+        for (const other of Array.from(views.children)) other.setAttribute('aria-pressed', String(other === tab))
+        paint()
+      })
+      tab.setAttribute('aria-pressed', String(mode === name))
+      views.append(tab)
+    }
+    paint()
+    choose(selected)
+  }
+
   const draw = (data             )       => {
     document.title = `${data.name} roadmap`
     byId('title').textContent = data.name
@@ -278,6 +582,7 @@
     }
     drawFinished(data.groups.filter(group => group.closedHow))
     drawDays(data)
+    explore(data)
   }
 
   const startTheme = savedTheme()
