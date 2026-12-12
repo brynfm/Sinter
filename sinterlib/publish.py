@@ -342,9 +342,9 @@ def _remote_urls(sinter: Path) -> list[tuple[str, str]]:
 
 def _refuse_remote_match(url: str, remotes: Sequence[tuple[str, str]], target: str) -> None:
     normalise_url = checks._prepush().normalise_url
-    target = normalise_url(url)
+    wanted = normalise_url(url)
     for name, value in remotes:
-        if normalise_url(value) == target:
+        if normalise_url(value) == wanted:
             raise Refusal(f"Refused: remote {name} has the {target}'s URL: publish pushes by URL alone (spec D2); "
                           'remove that URL from the remote first.')
 

@@ -233,7 +233,7 @@ def test_first_publish_one_root_commit_main_only(fresh):
     assert code == 0, lines
     found = heads(fresh)
     new = found['refs/heads/main']
-    assert set(found) == {'HEAD', 'refs/heads/main'}, found  # j214 D3: no good; confirmed on main alone
+    assert set(found) == {'refs/heads/main'}, found  # j214 D3: no good; HEAD names trunk, unborn: not listed
     assert git(fresh.shared, 'rev-list', '--parents', new) == new  # one commit, no parent
     assert git(fresh.home, 'rev-parse', publish.SHARED_REF) == new
     assert lines[0] == 'Publish plan: 7 added, 0 changed, 0 removed vs published none'
@@ -695,7 +695,7 @@ def test_shared_main_rewritten_refused_by_fetch_and_ref_kept(world):
     plus refspec) refuses, the home copy stays, and the line says how to start over after a recreate."""
     old = tip(world)
     other = publish_commit_by_hand(world, NOW)
-    git(world.home, 'push', '-q', '--force', str(world.shared), f'{other}:refs/heads/main', f'{other}:refs/heads/good')
+    git(world.home, 'push', '-q', '--force', str(world.shared), f'{other}:refs/heads/main')  # j214: main only
     advance(world, BENIGN)
     before = state(world)
     code, lines = run(world, apply=True)
