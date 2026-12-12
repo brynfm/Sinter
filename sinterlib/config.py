@@ -52,13 +52,11 @@ LOCAL = 'local'  # the machine whose list is its own copy, <claude>/sinter/machi
 LOCAL_LIST_DEFAULT = 'machine.local.json'  # <sinter>/machine.local.json: where the setup writes one; gitignored
 INSTALL_KEY = 'install'  # a list's "install": absent = the full install
 INSTALL_FILES = 'files'  # j131 cloud: skills, agents, CLAUDE.md only; no hooks, notice copy, settings, extensions
-CANARY_KEY = 'canary'  # j172 D2: true = the machine that installs first and proves `good`; machine.local.json or a
-                       # local copy only, never machines/*.json (test); absent = false
+CANARY_KEY = 'canary'  # j172 D2: true = installs first, proves `good`; local lists only, never machines/*.json (test)
 # j104/j106: repo lists are named by kind; an old name reads its kind while machines/<old>.json is gone (a kept one wins)
 LIST_RENAMES = {'home': 'windows', 'work-windows': 'windows', 'macbook': 'macos', 'work-ubuntu': 'linux-sandbox'}
 RENAMED = 'Machine list "{old}" is now "{new}".'
-# An old list name's projects folder when it differs from ROOT_DEFAULT (renamed_refusal's guard against a silent move).
-# Roots only: a machine's profile and extensions are its own, re-answered in its local list. Absent name = ROOT_DEFAULT.
+# Old list name -> its projects folder, roots only (renamed_refusal guards a silent move); absent name = ROOT_DEFAULT.
 OLD_LISTS = {'home': {'root': 'C:/Dev'}, 'work-windows': {'root': 'C:/Dev'}}
 ROOT_DEFAULT = '{home}/dev'
 ROOT_FLAG, ROOT_RECORD = '--root', 'the install record'  # labels only: Context.root_from_flag is the flag
@@ -105,7 +103,7 @@ class Context:
     data: Path | None = None  # folder holding sinter/ (record, local list, backups); load always sets it
     profile_added: bool = False  # with_profile_rule added the profile rule its list did not name
     renamed_from: str = ''  # the old list name asked for (LIST_RENAMES), shown as RENAMED
-    overlay_path: Path | None = None  # <sinter>/machine.local.json laid over the repo list (overlay_source)
+    overlay_path: Path | None = None  # local list laid over its kind: machine.local.json, or a `local` list with a base
     tokens_mapped: str = ''  # the list file(s) whose old product tokens map_old_tokens replaced, comma-separated
     pi_agent: Path | None = None  # Claude: Pi's agent folder (pi_session.agent_dir), there or not; None: not known
     pi_agent_problem: str = ''  # Claude: why PI_CODING_AGENT_DIR gives no agent folder, as install's line
@@ -422,9 +420,8 @@ def is_canary(ctx: Context) -> bool:
 
 
 def machine_source(record, sinter: Path, claude: Path, machine_file=None, machine=None) -> tuple[Path, str]:
-    """The one place a machine list is found (review I1), (file, machine name): the --machine-file given now (recorded
-    `local` on --apply); `local`, named or recorded: this machine's own copy, <claude>/sinter/machine.json; else the repo
-    list machines/<name>.json, an old name's kind (list_name). `machine`: the name given now, else the record's."""
+    """(file, machine name) of the one machine list (review I1): --machine-file now (recorded `local` on --apply);
+    `local`: the copy <claude>/sinter/machine.json; else machines/<list_name>.json. `machine`: given, else recorded."""
     if machine_file is not None:
         return Path(machine_file).absolute(), LOCAL  # in full wherever it is shown (review M6)
     name = machine or getattr(record, 'machine', '')
@@ -442,8 +439,7 @@ def list_name(sinter: Path, name: str) -> str:
 
 
 def overlay_source(sinter: Path, name: str) -> tuple[Path, dict] | None:
-    """<sinter>/machine.local.json and its data when its `base` names the repo list `name` (an old name counts): this
-    machine's own bits (profile, root, extensions) laid over its kind (j104); else None."""
+    """<sinter>/machine.local.json, its data, when its `base` names repo list `name` (old name too, j104); else None."""
     path = sinter / LOCAL_LIST_DEFAULT
     if name == LOCAL or not path.is_file():
         return None
@@ -457,10 +453,18 @@ def overlay_source(sinter: Path, name: str) -> tuple[Path, dict] | None:
     return (path, own) if isinstance(base, str) and list_name(sinter, base) == name else None
 
 
+def base_list(sinter: Path, base, label: str) -> tuple[Path, dict]:
+    """j493: the repo list a `local` list's `base` names (an old name counts, as overlay_source); else refused."""
+    path = sinter / 'machines' / f'{list_name(sinter, str(base))}.json'
+    if isinstance(base, str) and NAME.fullmatch(base) and base != LOCAL and path.is_file():
+        return path, read_json(path, f'The machine list "{path.stem}"')
+    kinds = ', '.join(sorted(each.stem for each in (sinter / 'machines').glob('*.json')))
+    raise Refusal(f'"base" in {label} names no kind: {json.dumps(base)} (Sinter has {kinds}). Nothing was written.')
+
+
 def renamed_refusal(ctx: Context, record) -> str | None:
-    """j104 ruling: an old list name, given or recorded, never quietly changes a machine's projects folder or profile.
-    The text to refuse with when no local list lies over its kind, or when the projects folder would move (the
-    record's --root, else the old list's) without --root now; None: go on."""
+    """j104: an old list name, given or recorded, never quietly moves a machine's projects folder or profile. Refusal
+    text when no local list lies over its kind, or the folder (record's --root, else old list's) moves; None: go on."""
     old, recorded = ctx.renamed_from, getattr(record, 'machine', '')
     if not old and recorded in LIST_RENAMES and list_name(ctx.sinter, recorded) == ctx.machine_name != recorded:
         old = recorded
@@ -483,9 +487,8 @@ def renamed_refusal(ctx: Context, record) -> str | None:
 
 
 def list_holding(ctx: Context, holds) -> tuple[Path, dict, str]:
-    """Where a write to the machine list goes, with that file's own data and label. A local list laid on top takes it
-    when `holds(its data)`, else the repo list with its own data: never the merged view, so a tracked kind list never
-    takes a machine's own bits (j104)."""
+    """Where a machine-list write goes (file, its own data, label): the local list on top when `holds(its data)`, else
+    the list file itself; never the merged view, so a tracked kind list never takes a machine's own bits (j104)."""
     if ctx.overlay_path is None:
         return list_path(ctx), dict(ctx.machine), context_list_label(ctx)
     own = read_json(ctx.overlay_path, 'The local list')
@@ -514,9 +517,8 @@ def context_list_label(ctx: Context) -> str:
 
 
 def list_line(ctx: Context) -> str:
-    """A local list as the plan and status name it: its file, and its base when it names one; a repo list with the
-    local list laid on top: both files."""
-    if ctx.overlay_path is not None:
+    """A local list as plan and status name it: its file (+ its base); a repo list with machine.local.json: both."""
+    if ctx.overlay_path is not None and ctx.overlay_path != list_path(ctx):
         return f'{context_list_label(ctx)} + {posix(ctx.overlay_path)}'
     base = ctx.machine.get('base')
     return context_list_label(ctx) + (f', base {base}' if base else '')
@@ -564,23 +566,22 @@ def load(sinter: Path, env, machine_name: str, record=None, machine_file=None, r
     machine = read_json(path, what)
     if not isinstance(machine, dict):
         raise Refusal(f'{what} is not a JSON object: {posix(path)}.')
-    machine, changed = map_old_tokens(machine)
-    mapped = [posix(path)] if changed else []
-    label = list_label(path, machine_name, sinter)
+    label, kind_path = list_label(path, machine_name, sinter), path
     overlay = overlay_source(sinter, machine_name) if machine_file is None else None
+    if machine_name == LOCAL and 'base' in machine:  # j493: laid over its kind as machine.local.json is (deny lines)
+        overlay, (kind_path, machine) = (path, machine), base_list(sinter, machine['base'], label)
+    machine, changed = map_old_tokens(machine)
+    mapped = [posix(kind_path)] if changed else []
+    own, own_label = {}, label  # the local list laid on top (token-mapped), and its label
     if overlay is not None:
-        found, changed = map_old_tokens(overlay[1])
-        overlay = (overlay[0], found)
-        mapped += [posix(overlay[0])] if changed else []
-    root_label = label
-    if overlay is not None:
-        own_label = posix(overlay[0])
-        if 'profile' in overlay[1]:
-            check_profile(overlay[1]['profile'], own_label)
-        root_label = own_label if 'root' in overlay[1] else label
-        machine = apply_list_suffixes(machine, overlay[1], own_label)
+        (own, changed), own_label = map_old_tokens(overlay[1]), posix(overlay[0])
+        mapped += [own_label] if changed else []
+        if 'profile' in own:
+            check_profile(own['profile'], own_label)
+        machine = apply_list_suffixes(machine, own, own_label)
     else:
         refuse_list_suffixes(machine, label)
+    root_label = own_label if 'root' in own else label
     selected = choice.name
     if 'harness' in machine:
         listed = machine['harness']
@@ -597,12 +598,11 @@ def load(sinter: Path, env, machine_name: str, record=None, machine_file=None, r
     if INSTALL_KEY in machine and machine[INSTALL_KEY] != INSTALL_FILES:
         raise Refusal(f'"{INSTALL_KEY}" in {label} must be "{INSTALL_FILES}", or left out for the full install.')
     if CANARY_KEY in machine and not isinstance(machine[CANARY_KEY], bool):
-        named = posix(overlay[0]) if overlay is not None and CANARY_KEY in overlay[1] else label
-        raise Refusal(f'"{CANARY_KEY}" in {named} must be true or false.')
+        raise Refusal(f'"{CANARY_KEY}" in {own_label if CANARY_KEY in own else label} must be true or false.')
     if machine.get(INSTALL_KEY) == INSTALL_FILES:  # j131 review: a setting there would be dropped without a word
         for key in ('settings', SETTINGS_REMOVE):
             if machine.get(key):
-                named = posix(overlay[0]) if overlay is not None and key in overlay[1] else label
+                named = own_label if key in own else label
                 raise Refusal(f'"{key}" in {named} does nothing in a files-only install ("{INSTALL_KEY}": '
                               f'"{INSTALL_FILES}"); remove it.')
     if 'profile' in machine:  # checked whether or not a rule renders it (review I1)

@@ -289,10 +289,11 @@ def _with_sandbox_rule(ctx, listed):
         data = json.loads(base.decode('utf-8-sig'))
     except ValueError as error:
         raise Refusal(f'The local list cannot be read: {posix(target)} ({error}). Nothing was written.') from None
-    rules = list(data.get('rules', []))
+    key = 'rules' if 'rules' in data or 'base' not in data else 'rules_add'  # j493: a based list adds to its kind's
+    rules = list(data.get(key, []))
     if SANDBOX_RULE in rules:
         return listed
-    new = (json.dumps({**data, 'rules': [*rules, SANDBOX_RULE]}, indent=2, ensure_ascii=False) + '\n').encode('utf-8')
+    new = (json.dumps({**data, key: [*rules, SANDBOX_RULE]}, indent=2, ensure_ascii=False) + '\n').encode('utf-8')
     why = (listed.why + ', ' if listed is not None else '') + 'rules/sandbox.md added (install --sandbox)'
     return planning.Item(posix(target), planning.ADD if old is None else planning.REPLACE, old, new, why)
 

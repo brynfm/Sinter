@@ -435,3 +435,73 @@ def test_a_second_install_sandbox_leaves_rules_add_as_it_is(tmp_path, monkeypatc
     for _ in range(2):
         assert world.run('install', '--machine', 'windows', '--sandbox', '--apply', now=NOW)[0] == 0
     assert read(world, config.LOCAL_LIST_DEFAULT) == {**OWN, 'rules_add': ['sandbox']}
+
+
+# -- j493: --machine-file with a `base` lies over its kind as machine.local.json does; without one, the whole list
+
+DENY = ['Read(~/.claude/.credentials.json)', 'Read(~/.claude/history*)']
+
+
+def given_file(tmp_path, data, name='mine.json'):
+    source = tmp_path / name
+    source.write_text(json.dumps(data), encoding='utf-8')
+    return source
+
+
+def test_a_machine_file_with_a_base_carries_its_kinds_deny_lines(tmp_path):
+    """INSTALL.md's example: only additionalDirectories in the file; the real windows kind's Read denies still come."""
+    world = kind_world(tmp_path)
+    world.machine(json.loads((ROOT / 'machines' / 'windows.json').read_text(encoding='utf-8')), 'windows')
+    world.shared(json.loads((ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8')))
+    own = {'base': 'windows', 'settings': {'permissions': {'additionalDirectories': ['{claude}']}}}
+    ctx = config.load(world.sinter, world.env, 'local', machine_file=given_file(tmp_path, own))
+    permissions = config.desired_settings(ctx)['permissions']
+    assert all(line in permissions.get('deny', []) for line in DENY), permissions
+    assert posix(world.claude) in permissions['additionalDirectories'], permissions
+    assert ctx.machine_name == config.LOCAL and ctx.machine_path == (tmp_path / 'mine.json').absolute()
+
+
+def test_a_based_machine_file_installs_and_its_copy_still_lies_over_the_kind(tmp_path):
+    world = kind_world(tmp_path)
+    world.machine({**KIND, 'settings': {'permissions': {'deny': DENY}}}, 'windows')
+    world.sinter_file('rules/two.md', '# Two\n\nB.\n')
+    source = given_file(tmp_path, {**OWN, 'base': 'home', 'rules_add': ['two']})  # an old name reads its kind
+    code, out = world.run('install', '--machine-file', str(source), '--apply', now=NOW)
+    assert code == 0, out
+    assert world.settings()['permissions']['deny'] == DENY
+    code, out = world.run('install')  # recorded `local`: the copy in <claude>/sinter/machine.json
+    assert code == 0 and ', base home)' in out.splitlines()[0], out
+    ctx = config.load(world.sinter, world.env, 'local')
+    assert ctx.machine['rules'] == ['profile', 'one', 'two'] and ctx.machine['profile'] == PROFILE, ctx.machine
+
+
+def test_a_machine_file_without_a_base_is_still_the_whole_list(tmp_path):
+    world = kind_world(tmp_path)
+    world.machine({**KIND, 'settings': {'permissions': {'deny': DENY}}}, 'windows')
+    ctx = config.load(world.sinter, world.env, 'local', machine_file=given_file(tmp_path, {**KIND, 'rules': ['one']}))
+    assert ctx.overlay_path is None and 'permissions' not in ctx.machine['settings'], ctx.machine
+    assert 'one' in ctx.machine['rules'] and 'base' not in ctx.machine
+
+
+def test_a_machine_file_whose_base_names_no_kind_is_refused(tmp_path):
+    world = kind_world(tmp_path)
+    for index, base in enumerate(('nosuch', 'local', '../machines/windows', 5, None)):
+        source = given_file(tmp_path, {'base': base}, f'bad{index}.json')
+        try:
+            config.load(world.sinter, world.env, 'local', machine_file=source)
+        except config.Refusal as error:
+            assert '"base"' in str(error) and posix(source.absolute()) in str(error), error
+            assert 'windows' in str(error) and 'Nothing was written' in str(error), error
+        else:
+            raise AssertionError(f'no Refusal for {base!r}')
+
+
+def test_install_sandbox_with_a_based_machine_file_adds_to_the_kinds_rules(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, 'managed_folders', lambda: [tmp_path / 'managed'])
+    world = kind_world(tmp_path)
+    world.sinter_file('rules/sandbox.md', '# Sandboxed\n\nText.\n')
+    code, out = world.run('install', '--machine-file', str(given_file(tmp_path, OWN)), '--sandbox', '--apply', now=NOW)
+    assert code == 0, out
+    copy = json.loads((world.claude / 'sinter' / 'machine.json').read_text(encoding='utf-8'))
+    assert copy == {**OWN, 'rules_add': ['sandbox']}, copy
+    assert config.load(world.sinter, world.env, 'local').machine['rules'] == ['profile', 'one', 'sandbox']
