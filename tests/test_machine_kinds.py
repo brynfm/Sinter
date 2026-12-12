@@ -597,3 +597,97 @@ def test_the_edited_skill_route_of_a_based_list_without_skills_names_skills_remo
     ctx = config.load(world.sinter, world.env, 'local', machine_file=listed)
     assert 'drop the skill from "skills" in ' in plan.edited_route(ctx)
     assert applying._drop_skill(ctx, 'skills/a/SKILL.md').startswith(', or drop "a" from "skills" in ')
+
+
+# -- j493 last Minors (N1-N3; N2 ruling d203)
+
+def overlay_refusal(tmp_path, own, via) -> str:
+    try:
+        overlaid_permissions(tmp_path, own, via)
+    except config.Refusal as error:
+        return str(error)
+    raise AssertionError(f'no Refusal for {own!r} by {via}')
+
+
+def test_a_local_list_whose_settings_or_permissions_is_no_object_is_refused_naming_file_and_key(tmp_path):
+    """N1: deep_merge would put the odd value over the kind's settings, losing every kind deny line quietly."""
+    cases = [('settings', None), ('settings', 'x'), ('settings.permissions', []), ('settings.permissions', 'x')]
+    for index, (key, value) in enumerate(cases):
+        own = {'settings': value} if key == 'settings' else {'settings': {'permissions': value}}
+        for via in ('file', 'local'):
+            error = overlay_refusal(tmp_path / str(index), own, via)
+            named = 'mine.json' if via == 'file' else config.LOCAL_LIST_DEFAULT
+            assert f'"{key}" in ' in error and named in error and 'not a JSON object' in error, (via, error)
+            assert len(error.splitlines()) == 1, error
+
+
+def test_a_based_file_with_no_object_permissions_on_apply_writes_nothing(tmp_path):
+    world = deny_world(tmp_path)
+    before = {path: path.read_bytes() for path in world.claude.rglob('*') if path.is_file()}
+    source = given_file(tmp_path, {**OWN, 'settings': {'permissions': []}})
+    code, out = world.run('install', '--machine-file', str(source), '--apply', now=NOW)
+    assert code == 1 and '"settings.permissions" in ' in out, out
+    assert {path: path.read_bytes() for path in world.claude.rglob('*') if path.is_file()} == before
+
+
+def test_settings_remove_of_the_deny_list_over_a_kind_is_refused_naming_deny_remove(tmp_path):
+    """N2, d203: over a kind a deny line goes only by deny_remove, never wholesale by settings_remove."""
+    for index, key in enumerate(('permissions.deny', 'permissions')):
+        for via in ('file', 'local'):
+            error = overlay_refusal(tmp_path / str(index), {'settings_remove': ['env.X', key]}, via)
+            assert f'"settings_remove" in ' in error and f'"{key}"' in error, (via, error)
+            assert '"settings.permissions.deny_remove"' in error and len(error.splitlines()) == 1, error
+    assert 'deny' in overlaid_permissions(tmp_path / 'other', {'settings_remove': ['permissions.ask']}, 'file')
+
+
+def test_settings_remove_of_the_deny_list_in_a_whole_list_still_drops_it(tmp_path):
+    world = deny_world(tmp_path)
+    whole = {**KIND, 'settings': {'permissions': {'deny': DENY}}, 'settings_remove': ['permissions.deny']}
+    ctx = config.load(world.sinter, world.env, 'local', machine_file=given_file(tmp_path, whole))
+    assert 'deny' not in config.desired_settings(ctx).get('permissions', {})
+
+
+def deny_adopt_world(tmp_path, monkeypatch, own, via):
+    """Installed: the windows kind with DENY, `own` (OWN + own) over it by `via`; returns (world, local list path)."""
+    monkeypatch.setattr(config, 'managed_folders', lambda: [tmp_path / 'managed'])
+    world = deny_world(tmp_path / via)
+    if via == 'file':
+        args = ('--machine-file', str(given_file(tmp_path / via, {**OWN, **own})))
+    else:
+        world.sinter_file(config.LOCAL_LIST_DEFAULT, json.dumps({**OWN, **own}))
+        args = ('--machine', 'windows')
+    code, out = world.run('install', *args, '--apply', now=NOW)
+    assert code == 0, out
+    local = world.claude / 'sinter' / 'machine.json' if via == 'file' else world.sinter / config.LOCAL_LIST_DEFAULT
+    return world, local
+
+
+def live_deny(world, lines):
+    settings = world.settings()
+    world.settings({**settings, 'permissions': {**settings['permissions'], 'deny': lines}})
+
+
+def test_adopt_of_a_deny_list_missing_a_kind_line_is_refused_naming_deny_remove(tmp_path, monkeypatch):
+    """N3: the merge adds a kind line back, so adopting a trimmed list into the local list could never stick."""
+    for via in ('file', 'local'):
+        world, local = deny_adopt_world(tmp_path, monkeypatch, {'settings': {'permissions': {'deny': [SECRET]}}}, via)
+        before = local.read_bytes()
+        live_deny(world, [DENY[1], SECRET])
+        code, out = world.run('adopt', 'settings:permissions.deny')
+        assert code == 1 and f'"{DENY[0]}"' in out and '"settings.permissions.deny_remove"' in out, (via, out)
+        assert 'Nothing was written' in out and local.read_bytes() == before, via
+
+
+def test_adopt_of_a_deny_list_that_keeps_every_kind_line_or_drops_one_by_deny_remove_goes_ahead(tmp_path, monkeypatch):
+    extra = 'Read(~/other/**)'
+    world, local = deny_adopt_world(tmp_path, monkeypatch, {'settings': {'permissions': {'deny': [SECRET]}}}, 'local')
+    live_deny(world, [*DENY, SECRET, extra])
+    assert world.run('adopt', 'settings:permissions.deny')[0] == 0
+    assert json.loads(local.read_text(encoding='utf-8'))['settings']['permissions']['deny'] == [*DENY, SECRET, extra]
+    own = {'settings': {'permissions': {'deny': [SECRET], 'deny_remove': [DENY[0]]}}}
+    world, local = deny_adopt_world(tmp_path / 'removed', monkeypatch, own, 'local')
+    live_deny(world, [DENY[1]])
+    code, out = world.run('adopt', 'settings:permissions.deny')
+    assert code == 0, out
+    assert json.loads(local.read_text(encoding='utf-8'))['settings']['permissions'] == {
+        'deny': [DENY[1]], 'deny_remove': [DENY[0]]}

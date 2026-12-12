@@ -97,9 +97,8 @@ f. Fields the template fixes; name each and its answer in one message:
    - `root`: left out of the file; `--root` is recorded and wins.
    - `python`: `<py>` (step 0).
    - `remote`: c (omit when false).
-   - `settings.permissions.additionalDirectories`: `["{claude}"]`. Never a path from another machine.
-   - `settings.permissions.deny`: `["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)"]`: that folder
-     is readable, the login file and command history stay out.
+   - `settings.permissions.additionalDirectories`: `["{claude}"]`. Never a path from another machine. No `deny`:
+     the kind's deny lines (login file, command history) come by `base`.
    - `vscode_extensions`: c.
    - `settings.enabledPlugins`: plugins path: d's three mods, `true` or `false`. Copies path: every plugin `false`,
      the three mods and the official ones (`linux-sandbox`'s list, mods turned off too).

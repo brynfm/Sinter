@@ -19,6 +19,9 @@ them. The path matters because the install records it and the mods are read from
   Reload Window", or a restart of the session.
 - Every install checks itself when it is done. Its last line is `Check: pass` or `Check: FAIL`, and the lines above a
   FAIL say what is wrong.
+- A machine file with a `"base"` now takes its kind's settings and deny lines on the next install, and its own deny
+  lines add to them. To drop one of the kind's deny lines, list it in `settings.permissions.deny_remove` ("Machine
+  lists" in INSTALL.md).
 
 ## Undo an install
 

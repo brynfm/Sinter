@@ -9,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path, PurePosixPath
 
-from sinterlib import config
+from sinterlib import config, list_overlay
 from sinterlib import plan as planning
 from sinterlib import proven
 from sinterlib import settings as owned_settings
@@ -700,6 +700,8 @@ def adopt(ctx, record, item_id: str) -> list:
             target, data, label = list_holding(
                 ctx, lambda own: entry_id in owned_settings.owned(own.get('settings', {})))
             holder = data.setdefault('settings', {})
+            if entry_id == 'permissions.deny' and target == ctx.overlay_path:
+                list_overlay.refuse_kind_deny_dropped(ctx, data, value, label)
         else:
             target, label = ctx.sinter / 'settings' / 'shared.json', 'settings/shared.json'
             data = read_json(target, 'The shared settings')
