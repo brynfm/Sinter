@@ -306,7 +306,7 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <div class="block" data-source="README.md, first paragraph under &quot;# Sinter&quot;">
 <p>Sinter is a setup kit for Claude Code. It adds guards that refuse commands known to be costly, a test runner that runs only the tests a change can affect, handovers that carry across a compacted conversation, and, for a project, a team of Claude sessions with a coordinator and a board. It installs from a plan you approve, backs up what it replaces, and uninstalls with <code>sinter.py uninstall</code>.</p>
 </div>
-<p>Sinter is for people who run Claude Code on real projects and want work proven by checks that ran. It also suits you if you would rather split a project across several Claude sessions than keep one long chat, and if you want to read an install before it runs and be able to undo it.</p>
+<p>Sinter is for people who build real projects with Claude Code and want each change proven by checks that ran. It suits you if you would rather split a project across several Claude sessions than keep one long chat, and if you want to read an install before it runs and be able to undo it.</p>
 </div>
 </section>
 <section id="is-it-worth-installing">
@@ -319,7 +319,7 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <li>The session team keeps each session on its own part, but it uses more tokens in total than one long chat.</li>
 <li>Plugins do not load in a sandboxed session or on the web, so the guard is missing there.</li>
 </ul>
-<p>The evidence for each check, the measured costs and the limits are in the README, under <a href="../README.md#is-it-worth-installing">Is it worth installing</a>.</p>
+<p>The evidence for each check, the measured costs and the limits: <a href="../WHY.md#is-it-worth-installing">Is it worth installing?</a></p>
 </div>
 </section>
 <section id="what-day-one-gives-you">
@@ -329,7 +329,7 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <li>A team of sessions for each project, with a coordinator and a board that shows what needs you.</li>
 <li>Checks before anything is called done: tests run when a change could affect them, and the full suite at milestones.</li>
 <li>Independent reviews of specs, plans and finished work, more of them where a mistake would cost more.</li>
-<li>Guards against unsafe commands, and setup never reads your login or credential files.</li>
+<li>Guards against unsafe commands. Setup never reads your login or credential files.</li>
 <li>The same rules, skills and settings on every machine you install it on.</li>
 </ul>
 </div>
@@ -487,11 +487,11 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <div class="slide">
 <h2>Use cases</h2>
 <ul>
-<li>A multiplayer game in Unreal: the <code>unreal-multiplayer-game</code> stack.</li>
 <li>A local data app for your own use: the <code>local-data-web-app</code> stack.</li>
 <li>A small tool or a Claude Code add-on: the <code>claude-tooling</code> stack.</li>
+<li>A multiplayer game in Unreal Engine: the <code>unreal-multiplayer-game</code> stack.</li>
 <li>A report you write again each week or month: the <code>recurring-report</code> stack and the <code>routine</code> skill.</li>
-<li>A change to a production system at work: the <code>production-change</code> skill writes a gated change request and runbook.</li>
+<li>A change to a production system: the <code>production-change</code> skill writes a gated change request and runbook.</li>
 <li>A security test of a web app you run: the <code>security-test</code> skill attacks a local copy only, and runs read-only checks on the live site with your OK.</li>
 </ul>
 </div>
@@ -515,9 +515,9 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <li>Every install backs up what it replaces first, and checks itself when it is done.</li>
 <li>Undo the last install: <code>sinter.py rollback</code>. A file you edited since is kept, and rollback names it.</li>
 <li>Remove Sinter: <code>sinter.py uninstall</code>. It puts your own settings back and lists what you remove yourself.</li>
-<li>The shared repository gets only versions that one test machine has installed cleanly first.</li>
+<li>Releases reach this repository only after a test machine has installed them cleanly.</li>
 </ul>
-<p>Every command and option: the README, <a href="../README.md#every-day">Every day</a>, <a href="../README.md#updates-are-proven-on-one-machine-first">Updates are proven on one machine first</a> and <a href="../README.md#removing-sinter">Removing Sinter</a>.</p>
+<p>Every command and option: <a href="../README.md#every-day">Every day</a> and <a href="../README.md#removing-sinter">Removing Sinter</a> in the README, and <a href="../UPDATING.md">Updating Sinter</a>, including <a href="../UPDATING.md#updates-are-proven-on-one-machine-first">Updates are proven on one machine first</a>.</p>
 </div>
 </section>
 </main>

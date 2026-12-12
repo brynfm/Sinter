@@ -652,9 +652,10 @@ def github_slug(heading: str) -> str:
 
 
 def doc_link_problems(source: str, root: Path) -> list[str]:
-    """Each `](../README.md#anchor)` or `](../INSTALL.md...)` in source: the file exists; an anchor names a heading."""
+    """Each `](../<doc>.md#anchor)` or `](../<doc>.md)` in source, <doc> one of the top-level docs (j488: WHY, UPDATING
+    and PRIVACY hold sections moved out of README): the file exists; an anchor names a heading."""
     problems = []
-    for target, anchor in re.findall(r'\]\(\.\./((?:README|INSTALL)\.md)(?:#([^)]*))?\)', source):
+    for target, anchor in re.findall(r'\]\(\.\./((?:README|INSTALL|WHY|UPDATING|PRIVACY)\.md)(?:#([^)]*))?\)', source):
         path = root / target
         if not path.is_file():
             problems.append(f'{target}: no such file')
@@ -669,15 +670,20 @@ def test_doc_link_checker_reports_each_kind(tmp_path):
     write(tmp_path / 'README.md', '# Sinter\n\n## Is it worth installing?\n')
     assert github_slug('Is it worth installing?') == 'is-it-worth-installing'
     assert github_slug('Updates are proven on one machine first') == 'updates-are-proven-on-one-machine-first'
+    write(tmp_path / 'WHY.md', '# Is it worth installing?\n\n## Limits\n')
     planted = ('[a](../README.md#is-it-worth-installing) [b](../README.md#no-such) [c](../INSTALL.md) '
-               '[d](../README.md)')
+               '[d](../README.md) [e](../WHY.md#limits) [f](../WHY.md#no-such) [g](../UPDATING.md#updates) '
+               '[h](../PRIVACY.md)')
     assert doc_link_problems(planted, tmp_path) == ['README.md#no-such: no heading with that anchor',
-                                                    'INSTALL.md: no such file']
+                                                    'INSTALL.md: no such file',
+                                                    'WHY.md#no-such: no heading with that anchor',
+                                                    'UPDATING.md: no such file', 'PRIVACY.md: no such file']
 
 
 def test_source_links_to_readme_and_install_resolve():
     source = REAL_SOURCE.read_text(encoding='utf-8')
-    assert '](../README.md#' in source and '](../INSTALL.md' in source
+    for target in ('](../README.md#', '](../INSTALL.md', '](../WHY.md#', '](../UPDATING.md#'):
+        assert target in source, target  # j488: the case for installing and the update rule moved out of README
     assert doc_link_problems(source, ROOT) == []
 
 

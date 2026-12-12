@@ -4,7 +4,7 @@
 
 <!-- generated: intro -->
 
-Sinter is for people who run Claude Code on real projects and want work proven by checks that ran. It also suits you if you would rather split a project across several Claude sessions than keep one long chat, and if you want to read an install before it runs and be able to undo it.
+Sinter is for people who build real projects with Claude Code and want each change proven by checks that ran. It suits you if you would rather split a project across several Claude sessions than keep one long chat, and if you want to read an install before it runs and be able to undo it.
 
 ## Is it worth installing
 
@@ -14,14 +14,14 @@ Sinter is for people who run Claude Code on real projects and want work proven b
 - The session team keeps each session on its own part, but it uses more tokens in total than one long chat.
 - Plugins do not load in a sandboxed session or on the web, so the guard is missing there.
 
-The evidence for each check, the measured costs and the limits are in the README, under [Is it worth installing](../README.md#is-it-worth-installing).
+The evidence for each check, the measured costs and the limits: [Is it worth installing?](../WHY.md#is-it-worth-installing)
 
 ## What day one gives you
 
 - A team of sessions for each project, with a coordinator and a board that shows what needs you.
 - Checks before anything is called done: tests run when a change could affect them, and the full suite at milestones.
 - Independent reviews of specs, plans and finished work, more of them where a mistake would cost more.
-- Guards against unsafe commands, and setup never reads your login or credential files.
+- Guards against unsafe commands. Setup never reads your login or credential files.
 - The same rules, skills and settings on every machine you install it on.
 
 ## Skills
@@ -110,11 +110,11 @@ The `new-project` skill sets a project up from its first day. The `stacks` skill
 
 ## Use cases
 
-- A multiplayer game in Unreal: the `unreal-multiplayer-game` stack.
 - A local data app for your own use: the `local-data-web-app` stack.
 - A small tool or a Claude Code add-on: the `claude-tooling` stack.
+- A multiplayer game in Unreal Engine: the `unreal-multiplayer-game` stack.
 - A report you write again each week or month: the `recurring-report` stack and the `routine` skill.
-- A change to a production system at work: the `production-change` skill writes a gated change request and runbook.
+- A change to a production system: the `production-change` skill writes a gated change request and runbook.
 - A security test of a web app you run: the `security-test` skill attacks a local copy only, and runs read-only checks on the live site with your OK.
 
 ## Using it, lightly
@@ -130,6 +130,6 @@ The `new-project` skill sets a project up from its first day. The `stacks` skill
 - Every install backs up what it replaces first, and checks itself when it is done.
 - Undo the last install: `sinter.py rollback`. A file you edited since is kept, and rollback names it.
 - Remove Sinter: `sinter.py uninstall`. It puts your own settings back and lists what you remove yourself.
-- The shared repository gets only versions that one test machine has installed cleanly first.
+- Releases reach this repository only after a test machine has installed them cleanly.
 
-Every command and option: the README, [Every day](../README.md#every-day), [Updates are proven on one machine first](../README.md#updates-are-proven-on-one-machine-first) and [Removing Sinter](../README.md#removing-sinter).
+Every command and option: [Every day](../README.md#every-day) and [Removing Sinter](../README.md#removing-sinter) in the README, and [Updating Sinter](../UPDATING.md), including [Updates are proven on one machine first](../UPDATING.md#updates-are-proven-on-one-machine-first).
