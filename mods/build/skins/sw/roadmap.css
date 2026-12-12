@@ -1,0 +1,67 @@
+--row-radius: 4px;
+--cap: 3px;
+--label-face: var(--font-mono);
+--signal: color-mix(in srgb, var(--mark-active) 24%, transparent);
+--optics: color-mix(in srgb, var(--mark-complete) 30%, transparent);
+.generated, .period summary { color: var(--success); }
+.views button[aria-pressed="true"] { box-shadow: 0 0 12px var(--signal); }
+.map { isolation: isolate; border-radius: 2px; background: radial-gradient(ellipse at center, var(--tint-success), var(--plot) 65%); border-color: var(--outline); }
+.map::before, .map::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset: var(--space-2) var(--space-2) auto auto;
+  width: 14px;
+  height: 14px;
+  color: var(--ring);
+  border-top: 2px solid;
+  border-right: 2px solid;
+}
+.map::after { inset: auto auto var(--space-2) var(--space-2); transform: rotate(180deg); }
+.plot {
+  background: linear-gradient(var(--optics), var(--optics)) center / 100% 1px no-repeat,
+    linear-gradient(var(--optics), var(--optics)) center / 1px 100% no-repeat;
+  border-radius: 50%;
+}
+.centre { color: var(--success); }
+.centre strong { color: var(--text); }
+.explore .node.done { --fill: var(--mark-complete); filter: drop-shadow(0 0 4px var(--optics)); }
+.explore .node.now { filter: drop-shadow(0 0 6px var(--signal)); }
+.detail > p:first-child, .detail h3, .detail h3 + p { border-inline-start: 3px solid var(--mark-complete); }
+.task-link[aria-pressed="true"] { box-shadow: inset 3px 0 var(--mark-active); }
+.task-link:enabled:hover { background: var(--tint-success); border-color: var(--mark-complete); }
+.plot::before, .plot::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: 50%;
+}
+.plot::before {
+  inset: -2%;
+  background: repeating-conic-gradient(var(--ring) 0deg .48deg, transparent .48deg 3deg);
+  mask: radial-gradient(closest-side, transparent 96%, currentColor 96.5% 99%, transparent 99.5%);
+}
+.plot::after {
+  inset: 0;
+  background: repeating-conic-gradient(from -1deg, var(--mark-complete) 0 1.6deg, transparent 1.6deg 30deg);
+  mask: radial-gradient(closest-side, transparent 94%, currentColor 94.5%);
+}
+.orbit:nth-of-type(-n+2) { --band: var(--mark-complete); }
+.divider { border-color: var(--ring); }
+.explore .node[aria-pressed="true"]::before {
+  background: none;
+  border: 2px solid var(--text);
+  border-radius: 2px;
+  inset: -1px;
+  mask: repeating-conic-gradient(from 26deg, currentColor 0 38deg, transparent 38deg 90deg);
+}
+@media (forced-colors: active) {
+  .explore .node[aria-pressed="true"]::before { mask: none; }
+}
+:is(.label, .view-head h2, .inspector > .hint, .detail h4, .project-head .name)::after {
+  height: 8px;
+  background: repeating-linear-gradient(112deg, var(--rule, var(--mark-active)) 0 3px, transparent 3px 6px) left center / 17px 100% no-repeat,
+    linear-gradient(var(--line), var(--line)) right center / calc(100% - 22px) 1px no-repeat;
+  border-radius: 0;
+}

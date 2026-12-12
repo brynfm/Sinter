@@ -2,15 +2,21 @@
 
 Read first. Rules for any page or app styled with this design system.
 
-- Cool accent (`--accent`) = state of the machine and what to act on: the primary action, running or live, open or wanted
+- In the standard themes the cool accent (`--accent`) marks the primary action, running or live, open or wanted
   items, selected or pressed (the active tab), focus. Never headings, decoration or a data series.
 - Glow (`--glow-tint`, clear in light) only in the dark themes, only on the primary action, the one live mark and the
   focus ring. Never on several things at once.
-- `--warning` (amber) only for what waits on a person: a question, an approval, a decision. Never decoration.
+- Use `--warning` for a question, approval or decision. Keep urgency in words. A stale or broken state keeps
+  its danger label even when a selection or a task marker uses a warm colour.
 - `--danger` = broken or stale. Not "important".
 - `--success` = done, ok. Quiet; never a banner.
 - One bold device per page (one filled control, one large number, one heavy heading). The rest quiet.
-- No boxes around content, no brackets around words, no tracked or uppercase labels. Space and `--line` group things.
+- The standard themes group content with space and `--line`. Keep their labels in sentence case.
+- Orbit and SW can use shaped rows, uppercase section labels and rails. Orbit uses cobalt selections, rounded
+  rails and purple completion marks. SW uses amber selections, striped rails and ice blue for completion.
+  Keep status words visible when a theme changes. Their task marks and heading rails use separate mark tokens.
+- Add variants through the ordered `themes` registry in `mods/build/palette.json`. Supply every role and type
+  value. Ordinary variants inherit the standard layout. See “The look” in `mods/README.md` for the build.
 - Colour never the only signal: pair it with a word, a mark or position.
 - Colours only through tokens; no literal colour in a page or drawing code. Themes switch by `[data-theme]` (web) or `THEMES` (python).
 - Text reads at contrast 4.5:1 or more on every surface it sits on, except `--text-faint` on `--surface-selected`.

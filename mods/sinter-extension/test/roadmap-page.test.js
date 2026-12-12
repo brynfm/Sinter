@@ -222,7 +222,9 @@ test('#whole counts done, now and next across every group and draws them as one 
     group(1, { jobs: [done(1, '2026-10-01'), done(2, '2026-10-02'), moving(3), job(4)] }),
     group(2, { closedHow: 'done', jobs: [done(5, '2026-09-01')] }),
     group(null, { name: null, jobs: [job(6, { stage: 'spec' }), job(7), job(8)] })] }))
-  const [track, sentence] = ids.whole.children
+  const [track, sentence, totals] = ids.whole.children
+  assert.deepEqual(totals.children.map(item => item.children.map(n => n.textContent)),
+    [['3', 'Complete'], ['2', 'In progress'], ['3', 'Queued']])
   assert.equal(sentence.textContent, '3 done, 2 now, 3 next')
   assert.equal(track.getAttribute('aria-label'), '3 done, 2 now, 3 next')
   assert.deepEqual(segments(track), [['done', '3'], ['now', '2'], ['next', '3']])
@@ -230,6 +232,7 @@ test('#whole counts done, now and next across every group and draws them as one 
 
 test('#whole says how many older projects are left out', () => {
   const one = draw(page({ olderProjects: 1, groups: [group(1, { jobs: [job(1)] })] }))
+  assert.equal(classed(one.whole, 'older')[0].textContent, '1 older project not shown')
   assert.equal(one.whole.children[1].textContent, '0 done, 0 now, 1 next, 1 older project not shown')
   const two = draw(page({ olderProjects: 2, groups: [group(1, { jobs: [job(1)] })] }))
   assert.equal(two.whole.children[1].textContent, '0 done, 0 now, 1 next, 2 older projects not shown')
@@ -433,13 +436,16 @@ test('nothing finished: no bars, and the scale says so', () => {
 test('the theme switch starts on Sinter; a choice sets the page theme and marks its button, and redraws nothing', () => {
   const ids = draw(page({ groups: [group(1, { jobs: [job(1)] })] }))
   assert.equal(ids.root.dataset.theme, 'sinter')
-  const [sinter, light, dark] = ids.generated.next.children
-  assert.deepEqual([sinter, light, dark].map(button => button.textContent), ['Sinter', 'Light', 'Dark'])
+  const themes = Object.entries(require('../../build/palette.json').themes)
+  const buttons = ids.generated.next.children
+  assert.deepEqual(buttons.map(button => button.textContent), themes.map(([, spec]) => spec.label))
   const before = projects(ids)[0]
-  light.listeners.click()
-  assert.equal(ids.root.dataset.theme, 'light')
-  assert.deepEqual([sinter, light, dark].map(button => button.getAttribute('aria-pressed')), ['false', 'true', 'false'])
-  assert.equal(projects(ids)[0], before) // colour is the tokens': no element is made again
+  for (const [i, [key]] of themes.entries()) {
+    buttons[i].listeners.click()
+    assert.equal(ids.root.dataset.theme, key)
+    assert.deepEqual(buttons.map(button => button.getAttribute('aria-pressed')), themes.map((_, j) => String(i === j)))
+    assert.equal(projects(ids)[0], before)
+  }
 })
 
 test('no VS Code choice and no pick: the page follows the device, light on a light one, else Sinter', () => {

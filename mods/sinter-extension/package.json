@@ -16,7 +16,9 @@
     "themes": [
       { "label": "Sinter", "uiTheme": "vs-dark", "path": "./themes/sinter-color-theme.json" },
       { "label": "Sinter Light", "uiTheme": "vs", "path": "./themes/sinter-light-color-theme.json" },
-      { "label": "Sinter Dark", "uiTheme": "vs-dark", "path": "./themes/sinter-dark-color-theme.json" }
+      { "label": "Sinter Dark", "uiTheme": "vs-dark", "path": "./themes/sinter-dark-color-theme.json" },
+      { "label": "Sinter Orbit", "uiTheme": "vs", "path": "./themes/sinter-orbit-color-theme.json" },
+      { "label": "Sinter SW", "uiTheme": "vs-dark", "path": "./themes/sinter-sw-color-theme.json" }
     ],
     "viewsContainers": {
       "secondarySidebar": [

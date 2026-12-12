@@ -6,8 +6,8 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 
-const THEMES = ['sinter', 'sinter-light', 'sinter-dark'].map(name =>
-  [name, JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'themes', `${name}-color-theme.json`), 'utf8'))])
+const THEMES = require('../package.json').contributes.themes.map(entry =>
+  [entry.label, JSON.parse(fs.readFileSync(path.join(__dirname, '..', entry.path), 'utf8'))])
 let theme = THEMES[0][1]
 let colors = theme.colors
 const each = (title, check) => {

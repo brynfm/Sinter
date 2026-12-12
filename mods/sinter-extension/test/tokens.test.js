@@ -1,4 +1,4 @@
-// One palette by role name (mods/build/palette.json) makes the three themes and both pages' colour tokens
+// One palette by role name (mods/build/palette.json) makes the editor themes and both pages' colour tokens
 // (mods/build/make_themes.py). Here: nothing drifted from it, every role the template names exists, each page's tokens
 // read at contrast.test.js's floors in every theme, and no page writes a colour outside its generated block.
 const { test } = require('node:test')
@@ -20,8 +20,14 @@ const PYTHON = pickPython(process.env, process.platform, name => spawnSync(name,
 const PAGES = ['coordinator/dashboard/style.css', 'coordinator/roadmap/style.css']
 // The board view's waiting page (no board folder yet): its style holds a block of the same tokens.
 const WAITING = 'sinter-extension/waiting.ts'
-const THEME_FILES = ['sinter', 'sinter-light', 'sinter-dark'].map(name => `sinter-extension/themes/${name}-color-theme.json`)
-const THEMES = ['sinter', 'dark', 'light'] // palette.json's key for each theme; a page's data-theme (sinter: none)
+const REGISTRY = require('../../build/palette.json').themes
+const THEMES = Object.keys(REGISTRY)
+const PACKAGE = 'sinter-extension/package.json'
+const CHOICES = ['coordinator/dashboard/header.ts', 'coordinator/roadmap/app.ts', 'sinter-extension/board.ts']
+const contributions = require('../package.json').contributes.themes
+const THEME_FILES = contributions.map(entry => 'sinter-extension/' + entry.path.slice(2))
+const SKINS = PAGES.flatMap(page => ['build/skins/', ...THEMES.filter(key => REGISTRY[key].styled)
+  .map(key => `build/skins/${key}/`)].map(dir => dir + page.split('/')[1] + '.css'))
 // The design system (mods/design-system/sinter): generated files, hand-written guidance, the fonts it ships from sinter-extension.
 const DS = 'design-system/sinter'
 const DS_FILES = [`${DS}/design-system.json`, `${DS}/build/tokens.css`, `${DS}/build/design_tokens.py`]
@@ -50,9 +56,9 @@ const split = (file, css = read(file)) => {
   const [from, to] = [css.indexOf(BEGIN), css.indexOf(END) + END.length]
   return { block: css.slice(from, to), rest: (css.slice(0, from) + css.slice(to)).replace(/\/\*[\s\S]*?\*\//g, '') }
 }
-// theme -> { '--token': value }, from the block's three rules.
+// theme -> { '--token': value }, from the block's rules.
 const tokens = file => Object.fromEntries(
-  [...split(file).block.matchAll(/:root(?:\[data-theme="([a-z]+)"\])? \{([^}]*)\}/g)].map(([, theme, body]) =>
+  [...split(file).block.matchAll(/:root(?:\[data-theme="([a-z0-9-]+)"\])? \{([^}]*)\}/g)].map(([, theme, body]) =>
     [theme ?? 'sinter', Object.fromEntries([...body.matchAll(/(--[a-z0-9-]+): ([^;]+);/g)].map(([, name, value]) => [name, value]))]))
 
 const rgba = value => {
@@ -89,7 +95,7 @@ const dimmed = css => {
 const copyOfMods = t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sinter-themes-'))
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
-  for (const file of ['build/palette.json', 'build/theme-template.json', ...PAGES, ...THEME_FILES, WAITING,
+  for (const file of ['build/palette.json', 'build/theme-template.json', PACKAGE, ...CHOICES, ...SKINS, ...PAGES, ...THEME_FILES, WAITING,
     ...DS_FILES, ...DS_GUIDANCE, ...FONT_FILES]) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
     fs.copyFileSync(path.join(MODS, file), path.join(root, file))
@@ -111,10 +117,30 @@ test('the generator runs under SINTER_PYTHON when set, else under the first usua
   assert.equal(pickPython({}, 'win32', () => false), 'python')
 })
 
-test('the three themes and both pages token blocks are what the generator makes from the palette: no drift', () => {
+test('registered editor labels round-trip through the host, webview and browser storage', () => {
+  const { themeScript } = require('../board.js')
+  const { themeForVsCode, browserTheme } = require('../../coordinator/dashboard/app.js')
+  assert.equal(contributions.length, THEMES.length)
+  for (const [i, key] of THEMES.entries()) {
+    const { kind, label } = REGISTRY[key]
+    const editor = key === 'sinter' ? 'Sinter' : 'Sinter ' + label
+    const entry = contributions[i]
+    assert.equal(entry.label, editor)
+    assert.equal(entry.uiTheme, kind === 'light' ? 'vs' : 'vs-dark')
+    const file = JSON.parse(read(THEME_FILES[i]))
+    assert.deepEqual([file.name, file.type], [editor, kind])
+    assert.equal(themeScript(editor, kind === 'light'), `window.__THEME__ = "${key}";\n`)
+    assert.equal(themeForVsCode(editor, kind === 'light'), key)
+    assert.equal(browserTheme(undefined, key + ' '), key)
+    assert.equal(browserTheme(key, 'light ' + key), 'light')
+    assert.equal(browserTheme(key, 'dark previous'), key)
+  }
+})
+
+test('registered themes and both pages token blocks are what the generator makes from the palette: no drift', () => {
   const run = generator('--check')
   assert.equal(run.status, 0, output(run))
-  for (const file of [...THEME_FILES, ...PAGES, WAITING, ...DS_FILES]) {
+  for (const file of [...THEME_FILES, ...PAGES, WAITING, ...DS_FILES, ...CHOICES, PACKAGE]) {
     assert.ok(run.stdout.includes(`same: ${file}`), `${file} not checked: ${output(run)}`)
   }
 })
@@ -122,8 +148,8 @@ test('the three themes and both pages token blocks are what the generator makes 
 test("the board view's waiting page carries the board's tokens, a rule per theme on the body as VS Code marks it", () => {
   const { block } = split(WAITING)
   const page = tokens(PAGES[0])
-  // As the page's own pick (themeForVsCode): Sinter Dark by name, any light theme the light one, else Sinter.
-  const selectors = { sinter: 'body', light: 'body.vscode-light', dark: 'body[data-vscode-theme-name="Sinter Dark"]' }
+  const selectors = Object.fromEntries(THEMES.map((key, i) => [key, `body[data-vscode-theme-name="${contributions[i].label}"]`]))
+  Object.assign(selectors, { sinter: 'body', light: 'body.vscode-light' })
   for (const theme of THEMES) {
     const from = block.indexOf(`${selectors[theme]} {`)
     assert.ok(from >= 0, `${theme}: no rule for ${selectors[theme]}`)
@@ -142,6 +168,8 @@ test('the check names each file that drifted and writes nothing; a run puts them
   const [theme, page] = [THEME_FILES[2], PAGES[1]]
   const drifted = {
     [theme]: copy.text(theme).replace(/"focusBorder": "#[0-9a-f]{6}"/, '"focusBorder": "#123456"'),
+    [CHOICES[0]]: copy.text(CHOICES[0]).replace('const THEMES = [', 'const THEMES = [[], '),
+    [PACKAGE]: copy.text(PACKAGE).replace('"label": "Sinter"', '"label": "Drift"'),
     [page]: copy.text(page).replace(/--accent: #[0-9a-f]{6};/, '--accent: #123456;'),
   }
   for (const [file, text] of Object.entries(drifted)) {
@@ -183,9 +211,108 @@ test('a page without exactly one begin and one end marker, in that order, stops 
   }
 })
 
+test('a new ordinary palette alone adds the editor, page switches, waiting note and design tokens', t => {
+  const copy = copyOfMods(t)
+  const palette = JSON.parse(copy.text('build/palette.json'))
+  const key = 'fixture-6'
+  palette.themes[key] = { label: 'Fixture', kind: 'light' }
+  for (const table of [palette.roles, palette.page, palette['design-system'].tokens, palette.type]) {
+    for (const entry of Object.values(table)) {
+      if (typeof entry === 'object' && 'light' in entry) entry[key] = entry.light
+    }
+  }
+  palette['design-system'].version += '-test'
+  fs.writeFileSync(copy.at('build/palette.json'), JSON.stringify(palette))
+  const run = generator('--root', copy.root)
+  assert.equal(run.status, 0, output(run))
+  const theme = JSON.parse(copy.text(PACKAGE)).contributes.themes.at(-1)
+  assert.equal(theme.label, 'Sinter Fixture')
+  assert.equal(theme.uiTheme, 'vs')
+  assert.equal(JSON.parse(copy.text('sinter-extension/' + theme.path)).type, 'light')
+  for (const file of CHOICES) assert.ok(copy.text(file).includes('["fixture-6", "Fixture", "Sinter Fixture"]'))
+  for (const file of PAGES) {
+    const { block, rest } = split(file, copy.text(file))
+    assert.ok(block.includes('[data-theme="fixture-6"]') && !rest.includes('fixture-6'))
+  }
+  assert.ok(copy.text(WAITING).includes('body[data-vscode-theme-name="Sinter Fixture"]'))
+  assert.ok(copy.text(DS_FILES[1]).includes('[data-theme="fixture-6"]'))
+  assert.ok(copy.text(DS_FILES[2]).includes('"fixture-6"'))
+  assert.equal(generator('--root', copy.root, '--check').status, 0)
+})
+
+test('an unbalanced skin cannot escape its theme or swallow the next one', t => {
+  const copy = copyOfMods(t)
+  const file = SKINS[0], before = copy.text(PAGES[0])
+  for (const fragment of ['}', '.row {', '} body {', '/*', '.x { content: " }']) {
+    fs.writeFileSync(copy.at(file), fragment)
+    const run = generator('--root', copy.root)
+    assert.equal(run.status, 2, output(run))
+    assert.match(run.stderr, /skin/)
+    assert.equal(copy.text(PAGES[0]), before)
+  }
+  fs.writeFileSync(copy.at(file), '.row::before { content: "}"; } /* { */')
+  const ok = generator('--root', copy.root)
+  assert.equal(ok.status, 0, output(ok))
+})
+
+test('optional layouts preserve small screens, hidden sections and roadmap selection', () => {
+  for (const file of PAGES) {
+    const [base, skins] = read(file).split('/* skins:begin')
+    assert.match(base, /\.theme-switch \{[^}]*flex-wrap: wrap/)
+    assert.ok(skins.includes('@media (max-width:') && !skins.includes('#theme-row {'))
+    for (const key of THEMES)
+      assert.equal(skins.includes(`[data-theme="${key}"]`), Boolean(REGISTRY[key].styled), key)
+  }
+  assert.match(read(PAGES[0]), /\.label:not\(\[hidden\]\) \{\s+display: flex/)
+  const sw = read('build/skins/sw/roadmap.css')
+  for (const marker of ['.plot::before', '.plot::after', '.node[aria-pressed="true"]::before', 'repeating-conic-gradient'])
+    assert.ok(sw.includes(marker), marker)
+})
+
+test('theme-specific labels and selection fills meet the text contrast floor', () => {
+  const colours = tokens(PAGES[0])
+  for (const key of THEMES.filter(name => REGISTRY[name].styled)) {
+    const colour = token => rgba(colours[key][token])
+    for (const [text, fill] of [['--on-fill', '--mark-active'], ['--success', '--tint-success'],
+      ['--accent', '--tint-accent'], ['--amber', '--tint-amber'], ['--red', '--tint-amber'], ['--red', '--tint-accent']])
+      assert.ok(contrast(colour(text), colour(fill)) >= TEXT_FLOOR, `${key}: ${text} on ${fill}`)
+  }
+})
+
+test('places, progress, graph columns and roadmap states stand out from their grounds in every theme', () => {
+  const board = read(PAGES[0])
+  assert.match(ruleOf(PAGES[0], '.meter'), /background: var\(--track\)/)
+  assert.match(board, /\.slot:not\(\.gap\) \{[^}]*background: var\(--track\)/)
+  assert.doesNotMatch(board, /\.meter \{[^}]*background: (?!var\(--track\))/)
+  assert.doesNotMatch(board, /\.(?:bar|spark)\b[^{]*\{[^}]*(?:opacity: 0|brightness\()/)
+  assert.match(ruleOf(PAGES[0], '.row.queued::before'), /background: var\(--text-muted\)/)
+  for (const file of PAGES) {
+    const colours = tokens(file)
+    for (const key of THEMES) {
+      const colour = name => rgba(colours[key]['--' + name])
+      const check = (marks, grounds) => {
+        for (const ground of grounds) for (const mark of marks) {
+          const ratio = contrast(colour(mark), over(colour(ground), colour('scrim')))
+          assert.ok(ratio >= MARK_FLOOR, [file, key, mark, ground, ratio].join(' '))
+        }
+      }
+      check(['ghost', 'accent', 'text-muted', 'amber', 'success'], ['scrim', 'raised'])
+      check(['accent', 'text-muted', 'amber'], ['track', 'line', 'hover'])
+      if (REGISTRY[key].styled) {
+        check(['mark-active', 'mark-complete', 'mark-queued', 'mark-urgent'],
+          ['scrim', 'raised', 'track', 'line', 'plot', 'hover', 'tint-amber', 'tint-success', 'tint-accent'])
+      } else {
+        check(['accent', 'text-muted'], ['outline'])
+      }
+    }
+  }
+})
+
 test('a palette the generator cannot build from is refused by the role at fault: exit 2, nothing written', t => {
-  const spare = { sinter: '#111111', dark: '#222222', light: '#333333' }
+  const spare = Object.fromEntries(THEMES.map(key => [key, '#111111']))
   const spoils = {
+    'duplicate labels': [palette => { palette.themes.dark.label = palette.themes.light.label }, 'duplicate label'],
+    'invalid key': [palette => { palette.themes['../other'] = palette.themes.light }, 'invalid key'],
     'a role without a colour for one theme': [palette => { delete palette.roles.accent.light }, "role 'accent'"],
     'a role that is no object': [palette => { palette.roles.accent = '#123456' }, "role 'accent'"],
     'a colour that is no text': [palette => { palette.roles.accent.dark = 5 }, "role 'accent'"],
@@ -318,8 +445,8 @@ const REQUIRED = [
   '--font-size-1', '--font-size-2', '--font-size-3', '--font-size-4', '--font-size-5',
   '--weight-regular', '--line-height', '--radius-1', '--radius-2',
 ]
-const DS_SELECTORS = { sinter: ':root', light: '[data-theme="light"]', dark: '[data-theme="dark"]' }
-// theme -> { '--token': value, 'color-scheme': kind }, from tokens.css's three rules.
+const DS_SELECTORS = Object.fromEntries(THEMES.map(key => [key, key === 'sinter' ? ':root' : `[data-theme="${key}"]`]))
+// theme -> { '--token': value, 'color-scheme': kind }, from tokens.css's rules.
 const designTokens = (css = read(`${DS}/build/tokens.css`)) => Object.fromEntries(Object.entries(DS_SELECTORS).map(([theme, selector]) => {
   const from = css.indexOf(`\n${selector} {`)
   assert.ok(from >= 0, `${theme}: no rule for ${selector}`)
@@ -345,7 +472,7 @@ test('design_tokens.py carries tokens.css values: THEMES per theme, the default 
   const { d, t, top } = JSON.parse(run.stdout)
   const css = designTokens()
   assert.equal(d, 'sinter')
-  assert.deepEqual(Object.keys(t), ['sinter', 'light', 'dark'])
+  assert.deepEqual(Object.keys(t), THEMES)
   for (const theme of Object.keys(t)) {
     for (const token of REQUIRED) {
       const name = token.slice(2).toUpperCase().replaceAll('-', '_')
@@ -403,7 +530,7 @@ test('glow: --glow-tint is the accent at half strength in the dark themes and fu
   const css = designTokens()
   for (const theme of THEMES) {
     const [r, g, b] = rgba(roles.accent[theme])
-    const want = `rgba(${r}, ${g}, ${b}, ${theme === 'light' ? 0 : 0.5})`
+    const want = `rgba(${r}, ${g}, ${b}, ${REGISTRY[theme].kind === 'light' ? 0 : 0.5})`
     for (const file of PAGES) assert.equal(tokens(file)[theme]['--glow-tint'], want, `${file} ${theme}`)
     assert.equal(css[theme]['--glow-tint'], want, theme)
   }
@@ -478,7 +605,9 @@ test('the guidance says the theme review rules (j308): accent allowed list, ink 
 test('Inter for reading (j308 P6): first in the sans stack, a face per bundled weight in tokens.css; the sinter body stays mono', () => {
   const { type } = JSON.parse(read('build/palette.json'))
   assert.equal(type.stacks.sans, '"Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif')
-  assert.deepEqual(type.body, { sinter: 'mono', dark: 'sans', light: 'sans' })
+  assert.deepEqual(Object.keys(type.body).sort(), [...THEMES].sort())
+  assert.equal(type.body.sinter, 'mono')
+  for (const key of THEMES) assert.ok(type.stacks[type.body[key]], key)
   const css = read(`${DS}/build/tokens.css`)
   for (const [family, file, weight] of [['JetBrains Mono', 'JetBrainsMono-Regular.ttf', 400], ['JetBrains Mono', 'JetBrainsMono-Bold.ttf', 700],
     ['Inter', 'Inter-Regular.ttf', 400], ['Inter', 'Inter-SemiBold.ttf', 600]])
@@ -623,6 +752,13 @@ test('roadmap counts take the mono stack with tabular figures, as the board does
     assert.ok(ruleOf(PAGES[1], selector).includes('font-family: var(--font-mono);'), selector)
 })
 
+test('only commands get padding, so a zero running fraction has no visible segment', () => {
+  const board = PAGES[0]
+  assert.ok(ruleOf(board, 'p.run, button.run').includes('padding: var(--space-1) var(--space-2);'))
+  assert.match(ruleOf(board, '.meter > i'), /height: 100%; width: var\(--v, 0%\)/)
+  assert.doesNotMatch(split(board).rest, /(?:^|[\s,])\.run\b|i\.run\s*\{[^}]*(?:padding|border|margin|width|height)/)
+})
+
 test('the grid keeps the binding worked examples (proposal P7)', () => {
   const board = PAGES[0]
   for (const selector of ['.graph-box', '.graph-agents']) assert.ok(ruleOf(board, selector).includes('gap: var(--space-1);'))
@@ -630,6 +766,5 @@ test('the grid keeps the binding worked examples (proposal P7)', () => {
   assert.ok(ruleOf(board, '.readout .what').includes('padding: var(--space-2);'))
   assert.ok(ruleOf(board, '.row-top').includes('gap: var(--space-3);'))
   assert.ok(ruleOf(board, '.ask-summary').includes('margin: 0 0 var(--space-2);'))
-  assert.ok(ruleOf(board, '.run').includes('padding: var(--space-1) var(--space-2);'))
   assert.ok(ruleOf(board, '.ctl, .toggle, .theme-switch button').includes('padding: var(--space-1) var(--space-2);'))
 })

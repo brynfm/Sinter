@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 import sessions_roadmap as roadmap
+from mods.build import make_themes
 
 SINTER = Path(__file__).resolve().parents[3]
 PAGE = SINTER / 'mods' / 'coordinator' / 'roadmap'
@@ -88,18 +89,47 @@ def test_date_warning_draws_amber():
     assert re.search(r'[.]project [.]date-state [{][^}]*color: var[(]--amber[)]', css)
 
 
+def _roadmap_styles(css: str) -> tuple[str, str]:
+    """Only the generated, root-scoped opt-ins may change the original page style."""
+    mods = SINTER / 'mods'
+    themes = json.loads((mods / 'build/palette.json').read_text(encoding='utf-8'))['themes']
+    keys = [key for key, spec in themes.items() if spec.get('styled') is True]
+    assert keys and not set(keys).intersection(('sinter', 'dark', 'light'))
+    before, tail = css.split(make_themes.SKINS_BEGIN)
+    inside, after = tail.split(make_themes.SKINS_END)
+    skins = make_themes.SKINS_BEGIN + inside + make_themes.SKINS_END
+    # The generator checks balanced fragments. Independently pin every outer selector, including the shared one.
+    assert skins == make_themes.skins(mods, themes, 'coordinator/roadmap/style.css')
+    attrs = [f'[data-theme="{key}"]' for key in keys]
+    scopes = [f':root:is({", ".join(attrs)})', *(':root' + attr for attr in attrs)]
+    assert [line for line in inside.splitlines() if line and not line.startswith(' ')] == [
+        line for scope in scopes for line in (scope + ' {', '}')]
+    return before + after, inside
+
+
+def _focus_rings(base: str, skins: str):
+    # The explorer contains the map, task buttons and inspector, including its narrow dialog.
+    for selector, width in [('summary:focus-visible', 1), ('.theme-switch button:focus-visible', 1),
+                            ('.views button:focus-visible, .explore :focus-visible', 2)]:
+        assert f'\n{selector} {{ outline: {width}px solid var(--accent);' in base
+    # Only this complete rule removes the decorative border from an unfocused view switch.
+    exception = '.views button:not(:focus-visible) { outline: none; }'
+    skins = re.sub(r'(?<=[{}])\s*' + re.escape(exception), '', skins, count=1)
+    for prop, value in re.findall(r'(?<![-\w])(outline(?:-width|-style|-color)?)\s*:\s*([^;}]+)', base + skins, re.I):
+        if prop == 'outline-color':
+            assert value == 'var(--accent)'
+        else:
+            assert prop == 'outline' and re.fullmatch(r'[1-9]\d*px solid var\(--(?:accent|text|outline)\)', value), value
+
+
 def test_every_fold_takes_a_focus_ring():
-    # The folds are the page's only controls besides the theme switch: a keyboard must see where it is.
-    css = (PAGE / 'style.css').read_text(encoding='utf-8')
-    assert re.search(r'(?m)^summary:focus-visible [{][^}]*outline: 1px solid var[(]--accent[)]', css)
-    assert re.search(r'[.]theme-switch button:focus-visible [{][^}]*outline: 1px solid var[(]--accent[)]', css)
-    assert not re.search(r'outline: *(none|0)[; ]', css)
+    _focus_rings(*_roadmap_styles((PAGE / 'style.css').read_text(encoding='utf-8')))
     assert 'tabindex' not in (PAGE / 'app.ts').read_text(encoding='utf-8')
 
 
 def test_no_boxes_brackets_or_capitals():
     # j105 D2, D13: sections sit on the page ground under a hairline; no corner brackets, tracking or capitals.
-    css = (PAGE / 'style.css').read_text(encoding='utf-8')
+    css, _ = _roadmap_styles((PAGE / 'style.css').read_text(encoding='utf-8'))
     assert not re.search(r'[.]win[ {,]|--bracket|text-transform|letter-spacing|::after', css)
     # The one full border: the theme switch's buttons (clear, then the outline colour when pressed).
     assert re.findall(r'[{ ]border: [^;]*;', css) == [' border: 1px solid transparent;']

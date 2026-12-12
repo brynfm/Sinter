@@ -1,0 +1,95 @@
+/* The host and browser use the same markup. Preserve the browser theme row and extension actions. */
+--workspace-ground: var(--scrim);
+--workspace-panel: var(--scrim);
+.board { --gutter: 20px; }
+.w-head { padding-block: 20px; border-bottom: 1px solid var(--line); }
+.display { font-size: clamp(20px, 2.25vw, 30px); }
+.roadmap-link { font-weight: var(--bold); }
+.filter { background: var(--raised); border: 1px solid var(--outline); border-radius: var(--cap); padding-left: var(--space-6); }
+.filter-row::before { left: var(--space-2); }
+.filter-row::after { left: calc(20px - 2px); }
+.beat { height: 3px; }
+.beat-fill { background: var(--mark-active); }
+.beat.stale .beat-fill { background: var(--mark-urgent); }
+
+.label:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1 1 auto;
+  color: var(--accent);
+  font: var(--bold) 14px/1.25 var(--label-face);
+  text-transform: uppercase;
+  letter-spacing: .06em;
+}
+.label::after {
+  content: "";
+  height: 5px;
+  flex: 1;
+  min-width: var(--space-3);
+  background: var(--rule, var(--mark-active));
+  border-radius: 1px var(--cap) var(--cap) 1px;
+}
+.label .count { font: var(--bold) 20px/1 var(--font); color: inherit; }
+:is(.w-jobs, .w-side) .label { --rule: var(--mark-complete); color: var(--success); }
+.w-needs.has-items {
+  padding: var(--space-3) var(--space-4);
+  margin: var(--space-4) 0 var(--space-1) var(--space-3);
+}
+.w-needs .state.now { color: var(--red); }
+#needs-toggle:enabled:hover { background: transparent; text-decoration: underline; }
+.w-needs .question { font-size: 16px; line-height: 1.38; }
+.w-needs .question > .muted:first-child { color: var(--amber); }
+.w-needs .row.needs.link:hover .name { color: var(--red); }
+.group + .group { margin-top: var(--space-3); }
+:is(.w-sessions, .w-jobs) .row {
+  background: var(--raised);
+  border: 1px solid var(--line);
+  margin-bottom: var(--space-1);
+  padding: var(--space-2) var(--space-3) var(--space-2) 20px;
+  border-radius: var(--row-radius);
+}
+:is(.w-sessions, .w-jobs) .row::before { width: 5px; border-radius: 4px; left: var(--space-2); top: var(--space-3); height: 14px; }
+.row.busy::before, .row.job.current::before { background: var(--mark-active); }
+.row.pi::before { background: var(--mark-complete); }
+.row.needs::before { background: var(--mark-queued); }
+:is(.w-sessions, .w-jobs) .row:hover, .w-sessions .row:not(.folded):has(.row-name),
+.job:has(.job-title[aria-expanded="true"]), .w-sessions .row.flash {
+  background: var(--tint-accent);
+  border-color: var(--mark-active);
+}
+.handle { color: var(--accent); font-weight: 700; }
+.row .state.on { background: var(--tint-accent); padding: 1px var(--space-2); border-radius: var(--cap); font-size: 12px; }
+.row.job .state:not(.warn, .now, .on) { color: var(--success); font-weight: var(--bold); }
+.dot { background: var(--line); height: 6px; }
+.dot.filled { background: var(--mark-complete); }
+.dot.now { background: var(--mark-active); }
+.ctl, .toggle, .theme-switch button { border-radius: var(--cap); }
+.ctl.fold { font-weight: var(--bold); background: var(--scrim); color: var(--accent); }
+#activity-filter { gap: 1px; background: var(--raised); border: 1px solid var(--line); padding: 2px; border-radius: var(--cap); }
+.ctl[aria-pressed="true"], .theme-switch button[aria-pressed="true"], .ctl.term.open {
+  background: var(--mark-active);
+  border-color: var(--mark-active);
+  color: var(--on-fill);
+}
+.ctl:enabled:hover:not(#needs-toggle), .theme-switch button:hover { background: var(--text); color: var(--on-fill); }
+.slot:not(.gap) { width: 12px; border-radius: 2px; border: 0; background: var(--track); }
+.slot.full { background: var(--mark-active); }
+.slot.over { background: var(--mark-urgent); }
+.meter { height: 7px; }
+.meter.split > i.run { background: var(--mark-complete); }
+.w-live { padding-block: var(--space-4); }
+.graph-box, .graph-agents { background: var(--raised); }
+.bar.busy { --c: var(--mark-active); }
+.bar.coordinator:not(.busy):not(.needs) { --c: var(--mark-complete); }
+.w-side { border-top: 0; }
+.board :is(input, button, summary, a, [tabindex]):focus-visible { outline-width: 3px; }
+@media (max-width: 759px) {
+  .board { --gutter: var(--space-3); }
+  .w-needs.has-items { margin: var(--space-2) var(--space-2) 0; padding: var(--space-2) var(--space-3); }
+  .w-head { padding-block: var(--space-3); }
+  .w-sessions { padding-block: var(--space-2); }
+  .section-head { gap: var(--space-1); }
+  .label { gap: var(--space-1); font-size: 13px; }
+  .w-needs .question { font-size: 14px; }
+}

@@ -1,17 +1,17 @@
 {
   "name": "sinter",
-  "version": "1.3.0",
-  "description": "Sinter's look: quiet surfaces, steel-blue accent for state, amber only for what waits on a person; three themes.",
+  "version": "1.4.1",
+  "description": "Sinter workspace themes for editors, session boards and roadmaps.",
   "shipped": true,
   "platforms": {
     "web": "build/tokens.css",
     "python": "build/design_tokens.py"
   },
   "files": {
-    "build/tokens.css": "5424c5dcf122df13af262714c2c4e0d80882271aada1c6be0dd14592a57112d6",
-    "build/design_tokens.py": "c2f35b7845f75fade5632440fcb50b7740621d39747e1f59d222ffa0ad06339f"
+    "build/tokens.css": "22c0ad96144024ad086ec835c60c7fe243cfd660292662783f6bf23e623f93cd",
+    "build/design_tokens.py": "4e215287c2e913dc565223bfe41e49d6686dd13833d37b28030b65871380d389"
   },
-  "released": "1.3.0",
+  "released": "1.4.1",
   "guidance": [
     "guidance/components.md",
     "guidance/principles.md",

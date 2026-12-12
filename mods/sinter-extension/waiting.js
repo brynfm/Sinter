@@ -126,6 +126,10 @@ const waitingHtml = (waiting         )         => {
 <style>
 /* tokens:begin (generated: make_themes.py) */
 body {
+  --mark-active: #8abee7;
+  --mark-complete: #c5a9e6;
+  --mark-queued: #f6cf6d;
+  --mark-urgent: #fb7668;
   --scrim: #0d1012;
   --raised: #13161a;
   --track: #1c2024;
@@ -146,6 +150,9 @@ body {
   --tint-shine: rgba(242, 244, 245, 0.3);
   --on-fill: #060709;
   --glow-tint: rgba(138, 190, 231, 0.5);
+  --tint-success: rgba(143, 212, 161, 0.14);
+  --plot: #060709;
+  --ring: #31363b;
   --font: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
   --bold: 700;
   --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
@@ -158,6 +165,10 @@ body {
   color-scheme: dark;
 }
 body.vscode-light {
+  --mark-active: #00538b;
+  --mark-complete: #5e3594;
+  --mark-queued: #7c5000;
+  --mark-urgent: #ac1a1c;
   --scrim: #f1f4f6;
   --raised: #ffffff;
   --track: #e4e8ec;
@@ -178,6 +189,9 @@ body.vscode-light {
   --tint-shine: rgba(16, 20, 24, 0.3);
   --on-fill: #ffffff;
   --glow-tint: rgba(0, 83, 139, 0);
+  --tint-success: rgba(21, 99, 47, 0.14);
+  --plot: #ffffff;
+  --ring: #bfc5ca;
   --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   --bold: 600;
   --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
@@ -190,6 +204,10 @@ body.vscode-light {
   color-scheme: light;
 }
 body[data-vscode-theme-name="Sinter Dark"] {
+  --mark-active: #8dc5f1;
+  --mark-complete: #cfb2f3;
+  --mark-queued: #f7cb65;
+  --mark-urgent: #ff948a;
   --scrim: #1d2228;
   --raised: #242a30;
   --track: #2c323a;
@@ -210,6 +228,87 @@ body[data-vscode-theme-name="Sinter Dark"] {
   --tint-shine: rgba(245, 247, 249, 0.3);
   --on-fill: #151a1f;
   --glow-tint: rgba(141, 197, 241, 0.5);
+  --tint-success: rgba(143, 220, 164, 0.14);
+  --plot: #151a1f;
+  --ring: #414950;
+  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --bold: 600;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  color-scheme: dark;
+}
+body[data-vscode-theme-name="Sinter Orbit"] {
+  --mark-active: #3d63c9;
+  --mark-complete: #8e5cc7;
+  --mark-queued: #b96000;
+  --mark-urgent: #c8502f;
+  --scrim: #f6f1ea;
+  --raised: #fffdf9;
+  --track: #e2d8cc;
+  --hover: #e5ebff;
+  --line: #e2d8cc;
+  --outline: #c9bcae;
+  --text: #1a1420;
+  --text-dim: #342b3c;
+  --text-muted: #5e5468;
+  --ghost: #81738b;
+  --accent: #254aa5;
+  --success: #674098;
+  --amber: #874704;
+  --red: #a0351c;
+  --tint-accent: #e5ebff;
+  --tint-amber: #ffedcd;
+  --tint-ghost: rgba(94, 84, 104, 0.25);
+  --tint-shine: rgba(26, 20, 32, 0.3);
+  --on-fill: #fffdf9;
+  --glow-tint: rgba(37, 74, 165, 0);
+  --tint-success: #f0e7fc;
+  --plot: #f6f1ea;
+  --ring: #c9bcae;
+  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --bold: 600;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  color-scheme: light;
+}
+body[data-vscode-theme-name="Sinter SW"] {
+  --mark-active: #ffb651;
+  --mark-complete: #70d8ff;
+  --mark-queued: #88a4c4;
+  --mark-urgent: #ff8663;
+  --scrim: #070e1a;
+  --raised: #101e30;
+  --track: #283e54;
+  --hover: #38291d;
+  --line: #283e54;
+  --outline: #49637b;
+  --text: #fff2db;
+  --text-dim: #d9e0e4;
+  --text-muted: #b3c4d8;
+  --ghost: #8799ae;
+  --accent: #ffc477;
+  --success: #9ee5ff;
+  --amber: #c6def6;
+  --red: #ffac89;
+  --tint-accent: #38291d;
+  --tint-amber: #172941;
+  --tint-ghost: rgba(179, 196, 216, 0.25);
+  --tint-shine: rgba(255, 242, 219, 0.3);
+  --on-fill: #101e30;
+  --glow-tint: rgba(255, 196, 119, 0.5);
+  --tint-success: #112c42;
+  --plot: #081725;
+  --ring: #549ec5;
   --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   --bold: 600;
   --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;

@@ -4,6 +4,7 @@ Reads files only; values come from old_names and the files themselves, never a p
 import ast
 import dataclasses
 import importlib.util
+import json
 import re
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from helpers import ROOT
+from mods.build.make_themes import editor_name
 from sinterlib import apply, config, extensions, old_names, plan, proven, publish, publish_checks, rollback, uninstall
 
 MAP_FILE = ROOT / 'scripts' / 'sinter_rename_map.json'
@@ -183,6 +185,11 @@ def _attribute(path: str, name: str):
     return lambda: constant(path, name)
 
 
+def _editor_themes() -> tuple[str, ...]:
+    themes = json.loads((ROOT / 'mods/build/palette.json').read_text(encoding='utf-8'))['themes']
+    return tuple(editor_name(key, spec) for key, spec in themes.items())
+
+
 # m3: every OLD_* without a NEW_* (and the before field) against the attribute the tree uses now; built from a grep of
 # the tree at T12. OLD_MACHINE_TOKENS (old -> new itself) and OLD_RETIRED_EXTENSIONS (frozen ids) have their own tests.
 OLD_TO_CURRENT = {
@@ -195,7 +202,7 @@ OLD_TO_CURRENT = {
     'OLD_LAND_DIR': _attribute('skills/sessions/skill/sessions_land_state.py', 'STATE_FOLDER'),
     'OLD_TASK_PREFIX': lambda: uninstall.TASK_PREFIX,
     'OLD_PROVEN_REFLOG': lambda: proven.PROVEN_REFLOG,
-    'OLD_THEMES': lambda: tuple(row[2] for row in constant('mods/build/make_themes.py', 'THEMES')),
+    'OLD_THEMES': _editor_themes,
     'OLD_PLACEHOLDER': lambda: config.PATH_PLACEHOLDERS,
     'OLD_RETIRE_KEY': lambda: config.RETIRE_KEY,
     'OLD_PROJECT_MARKER': _attribute(f'hooks/{old_names.NEW_NOTICE_HOOK}', 'PROJECT_MARKER'),

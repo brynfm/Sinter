@@ -1,0 +1,27 @@
+--row-radius: 4px;
+--cap: 3px;
+--label-face: var(--font-mono);
+--signal: color-mix(in srgb, var(--mark-active) 24%, transparent);
+.beat-fill, .slot.full, .dot.now { box-shadow: 0 0 8px var(--signal); }
+.w-needs.has-items {
+  --rule: var(--mark-active);
+  background: var(--tint-accent);
+  border: 1px solid var(--mark-active);
+  border-inline-start-width: 5px;
+  border-radius: 2px;
+  box-shadow: inset 0 0 22px var(--signal);
+}
+.w-needs.has-items .label, .w-needs.has-items .label .count, #needs-toggle { color: var(--accent); }
+.w-needs .question > .muted:first-child { color: var(--text); }
+.row.busy::before, .row.job.current::before { border-radius: 0; box-shadow: 0 0 8px var(--signal); }
+:is(.w-sessions, .w-jobs) .row:hover { background: var(--tint-success); border-color: var(--mark-complete); }
+.handle { color: var(--success); }
+.bar.needs { --c: var(--mark-urgent); }
+.graph-box { background: repeating-linear-gradient(to top, var(--line) 0 1px, transparent 1px 20%) var(--plot); }
+.row .state.on { border-inline-start: 2px solid var(--mark-active); }
+.label::after {
+  height: 8px;
+  background: repeating-linear-gradient(112deg, var(--rule, var(--mark-active)) 0 3px, transparent 3px 6px) left center / 17px 100% no-repeat,
+    linear-gradient(var(--line), var(--line)) right center / calc(100% - 22px) 1px no-repeat;
+  border-radius: 0;
+}

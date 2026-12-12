@@ -1,0 +1,18 @@
+--row-radius: 14px;
+--cap: 22px;
+--label-face: var(--font);
+.map { border-radius: 28px 6px 28px 6px; }
+.plot::before {
+  content: "";
+  inset: 1%;
+  position: absolute;
+  pointer-events: none;
+  border-radius: 50%;
+  background: radial-gradient(circle closest-side, var(--raised) 0 24%, var(--tint-success) 24% 50%,
+    var(--tint-accent) 50% 74%, var(--tint-amber) 74% 100%);
+  z-index: -1;
+}
+.orbit:nth-of-type(1) { --band: var(--mark-complete); }
+.orbit:nth-of-type(2) { --band: var(--mark-active); }
+.orbit:nth-of-type(3) { --band: var(--mark-queued); }
+.day.some { border-radius: 6px 6px 0 0; }

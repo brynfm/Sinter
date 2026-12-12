@@ -1,0 +1,14 @@
+--row-radius: 14px;
+--cap: 22px;
+--label-face: var(--font);
+.w-needs.has-items {
+  --rule: var(--mark-queued);
+  background: var(--tint-amber);
+  border-inline-start: 7px solid var(--mark-queued);
+  border-radius: 4px var(--cap) var(--cap) 4px;
+}
+.w-needs.has-items .label, .w-needs.has-items .label .count { color: var(--amber); }
+.graph-box { border-radius: 18px 18px 0 0; }
+.graph-agents { border-radius: 0 0 18px 18px; }
+.bar { border-radius: 6px 6px 0 0; }
+.bar.needs { --c: var(--mark-queued); }

@@ -2080,8 +2080,10 @@ test('usage and tokens show; the maintenance facts sit in one System fold, shut 
   assert.ok(html.includes('<summary id="system-title">System</summary>'))
 })
 
-test('workspace sections have no boxes or corner brackets and reserve the amber edge for Needs you', () => {
-  const css = rulesOf(dashFile('style.css'))
+test('default workspace sections have no boxes or corner brackets and reserve the amber edge for Needs you', () => {
+  const [base, skins] = dashFile('style.css').split('/* skins:begin')
+  assert.ok(skins.includes('.label::after') && skins.includes(':root:is([data-theme='))
+  const css = rulesOf(base)
   const html = dashFile('index.html')
   assert.ok(!css.includes('.win'), 'no window box rule')
   assert.ok(!html.includes('class="win'), 'no window box')

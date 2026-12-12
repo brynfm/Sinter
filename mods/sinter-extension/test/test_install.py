@@ -23,6 +23,8 @@ import install  # noqa: E402
 
 REAL_INSTALL_FONTS = install.install_fonts if hasattr(install, 'install_fonts') else None
 
+THEMES = json.loads((BOARD.parent / 'build' / 'palette.json').read_text(encoding='utf-8'))['themes']
+THEME_FILES = sorted('themes/sinter' + ('' if key == 'sinter' else '-' + key) + '-color-theme.json' for key in THEMES)
 VSIX = '{http://schemas.microsoft.com/developer/vsx-schema/2011}'
 
 
@@ -45,7 +47,7 @@ def test_packs_the_extension_and_nothing_else():
         'asks.js', 'atomic.js', 'board.js', 'extension.js', 'focusback.js', 'look.js', 'main.js', 'openrequests.js', 'package.json',
         'reopen.js', 'resources/necks-dark.svg',
         'resources/necks-light.svg', 'resources/necks-mono.svg', 'resources/necks.png', 'route.js', 'seen.js',
-        'themes/sinter-color-theme.json', 'themes/sinter-dark-color-theme.json', 'themes/sinter-light-color-theme.json', 'waiting.js']  # fonts: the system's
+        *THEME_FILES, 'waiting.js']  # fonts: the system's
 
 
 def test_leaves_out_tests_caches_packages_dot_files_and_itself(tmp_path):
@@ -67,8 +69,7 @@ def test_the_vsix_holds_the_extension_under_extension(tmp_path):
         'extension/asks.js', 'extension/atomic.js', 'extension/reopen.js', 'extension/route.js', 'extension/seen.js',
         'extension/resources/necks-dark.svg',
         'extension/resources/necks-light.svg', 'extension/resources/necks-mono.svg', 'extension/resources/necks.png',
-        'extension/themes/sinter-color-theme.json', 'extension/themes/sinter-dark-color-theme.json',
-        'extension/themes/sinter-light-color-theme.json'])
+        *('extension/' + name for name in THEME_FILES)])
     with zipfile.ZipFile(vsix) as archive:
         assert archive.read('extension/package.json') == (BOARD / 'package.json').read_bytes()
 
@@ -363,10 +364,10 @@ def test_the_package_is_sinter_sinter_with_the_board_and_the_themes():
     assert package['main'] == './main.js' and package['extensionKind'] == ['workspace', 'ui']
     assert package['activationEvents'] == ['onView:claudeBoard.view', 'onStartupFinished'] and 'browser' not in package
     contributes = package['contributes']
-    assert [(each['label'], each['uiTheme'], each['path']) for each in contributes['themes']] == [
-        ('Sinter', 'vs-dark', './themes/sinter-color-theme.json'),
-        ('Sinter Light', 'vs', './themes/sinter-light-color-theme.json'),
-        ('Sinter Dark', 'vs-dark', './themes/sinter-dark-color-theme.json')]
+    assert sorted(entry['path'] for entry in contributes['themes']) == ['./' + name for name in THEME_FILES]
+    for entry, (key, spec) in zip(contributes['themes'], THEMES.items(), strict=True):
+        assert entry['label'] == ('Sinter' if key == 'sinter' else 'Sinter ' + spec['label'])
+        assert entry['uiTheme'] == ('vs' if spec['kind'] == 'light' else 'vs-dark')
     assert all((BOARD / each['path']).is_file() for each in contributes['themes'])
     assert theme()['name'] == 'Sinter' and theme()['type'] == 'dark'
     assert contributes['views']['claudeBoard'][0] == {

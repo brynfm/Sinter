@@ -157,6 +157,92 @@
   color-scheme: dark;
 }
 
+[data-theme="orbit"] {
+  --surface-ground: #f6f1ea;
+  --surface-raised: #fffdf9;
+  --surface-sunken: #fffdf9;
+  --surface-hover: #f0e7fc;
+  --surface-selected: #e5ebff;
+  --line: #e2d8cc;
+  --line-strong: #c9bcae;
+  --text-strong: #1a1420;
+  --text: #342b3c;
+  --text-muted: #5e5468;
+  --text-faint: #685f70;
+  --accent: #254aa5;
+  --accent-tint: #e5ebff;
+  --accent-ink: #fffdf9;
+  --glow-tint: rgba(37, 74, 165, 0);
+  --warning: #874704;
+  --warning-tint: #ffedcd;
+  --danger: #a0351c;
+  --danger-tint: #fce5dc;
+  --success: #674098;
+  --success-tint: #f0e7fc;
+  --font-body: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --weight-bold: 600;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --font-size-1: 12px;
+  --font-size-2: 13px;
+  --font-size-3: 14px;
+  --font-size-4: 16px;
+  --font-size-5: 18px;
+  --weight-regular: 400;
+  --line-height: 1.45;
+  --radius-1: 2px;
+  --radius-2: 3px;
+  color-scheme: light;
+}
+
+[data-theme="sw"] {
+  --surface-ground: #070e1a;
+  --surface-raised: #101e30;
+  --surface-sunken: #101e30;
+  --surface-hover: #112c42;
+  --surface-selected: #38291d;
+  --line: #283e54;
+  --line-strong: #49637b;
+  --text-strong: #fff2db;
+  --text: #d9e0e4;
+  --text-muted: #b3c4d8;
+  --text-faint: #94a4b0;
+  --accent: #ffc477;
+  --accent-tint: #38291d;
+  --accent-ink: #101e30;
+  --glow-tint: rgba(255, 196, 119, 0.5);
+  --warning: #c6def6;
+  --warning-tint: #172941;
+  --danger: #ffac89;
+  --danger-tint: #39241c;
+  --success: #9ee5ff;
+  --success-tint: #112c42;
+  --font-body: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --weight-bold: 600;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --font-size-1: 12px;
+  --font-size-2: 13px;
+  --font-size-3: 14px;
+  --font-size-4: 16px;
+  --font-size-5: 18px;
+  --weight-regular: 400;
+  --line-height: 1.45;
+  --radius-1: 2px;
+  --radius-2: 3px;
+  color-scheme: dark;
+}
+
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) {
     --surface-ground: #ffffff;

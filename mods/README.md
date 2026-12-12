@@ -239,15 +239,15 @@ Each session also has a pane beside its chat in VS Code: its tasks, what it is d
 ## The look
 
 The extension brings Sinter, a colour theme in the board's palette, and the installer puts JetBrains Mono (SIL Open
-Font License 1.1, `sinter-extension/fonts/OFL.txt`) in your user font folder. The board and roadmap pages in Sinter
-Dark and Sinter Light read in Inter (same licence, `sinter-extension/fonts/Inter-OFL.txt`), from a copy beside the
-pages when it is not installed; counts and status words stay in JetBrains Mono.
+Font License 1.1, `sinter-extension/fonts/OFL.txt`) in your user font folder. The Sinter pages use JetBrains Mono. Other themes use bundled
+Inter for body text (same licence, `sinter-extension/fonts/Inter-OFL.txt`) and JetBrains Mono for figures and handles.
 
-VS Code hands its theme colours to the Claude chat too, so the sessions take the board's look. Claude's own orange
-accents, spacing and code colours stay. Preferences: Color Theme also offers Sinter Light and Sinter Dark, in
-standard fonts: the chat goes to VS Code's font and the side bar's board follows. All three share one steel-blue
-accent, so a state colour means the same in each. A board or roadmap page in a browser shows the theme chosen in VS
-Code; its switch overrides that until VS Code's changes.
+VS Code supplies its colours to Claude chat. Sinter, Sinter Light and Sinter Dark keep the steel-blue accent.
+Sinter Light and Sinter Dark use VS Code's standard chat font. Two optional themes leave chat fonts alone.
+Sinter Orbit pairs ivory rows with cobalt selections and rounded rails. Sinter SW pairs dark panels with
+amber selections, blue completion marks and short striped rails. Both use uppercase section labels. Status
+words still tell you what needs a reply and what is stale. Pick a theme in VS Code's Color Theme menu or
+on the board or roadmap. A browser choice stands until VS Code's choice changes.
 
 The first time the extension runs on a machine, it sets the look in VS Code's user settings there (`LOOK` in
 `sinter-extension/look.ts`): the theme, and the two `chat.*` font settings, since the Claude chat reads its fonts only
@@ -261,9 +261,16 @@ remote host's own `settings.json` already sets one (then there).
 
 Dim text stays readable on a poor screen: `sinter-extension/test/contrast.test.js` holds every text and icon colour to
 a contrast floor against the ground it sits on, and `sinter-extension/test/tokens.test.js` does the same for the two
-pages (a disabled control is the one exception). To change a colour, edit `build/palette.json` and run
-`python build/make_themes.py`. It writes the three theme files, the colour block at the top of each page's
-`style.css`, and the same block in the board view's waiting note (`sinter-extension/waiting.ts`: build after it).
+pages (a disabled control is the one exception). Edit colours in `build/palette.json`. To add an ordinary variant, append
+a lowercase key to `themes` with its button `label` and `kind` (light or dark). Set each role's colour, the
+`type.body` stack, `type.bold` weight and any per-theme page and design-system values. The editor label
+adds “Sinter ” to the button label. Leave `styled` unset for the standard layout. Orbit and SW use
+`styled: true` and share `build/skins/{dashboard,roadmap}.css` with refinements under their own key.
+
+Raise `design-system.version` when the generated design tokens or fonts change. From `mods/`, run
+`python build/make_themes.py`, then `node build/build.mts`. The generator writes the package themes,
+page and waiting colours, scoped styles, switch choices and design tokens. Run both commands again with
+`--check` and run the extension tests before shipping.
 
 ## Updating
 
