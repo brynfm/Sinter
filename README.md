@@ -14,9 +14,15 @@ A guided tour of Sinter, readable before you install, is in `guide/index.html`: 
 `python sinter.py guide`. It also has a slide mode for walking someone through it.
 
 Sinter is for people who build projects with Claude Code and want each change proven by tests, reviews and gates
-before it counts as done. It suits work that runs across many sessions and weeks. Sinter started in October 2026: the
-sessions skill, which lets Claude sessions in one project find each other and pass work, dates from 2026-10-08, and the
-coordinator that paces them and its board from 2026-10-09. The history in this repository starts on 2026-10-30.
+before it counts as done. It suits work that runs across many sessions and weeks. To install, clone this repository,
+open Claude Code in that folder and say "set up Sinter on this machine" ([Install](#install); by hand:
+[INSTALL.md](INSTALL.md)).
+
+Sinter started in October 2026: the sessions skill, which lets Claude sessions in one project find each other and pass
+work, dates from 2026-10-08, and the coordinator that paces them and its board from 2026-10-09. The public history in
+this repository starts on 2026-10-30. It was carried over from a private development repository, with the design
+notes left out.
+
 Sinter is open source under the Apache License 2.0 ([LICENSE](LICENSE)).
 
 ## Is it worth installing?
@@ -83,30 +89,30 @@ step, is in [INSTALL.md](INSTALL.md).
 - A team of sessions for each project: a coordinator, a project manager, sessions for tests, security and backup, and
   sessions for the parts its stack needs. Each keeps its own context, and they hand work to each other. A session
   board shows what each one is doing and what needs you, in VS Code's side bar or in a browser.
-- Builds, tests and gates run before anything is called finished. Tests run when a change could affect them, and the
-  full suite runs at milestones such as a merge or a release.
-- Specs, plans and finished work get independent reviews, scaled to the risk: history, data, deployments and security
-  get a spec, reviews and a plan, while smaller work is built, shown and improved from use.
+- The rules have each session run builds, tests and gates before it calls work finished: tests a change could affect,
+  and the full suite at milestones such as a merge or a release. These are rules the model is asked to follow;
+  [WHY.md](WHY.md#what-is-advice) says which parts code enforces.
+- The rules call for independent reviews of specs, plans and finished work, scaled to the risk: history, data,
+  deployments and security get a spec, reviews and a plan, while smaller work is built, shown and improved from use.
 - A guard refuses commands known to be costly and caps how much each helper agent can load. Setup never reads or
   copies login or credential files.
 - An optional rule paces usage: the cheapest method that does each job well, spread across the week.
-- Every machine you install it on gets the same rules, skills and settings.
+- Each machine gets its rules, skills and settings from the same Sinter folder, by its machine list.
 
 ## What is in it
 
 - Skills: written instructions for a kind of work, such as new projects, testing, backups, security audits and
   project reports.
 - Sessions: the skill and script that find each session, carry handovers, and track jobs and projects.
-- Pi sessions: a Pi agent you run can join a project's board; its file edits stay in its folder (shell not checked).
+- Pi sessions: the Pi coding agent, run by you, can join a project's board; its file edits stay in its folder (shell not checked).
 - Mods: changes to Claude Code itself, such as the guard and the session board ([mods/README.md](mods/README.md)).
 - Stacks: starter languages, tools and hosting for a new project, with the pros and cons of each.
 - Rules and settings: the shared instructions, agent types, hooks and settings each machine gets.
 - Benchmarks: a kit in `benchmark/` for measuring what Sinter costs and whether a change improved it. A clone has it;
   a zip leaves it out.
 
-The full setup runs in Claude Code, in a terminal, VS Code or the Claude desktop app's Code tab, on Windows, macOS and
-Linux, Coder workspaces included. Claude chat (claude.ai and the desktop app's Chat tab) and Claude Code on the web get
-its skills as a pack, and Google Antigravity gets its skills and rules.
+The full setup runs in Claude Code, Coder workspaces included; Claude chat, Claude Code on the web and Google
+Antigravity take a part of it, as the table below shows.
 
 ## Where it runs
 
@@ -132,7 +138,7 @@ up, makes one session the coordinator and names the sessions to open. Name each 
 
 The session board shows each session, what it is doing and what needs you. In VS Code it sits in the side bar, with
 buttons that open it in a browser, open the Sinter guide and open the roadmap page: what finished, what is active and
-what comes next, by project. Without VS Code, open `<project>/.claude/session-roles/dashboard/index.html` in a browser.
+what comes next, by project (`sessions.py roadmap` writes it; the project manager session sets the order). Without VS Code, open `<project>/.claude/session-roles/dashboard/index.html` in a browser.
 Claude Code on the web has no board.
 
 ## Install
@@ -194,16 +200,19 @@ the oldest is the first install's. Otherwise it only removes, and names the olde
 
 ## Problems
 
-When a Sinter step fails (install, a skill, a mod, a hook), or a session in any project notices work for Sinter, write
-it up, one problem each. Where the sessions skill is installed, `sessions.py raise --title "<line>" --text-file <file>`
-writes the file below and prints the command that posts it; the user runs that command. `sessions.py raised` lists
-them. They are reports only: nobody works on one until the user says so.
+Found a problem? Open an issue on this repository, one problem each.
 
-By hand, a session writes `"<sinter>/issues/<YYYY-MM-DD>-<short name>.md"`. The folder is gitignored, so nothing
-reaches a commit. First line `# <title>`, then: the machine (its `--machine` name, OS and version, Claude Code version),
-what was run, the full error text, what was expected, and any workaround in use. The session tells the user the file's
-path and never posts it. The user reads the file, then posts it: on GitHub's new-issue form, or from their own terminal
-with `gh issue create --title "<title>" --body-file <file>` in a clone of Sinter, or with
+A Claude session can write the issue for you when a Sinter step fails (install, a skill, a mod, a hook), or when it
+notices work for Sinter in any project. Where the sessions skill is installed,
+`sessions.py raise --title "<line>" --text-file <file>` writes the file below and prints the command that posts it. The
+session never runs that command; you do. `sessions.py raised` lists the reports, and no session works on one until you
+say so.
+
+Without that script, the session writes `"<sinter>/issues/<YYYY-MM-DD>-<short name>.md"`. The folder is gitignored, so
+nothing reaches a commit. First line `# <title>`, then: the machine (its `--machine` name, OS and version, Claude Code
+version), what was run, the full error text, what was expected, and any workaround in use. The session tells you the
+file's path and never posts it. Read the file, then post it: on GitHub's new-issue form, or from your own terminal with
+`gh issue create --title "<title>" --body-file <file>` in a clone of Sinter, or with
 `sessions.py raised --post <file>`. Delete the file afterwards.
 
 ## Read more

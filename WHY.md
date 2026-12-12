@@ -46,7 +46,7 @@ agent definition and settings values. It adds Sinter's plugins, where VS Code is
 the Pi coding agent is present its session extension. A Windows logon task that reopens sessions exists only if you
 ask for it. The plan lists every file and setting before anything changes, and your own `CLAUDE.md` and replaced
 settings are backed up. `uninstall` puts those back and lists what is left for you to remove: the plugins,
-marketplaces, VS Code extensions and the logon task. It needs Git, Python 3.10 or later and Claude Code. The licence
+marketplaces, VS Code extensions and the logon task. It needs Git, Claude Code and Python 3 (the minimum version is the check at the top of `sinter.py`). The licence
 is Apache 2.0.
 
 ## What it costs

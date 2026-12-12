@@ -20,8 +20,8 @@ Terms used on this page:
 
 ## Steps
 
-1. Install Git, Python 3.10 or later (`sinter.py` refuses an older one) and Claude Code. Add VS Code if you want the
-   side bar.
+1. Install Git, Python 3 and Claude Code. `sinter.py` refuses a Python older than the minimum in its version check at
+   the top of the file, and its message names that version. Add VS Code if you want the side bar.
    - Ubuntu: also install tmux (`sudo apt install tmux`), so the terminals the side bar opens (`term`) keep each
      session's shell alive between visits.
    - macOS: Git comes with Apple's developer tools (`xcode-select --install`). Install Python from python.org; the
@@ -225,7 +225,7 @@ Guided setup asks about `attribution` and `modelSettings`. Any other setting lea
 - `cloud`, for a Claude Code cloud session ("Claude Code cloud sessions", below)
 
 `--machine-file "<file>"` takes your own whole list instead (default `"<sinter>/machine.local.json"`, which the guided
-setup writes). `--root "<folder>"` names your projects folder; it must exist, and the install records it. The list's
+setup writes): the file names every key itself, and its `base` is not read. `--root "<folder>"` names your projects folder; it must exist, and the install records it. The list's
 `"python"` is the command the hooks run.
 
 On a machine whose policy sandboxes Bash (a Team plan on Linux), docs/linux-team-sandbox.md says which steps to run
@@ -238,8 +238,7 @@ The file lies over that list: each key it names replaces the list's (a list whol
 
 - `settings` keeps a value of yours over Sinter's, and `settings_remove` leaves one of Sinter's out. Objects in
   `settings` merge key by key, but a list replaces Sinter's whole list: a `permissions.deny` of yours drops Sinter's
-  deny entries unless it repeats them (the `permissions.deny` row under "What the install writes"). The example below
-  names only `additionalDirectories`, so the kind's deny list stays.
+  deny entries unless it repeats them (the `permissions.deny` row under "What the install writes").
 - `<key>_add` and `<key>_remove` add to or drop from the kind's lists (for example `"skills_remove": ["redesign-page"]`),
   so later additions to the kind still reach you. They work only for lists the kind has, and an item named in both ends
   up removed.
@@ -256,9 +255,15 @@ An example, placeholders in angle brackets:
   "root": "<your projects folder>",
   "profile": {"reviews_code": <true or false>, "tier": "<full or standard>", "languages": ["<language>", "<language>"]},
   "vscode_extensions": ["anthropic.claude-code", "sinter.sinter", "<extension id>"],
-  "settings": {"permissions": {"additionalDirectories": ["{claude}", "<a scratch folder>"]}}
+  "settings": {"permissions": {
+    "additionalDirectories": ["{claude}", "<a scratch folder>"],
+    "deny": ["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)", "Read({pi_state_rule}/private/**)"]
+  }}
 }
 ```
+
+With `--machine <kind>` the file lies over the kind as above. With `--machine-file` it is the whole list and `base` is
+not read, so a file like the example would install no skills and no rules: use `--machine <kind>` for it.
 
 The profile describes how you work; a key left out gets the generic line.
 
@@ -270,7 +275,11 @@ The profile describes how you work; a key left out gets the generic line.
 - `languages`: the languages Claude may pick for new code. Left out: those the project already uses.
 
 `additionalDirectories` with `{claude}` lets sessions edit the Claude config folder, where handoff notes and Sinter's
-state live. Add your own folders after it.
+state live. Add your own folders after it. The example's `permissions.deny` stops sessions reading Claude's login file,
+its history and the Pi agent's private state. Its entries are copied verbatim from `settings.permissions.deny` in
+`machines/windows.json`, the kind's own list: take yours from your kind's file, and copy them again when an update
+changes that list. Under `--machine <kind>` the copy replaces the kind's list with the same entries; under
+`--machine-file` it is the only deny list the machine gets.
 
 ## Claude chat
 
@@ -309,7 +318,7 @@ Sinter can install into Google Antigravity (CLI and IDE) as a plugin. Each syste
 `machine-example.json` on macOS and Linux, `machine-windows.json` on Windows. From the Sinter folder, run the command
 once to see the plan, then again with `--apply`.
 
-An Antigravity-only install needs Git and Python 3.10 or newer, and does not need Claude Code. On macOS, open a new Terminal window after
+An Antigravity-only install needs Git and Python 3 (the same minimum as step 1), and does not need Claude Code. On macOS, open a new Terminal window after
 installing Python, so `python3` finds the new version.
 
 macOS and Linux, in Terminal:

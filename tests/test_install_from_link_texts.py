@@ -1,6 +1,7 @@
 """j310 install-from-link (spec T1-T3): an agent given only the repo link asks the user where before it clones, by the
 README's first section or AGENTS.md; both carry the same clone-location rule. Phrases match casefold on the text with
 its line wraps joined, so a wrapped phrase still counts."""
+import json
 import re
 from pathlib import Path
 
@@ -253,6 +254,8 @@ WORTH_SUBHEADINGS = ('What code enforces', 'What is advice', 'What install chang
                      'What works in a single chat', 'Limits')
 BOARD_PAGE = '.claude/session-roles/dashboard/index.html'
 MODS_README = ROOT / 'mods' / 'README.md'
+UPDATING = ROOT / 'UPDATING.md'
+PRIVACY = ROOT / 'PRIVACY.md'
 HOW_TO = ROOT / 'chat' / 'HOW-TO.md'
 OFF_RAMPS = ('To work with several sessions', 'when they will run several sessions', 'unless it clashes',
              'colleague new to AI', 'one session with agents', 'pays off after')
@@ -284,7 +287,7 @@ def test_readme_worth_section_links_why_md():
 
 
 def test_readme_names_no_owner_or_home_pc():
-    for path in (README, WHY):
+    for path in (README, WHY, UPDATING, PRIVACY, INSTALL, MODS_README):  # j488 review M10: every people doc
         text = one_line(path.read_text(encoding='utf-8')).casefold()
         for phrase in ('the owner', 'home pc'):
             assert phrase not in text, (path.name, phrase)
@@ -325,9 +328,36 @@ def test_desktop_code_tab_is_claude_code_and_its_chat_takes_the_pack():
 
 
 def test_board_sentence_where_agents_look():
-    for path in (AGENTS, MODS_README, SKILL):
+    for path in (AGENTS, SKILL):
         text = one_line(path.read_text(encoding='utf-8'))
         assert BOARD_PAGE in text and 'never build another' in text, path.name
+    people = one_line(MODS_README.read_text(encoding='utf-8'))  # j488 review M9: a people doc states it, gives no order
+    assert BOARD_PAGE in people and 'Sinter has no other board page' in people
+
+
+PYTHON_FLOOR_RE = re.compile(r'sys\.version_info < \((\d+), (\d+)\)')
+PYTHON_VERSION_RE = re.compile(r'Python 3\.\d+')
+
+
+def test_python_floor_is_named_once_and_matches_sinter_py():
+    """j488 review M7: README's requirement line carries the floor sinter.py checks; the other docs name that check."""
+    major, minor = PYTHON_FLOOR_RE.search((ROOT / 'sinter.py').read_text(encoding='utf-8')).groups()
+    assert f'Python {major}.{minor} or later' in one_line(readme_section('## Install'))
+    for path in (WHY, INSTALL, UPDATING, PRIVACY, MODS_README):
+        assert PYTHON_VERSION_RE.search(path.read_text(encoding='utf-8')) is None, path.name
+    assert 'version check' in one_line(INSTALL.read_text(encoding='utf-8'))
+
+
+def test_install_example_repeats_the_kind_deny_list_verbatim():
+    """j488 review I1: --machine-file reads the example as the whole list (no `base`), so its deny entries are the
+    machine's only ones; they must equal the kind's, and the text says `base` is not read there."""
+    text = INSTALL.read_text(encoding='utf-8')
+    example = titled('Machine lists', INSTALL).split('```json\n')[1].split('```')[0]
+    kind = re.search(r'"base": "([a-z-]+)"', example).group(1)
+    listed = json.loads((ROOT / 'machines' / f'{kind}.json').read_text(encoding='utf-8'))
+    deny = re.search(r'"deny": (\[[^\]]*\])', example)
+    assert deny is not None and json.loads(deny.group(1)) == listed['settings']['permissions']['deny']
+    assert f'machines/{kind}.json' in one_line(text) and '`base` is not read' in one_line(text)
 
 
 def test_agents_md_points_to_the_value_section():

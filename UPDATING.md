@@ -26,7 +26,7 @@ them. The path matters because the install records it and the mods are read from
 setting you edited since that install is kept: rollback refuses and names it. `--discard <id>` rolls that one back
 too, and your edit stays in the backup.
 
-An install made under Sinter's earlier name updates as INSTALL.md, "A machine with an older install" describes.
+An install made under Sinter's earlier name updates as [INSTALL.md](INSTALL.md#a-machine-with-an-older-install), "A machine with an older install", describes.
 
 ## Updates are proven on one machine first
 
@@ -39,3 +39,6 @@ The other machines install only what that machine installed cleanly. When a clon
 and `--apply` refuses. Once that machine has installed the same commit and published it, `git fetch origin good` (or a
 plain `git pull`) lets the install go ahead. `--apply --unproven` installs it anyway, only when you mean to. A clone
 that has never fetched a `good` branch installs as before.
+
+For your own machines: a clone of this repository has `good` at `main`, so it installs as is. Commits of your own
+ahead of `good` need `--apply --unproven`, or a canary of your own.

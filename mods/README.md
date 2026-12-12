@@ -71,7 +71,7 @@ host, there); the fonts go where VS Code runs.
 
 The board is one page, `<project>/.claude/session-roles/dashboard/index.html` (in a workspace, the folder's), written
 by the coordinator. VS Code shows it in Sinter's side bar. Elsewhere (a terminal, the desktop app's Code tab) open it
-in a browser. Claude Code on the web has none. That page is the board: never build another.
+in a browser. Claude Code on the web has none. That page is the board; Sinter has no other board page.
 
 ## Needs
 
