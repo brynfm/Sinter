@@ -56,6 +56,22 @@ def test_a_slow_scaled_run_on_linear_code_is_measured_again(clock):
     assert clock.lengths == [1000] * 3 + [4000] * 2 + [1000] * 3 + [4000] * 2
 
 
+def test_load_on_the_first_two_scaled_pairs_is_measured_again_until_it_clears(clock):
+    """Calls 4-5 and 9-10 (both scaled pairs so far) under load x1.6: x6.4 twice; a third measurement shows x4 (j482:
+    parallel root runs hit x6.24-x6.59 on linear code after one retry)."""
+    load = lambda call, n: 1.6 if call in (4, 5, 9, 10) else 1.0
+    single, scaled, ratio = measured(clock, linear, load)
+    assert ratio == pytest.approx(4.0, rel=1e-6), (single, scaled)
+    assert clock.lengths == ([1000] * 3 + [4000] * 2) * 3
+
+
+def test_quadratic_code_stays_over_the_bound_after_every_retry(clock):
+    """No load: x9.2 each time; measured RETRIES more times, then reported over the bound."""
+    single, scaled, ratio = measured(clock, mixed, lambda call, n: 1.0)
+    assert ratio == pytest.approx(9.2, abs=0.01), (single, scaled)
+    assert clock.lengths == ([1000] * 3 + [4000] * 2) * (1 + growth.RETRIES)
+
+
 def test_the_second_measurement_reuses_the_size_after_the_floor_doubling(clock):
     """Scale 1 at BASE costs 0.006 s, under the 0.02 s floor: doubled twice to 0.024 s, then both measurements there."""
     cost = lambda n: 6e-6 * n

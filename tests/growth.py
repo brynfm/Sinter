@@ -8,6 +8,7 @@ import time
 
 GROWTH_BOUND = 6  # at factor 4
 BASE = 1 / 8
+RETRIES = 3  # re-measures while at or over the bound: one was not enough under parallel root runs (j482)
 FLOOR_SECONDS = 0.02  # as growth.ts (20 ms); a scale-1 time under this is mostly noise: the size doubles until over it, up to full
 
 
@@ -38,16 +39,18 @@ def _fastest(text, judge, rounds, clock):
 
 def growth(shape, judge, factor=4, clock=time.perf_counter):
     """time(scale factor) / time(scale 1) for one shape: (single, scaled, ratio). At or over growth_bound(factor),
-    both scales measured once more at the same size and each one's fastest time kept, then one ratio: noise only adds
-    time, so the lower of two ratios would favour a slow scale-1 time (parallel load hit x6.26 on linear code). clock:
-    seconds, injected by tests/test_growth.py."""
+    both scales measured again at the same size, up to RETRIES times, each one's fastest time kept, then one ratio:
+    noise only adds time, so the lower of two ratios would favour a slow scale-1 time (parallel load hit x6.26 on linear
+    code); quadratic code stays over the bound on every retry. clock: seconds, injected by tests/test_growth.py."""
     size = BASE
     single = _fastest(shape(size), judge, 3, clock)
     while single < FLOOR_SECONDS and size < 1:
         size *= 2
         single = _fastest(shape(size), judge, 3, clock)
     scaled = _fastest(shape(factor * size), judge, 2, clock)
-    if scaled / single >= growth_bound(factor):
+    for _ in range(RETRIES):
+        if scaled / single < growth_bound(factor):
+            break
         single = min(single, _fastest(shape(size), judge, 3, clock))
         scaled = min(scaled, _fastest(shape(factor * size), judge, 2, clock))
     return single, scaled, scaled / single
