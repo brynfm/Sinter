@@ -184,3 +184,19 @@ def test_a_sandbox_rule_added_later_goes_before_the_contributing_rule():
     """install --sandbox appends after load: the contributing rule stays last, so CLAUDE.md keeps one order."""
     machine, _ = config.with_sandbox_rule({'rules': ['one', 'contribute']}, 'install --sandbox')
     assert machine['rules'] == ['one', 'sandbox', 'contribute']
+
+
+def test_flipping_a_yes_install_to_no_takes_the_section_out_and_records_no(world):
+    world.run('install', '--machine', 'home', '--contribute', 'yes', '--apply', now=NOW)
+    assert HEADING in world.live_bytes('CLAUDE.md').decode('utf-8')
+    code, out = world.run('install', '--contribute', 'no', '--apply', now=NOW)
+    assert code == 0 and 'Check: pass' in out, out
+    assert recorded(world)['contribute'] == 'no'
+    assert HEADING not in world.live_bytes('CLAUDE.md').decode('utf-8')
+    assert contribute.QUESTION not in out
+
+
+def test_every_rule_but_contribute_ends_with_a_blank_line_so_the_next_rule_never_runs_on():
+    ends = {path.name: path.read_bytes().endswith(b'\n\n') for path in (ROOT / 'rules').glob('*.md')
+            if path.name != 'contribute.md'}
+    assert ends and all(ends.values()), [name for name, ok in ends.items() if not ok]

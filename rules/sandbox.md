@@ -40,3 +40,4 @@ What the sandbox blocks. Each command runs in its own PID and network namespace;
 | a tool's plugin or RPC handshake fails (`ansible-playbook` "Local RPC server did not start", `terraform validate`) | Unix sockets blocked | a version without it (ansible-core 2.20), or the user runs it |
 | `could not lock config file .git/config` | an empty read-only `.git/config.lock` mounted | branches with `--no-track`, push without `-u`; the user removes the empty lock after the session |
 | a script or stub in `/tmp` silently does not run | `/tmp` noexec | keep it in the project |
+

@@ -206,7 +206,8 @@ Found a problem? Open an issue on this repository, one problem each.
 A Claude session can write the issue for you whenever you ask. Contributing back is off until you say yes to it: the
 install asks once, and you answer by adding `--contribute yes` or `--contribute no` to the install command. Change it
 later with `python "<sinter>/sinter.py" install --contribute yes --apply` (or `--contribute no`; add
-`--harness antigravity` for an Antigravity install). With yes, a session also writes a note or offers one on its own
+`--harness antigravity` for an Antigravity install). That runs a full install of your Sinter folder as it is now, with
+the same checks as an update. With yes, a session also writes a note or offers one on its own
 when a Sinter step fails (install, a skill, a mod, a hook), or when it notices work for Sinter in any project. That
 uses some of your Claude usage, and nothing is posted unless you say yes to that note. Where the sessions skill is
 installed,

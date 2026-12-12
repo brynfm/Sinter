@@ -137,7 +137,7 @@ file, ask per item, re-plan.
 Run, once the plan shows no unanswered `edited` line:
 - Not sandboxed: on yes, step 5's plan command plus `--apply` and each `--discard <id>`.
 - Sandboxed (`~/.claude` is read-only to this Bash): give ONE command for their terminal:
-  `<py> "<sinter>/sinter.py" install --harness claude --machine-file "<sinter>/machine.local.json" --root "<root>" --contribute <answer> --apply --discard <id>`.
+  `<py> "<sinter>/sinter.py" install --harness claude --machine-file "<sinter>/machine.local.json" --root "<root>" --apply --discard <id>`.
   Wait for them to say it ran; ask for its last lines.
 
 ## 6. After
