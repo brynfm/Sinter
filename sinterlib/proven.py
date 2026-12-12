@@ -18,6 +18,8 @@ KEPT = 'Proven: {short}; good stays at {good} (it moves only forward).'
 NOT_MOVED = 'Proven: {short}; good not moved: {reason}'
 UNPROVEN = ('Not yet installed cleanly on the canary machine: {head}. Proven: origin/good = {good}{behind}. Fetch it: '
             'git fetch origin good. Or wait for the canary install.')
+STALE_GOOD = ('origin/good is left from a replaced history (no commit in common with HEAD): git fetch --prune origin, '
+              'then install again.')
 PROVEN_REFLOG = 'sinter install: proven on the canary'  # good's reflog line; publish's C4 reads it
 FORMER_PROVEN_REFLOG = OLD_PROVEN_REFLOG  # the line an old install wrote: still proof
 REFUSED = "{line} Install it anyway only on the user's yes: --apply --unproven. Nothing was written."
@@ -49,9 +51,22 @@ def own_commits(sinter: Path, *names: str):
 
 
 def origin_good(sinter: Path):
-    """origin/good's commit when `sinter` is a clone's own top folder holding it; else None."""
+    """origin/good's commit when `sinter` is a clone's own top folder holding it and it is not stale; else None."""
     found = own_commits(sinter, f'{ORIGIN_GOOD}^{{commit}}')
-    return found[0] if found else None
+    if not found:
+        return None
+    head = own_commits(sinter, 'HEAD^{commit}')
+    return None if head and _stale(sinter, head[0], found[0]) else found[0]
+
+
+def _stale(sinter: Path, head: str, good: str) -> bool:
+    """j214 D5: origin/good shares no commit with HEAD (left from a replaced history, until a fetch --prune). Only a
+    full clone can tell: in a shallow one a cut history looks the same, so never stale there."""
+    done = _git(sinter, 'merge-base', head, good)
+    if done is None or done.returncode != 1:
+        return False
+    shallow = _git(sinter, 'rev-parse', '--is-shallow-repository')
+    return shallow is not None and shallow.returncode == 0 and shallow.stdout.strip() == b'false'
 
 
 def short(commit: str) -> str:
@@ -110,7 +125,8 @@ def _move_good(sinter: Path, commit: str) -> str:
 
 def gate(sinter: Path, canary: bool) -> tuple:
     """D4: (lines, proven). HEAD is proven when its tree is origin/good's or it is an ancestor of origin/good. A canary,
-    a folder that is not its own repo and a clone without origin/good are never gated."""
+    a folder that is not its own repo and a clone without origin/good are never gated. A stale origin/good (j214 D5)
+    fails closed with its own line."""
     if canary:
         return [], True
     found = own_commits(sinter, 'HEAD^{commit}', f'{ORIGIN_GOOD}^{{commit}}', 'HEAD^{tree}', f'{ORIGIN_GOOD}^{{tree}}')
@@ -119,6 +135,8 @@ def gate(sinter: Path, canary: bool) -> tuple:
     head, good, head_tree, good_tree = found
     if head_tree == good_tree or _is_ancestor(sinter, head, good) is True:
         return [], True
+    if _stale(sinter, head, good):
+        return [STALE_GOOD], False
     count = _behind(sinter, good, head)
     behind = '' if count is None else f' ({count} commit{"" if count == 1 else "s"} behind HEAD)'
     return [UNPROVEN.format(head=short(head), good=short(good), behind=behind)], False

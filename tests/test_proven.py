@@ -284,6 +284,49 @@ def test_no_origin_good_or_a_canary_means_no_gate(tmp_path):
     assert proven.gate(repo, True) == ([], True)  # a canary
 
 
+def stale_good(repo: Path) -> str:
+    """origin/good at a commit sharing no history with HEAD, as a public clone keeps it after the history push
+    (j214 D5) until `git fetch --prune`."""
+    git(repo, 'switch', '-q', '--orphan', 'old')
+    old = commit(repo, 'old history')
+    git(repo, 'switch', '-q', 'main')
+    git(repo, 'branch', '-q', '-D', 'old')
+    push(repo, old, 'good')
+    return old
+
+
+def test_a_stale_origin_good_fails_closed_with_its_line(tmp_path):
+    repo, _ = new_repo(tmp_path / 'Sinter')
+    stale_good(repo)
+    assert proven.gate(repo, False) == ([proven.STALE_GOOD], False)
+    assert proven.STALE_GOOD == ('origin/good is left from a replaced history (no commit in common with HEAD): '
+                                 'git fetch --prune origin, then install again.')
+
+
+def test_a_shallow_clone_without_a_common_commit_stays_unproven(tmp_path):
+    """j214 D5: a shallow clone cannot tell a replaced history from a cut one: the line it had."""
+    repo, _ = new_repo(tmp_path / 'Sinter')
+    origin = tmp_path / 'origin.git'
+    commit(repo, 'two')
+    commit(repo, 'three')
+    git(repo, 'push', '-q', 'origin', 'main', 'main~2:refs/heads/good')
+    shallow = tmp_path / 'shallow'
+    git(tmp_path, 'clone', '-q', '--depth', '1', origin.as_uri(), str(shallow))
+    git(shallow, 'fetch', '-q', '--depth', '1', 'origin', 'good:refs/remotes/origin/good')
+    lines, proved = proven.gate(shallow, False)
+    assert proved is False and len(lines) == 1 and lines[0].startswith('Not yet installed cleanly'), lines
+
+
+def test_origin_good_is_none_when_stale(tmp_path):
+    """j214 D5: rollback advice never names `git checkout origin/good` for a good left from a replaced history."""
+    repo, one = new_repo(tmp_path / 'Sinter')
+    push(repo, one, 'good')
+    assert proven.origin_good(repo) == one
+    stale_good(repo)
+    assert proven.origin_good(repo) is None
+    assert 'origin/good' not in rollback._advice(repo, one, 'b' * 40)
+
+
 def test_which_pull_forms_bring_origin_good(tmp_path):
     """I7: `git pull` fetches every branch the clone tracks, origin/good too; `git pull origin main` updates only
     origin/main. The gate line names `git fetch origin good` either way."""
