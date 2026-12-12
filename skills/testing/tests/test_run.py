@@ -1113,8 +1113,8 @@ def test_a_new_test_file_in_a_targets_paths_ends_reuse(project):
     project.repo.write('a/test_new.py', 'x = 1\n')  # untracked
     untracked = project.run('--target', 'a')
     assert line_of('RUN', 'a', untracked.out) and line_of('REUSED', 'a', untracked.out) is None, untracked.out
-    project.repo.commit()  # tracked now, same content: the untracked run's pass is for this content
-    assert line_of('REUSED', 'a', project.run('--target', 'a').out)
+    project.repo.commit()  # tracked now: a tracked-only runner would run it, so the untracked run's pass is not reused (j502)
+    assert line_of('RUN', 'a', project.run('--target', 'a').out)
 
 
 def test_a_test_file_the_command_names_outside_the_targets_inputs_still_keys_the_id(project):
