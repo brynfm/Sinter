@@ -5,4 +5,4 @@ reads this list (the one source). Each commit's own installer runs from a local 
 fb1137d63712d12b466e776cb3bef7453fc7bb98 branch-base: the last main before the rename branch (the newest old install)
 
 Not covered (unverified): another machine's installed commit. Its stand-in, the `good` branch on origin, does not exist in
-this clone. A clone without a listed commit (the shared repo) skips that commit's tests, naming it.
+this clone. A clone without a listed commit (any clone that lacks the commit) skips that commit's tests, naming it.
