@@ -33,9 +33,12 @@ def test_no_test_here_reads_the_hosts_managed_settings():
 
 
 def colleague_list(world, path=None, **extra) -> Path:
-    """A local machine list as the setup writes it: a repo list's shape plus `base`, no `root`."""
+    """A local machine list as the setup writes it: a repo list's shape plus `base`, no `root`. Its kind, an empty
+    windows list, is written when missing: a base must name one (j493), and every key here replaces the kind's."""
     data = {'base': 'windows', 'system': 'windows', 'python': 'python', 'skills': [], 'third_party': [],
             'rules': ['one'], 'settings': {}, **extra}
+    if not (world.sinter / 'machines' / 'windows.json').exists():
+        world.machine({}, 'windows')
     path = path or world.sinter / 'machine.local.json'
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2), encoding='utf-8')
