@@ -13,7 +13,7 @@ from datetime import datetime
 import pytest
 
 from helpers import ROOT, World
-from sinterlib import antigravity, config, process
+from sinterlib import antigravity, config, contribute, process
 from sinterlib.old_names import OLD_STATE
 
 NOW = datetime(2026, 11, 10, 9, 30, 0)
@@ -1138,7 +1138,8 @@ BEFORE_T7_PLAN = (  # the Claude plan below, taken before j215 T7 (the plugin's 
     # j387 R14: the list leaves core pieces out
     'Core pieces left out of this install: new-project, knowledge, testing, backup, guard, coordinator, sinter.sinter. '
     'The session team, its checks and the board rest on them; to add one back, name it in the machine list. Recorded '
-    'in installed.json (declined_pieces); said again only when this set changes.\n')
+    'in installed.json (declined_pieces); said again only when this set changes.\n'
+    + contribute.QUESTION + '\n')  # j376: asked until answered
 
 
 def claude_list(world):

@@ -128,8 +128,8 @@ Show its `Machine "` line (machine, Sinter folder, projects folder; find it by t
 or policy line may come first) and a count of adds. `extra` VS Code lines = their own extensions, left
 alone; never offer `--remove-extension`. Any `remove` or `replace` line on a first install: Stop section.
 Plugins path: check the plan's `sinter-mods` marketplace path is `<sinter>/mods`.
-A `Contribute back to Sinter?` line: ask it as written, one message; never answer it. Answer -> `--contribute
-yes|no` on the apply.
+A `Contribute back to Sinter?` line: ask it as written, one message; never answer it; their answer ->
+`--contribute yes|no` on the apply.
 
 Existing config: an `edited ... (no record)` line = theirs differs from Sinter's: read `existing-config.md` beside this
 file, ask per item, re-plan.
@@ -165,10 +165,10 @@ Plan or apply exits non-zero, prints a `Refusal` line (for example "Nothing was 
 naming another machine), shows `remove` or `replace` lines on a first install, or prints anything this skill does not
 cover: stop. Show the output; say plainly what it means and what to do next. Never guess past one: no retry with
 other flags, no hand edit of `~/.claude`. An apply that wrote files and then exits 1 (VS Code's command line `code`
-not found, `sinterlib/extensions.py`): say what was written (the `Written:` line) and what was not (the extension
+not found): say what was written (the `Written:` line) and what was not (the extension
 commands it printed; hand those to the user), then step 6. Anything left unexplained: point at README
-"Problems"; write `"<sinter>/issues/<YYYY-MM-DD>-<short name>.md"` only when the contribute answer (step 5's or
-the record's) is yes; never post.
+"Problems"; write `"<sinter>/issues/<YYYY-MM-DD>-<short name>.md"` only on a contribute yes (step 5's or the
+record's); the user reads and posts it, never post.
 
 ## 7. End
 

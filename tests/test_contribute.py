@@ -178,3 +178,9 @@ def test_no_shipped_text_starts_a_contribution_unasked():
     assert '--contribute' in read('.claude/skills/setup-sinter/SKILL.md')
     failures = read('AGENTS.md').split('## Failures')[1]
     assert "only on the user's yes" in failures and 'issues/' in failures
+
+
+def test_a_sandbox_rule_added_later_goes_before_the_contributing_rule():
+    """install --sandbox appends after load: the contributing rule stays last, so CLAUDE.md keeps one order."""
+    machine, _ = config.with_sandbox_rule({'rules': ['one', 'contribute']}, 'install --sandbox')
+    assert machine['rules'] == ['one', 'sandbox', 'contribute']
