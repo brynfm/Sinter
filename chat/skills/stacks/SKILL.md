@@ -68,6 +68,8 @@ missing here = not packed; say so, never guess its content.
      the edit [ffmpeg-cut-list](pieces/ffmpeg-cut-list.md), images [token-stills](pieces/token-stills.md), drafts
      [review-queue-page](pieces/review-queue-page.md), taste [reference-sets](pieces/reference-sets.md) (ffmpeg, Unreal
      and Playwright need a machine; not in chat).
+   - 3D/CAD in Autodesk Fusion: [fusion-modeling-agent](pieces/fusion-modeling-agent.md) (an outside project at a pinned
+     commit; needs Fusion on a machine; not in chat).
    - A desktop app for one user: [local-desktop-app](stacks/local-desktop-app.md) (status `gap`: read its Gaps and
      say so); a web UI in a desktop shell (researched, suggested): [tauri](pieces/tauri.md) or
      [electron](pieces/electron.md); a small always-running Windows tool: [egui-eframe-tray](pieces/egui-eframe-tray.md) with

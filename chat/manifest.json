@@ -369,6 +369,11 @@
           "action": "copy"
         },
         {
+          "path": "pieces/fusion-modeling-agent.md",
+          "source": "skills/stacks/skill/pieces/fusion-modeling-agent.md",
+          "action": "copy"
+        },
+        {
           "path": "pieces/gate-scripts.md",
           "source": "skills/stacks/skill/pieces/gate-scripts.md",
           "action": "copy",
