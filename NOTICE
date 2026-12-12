@@ -1,0 +1,19 @@
+Sinter
+Copyright 2026 brynfm
+
+Licensed under the Apache License, Version 2.0 (LICENSE).
+
+Sinter includes the third-party parts below. Each keeps its own licence; the licence text sits beside the copy
+(`third-party/<pack>/LICENSE`, `SOURCE.md` there records origin, version and local changes).
+
+third-party/blender: skills from https://github.com/EL4CTEO/blender-skills. MIT, Copyright (c) 2026 EL4CTEO. Modified (see SOURCE.md).
+third-party/claude-code-setup: skill from the claude-code-setup plugin of Anthropic's claude-plugins-official marketplace. Apache-2.0, unmodified.
+third-party/cloudflare: security-audit skill from https://github.com/cloudflare/security-audit-skill. MIT, Copyright (c) 2025-2026 Cloudflare, Inc. Modified (see SOURCE.md).
+third-party/frontend-design: skill from the frontend-design plugin of Anthropic's claude-plugins-official marketplace. Apache-2.0, unmodified.
+third-party/humanizer: skill from https://github.com/blader/humanizer. MIT, Copyright (c) 2025 Siqi Chen. Modified (see SOURCE.md).
+third-party/mattpocock: skills from https://github.com/mattpocock/skills. MIT, Copyright (c) 2026 Matt Pocock. Modified (see SOURCE.md).
+third-party/superpowers: skills from the superpowers plugin of Anthropic's claude-plugins-official marketplace. MIT, Copyright (c) 2025 Jesse Vincent. Modified (see SOURCE.md).
+third-party/sheetjs: SheetJS Community Edition xlsx.mini.min.js, https://git.sheetjs.com/sheetjs/sheetjs. Apache-2.0, Copyright (C) 2012-present SheetJS LLC. Unmodified; inlined into skills/private-data/skill/stand-in-maker.html. Upstream has no NOTICE file.
+skills/improve-codebase-architecture-sinter: based on an earlier version of the mattpocock improve-codebase-architecture skill. MIT, Copyright (c) 2026 Matt Pocock (LICENSE, SOURCE.md in the skill folder).
+mods/sinter-extension/fonts: Inter, Copyright (c) 2016 The Inter Project Authors (Inter-OFL.txt), and JetBrains Mono, Copyright 2020 The JetBrains Mono Project Authors (OFL.txt). SIL Open Font License 1.1.
+skills/new-project/skill/licences: licence texts (SPDX templates) offered to new projects; not Sinter's own licence.
