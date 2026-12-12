@@ -54,6 +54,7 @@ Sessions run `stacks.py index` (organisation entries and hides included); this f
 
 - [media-production](stacks/media-production.md) stack, suggested: Trailers, stills and carousels for a project's audience: shots as data, ffmpeg cut lists, one review page; the user posts.
 - [ffmpeg-cut-list](pieces/ffmpeg-cut-list.md) piece, suggested: The edit as a JSON cut list (clips, in and out, titles, music, fades, size) rendered by a Python script calling ffmpeg.
+- [fusion-modeling-agent](pieces/fusion-modeling-agent.md) piece, suggested: 3D/CAD in Autodesk Fusion driven by Claude through Fusion's MCP server: an outside project to clone at a pinned commit, never installed by Sinter.
 - [reference-sets](pieces/reference-sets.md) piece, suggested: Per output kind (titles, thumbnails, trailer style) a folder of examples the user likes and a note; most drafts follow them, a few are fresh.
 - [review-queue-page](pieces/review-queue-page.md) piece, suggested: One private Claude artifact page per media project where drafts wait; the user approves or comments, Claude copies approved files, never posts.
 - [token-stills](pieces/token-stills.md) piece, suggested: Thumbnails and slides as HTML or SVG from the project's design tokens, rendered to PNG by Playwright at platform sizes kept as data.
