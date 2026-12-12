@@ -20,7 +20,7 @@ Where: https://github.com/mattward5500/fusion-modeling-agent, pinned at `85ca304
 - Fusion modelling, Fusion rendering and Blender product-rendering skills with reference docs; a project `CLAUDE.md`
   that starts every first write in a scratch document.
 - Talks to Autodesk's own Fusion MCP server (Fusion Preferences -> General -> API); no extra service.
-- Setup is one stdlib script (`tools/setup_project.py`); downloads are size- and checksum-pinned.
+- Setup is one standard-library Python script in its tools folder; downloads are size- and checksum-pinned.
 
 ## Cons
 
