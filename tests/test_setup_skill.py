@@ -13,7 +13,8 @@ OTHER_FLAGS = {'--dry-run', '--task', '--config', '--scope', '--part', '--publis
                '--text-file', '--post', '--strict', '--user-data-dir',  # --user-data-dir: VS Code's (INSTALL.md second account)
                '--version',  # `claude --version` (AGENTS.md: is Claude Code here)
                '--full',  # testing.py's (WHY.md "What is advice")
-               '--hook'}  # sessions.py's, in INSTALL.md's generated hook table
+               '--hook',  # sessions.py's, in INSTALL.md's generated hook table
+               '--prune'}  # `git fetch --prune origin` (UPDATING.md: an origin/good left from a replaced history)
 SKILL_OTHER_FLAGS = {'--version', '--remove-extension'}  # `py -3 --version`; never offered (an `extra` is theirs)
 
 
