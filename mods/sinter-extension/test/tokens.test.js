@@ -448,13 +448,13 @@ test('the accent stays off data series and done work: token-use segment hatched 
   assert.ok(ruleOf(PAGES[1], '.track .now b').includes('background: var(--accent);'), 'now stays live')
 })
 
-test('glow, from --glow-tint (clear in light): the live cursor and every focus ring, on both pages; a stale board cursor none', () => {
+test('focus rings use --glow-tint on both pages and the board cursor is a steady dot', () => {
   const glow = 'box-shadow: 0 0 6px var(--glow-tint);'
-  assert.ok(ruleOf(PAGES[0], '.cursor').includes(glow))
-  assert.ok(ruleOf(PAGES[0], '.board.stale .cursor').includes('box-shadow: none;'))
-  for (const file of PAGES) assert.ok(ruleOf(file, ':focus-visible').includes(glow), file)
-  // Boxless inputs (filter: a line to type on; Set cap) keep their own focus mark, no glowing box.
-  assert.ok(ruleOf(PAGES[0], '.filter:focus-visible, input.cap:focus-visible').includes('box-shadow: none;'))
+  const cursor = ruleOf(PAGES[0], '.cursor')
+  assert.ok(cursor.includes('border-radius: 50%') && !cursor.includes('animation') && !cursor.includes('box-shadow'))
+  assert.ok(ruleOf(PAGES[0], '.board.stale .cursor').includes('background: var(--red)'))
+  assert.ok(ruleOf(PAGES[0], '.board :is(input, button, summary, a, [tabindex]):focus-visible').includes(glow))
+  assert.ok(ruleOf(PAGES[1], ':focus-visible').includes(glow))
 })
 
 test('tokens.css follows the device: with no data-theme, a light device gets the light rule word for word', () => {
@@ -486,12 +486,15 @@ test('Inter for reading (j308 P6): first in the sans stack, a face per bundled w
   assert.ok(read('sinter-extension/fonts/Inter-OFL.txt').includes('SIL Open Font License, Version 1.1'))
 })
 
-test('counts, clock and status words take the mono stack with tabular figures (j308 P6); the readout sentence does not', () => {
-  for (const selector of ['.state', '.clock', '.gauges dd', '.label .count']) {
+test('workspace keeps counts, clock and handles mono while status and usage follow the theme font', () => {
+  const body = ruleOf(PAGES[0], 'body')
+  assert.ok(body.includes('var(--font)') && body.includes('font-variant-numeric: tabular-nums;'))
+  for (const selector of ['.clock', '.label .count, .group-title .count', '.handle']) {
     const rule = ruleOf(PAGES[0], selector)
-    assert.ok(rule.includes('font-family: var(--font-mono);') && rule.includes('font-variant-numeric: tabular-nums;'), selector)
+    assert.ok(rule.includes('var(--font-mono)') && rule.includes('font-variant-numeric: tabular-nums;'), selector)
   }
-  assert.equal(ruleOf(PAGES[0], '.readout').includes('--font-mono'), false)
+  for (const selector of ['.readout', '.state', '.gauges dd'])
+    assert.equal(ruleOf(PAGES[0], selector).includes('--font-mono'), false, selector)
 })
 
 test('a build-file change with an unchanged design-system version is refused: exit 2, nothing written; a raised version writes', t => {
@@ -559,7 +562,6 @@ test('system litter in the fonts folder is never listed in the manifest', t => {
 
 // j308 P7: spacing on the 4px grid. Drawing geometry keeps its literals; each entry says why (key: selector | property).
 const GRID_EXEMPT = {
-  '.graph-box | gap': 'graph columns; .graph-agents mirrors it',
   '.graph-box | padding': 'plot: top under the cold line calc, left mirrored by .graph-agents, right 38px for the axis labels',
   '.graph-box::before, .graph-box::after | right': 'axis labels inside the plot',
   '.graph-box::before | top': 'axis label "now"',
@@ -569,7 +571,6 @@ const GRID_EXEMPT = {
   '.graph-cold::after | top': 'axis label "cold"',
   '.bar.coordinator | margin-right': 'graph column spacer; .agent-col.coordinator mirrors it',
   '.agent-col.coordinator | margin-right': 'graph column spacer; mirrors .bar.coordinator',
-  '.graph-agents | gap': 'graph columns; mirrors .graph-box',
   '.graph-agents | padding': 'sides mirror .graph-box; 3px top and bottom fit AGENT_BOXES_MOST boxes in its 36px',
   '.spark | padding-top': 'spark chart: room for the week marker tick',
   '.spark > i > b | top': 'spark chart: the week marker tick',
@@ -624,9 +625,11 @@ test('roadmap counts take the mono stack with tabular figures, as the board does
 
 test('the grid keeps the binding worked examples (proposal P7)', () => {
   const board = PAGES[0]
-  assert.ok(ruleOf(board, '.readout').includes('margin-top: var(--space-2);') && ruleOf(board, '.readout').includes('padding: 0 var(--space-1);'))
+  for (const selector of ['.graph-box', '.graph-agents']) assert.ok(ruleOf(board, selector).includes('gap: var(--space-1);'))
+  assert.ok(ruleOf(board, '.readout').includes('margin-top: var(--space-1);'))
+  assert.ok(ruleOf(board, '.readout .what').includes('padding: var(--space-2);'))
   assert.ok(ruleOf(board, '.row-top').includes('gap: var(--space-3);'))
   assert.ok(ruleOf(board, '.ask-summary').includes('margin: 0 0 var(--space-2);'))
   assert.ok(ruleOf(board, '.run').includes('padding: var(--space-1) var(--space-2);'))
-  assert.ok(ruleOf(board, '.ctl').includes('padding: 0 var(--space-1);'))
+  assert.ok(ruleOf(board, '.ctl, .toggle, .theme-switch button').includes('padding: var(--space-1) var(--space-2);'))
 })

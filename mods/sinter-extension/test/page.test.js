@@ -1655,7 +1655,7 @@ test('the Total row comes first in the Accounts list, and a plan button never br
   assert.match(accounts, /accountsTotalText\([\s\S]*'Total'[\s\S]*for \(const account of rows\)/)
   const css = fs.readFileSync(path.join(dir, 'style.css'), 'utf8')
   assert.match(css, /\.ctls \{[^}]*flex-wrap: wrap/)
-  assert.match(css, /\.ctl \{[^}]*white-space: nowrap/)
+  assert.ok(ruleOf(css, '.ctl, .toggle, .theme-switch button').includes('white-space: nowrap'))
 })
 
 // j440: one case table for the week's pace, shared with sessions.py's copy (skills/sessions/tests/test_pace.py), so
@@ -2080,30 +2080,47 @@ test('usage and tokens show; the maintenance facts sit in one System fold, shut 
   assert.ok(html.includes('<summary id="system-title">System</summary>'))
 })
 
-test('no boxes, no corner brackets, no capitals; the one filled area is Needs you (j105 D2, D3, D13)', () => {
+test('workspace sections have no boxes or corner brackets and reserve the amber edge for Needs you', () => {
   const css = rulesOf(dashFile('style.css'))
   const html = dashFile('index.html')
   assert.ok(!css.includes('.win'), 'no window box rule')
   assert.ok(!html.includes('class="win'), 'no window box')
   assert.ok(!css.includes('--bracket'), 'no bracket sizes')
-  assert.equal(/[.]w-[a-z]+[^{},]*::(before|after)/.test(css), false, 'no corner bracket on a section')
+  assert.equal(/[.]w-[a-z]+[^\s{},]*::(before|after)/.test(css), false, 'no corner bracket on a section')
   assert.ok(!css.includes('text-transform: uppercase'))
   assert.ok(!css.includes('letter-spacing'))
   assert.equal(/[.]label::after/.test(css), false, 'no rule trailing a label')
   assert.ok(!css.includes('var(--window)'), 'the window ground went with the boxes')
-  assert.match(css, /[.]w-needs[.]has-items [{][^}]*background: var[(]--tint-amber[)]/)
+  const needs = ruleOf(css, '.w-needs.has-items')
+  assert.ok(needs.includes('border-inline-start: 3px solid var(--amber)'))
+  assert.ok(needs.includes('background: color-mix(in srgb, var(--amber) 8%, var(--workspace-panel))'))
+  assert.ok(ruleOf(css, '.w-needs .row-top > .state').includes('white-space: normal'))
+  assert.ok(ruleOf(css, '.w-needs .row::before').includes('content: none'))
   assert.equal(/:is[(][[]data-theme/.test(css), false, 'no per-theme override block: the type is the same in every theme')
 })
 
-test('the layout: one column in DOM order; wide, needs and usage left, sessions and tasks right (j105 D15)', () => {
+test('workspace puts questions before the graph and moves tasks to a third column on wide screens', () => {
   const css = rulesOf(dashFile('style.css'))
-  assert.match(css, /grid-template-areas: "head" "live" "needs" "sessions" "jobs" "side" "foot"/)
+  assert.match(css, /grid-template-areas: "head" "needs" "live" "sessions" "jobs" "side" "foot"/)
   const wide = css.slice(css.indexOf('@media (min-width: 760px)'))
-  assert.match(wide, /"head head"[^;]*"live live"[^;]*"needs sessions"[^;]*"side jobs"[^;]*"foot foot"/)
-  assert.match(wide, /grid-template-columns: minmax[(]320px, 400px[)] minmax[(]0, 1fr[)]/)
+  assert.match(wide, /"head head"\s+"needs sessions"\s+"live sessions"\s+"side sessions"\s+". sessions"\s+". jobs"\s+"foot foot"/)
+  assert.match(wide, /grid-template-columns: minmax[(]300px, 31%[)] minmax[(]0, 1fr[)]/)
+  const desktop = wide.slice(wide.indexOf('@media (min-width: 1210px)'))
+  assert.match(desktop, /"head head head"\s+"needs sessions jobs"\s+"live sessions jobs"\s+"side sessions jobs"/)
+  assert.match(desktop, /grid-template-columns: minmax[(]320px, 26%[)] minmax[(]0, 1fr[)] minmax[(]300px, 25%[)]/)
+  assert.ok(ruleOf(css, '.w-sessions').includes('container-type: inline-size'))
+  assert.ok(ruleOf(css, '.w-sessions .row-name + .row-top > :is(.state, .counts)').includes('overflow-wrap: anywhere'))
+  assert.ok(css.includes('@container (min-width: 540px)'))
   assert.equal(/[.]graph-box [{][^}]*height/.test(wide), false, 'the graph is one height at every width')
-  assert.match(css, /[.]graph-box [{][^}]*height: 96px/)
+  assert.match(css, /[.]graph-box [{][^}]*height: 88px/)
   assert.equal(/[.]graph-box [{][^}]*border:/.test(css), false, 'the graph is unframed')
+})
+
+test('Not running wraps unbroken names before they can cover Reopen or the next column', () => {
+  const css = dashFile('style.css')
+  const name = ruleOf(css, '.gone .name')
+  assert.ok(name.includes('white-space: normal;') && name.includes('overflow-wrap: anywhere;'), name)
+  assert.ok(ruleOf(css, '.ctl, .toggle, .theme-switch button').includes('white-space: nowrap;'))
 })
 
 test('folds and long text: a closed task title takes two lines, an asleep row wraps its state, a summary takes focus', () => {
@@ -2114,7 +2131,10 @@ test('folds and long text: a closed task title takes two lines, an asleep row wr
   const folded = ruleOf(dashFile('style.css'), '.row.folded .row-body')
   assert.ok(folded.includes('-webkit-line-clamp: 3;') && folded.includes('display: -webkit-box;') && !folded.includes('max-height'), folded)
   assert.match(css, /[.]row-top[.]wraps > [.]state [{][^}]*white-space: normal/)
-  assert.match(css, /summary:focus-visible [{][^}]*outline: 1px solid var[(]--accent[)]/)
+  const focus = ruleOf(css, '.board :is(input, button, summary, a, [tabindex]):focus-visible')
+  assert.ok(focus.includes('outline: 2px solid var(--accent)') && focus.includes('outline-offset: 2px'))
+  assert.ok(ruleOf(css, '.board .bar:focus-visible').includes('outline-offset: -2px'))
+  assert.ok(css.includes('@media (forced-colors: active)') && css.includes('@media (prefers-reduced-motion: reduce)'))
   // Inside the fold a test flag is bold text: amber is the owner's colour alone (D4).
   assert.match(css, /#tests [.]warn [{] color: var[(]--text[)]; font-weight: var[(]--bold[)]/)
   // The ghost grey marks, it never colours text (D22).
@@ -2485,13 +2505,13 @@ test('the copy: Roadmap, Motion, the filter and the controls by their plain word
 
 test('controls are outlined pills: muted, accent when pressed, half strength when disabled; ghost never colours text (j105 D11, D22)', () => {
   const css = dashFile('style.css')
-  const ctl = ruleOf(css, '.ctl')
-  for (const part of ['border: 1px solid var(--outline)', 'border-radius: 3px', 'padding: 0 var(--space-1)', 'font-size: 12px', 'white-space: nowrap',
+  const ctl = ruleOf(css, '.ctl, .toggle, .theme-switch button')
+  for (const part of ['border: 1px solid var(--outline)', 'border-radius: 3px', 'padding: var(--space-1) var(--space-2)', 'font: 400 13px/1.4 var(--font)', 'white-space: nowrap',
     'color: var(--text-muted)'])
     assert.ok(ctl.includes(part), part)
   assert.ok(ruleOf(css, '.ctls').includes('flex-wrap: wrap'))
-  assert.ok(ruleOf(css, '.ctl:hover:not(:disabled)').includes('color: var(--text)'))
-  const pressed = ruleOf(css, '.ctl[aria-pressed="true"]')
+  assert.ok(ruleOf(css, '.ctl:enabled:hover, .theme-switch button:hover').includes('color: var(--text)'))
+  const pressed = ruleOf(css, '.ctl[aria-pressed="true"], .theme-switch button[aria-pressed="true"]')
   assert.ok(pressed.includes('color: var(--accent)') && pressed.includes('border-color: var(--accent)'), pressed)
   const disabled = ruleOf(css, '.ctl:disabled')
   assert.ok(disabled.includes('color: var(--text-muted)') && disabled.includes('opacity: .5'), disabled)
@@ -2499,15 +2519,12 @@ test('controls are outlined pills: muted, accent when pressed, half strength whe
   const chosen = ruleOf(css, '.ctl[aria-pressed="true"]:disabled')
   assert.ok(chosen.includes('opacity: 1') && chosen.includes('color: var(--accent)'), chosen)
   // A hovered pressed pill keeps its accent text.
-  assert.ok(ruleOf(css, '.ctl[aria-pressed="true"]:hover:not(:disabled)').includes('color: var(--accent)'))
-  assert.ok(ruleOf(css, '.ctl:focus-visible').includes('outline: 1px solid var(--accent); outline-offset: 2px'))
+  assert.ok(ruleOf(css, '.ctl[aria-pressed="true"]:enabled:hover').includes('color: var(--accent)'))
+  assert.ok(pressed.includes('background: var(--tint-accent)'))
   assert.ok(ruleOf(css, '.ctl.term.open, .ctl.term.open:hover').includes('background: var(--accent)'), 'an open terminal stays the filled chip')
   // The view switches press like every control: no look of their own.
   assert.equal(rulesOf(css).includes('.view-switch .ctl[aria-pressed'), false)
   // Motion: the same pill; pressed is its on state.
-  const toggle = ruleOf(css, '.toggle')
-  for (const part of ['border: 1px solid var(--outline)', 'border-radius: 3px', 'padding: 0 var(--space-1)', 'color: var(--text-muted)'])
-    assert.ok(toggle.includes(part), part)
   const on = ruleOf(css, '.toggle[aria-pressed="true"]')
   assert.ok(on.includes('color: var(--accent)') && on.includes('border-color: var(--accent)'), on)
   // The mod log opens by the summary's own marker, in the summary's colour.
