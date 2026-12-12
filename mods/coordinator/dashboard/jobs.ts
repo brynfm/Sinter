@@ -199,15 +199,42 @@ const taskItem = (item: Item): HTMLElement => h('li', {}, ...withHandle(item))
 const expanded = new Set<number>() // job ids opened by a click, for this page's life
 const unfolded = new Set<string>() // folded parts the viewer opened: 'earlier', 'stage:intake', 'intake:<owner id>',
 // 'done:<owner id>'
-// Re-drawn, a section would lose the focused button: focus goes back to its match in `box()` (`data-focus`; review
-// F4, projects final review).
-const keepFocus = (doc: { activeElement: (Element & { dataset?: DOMStringMap }) | null },
-  box: () => HTMLElement | null, draw: () => void): void => {
-  const was = doc.activeElement && doc.activeElement.dataset ? doc.activeElement.dataset.focus : null
+// Only the section that owned focus may restore it. One session can appear in several
+// task rows, and the same control can appear under different spaces. Never guess by position.
+const focusRow = (node: Element): string | null | undefined => node.closest('[data-focus-row]')?.getAttribute('data-focus-row')
+const focusMatch = (active: Element | null) => {
+  const key = active?.getAttribute('data-focus')
+  if (!active || !key) return null
+  const row = focusRow(active)
+  const run = runIdentity.get(active)
+  return (node: Element): boolean => node.getAttribute('data-focus') === key && focusRow(node) === row && runIdentity.get(node) === run
+}
+const keepFocus = (doc: Document, box: () => HTMLElement | null, draw: () => void): void => {
+  const active = doc.activeElement
+  if (!active || !box()?.contains(active)) return draw()
+  const match = focusMatch(active)
+  if (!match) return draw()
   draw()
-  const into = was && box()
-  const again = into && [...into.querySelectorAll<HTMLElement>('[data-focus]')].find(x => x.dataset.focus === was)
-  if (again) again.focus()
+  const into = box()
+  if (!into || (doc.activeElement && doc.activeElement !== active && doc.activeElement !== doc.body)) return
+  const matches = [...into.querySelectorAll<HTMLElement>('[data-focus]')].filter(match)
+  if (matches.length === 1) matches[0].focus({ preventScroll: true })
+}
+
+// A preceding section can move the control before its own section redraws. Check
+// both ends of the whole update, leaving a reader who scrolled away in place.
+const keepVisibleFocus = (doc: Document, draw: () => void): void => {
+  const active = doc.activeElement
+  const match = focusMatch(active)
+  if (!active || !match) return draw()
+  const before = active.getBoundingClientRect()
+  const height = doc.documentElement.clientHeight
+  draw()
+  const next = doc.activeElement
+  if (before.bottom <= 0 || before.top >= height || !next || !match(next)) return
+  const after = next.getBoundingClientRect()
+  if (after.top < Math.min(0, before.top) || after.bottom > Math.max(height, before.bottom))
+    next.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
 }
 const redrawJobs = (): void => keepFocus(document, () => byId('jobs-body'), () => renderJobs(data && data.board))
 const toggleIn = <T,>(set: Set<T>, key: T): void => {
@@ -241,7 +268,7 @@ const jobRow = (j: BoardJob, board: Board, showOwner = true): HTMLElement => {
   const tone = j.closedAt ? '.closed' : j.waiting === 'you' ? '.needs' : j.current ? '.current'
     : j.setAside ? '.aside' : j.stage === 'intake' ? '.intake' : ''
   return h(`li.row.job${tone}`, { onclick: () => toggleIn(expanded, j.id) },
-    h('div.row-top', {}, h('span.handle', {}, j.handle), showOwner ? ownerOf(j, board) : null,
+    h('div.row-top', { 'data-focus-row': `job:${j.id}` }, h('span.handle', {}, j.handle), showOwner ? ownerOf(j, board) : null,
       h('span.state', {}, jobProgress(j))),
     h('button.job-title', { type: 'button', 'data-focus': `job:${j.id}`, 'aria-expanded': String(open), title: open ? 'Hide its text and history' : 'Show its text and history',
       onclick: e => { keep(e); toggleIn(expanded, j.id) } }, j.title || '(no title)'),
@@ -268,7 +295,7 @@ const stageGroups = (board: Board): HTMLElement[] => jobsByStage(board).map(g =>
 const sessionGroups = (board: Board): HTMLElement[] => jobsBySession(board).map(g => {
   const s = board.sessions.find(x => x.id === g.id)
   return h('div.group.job-group', {},
-    h('h3.group-title', {}, withTerm(s ? sessionLink(s.id, g.name, s.name) : h('span.name', {}, g.name), termControl(board, g.id)),
+    h('h3.group-title', { 'data-focus-row': `owner:${g.id}` }, withTerm(s ? sessionLink(s.id, g.name, s.name) : h('span.name', {}, g.name), termControl(board, g.id)),
       ' ', h('span.count', {}, String(g.current.length + g.aside.length + g.intake.length)),
       g.cleared && g.cleared.left > 0 ? h('span', {}, ` cleared ${g.cleared.left} of ${g.cleared.count}`) : null),
     g.current.length ? h('ul.job-rows', {}, g.current.map(j => jobRow(j, board, false))) : null,

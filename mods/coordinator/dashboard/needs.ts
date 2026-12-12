@@ -103,17 +103,21 @@ const needKey = (n: Need): string => n.raised ? `raised#${n.raised}` : n.stuck ?
 // A command to run: in the side bar a button that types it, unrun, into its session's terminal (the extension checks
 // it against its own latest data first); on the browser page the command alone, to copy.
 const isCommand = (n: Need): n is CommandNeed => Boolean(n.ask)
-const runLine = (n: CommandNeed): HTMLElement =>
-  vscode
-    ? h('button.run', { type: 'button', title: 'Type it into its terminal, unrun: read it there, then press Enter',
-        onclick: e => { e.stopPropagation(); vscode.postMessage({ type: 'run', session: n.session, ask: n.ask }) },
-        onkeydown: e => e.stopPropagation() }, h('code', {}, n.run))
-    : h('p.run', {}, h('code', {}, n.run))
+// Keep the exact action off HTML attributes. A reissued ask must never inherit the old Run focus.
+const runIdentity = new WeakMap<Element, string>()
+const runLine = (n: CommandNeed): HTMLElement => {
+  if (!vscode) return h('p.run', {}, h('code', {}, n.run))
+  const button = h('button.run', { type: 'button', 'data-focus': 'run', title: 'Type it into its terminal, unrun: read it there, then press Enter',
+    onclick: e => { e.stopPropagation(); vscode.postMessage({ type: 'run', session: n.session, ask: n.ask }) },
+    onkeydown: e => e.stopPropagation() }, h('code', {}, n.run))
+  runIdentity.set(button, JSON.stringify([n.session, n.ask.id, n.ask.at, n.ask.run]))
+  return button
+}
 // An open-me closed session's Reopen (j161), in the side bar only, as the Not running fold's (goneRow).
 const reopenLine = (n: Need): HTMLElement | null => {
   const id = n.closed
   return vscode && id
-    ? h('button.ctl.reopen', { type: 'button', title: reopenTitle(n.closedTerminal),
+    ? h('button.ctl.reopen', { type: 'button', 'data-focus': `reopen:${id}`, title: reopenTitle(n.closedTerminal),
         onclick: e => { e.stopPropagation(); vscode.postMessage({ type: 'reopen', id }) },
         onkeydown: e => e.stopPropagation() }, 'reopen')
     : null
@@ -214,10 +218,10 @@ const needRow = (board: Board | null, n: Need, arrived: Set<string>): HTMLElemen
   const opens = needOpens(board, n)
   const marks = askMarks(n)
   return h(`li.row.needs${arrived.has(needKey(n)) ? '.arrived' : ''}${opens ? '.link' : ''}${marks.className ? `.${marks.className}` : ''}`, { tabindex: opens ? '0' : null,
-    'data-focus': `need:${needKey(n)}`, onclick: opens ? () => openSession(opens.id, opens.name) : null,
+    'data-focus': `need:${needKey(n)}`, 'data-focus-row': opens?.id, onclick: opens ? () => openSession(opens.id, opens.name) : null,
     onkeydown: opens ? e => { if (e.key === 'Enter') openSession(opens.id, opens.name) } : null },
     h('div.row-name', {}, h('span.name', {}, n.name)),
-    h('div.row-top', {}, termControl(board, n.term), n.space ? h('span.space-tag', {}, n.space) : null, needWhen(n.now, n.age, Boolean(n.stuck))),
+    h('div.row-top', { 'data-focus-row': `need:${needKey(n)}` }, termControl(board, n.term), n.space ? h('span.space-tag', {}, n.space) : null, needWhen(n.now, n.age, Boolean(n.stuck))),
     h('p.question', {}, n.job ? h('span.muted', {}, needLead(n)) : null, n.question + marks.suffix),
     isCommand(n) ? runLine(n) : null, reopenLine(n))
 }
@@ -229,7 +233,7 @@ const needGroupRow = (board: Board | null, group: NeedGroup, arrived: Set<string
   const opens = needOpens(board, group.needs[0])
   const toggle = (): void => toggleNeedGroup(group)
   const items = open ? h('ul.need-items', {}, group.needs.map(n => h(`li.need-item${arrived.has(needKey(n)) ? '.arrived' : ''}${opens ? '.link' : ''}${askMarks(n).className ? `.${askMarks(n).className}` : ''}`,
-    { tabindex: opens ? '0' : null, 'data-focus': `need:${needKey(n)}`,
+    { tabindex: opens ? '0' : null, 'data-focus': `need:${needKey(n)}`, 'data-focus-row': opens?.id,
       onclick: opens ? () => openSession(opens.id, opens.name) : null,
       onkeydown: opens ? e => { if (e.key === 'Enter') openSession(opens.id, opens.name) } : null },
     h('p.question', {}, n.now && !group.needs.every(x => x.now) ? h('span.state.now', {}, 'now: ') : null,
@@ -239,7 +243,7 @@ const needGroupRow = (board: Board | null, group: NeedGroup, arrived: Set<string
   return h(`li.row.needs.need-group${!open && group.needs.some(n => arrived.has(needKey(n))) ? '.arrived' : ''}${open ? '' : '.folded'}`, {},
     h('div.need-head', { onclick: toggle },
       h('div.row-name', {}, h('span.name', {}, group.name)),
-      h('div.row-top', {}, h('button.ctl.fold.need-toggle', { type: 'button', 'aria-expanded': String(open), 'data-focus': `group:${group.key}`,
+      h('div.row-top', { 'data-focus-row': `group:${group.key}` }, h('button.ctl.fold.need-toggle', { type: 'button', 'aria-expanded': String(open), 'data-focus': `group:${group.key}`,
         title: open ? 'Fold its items away' : 'Show its items', onclick: e => { e.stopPropagation(); toggle() } }, foldMark(open)),
         termControl(board, group.term), group.space ? h('span.space-tag', {}, group.space) : null,
         h('span.counts', {}, needCount(group.needs)), needWhen(group.now, group.age, group.needs.every(n => Boolean(n.stuck))),

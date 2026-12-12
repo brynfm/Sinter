@@ -434,7 +434,7 @@ const renderGauges = (board                          )       => {
   renderUsage(budget, five, weekPace, counted, advised)
   renderAccounts(accounts, accountRows, now, weekDays, (board && board.fableGuard) || null)
   renderTokens(board)
-  keepFocus(document, () => document.getElementById('pi-spend'), () => renderPiSpend(board))
+  renderPiSpend(board)
   renderWorkWeek(budget, weekDays)
   renderDayMode(board)
 }
@@ -1097,6 +1097,8 @@ const PI_LEVELS_SHOWN = ['warn', 'wind-down', 'spent'] // sessions_pi_board.py S
 // What is typed in a cap box, by provider: kept through Save and redraws (a refusal keeps it to fix), dropped once
 // the board shows that cap.
 const piCapDrafts = new Map                ()
+// Focus and selection alone are not edits. A typed "12." can still report the current cap of 12.
+const piCapEditing = new WeakSet         ()
 // Providers whose Set cap typed a command: the row says where it went until the board shows that cap.
 const piCapTyped = new Set        ()
 const PI_CAP_TYPED = 'typed into the Sinter: set cap terminal: press Enter to apply'
@@ -1114,7 +1116,12 @@ const piCapControl = (provider        , cap        )                     => {
   if (!vscode) return null
   const box = h('input.cap', { type: 'number', min: 0, step: 0.01, value: piCapDrafts.get(provider) ?? String(cap),
     'aria-label': `${provider} monthly cap, USD`, 'data-focus': `pi-cap:${provider}`,
-    oninput: () => { piCapDrafts.set(provider, box.value) } })
+    oninput: () => { piCapEditing.add(box); piCapDrafts.set(provider, box.value) },
+    onblur: () => {
+      if (!piCapEditing.delete(box) || box.value === '') return
+      const current = piSpendBoard?.pi?.spend?.find(row => row.provider === provider)
+      if (Number(box.value) === current?.budget) piCapDrafts.delete(provider)
+    } })
   const save = ()       => {
     const text = String(box.value ?? '').trim()
     const usd = Number(text)
@@ -1122,9 +1129,9 @@ const piCapControl = (provider        , cap        )                     => {
     vscode?.postMessage({ type: 'setCap', provider, usd }) // a refused value too: the extension's warning names it
     if (piCapTakes(usd)) piCapTyped.add(provider)
     else piCapTyped.delete(provider)
-    renderPiSpend(piSpendBoard)
+    redrawPiSpend()
   }
-  return controls(box, h('button.ctl', { type: 'button', onclick: save,
+  return controls(box, h('button.ctl', { type: 'button', onclick: save, 'data-focus': `pi-save:${provider}`,
     title: `Set ${provider}'s monthly Pi cap in USD, shared by every workspace: the command is ${PI_CAP_TYPED}. ` +
       `Without the side bar: ${piCapCommand(provider)}` },
   'Set cap'))
@@ -1132,32 +1139,56 @@ const piCapControl = (provider        , cap        )                     => {
 
 // The extension's capRefused: nothing was typed for this provider, so its row drops the hint.
 const piCapRefused = (provider        )       => {
-  if (piCapTyped.delete(provider)) renderPiSpend(piSpendBoard)
+  if (piCapTyped.delete(provider)) redrawPiSpend()
 }
+
+// Save and refusal can move controls when the acknowledgement wraps.
+const redrawPiSpend = ()       => keepVisibleFocus(document, () => renderPiSpend(piSpendBoard))
 
 const renderPiSpend = (board                          )       => {
   piSpendBoard = board
   const el = document.getElementById('pi-spend') // an older index.html has none
   if (!el) return
   const rows               = (board && board.pi && board.pi.spend) || []
+  // A number input's value cannot represent a partial sign, decimal or selection.
+  // Leave its entire control group connected while updating the figures and neighbouring rows.
+  const active = document.activeElement
+  const key = active && el.contains(active) ? active.getAttribute('data-focus') : null
+  const matching = key ? rows.filter(row => key === `pi-cap:${row.provider}` || key === `pi-save:${row.provider}`) : []
+  const unique = matching.length === 1 && matching[0].budget !== null &&
+    [...el.querySelectorAll('[data-focus]')].filter(node => node.getAttribute('data-focus') === key).length === 1
+  const editor = unique && key?.startsWith('pi-cap:') ? active                     : null
+  const held = editor?.closest('dd')
   const out                = []
   for (const row of rows) {
+    const existing = row === matching[0] ? held : null
     const draft = piCapDrafts.get(row.provider)
-    if (draft !== undefined && row.budget !== null && Number(draft) === row.budget) {
-      piCapDrafts.delete(row.provider)
+    if (draft !== undefined && draft !== '' && row.budget !== null && Number(draft) === row.budget) {
+      if (!existing || !editor || !piCapEditing.has(editor)) piCapDrafts.delete(row.provider)
       piCapTyped.delete(row.provider) // applied: the board shows it
     }
     const warn = PI_LEVELS_SHOWN.includes(row.level)
-    out.push(h('dt', {}, row.provider), h(`dd${warn ? '.warn' : ''}`, { title: `Set the cap: ${piCapCommand(row.provider)}` },
+    if (existing && editor && !piCapDrafts.has(row.provider) && editor.value !== String(row.budget))
+      editor.value = String(row.budget)
+    const figures = existing ? existing.children[0]                : h('span')
+    fill(figures,
       row.budget === null ? null : meter(row.budget > 0 ? row.usd / row.budget : 1, warn),
       dollars(row.usd) + (row.budget === null ? '' : ` of ${dollars(row.budget)}`) + (warn ? ` (${row.level})` : ''),
-      piCapTyped.has(row.provider) ? h('span.muted', {}, ` ${PI_CAP_TYPED}`) : null,
-      row.budget === null ? null : piCapControl(row.provider, row.budget)))
+      piCapTyped.has(row.provider) ? h('span.muted', {}, ` ${PI_CAP_TYPED}`) : null)
+    const cell = existing || h('dd', { title: `Set the cap: ${piCapCommand(row.provider)}` },
+      figures, row.budget === null ? null : piCapControl(row.provider, row.budget))
+    cell.className = warn ? 'warn' : ''
+    out.push(h('dt', {}, row.provider), cell)
   }
   el.hidden = out.length === 0
   const title = document.getElementById('pi-title')
   if (title) title.hidden = el.hidden
-  fill(el, out)
+  if (!unique) return fill(el, out)
+  if (!held) return keepFocus(document, () => el, () => fill(el, out))
+  for (const child of [...el.children]) if (child !== held) el.removeChild(child)
+  const index = out.indexOf(held)
+  held.before(...out.slice(0, index))
+  held.after(...out.slice(index + 1))
 }
 
 // Board page part: the graph of running sessions.
@@ -1431,17 +1462,21 @@ const needKey = (n      )         => n.raised ? `raised#${n.raised}` : n.stuck ?
 // A command to run: in the side bar a button that types it, unrun, into its session's terminal (the extension checks
 // it against its own latest data first); on the browser page the command alone, to copy.
 const isCommand = (n      )                   => Boolean(n.ask)
-const runLine = (n             )              =>
-  vscode
-    ? h('button.run', { type: 'button', title: 'Type it into its terminal, unrun: read it there, then press Enter',
-        onclick: e => { e.stopPropagation(); vscode.postMessage({ type: 'run', session: n.session, ask: n.ask }) },
-        onkeydown: e => e.stopPropagation() }, h('code', {}, n.run))
-    : h('p.run', {}, h('code', {}, n.run))
+// Keep the exact action off HTML attributes. A reissued ask must never inherit the old Run focus.
+const runIdentity = new WeakMap                 ()
+const runLine = (n             )              => {
+  if (!vscode) return h('p.run', {}, h('code', {}, n.run))
+  const button = h('button.run', { type: 'button', 'data-focus': 'run', title: 'Type it into its terminal, unrun: read it there, then press Enter',
+    onclick: e => { e.stopPropagation(); vscode.postMessage({ type: 'run', session: n.session, ask: n.ask }) },
+    onkeydown: e => e.stopPropagation() }, h('code', {}, n.run))
+  runIdentity.set(button, JSON.stringify([n.session, n.ask.id, n.ask.at, n.ask.run]))
+  return button
+}
 // An open-me closed session's Reopen (j161), in the side bar only, as the Not running fold's (goneRow).
 const reopenLine = (n      )                     => {
   const id = n.closed
   return vscode && id
-    ? h('button.ctl.reopen', { type: 'button', title: reopenTitle(n.closedTerminal),
+    ? h('button.ctl.reopen', { type: 'button', 'data-focus': `reopen:${id}`, title: reopenTitle(n.closedTerminal),
         onclick: e => { e.stopPropagation(); vscode.postMessage({ type: 'reopen', id }) },
         onkeydown: e => e.stopPropagation() }, 'reopen')
     : null
@@ -1542,10 +1577,10 @@ const needRow = (board              , n      , arrived             )            
   const opens = needOpens(board, n)
   const marks = askMarks(n)
   return h(`li.row.needs${arrived.has(needKey(n)) ? '.arrived' : ''}${opens ? '.link' : ''}${marks.className ? `.${marks.className}` : ''}`, { tabindex: opens ? '0' : null,
-    'data-focus': `need:${needKey(n)}`, onclick: opens ? () => openSession(opens.id, opens.name) : null,
+    'data-focus': `need:${needKey(n)}`, 'data-focus-row': opens?.id, onclick: opens ? () => openSession(opens.id, opens.name) : null,
     onkeydown: opens ? e => { if (e.key === 'Enter') openSession(opens.id, opens.name) } : null },
     h('div.row-name', {}, h('span.name', {}, n.name)),
-    h('div.row-top', {}, termControl(board, n.term), n.space ? h('span.space-tag', {}, n.space) : null, needWhen(n.now, n.age, Boolean(n.stuck))),
+    h('div.row-top', { 'data-focus-row': `need:${needKey(n)}` }, termControl(board, n.term), n.space ? h('span.space-tag', {}, n.space) : null, needWhen(n.now, n.age, Boolean(n.stuck))),
     h('p.question', {}, n.job ? h('span.muted', {}, needLead(n)) : null, n.question + marks.suffix),
     isCommand(n) ? runLine(n) : null, reopenLine(n))
 }
@@ -1557,7 +1592,7 @@ const needGroupRow = (board              , group           , arrived            
   const opens = needOpens(board, group.needs[0])
   const toggle = ()       => toggleNeedGroup(group)
   const items = open ? h('ul.need-items', {}, group.needs.map(n => h(`li.need-item${arrived.has(needKey(n)) ? '.arrived' : ''}${opens ? '.link' : ''}${askMarks(n).className ? `.${askMarks(n).className}` : ''}`,
-    { tabindex: opens ? '0' : null, 'data-focus': `need:${needKey(n)}`,
+    { tabindex: opens ? '0' : null, 'data-focus': `need:${needKey(n)}`, 'data-focus-row': opens?.id,
       onclick: opens ? () => openSession(opens.id, opens.name) : null,
       onkeydown: opens ? e => { if (e.key === 'Enter') openSession(opens.id, opens.name) } : null },
     h('p.question', {}, n.now && !group.needs.every(x => x.now) ? h('span.state.now', {}, 'now: ') : null,
@@ -1567,7 +1602,7 @@ const needGroupRow = (board              , group           , arrived            
   return h(`li.row.needs.need-group${!open && group.needs.some(n => arrived.has(needKey(n))) ? '.arrived' : ''}${open ? '' : '.folded'}`, {},
     h('div.need-head', { onclick: toggle },
       h('div.row-name', {}, h('span.name', {}, group.name)),
-      h('div.row-top', {}, h('button.ctl.fold.need-toggle', { type: 'button', 'aria-expanded': String(open), 'data-focus': `group:${group.key}`,
+      h('div.row-top', { 'data-focus-row': `group:${group.key}` }, h('button.ctl.fold.need-toggle', { type: 'button', 'aria-expanded': String(open), 'data-focus': `group:${group.key}`,
         title: open ? 'Fold its items away' : 'Show its items', onclick: e => { e.stopPropagation(); toggle() } }, foldMark(open)),
         termControl(board, group.term), group.space ? h('span.space-tag', {}, group.space) : null,
         h('span.counts', {}, needCount(group.needs)), needWhen(group.now, group.age, group.needs.every(n => Boolean(n.stuck))),
@@ -1834,15 +1869,42 @@ const taskItem = (item      )              => h('li', {}, ...withHandle(item))
 const expanded = new Set        () // job ids opened by a click, for this page's life
 const unfolded = new Set        () // folded parts the viewer opened: 'earlier', 'stage:intake', 'intake:<owner id>',
 // 'done:<owner id>'
-// Re-drawn, a section would lose the focused button: focus goes back to its match in `box()` (`data-focus`; review
-// F4, projects final review).
-const keepFocus = (doc                                                                  ,
-  box                          , draw            )       => {
-  const was = doc.activeElement && doc.activeElement.dataset ? doc.activeElement.dataset.focus : null
+// Only the section that owned focus may restore it. One session can appear in several
+// task rows, and the same control can appear under different spaces. Never guess by position.
+const focusRow = (node         )                            => node.closest('[data-focus-row]')?.getAttribute('data-focus-row')
+const focusMatch = (active                ) => {
+  const key = active?.getAttribute('data-focus')
+  if (!active || !key) return null
+  const row = focusRow(active)
+  const run = runIdentity.get(active)
+  return (node         )          => node.getAttribute('data-focus') === key && focusRow(node) === row && runIdentity.get(node) === run
+}
+const keepFocus = (doc          , box                          , draw            )       => {
+  const active = doc.activeElement
+  if (!active || !box()?.contains(active)) return draw()
+  const match = focusMatch(active)
+  if (!match) return draw()
   draw()
-  const into = was && box()
-  const again = into && [...into.querySelectorAll             ('[data-focus]')].find(x => x.dataset.focus === was)
-  if (again) again.focus()
+  const into = box()
+  if (!into || (doc.activeElement && doc.activeElement !== active && doc.activeElement !== doc.body)) return
+  const matches = [...into.querySelectorAll             ('[data-focus]')].filter(match)
+  if (matches.length === 1) matches[0].focus({ preventScroll: true })
+}
+
+// A preceding section can move the control before its own section redraws. Check
+// both ends of the whole update, leaving a reader who scrolled away in place.
+const keepVisibleFocus = (doc          , draw            )       => {
+  const active = doc.activeElement
+  const match = focusMatch(active)
+  if (!active || !match) return draw()
+  const before = active.getBoundingClientRect()
+  const height = doc.documentElement.clientHeight
+  draw()
+  const next = doc.activeElement
+  if (before.bottom <= 0 || before.top >= height || !next || !match(next)) return
+  const after = next.getBoundingClientRect()
+  if (after.top < Math.min(0, before.top) || after.bottom > Math.max(height, before.bottom))
+    next.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' })
 }
 const redrawJobs = ()       => keepFocus(document, () => byId('jobs-body'), () => renderJobs(data && data.board))
 const toggleIn =     (set        , key   )       => {
@@ -1876,7 +1938,7 @@ const jobRow = (j          , board       , showOwner = true)              => {
   const tone = j.closedAt ? '.closed' : j.waiting === 'you' ? '.needs' : j.current ? '.current'
     : j.setAside ? '.aside' : j.stage === 'intake' ? '.intake' : ''
   return h(`li.row.job${tone}`, { onclick: () => toggleIn(expanded, j.id) },
-    h('div.row-top', {}, h('span.handle', {}, j.handle), showOwner ? ownerOf(j, board) : null,
+    h('div.row-top', { 'data-focus-row': `job:${j.id}` }, h('span.handle', {}, j.handle), showOwner ? ownerOf(j, board) : null,
       h('span.state', {}, jobProgress(j))),
     h('button.job-title', { type: 'button', 'data-focus': `job:${j.id}`, 'aria-expanded': String(open), title: open ? 'Hide its text and history' : 'Show its text and history',
       onclick: e => { keep(e); toggleIn(expanded, j.id) } }, j.title || '(no title)'),
@@ -1903,7 +1965,7 @@ const stageGroups = (board       )                => jobsByStage(board).map(g =>
 const sessionGroups = (board       )                => jobsBySession(board).map(g => {
   const s = board.sessions.find(x => x.id === g.id)
   return h('div.group.job-group', {},
-    h('h3.group-title', {}, withTerm(s ? sessionLink(s.id, g.name, s.name) : h('span.name', {}, g.name), termControl(board, g.id)),
+    h('h3.group-title', { 'data-focus-row': `owner:${g.id}` }, withTerm(s ? sessionLink(s.id, g.name, s.name) : h('span.name', {}, g.name), termControl(board, g.id)),
       ' ', h('span.count', {}, String(g.current.length + g.aside.length + g.intake.length)),
       g.cleared && g.cleared.left > 0 ? h('span', {}, ` cleared ${g.cleared.left} of ${g.cleared.count}`) : null),
     g.current.length ? h('ul.job-rows', {}, g.current.map(j => jobRow(j, board, false))) : null,
@@ -2010,7 +2072,7 @@ const termControl = (board                          , id               )        
   const s = vscode ? termTarget(board, id) : null
   if (!s) return null
   const open = terminalIds.has(s.id)
-  return h(`button.ctl.term${open ? '.open' : ''}`, { type: 'button',
+  return h(`button.ctl.term${open ? '.open' : ''}`, { type: 'button', 'data-focus': `term:${s.id}`,
     title: open ? `Show ${s.name} and its terminal` : `Show ${s.name} and open a terminal in its project folder`,
     onclick: e => { e.stopPropagation(); vscode?.postMessage({ type: 'terminal', id: s.id }) },
     onkeydown: e => e.stopPropagation() }, 'term')
@@ -2036,7 +2098,7 @@ const coordinatorRow = (board       , query        )                     => {
   return h('div.group.honorary', {},
     h('h3.group-title', { title: "Never counted toward the day's sessions at once" }, 'Coordinator'),
     h('ul.group-rows', {}, h('li.row.coordinator', { id: `row-${co.id}` },
-      h('div.row-top.wraps', {}, rowLink(co.id, co.name),
+      h('div.row-top.wraps', {}, sessionLink(co.id, co.name),
         h(`span.state${co.state.tone ? `.${co.state.tone}` : ''}`, {}, co.state.text),
         fableMarkSpan(board.coordinator && board.coordinator.fableMark), termControl(board, co.id)))))
 }
@@ -2162,7 +2224,7 @@ const canCloseSpan = (s              )                     => {
   const control = closeControl(s, Boolean(vscode))
   if (!control) return null
   return control.kind === 'button'
-    ? h('button.ctl.close', { type: 'button', title: control.title,
+    ? h('button.ctl.close', { type: 'button', 'data-focus': `close:${s.id}`, title: control.title,
       onclick: e => { e.stopPropagation(); vscode?.postMessage({ type: 'close', id: s.id }) },
       onkeydown: e => e.stopPropagation() }, control.text)
     : h('span.dim', { title: control.title }, control.text)
@@ -2226,14 +2288,14 @@ const sessionRow = (s              , board       , changed             , showSpa
   // an asleep row stays one line while it fits and wraps the rest below the name when it does not.
   if (sleeping)
     return h(classes, { id: `row-${s.id}`, title: s.status ? s.status.doing : '' },
-      h('div.row-top.wraps', {}, rowLink(s.id, nameOf(s), s.name), underMark(under),
+      h('div.row-top.wraps', {}, sessionLink(s.id, nameOf(s), s.name), underMark(under),
         park !== null ? h('span.counts', { title: park }, 'parked') : null,
         state, unseenSpan(s), canCloseSpan(s), termControl(board, s.id)))
   const counts = folded ? foldedCounts(s) : []
   const fold = h('button.ctl.fold', { type: 'button', 'aria-expanded': String(!folded), 'data-focus': `session-fold:${s.id}`,
     title: folded ? 'Show all of it' : 'Fold it to a few lines', onclick: e => { e.stopPropagation(); toggleRow(s.id) } },
     foldMark(!folded))
-  const top = [h('div.row-name', {}, rowLink(s.id, nameOf(s), s.name), underMark(under)),
+  const top = [h('div.row-name', {}, sessionLink(s.id, nameOf(s), s.name), underMark(under)),
     h('div.row-top', {}, fold, counts.length ? h('span.counts', {}, counts.join(' · ')) : null, state, unseenSpan(s),
       canCloseSpan(s), termControl(board, s.id))]
 
@@ -2429,7 +2491,7 @@ const goneMark = (g           )                                                 
 const goneRow = (g           , tag = 'li', depth = 0, under                = null)              => { const mark = goneMark(g); return h(`${tag}${nestedClass(depth)}`, {}, h('span.name', {}, g.name || `(no name) ${String(g.id).slice(0, 8)}`), underMark(under),
   mark ? h('span.dim', { title: mark.title }, ` ${mark.text} `) : null,
   mark && mark.forget ? h('span.dim', { title: mark.title }, `${mark.forget} `) : null,
-  vscode && !mark ? h('button.ctl.reopen', { type: 'button', title: reopenTitle(g.terminalTab),
+  vscode && !mark ? h('button.ctl.reopen', { type: 'button', 'data-focus': `reopen:${g.id}`, title: reopenTitle(g.terminalTab),
     onclick: () => vscode.postMessage({ type: 'reopen', id: g.id }) }, 'reopen') : null,
   g.open ? h('span.warn', {}, `${g.open} open `) : null,
   g.queued ? h('span.warn', {}, `${g.queued} queued `) : null,
@@ -2446,7 +2508,7 @@ const spaceGroup = (g            , board       , changed             )          
     writeFolded(folded)
     renderSessions(data && data.board, new Set())
   }
-  return h('div.group.space', {},
+  return h('div.group.space', { 'data-focus-row': key },
     h('h3.group-title', { title: g.purpose || '' },
       h('button.ctl.fold', { type: 'button', 'aria-expanded': String(open), title: open ? 'Fold this space' : 'Unfold this space',
         'data-focus': `space-fold:${key}`, onclick: toggle }, foldMark(open)), ' ', g.name, ' ', h('span.count', {}, String(g.running.length)),
@@ -2526,18 +2588,11 @@ const reopenSession = (id        )       => {
 // `name`: what a click posts, the session's own name (null when it has none: the side bar then says why, board
 // truth §6); `label`: what the link shows.
 const sessionLink = (id               , label        , name                = label)              =>
-  id ? h('button.name.link', { type: 'button', title: vscode ? `Open ${label}` : label, onclick: () => openSession(id, name) }, label)
+  id ? h('button.name.link', { type: 'button', 'data-focus': `session-name:${id}`, title: vscode ? `Open ${label}` : label, onclick: () => openSession(id, name) }, label)
     : h('span.name', {}, label)
 
 const spaceForRow = (board       , id        )                     =>
   spaceGroups(board)?.find(group => group.running.some(s => s.id === id))?.name
-
-// Unlike job links, a session's own row has a unique button for its name.
-const rowLink = (id        , label        , name                = label)              => {
-  const link = sessionLink(id, label, name)
-  link.setAttribute('data-focus', `session-name:${id}`)
-  return link
-}
 
 const showRow = (id        )       => {
   // The graph always shows every running session. Reveal its target when a
@@ -2608,7 +2663,8 @@ const renderSide = (board                          )       => {
   if (goneBox) goneBox.hidden = inSpaces || gone.length === 0
   const unstarted = gone.filter(g => g.opened === 'did not start').length
   byId('gone-title').textContent = goneSummary(gone.length - unstarted, gone.filter(g => g.open || g.queued).length, unstarted)
-  fill(byId('gone'), inSpaces ? [] : nestRows(gone).map(r => goneRow(r.item, 'li', r.depth, r.depth || !board ? null : otherParent(r.item, board))))
+  keepFocus(document, () => byId('gone'), () => fill(byId('gone'), inSpaces ? [] : nestRows(gone).map(r =>
+    goneRow(r.item, 'li', r.depth, r.depth || !board ? null : otherParent(r.item, board)))))
 }
 
 // ---- Live parts: the clock, the heartbeat, the data's age -----------------------------------------------------------
@@ -2700,7 +2756,7 @@ const needChanges = (before                             , needs        ) => {
 }
 
 // `fresh`: new data, so flash what changed; a re-render of the same data (idle times moving on) flashes nothing.
-const render = (fresh          )       => {
+const render = (fresh          )       => keepVisibleFocus(document, () => {
   const board = data && data.board
   const root = byId('board')
   root.classList.toggle('no-data', !board)
@@ -2733,7 +2789,7 @@ const render = (fresh          )       => {
     })
   }
   if (board) rendered = true
-}
+})
 
 const renderNotice = (board                          )       => {
   const head = byId('head')
@@ -2777,15 +2833,15 @@ const accept = (next         )       => {
 
 // Loaded by a test (sinter-extension/test/page.test.js): hand over the pure parts and draw nothing.
 if (typeof module === 'object' && module.exports)
-  module.exports = { themeForVsCode, browserTheme, stillChoice, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, askMarks, needsCount, boardNeedsCount, askSummaryText, askNudgeText, relayedText, renderRelayed, needGroups, needCount, needWhenText, needGroupOpen, needGroupToggled, needChoicesKept, merge,
-    doingOf, byActivity, needChanges, spaceForRow,
+  module.exports = { themeForVsCode, browserTheme, stillChoice, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, runLine, askMarks, needsCount, boardNeedsCount, askSummaryText, askNudgeText, relayedText, renderRelayed, needGroups, needCount, needWhenText, needGroupOpen, needGroupToggled, needChoicesKept, merge,
+    doingOf, byActivity, needChanges, needRow, needGroupRow, spaceForRow,
     spaceGroups, boardView, foldKey,
     signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
     accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, gaugeFableText, fableMarkView, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, backgroundLineText, backgroundBoxes, usageItems, readoutWords, placeWhy, placeHolders, agEntries, agBlock, piEntries, piBlock,
     stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD, GRAPH_FLOOR, closedColumns, openMeText, canCloseMark, unseenMark, closeControl,
-    jobsByStage, jobsBySession, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
+    jobsByStage, jobsBySession, jobRow, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
     jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
-    projectTasks, projectsOf, keepFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens, renderPiSpend, piCapRefused, PI_CAP_USD_MOST,
+    projectTasks, projectsOf, keepFocus, keepVisibleFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens, renderPiSpend, piCapRefused, PI_CAP_USD_MOST,
     troubleLines, goneSummary, goneMark, goneRow, sessionRow, reopenTitle, nestRows, nestedClass, groupNested, spaceRows, otherParent, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle }
 
 // The page itself, drawn only with a DOM: a test load has none and stops at the exports above.
@@ -2919,7 +2975,7 @@ const start = ()       => {
       if (message && message.type === 'pending' && Number.isInteger(message.count)) {
         pending = message.count
         if (pending === 0) asked = {} // applied or refused: the board and the results say which
-        renderGauges(data && data.board)
+        keepVisibleFocus(document, () => renderGauges(data && data.board))
       }
       if (message && message.type === 'openAll' && Number.isInteger(message.done) && Number.isInteger(message.total)) {
         openAllProgress = { done: message.done, total: message.total }

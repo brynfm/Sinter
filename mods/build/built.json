@@ -1,20 +1,20 @@
 {
   "outputs": {
     "coordinator/dashboard/app.js": {
-      "sha256": "c1a315a75d86a3def58e77751c012a3120ed4d08d4f805cedffe90a93f5a82f2",
+      "sha256": "7661073c2acf9ab4e31ece8828cfed8a3cae557164d913dada13653ef4ca59b2",
       "inputs": {
         "build/build.mts": "fb704713e3c331bec7bb51c3a8184de8df397c87950d44528b89a9c03355ce11",
         "build/lib.mts": "5a0aad737f84e8b5a1cd1fa087f57882581e9703258fd75b19ce0216f2787f6a",
         "build/lock.json": "f11d6941703871931db1b39905edff5a66fdcbfd5dd067b24a20b8673afb445b",
-        "coordinator/dashboard/app.ts": "884c9323efae4de116a8a87e3ea2a1e31334b4d4d25a8d05de1889bb33847420",
+        "coordinator/dashboard/app.ts": "35170b9e91735e731177255c4af27b7aa416201000996ee5af54c0132e8b28ab",
         "coordinator/dashboard/graph.ts": "3f26065b7fa7ac4520059065f4343513a0888cf9f4c9c47a4d289c1a5c2df081",
-        "coordinator/dashboard/header.ts": "b4e7f8a4a4ba4ba86c65006b510084ae63a27e38e928345f812803e19e6eb340",
+        "coordinator/dashboard/header.ts": "08ab379300034f390dfbc87af2a519acc978a5ee7f45e4de57485946c5c90478",
         "coordinator/dashboard/helpers.ts": "cafc1cdc656fa427fb87138ccb819555005eec1d96454b219a0e940ab0219bfe",
-        "coordinator/dashboard/jobs.ts": "e9c3ddddede30ed0a206ec66b4f9fe1d9a5e88a7d4c1fab7146287526a10d9cd",
-        "coordinator/dashboard/needs.ts": "18cb147757c49d72fea96d659b7d874dffecb23e763fff66377d733f4a1cd0c9",
-        "coordinator/dashboard/pispend.ts": "33db2c72371b7d3361651f323e645abecc1f67802a2967cf6fc8d4f9d8850b52",
-        "coordinator/dashboard/render.ts": "059de0de8c28e21ddd85cc4af08e0c7d1c1e07d45367a78431116fe036f9d2c8",
-        "coordinator/dashboard/sessions.ts": "94355002a2104351e1dee566f135f222cfddee3833d490cc03def008fbdea215",
+        "coordinator/dashboard/jobs.ts": "e6212a1dc4bf5fd0922148bd3ede7424dfdfde5803183de1af41b4bf7f0f34fb",
+        "coordinator/dashboard/needs.ts": "a4193fb2f3ece713ab6c1a33066eb2f044ef24b5cf708077abb95bcf6942ca47",
+        "coordinator/dashboard/pispend.ts": "78c3d5ebec5dc338059c7fe6bcf1224676d9de011fb244df345816549fe2bdc1",
+        "coordinator/dashboard/render.ts": "94889dc56671c90e6e9547c654a78d6aa0be6cf695ee048960974e08da0255da",
+        "coordinator/dashboard/sessions.ts": "1dc732fbe743041b893892eddc441170c006b56b7851cc1d4a2ae1a5aa63aad0",
         "coordinator/dashboard/tokens.ts": "a5622eda237e75b65902a457f67a1c51353dec3def6871f89019cc292457490d",
         "coordinator/dashboard/tsconfig.json": "cf96d0eca0e2d7b5cf13cf37200b42a72c40ddd526cfdb03cb5f1969468cc04a",
         "coordinator/dashboard/types.ts": "f911b4e64f2cf524483cfd12278a03f0e55f1b9755252055d97d7f6e4fba677e",

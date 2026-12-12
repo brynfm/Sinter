@@ -21,7 +21,7 @@ const termControl = (board: Board | null | undefined, id: string | null): HTMLEl
   const s = vscode ? termTarget(board, id) : null
   if (!s) return null
   const open = terminalIds.has(s.id)
-  return h(`button.ctl.term${open ? '.open' : ''}`, { type: 'button',
+  return h(`button.ctl.term${open ? '.open' : ''}`, { type: 'button', 'data-focus': `term:${s.id}`,
     title: open ? `Show ${s.name} and its terminal` : `Show ${s.name} and open a terminal in its project folder`,
     onclick: e => { e.stopPropagation(); vscode?.postMessage({ type: 'terminal', id: s.id }) },
     onkeydown: e => e.stopPropagation() }, 'term')
@@ -47,7 +47,7 @@ const coordinatorRow = (board: Board, query: string): HTMLElement | null => {
   return h('div.group.honorary', {},
     h('h3.group-title', { title: "Never counted toward the day's sessions at once" }, 'Coordinator'),
     h('ul.group-rows', {}, h('li.row.coordinator', { id: `row-${co.id}` },
-      h('div.row-top.wraps', {}, rowLink(co.id, co.name),
+      h('div.row-top.wraps', {}, sessionLink(co.id, co.name),
         h(`span.state${co.state.tone ? `.${co.state.tone}` : ''}`, {}, co.state.text),
         fableMarkSpan(board.coordinator && board.coordinator.fableMark), termControl(board, co.id)))))
 }
@@ -173,7 +173,7 @@ const canCloseSpan = (s: BoardSession): HTMLElement | null => {
   const control = closeControl(s, Boolean(vscode))
   if (!control) return null
   return control.kind === 'button'
-    ? h('button.ctl.close', { type: 'button', title: control.title,
+    ? h('button.ctl.close', { type: 'button', 'data-focus': `close:${s.id}`, title: control.title,
       onclick: e => { e.stopPropagation(); vscode?.postMessage({ type: 'close', id: s.id }) },
       onkeydown: e => e.stopPropagation() }, control.text)
     : h('span.dim', { title: control.title }, control.text)
@@ -237,14 +237,14 @@ const sessionRow = (s: BoardSession, board: Board, changed: Set<string>, showSpa
   // an asleep row stays one line while it fits and wraps the rest below the name when it does not.
   if (sleeping)
     return h(classes, { id: `row-${s.id}`, title: s.status ? s.status.doing : '' },
-      h('div.row-top.wraps', {}, rowLink(s.id, nameOf(s), s.name), underMark(under),
+      h('div.row-top.wraps', {}, sessionLink(s.id, nameOf(s), s.name), underMark(under),
         park !== null ? h('span.counts', { title: park }, 'parked') : null,
         state, unseenSpan(s), canCloseSpan(s), termControl(board, s.id)))
   const counts = folded ? foldedCounts(s) : []
   const fold = h('button.ctl.fold', { type: 'button', 'aria-expanded': String(!folded), 'data-focus': `session-fold:${s.id}`,
     title: folded ? 'Show all of it' : 'Fold it to a few lines', onclick: e => { e.stopPropagation(); toggleRow(s.id) } },
     foldMark(!folded))
-  const top = [h('div.row-name', {}, rowLink(s.id, nameOf(s), s.name), underMark(under)),
+  const top = [h('div.row-name', {}, sessionLink(s.id, nameOf(s), s.name), underMark(under)),
     h('div.row-top', {}, fold, counts.length ? h('span.counts', {}, counts.join(' · ')) : null, state, unseenSpan(s),
       canCloseSpan(s), termControl(board, s.id))]
 
@@ -440,7 +440,7 @@ const goneMark = (g: BoardGone): { text: string; title: string; forget?: string 
 const goneRow = (g: BoardGone, tag = 'li', depth = 0, under: string | null = null): HTMLElement => { const mark = goneMark(g); return h(`${tag}${nestedClass(depth)}`, {}, h('span.name', {}, g.name || `(no name) ${String(g.id).slice(0, 8)}`), underMark(under),
   mark ? h('span.dim', { title: mark.title }, ` ${mark.text} `) : null,
   mark && mark.forget ? h('span.dim', { title: mark.title }, `${mark.forget} `) : null,
-  vscode && !mark ? h('button.ctl.reopen', { type: 'button', title: reopenTitle(g.terminalTab),
+  vscode && !mark ? h('button.ctl.reopen', { type: 'button', 'data-focus': `reopen:${g.id}`, title: reopenTitle(g.terminalTab),
     onclick: () => vscode.postMessage({ type: 'reopen', id: g.id }) }, 'reopen') : null,
   g.open ? h('span.warn', {}, `${g.open} open `) : null,
   g.queued ? h('span.warn', {}, `${g.queued} queued `) : null,
@@ -457,7 +457,7 @@ const spaceGroup = (g: SpaceGroup, board: Board, changed: Set<string>): HTMLElem
     writeFolded(folded)
     renderSessions(data && data.board, new Set())
   }
-  return h('div.group.space', {},
+  return h('div.group.space', { 'data-focus-row': key },
     h('h3.group-title', { title: g.purpose || '' },
       h('button.ctl.fold', { type: 'button', 'aria-expanded': String(open), title: open ? 'Fold this space' : 'Unfold this space',
         'data-focus': `space-fold:${key}`, onclick: toggle }, foldMark(open)), ' ', g.name, ' ', h('span.count', {}, String(g.running.length)),
@@ -537,18 +537,11 @@ const reopenSession = (id: string): void => {
 // `name`: what a click posts, the session's own name (null when it has none: the side bar then says why, board
 // truth §6); `label`: what the link shows.
 const sessionLink = (id: string | null, label: string, name: string | null = label): HTMLElement =>
-  id ? h('button.name.link', { type: 'button', title: vscode ? `Open ${label}` : label, onclick: () => openSession(id, name) }, label)
+  id ? h('button.name.link', { type: 'button', 'data-focus': `session-name:${id}`, title: vscode ? `Open ${label}` : label, onclick: () => openSession(id, name) }, label)
     : h('span.name', {}, label)
 
 const spaceForRow = (board: Board, id: string): string | undefined =>
   spaceGroups(board)?.find(group => group.running.some(s => s.id === id))?.name
-
-// Unlike job links, a session's own row has a unique button for its name.
-const rowLink = (id: string, label: string, name: string | null = label): HTMLElement => {
-  const link = sessionLink(id, label, name)
-  link.setAttribute('data-focus', `session-name:${id}`)
-  return link
-}
 
 const showRow = (id: string): void => {
   // The graph always shows every running session. Reveal its target when a

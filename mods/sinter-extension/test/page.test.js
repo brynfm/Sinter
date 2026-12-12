@@ -1204,14 +1204,108 @@ test('projectTasks: a project\'s tasks by session, the Sessions order, then owne
 })
 
 test('keepFocus: a redraw gives focus back to the button with the same data-focus (projects final review)', () => {
-  const button = focus => ({ dataset: { focus }, focused: false, focus () { this.focused = true } })
-  let nodes = [button('project:1'), button('project:2')]
-  const box = { querySelectorAll: () => nodes }
-  page.keepFocus({ activeElement: nodes[1] }, () => box, () => { nodes = [button('project:1'), button('project:2')] })
-  assert.deepEqual(nodes.map(x => x.focused), [false, true])
-  page.keepFocus({ activeElement: { dataset: {} } }, () => box, () => { nodes = [button('project:1')] })
-  assert.deepEqual(nodes.map(x => x.focused), [false])
+  const { document: doc, byId: { projects } } = fakeDom(['projects'])
+  const draw = () => {
+    projects.replaceChildren()
+    for (const key of ['project:1', 'project:2']) {
+      const button = doc.createElement('button')
+      button.setAttribute('data-focus', key)
+      projects.append(button)
+    }
+  }
+  draw()
+  projects.children[1].focus()
+  page.keepFocus(doc, () => projects, draw)
+  assert.equal(doc.activeElement, projects.children[1])
+  projects.focus()
+  page.keepFocus(doc, () => projects, draw)
+  assert.equal(doc.activeElement, projects)
   page.keepFocus({ activeElement: null }, () => null, () => {})
+})
+
+test('keepFocus: repeated terminal buttons stay in their section and task after reordering', () => {
+  const { side, posted } = sideBarPage()
+  const dom = fakeDom(['jobs', 'sessions'])
+  const { document: doc, byId: { jobs, sessions } } = dom
+  const owner = session({ canClose: true })
+  const b = board([owner])
+  const term = row => nodesIn(row, n => n.className?.split(' ').includes('term'))[0]
+  const task = id => side.jobRow({ id, handle: 'j' + id, title: 'Review', owner, stage: 'intake' }, b)
+  const redraw = (...ids) => side.keepFocus(doc, () => jobs, () => {
+    jobs.replaceChildren()
+    for (const id of ids) jobs.append(task(id))
+  })
+  withDom(dom, () => {
+    sessions.append(side.sessionRow(owner, b, new Set()))
+    const other = term(sessions)
+    other.focus()
+    redraw(1, 2)
+    assert.equal(doc.activeElement, other)
+    term(jobs.children[1]).focus()
+    redraw(2, 1)
+    assert.equal(doc.activeElement, term(jobs.children[0]))
+    redraw(1)
+    assert.equal(doc.activeElement, doc.body)
+    term(jobs.children[0]).focus()
+    redraw(1, 1)
+    assert.equal(doc.activeElement, doc.body)
+    term(jobs.children[0]).focus()
+    side.keepFocus(doc, () => jobs, () => { jobs.replaceChildren(); jobs.append(task(1)); other.focus() })
+    assert.equal(doc.activeElement, other)
+    assert.deepEqual(posted, [])
+  })
+})
+
+test('a whole-board update reveals displaced focus only if it was visible before any section moved', () => {
+  const { document: doc, byId: { rows } } = fakeDom(['rows'])
+  doc.documentElement = { clientHeight: 820 }
+  const calls = []
+  const button = (top, key) => {
+    const el = doc.createElement('button')
+    el.setAttribute('data-focus', key)
+    el.getBoundingClientRect = () => ({ top, bottom: top + 28 })
+    el.scrollIntoView = () => calls.push(top)
+    return el
+  }
+  for (const [start, end] of [[396, 921], [396, -234], [396, 500], [-60, -80], [900, 1000]]) {
+    const old = button(start, 'term:s1')
+    rows.replaceChildren()
+    rows.append(old)
+    old.focus()
+    page.keepVisibleFocus(doc, () => {
+      // Needs you grows before the session section takes its turn.
+      old.getBoundingClientRect = () => ({ top: end, bottom: end + 28 })
+      page.keepFocus(doc, () => rows, () => { rows.replaceChildren(); rows.append(button(end, 'term:s1')) })
+    })
+    assert.equal(doc.activeElement, rows.children[0])
+  }
+  button(396, 'term:s1').focus()
+  const other = button(920, 'term:s2')
+  page.keepVisibleFocus(doc, () => other.focus())
+  assert.equal(doc.activeElement, other)
+  assert.deepEqual(calls, [921, -234])
+})
+
+test('Close and Reopen retain the same session only while the action remains available', () => {
+  const { side, posted } = sideBarPage()
+  const dom = fakeDom(['rows'])
+  const rows = dom.byId.rows
+  const s = session({ canClose: true })
+  withDom(dom, () => {
+    const redraw = row => side.keepFocus(dom.document, () => rows, () => { rows.replaceChildren(); rows.append(row) })
+    const row = () => side.sessionRow(s, board([s]), new Set())
+    for (const [name, draw, withdraw] of [['close', row, () => { s.canClose = false; return row() }],
+      ['reopen', () => side.goneRow(s), () => side.goneRow({ ...s, id: 'other' })]]) {
+      const button = () => nodesIn(rows, n => n.className?.split(' ').includes(name))[0]
+      redraw(draw())
+      button().focus()
+      redraw(draw())
+      assert.equal(dom.document.activeElement, button())
+      redraw(withdraw())
+      assert.equal(dom.document.activeElement, dom.document.body)
+    }
+    assert.deepEqual(posted, [])
+  })
 })
 
 test('projectDocsLine: the docs folder first in a project\'s detail; none in older data', () => {
@@ -1870,6 +1964,7 @@ test('tokens: nothing without a summary; a week with no output yet says so', () 
 
 // A DOM just big enough for renderTokens: elements by id, children, attributes, text.
 const fakeDom = ids => {
+  const parents = new WeakMap()
   class FakeNode {}
   class FakeText extends FakeNode { constructor(text) { super(); this.textContent = text } }
   class FakeElement extends FakeNode {
@@ -1877,13 +1972,37 @@ const fakeDom = ids => {
       this.style = { setProperty: () => {} } }
     setAttribute(key, value) { this.attributes[key] = value }
     addEventListener(kind, run) { (this.listeners ??= {})[kind] = run }
-    append(child) { this.children.push(child) }
-    replaceChildren() { this.children = [] }
+    append(child) { this.children.push(child); parents.set(child, this) }
+    removeChild(child) {
+      if (child.contains(doc.activeElement)) doc.activeElement = doc.body
+      this.children.splice(this.children.indexOf(child), 1)
+    }
+    before(...nodes) { const list = parents.get(this).children; list.splice(list.indexOf(this), 0, ...nodes) }
+    after(...nodes) { const list = parents.get(this).children; list.splice(list.indexOf(this) + 1, 0, ...nodes) }
+    getBoundingClientRect() { return { top: 10, bottom: 30 } }
+    replaceChildren() {
+      if (doc.activeElement !== this && this.contains(doc.activeElement)) doc.activeElement = doc.body
+      this.children = []
+    }
+    getAttribute(key) { return this.attributes[key] ?? null }
+    contains(node) { return nodesIn(this, n => n === node).length > 0 }
+    querySelectorAll(selector) {
+      assert.equal(selector, '[data-focus]')
+      return nodesIn(this, n => n.attributes?.['data-focus'] !== undefined)
+    }
+    closest(selector) {
+      if (selector === 'dd') return this.tag === 'dd' ? this : parents.get(this)?.closest(selector)
+      assert.equal(selector, '[data-focus-row]')
+      return this.getAttribute('data-focus-row') !== null ? this : parents.get(this)?.closest(selector)
+    }
+    focus() { doc.activeElement = this }
     get textContent() { return this.children.map(c => c.textContent).join('') }
   }
   const byId = Object.fromEntries(ids.map(id => [id, new FakeElement('dl')]))
-  return { Node: FakeNode, document: { getElementById: id => byId[id] ?? null, createElement: tag => new FakeElement(tag),
-    createTextNode: text => new FakeText(text) }, byId }
+  const doc = { body: new FakeElement('body'), documentElement: { clientHeight: 820 },
+    getElementById: id => byId[id] ?? null, createElement: tag => new FakeElement(tag),
+    createTextNode: text => new FakeText(text) }
+  return { Node: FakeNode, document: doc, byId }
 }
 const withDom = (dom, run) => {
   const saved = { Node: globalThis.Node, document: globalThis.document }
@@ -2861,6 +2980,57 @@ const sideBarPage = () => {
   try { return { side: require(file), posted } } finally { delete globalThis.acquireVsCodeApi; require.cache[file] = saved }
 }
 
+test('only the same coordinator can regain focus on a waiting question, alone or grouped', () => {
+  const { side, posted } = sideBarPage()
+  const dom = fakeDom(['needs'])
+  const rows = dom.byId.needs
+  withDom(dom, () => {
+    for (const grouped of [false, true]) {
+      const draw = id => side.keepFocus(dom.document, () => rows, () => {
+        const asks = grouped ? [{ id: 1, why: 'Review', at: NOW_ISO() }] : []
+        const b = board([], coordinator({ id, state: 'waiting', asks }))
+        const needs = side.needsOf(b)
+        assert.equal(needs.length, grouped ? 2 : 1)
+        rows.replaceChildren()
+        rows.append(grouped ? side.needGroupRow(b, side.needGroups(needs)[0], new Set(), true)
+          : side.needRow(b, needs[0], new Set()))
+      })
+      const waiting = () => nodesIn(rows, n => n.attributes?.['data-focus'] === 'need:coordinator#now')[0]
+      draw('lead-1')
+      waiting().focus()
+      draw('lead-1')
+      assert.equal(dom.document.activeElement, waiting())
+      draw('lead-2')
+      assert.equal(dom.document.activeElement, dom.document.body)
+    }
+    assert.deepEqual(posted, [])
+  })
+})
+
+test('Run focus follows only the exact request and never stores commands in attributes or posts on redraw', () => {
+  const { side, posted } = sideBarPage()
+  const dom = fakeDom(['needs'])
+  const into = dom.byId.needs
+  const run = 'sample command with spaces'
+  const ask = { id: 8, at: '2026-11-01T10:00:00Z', run }
+  withDom(dom, () => {
+    const draw = (session, request) => {
+      into.replaceChildren()
+      into.append(side.runLine({ session, ask: request, run: request.run }))
+    }
+    for (const [session, request, same] of [['s1', { ...ask }, true], ['s2', ask, false],
+      ['s1', { ...ask, id: 9 }, false], ['s1', { ...ask, at: '2026-11-01T10:01:00Z' }, false],
+      ['s1', { ...ask, run: run + ' ' }, false]]) {
+      draw('s1', ask)
+      assert.equal(JSON.stringify(into.children[0].attributes).includes(run), false)
+      into.children[0].focus()
+      side.keepFocus(dom.document, () => into, () => draw(session, request))
+      assert.equal(dom.document.activeElement, same ? into.children[0] : dom.document.body)
+    }
+    assert.deepEqual(posted, [])
+  })
+})
+
 test('renderPiSpend: a row per provider, its total, cap and level; a browser page has no control; no Pi, no section', () => {
   const dom = fakeDom(PI_IDS)
   withDom(dom, () => {
@@ -2940,6 +3110,103 @@ test("the page's CAP_USD_MOST copy is board.ts's (fix M2)", () => {
 
 // j417 review M3, M4: a typed box keeps its text through Save and redraws (another provider's too) until the board
 // shows that cap; j438: only the saved provider's row says where the command went, until then.
+test('Set cap keeps focus through save, reorder and refusal without posting again or losing the draft', () => {
+  const { side, posted } = sideBarPage()
+  const dom = fakeDom(PI_IDS)
+  const current = { ...board([]), pi: PI }
+  const control = key => nodesIn(dom.byId['pi-spend'], n => n.attributes?.['data-focus'] === key)[0]
+  const input = () => control('pi-cap:anthropic')
+  const save = () => control('pi-save:anthropic')
+  withDom(dom, () => {
+    side.renderPiSpend(current)
+    input().value = '25.5'
+    input().listeners.input({})
+    save().focus()
+    save().listeners.click({ stopPropagation() {} })
+    assert.equal(dom.document.activeElement, save())
+    side.renderPiSpend({ ...current, pi: { ...PI, spend: [...PI.spend].reverse() } })
+    assert.equal(dom.document.activeElement, save())
+    input().focus()
+    side.piCapRefused('anthropic')
+    assert.equal(dom.document.activeElement, input())
+    assert.equal(input().attributes.value, '25.5')
+    side.renderPiSpend({ ...current, pi: null })
+    assert.equal(dom.document.activeElement, dom.document.body)
+    assert.deepEqual(posted, [{ type: 'setCap', provider: 'anthropic', usd: 25.5 }])
+  })
+})
+
+test('Set cap refreshes an untouched editor and submits the latest cap, including zero', () => {
+  const { side, posted } = sideBarPage()
+  const dom = fakeDom(PI_IDS)
+  const spend = dom.byId['pi-spend']
+  const draw = budget => side.renderPiSpend({ ...board([]), pi: { ...PI, spend: [{ ...PI.spend[0], budget }] } })
+  withDom(dom, () => {
+    draw(30)
+    for (const amount of [0, 83.75]) {
+      const editor = nodesIn(spend, n => n.tag === 'input')[0]
+      editor.value = editor.attributes.value
+      editor.focus()
+      draw(amount)
+      assert.equal(dom.document.activeElement, editor)
+      assert.equal(editor.value, String(amount))
+      assert.deepEqual(posted, [])
+      const save = nodesIn(spend, n => n.tag === 'button')[0]
+      save.focus()
+      save.listeners.click()
+      assert.deepEqual(posted.splice(0), [{ type: 'setCap', provider: 'anthropic', usd: amount }])
+    }
+  })
+})
+
+test('Set cap treats input equal to the current budget as an edit until blur', () => {
+  const { side, posted } = sideBarPage()
+  const dom = fakeDom(PI_IDS)
+  const draw = budget => side.renderPiSpend({ ...board([]), pi: { ...PI, spend: [{ ...PI.spend[0], budget }] } })
+  withDom(dom, () => {
+    draw(12)
+    const editor = nodesIn(dom.byId['pi-spend'], n => n.tag === 'input')[0]
+    editor.focus()
+    editor.value = '12' // the native editor also reports this for a partial decimal
+    editor.listeners.input()
+    draw(12)
+    draw(0)
+    assert.equal(editor.value, '12')
+    draw(12)
+    editor.listeners.blur()
+    editor.focus()
+    draw(0)
+    assert.equal(editor.value, '0')
+    assert.deepEqual(posted, [])
+  })
+})
+
+test('Set cap never detaches a focused number editor, even as figures and provider order change', () => {
+  const { side, posted } = sideBarPage()
+  const dom = fakeDom(PI_IDS)
+  const spend = dom.byId['pi-spend']
+  const draw = rows => side.renderPiSpend({ ...board([]), pi: { ...PI, spend: rows } })
+  const input = () => nodesIn(spend, n => n.attributes?.['data-focus'] === 'pi-cap:anthropic')[0]
+  withDom(dom, () => {
+    draw(PI.spend)
+    const editor = input()
+    editor.focus()
+    // A partial sign has an empty value. Reading it back cannot recreate the native edit.
+    editor.value = ''
+    editor.listeners.input({})
+    const updated = PI.spend.map(r => r.provider === 'anthropic' ? { ...r, usd: 19, level: 'warn' } : r).reverse()
+    draw(updated)
+    assert.equal(input(), editor)
+    assert.equal(dom.document.activeElement, editor)
+    assert.equal(editor.value, '')
+    assert.equal(editor.closest('dd').className, 'warn')
+    assert.match(editor.closest('dd').textContent, /19\.00/)
+    draw([...updated, ...updated])
+    assert.equal(dom.document.activeElement, dom.document.body)
+    assert.deepEqual(posted, [])
+  })
+})
+
 test('Set cap: only the saved row says typed; drafts stay until the board shows the cap', () => {
   const { side, posted } = sideBarPage()
   const dom = fakeDom(PI_IDS)

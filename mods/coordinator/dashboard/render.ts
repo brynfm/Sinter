@@ -38,7 +38,8 @@ const renderSide = (board: Board | null | undefined): void => {
   if (goneBox) goneBox.hidden = inSpaces || gone.length === 0
   const unstarted = gone.filter(g => g.opened === 'did not start').length
   byId('gone-title').textContent = goneSummary(gone.length - unstarted, gone.filter(g => g.open || g.queued).length, unstarted)
-  fill(byId('gone'), inSpaces ? [] : nestRows(gone).map(r => goneRow(r.item, 'li', r.depth, r.depth || !board ? null : otherParent(r.item, board))))
+  keepFocus(document, () => byId('gone'), () => fill(byId('gone'), inSpaces ? [] : nestRows(gone).map(r =>
+    goneRow(r.item, 'li', r.depth, r.depth || !board ? null : otherParent(r.item, board)))))
 }
 
 // ---- Live parts: the clock, the heartbeat, the data's age -----------------------------------------------------------
@@ -130,7 +131,7 @@ const needChanges = (before: Map<string, boolean> | null, needs: Need[]) => {
 }
 
 // `fresh`: new data, so flash what changed; a re-render of the same data (idle times moving on) flashes nothing.
-const render = (fresh?: boolean): void => {
+const render = (fresh?: boolean): void => keepVisibleFocus(document, () => {
   const board = data && data.board
   const root = byId('board')
   root.classList.toggle('no-data', !board)
@@ -163,7 +164,7 @@ const render = (fresh?: boolean): void => {
     })
   }
   if (board) rendered = true
-}
+})
 
 const renderNotice = (board: Board | null | undefined): void => {
   const head = byId('head')
