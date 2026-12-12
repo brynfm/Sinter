@@ -13,96 +13,17 @@ replaces, and uninstalls with `sinter.py uninstall`.
 A guided tour of Sinter, readable before you install, is in `guide/index.html`: open it in a browser, or run
 `python sinter.py guide`. It also has a slide mode for walking someone through it.
 
+Sinter is for people who build projects with Claude Code and want each change proven by tests, reviews and gates
+before it counts as done. It suits work that runs across many sessions and weeks. Sinter started in October 2026: the
+sessions skill, which lets Claude sessions in one project find each other and pass work, dates from 2026-10-08, and the
+coordinator that paces them and its board from 2026-10-09. The history in this repository starts on 2026-10-30.
+Sinter is open source under the Apache License 2.0 ([LICENSE](LICENSE)).
+
 ## Is it worth installing?
 
-For a person, or an agent asked to judge this repository. The checks in the table name the file that does each one,
-so you can read it before installing anything.
-
-### What code enforces
-
-These act whatever the model decides. The first three exist because of a recorded failure.
-
-| Check | What it does | Why it exists | Where |
-| --- | --- | --- | --- |
-| Python with no program | Refused | One such tool call wrote 266 GB of error output until the disk was full (2026-09-30) | `mods/guard/hooks/rules.ts` |
-| Search over a whole drive or home folder | Refused | Three such searches ran 3 to 4 hours after their agents had ended and made every test on the machine about six times slower (2026-10-30) | `mods/guard/hooks/drivesearch.ts` |
-| Helper agent past its context cap | Warned near the cap, then its tool calls are refused | Agents ran to 313k to 335k tokens against a 250k limit that was only written in their instructions | `mods/guard/hooks/cap.ts` |
-| Shell command naming Claude's login file, history or `~/.claude.json` | Refused | Each machine denies the Read tool these files; a shell command such as `cat` would still read them | `mods/guard/hooks/claudefiles.ts` |
-| Model raising a paid spending cap (a shell line or file write touching the board's request folder or Sinter's Pi budget file other than a plain read, `sessions.py pi models budget` or `apply`) | Refused | Only the user raises a cap that moves money: the board's Set cap types the command into a terminal for the user's Enter, or they run it in their own terminal | `mods/guard/hooks/requests.ts` |
-| Conversation compacted | The handover note the model wrote beforehand is fed back in, to that conversation only | Compaction drops detail the next step needs | `hooks/compact-handoff.py` |
-| Install | Shows a plan and changes nothing until `--apply`; backs up what it replaces; ends with `Check: pass` or `Check: FAIL`; `uninstall` puts your own files back | | `sinter.py` |
-| Releases | This repository receives only versions that one test machine installed with `Check: pass` first | | `sinterlib/proven.py` |
-
-The first four need the guard mod, which loads as a Claude Code plugin. A sandboxed session that cannot load plugins
-runs without them. The guard reads the command's text: what it cannot read, such as a path held in a variable, passes.
-The context cap lets a call through when the cap's own check fails. The handover is only as good as the note the
-model wrote.
-
-Sinter's own suite holds more than 8,000 automated tests (counted 2026-12-09), in `tests/`, `skills/*/tests/` and
-`mods/*/tests/`.
-
-### What is advice
-
-The rules in `rules/` are instructions the model is asked to follow. Nothing refuses a breach unless the table above
-lists it. Some describe a way of working that you may not share. Setup lists eight and asks which to drop: which model
-and effort each agent gets, how much process work gets by its risk, writing style, programming language choice, usage
-pacing, AI credit in commits, where changeable values live, and when conversations compact. The rest are kept:
-testing, heavy work, Python use and your profile.
-
-The test runner (`skills/testing/skill/testing.py`) sits between the two. Given a path map the project keeps in
-`.claude/tests.json`, it runs only the tests a change can affect, runs the whole suite when asked with `--full`, and
-reuses a pass on unchanged code. The rules ask the model to use it and to keep the whole suite for milestones;
-nothing forces a session to call it.
-
-### What install changes
-
-Install writes into your Claude config folder: a global `CLAUDE.md` built from the rules, the skills, the hooks, an
-agent definition and settings values. It adds Sinter's plugins, where VS Code is present its extensions, and where
-the Pi coding agent is present its session extension. A Windows logon task that reopens sessions exists only if you
-ask for it. The plan lists every file and setting before anything changes, and your own `CLAUDE.md` and replaced
-settings are backed up. `uninstall` puts those back and lists what is left for you to remove: the plugins,
-marketplaces, VS Code extensions and the logon task. It needs Git, Python 3.10 or later and Claude Code. The licence
-is Apache 2.0.
-
-### What it costs
-
-Preliminary measurements, taken on the author's machine. Their methods are not in this repository yet.
-
-- Always-loaded instructions: about 9,000 tokens in a fresh session of about 63,000, of which Claude Code's own
-  tool definitions are about 35,000 (7 days of sessions to 2026-12-09, every optional rule kept, 15 fresh sessions).
-- Helper agents: each starts with the same rules, about 8,000 tokens of its 26,000 (same window).
-- Reviews: independent reviews of specs, plans and finished work took about 30% of helper-agent use, about 17% of
-  all use (7 days to 2026-12-08, six projects). The rules scale them with risk; you can run fewer.
-- Coordinator sessions: about 8% of all use (same window).
-
-No controlled comparison with plain Claude Code has been run yet. `benchmark/` (in a clone, not a zip) holds a kit
-that runs the same tasks with and without Sinter; it has no results so far.
-
-### What the session team costs and buys
-
-Sinter runs a project as a team of Claude sessions, each owning one part, with a coordinator pacing them. It does not
-promise lower token use: each session carries its own instructions, so total use can be higher than one long chat.
-
-What it buys: each session's context stays on its own part; tests, security and backups have an owner from the
-first day; you open each session once, then the coordinator passes work between them; jobs, decisions and handovers
-are recorded, so work survives restarts and new chats.
-
-Preliminary measurements suggest it holds up at size: in the 28 days to 2026-12-07 a game project's 20 working
-sessions finished 789 recorded jobs, and Sinter's own 5 finished 248. That is throughput with nothing to compare it
-against, and it says nothing about quality. You can decline any session at setup; the default is the full team.
-
-### What works in a single chat
-
-The guard, the handover across compaction, the test runner, the knowledge skill and the install's plan, backup and
-uninstall need no coordinator and no second session. The board, the coordinator and work passing between sessions need
-the team.
-
-### Limits
-
-- Plugins do not load in a sandboxed session or in Claude Code on the web, so the guard is missing there, and the
-  web has no session team at all ("Where it runs" below).
-- The session team needs you to open each session, and it uses more tokens in total than one chat.
-- The numbers above come from one machine and a few projects.
+[WHY.md](WHY.md) lists each check Sinter enforces with the file that does it, so you can read the code before you
+install anything. It also covers the failures behind those checks, the rules that are only advice, what install
+changes, the measured costs and the known limits.
 
 ## For an AI agent asked to install Sinter
 
@@ -159,18 +80,17 @@ step, is in [INSTALL.md](INSTALL.md).
 
 ## What it gives you
 
-- A team of sessions. A new project starts with a coordinator, a project manager and sessions for tests, security and
-  backup, plus sessions for the parts its stack needs. Each keeps its own context, and they hand work to each other.
-  A session board shows what each one is doing and what needs you: in VS Code's side bar, elsewhere in a browser.
-- Checks before done. Builds, tests and gates run before anything is called finished. Tests run when a change
-  could affect them, and the full suite runs at milestones such as a merge or a release.
-- Review gates. Specs, plans and finished work get independent reviews, and the effort scales with the risk: history,
-  data, deployments and security get a spec, reviews and a plan, while smaller work is built, shown and improved from
-  use.
-- Guards. A guard refuses unsafe commands and caps how much each helper agent can load, and setup never reads or copies
-  login or credential files.
-- Usage pacing (an optional rule): the cheapest method that does each job well, spread across the week.
-- One setup everywhere. Install it on each machine and every session follows the same rules, skills and settings.
+- A team of sessions for each project: a coordinator, a project manager, sessions for tests, security and backup, and
+  sessions for the parts its stack needs. Each keeps its own context, and they hand work to each other. A session
+  board shows what each one is doing and what needs you, in VS Code's side bar or in a browser.
+- Builds, tests and gates run before anything is called finished. Tests run when a change could affect them, and the
+  full suite runs at milestones such as a merge or a release.
+- Specs, plans and finished work get independent reviews, scaled to the risk: history, data, deployments and security
+  get a spec, reviews and a plan, while smaller work is built, shown and improved from use.
+- A guard refuses commands known to be costly and caps how much each helper agent can load. Setup never reads or
+  copies login or credential files.
+- An optional rule paces usage: the cheapest method that does each job well, spread across the week.
+- Every machine you install it on gets the same rules, skills and settings.
 
 ## What is in it
 
@@ -210,10 +130,9 @@ tests, security, backup) and the sessions its stack needs. In an existing projec
 up, makes one session the coordinator and names the sessions to open. Name each session after its part.
 `sessions.py ready` says whether the set is complete and what to run for a missing piece.
 
-The VS Code side bar holds the session board, which shows each session, what it is doing and what needs you. Buttons in
-its toolbar open the board in a browser, open the Sinter guide and open the roadmap page. That page shows what finished and when, what is
-active and what comes next, by project. `sessions.py roadmap` writes it, and a project manager session groups the tasks
-and sets their order. Without VS Code, open `<project>/.claude/session-roles/dashboard/index.html` in a browser.
+The session board shows each session, what it is doing and what needs you. In VS Code it sits in the side bar, with
+buttons that open it in a browser, open the Sinter guide and open the roadmap page: what finished, what is active and
+what comes next, by project. Without VS Code, open `<project>/.claude/session-roles/dashboard/index.html` in a browser.
 Claude Code on the web has no board.
 
 ## Install
@@ -225,9 +144,8 @@ Claude Code on the web has no board.
    "For an AI agent asked to install Sinter" above. A path with a space works. Keep the folder: Claude Code reads
    the mods from it every time.
 3. Open Claude Code in the folder that holds `sinter.py`: in a terminal, `cd` into that folder and run `claude`; or open
-   the folder in VS Code and open the Claude panel. Unpacking can nest it one level down: a `sinter.py pack` zip unpacks
-   to `Sinter-2026-10-30-abc1234/Sinter/`, so open the inner `Sinter` folder. GitHub's Download ZIP, unpacked with Windows'
-   Extract All, gives `Sinter-main/Sinter-main/`: open the inner one there too.
+   the folder in VS Code and open the Claude panel. A zip can unpack one level down, such as `Sinter-main/Sinter-main/`
+   from GitHub's Download ZIP or `Sinter-<date>-<commit>/Sinter/` from `sinter.py pack`: open the inner folder.
 4. Say "set up Sinter on this machine". The session checks the machine first and changes nothing until you answer. It
    asks one thing at a time: where your projects live, VS Code, the mods (all recommended), which of Sinter's optional
    rules to keep (keeping all is recommended). Then it shows the install plan and runs it on your yes. If your Bash is
@@ -236,90 +154,50 @@ Claude Code on the web has no board.
 The same install step by step, for a machine with no session to run it or an AI session asked to follow it:
 [INSTALL.md](INSTALL.md).
 
-Updating an install made under the old name: INSTALL.md, "A machine with an older install".
-
 ## Every day
 
 - `sinter.py status`: how this machine differs from Sinter. A session start says so in one line when it does.
 - `sinter.py adopt <id>`: keep this machine's edit (copies it into Sinter). `sinter.py keep-local <path>`: this machine's
   only.
-- Update a clone: `git -C "<sinter>" pull`, then `sinter.py install` then `--apply`: bring this machine up to Sinter.
-  `--apply` refuses while a shipped file has uncommitted changes, since install copies the folder as it is: commit
-  it, or pass `--uncommitted` to send it anyway.
-- Update from a zip: rename the old Sinter folder away, unpack the new zip at the same path, then `sinter.py install`
-  then `--apply`. Unpacking over the old folder leaves deleted files behind, and the install would copy them. The
-  path matters because the install records it and the mods are read from it.
-- An update first backs up everything it replaces, to `<claude>/sinter/backup/`. A changed mod needs `/reload-plugins` in each
-  open session; a newly installed one, VS Code's "Developer: Reload Window" (or a restart of the session).
-- Every install checks itself when it is done. Its last line is `Check: pass` or `Check: FAIL`, and the lines above a
-  FAIL say what is wrong.
-- `sinter.py rollback` shows how it would undo the last install, and `sinter.py rollback --apply` undoes it. A file or
-  setting you edited since that install is kept: rollback refuses and names it. `--discard <id>` rolls that one back
-  too, and your edit stays in the backup.
+- `sinter.py rollback` shows how it would undo the last install, and `sinter.py rollback --apply` undoes it.
 
-## Updates are proven on one machine first
+## Updates
 
-One machine installs each update before the others: the machine you mark with `"canary": true` in its
-`machine.local.json`. When its install ends with `Check: pass` on a commit that is on GitHub, the install marks that
-commit as proven on the branch `good`. Put it on the shared repository with `python sinter.py publish` (a plan first,
-then `--apply`). Other machines read the shared repository.
-
-The other machines install only what that machine installed cleanly. When a clone is ahead of that, the plan says so
-and `--apply` refuses. Once that machine has installed the same commit and published it, `git fetch origin good` (or a
-plain `git pull`) lets the install go ahead. `--apply --unproven` installs it anyway, only when you mean to. A clone
-that has never fetched a `good` branch installs as before.
+Update a clone with `git -C "<sinter>" pull`, then `sinter.py install` and `sinter.py install --apply`. To update from
+a zip, rename the old Sinter folder away and unpack the new zip at the same path before you install. Each update backs
+up what it replaces and ends with `Check: pass` or `Check: FAIL`. [UPDATING.md](UPDATING.md) covers reloading changed
+mods, undoing an install, and how a release is proven on one machine before it reaches this repository.
 
 ## Keeping a project private
 
-Privacy mode checks a git repo's commits and pushes so that private names and secrets stay out of them. It is off
-unless you turn it on: with it off, Sinter installs no hooks, lists or rules for it, and commits work as they always
-have. The new-project skill asks once, right after `git init`, whether a project needs it. In a repo that already
-has history, `sessions.py privacy history` first reports what earlier commits hold, changing nothing.
-
-- `sessions.py privacy on` shows a plan, and `--apply` turns it on. It installs git hooks that check every commit and
-  push for the names on your lists, your home path, user and machine name, your global git name and email, keys and
-  secret files such as `.env`. It also sets a public name for the repo's commits, adds `temp/`, `.env` and similar
-  machine-only paths to `.gitignore`, and adds a privacy block to the project's CLAUDE.md.
-- The names lists live in your Claude folder, outside the repo: one for you (your own names, family, employer,
-  accounts, machine names) and one per project (clients, code names, colleagues). You fill them; Claude never
-  writes them. The plan shows where each one is.
-- `sessions.py check` prints a `privacy:` line saying whether the hooks are active and the lists are loaded.
-  `sessions.py privacy scan` is the project's gate: it checks the tracked files, the new commits and the hooks.
-- `sessions.py privacy off` removes the hooks and the block and keeps your lists.
-- `sessions.py privacy mark <path>` (a plan first, then `--apply`) marks a file or folder private. It is gitignored,
-  Claude's file tools are refused it, and a rule in CLAUDE.md tells Claude never to open it. Without a sandbox, which
-  is the default and the only choice on native Windows, a shell command Claude runs can still read it. On Linux and
-  macOS, Claude Code's sandbox applies the same refusal to shell commands, but Sinter has not tested that for
-  marked files yet, so do not count on it. The private-data skill covers working with such a file.
-
-To share the project, keep this repo private and publish a copy. `sessions.py privacy share` prepares it, then
-`python sinter.py publish --repo <project>`, run from the Sinter folder, puts a checked snapshot into a new shared
-repo. Invite colleagues to the shared repo. Never make the private repo public or invite anyone to it.
-
-The checks find the names on your lists and common key formats. They cannot recognise every secret, and they run
-only where these hooks are installed: a colleague's clone without them commits as before.
+Privacy mode is off unless you turn it on. It adds git hooks to a project that check every commit and push for the
+private names on your lists, your home path, keys and secret files. `sessions.py privacy on` shows a plan and
+`--apply` turns it on; `sessions.py privacy off` removes the hooks. [PRIVACY.md](PRIVACY.md) covers the name lists,
+marking a file private and publishing a checked copy of a private project.
 
 ## Removing Sinter
 
 `sinter.py uninstall` shows what would come out and changes nothing. `sinter.py uninstall --apply` removes the files
-and settings Sinter installed. It also puts back your own `CLAUDE.md` and the settings values Sinter replaced, taken from
-the backup made before the first install. That backup is never deleted. A machine installed by an older Sinter has no
-such backup. There, uninstall restores from the oldest backup only when fewer backups exist than Sinter keeps
-(`BACKUPS_KEPT` in `sinterlib/apply.py`), because then none has been pruned and the oldest is the first install's.
-Otherwise it restores nothing, only removes, and names the oldest backup so you can check it by hand. A file or setting
-you changed since the install stays, and the list names it with the path of your copy from before Sinter. Your backups and
-`<claude>/sinter/own.md` stay in `<claude>/sinter/`. The plan also lists what you remove yourself: plugins, marketplaces,
-VS Code extensions and, on Windows, the logon task that restores sessions, with the `schtasks` command that deletes it.
-In a repo with privacy hooks, run `sessions.py privacy off` before you uninstall: afterwards those hooks refuse
-every commit and push, and their message names the hook file to delete.
+and settings Sinter installed, and puts back your own `CLAUDE.md` and the settings values Sinter replaced from the
+backup made before the first install. That backup is never deleted. A file or setting you changed since the install
+stays, and the list names it with the path of your copy from before Sinter. Your backups and `<claude>/sinter/own.md`
+stay in `<claude>/sinter/`.
+
+The plan also lists what you remove yourself: plugins, marketplaces, VS Code extensions and, on Windows, the logon task
+that restores sessions, with the `schtasks` command that deletes it. In a repo with privacy hooks, run
+`sessions.py privacy off` before you uninstall: afterwards those hooks refuse every commit and push, and their message
+names the hook file to delete.
+
+A machine installed by an older Sinter has no such backup. There, uninstall restores from the oldest backup only when
+fewer backups exist than Sinter keeps (`BACKUPS_KEPT` in `sinterlib/apply.py`), because then none has been pruned and
+the oldest is the first install's. Otherwise it only removes, and names the oldest backup so you can check it by hand.
 
 ## Problems
 
-A Sinter step fails (install, a skill, a mod, a hook), or a session in any project notices work for Sinter: write it up,
-one problem each. Where the sessions skill is installed, `sessions.py raise --title "<line>" --text-file <file>` writes
-the file below and prints the command that posts it; the user runs that command. Sinter's own board shows these files
-and open issues under Needs you, and `sessions.py raised` lists them. They are reports only: nobody works on one until
-the user says so.
+When a Sinter step fails (install, a skill, a mod, a hook), or a session in any project notices work for Sinter, write
+it up, one problem each. Where the sessions skill is installed, `sessions.py raise --title "<line>" --text-file <file>`
+writes the file below and prints the command that posts it; the user runs that command. `sessions.py raised` lists
+them. They are reports only: nobody works on one until the user says so.
 
 By hand, a session writes `"<sinter>/issues/<YYYY-MM-DD>-<short name>.md"`. The folder is gitignored, so nothing
 reaches a commit. First line `# <title>`, then: the machine (its `--machine` name, OS and version, Claude Code version),
@@ -327,3 +205,15 @@ what was run, the full error text, what was expected, and any workaround in use.
 path and never posts it. The user reads the file, then posts it: on GitHub's new-issue form, or from their own terminal
 with `gh issue create --title "<title>" --body-file <file>` in a clone of Sinter, or with
 `sessions.py raised --post <file>`. Delete the file afterwards.
+
+## Read more
+
+- [guide/index.html](guide/index.html): a guided tour in a browser, also opened by `python sinter.py guide`.
+- [INSTALL.md](INSTALL.md): the install step by step, the other places Sinter runs, and machine lists.
+- [WHY.md](WHY.md): what code enforces, what is advice, what install changes, measured costs and limits.
+- [UPDATING.md](UPDATING.md): updates, rollback and proven releases.
+- [PRIVACY.md](PRIVACY.md): privacy mode for a project.
+- [mods/README.md](mods/README.md): the mods and how they are built.
+- [AGENTS.md](AGENTS.md): for AI agents other than Claude Code.
+- [chat/HOW-TO.md](chat/HOW-TO.md): the skills pack for Claude chat and Claude Code on the web.
+- [LICENSE](LICENSE): Apache License 2.0.

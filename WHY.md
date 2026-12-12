@@ -1,0 +1,90 @@
+# Is it worth installing?
+
+For a person, or an agent asked to judge this repository. The checks in the table name the file that does each one,
+so you can read it before installing anything.
+
+## What code enforces
+
+These act whatever the model decides. The first three exist because of a recorded failure.
+
+| Check | What it does | Why it exists | Where |
+| --- | --- | --- | --- |
+| Python with no program | Refused | One such tool call wrote 266 GB of error output until the disk was full (2026-09-30) | `mods/guard/hooks/rules.ts` |
+| Search over a whole drive or home folder | Refused | Three such searches ran 3 to 4 hours after their agents had ended and made every test on the machine about six times slower (2026-10-30) | `mods/guard/hooks/drivesearch.ts` |
+| Helper agent past its context cap | Warned near the cap, then its tool calls are refused | Agents ran to 313k to 335k tokens against a 250k limit that was only written in their instructions | `mods/guard/hooks/cap.ts` |
+| Shell command naming Claude's login file, history or `~/.claude.json` | Refused | Each machine denies the Read tool these files; a shell command such as `cat` would still read them | `mods/guard/hooks/claudefiles.ts` |
+| Model raising a paid spending cap (a shell line or file write touching the board's request folder or Sinter's Pi budget file other than a plain read, `sessions.py pi models budget` or `apply`) | Refused | Only the user raises a cap that moves money: the board's Set cap types the command into a terminal for the user's Enter, or they run it in their own terminal | `mods/guard/hooks/requests.ts` |
+| Conversation compacted | The handover note the model wrote beforehand is fed back in, to that conversation only | Compaction drops detail the next step needs | `hooks/compact-handoff.py` |
+| Install | Shows a plan and changes nothing until `--apply`; backs up what it replaces; ends with `Check: pass` or `Check: FAIL`; `uninstall` puts your own files back | | `sinter.py` |
+| Releases | This repository receives only versions that one test machine installed with `Check: pass` first | | `sinterlib/proven.py` |
+
+The first four need the guard mod, which loads as a Claude Code plugin. A sandboxed session that cannot load plugins
+runs without them. The guard reads the command's text: what it cannot read, such as a path held in a variable, passes.
+The context cap lets a call through when the cap's own check fails. The handover is only as good as the note the
+model wrote.
+
+Sinter's own suite holds more than 8,000 automated tests (counted 2026-12-09), in `tests/`, `skills/*/tests/` and
+`mods/*/tests/`.
+
+## What is advice
+
+The rules in `rules/` are instructions the model is asked to follow. Nothing refuses a breach unless the table above
+lists it. Some describe a way of working that you may not share. Setup lists eight and asks which to drop: which model
+and effort each agent gets, how much process work gets by its risk, writing style, programming language choice, usage
+pacing, AI credit in commits, where changeable values live, and when conversations compact. The rest are kept:
+testing, heavy work, Python use and your profile.
+
+The test runner (`skills/testing/skill/testing.py`) sits between the two. Given a path map the project keeps in
+`.claude/tests.json`, it runs only the tests a change can affect, runs the whole suite when asked with `--full`, and
+reuses a pass on unchanged code. The rules ask the model to use it and to keep the whole suite for milestones;
+nothing forces a session to call it.
+
+## What install changes
+
+Install writes into your Claude config folder: a global `CLAUDE.md` built from the rules, the skills, the hooks, an
+agent definition and settings values. It adds Sinter's plugins, where VS Code is present its extensions, and where
+the Pi coding agent is present its session extension. A Windows logon task that reopens sessions exists only if you
+ask for it. The plan lists every file and setting before anything changes, and your own `CLAUDE.md` and replaced
+settings are backed up. `uninstall` puts those back and lists what is left for you to remove: the plugins,
+marketplaces, VS Code extensions and the logon task. It needs Git, Python 3.10 or later and Claude Code. The licence
+is Apache 2.0.
+
+## What it costs
+
+Preliminary measurements, taken on the author's machine. Their methods are not in this repository yet.
+
+- Always-loaded instructions: about 9,000 tokens in a fresh session of about 63,000, of which Claude Code's own
+  tool definitions are about 35,000 (7 days of sessions to 2026-12-09, every optional rule kept, 15 fresh sessions).
+- Helper agents: each starts with the same rules, about 8,000 tokens of its 26,000 (same window).
+- Reviews: independent reviews of specs, plans and finished work took about 30% of helper-agent use, about 17% of
+  all use (7 days to 2026-12-08, six projects). The rules scale them with risk; you can run fewer.
+- Coordinator sessions: about 8% of all use (same window).
+
+No controlled comparison with plain Claude Code has been run yet. `benchmark/` (in a clone, not a zip) holds a kit
+that runs the same tasks with and without Sinter; it has no results so far.
+
+## What the session team costs and buys
+
+Sinter runs a project as a team of Claude sessions, each owning one part, with a coordinator pacing them. It does not
+promise lower token use: each session carries its own instructions, so total use can be higher than one long chat.
+
+What it buys: each session's context stays on its own part; tests, security and backups have an owner from the
+first day; you open each session once, then the coordinator passes work between them; jobs, decisions and handovers
+are recorded, so work survives restarts and new chats.
+
+Preliminary measurements suggest it holds up at size: in the 28 days to 2026-12-07 another project's 20 working
+sessions finished 789 recorded jobs, and Sinter's own 5 finished 248. That is throughput with nothing to compare it
+against, and it says nothing about quality. You can decline any session at setup; the default is the full team.
+
+## What works in a single chat
+
+The guard, the handover across compaction, the test runner, the knowledge skill and the install's plan, backup and
+uninstall need no coordinator and no second session. The board, the coordinator and work passing between sessions need
+the team.
+
+## Limits
+
+- Plugins do not load in a sandboxed session or in Claude Code on the web, so the guard is missing there, and the
+  web has no session team at all ([Where it runs](README.md#where-it-runs) in the README).
+- The session team needs you to open each session, and it uses more tokens in total than one chat.
+- The numbers above come from one machine and a few projects.

@@ -11,12 +11,14 @@ from test_setup_skill import SKILL_LIMIT  # one source: never raised
 README = ROOT / 'README.md'
 INSTALL = ROOT / 'INSTALL.md'
 AGENTS = ROOT / 'AGENTS.md'
+WHY = ROOT / 'WHY.md'  # j488: the case for installing, moved out of README
 SKILL = ROOT / '.claude' / 'skills' / 'setup-sinter' / 'SKILL.md'
 ELSEWHERE = SKILL.with_name('elsewhere.md')  # the setup skill's side file: session started outside the Sinter folder
-PUBLIC_TEXTS: list[Path] = [README, INSTALL, SKILL, ELSEWHERE]
+PUBLIC_TEXTS: list[Path] = [README, WHY, INSTALL, SKILL, ELSEWHERE]
 
 AGENTS_HEADING = '## For an AI agent asked to install Sinter'
 WORTH_HEADING = '## Is it worth installing?'  # j405 R2: reasons before procedure; the agents block follows it
+WHY_TITLE = '# Is it worth installing?'  # j488: WHY.md's title; README's short section links to it
 ASK_PHRASES = ('ask the user where', 'before cloning', 'never pick')
 HEADLESS_PHRASE = 'stop before cloning'
 CREDENTIALS_RE = re.compile(r'never reads?\b[^.\n]*\bcredential', re.I)
@@ -246,7 +248,7 @@ def test_elsewhere_names_the_resolution_and_the_sandbox_stop():
 
 
 # j387: install-facing texts recommend the full set, state its value once, name the Desktop Code tab and the board.
-VALUE_HEADING = 'What the session team costs and buys'  # matched by text: a `###` under WORTH_HEADING (j405 R1)
+VALUE_HEADING = 'What the session team costs and buys'  # matched by text: a `##` in WHY.md (j405 R1, j488)
 WORTH_SUBHEADINGS = ('What code enforces', 'What is advice', 'What install changes', 'What it costs', VALUE_HEADING,
                      'What works in a single chat', 'Limits')
 BOARD_PAGE = '.claude/session-roles/dashboard/index.html'
@@ -262,28 +264,34 @@ def readme_section(heading: str) -> str:
     return README.read_text(encoding='utf-8').split('\n' + heading + '\n')[1].split('\n## ')[0].strip()
 
 
-def readme_titled(title: str) -> str:
-    """The README section whose heading, at any level, reads `title`, up to the next heading of any level."""
-    lines = README.read_text(encoding='utf-8').splitlines()
+def titled(title: str, path: Path = README) -> str:
+    """The section of `path` whose heading, at any level, reads `title`, up to the next heading of any level."""
+    lines = path.read_text(encoding='utf-8').splitlines()
     start = next(index for index, line in enumerate(lines) if line.startswith('#') and line.lstrip('#').strip() == title)
     end = next((index for index in range(start + 1, len(lines)) if lines[index].startswith('#')), len(lines))
     return '\n'.join(lines[start + 1:end]).strip()
 
 
-def test_readme_worth_section_holds_its_seven_subheadings_in_order():
-    worth = readme_section(WORTH_HEADING)
-    found = [line[4:].strip() for line in worth.splitlines() if line.startswith('### ')]
+def test_why_md_holds_the_seven_worth_subheadings_in_order():
+    lines = WHY.read_text(encoding='utf-8').splitlines()
+    assert lines[0] == WHY_TITLE, lines[0]
+    found = [line[3:].strip() for line in lines if line.startswith('## ')]
     assert found == list(WORTH_SUBHEADINGS), found
 
 
+def test_readme_worth_section_links_why_md():
+    assert '[WHY.md](WHY.md)' in readme_section(WORTH_HEADING)
+
+
 def test_readme_names_no_owner_or_home_pc():
-    readme = one_line(README.read_text(encoding='utf-8')).casefold()
-    for phrase in ('the owner', 'home pc'):
-        assert phrase not in readme, phrase
+    for path in (README, WHY):
+        text = one_line(path.read_text(encoding='utf-8')).casefold()
+        for phrase in ('the owner', 'home pc'):
+            assert phrase not in text, (path.name, phrase)
 
 
-def test_readme_value_section_has_dated_preliminary_numbers():
-    section = readme_titled(VALUE_HEADING)
+def test_why_md_value_section_has_dated_preliminary_numbers():
+    section = titled(VALUE_HEADING, WHY)
     joined = one_line(section)
     for phrase in ('does not promise lower token use', 'Preliminary measurements suggest', '2026-12-07',
                    'You can decline any session'):
@@ -323,7 +331,7 @@ def test_board_sentence_where_agents_look():
 
 
 def test_agents_md_points_to_the_value_section():
-    assert VALUE_HEADING in one_line(AGENTS.read_text(encoding='utf-8'))
+    assert f'WHY.md, "{VALUE_HEADING}"' in one_line(AGENTS.read_text(encoding='utf-8'))
 
 
 def test_install_names_the_core_pieces_to_keep():

@@ -71,7 +71,7 @@ README_PATH = re.compile(r'(?<![\w/.<"{-])((?:docs|machines|rules|mods|settings|
 
 def test_every_repo_path_the_readme_names_is_in_the_zip(tmp_path):
     # j786 review M8: a zip colleague follows README's pointers; the real README and .gitattributes, real git archive
-    readme = ''.join((ROOT / name).read_text(encoding='utf-8') for name in ('README.md', 'INSTALL.md'))
+    readme = ''.join((ROOT / name).read_text(encoding='utf-8') for name in ('README.md', 'WHY.md', 'INSTALL.md'))
     named = sorted({rel for rel in README_PATH.findall(readme) if (ROOT / rel).is_file()})
     assert 'docs/linux-team-sandbox.md' in named
     folder = tmp_path / 'Sinter'

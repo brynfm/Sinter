@@ -5,7 +5,7 @@ for setup (SKILL.md §6). `sessions.py` is the script beside this file, run as S
 
 Default, every path: the full set. The coordinator (registered; its mod where it loads), the core sessions
 (coordinator, project manager, tests, security, backup; workspace style: one set for the folder), the stack's roles
-with work now, the board. The session set is not a method choice: never trimmed for cost (why: Sinter's README,
+with work now, the board. The session set is not a method choice: never trimmed for cost (why: Sinter's WHY.md,
 "What the session team costs and buys"). The user may decline any piece: `sessions.py decline <role>` records it
 (`decline --undo <role>` takes it back) and `ready` shows it; never recommend a decline; a declined role is never
 re-offered unless they ask. Asked for one session with agents: say what it loses (that README section), then set

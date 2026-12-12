@@ -10,8 +10,8 @@ from sinterlib.config import Refusal
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = 'README.md'
-SECTIONS = ['Every day', 'Install', 'Is it worth installing?', 'Removing Sinter', 'Updates are proven on one machine first',
-            'Using it', 'What is in it', 'What it gives you', 'Where it runs']
+SECTIONS = ['Every day', 'Install', 'Is it worth installing?', 'Removing Sinter', 'Updates', 'Using it', 'What is in it',
+            'What it gives you', 'Where it runs']  # j488: 'Updates are proven on one machine first' -> UPDATING.md
 
 
 def refusal_for(text, **options):

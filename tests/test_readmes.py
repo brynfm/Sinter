@@ -76,9 +76,16 @@ def test_install_md_has_a_claude_chat_section_pointing_at_the_pack():
 
 
 def privacy_section() -> str:
-    """The README's privacy section, whitespace collapsed."""
-    text = (ROOT / 'README.md').read_text(encoding='utf-8')
-    return ' '.join(text.split('## Keeping a project private\n', 1)[1].split('\n## ', 1)[0].split())
+    """PRIVACY.md (j488: moved from README's privacy section), title left out, whitespace collapsed."""
+    text = (ROOT / 'PRIVACY.md').read_text(encoding='utf-8')
+    return ' '.join(text.split('# Keeping a project private\n', 1)[1].split())
+
+
+def test_readme_privacy_section_links_privacy_md():
+    readme = (ROOT / 'README.md').read_text(encoding='utf-8')
+    short = section(readme, 'Keeping a project private')
+    assert '[PRIVACY.md](PRIVACY.md)' in short and 'sessions.py privacy on' in short
+    assert not sandbox_promises(' '.join(short.split()))
 
 
 def sandbox_promises(section: str) -> list:

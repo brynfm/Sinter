@@ -12,7 +12,7 @@ SKILL_LIMIT = 13798  # characters: the skill loads whole on every setup; detail 
 OTHER_FLAGS = {'--dry-run', '--task', '--config', '--scope', '--part', '--publish', '--loop', '--title', '--body-file', '--install',
                '--text-file', '--post', '--strict', '--user-data-dir',  # --user-data-dir: VS Code's (INSTALL.md second account)
                '--version',  # `claude --version` (AGENTS.md: is Claude Code here)
-               '--full',  # testing.py's (README "What is advice")
+               '--full',  # testing.py's (WHY.md "What is advice")
                '--hook'}  # sessions.py's, in INSTALL.md's generated hook table
 SKILL_OTHER_FLAGS = {'--version', '--remove-extension'}  # `py -3 --version`; never offered (an `extra` is theirs)
 
@@ -112,7 +112,8 @@ def named_flags_and_commands(text: str) -> tuple[set, set]:
 
 def test_every_sinter_flag_the_readme_names_exists():
     flags, commands = named_flags_and_commands(''.join((ROOT / name).read_text(encoding='utf-8')
-                                                       for name in ('README.md', 'INSTALL.md', 'AGENTS.md')))
+                                                       for name in ('README.md', 'WHY.md', 'UPDATING.md', 'PRIVACY.md',
+                                                                    'INSTALL.md', 'AGENTS.md')))
     assert {'--machine-file', '--root', '--apply', '--discard'} <= flags
     assert flags - OTHER_FLAGS - sinter_flags() == set()
     assert commands and commands <= sinter_commands(), commands - sinter_commands()
@@ -171,7 +172,7 @@ def test_every_path_after_keep_local_is_quoted():
     assert 'keep-local "<path>"' in skill_text() and 'keep-local <path>' not in skill_text()
 
 
-SHIPPED_TEXT = ['README.md', 'INSTALL.md', 'AGENTS.md', '.claude', 'skills', 'mods', 'rules', 'docs/linux-team-sandbox.md']
+SHIPPED_TEXT = ['README.md', 'WHY.md', 'UPDATING.md', 'PRIVACY.md', 'INSTALL.md', 'AGENTS.md', '.claude', 'skills', 'mods', 'rules', 'docs/linux-team-sandbox.md']
 
 
 def test_no_shipped_text_puts_sinter_under_the_projects_folder():
@@ -259,8 +260,8 @@ def test_the_agents_rule_is_a_preference_setup_offers_to_drop():
     offered, kept = preferences.split('Kept without asking', 1)
     assert '- `agents`:' in step(4) and '`agents`' in offered and '`agents`' not in kept, preferences
     assert 'the eight below' in preferences
-    readme = ' '.join((ROOT / 'README.md').read_text(encoding='utf-8').split())
-    assert 'Setup lists eight and asks which to drop' in readme and 'which model and effort each agent gets' in readme
+    why = ' '.join((ROOT / 'WHY.md').read_text(encoding='utf-8').split())  # j488: README's case moved there
+    assert 'Setup lists eight and asks which to drop' in why and 'which model and effort each agent gets' in why
 
 def test_reload_is_per_surface():
     after = ' '.join(step(6).split())
@@ -269,7 +270,7 @@ def test_reload_is_per_surface():
 
 def test_end_points_to_the_value_the_board_and_a_first_project():
     end = ' '.join(step(7).split())
-    for phrase in ('What the session team costs and buys', '.claude/session-roles/dashboard/index.html',
+    for phrase in ('WHY.md, "What the session team costs and buys"', '.claude/session-roles/dashboard/index.html',
                    'never build another', '"new project"', 'empty folder'):
         assert phrase in end, phrase
 

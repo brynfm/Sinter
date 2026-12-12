@@ -17,9 +17,11 @@ def test_readme_clone_step_is_public():
     assert 'collaborator' not in readme and 'private repository' not in readme
 
 
-def test_readme_home_machine_section_publishes_and_never_pushes_good():
-    section = one_line(text_of('README.md').split('\n## Updates are proven on one machine first\n')[1].split('\n## ')[0])
-    assert 'python sinter.py publish' in section and 'shared repository' in section
+def test_updating_home_machine_section_publishes_and_never_pushes_good():
+    # j488: moved from README to UPDATING.md; a public reader's word for the repository other machines read
+    section = one_line(text_of('UPDATING.md').split('\n## Updates are proven on one machine first\n')[1].split('\n## ')[0])
+    assert 'python sinter.py publish' in section and 'public repository' in section
+    assert '[UPDATING.md](UPDATING.md)' in text_of('README.md')
     assert 'git push origin good' not in section and 'shared `good`' not in section
 
 

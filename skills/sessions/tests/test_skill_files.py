@@ -671,7 +671,7 @@ def test_setup_defaults_to_the_coordinator_and_points_to_the_value_and_the_board
         assert gone not in skill and gone not in onboarding
     assert '`${CLAUDE_SKILL_DIR}/onboarding.md`' in skill
     assert BOARD_LINE in skill
-    assert '"What the session team costs and buys"' in skill and 'never trimmed for cost' in skill
+    assert 'Sinter\'s WHY.md, "What the session team costs and buys"' in skill and 'never trimmed for cost' in skill
     for line in ('The first setup writes the coordinator section', 'register --note "<...>" --coordinator',
                  '`sessions.py decline <role>`', 'never re-offered unless they ask', '`sessions.py ready`',
                  '`sessions.py board --publish --loop`', '`--role coordinator|pm|tests|security|backup`',

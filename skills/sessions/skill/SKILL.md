@@ -113,7 +113,7 @@ The first line must stand alone: the preview shows only it. Carry all the receiv
 
 ## 6. Setup
 
-Not set up, `sessions.py ready` fails, or `sessions.py check` flags the agreement: read `${CLAUDE_SKILL_DIR}/onboarding.md` now. Default = the full set (coordinator, core sessions, board); never trimmed for cost (why: Sinter's README, "What the session team costs and buys").
+Not set up, `sessions.py ready` fails, or `sessions.py check` flags the agreement: read `${CLAUDE_SKILL_DIR}/onboarding.md` now. Default = the full set (coordinator, core sessions, board); never trimmed for cost (why: Sinter's WHY.md, "What the session team costs and buys").
 
 Board = `<project>/.claude/session-roles/dashboard/index.html` (workspace style: the folder's), written by the coordinator; VS Code shows it in Sinter's side bar, elsewhere open it in a browser; never build another.
 

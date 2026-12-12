@@ -36,7 +36,7 @@ by path, follow it, `<sinter>` = the clone; or the user opens Claude Code in the
 machine". Step refused -> give the user the one command; never route around.
 Headless -> stop after the plan. Web (`CLAUDE_CODE_REMOTE=true`): INSTALL.md, "Claude Code cloud sessions". Desktop
 Code tab = Claude Code.
-- Default: full install and session team (why: README, "What the session team costs and buys"); user may decline a
+- Default: full install and session team (why: WHY.md, "What the session team costs and buys"); user may decline a
   piece; never trim for cost.
 - Board = `<project>/.claude/session-roles/dashboard/index.html`, written by the coordinator; VS Code side bar, else
   browser; web: none; never build another.
