@@ -301,5 +301,7 @@ def test_join_commit_has_the_sinter_identity_and_no_signature(lines):
     code, out = join_lines.join(home, apply=True, fetch=False, cited_roots=[])
     assert code == 0, out
     merged = git(home, 'rev-parse', 'refs/heads/main')
-    assert git(home, 'log', '-1', '--format=%an <%ae>|%cn <%ce>', merged) == f'{join_lines.IDENTITY}|{join_lines.IDENTITY}'
+    assert join_lines.DEV_IDENTITY == 'Sinter <sinter@example.invalid>'  # j489 D10: dev commits unchanged (j214 D4)
+    who = join_lines.DEV_IDENTITY
+    assert git(home, 'log', '-1', '--format=%an <%ae>|%cn <%ce>', merged) == f'{who}|{who}'
     assert 'gpgsig' not in git(home, 'cat-file', 'commit', merged)

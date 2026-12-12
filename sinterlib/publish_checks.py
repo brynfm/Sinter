@@ -25,7 +25,7 @@ from typing import Any
 from sinterlib.config import Refusal
 from sinterlib.old_names import OLD_PUBLIC_TERMS, OLD_PUBLISH_PERSON
 
-IDENTITY = 'Sinter <sinter@example.invalid>'
+IDENTITY = 'brynfm <26072972+brynfm@users.noreply.github.com>'  # every public commit's (= j489 rebuilt history)
 PUBLISHED_FROM = 'Published-from: '
 ATTRIBUTE = 'publish-ignore'
 PROJECT_CONFIG = '.claude/privacy.json'  # a shared project's privacy config: never shipped by `--repo` (casefolded)
@@ -45,13 +45,21 @@ PUBLISHED_LINE = re.compile(rb'Published-from: [0-9a-f]{40}')
 # Last commit before the rename (set at rebase). Publish commits made under the old identity are genuine only when
 # their Published-from source is this commit or an ancestor; None -> the old identity is refused (fails closed).
 PRE_SINTER_COMMIT: str | None = '09e36a6e21324ed0fdef0b8ce76ea2d16ba4be56'
+# j214 D1: the rebuilt public tip (j489). It and its ancestors pass C6, C7 and the audit's C5 though no publish
+# commits; their content is still audited. None -> none accepted (fails closed). Once set, never back to None (C6
+# would refuse every rebuilt commit), the old-identity removal follow-up included. Set with REBUILT_FIXTURE_BLOBS only.
+REBUILT_TIP: str | None = None
+# Handover blob ids of j489's reviewed C3 accepts: in a rebuilt commit the audit notes them; anywhere else C3 fails.
+REBUILT_FIXTURE_BLOBS: frozenset[str] = frozenset()
 # Inherited variables that would point git at another repo, index, object store or attribute source.
 DROPPED_VARIABLES = {'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
                      'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_ATTR_SOURCE', 'GIT_EXTERNAL_DIFF'}
 # The temp index stays one plain file: no split index, untracked cache, fsmonitor or sparse index.
 INDEX_CONFIGS = ('core.splitIndex=false', 'core.untrackedCache=false', 'core.fsmonitor=false', 'index.sparse=false')
-PUBLIC_TERMS = {'sinter', 'sinter@example.invalid'}  # the publish identity: in every shared commit by design
-FORMER_PUBLIC_TERMS = OLD_PUBLIC_TERMS  # the old publish identity: still in every shared commit from before
+# The publish identity's name and email: in every public commit by design (j214 I1: also the public URL's owner).
+PUBLIC_TERMS = frozenset(part.lower() for part in re.fullmatch(r'(.*) <(.*)>', IDENTITY).groups())
+# Earlier publish identities, still in older commits; the second is also the dev repo's own git identity.
+FORMER_PUBLIC_TERMS = OLD_PUBLIC_TERMS | {'sinter', 'sinter@example.invalid'}
 TEXT, ZIP, GZIP, BINARY, UNREADABLE = 'text', 'zip', 'gzip', 'other binary', 'unreadable archive'
 COLLEAGUE_DOCS = frozenset({'docs/linux-team-sandbox.md'})  # the -publish-ignore paths
 # Owner-docs areas (root .gitattributes marks them): a path here, outside COLLEAGUE_DOCS, not ignored -> refuse.
@@ -290,6 +298,21 @@ def _source_before_boundary(repo: Path, sources: list[bytes]) -> bool:
     return True
 
 
+def rebuilt_commits(repo: Path, tip: str | None) -> frozenset[str]:
+    """REBUILT_TIP and its ancestry when it exists and is `tip` or an ancestor of it; else (unset, missing, off tip's
+    history, a git failure) empty: nothing waived. Three git calls, replace refs off (run_git)."""
+    boundary = REBUILT_TIP
+    if not tip or not boundary or not FULL_HASH.fullmatch(boundary):
+        return frozenset()
+    try:
+        if _decode(run_git(repo, 'rev-parse', '--verify', '--quiet', f'{boundary}^{{commit}}')).strip() != boundary:
+            return frozenset()
+        run_git(repo, 'merge-base', '--is-ancestor', boundary, f'{_revision(tip)}^{{commit}}')
+        return frozenset(_decode(run_git(repo, 'rev-list', boundary, '--')).split())
+    except Refusal:  # exit 1 = missing or not an ancestor; 128 = an object is missing
+        return frozenset()
+
+
 def publish_identity_ok(repo: Path, raw: bytes, identity: str = IDENTITY) -> bool:
     """A publish commit's raw bytes: author and committer both `identity` at +0000 (always), or, for Sinter's own
     identity only, both the old one when every Published-from source is at or before PRE_SINTER_COMMIT; and a
@@ -344,11 +367,12 @@ def top_level(o: Outgoing) -> list[str]:
 
 def top_level_known(o: Outgoing, new_top: list[str], *, names: Sequence[str] = (),
                     terms: Sequence[tuple[str, str]] = ()) -> list[str]:
-    """C1b: a top-level entry the shared tip lacks needs naming (`--new-top`); first publish -> pass. Reasons masked."""
+    """C1b: a top-level entry the published tip lacks needs naming (`--new-top`); first publish -> pass. Reasons
+    masked."""
     if o.shared_tip is None:
         return []
     known = {entry.path for entry in _entries(o.repo, o.shared_tip, recursive=False)}
-    return mask_reasons([f'C1b {name}: new top-level entry, not in the shared tip; name it with --new-top {name}'
+    return mask_reasons([f'C1b {name}: new top-level entry, not in the published tip; name it with --new-top {name}'
                          for name in top_level(o) if name not in known and name not in new_top], names, terms)
 
 
@@ -610,7 +634,8 @@ def content_clean(o: Outgoing, names: list[str], terms: list[tuple[str, str]], a
         if state == UNREADABLE:  # content no check read: refused whatever the binary rule or allow list says
             c2.append(f'C2 {where}: archive not fully readable')
         elif state == BINARY and binary_rule and shared.get(entry.path) != entry.object and not allowed:
-            c2.append(f'C2 {where}: other binary, new or changed since the shared tip; allow with --allow-binary {where}')
+            c2.append(f'C2 {where}: other binary, new or changed since the published tip; allow with '
+                      f'--allow-binary {where}')
     add('message', list(_findings(scanner, o.message, lists)))
     return (list(dict.fromkeys(_shown(reason, scanner, lists) for reason in c2)),
             list(dict.fromkeys(_shown(reason, scanner, lists) for reason in c3)))
@@ -638,7 +663,7 @@ def _identity_reasons(o: Outgoing) -> list[str]:
     if not FULL_HASH.fullmatch(o.good):
         return ['C5 good: not a full hash']
     if o.shared_tip is not None and not FULL_HASH.fullmatch(o.shared_tip):
-        return ['C5 shared tip: not a full hash']  # a ref name here would only ever fail as "parent line differs"
+        return ['C5 published tip: not a full hash']  # a ref name here would only ever fail as "parent line differs"
     message = publish_message(o.now, o.good)
     reasons = [] if o.message == message else ['C5 message: not the publish message for now and good']
     raw = _raw_commit(o.repo, o.new)
@@ -672,8 +697,8 @@ def _identity_reasons(o: Outgoing) -> list[str]:
 
 def reach_only_publish(o: Outgoing, *, names: Sequence[str] = (),
                        terms: Sequence[tuple[str, str]] = ()) -> list[str]:
-    """C6: new reaches only the shared tip's history plus itself, and every commit in it is a publish commit.
-    Reasons masked."""
+    """C6: new reaches only the published tip's history plus itself, and every commit in it is a publish commit or,
+    on Sinter's path only, a rebuilt one (`rebuilt_commits`). Reasons masked."""
     return mask_reasons(_reach_reasons(o), names, terms)
 
 
@@ -682,22 +707,25 @@ def _reach_reasons(o: Outgoing) -> list[str]:
     reached = _decode(run_git(o.repo, 'rev-list', new, '--')).split()
     before = _decode(run_git(o.repo, 'rev-list', _revision(o.shared_tip), '--')).split() if o.shared_tip else []
     expected = set(before) | {new}
-    reasons = [f'C6 commit {commit}: reachable from new, not from the shared tip'
+    reasons = [f'C6 commit {commit}: reachable from new, not from the published tip'
                for commit in reached if commit not in expected]
-    reasons += [f"C6 commit {commit}: in the shared tip's history, not reachable from new"
+    reasons += [f"C6 commit {commit}: in the published tip's history, not reachable from new"
                 for commit in before if commit not in set(reached)]
-    raws = _objects(o.repo, reached, 'commit')
+    rebuilt = rebuilt_commits(o.repo, o.shared_tip) if o.identity == IDENTITY else frozenset()
+    raws = _objects(o.repo, [commit for commit in reached if commit not in rebuilt], 'commit')
     reasons += [f'C6 commit {commit}: not a publish commit' for commit in reached
-                if not publish_identity_ok(o.repo, raws[commit], o.identity)]
+                if commit not in rebuilt and not publish_identity_ok(o.repo, raws[commit], o.identity)]
     return reasons
 
 
 def tip_is_publish(repo: Path, tip: str | None, *, names: Sequence[str] = (),
                    terms: Sequence[tuple[str, str]] = (), identity: str = IDENTITY) -> list[str]:
-    """C7: the shared tip, when there is one, is a publish commit (made by `identity`). Reasons masked."""
-    if tip is None or is_publish_commit(repo, tip, identity):
+    """C7: the published tip, when there is one, is a publish commit (made by `identity`) or, on Sinter's path only,
+    exactly REBUILT_TIP. Reasons masked."""
+    if tip is None or (identity == IDENTITY and tip == REBUILT_TIP and tip in rebuilt_commits(repo, tip)) \
+            or is_publish_commit(repo, tip, identity):
         return []
-    return mask_reasons([f'C7 shared tip {tip}: not a publish commit'], names, terms)
+    return mask_reasons([f'C7 published tip {tip}: not a publish commit'], names, terms)
 
 
 def run_time_terms(env: Mapping[str, str], repo: Path, urls: list[str]) -> list[tuple[str, str]]:

@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 NOW = datetime(2026, 11, 27, 9, 30, 15, tzinfo=timezone.utc)
 EPOCH = int(NOW.timestamp())
 STAMP = '2026-11-27 09:30Z'
-PERSON = 'Sinter <sinter@example.invalid>'
+PERSON = checks.IDENTITY  # never a literal here (j214: the main repo's IDENTITY is checked by the replace tool)
 GITHUB = 'ghp_' + 'a' * 36
 BACKSLASH = chr(92)  # no backslash literal: written test text has lost them before
 NAMES = ['zebulon', '~quiddle']
@@ -283,7 +283,7 @@ def test_c1b_new_top_refused_unless_named(repo):
     o = outgoing(repo, commit(repo, {'newdir/file.txt': 'new\n'}), shared_tip=first.new)
     assert 'newdir' in checks.top_level(o) and 'README.md' in checks.top_level(o)
     assert checks.top_level_known(o, []) == [
-        'C1b newdir: new top-level entry, not in the shared tip; name it with --new-top newdir']
+        'C1b newdir: new top-level entry, not in the published tip; name it with --new-top newdir']
     assert checks.top_level_known(o, ['newdir']) == []
 
 
@@ -311,7 +311,7 @@ def test_c2_name_in_member_name(repo):
 
 def test_c2_binary_member_makes_archive_binary(repo):
     o = outgoing(repo, commit(repo, {'pack.zip': zipped({'image.bin': IMAGE, 'read.txt': 'clean\n'})}))
-    reason = 'C2 pack.zip: other binary, new or changed since the shared tip; allow with --allow-binary pack.zip'
+    reason = 'C2 pack.zip: other binary, new or changed since the published tip; allow with --allow-binary pack.zip'
     assert reason in clean(o)[0]
     assert reason not in clean(o, allow=['pack.zip'])[0]
 
@@ -353,7 +353,7 @@ def test_c2_missing_list_refused(repo):
 
 
 def test_c2_unknown_binary_refused_unless_allowed(repo):
-    reason = 'C2 img.bin: other binary, new or changed since the shared tip; allow with --allow-binary img.bin'
+    reason = 'C2 img.bin: other binary, new or changed since the published tip; allow with --allow-binary img.bin'
     first = outgoing(repo, commit(repo, {'img.bin': IMAGE}))
     assert reason in clean(first)[0]
     assert reason not in clean(first, allow=['img.bin'])[0]
@@ -427,15 +427,15 @@ def test_c6_private_commit_reachable_refused(repo):
     assert checks.reach_only_publish(outgoing(repo, good)) == []  # first publish
     stray = replace(outgoing(repo, good, shared_tip=private), shared_tip=publish_root)
     reasons = checks.reach_only_publish(stray)
-    assert f'C6 commit {private}: reachable from new, not from the shared tip' in reasons
-    assert f"C6 commit {publish_root}: in the shared tip's history, not reachable from new" in reasons
+    assert f'C6 commit {private}: reachable from new, not from the published tip' in reasons
+    assert f"C6 commit {publish_root}: in the published tip's history, not reachable from new" in reasons
 
 
 def test_c7_foreign_tip_refused(repo):
     good = head(repo)
     tree, _ = checks.build_tree(repo, good)
     foreign = raw_commit(repo, tree, offset='+0100', message='ordinary work\n')
-    assert checks.tip_is_publish(repo, foreign) == [f'C7 shared tip {foreign}: not a publish commit']
+    assert checks.tip_is_publish(repo, foreign) == [f'C7 published tip {foreign}: not a publish commit']
     assert not checks.is_publish_commit(repo, foreign)
     publish = raw_commit(repo, tree, message=publish_message(good))
     assert checks.is_publish_commit(repo, publish)
@@ -558,7 +558,7 @@ def test_build_tree_refuses_empty_ignored_set_with_owner_docs(repo):
 def test_c5_shared_tip_not_a_full_hash(repo):
     o = outgoing(repo, head(repo))
     reasons = checks.identity_exact(replace(o, shared_tip='refs/sinter/shared/main'))
-    assert reasons == ['C5 shared tip: not a full hash']
+    assert reasons == ['C5 published tip: not a full hash']
 
 
 def test_mask_reasons_masks_names_terms_and_keys():
@@ -576,7 +576,7 @@ def test_every_check_masks_its_reasons(repo):
     assert 'C1 ***-dir/notes.txt: in good, missing from the outgoing tree' in c1
     built = outgoing(repo, good, shared_tip=first.new)
     c1b = checks.top_level_known(built, [], names=NAMES)
-    assert 'C1b ***-dir: new top-level entry, not in the shared tip; name it with --new-top ***-dir' in c1b
+    assert 'C1b ***-dir: new top-level entry, not in the published tip; name it with --new-top ***-dir' in c1b
     reasons = (c1 + c1b + checks.identity_exact(o, names=NAMES) + checks.reach_only_publish(o, names=NAMES)
                + checks.tip_is_publish(repo, first.new, names=NAMES))
     for reason in reasons:
@@ -770,4 +770,104 @@ def test_c6_old_identity_history_allowed_before_boundary_only(repo, neutral_peop
     later = chain('NewP <newp@example.invalid>', after, late)
     o = replace(o, new=later, shared_tip=late)
     assert checks.reach_only_publish(o) == [f'C6 commit {late}: not a publish commit']
-    assert checks.tip_is_publish(repo, late) == [f'C7 shared tip {late}: not a publish commit']
+    assert checks.tip_is_publish(repo, late) == [f'C7 published tip {late}: not a publish commit']
+
+
+def test_public_terms_follow_the_identity():
+    """j214 I1: the publish identity's name and email are in every public commit by design; the dev repo's identity
+    stays dropped too (it is many machines' git name)."""
+    name, email = re.fullmatch(r'(.*) <(.*)>', checks.IDENTITY).groups()
+    assert checks.PUBLIC_TERMS == {name.lower(), email.lower()}
+    assert {'sinter', 'sinter@example.invalid'} <= checks.FORMER_PUBLIC_TERMS
+
+
+def test_a_url_owner_equal_to_the_identity_name_is_no_term(repo):
+    """j214 I1: the public URL's owner is the identity's own login: dropped from C2 terms; any other owner stays one."""
+    owner = checks.IDENTITY.split(' <')[0]
+    urls = [f'https://github.com/{owner}/kit.git', 'https://github.com/zarnwick/kit.git']
+    terms = checks.run_time_terms({}, repo, urls)
+    assert [value for kind, value in terms if kind == 'url owner'] == ['zarnwick'], terms
+
+
+# j214 D1/D2: the rebuilt public history (REBUILT_TIP) accepted on Sinter's path only; its content is still audited.
+REBUILT_PERSON = 'Rebuilt Person <rebuilt@example.invalid>'  # j489's rebuilt commits: +0100, no Published-from line
+
+
+def rebuilt_chain(repo):
+    """(first, tip): two rebuilt-shaped commits on the template tree, neither a publish commit."""
+    tree = text(repo, 'rev-parse', 'HEAD^{tree}')
+
+    def made(parent, message):
+        lines = [f'tree {tree}', *([f'parent {parent}'] if parent else []),
+                 f'author {REBUILT_PERSON} {EPOCH} +0100', f'committer {REBUILT_PERSON} {EPOCH} +0100']
+        return stored(repo, ('\n'.join(lines) + '\n\n' + message + '\n').encode())
+    first = made(None, 'rebuilt one')
+    return first, made(first, 'rebuilt two')
+
+
+def on_top(repo, parent, *, person=PERSON, published=True):
+    """A commit on `parent`, publish-shaped unless `published` is False (no Published-from line)."""
+    good = head(repo)
+    tree = text(repo, 'rev-parse', 'HEAD^{tree}')
+    message = publish_message(good) if published else 'made by hand\n'
+    lines = [f'tree {tree}', f'parent {parent}', f'author {person} {EPOCH} +0000', f'committer {person} {EPOCH} +0000']
+    return stored(repo, ('\n'.join(lines) + '\n\n' + message).encode())
+
+
+def reach(repo, tip, new, identity=PERSON):
+    good = head(repo)
+    o = checks.Outgoing(repo=repo, new=new, good=good, shared_tip=tip, ignored=frozenset(),
+                        message=publish_message(good), now=NOW, identity=identity)
+    return checks.reach_only_publish(o)
+
+
+def not_publish(*commits):
+    return [f'C6 commit {commit}: not a publish commit' for commit in commits]
+
+
+def test_rebuilt_constants_unset_or_full_hashes():
+    assert checks.REBUILT_TIP is None or checks.FULL_HASH.fullmatch(checks.REBUILT_TIP)
+    assert all(checks.FULL_HASH.fullmatch(blob) for blob in checks.REBUILT_FIXTURE_BLOBS)
+
+
+def test_c7_accepts_the_rebuilt_tip_alone(repo, monkeypatch):
+    first, tip = rebuilt_chain(repo)
+    assert checks.tip_is_publish(repo, tip) == [f'C7 published tip {tip}: not a publish commit']  # unset: none
+    monkeypatch.setattr(checks, 'REBUILT_TIP', tip)
+    assert checks.tip_is_publish(repo, tip) == []
+    assert checks.tip_is_publish(repo, first) == [f'C7 published tip {first}: not a publish commit']  # behind it
+    assert checks.rebuilt_commits(repo, first) == frozenset()  # the boundary is not on that history
+    assert checks.rebuilt_commits(repo, tip) == frozenset({first, tip})
+
+
+def test_c6_passes_a_publish_commit_on_the_rebuilt_chain(repo, monkeypatch):
+    first, tip = rebuilt_chain(repo)
+    new = on_top(repo, tip)
+    assert reach(repo, tip, new) == not_publish(tip, first)  # unset: fails closed
+    monkeypatch.setattr(checks, 'REBUILT_TIP', tip)
+    assert reach(repo, tip, new) == []
+
+
+def test_c6_refuses_a_non_publish_commit_after_the_boundary(repo, monkeypatch):
+    first, tip = rebuilt_chain(repo)
+    monkeypatch.setattr(checks, 'REBUILT_TIP', tip)
+    for stray in (on_top(repo, tip, person=REBUILT_PERSON, published=False),  # rebuilt-shaped, past the boundary
+                  on_top(repo, tip, published=False)):  # the publish identity without a Published-from line: forged
+        assert reach(repo, stray, on_top(repo, stray)) == not_publish(stray), stray
+        assert checks.tip_is_publish(repo, stray) == [f'C7 published tip {stray}: not a publish commit']
+
+
+def test_a_missing_rebuilt_tip_object_waives_nothing(repo, monkeypatch):
+    first, tip = rebuilt_chain(repo)
+    monkeypatch.setattr(checks, 'REBUILT_TIP', 'f' * 40)
+    assert reach(repo, tip, on_top(repo, tip)) == not_publish(tip, first)
+    assert checks.tip_is_publish(repo, tip) == [f'C7 published tip {tip}: not a publish commit']
+    assert checks.rebuilt_commits(repo, tip) == frozenset()
+
+
+def test_rebuilt_waivers_are_off_on_the_repo_path(repo, monkeypatch):
+    first, tip = rebuilt_chain(repo)
+    monkeypatch.setattr(checks, 'REBUILT_TIP', tip)
+    project = 'Project Person <project@example.invalid>'
+    assert reach(repo, tip, on_top(repo, tip, person=project), identity=project) == not_publish(tip, first)
+    assert checks.tip_is_publish(repo, tip, identity=project) == [f'C7 published tip {tip}: not a publish commit']

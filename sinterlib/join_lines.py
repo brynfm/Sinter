@@ -12,7 +12,6 @@ from pathlib import Path
 
 from sinterlib import process
 from sinterlib.config import Refusal
-from sinterlib.publish_checks import IDENTITY  # the private repo's one identity too (home resolves it)
 
 MESSAGE = 'Join the two main lines (j205 D1): local main and origin/main hold the same tree'
 MAIN, ORIGIN_MAIN, GOOD = 'refs/heads/main', 'refs/remotes/origin/main', 'refs/heads/good'
@@ -20,6 +19,7 @@ FETCH_TIMEOUT = 120.0
 CITED_SUFFIXES = {'.md', '.txt', '.json'}
 HASH_TOKEN = re.compile(rb'(?<![0-9A-Za-z])[0-9a-f]{7,40}(?![0-9A-Za-z])')
 FULL_HASH = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
+DEV_IDENTITY = 'Sinter <sinter@example.invalid>'  # the private repo's one identity; never the public one (j214 D4)
 
 
 @dataclass(frozen=True)
@@ -142,7 +142,7 @@ def _status(repo: Path) -> bytes:
 def _identity_env() -> dict[str, str]:
     """The join commit goes to the private repo, where every commit has the one Sinter identity: never whatever
     global identity the machine running it resolves."""
-    name, _, email = IDENTITY.partition(' <')
+    name, _, email = DEV_IDENTITY.partition(' <')
     email = email.removesuffix('>')
     return {'GIT_AUTHOR_NAME': name, 'GIT_AUTHOR_EMAIL': email, 'GIT_COMMITTER_NAME': name,
             'GIT_COMMITTER_EMAIL': email}
