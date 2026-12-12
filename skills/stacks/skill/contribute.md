@@ -1,7 +1,7 @@
 # Contributing to stacks
 
-A contribution is an issue on the Sinter repo (private). Work machines contribute too, and a posted
-issue keeps its edit history: nothing confidential may reach one. Unsure whether a detail is confidential: leave it
+A contribution is an issue on the Sinter repository this folder was cloned from. Work machines contribute too, and a
+posted issue keeps its edit history: nothing confidential may reach one. Unsure whether a detail is confidential: leave it
 out.
 
 An organisation entry, or a lesson about one, is the organisation's: never an issue on Sinter (`org` in the index marks
