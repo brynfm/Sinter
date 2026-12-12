@@ -285,10 +285,11 @@ def test_a_shipped_file_holding_a_private_name_stops_the_pack_and_says_which(tmp
     git(folder, 'add', '-A')
     git(folder, 'commit', '-q', '-m', 'two')
     names_file(folder, '# my projects\nsecret-game = a game project\n')
-    assert pack.private_hits(folder) == ['rules/one.md: secret-game']
+    assert pack.private_hits(folder) == ['rules/one.md: private name']  # never the name itself
     with pytest.raises(config.Refusal) as refused:
         pack.pack(folder, tmp_path / 'out', NOW)
     assert 'rules/one.md' in str(refused.value) and not list((tmp_path / 'out').glob('*.zip'))
+    assert 'secret-game' not in str(refused.value).lower()
 
 
 def test_a_private_name_counts_as_a_whole_word_in_every_tracked_text_file(tmp_path):
@@ -301,7 +302,7 @@ def test_a_private_name_counts_as_a_whole_word_in_every_tracked_text_file(tmp_pa
     (folder / 'tests/test_sinter.py').write_text('rustapp in a test the zip leaves out, a clone does not.\n', encoding='utf-8')
     git(folder, 'add', '-A')
     git(folder, 'commit', '-q', '-m', 'three')
-    assert pack.private_hits(folder) == ['tests/test_sinter.py: rustapp']
+    assert pack.private_hits(folder) == ['tests/test_sinter.py: private name']
 
 
 def test_binaries_and_archive_members_are_read_as_publish_reads_them(tmp_path):
@@ -327,6 +328,20 @@ def test_binaries_and_archive_members_are_read_as_publish_reads_them(tmp_path):
         pack.pack(folder, tmp_path / 'out', NOW)
 
 
+def test_an_archive_publish_cannot_read_is_said_so_and_does_not_stop_the_pack(tmp_path):
+    """j261: publish refuses an unreadable archive (`archive not fully readable`); pack says it without refusing."""
+    folder = repo(tmp_path)
+    (folder / 'rules/broken.zip').write_bytes(b'PK\x03\x04 not a zip at all')
+    git(folder, 'add', '-A')
+    git(folder, 'commit', '-q', '-m', 'two')
+    names_file(folder, 'rustapp\n')
+    unchecked: list[str] = []
+    assert pack.private_hits(folder, unchecked) == []
+    assert unchecked == ['rules/broken.zip: archive not fully readable']
+    lines = pack.pack(folder, tmp_path / 'out', NOW)
+    assert 'rules/broken.zip: archive not fully readable' in lines, lines
+
+
 def test_private_hits_skip_publish_ignored(tmp_path):
     """D7: docs/ is tracked in the private repo and never published: a name there is no leak. The colleague doc
     publishes, so it is scanned; a path nobody marks publish-ignore stays scanned."""
@@ -337,7 +352,7 @@ def test_private_hits_skip_publish_ignored(tmp_path):
     git(folder, 'add', '-A')
     git(folder, 'commit', '-q', '-m', 'two')
     names_file(folder, 'rustapp\n')
-    assert pack.private_hits(folder) == ['docs/linux-team-sandbox.md: rustapp', 'rules/one.md: rustapp']
+    assert pack.private_hits(folder) == ['docs/linux-team-sandbox.md: private name', 'rules/one.md: private name']
 
 
 def test_a_name_marked_exact_matches_only_in_that_case(tmp_path):
@@ -350,7 +365,7 @@ def test_a_name_marked_exact_matches_only_in_that_case(tmp_path):
     (folder / 'rules/one.md').write_text('Sam said so.\n', encoding='utf-8')
     git(folder, 'add', '-A')
     git(folder, 'commit', '-q', '-m', 'three')
-    assert pack.private_hits(folder) == ['rules/one.md: sam']
+    assert pack.private_hits(folder) == ['rules/one.md: private name']
 
 
 def test_a_name_marked_with_a_tilde_counts_inside_a_longer_word(tmp_path):
@@ -361,7 +376,7 @@ def test_a_name_marked_with_a_tilde_counts_inside_a_longer_word(tmp_path):
     names_file(folder, 'SecretGame\n')
     assert pack.private_hits(folder) == []
     names_file(folder, '~SecretGame\n')
-    assert pack.private_hits(folder) == ['rules/one.md: secretgame']
+    assert pack.private_hits(folder) == ['rules/one.md: private name']
 
 
 def test_no_list_means_nothing_to_check(tmp_path):

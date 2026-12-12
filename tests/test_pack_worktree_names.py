@@ -46,7 +46,7 @@ def test_worktree_finds_main_repo_list(tmp_path):
     assert pack._names(linked) == NAMES
     (linked / 'b.txt').write_text('holds zorblax here' + NL, encoding='utf-8')
     git(linked, 'add', 'b.txt')
-    assert pack.private_hits(linked) == ['b.txt: zorblax']
+    assert pack.private_hits(linked) == ['b.txt: private name']
 
 
 def test_own_list_wins(tmp_path):

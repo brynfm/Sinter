@@ -133,11 +133,12 @@ def unchecked_note(sinter: Path) -> list[str]:
     return [] if _names(sinter) else [f'Private names not checked: no {PRIVATE_NAMES}.']
 
 
-def private_hits(sinter: Path) -> list[str]:
-    """`path: name` for each tracked file holding a listed name (j7): a clone holds them all, so export-ignore is no
-    shelter. A binary or archive is read as publish reads it (publish_checks.blob_name_hits; j261, audit M6), its hit
-    named `path: private name`. Paths marked publish-ignore (docs/, never published; spec D7) are skipped: the private
-    repo may name names there."""
+def private_hits(sinter: Path, unchecked: list[str] | None = None) -> list[str]:
+    """`path: private name` for each tracked file holding a listed name (j7; never the name itself): a clone holds
+    them all, so export-ignore is no shelter. A binary or archive is read as publish reads it
+    (publish_checks.blob_name_hits; j261, audit M6), its hit `path!member: private name`. `unchecked` (a caller's list)
+    gets `path: archive not fully readable` per archive publish cannot read whole: no refusal here, publish gates.
+    Paths marked publish-ignore (docs/, never published; spec D7) are skipped: the private repo may name names there."""
     names = _names(sinter)
     if not names:
         return []
@@ -155,10 +156,13 @@ def private_hits(sinter: Path) -> list[str]:
             continue
         binary = publish_checks.blob_name_hits(raw, names)
         if binary is not None:
-            hits += [f'{path}{where}: private name' for where in binary]
+            where, unread = binary
+            hits += [f'{path}{each}: private name' for each in where]
+            if unread and unchecked is not None:
+                unchecked.append(f'{path}: archive not fully readable')
             continue
-        found = pattern.findall(raw.decode('utf-8', 'replace'))
-        hits += [f'{path}: {name}' for name in sorted({each.lower() for each in found})]
+        if pattern.search(raw.decode('utf-8', 'replace')):
+            hits.append(f'{path}: private name')
     return hits
 
 
@@ -186,7 +190,8 @@ def pack(sinter: Path, out_dir: Path, now: datetime) -> list[str]:
     dirty = _dirty(sinter)
     if dirty:
         raise Refusal(f'Shipped paths have uncommitted changes, and the zip is HEAD: commit them first ({shown_paths(dirty)}).')
-    private = private_hits(sinter)
+    unchecked: list[str] = []
+    private = private_hits(sinter, unchecked)
     if private:
         raise Refusal(f'Tracked files hold a private name ({PRIVATE_NAMES}): reword them first ({shown_paths(private)}).')
     if _inside(out_dir, sinter):  # the zip would be an untracked shipped path: the next pack would refuse
@@ -209,5 +214,5 @@ def pack(sinter: Path, out_dir: Path, now: datetime) -> list[str]:
     finally:
         part.unlink(missing_ok=True)  # gone after the replace; after a failure no .part is left
     lines = [f'Packed {posix(path)}: {path.stat().st_size} bytes, {count} files.']
-    lines += unchecked_note(sinter)
+    lines += unchecked + unchecked_note(sinter)
     return lines
