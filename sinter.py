@@ -3,6 +3,7 @@
     python sinter.py install --machine NAME     the plan; writes nothing
     python sinter.py install --machine-file [PATH]   your own machine list (default machine.local.json), recorded local
     python sinter.py install ... --root FOLDER  your projects folder ({root}), recorded on --apply
+    python sinter.py install ... --contribute yes|no   contribute back to Sinter (asked until answered), recorded on --apply
     python sinter.py install --apply            write it (only on the user's yes); installs missing VS Code extensions
     python sinter.py install --apply --remove-extension ID   also uninstall an extra one (only on the user's yes)
     python sinter.py install --apply --unproven   a commit the canary machine has not installed cleanly
@@ -63,6 +64,7 @@ from sinterlib import chat_pack  # noqa: E402
 from sinterlib import apply as applying  # noqa: E402
 from sinterlib import clear_allow  # noqa: E402
 from sinterlib import config  # noqa: E402
+from sinterlib import contribute  # noqa: E402
 from sinterlib import core_pieces  # noqa: E402
 from sinterlib import doctor  # noqa: E402
 from sinterlib import extensions  # noqa: E402
@@ -96,7 +98,8 @@ def run_python(command: str) -> bool:
         return False
 
 
-def _context(sinter_dir: Path, env, record, machine, machine_file=None, root=None, harness=None, harness_given=False):
+def _context(sinter_dir: Path, env, record, machine, machine_file=None, root=None, harness=None, harness_given=False,
+             contribute_flag=None):
     """The machine's context through the one list seam (config.machine_source); a list other than the recorded one,
     --machine-file included, is refused before anything is read or written (review I2). `harness_given`: --harness
     was passed; without it, a refusal from an Antigravity record names --harness claude."""
@@ -115,7 +118,7 @@ def _context(sinter_dir: Path, env, record, machine, machine_file=None, root=Non
         hint = (f' Or your own list: install --machine-file{flag} (reads {config.LOCAL_LIST_DEFAULT}).'
                 if (sinter_dir / config.LOCAL_LIST_DEFAULT).is_file() else '')
         raise config.Refusal(f'Name this machine the first time: install --machine NAME{flag} (one of: {names}).{hint}')
-    return config.load(sinter_dir, env, name, record, machine_file, root, harness)
+    return config.load(sinter_dir, env, name, record, machine_file, root, harness, contribute_flag)
 
 
 def _canary(sinter_dir: Path, env, choice) -> bool:
@@ -129,13 +132,16 @@ def _canary(sinter_dir: Path, env, choice) -> bool:
 
 
 def _install_flags(args, context) -> str:
-    """The flags `Write it:` repeats: the list (a local one already recorded needs none), a new --root, the harness."""
+    """The flags `Write it:` repeats: the list (a local one already recorded needs none), a new --root, a new
+    --contribute, the harness."""
     if args.machine_file is not None:
         flags = [f'--machine-file "{config.posix(Path(args.machine_file).absolute())}"']
     else:
         flags = [] if context.machine_name == config.LOCAL else [f'--machine {context.machine_name}']
     if args.root is not None:
         flags.append(f'--root "{context.values["root"]}"')
+    if args.contribute is not None:
+        flags.append(f'--contribute {args.contribute}')
     if args.sandbox:
         flags.append('--sandbox')
     if args.harness:
@@ -155,6 +161,8 @@ def build_parser(sinter_dir=HERE) -> argparse.ArgumentParser:
                          metavar='PATH', help='your own machine list (default: machine.local.json here); with --apply, '
                                               'copied to <claude>/sinter/machine.json and recorded as machine "local"')
     install.add_argument('--root', metavar='FOLDER', help='your projects folder ({root}); with --apply, recorded')
+    install.add_argument('--contribute', choices=contribute.ANSWERS,
+                         help='contribute back to Sinter (off until answered); with --apply, recorded')
     install.add_argument('--apply', action='store_true')
     install.add_argument('--discard', action='append', default=[], metavar='ID')
     install.add_argument('--remove-extension', action='append', default=[], metavar='ID',
@@ -329,7 +337,7 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
                                      f'commit them first, or pass --uncommitted to send them anyway '
                                      f'({packing.shown_paths(dirty)}). Nothing was written.')
             context = _context(sinter_dir, env, record, args.machine, args.machine_file, args.root, choice,
-                               bool(args.harness))
+                               bool(args.harness), args.contribute)
             renamed = config.renamed_refusal(context, record)
             if renamed:  # before any plan or write: a projects folder or profile never changes quietly
                 raise config.Refusal(renamed)
@@ -410,6 +418,8 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
                 lines.insert(0, config.RENAMED.format(old=context.renamed_from, new=context.machine_name))
             if not args.apply:
                 lines += warned  # after the plan's own lines: its first line stays the machine's
+            if not context.contribute:  # j376: asked until answered; an apply's before its Check lines
+                lines.append(contribute.QUESTION)
             if args.apply:  # D1: the record from disk, plan and lists anew; LAST line Check: pass / Check: FAIL
                 checked = migrate_install.check_lines(env, context, python_ok(context.values['python']), made, more, now)
                 failed = checked[-1] == statusing.CHECK_FAIL

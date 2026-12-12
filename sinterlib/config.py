@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+from sinterlib import contribute as contributing
 from sinterlib.machine_tokens import map_old_tokens
 from sinterlib.old_install import reading, recorded
 from sinterlib.placeholders import PATH_PLACEHOLDERS, PI_STATE_RULE, expand, pi_state_rule_value, unexpand  # noqa: F401
@@ -107,6 +108,8 @@ class Context:
     tokens_mapped: str = ''  # the list file(s) whose old product tokens map_old_tokens replaced, comma-separated
     pi_agent: Path | None = None  # Claude: Pi's agent folder (pi_session.agent_dir), there or not; None: not known
     pi_agent_problem: str = ''  # Claude: why PI_CODING_AGENT_DIR gives no agent folder, as install's line
+    contribute: str = ''  # j376: 'yes' | 'no' (install --contribute, else the record); '' = unanswered
+    contribute_from_flag: bool = False  # install --contribute named it: --apply records it
 
 
 @dataclass(frozen=True)
@@ -355,7 +358,8 @@ def with_sandbox_rule(machine: dict, source: str | None) -> tuple[dict, str | No
     rules = list(machine.get('rules', []))
     if source is None or SANDBOX_RULE in rules:
         return machine, None
-    return {**machine, 'rules': [*rules, SANDBOX_RULE]}, source
+    at = rules.index(contributing.CONTRIBUTE_RULE) if contributing.CONTRIBUTE_RULE in rules else len(rules)
+    return {**machine, 'rules': [*rules[:at], SANDBOX_RULE, *rules[at:]]}, source  # contribute stays last (j376)
 
 
 def with_profile_rule(machine: dict) -> tuple[dict, bool]:
@@ -509,9 +513,10 @@ def _root(machine: dict, values: dict, record, root, label: str) -> tuple[str, s
 
 
 def load(sinter: Path, env, machine_name: str, record=None, machine_file=None, root=None,
-         harness: HarnessChoice | None = None) -> Context:
-    """`record`: the install record (its `local` and `root`); `machine_file`: install --machine-file; `root`: install
-    --root; `harness`: select_harness's choice (None: claude), which the list's `harness` key changes when not fixed."""
+         harness: HarnessChoice | None = None, contribute=None) -> Context:
+    """`record`: the install record (its `local`, `root`, `contribute`); `machine_file`: install --machine-file; `root`:
+    install --root; `harness`: select_harness's choice (None: claude), which the list's `harness` key changes when not
+    fixed; `contribute`: install --contribute, over the record's answer."""
     if machine_file is None and not NAME.fullmatch(machine_name or ''):
         raise Refusal(f'"{machine_name}" is not a machine name: letters, digits, "-", "_" and ".".')
     choice = harness or HarnessChoice(CLAUDE, True)
@@ -569,6 +574,9 @@ def load(sinter: Path, env, machine_name: str, record=None, machine_file=None, r
     if 'profile' in machine:  # checked whether or not a rule renders it (review I1)
         check_profile(machine['profile'], label)
     machine, profile_added = with_profile_rule(machine)
+    named = own_label if contributing.CONTRIBUTE_RULE in [*own.get('rules', []), *own.get('rules_add', [])] else label
+    answer = contributing.answer(contribute, record)
+    machine = contributing.with_rule(machine, answer, named)
     shared = read_json(sinter / 'settings' / 'shared.json', 'The shared settings')
     retire = shared.pop(RETIRE_KEY, {})
     listed = retire.get('settings', []) if isinstance(retire, dict) else []
@@ -587,7 +595,8 @@ def load(sinter: Path, env, machine_name: str, record=None, machine_file=None, r
                    {'hooks': list(retire.get('hooks', [])), 'files': list(retire.get('files', [])),
                     'settings': list(retire.get('settings', []))}, values, sandbox,
                    path, root_source, root is not None, selected, data, profile_added, renamed_from,
-                   overlay[0] if overlay is not None else None, ', '.join(mapped), pi_agent, pi_agent_problem)
+                   overlay[0] if overlay is not None else None, ', '.join(mapped), pi_agent, pi_agent_problem,
+                   answer, contribute is not None)
 
 
 def _without(node: dict, dotted: str) -> dict:
