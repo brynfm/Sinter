@@ -78,6 +78,17 @@
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
     },
     {
+      "name": "replace-history",
+      "budget_seconds": 40,
+      "paths": ["docs/j214/**"],
+      "inputs": ["sinterlib/**", "skills/sessions/skill/prepush_scan.py", "skills/sessions/skill/privacy_*.py",
+                 "skills/sessions/skill/outside_hook_*.py"],
+      "command": ["{python}", "-m", "pytest", "docs/j214", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
+                  "-n", "4", "--junitxml={junit}"],
+      "junit": true,
+      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+    },
+    {
       "name": "guide",
       "budget_seconds": 30,
       "paths": ["guide/**", "sinterlib/guide*.py", "sinterlib/guide_assets/**", "tests/test_guide*.py"],
