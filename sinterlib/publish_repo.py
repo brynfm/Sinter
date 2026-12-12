@@ -19,7 +19,7 @@ from typing import Any
 from sinterlib import publish_checks as checks
 from sinterlib.config import Refusal
 
-AUDIT_REFUSED = "Refused: --audit reads Sinter's shared repo only; it takes no --repo."
+AUDIT_REFUSED = "Refused: --audit reads Sinter's public repo only; it takes no --repo."
 NEEDS_REPO = "Refused: --config-changed goes with --repo (the config gate is a shared project's)."
 GATED_KEYS = ('shared', 'allow', 'owner_only')  # spec D15: the keys that widen what leaves; others pass
 SOURCE_REF = re.compile(r'[A-Za-z0-9._/-]+')  # a branch name as privacy share writes it, or a full ref name

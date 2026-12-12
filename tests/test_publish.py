@@ -109,18 +109,22 @@ def build_fresh(root):
     return world
 
 
+def publish_env(when, person=None):
+    """git's author and committer variables for `person` (default: the publish identity, never a literal here)."""
+    name, email = (person or checks.IDENTITY).removesuffix('>').split(' <')
+    stamp = f'{int(when.timestamp())} +0000'
+    return {**os.environ, 'GIT_AUTHOR_NAME': name, 'GIT_AUTHOR_EMAIL': email, 'GIT_AUTHOR_DATE': stamp,
+            'GIT_COMMITTER_NAME': name, 'GIT_COMMITTER_EMAIL': email, 'GIT_COMMITTER_DATE': stamp}
+
+
 def build_published(root, fresh):
     """The fresh world after one publish made by hand (plumbing, not the code under test)."""
     w = copy_world(fresh, root)
     good = git(w.home, 'rev-parse', 'refs/heads/good')
     tree, _ = checks.build_tree(w.home, good)
-    stamp = f'{int(EARLIER.timestamp())} +0000'
-    env = {**os.environ, 'GIT_AUTHOR_NAME': 'Sinter', 'GIT_AUTHOR_EMAIL': 'sinter@example.invalid',
-           'GIT_AUTHOR_DATE': stamp, 'GIT_COMMITTER_NAME': 'Sinter', 'GIT_COMMITTER_EMAIL': 'sinter@example.invalid',
-           'GIT_COMMITTER_DATE': stamp}
-    first = git(w.home, '-c', 'commit.gpgsign=false', 'commit-tree', tree, '-F', '-', env=env,
+    first = git(w.home, '-c', 'commit.gpgsign=false', 'commit-tree', tree, '-F', '-', env=publish_env(EARLIER),
                 stdin=checks.publish_message(EARLIER, good).encode('utf-8'))
-    git(w.home, 'push', '-q', str(w.shared), f'{first}:refs/heads/main', f'{first}:refs/heads/good')
+    git(w.home, 'push', '-q', str(w.shared), f'{first}:refs/heads/main')  # j214: the public repo holds main only
     git(w.home, 'update-ref', publish.SHARED_REF, first)
     return w.root
 
@@ -204,7 +208,7 @@ def test_plan_default_pushes_nothing(world, monkeypatch):
     before = state(world)
     code, lines = run(world)
     assert code == 0, lines
-    assert lines[0] == f'Publish plan: 1 added, 0 changed, 0 removed vs shared {shared_tip}'
+    assert lines[0] == f'Publish plan: 1 added, 0 changed, 0 removed vs published {shared_tip}'
     assert '  added skills/x/skill/new.md' in lines
     assert 'Message: Publish 2026-11-27 09:30Z' in lines
     assert [line for line in lines if line.startswith('C')] == [f'{label} pass' for label in LABELS], lines
@@ -216,23 +220,23 @@ def test_plan_default_pushes_nothing(world, monkeypatch):
 def test_nothing_new(world):
     shared_tip = tip(world)
     before = state(world)
-    assert run(world, apply=True) == (0, [f'Publish: nothing new (shared at {shared_tip})'])
+    assert run(world, apply=True) == (0, [f'Publish: nothing new (public repo at {shared_tip})'])
     advance(world, {'docs/plan.md': 'a changed owner plan\n'})  # publish-ignored: still nothing new
-    assert run(world, apply=True) == (0, [f'Publish: nothing new (shared at {shared_tip})'])
+    assert run(world, apply=True) == (0, [f'Publish: nothing new (public repo at {shared_tip})'])
     assert state(world) == before
 
 
-def test_first_publish_one_root_commit_both_refs(fresh):
+def test_first_publish_one_root_commit_main_only(fresh):
     git(fresh.shared, 'symbolic-ref', 'HEAD', 'refs/heads/trunk')  # a host that chose another default branch
     good = git(fresh.home, 'rev-parse', 'refs/heads/good')
     code, lines = run(fresh, apply=True)
     assert code == 0, lines
     found = heads(fresh)
     new = found['refs/heads/main']
-    assert found['refs/heads/good'] == new
+    assert set(found) == {'HEAD', 'refs/heads/main'}, found  # j214 D3: no good; confirmed on main alone
     assert git(fresh.shared, 'rev-list', '--parents', new) == new  # one commit, no parent
     assert git(fresh.home, 'rev-parse', publish.SHARED_REF) == new
-    assert lines[0] == 'Publish plan: 7 added, 0 changed, 0 removed vs shared none'
+    assert lines[0] == 'Publish plan: 7 added, 0 changed, 0 removed vs published none'
     assert {'  docs: 1 files', '  skills: 1 files', '  README.md: 1 files'} <= set(lines), lines
     assert f'Publish: {new} from good {good[:7]} (7 added, 0 changed, 0 removed). Check: pass' in lines
     assert lines[-1] == "Set the default branch to main in the repository's settings."
@@ -240,11 +244,11 @@ def test_first_publish_one_root_commit_both_refs(fresh):
     assert 'docs/linux-team-sandbox.md' in published and 'docs/plan.md' not in published
 
 
-def test_apply_pushes_atomic_two_refspecs(world, monkeypatch):
+def test_apply_pushes_one_refspec_main(world, monkeypatch):
     url, some = str(world.shared), 'a' * 40
     args = publish.push_args(url, some)
     assert args[:2] == ['git', 'push'] and '--atomic' in args
-    assert args[-3:] == [url, f'{some}:refs/heads/main', f'{some}:refs/heads/good']
+    assert args[-2:] == [url, f'{some}:refs/heads/main'] and not [arg for arg in args if 'good' in arg]
     assert not {'--force', '-f', '--force-with-lease', '--all', '--tags', '--mirror', '--delete', '--prune'} & set(args)
     assert not [arg for arg in args if arg.startswith('+')]
     calls = network_calls(monkeypatch)
@@ -253,7 +257,7 @@ def test_apply_pushes_atomic_two_refspecs(world, monkeypatch):
     code, lines = run(world, apply=True)
     assert code == 0, lines
     new = tip(world)
-    assert git(world.shared, 'rev-parse', 'refs/heads/good') == new
+    assert set(heads(world)) == {'HEAD', 'refs/heads/main'}
     assert git(world.shared, 'rev-parse', f'{new}^') == old  # fast-forward: the old tip is its parent
     assert git(world.home, 'rev-parse', publish.SHARED_REF) == new
     assert pushes(calls) == [publish.push_args(url, new)]
@@ -265,7 +269,7 @@ def test_apply_pushes_atomic_two_refspecs(world, monkeypatch):
 def test_push_if_clean_refuses_with_reasons(world, monkeypatch):
     calls = network_calls(monkeypatch)
     with pytest.raises(Refusal):
-        publish._push_if_clean(['C2 x: name'], str(world.shared), 'a' * 40, repo=world.home)
+        publish._push_if_clean(['C2 x: name'], str(world.shared), 'a' * 40, repo=world.home, target=publish.PUBLIC_REPO)
     assert calls == []
 
 
@@ -305,7 +309,7 @@ def test_remote_with_shared_url_refused(world, monkeypatch, kind):
     calls = network_calls(monkeypatch)
     before = state(world)
     code, lines = run(world, apply=True)
-    assert code == 1 and len(lines) == 1 and lines[0].startswith('Refused: remote mirror has the shared URL'), lines
+    assert code == 1 and len(lines) == 1 and lines[0].startswith("Refused: remote mirror has the public repo's URL"), lines
     assert calls == [] and state(world) == before
 
 
@@ -314,7 +318,7 @@ def test_missing_url_refused(world, monkeypatch):
     advance(world, BENIGN)
     calls = network_calls(monkeypatch)
     before = state(world)
-    assert run(world, apply=True) == (1, ['Set the shared URL first: git config --local sinter.sharedUrl <url>'])
+    assert run(world, apply=True) == (1, ["Set the public repo's URL first: git config --local sinter.sharedUrl <url>"])
     assert calls == [] and state(world) == before
 
 
@@ -367,7 +371,7 @@ def test_foreign_tip_refused(world):
     advance(world, BENIGN)
     before = heads(world)
     code, lines = run(world, apply=True)
-    assert code == 1 and f'C7 FAIL shared tip {foreign}: not a publish commit' in lines, lines
+    assert code == 1 and f'C7 FAIL published tip {foreign}: not a publish commit' in lines, lines
     assert heads(world) == before
 
 
@@ -388,8 +392,8 @@ def test_message_time_is_utc_of_commit_epoch(world):
     epoch = int(local.timestamp())
     raw = git(world.shared, 'cat-file', 'commit', 'refs/heads/main')
     head, _, message = raw.partition('\n\n')
-    assert f'author Sinter <sinter@example.invalid> {epoch} +0000' in head.splitlines()
-    assert f'committer Sinter <sinter@example.invalid> {epoch} +0000' in head.splitlines()
+    assert f'author {checks.IDENTITY} {epoch} +0000' in head.splitlines()
+    assert f'committer {checks.IDENTITY} {epoch} +0000' in head.splitlines()
     stamp = datetime.fromtimestamp(epoch, timezone.utc).strftime('%Y-%m-%d %H:%M')
     assert stamp == '2026-11-27 20:15'
     assert message.splitlines()[0] == f'Publish {stamp}Z'
@@ -499,7 +503,7 @@ def test_audit_finds_key_in_history(world):
     git(world.shared, 'config', 'gc.auto', '0')
     leaked = git(world.home, 'commit-tree', git(world.home, 'rev-parse', f'{first}^{{tree}}'), '-p', first, '-m',
                  f'note {KEY}')
-    git(world.home, 'push', '-q', str(world.shared), f'{leaked}:refs/heads/main', f'{leaked}:refs/heads/good')
+    git(world.home, 'push', '-q', str(world.shared), f'{leaked}:refs/heads/main')
     code, audit, lines = audit_lines(world)
     assert code == 1 and audit[0] == f'Audit {first}: pass', lines
     assert audit[1].startswith(f'Audit {leaked}: FAIL ') and 'C3 message:1: ' in audit[1], lines
@@ -527,12 +531,10 @@ def test_audit_writes_nothing(world, monkeypatch):
     assert git(world.home, 'rev-parse', publish.SHARED_REF) == shared_tip
 
 
-@pytest.mark.parametrize('case', ['extra branch', 'extra tag', 'good behind'])
+@pytest.mark.parametrize('case', ['extra branch', 'extra tag', 'good'])
 def test_audit_flags_extra_ref(world, case):
     old = tip(world)
-    if case == 'good behind':
-        advance(world, BENIGN)
-        assert run(world, apply=True)[0] == 0
+    if case == 'good':  # j214: main only; good at main is an unexpected ref too
         git(world.shared, 'update-ref', 'refs/heads/good', old)
     elif case == 'extra branch':
         git(world.shared, 'update-ref', 'refs/heads/side', old)
@@ -546,7 +548,7 @@ def test_audit_flags_extra_ref(world, case):
 
 
 def test_audit_empty_shared(fresh):
-    assert run(fresh, audit=True) == (0, ['Audit: the shared repo has no main: nothing to audit'])
+    assert run(fresh, audit=True) == (0, ['Audit: the public repo has no main: nothing to audit'])
     assert heads(fresh) == {}
 
 
@@ -554,9 +556,7 @@ def test_audit_empty_shared(fresh):
 def test_audit_refs_without_main_fail(world, case):
     first = tip(world)
     git(world.home, 'update-ref', '-d', publish.SHARED_REF)  # as if home never fetched
-    if case == 'branch only':
-        git(world.shared, 'update-ref', 'refs/heads/side', first)
-        git(world.shared, 'update-ref', '-d', 'refs/heads/good')
+    git(world.shared, 'update-ref', 'refs/heads/side' if case == 'branch only' else 'refs/heads/good', first)
     git(world.shared, 'update-ref', '-d', 'refs/heads/main')
     code, lines = run(world, audit=True)
     assert code == 1 and [line for line in lines if line.startswith('Audit refs: FAIL ')], lines
@@ -566,7 +566,7 @@ def test_audit_refs_without_main_fail(world, case):
 def test_audit_flags_commit_not_made_by_publish(world):
     first = tip(world)
     other = git(world.home, 'commit-tree', git(world.home, 'rev-parse', f'{first}^{{tree}}'), '-p', first, '-m', 'hand')
-    git(world.home, 'push', '-q', str(world.shared), f'{other}:refs/heads/main', f'{other}:refs/heads/good')
+    git(world.home, 'push', '-q', str(world.shared), f'{other}:refs/heads/main')
     code, audit, lines = audit_lines(world)
     assert code == 1 and audit[0] == f'Audit {first}: pass', lines
     assert audit[1].startswith(f'Audit {other}: FAIL C5 '), audit
@@ -609,12 +609,8 @@ def publish_commit_by_hand(w, when, parent=None):
     """A commit shaped as publish makes it (identity, message), made by plumbing: not the code under test."""
     good = git(w.home, 'rev-parse', 'refs/heads/good')
     tree, _ = checks.build_tree(w.home, good)
-    stamp = f'{int(when.timestamp())} +0000'
-    env = {**os.environ, 'GIT_AUTHOR_NAME': 'Sinter', 'GIT_AUTHOR_EMAIL': 'sinter@example.invalid',
-           'GIT_AUTHOR_DATE': stamp, 'GIT_COMMITTER_NAME': 'Sinter', 'GIT_COMMITTER_EMAIL': 'sinter@example.invalid',
-           'GIT_COMMITTER_DATE': stamp}
     return git(w.home, '-c', 'commit.gpgsign=false', 'commit-tree', tree, *(['-p', parent] if parent else []),
-               '-F', '-', env=env, stdin=checks.publish_message(when, good).encode('utf-8'))
+               '-F', '-', env=publish_env(when), stdin=checks.publish_message(when, good).encode('utf-8'))
 
 
 def test_failure_after_first_push_names_the_publish(fresh, monkeypatch):
@@ -661,31 +657,23 @@ def test_first_publish_refused_when_shared_holds_another_branch(fresh, monkeypat
     calls = network_calls(monkeypatch)
     before = state(fresh)
     code, lines = run(fresh, apply=True)
-    assert (code, lines) == (1, ['Refused: the shared repo is not empty (refs/heads/trunk): a first publish needs an '
+    assert (code, lines) == (1, ['Refused: the public repo is not empty (refs/heads/trunk): a first publish needs an '
                                  'empty repo.'])
     assert pushes(calls) == [] and state(fresh) == before
 
 
-@pytest.mark.parametrize('case', ['missing', 'behind'])
-def test_nothing_new_but_shared_good_not_at_main(world, case):
-    """N1: consumers gated on shared good stay stale; publish says so and leaves the repair to a hand push."""
-    if case == 'missing':
-        git(world.shared, 'update-ref', '-d', 'refs/heads/good')
-        stale = 'missing'
-    else:
-        stale = tip(world)
+@pytest.mark.parametrize('case', ['plan', 'nothing new', 'apply'])
+def test_public_good_branch_refused(world, monkeypatch, case):
+    """j214 D3: the public repo holds main only; a good there (left from before) stops every publish before the fetch."""
+    git(world.shared, 'update-ref', 'refs/heads/good', tip(world))
+    if case != 'nothing new':
         advance(world, BENIGN)
-        assert run(world, apply=True)[0] == 0
-        git(world.shared, 'update-ref', 'refs/heads/good', stale)
-        stale = f'at {stale}'
-    shared_tip = tip(world)
+    calls = network_calls(monkeypatch)
     before = state(world)
-    code, lines = run(world, apply=True)
-    assert code == 1 and lines[0] == f'Publish: nothing new (shared at {shared_tip})', lines
-    assert lines[1] == (f'Publish: shared good is {stale}, not at main {shared_tip}: whatever follows good stays '
-                        'behind. Publish never moves it alone; push it by hand: git push <shared URL> '
-                        f'{shared_tip}:refs/heads/good'), lines
-    assert state(world) == before
+    code, lines = run(world, apply=case != 'plan')
+    assert (code, lines) == (1, ['Refused: the public repo has a good branch; it holds main only: delete it there. '
+                                 'Nothing pushed.'])
+    assert [call for call in calls if 'ls-remote' not in call] == [] and state(world) == before
 
 
 def test_first_line_prefers_the_cause():
@@ -711,7 +699,7 @@ def test_shared_main_rewritten_refused_by_fetch_and_ref_kept(world):
     advance(world, BENIGN)
     before = state(world)
     code, lines = run(world, apply=True)
-    assert code == 1 and len(lines) == 1 and lines[0].startswith('Refused: git fetch of shared main failed: '), lines
+    assert code == 1 and len(lines) == 1 and lines[0].startswith("Refused: git fetch of the public repo's main failed: "), lines
     assert lines[0].endswith(publish.RECREATED), lines
     assert state(world) == before and before[1] == old
 
@@ -723,7 +711,7 @@ def test_foreign_tip_names_the_recreate_step(world):
     git(world.home, 'push', '-q', str(world.shared), f'{foreign}:refs/heads/main')
     code, lines = run(world, apply=True)
     assert code == 1 and publish.RECREATED in lines, lines
-    assert publish.RECREATED == f'After the shared repo is recreated: git update-ref -d {publish.SHARED_REF}'
+    assert publish.RECREATED == f'After the public repo is recreated: git update-ref -d {publish.SHARED_REF}'
 
 
 @pytest.mark.parametrize('name', ['origin', 'blank'])
@@ -766,8 +754,8 @@ def test_shared_main_moved_between_list_and_fetch_refused(world, monkeypatch):
         return real(args, **kwargs)
     monkeypatch.setattr(process, 'run_bounded', spy)
     code, lines = run(world, apply=True)
-    assert (code, lines) == (1, [f'Refused: shared main moved during publish ({old} listed, {later} fetched): run it '
-                                 'again.'])
+    assert (code, lines) == (1, [f"Refused: the public repo's main moved during publish ({old} listed, {later} "
+                                 'fetched): run it again.'])
     assert pushes(calls) == [] and tip(world) == later
 
 
@@ -775,7 +763,7 @@ def test_nothing_new_with_a_c4_reason_exits_1(world):
     shared_tip = tip(world)
     before = state(world)
     code, lines = run(world, apply=True, canary=False)
-    assert code == 1 and lines[0] == f'Publish: nothing new (shared at {shared_tip})' and fail_lines(lines, 'C4'), lines
+    assert code == 1 and lines[0] == f'Publish: nothing new (public repo at {shared_tip})' and fail_lines(lines, 'C4'), lines
     assert state(world) == before
 
 

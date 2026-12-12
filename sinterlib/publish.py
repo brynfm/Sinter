@@ -22,16 +22,22 @@ GOOD_REF = 'refs/heads/good'
 LS_REMOTE_SECONDS = 60
 FETCH_SECONDS = 300
 PUSH_SECONDS = 600
-NO_URL = 'Set the shared URL first: git config --local sinter.sharedUrl <url>'
+PUBLIC_REPO, SHARED_REPO = 'public repo', 'shared repo'  # j214 D8: what Sinter's path says; `--repo` keeps its words
+GOOD_LEFT = 'Refused: the public repo has a good branch; it holds main only: delete it there. Nothing pushed.'
 DEFAULT_BRANCH = "Set the default branch to main in the repository's settings."
 NOTHING_PUSHED = 'Publish: nothing pushed (a check failed).'
 
 
-def _recreated(ref: str) -> str:
-    return f'After the shared repo is recreated: git update-ref -d {ref}'
+def no_url(target: str) -> str:
+    return f"Set the {target}'s URL first: git config --local sinter.sharedUrl <url>"
 
 
-RECREATED = _recreated(SHARED_REF)
+def _recreated(ref: str, target: str) -> str:
+    return f'After the {target} is recreated: git update-ref -d {ref}'
+
+
+NO_URL = no_url(PUBLIC_REPO)
+RECREATED = _recreated(SHARED_REF, PUBLIC_REPO)
 # The code that decides the push (N2): must equal good's copy, never a half-edited work tree's.
 CHECK_FILES = ('sinterlib/publish.py', 'sinterlib/publish_checks.py', 'sinterlib/publish_repo.py',
                'sinterlib/pack.py', 'skills/sessions/skill/prepush_scan.py', 'skills/sessions/skill/privacy_scan.py',
@@ -51,21 +57,22 @@ def run(sinter: Path, env: Mapping[str, str], *, apply: bool, audit: bool, canar
         config_changed: bool = False) -> tuple[int, list[str]]:
     """The one entry sinter.py calls: (exit code, lines). `repo`: a shared project's folder (spec D15), else Sinter's
     own publish."""
+    target = PUBLIC_REPO if repo is None else SHARED_REPO
     if audit and repo is not None:
         return 1, [publish_repo.AUDIT_REFUSED]
     if config_changed and repo is None:
         return 1, [publish_repo.NEEDS_REPO]
     if audit and apply:
-        return 1, ['Refused: --audit only reads the shared repo; it takes no --apply.']
+        return 1, [f'Refused: --audit only reads the {target}; it takes no --apply.']
     if audit:
         return audit_shared(sinter, env)
     return publish(sinter, env, apply=apply, canary=canary, allow_binary=allow_binary, new_top=new_top, now=now,
-                   repo=repo, config_changed=config_changed)
+                   repo=repo, config_changed=config_changed, target=target)
 
 
 def publish(sinter: Path, env: Mapping[str, str], *, apply: bool, canary: bool, allow_binary: list[str],
             new_top: list[str], now: datetime, repo: Path | None = None,
-            config_changed: bool = False) -> tuple[int, list[str]]:
+            config_changed: bool = False, target: str) -> tuple[int, list[str]]:
     names: list[str] = []
     terms: list[tuple[str, str]] = []
     counts: list[str] = []  # `--repo`: the lists' entry counts, first on every line set after they load
@@ -77,18 +84,18 @@ def publish(sinter: Path, env: Mapping[str, str], *, apply: bool, canary: bool, 
             counts = [line]
         url = shared_url(root)
         if url is None:
-            return 1, [*counts, NO_URL]
+            return 1, [*counts, no_url(target)]
         if config is None:
             names = _names(sinter, env)
         remotes = _remote_urls(root)
         terms = _terms(root, env, url, remotes)
         project = None if config is None else publish_repo.open_project(root, config, env,
                                                                         config_changed=config_changed)
-        _refuse_remote_match(url, remotes)
+        _refuse_remote_match(url, remotes, target)
         if config_changed:
             checks._terminal_gate()(env)  # P5: before any network step
         code, lines = _flow(root, url, names, terms, apply=apply, canary=canary, allow_binary=allow_binary,
-                            new_top=new_top, now=now, project=project)
+                            new_top=new_top, now=now, project=project, target=target)
         return code, [*counts, *lines]
     except Refusal as refusal:
         return 1, [*counts, *checks.mask_reasons([str(refusal)], names, terms)]
@@ -125,31 +132,31 @@ def audit_shared(sinter: Path, env: Mapping[str, str]) -> tuple[int, list[str]]:
             return 1, [NO_URL]
         names = _names(sinter, env)
         terms = _terms(sinter, env, url, _remote_urls(sinter))
-        pairs = _ls_remote(sinter, url)
-        tip = _fetch_shared(sinter, url, _heads(pairs))
+        pairs = _ls_remote(sinter, url, target=PUBLIC_REPO)
+        tip = _fetch_shared(sinter, url, _heads(pairs), target=PUBLIC_REPO)
         if not any(ref != 'HEAD' for _, ref in pairs):
-            return 0, ['Audit: the shared repo has no main: nothing to audit']
+            return 0, ['Audit: the public repo has no main: nothing to audit']
         lines = [f'Audit refs: FAIL {reason}' for reason in _ref_reasons(pairs)]
         failed = bool(lines)
         cache: dict[str, checks.BlobScan] = {}
+        rebuilt = checks.rebuilt_commits(sinter, tip)  # j214 D2: computed once
         for commit in _shared_commits(sinter, tip):
-            reasons = _audit_commit(sinter, commit, names, terms, cache)
+            reasons, notes = _audit_commit(sinter, commit, names, terms, cache, rebuilt)
             failed = failed or bool(reasons)
             lines.append(f'Audit {commit}: ' + ('pass' if not reasons else f'FAIL {"; ".join(reasons)}'))
+            lines += [f'Audit {commit}: note {note} (a reviewed j489 fixture blob)' for note in notes]
         return (1 if failed else 0), checks.mask_reasons(lines, names, terms)
     except Refusal as refusal:
         return 1, checks.mask_reasons([str(refusal)], names, terms)
 
 
 def _ref_reasons(pairs: list[tuple[str, str]]) -> list[str]:
-    """Shared holds main and good only, at one commit (HEAD is a pointer to one of them, not a ref of its own).
-    Called when shared lists some ref."""
+    """The public repo holds main only (j214 D3; HEAD is a pointer, not a ref of its own): any other ref, good
+    included, is unexpected. Called when it lists some ref."""
     refs = {ref: commit for commit, ref in pairs if ref != 'HEAD'}
-    reasons = [f'unexpected ref {ref}' for ref in refs if ref not in (MAIN_REF, GOOD_REF)]
+    reasons = [f'unexpected ref {ref}' for ref in refs if ref != MAIN_REF]
     if refs.get(MAIN_REF) is None:
         reasons.append(f'{MAIN_REF} is missing')
-    elif refs.get(GOOD_REF) != refs[MAIN_REF]:
-        reasons.append(f'{GOOD_REF} ({refs.get(GOOD_REF, "missing")}) is not at {MAIN_REF} ({refs[MAIN_REF]})')
     return reasons
 
 
@@ -161,22 +168,26 @@ def _shared_commits(sinter: Path, tip: str | None) -> list[str]:
 
 
 def _audit_commit(sinter: Path, commit: str, names: list[str], terms: list[tuple[str, str]],
-                  cache: dict[str, checks.BlobScan]) -> list[str]:
-    """C2, C3 over the commit's tree and message (binary rule off: bytes still scanned), C5: made by publish."""
+                  cache: dict[str, checks.BlobScan], rebuilt: frozenset[str] = frozenset()
+                  ) -> tuple[list[str], list[str]]:
+    """(reasons, notes): C2, C3 over the commit's tree and message (binary rule off: bytes still scanned), C5: made
+    by publish. A rebuilt commit (j214 D2): no C5; a key in a REBUILT_FIXTURE_BLOBS blob is a note."""
     raw = checks._raw_commit(sinter, commit).decode('utf-8', 'surrogateescape')
     message = raw.partition('\n\n')[2]
     source = re.search(rf'^{re.escape(checks.PUBLISHED_FROM)}([0-9a-f]{{40}})$', message, re.MULTILINE)
     o = checks.Outgoing(sinter, commit, source.group(1) if source else commit, None, frozenset(), message,
                         datetime.now(timezone.utc))
-    c2, c3 = checks.content_clean(o, names, terms, [], binary_rule=False, blob_findings=cache)
-    c5 = [] if checks.is_publish_commit(sinter, commit) else [
+    notes: list[str] = []
+    c2, c3 = checks.content_clean(o, names, terms, [], binary_rule=False, blob_findings=cache, notes=notes,
+                                  note_blobs=checks.REBUILT_FIXTURE_BLOBS if commit in rebuilt else frozenset())
+    c5 = [] if commit in rebuilt or checks.is_publish_commit(sinter, commit) else [
         'C5 not made by publish (author, committer or Published-from line differs)']
-    return [*c2, *c3, *c5]
+    return [*c2, *c3, *c5], notes
 
 
 def _flow(sinter: Path, url: str, names: list[str], terms: list[tuple[str, str]], *, apply: bool, canary: bool,
           allow_binary: list[str], new_top: list[str], now: datetime,
-          project: publish_repo.Project | None = None) -> tuple[int, list[str]]:
+          project: publish_repo.Project | None = None, target: str = PUBLIC_REPO) -> tuple[int, list[str]]:
     """Spec D3 1-8 after the URL checks, in `sinter` (the repo published). `project` (`--repo`, spec D15): its
     source hash for good, no C4 or N2 (the project's code decides nothing), its identity, its config gate, the email
     check, `main` alone pushed."""
@@ -187,24 +198,20 @@ def _flow(sinter: Path, url: str, names: list[str], terms: list[tuple[str, str]]
     else:
         good, c4 = project.source, []
     identity = checks.IDENTITY if project is None else project.identity
-    remote = _heads(_ls_remote(sinter, url))
-    tip = _fetch_shared(sinter, url, remote)
+    remote = _heads(_ls_remote(sinter, url, target=target))
+    if project is None and GOOD_REF in remote:  # j214 D3: before fetch and C7
+        raise Refusal(GOOD_LEFT)
+    tip = _fetch_shared(sinter, url, remote, target=target)
     others = [ref for ref in remote if ref != 'HEAD']
     if tip is None and others:
-        raise Refusal(f'Refused: the shared repo is not empty ({others[0]}): a first publish needs an empty repo.')
+        raise Refusal(f'Refused: the {target} is not empty ({others[0]}): a first publish needs an empty repo.')
     c7 = checks.tip_is_publish(sinter, tip, names=names, terms=terms, identity=identity)
     if c7:
-        return 1, [*_check_lines('C7', c7), _recreated(shared_ref(sinter)), NOTHING_PUSHED]
+        return 1, [*_check_lines('C7', c7), _recreated(shared_ref(sinter), target), NOTHING_PUSHED]
     tree, ignored = checks.build_tree(sinter, good, owner_only=None if project is None else project.owner_only)
     if tip is not None and tree == _resolve(sinter, f'{tip}^{{tree}}', 'tree'):
-        lines = [f'Publish: nothing new (shared at {tip})']
-        shared_good = remote.get(GOOD_REF)
-        stale_good = project is None and shared_good != tip  # a project's shared repo holds main alone
-        if stale_good:
-            lines.append(f'Publish: shared good is {"at " + shared_good if shared_good else "missing"}, not at main '
-                         f'{tip}: whatever follows good stays behind. Publish never moves it alone; push it by hand: '
-                         f'git push <shared URL> {tip}:{GOOD_REF}')
-        return (1, lines + _check_lines('C4', c4)) if c4 or stale_good else (0, lines)
+        lines = [f'Publish: nothing new ({target} at {tip})']
+        return (1, lines + _check_lines('C4', c4)) if c4 else (0, lines)
     gated = [] if project is None else publish_repo.gate(project, tip)  # D15 (first publish: all counts as changed)
     message = checks.publish_message(now, good)
     new = _commit(sinter, tree, tip, message, now, identity)
@@ -226,7 +233,7 @@ def _flow(sinter: Path, url: str, names: list[str], terms: list[tuple[str, str]]
         return 1, [*lines, NOTHING_PUSHED]
     if not apply:
         return 0, [*lines, _apply_line(sinter, allow_binary, new_top, project)]
-    _push_if_clean(reasons, url, new, repo=sinter, main_only=project is not None)
+    _push_if_clean(reasons, url, new, repo=sinter, target=target)
     added, changed, removed = totals  # pushed: permanent; from here a failure still names the publish (I2)
     done = (f'Publish: {new} from {"good" if project is None else project.source_ref} {good[:7]} ({added} added, '
             f'{changed} changed, {removed} removed). Check: pass')
@@ -238,7 +245,7 @@ def _flow(sinter: Path, url: str, names: list[str], terms: list[tuple[str, str]]
         except Refusal as refusal:
             raise Refusal(f'{ref} was not moved ({refusal}): the next publish fetches it.')
         if tip is None:
-            lines += _confirm_first(sinter, url, new, main_only=project is not None)
+            lines += _confirm_first(sinter, url, new, target)
     except Refusal as refusal:
         after = f'Published {new}; the check after it failed: {str(refusal).removeprefix("Refused: ")}'
         return 1, [*lines, *checks.mask_reasons([after], names, terms)]
@@ -262,21 +269,20 @@ def provenance(sinter: Path, canary: bool) -> tuple[str, list[str]]:
     return good, reasons
 
 
-def push_args(url: str, new: str, *, main_only: bool = False) -> list[str]:
-    """The one push: by URL, atomic, explicit refspecs (main and good; `--repo`: main alone); no force, no tags, no
+def push_args(url: str, new: str) -> list[str]:
+    """The one push: by URL, atomic, one explicit refspec (main; j214 D3: never good); no force, no tags, no
     submodules, no signing."""
     return ['git', 'push', '--atomic', '--no-follow-tags', '--recurse-submodules=no', '--no-signed', url,
-            f'{new}:{MAIN_REF}', *([] if main_only else [f'{new}:{GOOD_REF}'])]
+            f'{new}:{MAIN_REF}']
 
 
-def _push_if_clean(reasons: list[str], url: str, new: str, *, repo: Path, main_only: bool = False) -> None:
+def _push_if_clean(reasons: list[str], url: str, new: str, *, repo: Path, target: str) -> None:
     """The only caller of the push: any reason -> Refusal, nothing run."""
     if reasons or not checks.FULL_HASH.fullmatch(new):
         raise Refusal(f'Refused: {len(reasons)} check reasons or no commit hash; nothing pushed.')
-    ran = process.run_bounded(push_args(url, new, main_only=main_only), timeout=PUSH_SECONDS, env=_network_env(),
-                              cwd=repo)
+    ran = process.run_bounded(push_args(url, new), timeout=PUSH_SECONDS, env=_network_env(), cwd=repo)
     if ran is None:
-        raise Refusal(f'Publish: git push did not run or did not finish within {PUSH_SECONDS} s; the shared repo '
+        raise Refusal(f'Publish: git push did not run or did not finish within {PUSH_SECONDS} s; the {target} '
                       f'may or may not hold {new}: run publish again to see.')
     if ran.code != 0:
         raise Refusal(f'Publish: push failed, nothing published: {_first_line(ran.err, ran.code)}')
@@ -334,13 +340,13 @@ def _remote_urls(sinter: Path) -> list[tuple[str, str]]:
     return found
 
 
-def _refuse_remote_match(url: str, remotes: Sequence[tuple[str, str]]) -> None:
+def _refuse_remote_match(url: str, remotes: Sequence[tuple[str, str]], target: str) -> None:
     normalise_url = checks._prepush().normalise_url
     target = normalise_url(url)
     for name, value in remotes:
         if normalise_url(value) == target:
-            raise Refusal(f'Refused: remote {name} has the shared URL: publish pushes by URL alone (spec D2); remove '
-                          'that URL from the remote first.')
+            raise Refusal(f"Refused: remote {name} has the {target}'s URL: publish pushes by URL alone (spec D2); "
+                          'remove that URL from the remote first.')
 
 
 def _resolve(sinter: Path, revision: str, kind: str = 'commit') -> str | None:
@@ -378,10 +384,10 @@ def _refuse_checks_differ(sinter: Path, good: str) -> None:
                       'commit and install first, so the checks that run are the ones good holds.')
 
 
-def _ls_remote(sinter: Path, url: str, *patterns: str, symref: bool = False) -> list[tuple[str, str]]:
+def _ls_remote(sinter: Path, url: str, *patterns: str, symref: bool = False, target: str) -> list[tuple[str, str]]:
     ran = _network(sinter, ['ls-remote', *(['--symref'] if symref else []), url, *patterns], LS_REMOTE_SECONDS, 'ls-remote')
     if ran.code != 0:
-        raise Refusal('Refused: git ls-remote failed, so the shared repo was not read (never taken for a first '
+        raise Refusal(f'Refused: git ls-remote failed, so the {target} was not read (never taken for a first '
                       f'publish): {_first_line(ran.err, ran.code)}')
     pairs = [line.split('\t', 1) for line in ran.out.splitlines() if '\t' in line]
     return [(left, right) for left, right in pairs]
@@ -391,24 +397,25 @@ def _heads(pairs: list[tuple[str, str]]) -> dict[str, str]:
     return {ref: commit for commit, ref in pairs if checks.FULL_HASH.fullmatch(commit)}
 
 
-def _fetch_shared(sinter: Path, url: str, remote: dict[str, str]) -> str | None:
+def _fetch_shared(sinter: Path, url: str, remote: dict[str, str], *, target: str) -> str | None:
     """Shared main into SHARED_REF (fast-forward only); its hash, None on a first publish."""
     ref = shared_ref(sinter)
     local = _resolve(sinter, ref)
     seen = remote.get(MAIN_REF)
     if seen is None:
         if local is not None:
-            raise Refusal(f'Refused: the shared repo has no main, but {ref} is at {local}: is sinter.sharedUrl '
+            raise Refusal(f'Refused: the {target} has no main, but {ref} is at {local}: is sinter.sharedUrl '
                           f'the repo published before? A new empty repo: git update-ref -d {ref} first.')
         return None
     ran = _network(sinter, ['-c', 'maintenance.auto=false', '-c', 'gc.auto=0', 'fetch', '--no-tags', '--no-prune',
                           '--no-recurse-submodules', url, f'{MAIN_REF}:{ref}'], FETCH_SECONDS, 'fetch')
     if ran.code != 0:
-        raise Refusal(f'Refused: git fetch of shared main failed: {_first_line(ran.err, ran.code)}. '
-                      f'{_recreated(ref)}')
+        raise Refusal(f"Refused: git fetch of the {target}'s main failed: {_first_line(ran.err, ran.code)}. "
+                      f'{_recreated(ref, target)}')
     tip = _resolve(sinter, ref)
     if tip != seen:
-        raise Refusal(f'Refused: shared main moved during publish ({seen} listed, {tip} fetched): run it again.')
+        raise Refusal(f"Refused: the {target}'s main moved during publish ({seen} listed, {tip} fetched): run it "
+                      'again.')
     return tip
 
 
@@ -451,7 +458,7 @@ def _plan_lines(o: checks.Outgoing, names: list[str], terms: list[tuple[str, str
             groups[kind].append(path)
         totals = (len(groups['added']), len(groups['changed']), len(groups['removed']))
         body = [f'  {kind} {path}' for kind, paths in groups.items() for path in paths]
-    head = (f'Publish plan: {totals[0]} added, {totals[1]} changed, {totals[2]} removed vs shared '
+    head = (f'Publish plan: {totals[0]} added, {totals[1]} changed, {totals[2]} removed vs published '
             f'{o.shared_tip or "none"}')
     return [head, *checks.mask_reasons(body, names, terms), f'Message: {o.message.splitlines()[0]}'], totals
 
@@ -477,12 +484,10 @@ def _apply_line(sinter: Path, allow_binary: list[str], new_top: list[str],
                      '--apply', *flags, *gate])
 
 
-def _confirm_first(sinter: Path, url: str, new: str, *, main_only: bool = False) -> list[str]:
-    """First publish: the refs pushed (main and good; `--repo`: main) on shared are the new commit; the
-    default-branch line when HEAD is not main."""
-    found = _heads(_ls_remote(sinter, url))
-    if found.get(MAIN_REF) != new or (not main_only and found.get(GOOD_REF) != new):
-        raise Refusal(f'the shared repo does not show {"main" if main_only else "main and good"} at {new}: check it '
-                      'by hand.')
-    symref = _ls_remote(sinter, url, 'HEAD', symref=True)
+def _confirm_first(sinter: Path, url: str, new: str, target: str) -> list[str]:
+    """First publish: main, the one ref pushed, is the new commit; the default-branch line when HEAD is not main."""
+    found = _heads(_ls_remote(sinter, url, target=target))
+    if found.get(MAIN_REF) != new:
+        raise Refusal(f'the {target} does not show main at {new}: check it by hand.')
+    symref = _ls_remote(sinter, url, 'HEAD', symref=True, target=target)
     return [] if (f'ref: {MAIN_REF}', 'HEAD') in symref else [DEFAULT_BRANCH]

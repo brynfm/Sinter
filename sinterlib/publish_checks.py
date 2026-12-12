@@ -587,14 +587,16 @@ def _scan_blob(scanner: ModuleType, data: bytes, lists: _Lists) -> BlobScan:
 def content_clean(o: Outgoing, names: list[str], terms: list[tuple[str, str]], allow_binary: list[str], *,
                   binary_rule: bool = True, blob_findings: dict[str, BlobScan] | None = None,
                   emails: Sequence[str] | None = None, metadata: bool = False,
-                  allow_patterns: Sequence[str] = ()) -> tuple[list[str], list[str]]:
+                  allow_patterns: Sequence[str] = (), note_blobs: frozenset[str] = frozenset(),
+                  notes: list[str] | None = None) -> tuple[list[str], list[str]]:
     """C2 (names, run-time terms, binaries; with `emails`, an allow list, D11 addresses too) and C3 (keys) over every
     blob, path and archive member of the outgoing tree and the message. `blob_findings`: a caller's dict, blob id ->
     that blob's scan (kept across calls for one fixed names/terms/emails set): a blob already in it is neither read
     nor scanned again. Paths, message and the binary rule are always per call. `metadata` (`--repo` only, plan PF9):
     each blob's D19 fields through privacy_metadata; `allow_patterns` (privacy.json allow.binaries) allow a binary as
     `allow_binary` does and clear a D19 location too (lead ruling: the flag never does). A blob unchanged since the
-    shared tip, or allowed, is never `not fully checked`."""
+    published tip, or allowed, is never `not fully checked`. `notes` given: a key in the content of a `note_blobs`
+    blob goes there, masked, not to C3 (audit: j489's reviewed fixtures in rebuilt commits)."""
     scanner = _scanner()
     meta = _metadata() if metadata else None
     lists = _lists(names, terms, scanner, emails)
@@ -602,10 +604,15 @@ def content_clean(o: Outgoing, names: list[str], terms: list[tuple[str, str]], a
     c3: list[str] = []
     cache: dict[str, BlobScan] = {} if blob_findings is None else blob_findings
 
-    def add(where: str, findings: list[tuple[int | None, str]]) -> None:
+    noted: list[str] = []
+
+    def add(where: str, findings: list[tuple[int | None, str]], note: bool = False) -> None:
         for number, kind in findings:
             line = f'{where}:{number}' if number is not None else where
-            (c3 if kind in lists.keys else c2).append(f'{"C3" if kind in lists.keys else "C2"} {line}: {kind}')
+            if kind in lists.keys:
+                (noted if note and notes is not None else c3).append(f'C3 {line}: {kind}')
+            else:
+                c2.append(f'C2 {line}: {kind}')
 
     entries = _entries(o.repo, o.new)
     shared = {entry.path: entry.object for entry in _entries(o.repo, o.shared_tip)} if o.shared_tip else {}
@@ -620,7 +627,7 @@ def content_clean(o: Outgoing, names: list[str], terms: list[tuple[str, str]], a
             cache[entry.object] = _scan_blob(scanner, blobs[entry.object], lists)
         found, state = cache[entry.object]
         for suffix, number, kind in found:
-            add(f'{where}{suffix}', [(number, kind)])
+            add(f'{where}{suffix}', [(number, kind)], note=entry.object in note_blobs)
         configured = meta is not None and meta.allowed(entry.path, allow_patterns)  # allow.binaries: also a location
         allowed = entry.path in allow_binary or configured
         if meta is not None:
@@ -637,6 +644,8 @@ def content_clean(o: Outgoing, names: list[str], terms: list[tuple[str, str]], a
             c2.append(f'C2 {where}: other binary, new or changed since the published tip; allow with '
                       f'--allow-binary {where}')
     add('message', list(_findings(scanner, o.message, lists)))
+    if notes is not None:
+        notes += list(dict.fromkeys(_shown(reason, scanner, lists) for reason in noted))
     return (list(dict.fromkeys(_shown(reason, scanner, lists) for reason in c2)),
             list(dict.fromkeys(_shown(reason, scanner, lists) for reason in c3)))
 

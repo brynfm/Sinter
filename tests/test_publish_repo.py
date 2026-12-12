@@ -182,11 +182,11 @@ def test_repo_pushes_main_only(project, monkeypatch):
     code, lines = first_publish(project, apply=True)
     assert code == 0, lines
     new = heads(project)['refs/heads/main']
-    assert pushes(calls) == [publish.push_args(str(project.shared), new, main_only=True)]
+    assert pushes(calls) == [publish.push_args(str(project.shared), new)]
     assert not [part for part in pushes(calls)[0] if 'good' in part]
     assert set(heads(project)) == {'HEAD', 'refs/heads/main'}
     assert git(project.root, 'rev-parse', publish.SHARED_REF) == new  # the project's own copy of shared main
-    assert publish.push_args('u', 'n')[-2:] == ['n:refs/heads/main', 'n:refs/heads/good']  # Sinter's: both
+    assert publish.push_args('u', 'n')[-2:] == ['u', 'n:refs/heads/main']  # j214 D3: main alone on every path
 
 
 def test_repo_identity_from_config(project):
@@ -218,7 +218,7 @@ def test_repo_url_from_project_git_config(project, monkeypatch):
     decoy = bare(project.sinter.parent / 'decoy' / 'shared.git')
     git(project.sinter, 'config', '--local', 'sinter.sharedUrl', str(decoy))  # Sinter's own key: never read
     git(project.root, 'config', '--local', '--unset', 'sinter.sharedUrl')
-    assert run_repo(project, apply=True) == (1, ['Lists: user 1, project 1', publish.NO_URL])
+    assert run_repo(project, apply=True) == (1, ['Lists: user 1, project 1', publish.no_url(publish.SHARED_REPO)])
     git(project.root, 'config', '--local', 'sinter.sharedUrl', str(project.shared))
     code, lines = first_publish(project, apply=True)
     assert code == 0, lines
@@ -241,7 +241,7 @@ def test_repo_shared_false_refused(tmp_path, case):
 
 def test_repo_audit_refused(project):
     code, lines = run_repo(project, audit=True)
-    assert code == 1 and "--audit reads Sinter's shared repo only" in text_of(lines), lines
+    assert code == 1 and "--audit reads Sinter's public repo only" in text_of(lines), lines
 
 
 def test_config_changed_needs_repo(project):
@@ -477,7 +477,7 @@ def test_cli_repo_tilde_expanded(tmp_path):
     code, out = world.run('publish', '--repo', '~/proj', '--config-changed')
     assert code == 0 and 'Publish plan: ' in out and 'publish --repo ~/proj --apply --config-changed' in out, out
     code, out = world.run('publish', '--repo', '~/proj', '--audit')
-    assert code == 1 and "--audit reads Sinter's shared repo only" in out, out
+    assert code == 1 and "--audit reads Sinter's public repo only" in out, out
     assert heads(p) == {}
 
 
