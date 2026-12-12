@@ -19,11 +19,14 @@ def test_home_rules_assemble_in_list_order_a_blank_line_apart():
 
 
 def test_every_machine_installs_every_rule():
-    """Except `sandbox` (CIDE #21): only a machine whose Bash is sandboxed takes it, by its list or the install.
-    `profile` (A-F9) has no rules/ file: rendered from the list."""
-    rules = {path.stem for path in (ROOT / 'rules').glob('*.md')} - {'sandbox'} | {config.PROFILE_RULE}
+    """Except `sandbox` (CIDE #21): only a machine whose Bash is sandboxed takes it, by its list or the install. And
+    `contribute` (j376): install's recorded answer adds it, never a list (a list ships to strangers; load refuses one
+    naming it). `profile` (A-F9) has no rules/ file: rendered from the list."""
+    rules = {path.stem for path in (ROOT / 'rules').glob('*.md')} - {'sandbox', 'contribute'} | {config.PROFILE_RULE}
     for path in sorted((ROOT / 'machines').glob('*.json')):
-        assert set(json.loads(path.read_text(encoding='utf-8'))['rules']) - {'sandbox'} == rules, path.stem
+        listed = json.loads(path.read_text(encoding='utf-8'))
+        assert set(listed['rules']) - {'sandbox'} == rules, path.stem
+        assert 'contribute' not in listed['rules'] + listed.get('rules_add', []), path.stem
 
 
 def test_every_machine_installs_the_framework_skills():

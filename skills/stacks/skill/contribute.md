@@ -1,14 +1,14 @@
 # Contributing to stacks
 
-A contribution is an issue on the Sinter repo (private). Work machines contribute too, and a posted
-issue keeps its edit history: nothing confidential may reach one. Unsure whether a detail is confidential: leave it
+A contribution is an issue on the Sinter repository this folder was cloned from. Work machines contribute too, and a
+posted issue keeps its edit history: nothing confidential may reach one. Unsure whether a detail is confidential: leave it
 out.
 
 An organisation entry, or a lesson about one, is the organisation's: never an issue on Sinter (`org` in the index marks
 them). Offer to note it in the organisation's own repo; the user's call.
 
-When: the user asks ("contribute this project's pieces to stacks", its sessions too); or a piece the catalog lacks has worked in this
-project for weeks, or a lesson about an existing entry was learned: offer once, in one line.
+When: the user asks ("contribute this project's pieces to stacks", its sessions too), or the contribute rule offers
+it (installed only where the person said yes at install).
 
 1. Read the project's own records: README, CLAUDE.md, dependency files, decision records (grep first; at most 150
    lines a read). Run `python "${CLAUDE_SKILL_DIR}/stacks.py" index` and `show` the entries the project overlaps.

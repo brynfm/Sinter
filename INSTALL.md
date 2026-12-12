@@ -34,10 +34,14 @@ Terms used on this page:
 2. Clone Sinter or unpack its zip into a folder you choose. The README's rule and default for that folder apply.
 3. `python "<sinter>/sinter.py" install --machine <kind> --root "<folder>"` shows the plan and writes nothing. `<kind>`
    names one of Sinter's machine lists, and `<folder>` is your projects folder, which must exist. "Machine lists",
-   below, also covers writing your own list and machines whose policy sandboxes Bash. Read the plan.
+   below, also covers writing your own list and machines whose policy sandboxes Bash. Read the plan. The plan also
+   asks whether to contribute back to Sinter (README, "Problems"). Contributing stays off, and the plan asks again,
+   until you answer. An AI installing for you asks you; it never answers for you.
 4. `python "<sinter>/sinter.py" install --machine <kind> --root "<folder>" --apply` writes it; the plan's `Write it:`
-   line prints this command. The apply checks its own work and ends with `Check: pass` or `Check: FAIL`. Its "Reload
-   Window" line can wait until after step 5.
+   line prints this command. Add `--contribute yes` or `--contribute no` to answer the question once; change it later
+   with `python "<sinter>/sinter.py" install --contribute yes --apply` (or `no`). That runs a full install of your
+   Sinter folder as it is now, with the same checks as an update. The apply checks its own work and
+   ends with `Check: pass` or `Check: FAIL`. Its "Reload Window" line can wait until after step 5.
 5. Add the two marketplaces, then install the mods and plugins:
 
    ```
@@ -138,12 +142,12 @@ Generated from `settings/shared.json`, `machines/*.json`, `hooks/` and `agents/`
 
 Into the Claude config folder (`~/.claude`, or the folder `CLAUDE_CONFIG_DIR` names). Each file it replaces is backed up first under `sinter/backup/`.
 
-- `CLAUDE.md`: the rules the machine list names (`rules/<name>.md`), joined. The part you write yourself lives in `sinter/own.md` and is kept.
+- `CLAUDE.md`: the rules the machine list names (`rules/<name>.md`), joined. The part you write yourself lives in `sinter/own.md` and is kept. On a contribute yes it also takes `rules/contribute.md`.
 - `skills/<name>/`: the Sinter skills the list names (`skills/<name>/skill/`) and the skills in its third-party packs (`third-party/<pack>/`).
 - `hooks/`: `compact-handoff.py`, `knowledge-nudge.py`, `sinter-notice.py`, `worktree-create.py`, `worktree-remove.py`. They run only from the hook entries below.
 - `agents/`: `lean-worker.md`.
 - `sinter/notice/sinterlib/`: a copy of `sinterlib/` that the startup notice runs.
-- `sinter/installed.json`: the record of what Sinter wrote. `status`, `rollback` and `uninstall` read it.
+- `sinter/installed.json`: the record of what Sinter wrote, and your contribute answer. `status`, `rollback` and `uninstall` read it.
 - `settings.json`: the keys below, merged into yours. Keys Sinter did not write stay as they are.
 
 A files-only list (`cloud`) writes `CLAUDE.md`, skills, agents and `sinter/installed.json`, and nothing else.
@@ -302,6 +306,7 @@ if [ -d /home/user/sinter ]; then python3 /home/user/sinter/sinter.py install --
 ```
 
 `/home/user/sinter` is where sessions have cloned Sinter so far; run `ls /home/user` in a session to check yours.
+Contributing back to Sinter stays off in those sessions; add `--contribute yes` to that line to opt them in.
 
 The `cloud` list installs Sinter's skills, the third-party skills, the agents and CLAUDE.md (the rules) into
 `~/.claude`. It leaves out hooks, settings.json, plugins, marketplaces and VS Code extensions, and needs no git,
@@ -315,7 +320,8 @@ not whether skills in `~/.claude` are. In a new session, check that `/skills` li
 
 Sinter can install into Google Antigravity (CLI and IDE) as a plugin. Each system has its own machine list:
 `machine-example.json` on macOS and Linux, `machine-windows.json` on Windows. From the Sinter folder, run the command
-once to see the plan, then again with `--apply`.
+once to see the plan, then again with `--apply`. Add `--contribute yes` or `--contribute no` to the `--apply` command
+to answer the plan's question about contributing back (step 3).
 
 An Antigravity-only install needs Git and Python 3 (the same minimum as step 1), and does not need Claude Code. On macOS, open a new Terminal window after
 installing Python, so `python3` finds the new version.

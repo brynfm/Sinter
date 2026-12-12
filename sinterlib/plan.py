@@ -36,6 +36,7 @@ class Record:
     before_sinter: str = ''  # the first apply's backup folder name; uninstall restores from it (review M2)
     projects_folder: str = ''  # the projects folder the last apply used; the notice hook and doctor read it (j104 M1)
     declined_pieces: list = field(default_factory=list)  # core pieces the machine list leaves out (core_pieces, R14)
+    contribute: str = ''  # install --contribute: 'yes' | 'no'; '' = unanswered (sinterlib.contribute, j376)
 
 
 def record_path(claude: Path) -> Path:
@@ -81,6 +82,8 @@ def record_json(record: Record) -> bytes:
         del data['projects_folder']
     if not data['declined_pieces']:
         del data['declined_pieces']  # every core piece installed: the record as before R14
+    if not data['contribute']:
+        del data['contribute']  # unanswered: the record as before j376
     return (json.dumps(data, indent=2, ensure_ascii=False) + '\n').encode('utf-8')
 
 

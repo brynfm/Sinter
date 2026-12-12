@@ -4,5 +4,5 @@ reads this list (the one source). Each commit's own installer runs from a local 
 526e50e738dbafd64df14bffae6b68f77ce4ad38 recorded-home: the commit this development machine's install record holds
 fb1137d63712d12b466e776cb3bef7453fc7bb98 branch-base: the last main before the rename branch (the newest old install)
 
-Not covered (unverified): the work PC's installed commit. Its stand-in, the `good` branch on origin, does not exist in
+Not covered (unverified): another machine's installed commit. Its stand-in, the `good` branch on origin, does not exist in
 this clone. A clone without a listed commit (the shared repo) skips that commit's tests, naming it.

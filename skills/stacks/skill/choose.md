@@ -12,5 +12,3 @@
    An adopted stack's `## Sessions` = the team map `/sessions suggest` proposes from; say so in one line.
    Its `## Tools`: propose each that fits the work, one line each (a toolbox one through the toolbox skill); never
    a `declined` one.
-7. Later, a piece off the catalog has worked for weeks, or a lesson about an entry was learned: offer once, in one
-   line, to contribute it (`contribute.md`).

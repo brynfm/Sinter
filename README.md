@@ -154,8 +154,9 @@ Claude Code on the web has no board.
    from GitHub's Download ZIP or `Sinter-<date>-<commit>/Sinter/` from `sinter.py pack`: open the inner folder.
 4. Say "set up Sinter on this machine". The session checks the machine first and changes nothing until you answer. It
    asks one thing at a time: where your projects live, VS Code, the mods (all recommended), which of Sinter's optional
-   rules to keep (keeping all is recommended). Then it shows the install plan and runs it on your yes. If your Bash is
-   sandboxed, it gives you one command to run in your own terminal instead.
+   rules to keep (keeping all is recommended), and whether to contribute back to Sinter (off until you say yes; see
+   "Problems"). Then it shows the install plan and runs it on your yes. If your Bash is sandboxed, it gives you one
+   command to run in your own terminal instead.
 
 The same install step by step, for a machine with no session to run it or an AI session asked to follow it:
 [INSTALL.md](INSTALL.md).
@@ -202,8 +203,14 @@ the oldest is the first install's. Otherwise it only removes, and names the olde
 
 Found a problem? Open an issue on this repository, one problem each.
 
-A Claude session can write the issue for you when a Sinter step fails (install, a skill, a mod, a hook), or when it
-notices work for Sinter in any project. Where the sessions skill is installed,
+A Claude session can write the issue for you whenever you ask. Contributing back is off until you say yes to it: the
+install asks once, and you answer by adding `--contribute yes` or `--contribute no` to the install command. Change it
+later with `python "<sinter>/sinter.py" install --contribute yes --apply` (or `--contribute no`; add
+`--harness antigravity` for an Antigravity install). That runs a full install of your Sinter folder as it is now, with
+the same checks as an update. With yes, a session also writes a note or offers one on its own
+when a Sinter step fails (install, a skill, a mod, a hook), or when it notices work for Sinter in any project. That
+uses some of your Claude usage, and nothing is posted unless you say yes to that note. Where the sessions skill is
+installed,
 `sessions.py raise --title "<line>" --text-file <file>` writes the file below and prints the command that posts it. The
 session never runs that command; you do. `sessions.py raised` lists the reports, and no session works on one until you
 say so.

@@ -71,12 +71,12 @@ the script in this folder, as in SKILL.md.
    **Architect, on a cross-cutting decision, outside the sizing rule:** an `architect` session opens when a stack is
    chosen or replaced, or an architecture change touches two or more sessions' parts. It leads that project
    (projects.md): `/project-analysis`, the user decides, `/project-design`, build pieces handed to their owners by
-   job, then the stacks contribution. Each stack or architecture decision is the user's word. Nothing built is a
+   job. Each stack or architecture decision is the user's word. Nothing built is a
    commitment: it weighs the current stack on today's versions, keeping nothing because it exists. Not: building
    pieces, pacing, audits, the test map. It closes once the pieces are handed out; adopt it again for the next such
    decision. Architect declined: the session holding the work leads instead. Starter prompt: the trigger and the capability;
    `/project-analysis`; an independent review of the draft (the agents table's most-demanding row for money or
-   security work); the user decides; `/project-design`; hand pieces out by job; offer the stacks contribution.
+   security work); the user decides; `/project-design`; hand pieces out by job.
    **Brand, every project with a public name, outside the sizing rule** (a site, app, store, game or published tool;
    not an internal tool): a `brand` session opens before the first public release or domain purchase, or on a
    naming or renaming. It owns the name's viability (trademark registers and name clashes in each market it sells

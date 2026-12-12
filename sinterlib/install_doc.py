@@ -125,13 +125,15 @@ def _files(sinter: Path, lists: dict) -> list[str]:
         'backed up first under `sinter/backup/`.',
         '',
         f'- `{config.CLAUDE_MD}`: the rules the machine list names (`rules/<name>.md`), joined. The part you write '
-        f'yourself lives in `sinter/{config.OWN_RULES_FILE}` and is kept.',
+        f'yourself lives in `sinter/{config.OWN_RULES_FILE}` and is kept. On a contribute yes it also takes '
+        '`rules/contribute.md`.',
         '- `skills/<name>/`: the Sinter skills the list names (`skills/<name>/skill/`) and the skills in its '
         'third-party packs (`third-party/<pack>/`).',
         f'- `hooks/`: {", ".join(f"`{name}`" for name in hooks)}. They run only from the hook entries below.',
         f'- `agents/`: {", ".join(f"`{name}`" for name in agents)}.',
         '- `sinter/notice/sinterlib/`: a copy of `sinterlib/` that the startup notice runs.',
-        '- `sinter/installed.json`: the record of what Sinter wrote. `status`, `rollback` and `uninstall` read it.',
+        '- `sinter/installed.json`: the record of what Sinter wrote, and your contribute answer. `status`, `rollback` '
+        'and `uninstall` read it.',
         '- `settings.json`: the keys below, merged into yours. Keys Sinter did not write stay as they are.',
         '',
         f'A files-only list ({", ".join(files_only)}) writes `{config.CLAUDE_MD}`, skills, agents and '
