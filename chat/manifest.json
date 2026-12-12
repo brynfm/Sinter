@@ -1006,6 +1006,16 @@
           "path": "DEEPENING.md",
           "source": "skills/improve-codebase-architecture-sinter/skill/DEEPENING.md",
           "action": "copy"
+        },
+        {
+          "source": "skills/improve-codebase-architecture-sinter/skill/LICENSE",
+          "action": "drop",
+          "why": "the pack writes LICENSE.txt and NOTICE.txt itself from the skill's origin"
+        },
+        {
+          "source": "skills/improve-codebase-architecture-sinter/skill/SOURCE.md",
+          "action": "drop",
+          "why": "origin note for Sinter's maintainers; the pack's NOTICE.txt carries the attribution"
         }
       ],
       "changes": [
