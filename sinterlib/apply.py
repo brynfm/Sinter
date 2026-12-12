@@ -554,10 +554,8 @@ def _adopt_claude_md(ctx, live: bytes) -> list:
     """The machine's rules become the live file's parts, in its order: a changed part rewritten, a new heading a new
     part, a deleted one dropped from this machine's list (its file stays: another machine may use it)."""
     text = live.replace(b'\r\n', b'\n').decode('utf-8')
-    # j376: install's answer adds the contributing rule, never a list: out of the saved order, its section never adopted
-    contributing_on = contributing.CONTRIBUTE_RULE in ctx.machine.get('rules', [])
-    rules = [name for name in ctx.machine.get('rules', []) if name != contributing.CONTRIBUTE_RULE]
-    contributing_seen = False
+    contributing_on, rules = contributing.without_rule(ctx.machine.get('rules', []))  # j376: never in the saved order
+    contributing_chunks = []  # its sections: never adopted (contribute.adopt_lines)
     folder = ctx.sinter / 'rules'
     own = own_rules(ctx)  # E-F2: a section under one of own.md's headings goes back there, never to rules/
     own_text = own.read_bytes().replace(b'\r\n', b'\n').decode('utf-8') if own is not None else ''
@@ -589,11 +587,8 @@ def _adopt_claude_md(ctx, live: bytes) -> list:
                 out.append(f'Not adopted: the {PROFILE_HEADING} section is rendered from "profile" in '
                            f'{holder}: change it there; install puts the rendered text back.')
             continue
-        if heading == contributing.HEADING:  # unchanged on a yes machine: silent; else one line, nothing written
-            rule = folder / f'{contributing.CONTRIBUTE_RULE}.md'
-            if not (contributing_on and chunk == rule.read_text(encoding='utf-8')) and not contributing_seen:
-                out.append(contributing.NOT_ADOPTED)
-            contributing_seen = True
+        if heading == contributing.HEADING:
+            contributing_chunks.append(chunk)
             continue
         name = by_heading.get(heading)
         if name is None or name in order:
@@ -609,8 +604,7 @@ def _adopt_claude_md(ctx, live: bytes) -> list:
     if own is not None and ''.join(own_chunks) != own_text:
         write_bytes(own, ''.join(own_chunks).encode('utf-8'))
         out.append(f'Updated: {posix(own)}')
-    if contributing_on and not contributing_seen:  # deleted on a yes machine
-        out.append(contributing.NOT_ADOPTED)
+    out += contributing.adopt_lines(contributing_on, contributing_chunks, folder / f'{contributing.CONTRIBUTE_RULE}.md')
     dropped = [name for name in rules if name not in order]
     if dropped:
         out.append(f'Dropped from this machine\'s rules (the files stay in Sinter): {", ".join(dropped)}')
