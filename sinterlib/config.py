@@ -57,18 +57,9 @@ CANARY_KEY = 'canary'  # j172 D2: true = the machine that installs first and pro
 # j104/j106: repo lists are named by kind; an old name reads its kind while machines/<old>.json is gone (a kept one wins)
 LIST_RENAMES = {'home': 'windows', 'work-windows': 'windows', 'macbook': 'macos', 'work-ubuntu': 'linux-sandbox'}
 RENAMED = 'Machine list "{old}" is now "{new}".'
-# Each old list's own bits, which its kind list dropped: an old name's refusal shows them as the local list to write
-# (renamed_refusal). Frozen copy of the old tracked lists' own bits (in git history already): they no longer change.
-_OLD_PROFILE = {'reviews_code': False, 'tier': 'full', 'languages': ['Python', 'TypeScript', 'C++', 'Rust']}
-OLD_LISTS = {
-    'home': {'root': 'C:/Dev', 'profile': _OLD_PROFILE,
-             'vscode_extensions': ['anthropic.claude-code', 'cide.claude-board', 'cide.cide-look',
-                                   'mechatroner.rainbow-csv', 'ms-vscode-remote.remote-wsl']},
-    'work-windows': {'root': 'C:/Dev', 'profile': _OLD_PROFILE},
-    'macbook': {'root': '{home}/dev', 'profile': _OLD_PROFILE},
-    'work-ubuntu': {'root': '/data', 'profile': _OLD_PROFILE,
-                    'settings': {'permissions': {'additionalDirectories': ['{claude}', '/data/.cache']}}},
-}
+# An old list name's projects folder when it differs from ROOT_DEFAULT (renamed_refusal's guard against a silent move).
+# Roots only: a machine's profile and extensions are its own, re-answered in its local list. Absent name = ROOT_DEFAULT.
+OLD_LISTS = {'home': {'root': 'C:/Dev'}, 'work-windows': {'root': 'C:/Dev'}}
 ROOT_DEFAULT = '{home}/dev'
 ROOT_FLAG, ROOT_RECORD = '--root', 'the install record'  # labels only: Context.root_from_flag is the flag
 NO_GIT = 'no git'  # the record's version when Sinter has neither a clone's commit nor VERSION
@@ -475,7 +466,7 @@ def renamed_refusal(ctx: Context, record) -> str | None:
         old = recorded
     if not old:
         return None
-    own = OLD_LISTS[old]
+    own = OLD_LISTS.get(old, {'root': ROOT_DEFAULT})
     path = posix(ctx.sinter / LOCAL_LIST_DEFAULT)
     example = json.dumps({'base': ctx.machine_name, **own}, indent=2)
     lead = f'Machine list "{old}" is now "{ctx.machine_name}", which holds no projects folder or profile'
@@ -483,9 +474,6 @@ def renamed_refusal(ctx: Context, record) -> str | None:
     if ctx.overlay_path is None:
         return (f"{lead}: this machine's own (projects folder, profile, extra extensions) now live in {path}. Write "
                 f'it as below, {then}. Nothing was written.\n{example}')
-    if 'profile' in own and 'profile' not in ctx.machine:  # review M2: the profile rule would turn generic
-        return (f'{lead}, and the local list {path} holds no "profile": the profile rule would lose this machine\'s. '
-                f'Add it as below, {then}. Nothing was written.\n{example}')
     before = getattr(record, 'root', '') or expand(own['root'], ctx.values)
     if ctx.root_from_flag or _same_folder(ctx.values['root'], before):  # review M8: slashes, case on Windows
         return None

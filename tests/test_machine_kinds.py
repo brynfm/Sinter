@@ -63,11 +63,23 @@ def nothing_written(world):
     return not (world.claude / 'CLAUDE.md').exists() and not (world.claude / 'sinter' / 'installed.json').exists()
 
 
-def test_the_old_lists_table_holds_each_old_lists_own_bits_and_nothing_else():
-    assert set(config.OLD_LISTS) == set(config.LIST_RENAMES)
+def test_the_old_lists_table_holds_only_a_generic_root_per_old_name():
+    assert set(config.OLD_LISTS) <= set(config.LIST_RENAMES)
     for old, own in config.OLD_LISTS.items():
-        assert set(own) <= {'root', 'profile', 'vscode_extensions', 'settings'} and 'root' in own, old
-        assert config.check_profile(own['profile'], old) == own['profile']
+        assert set(own) == {'root'}, old  # no profile, extensions or settings: those are a machine's own
+
+
+def test_an_old_name_with_no_table_entry_installs_its_kind_with_the_notice_and_the_default_root(tmp_path, monkeypatch):
+    monkeypatch.delitem(config.OLD_LISTS, 'macbook', raising=False)
+    world = World(tmp_path)
+    (world.sinter / 'machines' / 'home.json').unlink()
+    world.machine({**KIND, 'system': 'darwin'}, 'macos')
+    code, out = world.run('install', '--machine', 'macbook', now=NOW)  # no local list: refused with the default root
+    assert code == 1 and nothing_written(world), out
+    assert out.startswith('Machine list "macbook" is now "macos"') and f'"root": "{config.ROOT_DEFAULT}"' in out, out
+    world.sinter_file(config.LOCAL_LIST_DEFAULT, json.dumps({'base': 'macos', 'root': config.ROOT_DEFAULT}))
+    code, out = world.run('install', '--machine', 'macbook', now=NOW)
+    assert code == 0 and out.splitlines()[0] == 'Machine list "macbook" is now "macos".', out
 
 
 def test_an_old_list_name_maps_to_its_kind_with_a_notice(tmp_path, monkeypatch):
@@ -89,7 +101,7 @@ def test_an_old_name_with_no_local_list_is_refused_and_nothing_written(tmp_path)
         assert code == 1 and nothing_written(world), (argv, out)
         assert out.startswith('Machine list "home" is now "windows"'), out
         assert f'{posix(world.sinter)}/{config.LOCAL_LIST_DEFAULT}' in out and 'Nothing was written.' in out, out
-        assert '"base": "windows"' in out and '"root": "C:/Dev"' in out and '"tier": "full"' in out, out
+        assert '"base": "windows"' in out and '"root": "C:/Dev"' in out and '"profile"' not in out, out
         assert 'then: sinter.py install --machine windows' in out, out
     code, out = world.run('install', '--machine', 'windows')  # a new name with no local list: generic, no refusal
     assert code == 0 and out.startswith('Machine "windows": '), out
@@ -216,15 +228,6 @@ def old_world(tmp_path, old='home', root=None):
     assert world.run('install', '--machine', old, *flags, '--apply', now=NOW)[0] == 0
     (world.sinter / 'machines' / f'{old}.json').rename(world.sinter / 'machines' / 'windows.json')
     return world
-
-
-def test_an_old_name_with_a_local_list_holding_no_profile_is_refused(tmp_path, monkeypatch):
-    old_root_here(monkeypatch)
-    world = kind_world(tmp_path, {'base': 'windows', 'root': '{home}/projects'})
-    code, out = world.run('install', '--machine', 'home')
-    assert code == 1 and nothing_written(world) and '"profile"' in out and 'Nothing was written.' in out, out
-    world.sinter_file(config.LOCAL_LIST_DEFAULT, json.dumps(OWN))
-    assert world.run('install', '--machine', 'home')[0] == 0
 
 
 def test_a_broken_or_baseless_local_list_is_never_laid_over_a_kind(tmp_path):

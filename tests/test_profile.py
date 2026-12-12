@@ -118,7 +118,8 @@ def test_the_home_render_says_what_it_said_before_the_split(tmp_path):
     # list differs per machine (CI has none).
     world = World(tmp_path)
     world.sinter_file('rules/agents.md', (ROOT / 'rules' / 'agents.md').read_text(encoding='utf-8'))
-    world.machine({'root': '{home}/dev', 'rules': ['profile', 'agents'], 'profile': config.OLD_LISTS['home']['profile']})
+    old_profile = {'reviews_code': False, 'tier': 'full', 'languages': ['Python', 'TypeScript', 'C++', 'Rust']}
+    world.machine({'root': '{home}/dev', 'rules': ['profile', 'agents'], 'profile': old_profile})
     data = config.assemble_rules(config.load(world.sinter, world.env, 'home'))
     text = flat(data)
     assert MOVED in text and 'Plan tier: full' in text
