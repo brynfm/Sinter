@@ -26,8 +26,9 @@
     python sinter.py install-doc [--check]      rewrite INSTALL.md's generated block (--check: report drift only)
     python sinter.py guide [--write | --check]  open guide/index.html in a browser (--write: regenerate it;
                                               --check: report drift only)
-    python sinter.py publish [--apply] [--audit] [--allow-binary PATH]... [--new-top NAME]...   the shared repo: a
-                                              snapshot of good minus private notes; plan first
+    python sinter.py publish [--apply] [--audit] [--allow-binary PATH]... [--new-top NAME]...   Sinter's public repo
+                                              (maintainer): one snapshot commit of good minus publish-ignore paths;
+                                              plan first
     python sinter.py publish --repo PROJECT [--apply] [--config-changed]   a shared project's own shared repo
 """
 import sys
@@ -204,13 +205,14 @@ def build_parser(sinter_dir=HERE) -> argparse.ArgumentParser:
                                 ).add_mutually_exclusive_group()
     guide_mode.add_argument('--write', action='store_true', help='regenerate guide/index.html from its sources')
     guide_mode.add_argument('--check', action='store_true', help='report drift and change nothing')
-    publish = sub.add_parser('publish', help='the shared repo: a snapshot of good minus private notes; plan first')
+    publish = sub.add_parser('publish',
+                             help="Sinter's public repo (maintainer): one snapshot commit of good; plan first")
     publish.add_argument('--apply', action='store_true', help='push it, only when every check passed')
-    publish.add_argument('--audit', action='store_true', help='check what the shared repo holds; pushes nothing')
+    publish.add_argument('--audit', action='store_true', help='check what the public repo holds; pushes nothing')
     publish.add_argument('--allow-binary', action='append', default=[], metavar='PATH',
-                         help='a binary file new or changed since the shared tip that may publish')
+                         help='a binary file new or changed since the published tip that may publish')
     publish.add_argument('--new-top', action='append', default=[], metavar='NAME',
-                         help='a top-level entry the shared tip lacks that may publish')
+                         help='a top-level entry the published tip lacks that may publish')
     publish.add_argument('--repo', metavar='PROJECT',
                          help="a shared project (privacy share): its source branch to its own shared repo")
     publish.add_argument('--config-changed', action='store_true',

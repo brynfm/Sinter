@@ -2,6 +2,8 @@
 good minus the publish-ignore paths, every check, a plan; --apply pushes it by URL to the shared repo. Temp repos under
 tmp_path only (bare shared, bare origin, a home clone); HOME, USERPROFILE and git config redirected; the private-names
 list is a temp file of invented words; keys are built from parts at run time: no key-shaped literal in this file."""
+import argparse
+import ast
 import json
 import os
 import shutil
@@ -570,6 +572,119 @@ def test_audit_flags_commit_not_made_by_publish(world):
     code, audit, lines = audit_lines(world)
     assert code == 1 and audit[0] == f'Audit {first}: pass', lines
     assert audit[1].startswith(f'Audit {other}: FAIL C5 '), audit
+
+
+def good_tree(w):
+    return checks.build_tree(w.home, git(w.home, 'rev-parse', 'refs/heads/good'))[0]
+
+
+def tree_with(w, tree, files):
+    """`tree` plus top-level files {name: text}, by plumbing (hash-object, mktree)."""
+    listing = git(w.home, 'ls-tree', tree).splitlines()
+    for name, text in files.items():
+        blob = git(w.home, 'hash-object', '-w', '--stdin', stdin=text.encode('utf-8'))
+        listing.append(f'100644 blob {blob}{chr(9)}{name}')
+    return git(w.home, 'mktree', stdin=(chr(10).join(listing) + chr(10)).encode('utf-8'))
+
+
+def rebuilt_chain(w, trees):
+    """Commits shaped as j489's rebuilt history (publish identity at +0100, no Published-from line), one per tree,
+    pushed as the public main. Plumbing, not the code under test."""
+    chain: list[str] = []
+    for index, tree in enumerate(trees):
+        when = EARLIER + timedelta(minutes=index)
+        env = publish_env(when)
+        env['GIT_AUTHOR_DATE'] = env['GIT_COMMITTER_DATE'] = f'{int(when.timestamp())} +0100'
+        chain.append(git(w.home, '-c', 'commit.gpgsign=false', 'commit-tree', tree,
+                         *(['-p', chain[-1]] if chain else []), '-m', f'rebuilt history {index}', env=env))
+    git(w.home, 'push', '-q', str(w.shared), f'{chain[-1]}:refs/heads/main')
+    return chain
+
+
+def pin_rebuilt(monkeypatch, chain, fixture_blobs=()):
+    monkeypatch.setattr(checks, 'REBUILT_TIP', chain[-1])
+    monkeypatch.setattr(checks, 'REBUILT_FIXTURE_BLOBS', frozenset(fixture_blobs))
+
+
+def test_audit_rebuilt_commits_pass_without_c5(fresh, monkeypatch):
+    """j214 D2: commits at or before REBUILT_TIP were not made by publish; the audit waives C5 for them."""
+    chain = rebuilt_chain(fresh, [good_tree(fresh)] * 2)
+    pin_rebuilt(monkeypatch, chain)
+    code, audit, lines = audit_lines(fresh)
+    assert (code, audit) == (0, [f'Audit {commit}: pass' for commit in chain]), lines
+
+
+def test_audit_key_at_fixture_blob_in_rebuilt_commit_is_a_note(fresh, monkeypatch):
+    """j214 D2: a key in a REBUILT_FIXTURE_BLOBS blob (j489's reviewed C3 accepts) of a rebuilt commit -> a note line,
+    exit unaffected, key masked."""
+    tree = tree_with(fresh, good_tree(fresh), {'fixture.txt': 'sample ' + KEY + chr(10)})
+    chain = rebuilt_chain(fresh, [tree])
+    pin_rebuilt(monkeypatch, chain, [git(fresh.home, 'rev-parse', f'{tree}:fixture.txt')])
+    code, lines = run(fresh, audit=True)
+    assert code == 0 and len(lines) == 2 and lines[0] == f'Audit {chain[0]}: pass', lines
+    assert lines[1].startswith(f'Audit {chain[0]}: note C3 fixture.txt:1: '), lines
+    assert lines[1].endswith(' (a reviewed j489 fixture blob)') and KEY not in chr(10).join(lines), lines
+
+
+def test_audit_key_elsewhere_in_rebuilt_commit_fails_c3(fresh, monkeypatch):
+    """j214 D2: only the listed fixture blobs become notes; a key in any other blob of a rebuilt commit fails C3."""
+    tree = tree_with(fresh, good_tree(fresh), {'fixture.txt': 'sample ' + KEY + chr(10),
+                                               'other.txt': 'leaked ' + KEY + chr(10)})
+    chain = rebuilt_chain(fresh, [tree])
+    pin_rebuilt(monkeypatch, chain, [git(fresh.home, 'rev-parse', f'{tree}:fixture.txt')])
+    code, audit, lines = audit_lines(fresh)
+    assert code == 1 and audit[0].startswith(f'Audit {chain[0]}: FAIL C3 other.txt:1: '), lines
+    assert 'fixture.txt' not in audit[0] and KEY not in chr(10).join(lines), lines
+
+
+def test_apply_onto_rebuilt_chain_adds_one_publish_commit(fresh, monkeypatch):
+    """j214 D2-D4 end to end: the public repo holds the rebuilt history (tip B = REBUILT_TIP, no publish commit);
+    --apply adds one `Publish <stamp>` commit on B made by IDENTITY; the public repo holds main alone."""
+    chain = rebuilt_chain(fresh, [good_tree(fresh)] * 2)
+    pin_rebuilt(monkeypatch, chain)
+    advance(fresh, BENIGN)
+    code, lines = run(fresh, apply=True)
+    assert code == 0 and lines[0] == f'Publish plan: 1 added, 0 changed, 0 removed vs published {chain[-1]}', lines
+    found = heads(fresh)
+    new = found['refs/heads/main']
+    assert set(found) == {'HEAD', 'refs/heads/main'}, found
+    assert git(fresh.shared, 'rev-list', '--parents', '-n', '1', new) == f'{new} {chain[-1]}'
+    shown = git(fresh.shared, 'show', '-s', '--format=%an <%ae>%n%cn <%ce>%n%s', new).splitlines()
+    assert shown == [checks.IDENTITY, checks.IDENTITY, 'Publish 2026-11-27 09:30Z'], shown
+    assert git(fresh.home, 'rev-parse', publish.SHARED_REF) == new
+
+
+SHARED_WORDS = ('shared repo', 'shared tip')
+REPO_PATH_TEXT = {publish.SHARED_REPO,  # `--repo` path text keeps its words (j214 D8)
+                  'the shared tip names no source: the whole config counts as changed'}
+
+
+def string_literals(path):
+    """Every string literal of a module (f-string parts included) but docstrings and other bare string statements."""
+    tree = ast.parse(path.read_text(encoding='utf-8'))
+    bare = {id(node.value) for node in ast.walk(tree)
+            if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant)}
+    return [node.value for node in ast.walk(tree)
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in bare]
+
+
+def says_shared(text):
+    return any(word in text.lower() for word in SHARED_WORDS)
+
+
+def test_sinter_path_text_says_public_repo():
+    """j214 D8: strangers read Sinter's publish text: `public repo`, `published tip`; `shared repo` is `--repo` text."""
+    found = [(name, text) for name in ('publish.py', 'publish_checks.py', 'publish_repo.py')
+             for text in string_literals(ROOT / 'sinterlib' / name) if says_shared(text) and text not in REPO_PATH_TEXT]
+    assert found == []
+    installer = helpers.installer()
+    commands = next(action for action in installer.build_parser(**helpers.installer_kwargs(ROOT))._actions
+                    if isinstance(action, argparse._SubParsersAction))
+    summary = [action.help for action in commands._choices_actions if action.dest == 'publish']
+    flags = [action.help or '' for action in commands.choices['publish']._actions
+             if not {'--repo', '--config-changed'} & set(action.option_strings)]
+    usage = installer.__doc__.partition('python sinter.py publish [')[2].partition('python sinter.py publish --repo')[0]
+    assert len(summary) == 1 and usage and [text for text in [*summary, *flags, usage] if says_shared(text)] == []
 
 
 def test_audit_missing_url_refused(world):
