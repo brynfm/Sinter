@@ -29,7 +29,8 @@ def test_install_needs_no_sign_in_for_a_clone():
     install = one_line(text_of('INSTALL.md'))
     assert 'GitHub sign-in window' not in install
     assert 'clone of the private repository' not in install
-    assert 'shared `good`' not in install and 'published it (`python sinter.py publish`)' in install
+    assert 'shared `good`' not in install  # j214 D8: publish moves no good; a public clone has none, so no gate
+    assert 'A clone of the public repository has no `good` branch, so this check does not apply to it.' in install
 
 
 def test_install_coder_names_this_repository():

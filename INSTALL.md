@@ -93,9 +93,10 @@ there says where they go. An install on the remote host alone installs no fonts.
 - After `Check: FAIL`, fix what it names and run `install`, then `--apply`, again. To undo the install, run
   `sinter.py rollback` and then add `--apply`. Rollback refuses an item you edited since, and names it.
 - On a machine other than the canary, `--apply` refuses a commit the canary has not installed cleanly, and the plan
-  says so (UPDATING.md, "Updates are proven on one machine first"). Once the canary has installed it and published it
-  (`python sinter.py publish`), `git fetch origin good` lets it through. `--unproven` installs it anyway; use it only
-  when you mean to.
+  says so (UPDATING.md, "Updates are proven on one machine first"). Once the canary has installed it and its `good`
+  branch is on the repository you cloned, `git fetch origin good` lets it through. `--unproven` installs it anyway;
+  use it only when you mean to. A clone of the public repository has no `good` branch, so this check does not apply
+  to it.
 - If the plan names a list Sinter has renamed, or a projects folder that would move, see "A machine with an older
   install".
 

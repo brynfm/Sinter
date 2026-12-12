@@ -33,15 +33,19 @@ An install made under Sinter's earlier name updates as [INSTALL.md](INSTALL.md#a
 
 ## Updates are proven on one machine first
 
-Sinter's releases reach this repository only after one machine has installed them cleanly: the machine marked with
-`"canary": true` in its `machine.local.json`. When its install ends with `Check: pass` on a commit that is on GitHub,
-the install marks that commit as proven on the branch `good`. `python sinter.py publish` (a plan first, then
-`--apply`) then puts it on the public repository that other machines read.
+Sinter's maintainer installs every change on one machine first: the machine marked with `"canary": true` in its
+`machine.local.json`. When that install ends with `Check: pass` on a commit that is on GitHub, the install marks the
+commit as proven on the branch `good`. Only then does `python sinter.py publish` (a plan first, then `--apply`) copy
+it to the public repository, as one new commit on `main`.
 
-The other machines install only what that machine installed cleanly. When a clone is ahead of that, the plan says so
-and `--apply` refuses. Once that machine has installed the same commit and published it, `git fetch origin good` (or a
-plain `git pull`) lets the install go ahead. `--apply --unproven` installs it anyway, only when you mean to. A clone
-that has never fetched a `good` branch installs as before.
+Everything on the public repository's `main` has been proven this way. The public repository has no `good` branch,
+so a clone of it installs without this check.
 
-For your own machines: a clone of this repository has `good` at `main`, so it installs as is. Commits of your own
-ahead of `good` need `--apply --unproven`, or a canary of your own.
+If you cloned the public repository while it still had a `good` branch, an install may say that `origin/good` is left
+from a replaced history. Run `git fetch --prune origin`, then install again.
+
+The check applies to clones of a repository that has a `good` branch, such as a development repository with a canary
+machine of your own. There, the other machines install only what the canary installed cleanly. When a clone is ahead
+of that, the plan says so and `--apply` refuses. Once the canary has installed the same commit and its `good` branch
+is on the repository you cloned, `git fetch origin good` (or a plain `git pull`) lets the install go ahead.
+`--apply --unproven` installs it anyway, only when you mean to.
