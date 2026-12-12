@@ -242,23 +242,6 @@ def scan_push(root: Path, remote: str, url: str, lines: list[str]) -> list[str]:
     return findings
 
 
-def run_message(root: Path, data: bytes) -> int:
-    """Privacy mode off, commit-msg (j261, audit I1): keys and listed names (every list present, P15 read rule) in the
-    message as git would keep it. Names count on every commit: no push URL to clear them. 0 clean, 1 findings (commit
-    refused), 2 any failure (refused, never waved through). A finding never echoes the name or key."""
-    try:
-        findings = scan(data.decode('utf-8', 'replace'), list(dict.fromkeys(list_names(root))))
-    except Exception as error:  # any failure refuses the commit
-        print(f'commit-msg scan failed, commit refused: {error}', file=sys.stderr)
-        return 2
-    if findings:
-        print('commit-msg scan: commit refused; remove these from the message and commit again:', file=sys.stderr)
-        for finding in dict.fromkeys(findings):
-            print(f'  {finding}', file=sys.stderr)
-        return 1
-    return 0
-
-
 def run_today(root: Path, remote: str, url: str, lines: list[str]) -> int:
     """scan_push with its exit: 0 clean, 1 findings, 2 any failure (the push is refused, never waved through)."""
     try:

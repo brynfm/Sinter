@@ -246,7 +246,7 @@ def test_a_failed_switch_on_undoes_the_section_and_the_hook(here, capsys, monkey
 
 def test_a_failed_hook_install_undoes_the_section(here, capsys, monkeypatch):
     root, folder = here
-    def broken(project, scanner=auto.SCANNER_PATH, name=auto.HOOK_NAME):
+    def broken(project, scanner=auto.SCANNER_PATH):
         raise PermissionError('hooks folder read-only')
     monkeypatch.setattr(auto, 'install_hook', broken)
     with pytest.raises(PermissionError):

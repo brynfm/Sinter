@@ -2,8 +2,7 @@
 lives in the project's database (`settings` keys `mode`, `dayStart`, `share`; sessions_mode); absent = attended, which
 changes nothing. An autonomous project's share is also registered in {claude}/sinter/shares.json, one per account (D10).
 Switching on writes the root CLAUDE.md's decision section from autonomous.md and installs the pre-push secret scan
-hook and the commit-msg scan hook (j261; both sessions_claude_md); off removes the section when unedited and the hooks
-when ours.
+hook (prepush_scan.py; both sessions_claude_md); off removes the section when unedited and the hook when it is ours.
 The mode's other parts: sessions_digest (decided, digest), sessions_restore (restore), sessions_day (day roll).
 Part of sessions.py, one module per area (j207)."""
 from __future__ import annotations
@@ -19,8 +18,7 @@ from sessions_files import _reading, _writing
 from sessions_directory import find_caller, _terminal_caller
 from sessions_mode import _CLOCK, ATTENDED, AUTONOMOUS, read_day_start, read_mode, set_share_entry, _valid_share
 from sessions_claude_md import (
-    chain_line, CLAUDE_MD, EDITED_KEPT, EDITED_REFUSED, HOOK_NAME, HOOK_NAMES, hook_file, hook_state, hooks_dir,
-    install_hook, SCAN_OF,
+    chain_line, CLAUDE_MD, EDITED_KEPT, EDITED_REFUSED, HOOK_NAME, hook_file, hook_state, hooks_dir, install_hook,
     mode_label,
     NO_GIT, _put_back, _read_or_none, remove_hook, remove_section, section_hash, template_text, write_section,
     WRITTEN_KEY, _written_hash)
@@ -63,8 +61,8 @@ def run_mode(root: Path, env: Mapping[str, str], now: datetime, action: str | No
         if remove_hook(project) == 'unknown':
             print(f'the pre-push scan hook was not removed (git cannot say where this project\'s hooks are, a hook '
                   f'changed while removing, or a hook still runs it): it (usually '
-                  f'{(project / ".git" / "hooks" / HOOK_NAME).as_posix()}, and commit-msg beside it) may remain and '
-                  f'keep scanning pushes and commit messages; take it out by hand to stop it.')
+                  f'{(project / ".git" / "hooks" / HOOK_NAME).as_posix()}) may remain and keep scanning pushes; '
+                  f'take it out by hand to stop it.')
         try:
             set_share_entry(env, project, None)
         except Refusal as refusal:  # the switch is made; its share stays registered until the file is fixed
@@ -85,24 +83,22 @@ def run_mode(root: Path, env: Mapping[str, str], now: datetime, action: str | No
     replaced = set_share_entry(env, project, share) if share is not None else None  # may refuse: nothing changed yet
     template = template_text()
     original, wrote = _read_or_none(path), None
-    had_ours = {name for name in HOOK_NAMES if hook_state(project, name) == 'ours'}
+    had_ours = hook_state(project) == 'ours'
     try:
         section = write_section(path, template, rewrite=rewrite, written=_written_hash(project, WRITTEN_KEY))
         if section == 'refused-edited':
             raise Refusal(EDITED_REFUSED)
         if section != 'same':
             wrote = _read_or_none(path)
-        for name in HOOK_NAMES:
-            installed, scan = install_hook(project, name=name), SCAN_OF[name]
-            if installed == 'foreign':
-                print(f'{hook_file(project, name).as_posix()} is not ours: kept, and no {scan} installed. To chain '
-                      f'the scan, put these lines in it right after its shebang line (#!/bin/sh), as they are, then '
-                      f'switch mode autonomous again:\n{chain_line(project, name)}')
-            elif installed == 'shared':
-                print(f'{hooks.as_posix()} is shared by other repos: nothing written there, and no {scan} installed. '
-                      f'To run the scan here, put these lines in {hook_file(project, name).as_posix()} right after its '
-                      f'shebang line (a new file: #!/bin/sh first), then switch mode autonomous again:\n'
-                      f'{chain_line(project, name)}')
+        installed = install_hook(project)
+        if installed == 'foreign':
+            print(f'{hook_file(project).as_posix()} is not ours: kept, and no push scan installed. To chain the scan, '
+                  f'put these lines in it right after its shebang line (#!/bin/sh), as they are, then switch mode '
+                  f'autonomous again:\n{chain_line(project)}')
+        elif installed == 'shared':
+            print(f'{hooks.as_posix()} is shared by other repos: nothing written there, and no push scan installed. To '
+                  f'run the scan here, put these lines in {hook_file(project).as_posix()} right after its shebang line '
+                  f'(a new file: #!/bin/sh first), then switch mode autonomous again:\n{chain_line(project)}')
         with _writing(project) as conn:
             store.set_setting(conn, 'mode', AUTONOMOUS)
             store.set_setting(conn, WRITTEN_KEY, section_hash(template))
@@ -113,10 +109,9 @@ def run_mode(root: Path, env: Mapping[str, str], now: datetime, action: str | No
     except BaseException:
         if wrote is not None:  # the section this run wrote goes; the bytes before it come back
             _put_back(path, wrote, original)
-        added = tuple(name for name in HOOK_NAMES if name not in had_ours)
-        if added:  # the hooks this run installed go (remove_hook takes only ours)
+        if not had_ours:  # the hook this run installed goes (remove_hook takes only ours)
             with contextlib.suppress(OSError):
-                remove_hook(project, hooks=added)
+                remove_hook(project)
         if share is not None:  # the switch failed: its share goes back to what it was
             with contextlib.suppress(Refusal, OSError):
                 set_share_entry(env, project, replaced)
