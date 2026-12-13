@@ -73,13 +73,20 @@ export const resolvePath = (
   return out.length === 1 ? out[0] + '/' : out.join('/')
 }
 
-// j441: the folder a command runs in, with facts carried beside it so a long walk of cds stays linear: no step reads
-// the whole folder again (a long one is built by joins, which an engine may keep unflattened until read). Linear
-// unless the folder name holds `claude`, or on alternating `cd ..` chains (job j477).
+// j441: carry facts beside a folder so ordinary relative steps need not read the whole path again.
 // claude: the path may hold `claude` (any case; false = it does not), set from each cd's word (G10, claudefiles.ts).
 // segments: the path is resolvePath's own output (`resolvePath(x, '.') === x`) with this many segments (posix `/`: 0;
 // Windows `X/`: 1), so a relative cd extends it; -1: not known so, the next cd resolves whole. posix: starts with `/`.
-export type Folder = { path: string | null; claude: boolean; segments: number; posix: boolean }
+export type Folder = {
+  path: string | null
+  claude: boolean
+  segments: number
+  posix: boolean
+  fileHint?: boolean
+  parent?: Folder // Only an already known direct parent. No path copied to build a chain.
+}
+// j477: every G10 file name contains one of these fragments or a wildcard. Keep the folder test for recursive searches.
+export const fileHint = (word = ''): boolean => /creden|histor|\.jso|[*?[]/i.test(word)
 const CLAUDE = /claude/i
 const holdsClaude = (text: string | undefined): boolean => text !== undefined && CLAUDE.test(text)
 export const UNKNOWN: Folder = { path: null, claude: false, segments: -1, posix: false } // a relative word resolves to null
@@ -92,11 +99,14 @@ export const folderAt = (path: string | null, claude = holdsClaude(path ?? undef
     if (posix) segments = path === '/' ? 0 : path.split('/').length - 1
     else segments = path.endsWith('/') ? 1 : path.split('/').length
   }
-  return { path, claude, segments, posix }
+  return { path, claude, segments, posix, fileHint: fileHint(path) }
 }
 
-// resolvePath(from.path, path, home) as a Folder; O(path) for a relative path from a formed folder: its segments kept,
-// the cd's own walked and appended, a `..` past them cut at the folder's last slash (that one reads the folder).
+// The prefix before an appended slash, dropping a root's trailing slash.
+const prefixOf = (path: string, posix: boolean, segments: number) =>
+  segments === (posix ? 0 : 1) ? path.slice(0, -1) : path
+
+// resolvePath(from.path, path, home) as a Folder. Reuse a known parent on backtracking, else cut at the last slash.
 export const stepPath = (from: Folder, path: string, home?: string): Folder => {
   const base = from.path
   const { posix } = from
@@ -108,22 +118,26 @@ export const stepPath = (from: Folder, path: string, home?: string): Folder => {
     const whole = resolvePath(base, path, home, posix)
     return folderAt(whole, from.claude || holdsClaude(path) || holdsClaude(home))
   }
-  let kept = posix && from.segments === 0 ? '' : !posix && from.segments === 1 ? base.slice(0, -1) : base
+  let kept = prefixOf(base, posix, from.segments)
   let keptSegments = from.segments
+  let anchor: Folder | undefined = from
   const added: string[] = []
   for (const part of p.split('/')) {
     if (part === '' || part === '.') continue
     if (part !== '..') added.push(part)
     else if (added.length > 0) added.pop()
     else if (keptSegments > (posix ? 0 : 1)) { // Windows keeps its first segment (the drive)
-      kept = kept.slice(0, kept.lastIndexOf('/'))
       keptSegments--
+      anchor = anchor?.parent
+      kept = anchor?.path ? prefixOf(anchor.path, posix, keptSegments) : kept.slice(0, kept.lastIndexOf('/'))
     }
   }
   const segments = keptSegments + added.length
   const joined = added.length > 0 ? `${kept}/${added.join('/')}` : kept
   const result = posix ? (segments === 0 ? '/' : joined) : segments === 1 ? `${joined}/` : joined
-  return { path: result, claude: from.claude || holdsClaude(path), segments, posix }
+  const parent = added.length === 1 ? anchor : added.length === 0 ? anchor?.parent : undefined
+  const hint = from.fileHint !== false || fileHint(path)
+  return { path: result, claude: from.claude || holdsClaude(path), segments, posix, parent, fileHint: hint }
 }
 
 export const CD: Record<Shell, Set<string>> = {

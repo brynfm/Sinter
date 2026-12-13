@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'claude-code/testing'
-import { parse, resolvePath } from '../hooks/shell.ts'
+import { fileHint, parse, resolvePath } from '../hooks/shell.ts'
 
 const CWD = 'C:/Dev/Acme'
 const HOME = 'C:/Users/Robin'
@@ -217,6 +217,25 @@ describe('resolvePath', () => {
 
 // j441: a cd from a folder already resolved extends it (shell.ts stepPath); each command's folder must stay what
 // resolvePath gives for the whole walk, and dirHoldsClaude true wherever the folder holds `claude` (any case).
+test('j477: backtracking through drive and POSIX roots preserves paths and file hints', () => {
+  const steps = ['child', '..', '../..', 'a/b', 'c', '../d', '..', '.', 'e/f/../g', '../..', 'history.jsonl', 'x', '..']
+  const line = steps.map(part => `cd ${part}; ls`).join('; ')
+  for (const cwd of ['C:/', '/', CWD, '/home/r/.claude']) {
+    for (const shell of ['bash', 'powershell'] as const) {
+      let path: string | null = cwd
+      const rows = parse(line, shell, { cwd, home: HOME }).commands.filter(cmd => cmd.argv[0] === 'ls')
+      expect(rows.length).toBe(steps.length)
+      for (const [index, step] of steps.entries()) {
+        const cmd = rows[index]
+        if (!cmd) throw new Error(`missing command ${index}`)
+        path = resolvePath(path, step, HOME)
+        expect(cmd.dir).toBe(path)
+        if (path && fileHint(path)) expect(cmd.dirFileHint).toBe(true)
+      }
+    }
+  }
+})
+
 test('cd walk (j441): each folder as resolvePath gives it; the claude fact never misses', () => {
   const words = ['a', 'a/b', '..', '../..', 'a/../b', '.', './x', 'x//y', 'C:/z', '/c/q', '/abs', '~', '~/k', '~x', 'x.', '...', '.Claude', 'claude~1/..', 'D:']
   let seed = 7

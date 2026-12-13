@@ -408,8 +408,16 @@ def names_claude(text):
     return bool(text) and bool(_CLAUDE_NAMED.search(text))
 
 
-def folder_named_after(argv, before, after, named, home):
-    """j441: whether `after` (windows_location's folder for argv, from `before`) holds 'claude', in O(argv + home):
+_FILE_HINT = re.compile(r'creden|histor|\.jso|[*?\[]', re.I)
+
+
+def file_hint(text):
+    """j477: every G10 file name contains one of these fragments or a wildcard."""
+    return bool(text) and bool(_FILE_HINT.search(text))
+
+
+def folder_named_after(argv, before, after, named, home, test=names_claude):
+    """j441: carry a folder fact across windows_location in O(argv + home):
     the same folder keeps `named`; a short one (home, the target, a drive and the target) is scanned; a longer one is
     `before`, `/` and the target (_rooted never folds): `named` or an argv word. May say True extra, never False
     wrongly (`named` likewise)."""
@@ -418,16 +426,16 @@ def folder_named_after(argv, before, after, named, home):
     if not after:
         return False
     if len(after) <= len(home or '') + sum(len(word) for word in argv) + 2:
-        return names_claude(after)
-    return named or any(names_claude(word) for word in argv)
+        return test(after)
+    return named or any(test(word) for word in argv)
 
 
-def claude_words_refusal(argv, cwd, home, folder_named=None):
+def claude_words_refusal(argv, cwd, home, folder_named=None, folder_hint=None):
     """G10's words half: a command's words past its program, resolved against the folder it runs in (`cd ~/.claude;
     cat x`); a bare word is no path (M6); a recursive search of the home config folder names the login file (M2).
     folder_named: whether cwd holds 'claude' (judge carries it across cds, j441); None = scan cwd. A word whose
-    folder, text and (`~` only) home hold no 'claude' is skipped (names_claude): linear in a long cd walk, unless the
-    folder name holds 'claude', or on alternating `cd ..` chains (job j477)."""
+    folder, text and (`~` only) home hold no 'claude' is skipped (names_claude). The same segment argument
+    applies to file fragments (j477), after checking recursive roots separately. Missing hint = use the old path."""
     if folder_named is None:
         folder_named = names_claude(cwd)
     home_named = names_claude(home)
@@ -440,6 +448,8 @@ def claude_words_refusal(argv, cwd, home, folder_named=None):
         return claude_file_refusal(searched, 'login')
     for word in argv[1:]:
         if _BARE_WORD.search(word) or not may_name(word):
+            continue
+        if folder_hint is False and not file_hint(word) and not (word.startswith('~') and file_hint(home)):
             continue
         full = _resolved(word, cwd, home)
         kind = claude_file(full, home) if full else None

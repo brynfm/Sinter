@@ -6,7 +6,7 @@
 
 import { CD, changeDir, folderAt, stepPath, UNKNOWN, type Folder } from './folders.ts'
 // Importers read these from shell.ts; they live in folders.ts.
-export { colonOf, flagValue, POWERSHELL_PATH, resolvePath, VARIABLE } from './folders.ts'
+export { colonOf, fileHint, flagValue, POWERSHELL_PATH, resolvePath, VARIABLE } from './folders.ts'
 
 export type Shell = 'bash' | 'powershell'
 // env: the `NAME=value` assignments the command's own prefix sets (`X=1 cmd`, `env X=1 cmd`, PowerShell `$env:X = 1`);
@@ -20,6 +20,7 @@ export type Command = {
   shell: Shell
   env?: string[]
   dirHoldsClaude?: boolean
+  dirFileHint?: boolean // false excludes G10 file fragments and wildcards in dir
 }
 // fallbackDir: the session's folder, where a command whose folder cannot be read is judged (D-F1).
 export type Parsed = { commands: Command[]; uncertain: boolean; home?: string; fallbackDir: string | null }
@@ -580,7 +581,7 @@ const build = (
       env,
     )
     if (argv.length === 0) return
-    const at = { dir: dir.path, dirHoldsClaude: dir.claude }
+    const at = { dir: dir.path, dirHoldsClaude: dir.claude, dirFileHint: dir.fileHint }
     out.push(env.length > 0 ? { argv, stdin, ...at, shell, env } : { argv, stdin, ...at, shell })
     const name = cmdName(argv[0])
     if (CD[shell].has(name)) dir = changeDir(name, argv, shell, dir, home, pushed)
@@ -774,7 +775,7 @@ const nested = (
       } else if (file === null) file = a
       else args.push(...a.split(/\s+/).filter(Boolean))
     }
-    const at = { dir: workDir.path, dirHoldsClaude: workDir.claude }
+    const at = { dir: workDir.path, dirHoldsClaude: workDir.claude, dirFileHint: workDir.fileHint }
     return file === null ? [] : [{ argv: [file, ...args], stdin: redirected, ...at, shell }]
   }
   return []

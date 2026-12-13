@@ -946,6 +946,23 @@ def test_g10_j441_cd_walk_then_many_commands_scale_linearly(platform, home):
     assert quadruple / single <= 6, (single, quadruple)
 
 
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_g10_j477_named_folder_and_backtracking(platform, home):
+    """The parser judges these strings without running them. Exercise the late refusal as well as growth."""
+    def shape(size):
+        folder = 'cd .claude; ' + times('cd ' + 'a/' * 24 + '; ', 40 * size)
+        return folder + times('cd b; cd ..; show ./note.txt; ', 160 * size)
+
+    assert not g10(shape(1), home, platform)
+    end = shape(1) + 'cd C:/Work/.claude; cd b; cd ..; '
+    for name in ('.credentials.json', 'HISTOR~1.JSO'):
+        assert 'guard G10' in (g10(end + 'show ' + name, home, platform) or '')
+    assert not g10(end + 'show hist*', home, platform)
+    assert 'guard G10' in (g10(shape(1) + 'cd ~/.claude; cd b; cd ..; show hist*', home, platform) or '')
+    single, scaled, ratio = growth(shape, lambda line: g10(line, home, platform))
+    assert ratio < growth_bound(), (single, scaled)
+
+
 # j441: G10's words half skips a word whose folder, text and (for `~`) home hold no 'claude'. Each refusal as before the
 # skip. (command, cwd, home, win32 kind, linux kind); `@` = backslash.
 PLAIN_HOME, CONFIG_HOME = '/home/x', '/home/x/.claude'
