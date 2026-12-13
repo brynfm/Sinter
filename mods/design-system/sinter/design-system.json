@@ -1,6 +1,6 @@
 {
   "name": "sinter",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "Sinter workspace themes for editors, session boards and roadmaps.",
   "shipped": true,
   "platforms": {
@@ -8,10 +8,10 @@
     "python": "build/design_tokens.py"
   },
   "files": {
-    "build/tokens.css": "22c0ad96144024ad086ec835c60c7fe243cfd660292662783f6bf23e623f93cd",
-    "build/design_tokens.py": "4e215287c2e913dc565223bfe41e49d6686dd13833d37b28030b65871380d389"
+    "build/tokens.css": "94c16c94d71eb2bfc1467cd0004ca709b9bb86233e4f0e65c8d1f964df9f7beb",
+    "build/design_tokens.py": "ed03619ec8d6a30ae1ac7dcf19b1d9447622e9b1d193bd9c776d0aaa78975052"
   },
-  "released": "1.4.1",
+  "released": "1.5.0",
   "guidance": [
     "guidance/components.md",
     "guidance/principles.md",

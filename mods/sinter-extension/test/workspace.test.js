@@ -21,13 +21,26 @@ const data = (b = board) => ({
   resume: ['pi', 'claude', 'codex'], board: b, project: stamp,
 })
 
-test('workspace package is one existing extension with an independent Explorer tree', () => {
+test('the Sinter Activity Bar view and the secondary board have independent entry points', () => {
   const p = JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json')))
   assert.equal(p.publisher + '.' + p.name, 'sinter.sinter')
-  assert.equal(p.contributes.views.explorer[0].id, 'sinter.sessions')
-  assert.match(p.contributes.views.explorer[0].when, /isWorkspaceTrusted/)
+  const {views, viewsContainers, menus} = p.contributes
+  assert.deepEqual(viewsContainers.activitybar, [{id:'sinter', title:'Sinter', icon:'resources/necks-mono.svg'}])
+  assert.equal(viewsContainers.secondarySidebar[0].id, 'claudeBoard')
+  assert.equal(views.sinter[0].id, 'sinter.sessions')
+  assert.equal(views.sinter[0].when, 'isWindows && isWorkspaceTrusted && !remoteName && workspaceFolderCount == 1 && !virtualWorkspace')
+  assert.equal(Object.values(views).flat().filter(v => v.id === 'sinter.sessions').length, 1)
+  const open = menus['view/title'].filter(m => m.command === 'sinter.workspace.open')
+  assert.equal(open.length, 2)
+  assert(open.some(m => m.when === 'view == claudeBoard.view && ' + views.sinter[0].when &&
+    m.group.startsWith('navigation')))
+  assert(open.some(m => m.when === 'view == sinter.sessions'))
   assert.equal(p.contributes.views.claudeBoard[0].id, 'claudeBoard.view')
-  assert.equal(p.contributes.themes.length, 5)
+  assert.equal(p.contributes.commands.find(c=>c.command==='sinter.workspace.resume').title,'Resume in Tool…')
+  const {themes} = require('../../build/palette.json')
+  assert.deepEqual(Object.keys(themes), ['sinter','light','dark','orbit','sw','lightside','darkside'])
+  assert.deepEqual(p.contributes.themes.map(t=>t.label),
+    Object.entries(themes).map(([k,t]) => k === 'sinter' ? t.label : 'Sinter ' + t.label))
   for (const command of ['new', 'resume', 'board', 'refresh', 'find', 'end', 'rename']) {
     assert(p.contributes.commands.some(row => row.command === 'sinter.workspace.' + command))
   }
@@ -182,6 +195,59 @@ function windowFixture(service) {
   fake.done=()=>context.subscriptions.forEach(s=>s.dispose())
   return fake
 }
+
+test('the sidebar opens a clearly named workspace or the studio without starting a terminal', async () => {
+  for (const root of ['Ridge', 'Sinter', 'sinter']) {
+    const a = windowFixture()
+    a.scope.root = path.join('C:\\Fictional', root)
+    await a.run('refresh')
+    const home = a.item(a.get('home'))
+    assert.equal(home.label, 'Open Workspace')
+    assert.equal(home.command.command, 'sinter.workspace.open')
+    assert.equal(a.item(a.get('studio')).command.command, 'sinter.workspace.studio')
+    await a.commands.get(home.command.command)()
+    await a.run('open')
+    assert.equal(a.windows.length, 1)
+    assert.equal(a.windows[0].title, root === 'Ridge' ? 'Sinter Workspace · Ridge' : 'Sinter Workspace')
+    assert.equal(a.tabs.length, 0)
+    a.done()
+  }
+})
+
+test('the sidebar keeps work first and retains a separate searchable list of older records', async () => {
+  const a=windowFixture()
+  const [first, second]=board.sessions.map(row=>({...row,title:'Session',detail:''}))
+  const note={...first,key:'s'+'3'.repeat(24),title:'Tests',detail:'1 unread note'}
+  const empty={...first,key:'s'+'4'.repeat(24)}
+  const local={...board,sessions:[empty,second,note,first]}
+  a.snapshot={...data(),local,linked:true}
+  await a.run('refresh')
+  await a.run('open')
+  a.on.receive.fire({kind:'ready'})
+  const seen=a.pushes.at(-1).status
+  assert.equal(seen.live,true)
+  assert.equal(seen.board.sessions.length,4)
+  assert.equal(seen.owners[first.key].summary,'1 request')
+  assert.equal(seen.owners[second.key].summary,'1 open job')
+  assert.equal(seen.owners[note.key].summary,'1 unread note')
+  assert.equal(seen.owners[empty.key].work,false)
+  assert.equal(a.get('sessions').description,'3')
+  assert.deepEqual(a.get('sessions').children.map(item=>item.label),['Owner 2','Tests','Owner 1'])
+  assert.equal(a.get('other').description,'1')
+  const child=a.get('other').children[0]
+  assert.equal(child.label,'Owner 3')
+  assert.equal(a.item(child).command.command,'sinter.workspace.select')
+  await a.run('select',child)
+  assert.equal(a.pushes.at(-1).select,empty.key)
+  assert.equal(a.tabs.length,0)
+  a.on.receive.fire({kind:'switch',revision:a.pushes.at(-1).revision})
+  assert.equal(a.pushes.at(-1).status.owners,undefined)
+  assert.equal(a.get('other'),undefined)
+  assert.equal(a.get('sessions').children.length,2)
+  assert.equal(a.item(child).label,'Unavailable')
+  assert.deepEqual(local.sessions,[empty,second,note,first])
+  a.done()
+})
 
 test('database and publication views stay distinct and cannot reuse each other’s terminal', async () => {
   const a=windowFixture()

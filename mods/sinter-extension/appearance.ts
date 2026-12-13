@@ -17,7 +17,7 @@ type Host = typeof vs
 type Colors = Record<string, string>
 type Saved = { revision: string; themes: Theme[]; selected: string | null; image: string | null }
 type View = Saved & { active: string; base: string; page: Colors | null; editor: Colors | null }
-type State = { key: string; folder: Folder; view: View }
+type State = { key: string; folder: Folder; view: View; originalNames: ReadonlyMap<string, string> }
 type Appearance = ReturnType<typeof createAppearance>
 type Source = (host: Host) => Folder | undefined
 
@@ -63,14 +63,14 @@ function createAppearance(host: Host, context: vs.ExtensionContext, load = packa
     ensure(image === null || (typeof image === 'string' && (image === checkedImage || validThumbnail(image))))
     checkedImage = image
     inks ??= load(context.extensionPath)
-    const themes = inks.collection(raw.themes)
+    const { themes, originalNames } = inks.restore(raw.themes)
     const theme = themes.find(t => t.id === selected)
     ensure(selected === null || (typeof selected === 'string' && (!!theme || knownTheme(selected))))
     const active = selected ?? editorBase(host)
     const base = theme?.base ?? active
     const page = selected === null ? null : inks.page(theme ?? selected)
     const editor = selected === null ? null : inks.editor(theme ?? selected)
-    return { key, folder, view: { revision, selected, active, base, themes, image, page, editor } }
+    return { key, folder, originalNames, view: { revision, selected, active, base, themes, image, page, editor } }
   }
 
   function current(before?: State): State | undefined {
@@ -128,6 +128,11 @@ function createAppearance(host: Host, context: vs.ExtensionContext, load = packa
         default: throw new Error('Unsupported appearance action')
       }
       ensure(current(before)?.view.revision === view.revision)
+      if (original.originalNames.size) {
+        const edited = input.kind === 'save' ? next.selected : null
+        next.themes = next.themes.map(t => t.id !== edited && original.originalNames.has(t.id)
+          ? { ...t, name: original.originalNames.get(t.id)! } : t)
+      }
       await context.workspaceState.update(key, next)
       ensure(current(before)?.view.revision === next.revision)
       for (const notify of listeners) {

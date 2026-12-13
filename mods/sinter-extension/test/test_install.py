@@ -29,6 +29,7 @@ VSIX = '{http://schemas.microsoft.com/developer/vsx-schema/2011}'
 WORKSPACE_FILES = ['workspace.js', 'roleControls.js', 'workspace/start.py', 'workspace/tools.py', 'workspace/starter_menu.py', 'workspaceRuntime.js',
                    'workspace/board_viewer/live.py',
                    'themeColors.js', 'projectArtHost.js', 'appearance.js', 'themeFiles.js', 'themeStudio.js', 'themeSurfaces.js',
+                   'resources/workspace/lightside.svg', 'resources/workspace/darkside.svg',
                    'resources/workspace/projectArt.js', 'resources/studio/index.html', 'resources/studio/client.js',
                    'resources/studio/studio.css',
                    'projectPicker.js', 'resources/project/index.html', 'resources/project/client.js', 'resources/project/starter.css',
@@ -60,7 +61,7 @@ def names(vsix):
 
 def test_packs_the_extension_and_nothing_else():
     assert install.packed_files(BOARD) == sorted([
-        'asks.js', 'atomic.js', 'board.js', 'extension.js', 'focusback.js', 'look.js', 'main.js', 'openrequests.js', 'package.json',
+        'README.md', 'asks.js', 'atomic.js', 'board.js', 'extension.js', 'focusback.js', 'look.js', 'main.js', 'openrequests.js', 'package.json',
         'reopen.js', 'resources/necks-dark.svg',
         'resources/necks-light.svg', 'resources/necks-mono.svg', 'resources/necks.png', 'route.js', 'seen.js',
         *THEME_FILES, 'waiting.js', *WORKSPACE_FILES])  # fonts: the system's
@@ -80,7 +81,7 @@ def test_the_vsix_holds_the_extension_under_extension(tmp_path):
     vsix = tmp_path / 'board.vsix'
     install.build_vsix(BOARD, vsix)
     assert names(vsix) == sorted([
-        '[Content_Types].xml', 'extension.vsixmanifest', 'extension/board.js', 'extension/extension.js',
+        '[Content_Types].xml', 'extension.vsixmanifest', 'extension/README.md', 'extension/board.js', 'extension/extension.js',
         'extension/focusback.js', 'extension/look.js', 'extension/main.js', 'extension/openrequests.js', 'extension/package.json', 'extension/waiting.js',
         'extension/asks.js', 'extension/atomic.js', 'extension/reopen.js', 'extension/route.js', 'extension/seen.js',
         'extension/resources/necks-dark.svg',
@@ -115,6 +116,24 @@ def test_the_manifest_names_the_extension_from_package_json(tmp_path):
     assert (identity.get('Publisher'), identity.get('Id'), identity.get('Version')) == ('sinter', 'sinter', package['version'])
     engine = root.find(f"{VSIX}Metadata/{VSIX}Properties/{VSIX}Property[@Id='Microsoft.VisualStudio.Code.Engine']")
     assert engine.get('Value') == '^1.94.0'
+
+
+def test_installed_extension_explains_where_to_start(tmp_path):
+    vsix = tmp_path / 'sinter.vsix'
+    install.build_vsix(BOARD, vsix)
+    with zipfile.ZipFile(vsix) as archive:
+        guide = archive.read('extension/README.md').decode()
+        package = json.loads(archive.read('extension/package.json'))
+        manifest = ElementTree.fromstring(archive.read('extension.vsixmanifest'))
+        assets = manifest.findall(f'{VSIX}Assets/{VSIX}Asset')
+        assert any(a.get('Type') == 'Microsoft.VisualStudio.Services.Content.Details'
+                   and a.get('Path') == 'extension/README.md' for a in assets)
+        for container in package['contributes']['viewsContainers']['activitybar']:
+            assert archive.read('extension/' + container['icon']).startswith(b'<svg')
+    for label in ('Sinter: Open Workspace', 'Activity Bar', 'Theme Studio', 'Terminal board', 'Ctrl+K'):
+        assert label in guide
+    for theme_row in package['contributes']['themes']:
+        assert theme_row['label'] in guide
 
 
 def test_every_module_the_extension_requires_is_packed():
@@ -405,7 +424,10 @@ def test_the_package_is_sinter_sinter_with_the_board_and_the_themes():
     assert contributes['views']['claudeBoard'][0] == {
         'type': 'webview', 'id': 'claudeBoard.view', 'name': 'Board', 'when': '!sinter.boardElsewhere'}
     enabled = 'isWindows && isWorkspaceTrusted && !remoteName && workspaceFolderCount == 1 && !virtualWorkspace'
-    assert contributes['views']['explorer'] == [
+    assert contributes['viewsContainers']['activitybar'] == [
+        {'id': 'sinter', 'title': 'Sinter', 'icon': 'resources/necks-mono.svg'}]
+    assert contributes['viewsContainers']['secondarySidebar'][0]['id'] == 'claudeBoard'
+    assert contributes['views']['sinter'] == [
         {'id': 'sinter.sessions', 'name': 'Sinter · Chats and roles', 'when': enabled}]
     assert contributes['menus']['commandPalette'] == [
         *({'command': 'sinter.workspace.' + command, 'when': enabled}

@@ -24,6 +24,7 @@ output (guidance/*.md is hand-written, the one exception).
 
 sinter-extension/test/contrast.test.js judges the themes, tokens.test.js the page tokens and the drift."""
 import argparse
+import base64
 import hashlib
 import json
 import re
@@ -111,6 +112,28 @@ def check_skin(rules: str, path: Path) -> None:
         raise Refused(f'{path}: missing {stack[-1]} in skin')
 
 
+# Fixed artwork shared with the local Workspace. Pages ship as three files. Only these two
+# reviewed images can be embedded. Skin fragments and palette input cannot select a path or URL.
+PANORAMAS = {
+    'lightside': '9d5d1fefe39cec939b070f40c1a028f1eaf875666f22109f39b72c00bd3496a6',
+    'darkside': '446dd7535ff92fcb0fb01c977d90a397d6d4df9c542e65c4de75218722995c0d',
+}
+
+
+def panorama(root: Path, name: str) -> str:
+    digest = PANORAMAS.get(name)
+    if digest is None:
+        return ''
+    path = root / 'sinter-extension' / 'resources' / 'workspace' / (name + '.svg')
+    if path.resolve() != root.resolve() / path.relative_to(root) or not path.is_file() or path.stat().st_size > 65536:
+        raise Refused(f'Unexpected panorama for {name}')
+    data = path.read_bytes().replace(b'\r\n', b'\n')
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise Refused(f'Unexpected panorama for {name}')
+    uri = base64.b64encode(data).decode('ascii')
+    return f'  --panorama: url("data:image/svg+xml;base64,{uri}");\n'
+
+
 def skins(root: Path, themes: dict, page: str) -> str:
     parts = [SKINS_BEGIN]
     keys = [key for key, spec in themes.items() if spec.get('styled')]
@@ -124,7 +147,7 @@ def skins(root: Path, themes: dict, page: str) -> str:
             if re.search(r'#[0-9a-fA-F]{3,8}\b|(?:rgba?|hsla?|url)\(', rules):
                 raise Refused(f'{path.name}: use palette roles for colours and local page markup')
             inside = '\n'.join('  ' + line if line else '' for line in rules.splitlines())
-            parts.append(f'{selector} {{\n{inside}\n}}')
+            parts.append(f'{selector} {{\n{panorama(root, folder)}{inside}\n}}')
     return '\n'.join([*parts, SKINS_END])
 
 

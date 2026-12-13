@@ -15,6 +15,8 @@ _PALETTES = {
     "light":  "101418 545c64 00538b 7c5000 15632f c9dcec ffffff",
     "orbit":  "1a1420 5e5468 254aa5 874704 245f42 e5ebff f6f1ea",
     "sw":     "fff2db b3c4d8 ffc477 c6def6 93dfac 38291d 070e1a",
+    "lightside": "fff5de c3bfb2 ffb346 ffda94 abdda0 482e1d 26282a",
+    "darkside": "f2f5ff bfc5d1 ff7067 ffd496 95e0bf 40191e 090a0c",
 }
 _SECTIONS = {"sessions": "Roles", "needs": "Needs you", "jobs": "Jobs"}
 _COLUMNS = {"sessions": ("Role", "Harness"), "needs": ("Question", "From"), "jobs": ("Job", "Owner")}

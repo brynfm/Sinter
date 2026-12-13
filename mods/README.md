@@ -65,7 +65,7 @@ below.
 
 ### sinter-extension
 
-One VS Code extension, `sinter.sinter`. It includes five colour themes, the session board in the secondary side bar
+One VS Code extension, `sinter.sinter`. It includes seven colour themes, the session board in the secondary side bar
 and a local Windows workspace with native agent terminals. The board can also run on a remote extension host.
 The fonts go where VS Code runs.
 
@@ -78,13 +78,20 @@ in a browser. Claude Code on the web has none. That page is the board; Sinter ha
 ### VS Code
 
 1. Open one trusted local folder. After an update run **Developer: Reload Window** once.
-2. Run **Sinter: Open Workspace**. Explorer also has **Sinter · Chats and roles**. Place the session board in
-   the secondary side bar. Ordinary terminals can stay at the bottom.
-3. Choose **New chat** for native Pi, Claude Code, Codex or Antigravity CLI. **Resume a chat** opens a
-   native picker for the first three. Check the folder in that picker. It can include other projects.
-4. Click a running chat to focus its tab. The Explorer menu can label it in this window or end its terminal
-   after confirmation. Closing a terminal leaves recorded roles and jobs intact. Opening a chat does not
-   register a role. Only the terminals created here appear under **Open in this window**.
+2. Select **Sinter** in the Activity Bar, then **Open Workspace** under **Chats and roles**.
+   Or press **Ctrl+Shift+P** and run **Sinter: Open Workspace**. If the icon is hidden, right-click
+   the Activity Bar and tick **Sinter**. Keep **Board** in the secondary side bar for the coordinator’s
+   saved page and ordinary terminals at the bottom.
+3. Choose **New chat** for native Pi, Claude Code, Codex or Antigravity CLI. **Resume in tool…** opens
+   the selected tool’s own terminal picker for the first three. Check the folder before you resume.
+   It can list chats from other projects. Selecting an owner only shows its records. Opening a chat
+   leaves roles unchanged.
+4. Select a running chat to focus its tab. The side bar menu lets you label it in this window or end its
+   terminal after confirmation. Closing a terminal leaves recorded roles and jobs intact. Only terminals
+   created here appear under **Open in this window**.
+5. Under **Owners**, look for open jobs, requests and notes. **Show other records** includes the
+   remaining owners. Search includes both groups. An empty record alone tells you little about
+   whether the chat is still running.
 
 Choose **Sinter: New Project** in an empty window or a trusted local folder. You can also select
 **New project** in the workspace. Pick a template and a Coordinator preference. Select an existing
@@ -99,7 +106,7 @@ Choose **Use for project** on a built-in, **Make a copy** to start from it, or *
 Give the copy a distinct name and edit the colour swatches. Preview the board, roadmap and workspace.
 The readability check shows which pairs need attention before you can choose **Save and use**.
 **Follow editor** returns to the editor's colours and keeps the copies. Up to 32 copies fit per project.
-**Delete copy** asks before removing one. The five shipped themes and editor settings stay intact.
+**Delete copy** asks before removing one. The seven shipped themes and editor settings stay intact.
 
 Click the mark by the project name to choose a still PNG or JPEG up to 4 MiB, 8192 pixels per side
 and 16 megapixels. VS Code keeps a square 192-pixel copy in local workspace storage. **Use generated icon**
@@ -363,11 +370,15 @@ Font License 1.1, `sinter-extension/fonts/OFL.txt`) in your user font folder. Th
 Inter for body text (same licence, `sinter-extension/fonts/Inter-OFL.txt`) and JetBrains Mono for figures and handles.
 
 VS Code supplies its colours to Claude chat. Sinter, Sinter Light and Sinter Dark keep the steel-blue accent.
-Sinter Light and Sinter Dark use VS Code's standard chat font. Two optional themes leave chat fonts alone.
+Sinter Light and Sinter Dark use VS Code's standard chat font. Four more themes keep your chat font.
 Sinter Orbit pairs ivory rows with cobalt selections and rounded rails. Sinter SW pairs dark panels with
-amber selections, blue completion marks and short striped rails. Both use uppercase section labels. Status
-words still tell you what needs a reply and what is stale. Pick a theme in VS Code's Color Theme menu or
-on the board or roadmap. A browser choice stands until VS Code's choice changes.
+amber selections, blue completion marks and short striped rails. Sinter Light Side uses a sunset and amber
+controls. Sinter Dark Side uses an eclipse and red controls. Both Side themes use dark panels.
+For a bright editor, choose **Sinter Light** or **Sinter Orbit**.
+
+Press **Ctrl+K** then **Ctrl+T** and search for **Sinter** to change the editor. **Theme Studio** can
+override this for Sinter in one project. A browser choice on the board or roadmap stands until the
+project’s theme changes. Status words still tell you what needs a reply and what is stale.
 
 The first time the extension runs on a machine, it sets the look in VS Code's user settings there (`LOOK` in
 `sinter-extension/look.ts`): the theme, and the two `chat.*` font settings, since the Claude chat reads its fonts only
@@ -384,8 +395,10 @@ a contrast floor against the ground it sits on, and `sinter-extension/test/token
 pages (a disabled control is the one exception). Edit colours in `build/palette.json`. To add an ordinary variant, append
 a lowercase key to `themes` with its button `label` and `kind` (light or dark). Set each role's colour, the
 `type.body` stack, `type.bold` weight and any per-theme page and design-system values. The editor label
-adds “Sinter ” to the button label. Leave `styled` unset for the standard layout. Orbit and SW use
-`styled: true` and share `build/skins/{dashboard,roadmap}.css` with refinements under their own key.
+adds “Sinter ” to the button label. Leave `styled` unset for the standard layout. Orbit, SW, Light Side
+and Dark Side use `styled: true` and share `build/skins/{dashboard,roadmap}.css` with refinements
+under their own key. The generator checks the two bundled panoramas by digest before embedding them
+in the page styles. Theme copies contain colours only.
 
 Raise `design-system.version` when the generated design tokens or fonts change. From `mods/`, run
 `python build/make_themes.py`, then `node build/build.mts`. The generator writes the package themes,

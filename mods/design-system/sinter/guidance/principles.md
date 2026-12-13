@@ -12,8 +12,10 @@ Read first. Rules for any page or app styled with this design system.
 - `--success` = done, ok. Quiet; never a banner.
 - One bold device per page (one filled control, one large number, one heavy heading). The rest quiet.
 - The standard themes group content with space and `--line`. Keep their labels in sentence case.
-- Orbit and SW can use shaped rows, uppercase section labels and rails. Orbit uses cobalt selections, rounded
-  rails and purple completion marks. SW uses amber selections, striped rails and ice blue for completion.
+- Orbit, SW, Light Side and Dark Side can use shaped rows, uppercase section labels and rails.
+  Orbit uses cobalt selections, rounded rails and purple completion marks. SW uses amber selections,
+  striped rails and ice blue for completion. Light Side pairs a sunset with amber controls. Dark Side
+  pairs an eclipse with red controls. Keep text clear of the artwork, including in narrow views.
   Keep status words visible when a theme changes. Their task marks and heading rails use separate mark tokens.
 - Add variants through the ordered `themes` registry in `mods/build/palette.json`. Supply every role and type
   value. Ordinary variants inherit the standard layout. See “The look” in `mods/README.md` for the build.

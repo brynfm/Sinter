@@ -57,6 +57,43 @@ function fixture(t) {
   return f
 }
 
+test('new built-ins keep older copies, active IDs and art without renaming data on an unrelated write', async t => {
+  for (const name of ['Light Side', 'Sinter Light Side', 'DARK   SIDE', 'Sinter Dark Side']) {
+    const f = fixture(t), key = f.read().key
+    const image = thumbnail()
+    const old = { ...theme, name }
+    const occupied = { ...theme, id:'custom-1111111111111111', name:'Personal ' + name.replace(/ +/g, ' ') }
+    f.store.set(key, { revision:'1'.repeat(48), image, selected:old.id, themes:[old, occupied] })
+    const recovered = f.read().view
+    assert.equal(recovered.active, old.id)
+    assert.equal(recovered.base, old.base)
+    assert.equal(recovered.image, image)
+    assert.equal(recovered.themes[0].name, occupied.name + ' 2')
+    assert.deepEqual(recovered.page, inks.page(theme))
+    assert.deepEqual(f.writes, [])
+    assert.throws(() => inks.validate(old))
+    assert.throws(() => inks.collection([old]))
+    await assert.rejects(f.change({kind:'save', theme:old}))
+    await f.change({kind:'use',id:'lightside'})
+    assert.equal(f.read().view.active, 'lightside')
+    assert.deepEqual(f.store.get(key).themes, [old,occupied])
+    await f.change({kind:'use',id:old.id})
+    assert.equal(f.read().view.active, old.id)
+    await f.change({kind:'save',theme:{...old, name:'Frost'}})
+    assert.equal(f.store.get(key).themes[0].name,'Frost')
+    assert.equal(f.read().view.image,image)
+  }
+})
+
+test('storage recovery still rejects invalid or conflicting copies and older reserved names', t => {
+  for (const bad of [{...theme,name:'SW'}, {...theme,name:'Light Side',base:'lightside'},
+    {...theme,name:'Dark Side',colors:{...theme.colors,text:'invalid'}}]) {
+    assert.throws(()=>inks.restore([bad]))
+  }
+  assert.throws(()=>inks.restore([{...theme,name:'Light Side'},
+    {...theme,id:'custom-1111111111111111',name:'LIGHT   SIDE'}]))
+})
+
 test('separate roots and replacement stamps isolate copies, images and pending edits', async t => {
   const f = fixture(t), first = f.source
   const image = thumbnail()

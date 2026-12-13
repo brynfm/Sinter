@@ -38,8 +38,9 @@ button[aria-pressed=true] {border-color:var(--link);color:var(--link)}
 #mode {grid-column:1/-1}
 #follow[aria-pressed=true] {color:var(--ink);border-color:var(--edge)}
 #remove:enabled:hover {color:var(--warn)}
-.library {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:12px 0}
-.library button {display:flex;align-items:center;gap:10px;padding:6px;text-align:left;font-weight:600}
+.library {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;margin:12px 0}
+.library button span:last-child {overflow-wrap:anywhere}
+.library button {display:flex;align-items:center;gap:7px;padding:6px;text-align:left;font-weight:600;min-width:0}
 .sample {display:flex;align-items:center;min-width:0;flex:1 1 auto;height:32px;padding:6px;gap:3px;border-radius:2px}
 .sample i {height:100%;width:20%;border-radius:1px}
 .shelf {justify-content:flex-start;gap:8px 12px}
@@ -115,15 +116,15 @@ details[open] {padding-bottom:8px}
 .work p.selected {padding:5px 10px;margin-inline:-10px;color:var(--vscode-list-activeSelectionForeground);background:var(--vscode-list-activeSelectionBackground)}
 .work em {font-style:normal;color:var(--vscode-textLink-foreground);font-size:13px}
 .work h4 {margin:8px 0}
-#preview:is([data-theme=orbit],[data-theme=sw]) .sessions {background:var(--scrim)}
-#preview:is([data-theme=orbit],[data-theme=sw]) .session {padding:8px 12px;border:1px solid var(--line);border-left:4px solid var(--mark-active);background:var(--raised)}
-#preview:is([data-theme=orbit],[data-theme=sw]) .session:last-child {border-left-color:var(--mark-queued)}
-#preview:is([data-theme=orbit],[data-theme=sw]) aside {border-left:6px solid var(--mark-urgent)}
+#preview:is([data-theme=orbit],[data-theme=sw],[data-theme=lightside],[data-theme=darkside]) .sessions {background:var(--scrim)}
+#preview:is([data-theme=orbit],[data-theme=sw],[data-theme=lightside],[data-theme=darkside]) .session {padding:8px 12px;border:1px solid var(--line);border-left:4px solid var(--mark-active);background:var(--raised)}
+#preview:is([data-theme=orbit],[data-theme=sw],[data-theme=lightside],[data-theme=darkside]) .session:last-child {border-left-color:var(--mark-queued)}
+#preview:is([data-theme=orbit],[data-theme=sw],[data-theme=lightside],[data-theme=darkside]) aside {border-left:6px solid var(--mark-urgent)}
 #preview[data-theme=orbit] :is(.session,.ask) {border-radius:16px 4px 16px 4px}
 #preview[data-theme=orbit] aside {margin:12px 0 12px 12px;border-radius:20px 4px 20px 4px}
 #preview[data-theme=sw] .session {border-top-color:var(--ring)}
 #preview[data-theme=sw] .project {border-bottom-color:var(--ring)}
-#preview:is([data-theme=orbit],[data-theme=sw]) h4 {text-transform:uppercase;font-size:.94em;letter-spacing:.065em}
+#preview:is([data-theme=orbit],[data-theme=sw],[data-theme=lightside],[data-theme=darkside]) h4 {text-transform:uppercase;font-size:.94em;letter-spacing:.065em}
 #preview[data-theme=sw] .map-body svg {outline:1px solid var(--ring)}
 .checks .line {margin-bottom:8px}
 .pass {color:var(--link)}
@@ -137,11 +138,20 @@ dialog::backdrop {background:color-mix(in srgb,var(--back) 68%,transparent)}
 dialog p,dialog textarea {margin:10px 0}
 dialog textarea {width:100%;font:13px/1.45 Consolas,monospace}
 .sr {position:absolute;clip-path:inset(50%);overflow:hidden;width:1px;height:1px}
-@media(max-width:960px) {
+#preview:is([data-theme=lightside],[data-theme=darkside]) :is(.session,.ask) {
+  border-top:2px solid var(--mark-active);border-radius:2px 2px 7px 2px;
+  box-shadow:inset 0 0 0 2px var(--on-fill)
+}
+#preview[data-theme=lightside] .project {border-top:4px solid var(--text-dim)}
+#preview[data-theme=darkside] .project {border-top:4px solid var(--mark-urgent)}
+@media(max-width:1240px) {
   .library {gap:6px}
   .library button {flex-direction:column;align-items:stretch;gap:4px;text-align:center}
   .sample {height:25px;padding:4px}
   .board-body aside,.sessions,.work>div {padding:12px}
+}
+@media(max-width:720px) {
+  .library {grid-template-columns:repeat(4,minmax(0,1fr))}
 }
 @media(max-width:820px) {
   #copies {flex:1 1 65%;max-width:none}
@@ -160,6 +170,7 @@ dialog textarea {width:100%;font:13px/1.45 Consolas,monospace}
   h1 {font-size:1.24em}
   main {padding-top:12px}
   .library {gap:4px;margin:12px 0}
+  .library button span:last-child {white-space:normal}
   .library button {padding:3px;font-size:12px}
   .sample {height:18px;padding:2px;gap:1px}
   #copies {flex-basis:58%}

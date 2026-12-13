@@ -58,7 +58,7 @@ Each machine gets these, except where a note says otherwise. A skill is a writte
 - Use the session team with Claude Code in a terminal or VS Code on Windows, macOS or Linux. Linux Coder workspaces also support the team.
 - The desktop app's Code tab opens the board in a browser. We haven't verified that the coordinator plugin loads there.
 - Claude chat and Claude Code on the web can use a pack of skills. The session team needs a local or workspace setup.
-- In VS Code on Windows, open one trusted local project folder. Sinter Workspace can start Pi, Claude Code, Codex and Antigravity terminals there. Opening a terminal gives a chat no project role.
+- In VS Code on Windows, open one trusted local folder. Choose “Sinter” in the Activity Bar, then “Open Workspace”. You can start Pi, Claude Code, Codex and Antigravity terminals. Opening a terminal leaves roles unchanged.
 - Antigravity also supports many skills and rules. Its guard still needs a live check.
 
 See [Where it runs](../README.md#where-it-runs) for the features and setup steps in each place.

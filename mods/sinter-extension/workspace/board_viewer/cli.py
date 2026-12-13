@@ -17,7 +17,7 @@ from .timestamps import parse_timestamp
 from .view import render
 
 SECTIONS = ("sessions", "needs", "jobs")
-THEMES = ("sinter", "dark", "light", "orbit", "sw", "plain")
+THEMES = ("sinter", "dark", "light", "orbit", "sw", "lightside", "darkside", "plain")
 SEARCH_FIELDS = ("ref", "title", "source", "state", "detail")
 
 

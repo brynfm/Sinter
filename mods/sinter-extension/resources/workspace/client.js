@@ -14,6 +14,7 @@
   let reviewRevision = 0
   let board, folder, selected
   let local = false
+  let owners, showOthers = false
   let revealRevision = 0
   let section = 'sessions'
   let trail = []
@@ -200,7 +201,7 @@
     }
   }
 
-  const nameOf = row => labels.get(row.key) || row.title
+  const nameOf = row => owners?.[row.key]?.label || labels.get(row.key) || row.title
   const owner = job => board.jobOwners[job.key]
   const requester = need => need.key.slice(0, need.key.lastIndexOf(':'))
   const blocked = need => board.requestJobs[need.key]
@@ -237,14 +238,15 @@
     if (row.ref) line.append(element('span', row.ref, 'ref'))
     line.append(element('bdi', nameOf(row)))
     if (!linked) button.tabIndex = -1
-    const meta = element('span', [attribution(row), row.state].filter(Boolean).join(' · '), 'muted')
+    const meta = element('span', owners?.[row.key]?.summary ||
+      [attribution(row), row.state].filter(Boolean).join(' · '), 'muted')
     const text = element('span', '', 'row-text')
     text.append(line, meta)
     button.append(text, icon('arrow'))
     button.onclick = () => {
       if (rows.get(row.key) !== row) return
       if (linked) {
-        trail.push({ section, selected, query: input.value, scroll: results.scrollTop })
+        trail.push({ section, selected, showOthers, query: input.value, scroll: results.scrollTop })
         if (trail.length > 32) trail.shift()
         selectRow(row)
       } else {
@@ -260,6 +262,7 @@
     if (last) {
       section = last.section
       selected = last.selected
+      showOthers = last.showOthers
       input.value = last.query
       browse()
       results.scrollTop = last.scroll
@@ -416,6 +419,11 @@
       }
       detail.append(facts)
     }
+    if (owners?.[row.key]) {
+      const help = owners[row.key].work ? 'This is a stored owner. A live chat is not confirmed.' :
+        'No open jobs, requests or unread notes are linked to this record.'
+      detail.append(element('p', help + ' Resuming a chat leaves ownership unchanged.', 'description'))
+    }
     if (row.detail) detail.append(element('p', row.detail, 'description'))
     if (role) detail.append(roleControl(row))
     for (const [label, group] of related(row)) {
@@ -432,16 +440,27 @@
 
   function browse() {
     const query = input.value.trim().toLowerCase()
+    const other = owners ? board.sessions.filter(row => owners[row.key]?.work === false) : []
+    const filtering = section === 'sessions' && other.length > 0
+    const hide = filtering && !query && !showOthers
+    $('other').hidden = !filtering || !!query
+    $('other').textContent = (showOthers ? 'Hide ' : 'Show ') + other.length +
+      (other.length === 1 ? ' other record' : ' other records')
+    $('other').setAttribute('aria-pressed', String(showOthers))
     for (const key of Object.keys(sections)) {
       $(key).setAttribute('aria-pressed', String(section === key))
-      $(key).querySelector('span').textContent = key === 'needs' ? board.open : board[key].length
+      const shown = key === 'sessions' && !showOthers && !(filtering && query) ? board.sessions.length - other.length : board[key].length
+      $(key).querySelector('span').textContent = key === 'needs' ? board.open : shown
     }
     input.placeholder = 'Filter ' + sections[section]
-    const items = board[section]
-    visible = items.filter(r => !query || [nameOf(r), r.source, r.state, r.ref, r.detail, attribution(r)].some(s => s.toLowerCase().includes(query)))
+    const items = filtering ? [...board.sessions.filter(row => owners[row.key]?.work !== false), ...other] : board[section]
+    visible = items.filter(r => !(hide && owners[r.key]?.work === false) && (!query ||
+      [nameOf(r), r.source, r.state, r.ref, r.detail, owners?.[r.key]?.summary || '', attribution(r)]
+        .some(s => s.toLowerCase().includes(query))))
     if (!visible.some(r => r.key === selected)) selected = visible[0]?.key
     results.replaceChildren(...visible.map(row => item(row, false)))
-    if (!visible.length) results.append(element('p', query ? 'No matches.' : 'No saved items here.', 'empty'))
+    if (!visible.length) results.append(element('p', query ? 'No matches.' :
+      hide ? 'No owners with visible work. Show other records to see all owners.' : 'No saved items here.', 'empty'))
     const counts = []
     if (query) counts.push(visible.length + ' of ' + items.length + ' shown')
     if (section === 'needs' && board.open !== items.length) {
@@ -453,6 +472,7 @@
 
   function selectRow(row) {
     section = Object.keys(sections).find(key => board[key].includes(row))
+    if (owners?.[row.key]?.work === false) showOthers = true
     input.value = ''
     selected = row.key
     browse()
@@ -476,6 +496,13 @@
       browse()
       results.scrollTop = 0
     }
+  }
+  $('other').onclick = () => {
+    if (!owners || section !== 'sessions' || input.value.trim()) return
+    resetTrail()
+    showOthers = !showOthers
+    browse()
+    results.scrollTop = 0
   }
   input.oninput = () => {
     resetTrail()
@@ -538,12 +565,19 @@
     const scroll = results.scrollTop
     const offset = detail.scrollTop
     revision = data.revision
+    // Only packaged base IDs can opt into a finish. An explicit standard base suppresses the editor skin.
+    const root = document.documentElement
+    if (data.finish === 'lightside' || data.finish === 'darkside') root.setAttribute('data-theme', data.finish)
+    else if (data.finish) root.setAttribute('data-theme', 'standard')
+    else root.removeAttribute('data-theme')
     controlView = undefined
     roleControls = data.roleControls
     const changed = folder !== data.folder || local !== !!data.status?.live
     folder = data.folder
     board = data.status?.board
     local = !!data.status?.live
+    owners = local ? data.status.owners : undefined
+    if (changed || !board) showOthers = false
     $('heading').textContent = local ? 'Local database' : 'Saved board'
     $('switch').hidden = !data.status?.toggle
     $('switch').textContent = local ? 'View saved board' : 'View local jobs'
@@ -553,7 +587,7 @@
     $('notice').hidden = !data.status?.unavailable
     $('notice').textContent = !data.status?.unavailable ? '' :
       'Local database unavailable. Refresh to retry. Check the project link if this continues.'
-    $('hint').textContent = local ? 'Stored owners can be offline. Requests are counted individually.' :
+    $('hint').textContent = local ? 'Owners show recorded work. Resume in tool opens its own chat list.' :
       'Roles can span chats and tools. Matching names stay separate.'
     age()
     $('project').textContent = folder || board?.name || 'Workspace'
@@ -585,7 +619,7 @@
     const stamp = new Date(board.at).toISOString().slice(0, 16).replace('T', ' ')
     $('published').textContent = (local ? 'Read ' : 'Published ') + stamp + ' UTC'
     for (const key of Object.keys(sections)) for (const row of board[key]) rows.set(row.key, row)
-    labelSessions(board.sessions)
+    if (!owners) labelSessions(board.sessions)
     $('needs').classList.toggle('attention', board.open > 0 || board.needs.length > 0)
     // Each explicit Explorer reveal carries a fresh revision, even for the same row.
     if (revision > revealRevision && rows.has(data.select)) {

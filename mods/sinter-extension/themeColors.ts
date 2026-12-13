@@ -6,6 +6,7 @@ type Theme = { version: 1; id: string; name: string; base: string; colors: Color
 type Palette = {
   validate(value: unknown): Theme
   collection(value: unknown): Theme[]
+  restore(value: unknown): { themes: Theme[]; originalNames: ReadonlyMap<string, string> }
   save(current: unknown, value: unknown): Theme[]
   page(value: unknown): Colors
   editor(value: unknown): Colors
@@ -126,26 +127,49 @@ function palette(registry: unknown, editorColors: unknown): Palette {
   })
   check(editor.length)
 
-  function validate(value: unknown): Theme {
+  function checkedTheme(value: unknown, stored: boolean): Theme {
     const t = record(value, ['version', 'id', 'base', 'name', 'colors'])
     const { version, id, base, name } = t
     check(version === 1 && typeof id === 'string' && /^custom-[0-9a-f]{16}$/.test(id))
     check(typeof base === 'string' && builtins.has(base))
     check(typeof name === 'string' && /^[A-Za-z0-9](?:[A-Za-z0-9 -]{0,38}[A-Za-z0-9-])?$/.test(name))
-    check(!reserved.has(nameKey(name)))
+    // Only older copies can predate these two names. Imports and edits always use validate.
+    const legacy = stored && /^(sinter )?(light|dark) side$/.test(nameKey(name)) &&
+      ['sinter', 'light', 'dark', 'orbit', 'sw'].includes(base)
+    check(legacy || !reserved.has(nameKey(name)))
     const raw = record(t.colors, names)
     const colors = Object.fromEntries(names.map(k => [k, rgb(raw[k])]))
     contrast(colors)
     return { version, id, base, name, colors }
   }
 
-  function collection(value: unknown): Theme[] {
+  function validate(value: unknown): Theme { return checkedTheme(value, false) }
+
+  function collection(value: unknown, stored = false): Theme[] {
     check(!types.isProxy(value) && Array.isArray(value) && Object.getPrototypeOf(value) === Array.prototype)
     check(value.length <= 32 && Reflect.ownKeys(value).length === value.length + 1)
-    const rows = Array.from({ length: value.length }, (_, i) => validate(field(value, String(i))))
+    const rows = Array.from({ length: value.length }, (_, i) => checkedTheme(field(value, String(i)), stored))
     check(new Set(rows.map(t => t.id)).size === rows.length)
     check(new Set(rows.map(t => nameKey(t.name))).size === rows.length)
     return rows
+  }
+
+  // A new built-in must never mask a user's copy, image or active ID. Use an unambiguous display
+  // name for an older copy and keep the stored spelling untouched until the user saves that copy.
+  function restore(value: unknown) {
+    const themes = collection(value, true)
+    const used = new Set(themes.map(t => nameKey(t.name)))
+    const originalNames = new Map<string, string>()
+    for (const theme of themes) {
+      if (!reserved.has(nameKey(theme.name))) continue
+      originalNames.set(theme.id, theme.name)
+      const stem = 'Personal ' + theme.name.replace(/ +/g, ' ')
+      let label = stem
+      for (let n = 2; used.has(nameKey(label)) || reserved.has(nameKey(label)); n++) label = stem + ' ' + n
+      theme.name = label
+      used.add(nameKey(label))
+    }
+    return { themes, originalNames }
   }
 
   function save(current: unknown, value: unknown): Theme[] {
@@ -165,7 +189,7 @@ function palette(registry: unknown, editorColors: unknown): Palette {
     return Object.fromEntries(map.map(([key, ink]) => [key, ink(colors)]))
   }
 
-  return { validate, collection, save, page: v => resolve(v, 'page'), editor: v => resolve(v, 'editor') }
+  return { validate, collection, restore, save, page: v => resolve(v, 'page'), editor: v => resolve(v, 'editor') }
 }
 
 export type { Theme, Palette }

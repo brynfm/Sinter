@@ -223,6 +223,92 @@
   color-scheme: dark;
 }
 
+[data-theme="lightside"] {
+  --surface-ground: #26282a;
+  --surface-raised: #303234;
+  --surface-sunken: #1d2022;
+  --surface-hover: #193746;
+  --surface-selected: #482e1d;
+  --line: #474747;
+  --line-strong: #8e8a80;
+  --text-strong: #fff5de;
+  --text: #ded7c6;
+  --text-muted: #c3bfb2;
+  --text-faint: #a8a69c;
+  --accent: #ffb346;
+  --accent-tint: #482e1d;
+  --accent-ink: #171819;
+  --glow-tint: rgba(255, 179, 70, 0.5);
+  --warning: #ffda94;
+  --warning-tint: #433421;
+  --danger: #ff9c77;
+  --danger-tint: #502219;
+  --success: #99eaff;
+  --success-tint: #193746;
+  --font-body: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --weight-bold: 600;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --font-size-1: 12px;
+  --font-size-2: 13px;
+  --font-size-3: 14px;
+  --font-size-4: 16px;
+  --font-size-5: 18px;
+  --weight-regular: 400;
+  --line-height: 1.45;
+  --radius-1: 2px;
+  --radius-2: 3px;
+  color-scheme: dark;
+}
+
+[data-theme="darkside"] {
+  --surface-ground: #090a0c;
+  --surface-raised: #171a20;
+  --surface-sunken: #101216;
+  --surface-hover: #152c3c;
+  --surface-selected: #40191e;
+  --line: #343943;
+  --line-strong: #707780;
+  --text-strong: #f2f5ff;
+  --text: #dce1ed;
+  --text-muted: #bfc5d1;
+  --text-faint: #98a1b4;
+  --accent: #ff7067;
+  --accent-tint: #40191e;
+  --accent-ink: #0b0d10;
+  --glow-tint: rgba(255, 112, 103, 0.5);
+  --warning: #ffd496;
+  --warning-tint: #392c20;
+  --danger: #ff9985;
+  --danger-tint: #3e191f;
+  --success: #c9efff;
+  --success-tint: #152c3c;
+  --font-body: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --weight-bold: 600;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --font-size-1: 12px;
+  --font-size-2: 13px;
+  --font-size-3: 14px;
+  --font-size-4: 16px;
+  --font-size-5: 18px;
+  --weight-regular: 400;
+  --line-height: 1.45;
+  --radius-1: 2px;
+  --radius-2: 3px;
+  color-scheme: dark;
+}
+
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) {
     --surface-ground: #ffffff;
@@ -560,7 +646,7 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <li>Use the session team with Claude Code in a terminal or VS Code on Windows, macOS or Linux. Linux Coder workspaces also support the team.</li>
 <li>The desktop app&#x27;s Code tab opens the board in a browser. We haven&#x27;t verified that the coordinator plugin loads there.</li>
 <li>Claude chat and Claude Code on the web can use a pack of skills. The session team needs a local or workspace setup.</li>
-<li>In VS Code on Windows, open one trusted local project folder. Sinter Workspace can start Pi, Claude Code, Codex and Antigravity terminals there. Opening a terminal gives a chat no project role.</li>
+<li>In VS Code on Windows, open one trusted local folder. Choose “Sinter” in the Activity Bar, then “Open Workspace”. You can start Pi, Claude Code, Codex and Antigravity terminals. Opening a terminal leaves roles unchanged.</li>
 <li>Antigravity also supports many skills and rules. Its guard still needs a live check.</li>
 </ul>
 <p>See <a href="../README.md#where-it-runs">Where it runs</a> for the features and setup steps in each place.</p>

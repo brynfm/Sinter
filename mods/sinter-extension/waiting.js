@@ -320,6 +320,84 @@ body[data-vscode-theme-name="Sinter SW"] {
   --space-6: 32px;
   color-scheme: dark;
 }
+body[data-vscode-theme-name="Sinter Light Side"] {
+  --mark-active: #ffb346;
+  --mark-complete: #7ee5ff;
+  --mark-queued: #bcb29f;
+  --mark-urgent: #ff6746;
+  --scrim: #26282a;
+  --raised: #303234;
+  --track: #474747;
+  --hover: #482e1d;
+  --line: #474747;
+  --outline: #8e8a80;
+  --text: #fff5de;
+  --text-dim: #ded7c6;
+  --text-muted: #c3bfb2;
+  --ghost: #989589;
+  --accent: #ffb346;
+  --success: #99eaff;
+  --amber: #ffda94;
+  --red: #ff9c77;
+  --tint-accent: #482e1d;
+  --tint-amber: #433421;
+  --tint-ghost: rgba(195, 191, 178, 0.25);
+  --tint-shine: rgba(255, 245, 222, 0.3);
+  --on-fill: #171819;
+  --glow-tint: rgba(255, 179, 70, 0.5);
+  --tint-success: #193746;
+  --plot: #061b26;
+  --ring: #4ca1bd;
+  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --bold: 600;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  color-scheme: dark;
+}
+body[data-vscode-theme-name="Sinter Dark Side"] {
+  --mark-active: #ff514a;
+  --mark-complete: #b4e8ff;
+  --mark-queued: #959daf;
+  --mark-urgent: #ff9466;
+  --scrim: #090a0c;
+  --raised: #171a20;
+  --track: #343943;
+  --hover: #40191e;
+  --line: #343943;
+  --outline: #707780;
+  --text: #f2f5ff;
+  --text-dim: #dce1ed;
+  --text-muted: #bfc5d1;
+  --ghost: #828a9b;
+  --accent: #ff7067;
+  --success: #c9efff;
+  --amber: #ffd496;
+  --red: #ff9985;
+  --tint-accent: #40191e;
+  --tint-amber: #392c20;
+  --tint-ghost: rgba(191, 197, 209, 0.25);
+  --tint-shine: rgba(242, 245, 255, 0.3);
+  --on-fill: #0b0d10;
+  --glow-tint: rgba(255, 112, 103, 0.5);
+  --tint-success: #152c3c;
+  --plot: #0b101b;
+  --ring: #6a9caf;
+  --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --bold: 600;
+  --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  color-scheme: dark;
+}
 /* tokens:end */
   body { background: var(--scrim); color: var(--text-dim); margin: 0; font: 12px/1.45 var(--font); padding: 12px; }
   .note { border: 1px solid var(--outline); border-left: 3px solid var(--amber); padding: 10px 12px; }

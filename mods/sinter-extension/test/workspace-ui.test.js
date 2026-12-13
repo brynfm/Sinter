@@ -25,8 +25,8 @@ function client(SinterProjectArt) {
     children = []
     value = ''
     classList = { toggle() {}, remove() {}, add() {} }
-    setAttribute(key, value) { if (key === 'src') this.src = value }
-    removeAttribute(key) { if (key === 'src') delete this.src }
+    setAttribute(key, value) { if (key === 'src' || key === 'data-theme') this[key] = value }
+    removeAttribute(key) { if (key === 'src' || key === 'data-theme') delete this[key] }
     scrollIntoView() {}
     focus() {}
     prepend() {}
@@ -37,6 +37,7 @@ function client(SinterProjectArt) {
     querySelector() { return this.count ||= {} }
   }
   const ids = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(m => [m[1], new Node()]))
+  ids.set('root', new Node())
   const get = id => ids.get(id)
   get('art-tools').hidden = html.includes('id="art-tools" hidden')
   const messages = []
@@ -47,7 +48,7 @@ function client(SinterProjectArt) {
     setInterval(fn) { tick = fn },
     acquireVsCodeApi: () => ({ postMessage: m => messages.push(structuredClone(m)) }),
     window: { addEventListener(type, handler) { if (type === 'message') receive = handler } },
-    document: { getElementById: get, createElementNS: () => new Node(), createElement: () => new Node(), addEventListener() {} },
+    document: { documentElement: get('root'), getElementById: get, createElementNS: () => new Node(), createElement: () => new Node(), addEventListener() {} },
     matchMedia: () => ({ matches: false }),
   })
   return { get, messages, send: data => receive({ data }), advance(minutes) { now += minutes * 60000; tick() } }
@@ -111,10 +112,85 @@ function saved() {
     status: { version: 1, tools: { pi: true }, resume: ['pi'], board } }
 }
 
+test('the workspace follows the editor only when no project finish is selected', () => {
+  const {get,send}=client()
+  const root=get('root'), state=saved()
+  for (const [finish,want] of [['lightside','lightside'],['darkside','darkside'],['sw','standard'],
+    ['custom-0000000000000000','standard'],['',''],[undefined,'']]) {
+    send({...state,finish})
+    assert.equal(root['data-theme'] || '',want)
+  }
+})
+
+test('owners keep exact job links, show work first and allow search and reveal of other records', () => {
+  const {ownerInfo}=require('../workspace.js')
+  const {get,send,messages}=client()
+  const state=saved()
+  const board=state.status.board
+  const [first,second]=board.sessions
+  first.title=second.title='Session'
+  const quiet={...first,key:'s'+'5'.repeat(24),title:'Backup'}
+  const note={...first,key:'s'+'6'.repeat(24),title:'Tests',detail:'1 unread note'}
+  board.sessions.unshift(quiet,note)
+  board.jobs.push({...first,key:'j8',ref:'j8',title:'Choose a colour'})
+  board.jobOwners.j8=second.key
+  board.needs.push({...first,key:first.key+':a8',ref:'a8',title:'Question'})
+  board.open=1
+  const local={...state,status:{...state.status,live:true,owners:ownerInfo(board)}}
+  const text=n=>[n.textContent,...n.children.map(text)].filter(Boolean).join(' ')
+  const results=()=>text(get('results'))
+  send(local)
+  assert.match(results(),/Owner · Owner 2/)
+  assert.equal(get('other').hidden,true)
+  get('sessions').onclick()
+  assert.equal(get('sessions').count.textContent,3)
+  assert.match(results(),/Tests 1 unread note.*Owner 1 1 request.*Owner 2 1 open job/)
+  assert.doesNotMatch(results(),/Backup/)
+  assert.equal(get('other').textContent,'Show 1 other record')
+  get('other').onclick()
+  assert.match(results(),/Backup No visible work/)
+  assert.equal(get('sessions').count.textContent,4)
+  get('other').onclick()
+  get('query').value='backup'
+  get('query').oninput()
+  assert.match(results(),/Backup/)
+  assert.equal(get('other').hidden,true)
+  get('query').value=''
+  get('query').oninput()
+  assert.doesNotMatch(results(),/Backup/)
+  send({...local,revision:2,select:quiet.key})
+  assert.match(text(get('detail')),/Backup.*No open jobs.*ownership unchanged/)
+  assert.equal(get('other').textContent,'Hide 1 other record')
+  get('resume').onclick()
+  assert.deepEqual(messages.at(-1),{kind:'resume',revision:2})
+  send({...state,revision:3})
+  assert.equal(get('other').hidden,true)
+  assert.match(results(),/Backup/)
+  send({...local,revision:4})
+  get('sessions').onclick()
+  assert.doesNotMatch(results(),/Backup/)
+})
+
+test('empty owners are recoverable and a new note brings an owner back on refresh', () => {
+  const {ownerInfo}=require('../workspace.js')
+  const {get,send}=client()
+  const state=saved(), board=state.status.board
+  const update=revision=>send({...state,revision,status:{...state.status,live:true,owners:ownerInfo(board)}})
+  update(1)
+  get('sessions').onclick()
+  assert.equal(get('other').textContent,'Show 2 other records')
+  assert.match(get('results').children[0].textContent,/No owners with visible work/)
+  board.sessions[0].detail='2 unread notes'
+  update(2)
+  assert.equal(get('sessions').count.textContent,1)
+  assert.equal(get('other').textContent,'Show 1 other record')
+  assert.equal(get('detail').hidden,false)
+})
+
 test('saved roles stay distinct from chat commands and repeated Explorer selections work', () => {
   assert.match(html, />Roles </)
   assert.match(html, />New chat</)
-  assert.match(html, />Resume chat</)
+  assert.match(html, />Resume in tool…</)
   assert.match(html, />Open terminals</)
   const { get, send } = client()
   const state = saved()

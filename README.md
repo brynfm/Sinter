@@ -114,9 +114,11 @@ step, is in [INSTALL.md](INSTALL.md).
 
 ## Inside a project
 
-**Find the right conversation.** In VS Code on Windows, open one trusted local project folder and run
-**Sinter: Open Workspace**. Choose a terminal to return to it, or select a role to see its jobs and
-questions. Opening a terminal doesn't assign a role. See [Workspace setup](mods/README.md#vs-code)
+**Find the right conversation.** In VS Code on Windows, open one trusted local project folder.
+Select **Sinter** in the Activity Bar, then **Open Workspace**, or run **Sinter: Open Workspace**.
+Choose a running terminal to return to it. Select an owner to see recorded jobs and questions.
+**Resume in tool…** opens the selected tool’s own chat list. Check the folder before you resume.
+Opening a terminal leaves roles unchanged. See [Workspace setup](mods/README.md#vs-code)
 or [Zed and terminal commands](mods/README.md#zed-and-terminals) for Windows.
 
 ![Sinter Workspace shows the Design role, its question and open jobs below three project terminals.](guide/images/sinter-workspace.png)

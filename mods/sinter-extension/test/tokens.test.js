@@ -96,6 +96,7 @@ const copyOfMods = t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sinter-themes-'))
   t.after(() => fs.rmSync(root, { recursive: true, force: true }))
   for (const file of ['build/palette.json', 'build/theme-template.json', PACKAGE, ...CHOICES, ...SKINS, ...PAGES, ...THEME_FILES, WAITING,
+    'sinter-extension/resources/workspace/lightside.svg', 'sinter-extension/resources/workspace/darkside.svg',
     ...DS_FILES, ...DS_GUIDANCE, ...FONT_FILES]) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true })
     fs.copyFileSync(path.join(MODS, file), path.join(root, file))
@@ -253,6 +254,25 @@ test('an unbalanced skin cannot escape its theme or swallow the next one', t => 
   fs.writeFileSync(copy.at(file), '.row::before { content: "}"; } /* { */')
   const ok = generator('--root', copy.root)
   assert.equal(ok.status, 0, output(ok))
+})
+
+test('only the fixed offline landscapes ship on the two instrument panels', t => {
+  const copy = copyOfMods(t)
+  for (const id of ['lightside','darkside']) {
+    const file = 'sinter-extension/resources/workspace/' + id + '.svg'
+    const image = read(file).replaceAll('\r\n','\n')
+    assert.doesNotMatch(image, /<script|<image|<foreignObject|\son\w+=|href="(?!#)|url\((?!#)/i)
+    const data = 'data:image/svg+xml;base64,' + Buffer.from(image).toString('base64')
+    for (const page of PAGES) assert.equal(read(page).split(data).length, 2)
+    const before=copy.text(file)
+    fs.writeFileSync(copy.at(file), before + '<!-- unreviewed -->')
+    const refused=generator('--root',copy.root)
+    assert.equal(refused.status,2)
+    assert.match(refused.stderr,/panorama/)
+    fs.writeFileSync(copy.at(file),before)
+  }
+  fs.appendFileSync(copy.at('build/skins/lightside/dashboard.css'),'\nbackground: url(unexpected.svg);\n')
+  assert.equal(generator('--root',copy.root).status,2)
 })
 
 test('optional layouts preserve small screens, hidden sections and roadmap selection', () => {

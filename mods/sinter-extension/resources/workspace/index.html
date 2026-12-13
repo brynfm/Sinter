@@ -48,7 +48,7 @@
         </div>
         <div class="actions">
           <button id="new" class="primary" title="Choose a tool to start a chat" disabled>New chat</button>
-          <button id="resume" title="Choose a tool to resume a chat" disabled>Resume chat</button>
+          <button id="resume" title="Open a terminal and choose the chat in the tool. Resuming preserves existing role ownership." disabled>Resume in tool…</button>
         </div>
       </div>
       <div id="terminals" role="group" aria-label="Focus an open terminal"></div>
@@ -73,6 +73,7 @@
           <button id="jobs">Jobs <span></span></button>
           <button id="needs"><b id="request-label">Needs you</b><span></span></button>
         </div>
+        <button id="other" aria-controls="results" aria-pressed="false" hidden>Other records</button>
         <label class="search">
           <input id="query" type="search" maxlength="200" autocomplete="off" spellcheck="false" aria-label="Filter selected section">
         </label>

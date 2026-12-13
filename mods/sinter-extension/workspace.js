@@ -76,11 +76,39 @@ function numbered(rows       )                      {
   return labels
 }
 
-function tree(board                 , live        , error        , database = false)          {
+
+
+// Only the validated local snapshot can supply these links. Work is independent of whether a chat is running.
+function ownerInfo(board          )            {
+  const jobs = new Map                (), needs = new Map                ()
+  for (const key of Object.values(board.jobOwners)) jobs.set(key, (jobs.get(key) || 0) + 1)
+  for (const request of board.needs) {
+    const key = request.key.slice(0, request.key.lastIndexOf(':'))
+    needs.set(key, (needs.get(key) || 0) + 1)
+  }
+  const anonymous = board.sessions.filter(s => s.title === 'Session').map(s => s.key).sort()
+  const aliases = new Map(anonymous.map((key, i) => [key, 'Owner ' + (i + 1)]))
+  const names = numbered(board.sessions.map(s => ({ ...s, title: aliases.get(s.key) || s.title })))
+  const result            = Object.create(null)
+  for (const row of board.sessions) {
+    const count = jobs.get(row.key) || 0, requests = needs.get(row.key) || 0
+    const lines = [count ? count + (count === 1 ? ' open job' : ' open jobs') : '',
+      requests ? requests + (requests === 1 ? ' request' : ' requests') : '', row.detail].filter(Boolean)
+    result[row.key] = {
+      label: names.get(row.key) || display(row.title),
+      summary: lines.join(' · ') || 'No visible work', work: lines.length > 0,
+    }
+  }
+  return result
+}
+
+function tree(board                 , live        , error        , owners            )          {
+  const database = !!owners
   const items          = [
-    { id: 'home', label: 'Workspace', icon: 'layout', action: 'open' },
+    { id: 'home', label: 'Open Workspace', icon: 'layout', action: 'open' },
     { id: 'new', label: 'New chat', icon: 'add', action: 'new' },
-    { id: 'resume', label: 'Resume a chat', icon: 'history', action: 'resume' },
+    { id: 'resume', label: 'Resume in tool…', icon: 'history', action: 'resume' },
+    { id: 'studio', label: 'Theme Studio', icon: 'symbol-color', action: 'studio' },
   ]
   if (live.length) items.push({
     id: 'running', label: 'Open in this window', description: String(live.length), icon: 'terminal', expanded: true,
@@ -93,22 +121,29 @@ function tree(board                 , live        , error        , database = fa
     items.push({ id: 'none', label: error || 'No verified board here', icon: 'info', action: 'refresh' })
     return items
   }
-  const labels = numbered(board.sessions)
+  const labels = owners ? new Map                () : numbered(board.sessions)
   for (const [field, title, icon] of [
     ['needs', database ? 'Recorded requests' : 'Needs you', 'bell'],
-    ['sessions', database ? 'Owner records' : 'Published roles', 'organization'],
+    ['sessions', database ? 'Owners with work' : 'Published roles', 'organization'],
     ['jobs', 'Open jobs', 'tasklist'],
   ]         ) {
     const rows = board[field]
     const group        = {
       id: field, label: title, icon, expanded: field === (database ? 'jobs' : 'sessions'),
       description: String(rows.length), children: rows.map(row => ({
-        id: row.key, row, label: labels.get(row.key) || row.ref + '  ' + display(row.title),
-        description: display(row.source + ' · ' + row.state), context: 'sinter.' + field,
+        id: row.key, row, label: owners?.[row.key]?.label || labels.get(row.key) || row.ref + '  ' + display(row.title),
+        description: owners?.[row.key]?.summary || display(row.source + ' · ' + row.state), context: 'sinter.' + field,
         icon: field === 'sessions' ? (row.state === 'Busy' ? 'pulse' : 'comment') : field === 'needs' ? 'question' : 'circle-outline',
       })),
     }
-    items.push(group)
+    if (field === 'sessions' && owners && group.children) {
+      const other = group.children.filter(child => !owners[child.id].work)
+      group.children = group.children.filter(child => owners[child.id].work)
+      group.description = String(group.children.length)
+      items.push(group)
+      if (other.length) items.push({ id: 'other', label: 'Other records', icon: 'archive', expanded: false,
+        children: other, description: String(other.length) })
+    } else items.push(group)
   }
   return items
 }
@@ -135,6 +170,7 @@ function mount(v      , context                     , client         , roleServi
   let watcher                                  , pending
   let read                             , timer
   let editor                             , selected                    , panelReady = false
+  let owners
   let preferSaved = false
   const isLocal = () => !!status?.local && (!preferSaved || !status.board)
   const activeBoard = () => (isLocal() ? status?.local : status?.board) || null
@@ -209,18 +245,21 @@ function mount(v      , context                     , client         , roleServi
     if (!editor || !panelReady || !current(folder)) return
     const snapshot = status ? {
       version: 1, tools: status.tools, resume: status.resume, board: activeBoard(), live: isLocal(),
+      ...(isLocal() && owners ? { owners } : {}),
       toggle: !!status.local && !!status.board, unavailable: unavailable(), published: !!status.board,
     } : null
     const active = v.window.activeTerminal
     const panel = editor, at = revision
     const roleControls = roles.view()
     const choice = forProject()?.view
+    const finish = choice?.selected ? choice.base : ''
     const art = choice && { revision: choice.revision, image: choice.image,
       accent: choice.editor?.['--vscode-textLink-foreground'] }
     if (roleService && (editor !== panel || revision !== at || !current(folder))) return
     void editor.webview.postMessage({
       kind: 'state', revision, folder: path.basename(folder.root), status: snapshot, error: failure || roleError, select: selected,
       ...(roleControls ? { roleControls } : {}),
+      finish,
       ...(art && art.revision === sentArt ? {} : { art: art ?? null }),
       terminals: live.filter(present).map(t => ({ id: t.id, label: t.label, name: t.name, active: t.terminal === active })),
     }).then(sent => {
@@ -231,7 +270,9 @@ function mount(v      , context                     , client         , roleServi
 
   function publish()       {
     revision++
-    roots = current(folder) ? tree(activeBoard(), live, failure || (status ? '' : 'Checking tools…'), isLocal()) : []
+    const board = activeBoard()
+    owners = current(folder) && board && isLocal() ? ownerInfo(board) : undefined
+    roots = current(folder) ? tree(board, live, failure || (status ? '' : 'Checking tools…'), owners) : []
     view.description = current(folder)
       ? path.basename(folder.root) + (isLocal() ? ' · Local jobs' : status?.board ? ' · Saved board' : '') : undefined
     view.message = !roots.length ? message : unavailable() ? 'Local database unavailable. Refresh to retry.' : undefined
@@ -262,6 +303,7 @@ function mount(v      , context                     , client         , roleServi
     editor?.dispose()
     editor = undefined
     roots = []
+    owners = undefined
     failure = ''
   }
 
@@ -366,9 +408,9 @@ function mount(v      , context                     , client         , roleServi
         return
       }
       const choice = await v.window.showQuickPick(choices, {
-        title: (resume ? 'Resume a chat' : 'New chat') + ' · ' + display(bound.root),
+        title: (resume ? 'Resume in tool' : 'New chat') + ' · ' + display(bound.root),
         placeHolder: resume
-          ? 'Choose a tool, then check the project in its native conversation picker.'
+          ? 'Choose a tool, then select the chat in its terminal. Check the project. Role ownership stays unchanged.'
           : 'Choose a tool to start in this folder. Joining a Sinter role is separate.',
       })
       if (!choice || !choices.includes(choice) || !current(bound)) return
@@ -517,7 +559,9 @@ function mount(v      , context                     , client         , roleServi
     if (!editor) {
       panelReady = false
       const assets = v.Uri.joinPath(context.extensionUri, 'resources', 'workspace')
-      const panel = v.window.createWebviewPanel('sinter.workspace', 'Sinter · ' + path.basename(folder.root),
+      const project = path.basename(folder.root)
+      const title = normal(project) === 'sinter' ? 'Sinter Workspace' : 'Sinter Workspace · ' + display(project)
+      const panel = v.window.createWebviewPanel('sinter.workspace', title,
         v.ViewColumn.One, {
           enableScripts: true, enableCommandUris: false, enableForms: false, localResourceRoots: [assets],
           retainContextWhenHidden: true,
@@ -592,4 +636,4 @@ function activate(v      , context                     )       {
 }
 
 
-module.exports = { activate, mount, numbered, markup }
+module.exports = { activate, mount, numbered, markup, ownerInfo }
