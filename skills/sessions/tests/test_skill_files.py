@@ -142,6 +142,20 @@ def test_skill_md_says_how_to_ask_the_user_to_run_a_command_and_names_ask_among_
     assert 'Never leave a decision only in a Done line or a notes file.' in skill
 
 
+def test_pending_updates_refer_to_one_unchanged_ask_and_keep_new_decisions_separate():
+    skill = text('SKILL.md')
+    assert 'Even without a board' in skill and 'decision and options or exact command once' in skill
+    assert 'check `sessions.py ask`' in skill
+    assert 'Verify job, detail and PC-only status separately' in skill
+    assert 'Never infer scope from wording' in skill
+    assert 'only your single unchanged, unanswered ask on this job' in skill
+    assert 'what is pending with its real ID' in skill
+    assert '`Draft approval is pending (ask a12).`' in skill
+    assert 'Never repeat or reword the question or command' in skill
+    assert 'Keep urgency, `--later` and PC-only limits' in skill
+    assert 'New scope, options or decisions' in skill and 'distinct `--why`' in skill
+
+
 def test_skill_md_keeps_adopt_and_forget_to_the_users_word_and_asks_for_a_rename():
     # Stage D: both act on another session's file; adopt writes this session's own, so never from a subagent.
     skill = text('SKILL.md')

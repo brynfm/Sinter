@@ -4,7 +4,9 @@ import json
 import pytest
 
 import sessions
-from helpers import NOW, SID_A, SID_C, alive, cli, crew, me, put_file, read_file
+import sessions_handover
+import sessions_store as store
+from helpers import NOW, SID_A, SID_C, alive, cli, crew, me, project, put_file, read_file
 
 RUN = 'Scripts\\gates.ps1 -All'
 WHY = 'The gates need the GPU, which the sandbox refuses'
@@ -39,8 +41,11 @@ def test_an_ask_is_kept_in_the_sessions_own_file_and_says_what_to_do_next(tmp_pa
     data = read_file(tmp_path)
     assert data['asks'] == [{'id': 1, 'run': RUN, 'why': WHY, 'at': '2026-10-06T20:00:00Z'}]
     assert data['askLast'] == 1
-    assert capsys.readouterr().out == (f'Asked the user to run it, as a1: {RUN}. Tell them in one line and stop; '
-                                       'when they say it ran: sessions.py ask --done 1.\n')
+    assert capsys.readouterr().out == (f'Asked the user to run it, as a1: {RUN}\n'
+                                       'In Needs you. On first delivery, give the user the exact command for their '
+                                       'terminal in one factual line. For status updates, state what is pending '
+                                       'without repeating the command. End the update with (ask a1). Stop here. '
+                                       'Once they confirm it ran, use sessions.py ask --done 1.\n')
 
 
 def test_ask_alone_lists_what_waits_or_says_nothing_does(tmp_path, capsys):
@@ -186,16 +191,139 @@ def test_why_alone_is_a_question_for_the_user_kept_until_it_is_answered(tmp_path
     assert ask(tmp_path, None, QUESTION) == 0
     assert read_file(tmp_path)['asks'] == [{'id': 1, 'run': '', 'why': QUESTION, 'at': '2026-10-06T20:00:00Z',
                                             'job': 1}]
-    assert capsys.readouterr().out == (f'Asked the user, as a1: {QUESTION} Ask it in your window too; it stays in '
-                                       'Needs you until they answer, then sessions.py ask --done 1.\n')
+    assert capsys.readouterr().out == (f'Asked the user, as a1: {QUESTION}\n'
+                                       'In Needs you. On first delivery, tell the user what they need to decide and '
+                                       'the options in one factual line. For status updates, state what is pending '
+                                       'without repeating the question. End the update with (ask a1). Stop here. '
+                                       'Once they answer, use sessions.py ask --done 1.\n')
     assert ask(tmp_path, None, QUESTION) == 0 and len(read_file(tmp_path)['asks']) == 1  # the same question: one ask
-    capsys.readouterr()
+    update = capsys.readouterr().out
+    assert QUESTION not in update and '(ask a1).' in update
     ask(tmp_path, None, 'Push now')  # no stop of its own: one added
-    assert capsys.readouterr().out.startswith('Asked the user, as a2: Push now. Ask it')
+    assert capsys.readouterr().out.startswith('Asked the user, as a2: Push now.\nIn Needs you.')
     ask(tmp_path, done='2')
     ask(tmp_path)
     clock = NOW.astimezone().strftime('%H:%M')
     assert capsys.readouterr().out.splitlines()[-1] == f'a1 ({clock}) {QUESTION}'
+
+
+@pytest.mark.parametrize('run', [None, RUN])
+def test_later_feedback_uses_the_assigned_id_and_a_new_decision_gets_its_own(tmp_path, capsys, run):
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Review.', askLast=11)
+    assert sessions.run_ask(tmp_path, me(tmp_path), NOW, run, WHY, None, state_of=alive, later=True, at_pc='') == 0
+    feedback = capsys.readouterr().out
+    assert '(ask a12).' in feedback and 'Continue work that does not depend on it.' in feedback
+    assert 'Stop here' not in feedback
+    if run:
+        assert feedback.splitlines()[0].endswith(run) and feedback.count(run) == 1
+    assert feedback.endswith('use sessions.py ask --done 12.\n')
+    [pending] = read_file(tmp_path)['asks']
+    assert pending['id'] == 12 and pending['later'] and pending['atPc'] and pending['run'] == (run or '')
+    assert ask(tmp_path, why='Which draft should I keep?') == 0
+    assert '(ask a13).' in capsys.readouterr().out
+    first, second = read_file(tmp_path)['asks']
+    assert first == pending and second['id'] == 13 and second['why'] == 'Which draft should I keep?'
+    # Explicitly asking again still resets later (j171), even with a newer ask on the same card.
+    assert ask(tmp_path, run, WHY) == 0
+    feedback = capsys.readouterr().out
+    assert '(ask a12).' in feedback and 'Stop here.' in feedback and RUN not in feedback
+    first, other = read_file(tmp_path)['asks']
+    assert first == {k: v for k, v in pending.items() if k != 'later'} and other == second
+
+
+@pytest.mark.parametrize('kind', ['question', 'already at PC', 'now at PC', 'command'])
+def test_reused_ask_keeps_an_unread_answer_and_only_points_to_a_usable_relay(tmp_path, capsys, kind):
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Review.', askLast=11)
+    run = RUN if kind == 'command' else None
+
+    def record(at_pc):
+        return sessions.run_ask(tmp_path, me(tmp_path), NOW, run, QUESTION, None, state_of=alive,
+                                at_pc='' if at_pc else None)
+
+    assert record(kind == 'already at PC') == 0
+    # Simulate an answer already in the store, even when the relay path itself would refuse it.
+    with sessions._writing(project(tmp_path)) as conn:
+        store.put_answer(conn, SID_A, 12, 'Private synthetic reply', sessions._stamp(NOW), SID_C)
+    assert ask(tmp_path, why='Which date?') == 0
+    capsys.readouterr()
+    assert record(kind == 'now at PC') == 0
+    feedback = capsys.readouterr().out
+    if kind == 'question':
+        assert feedback == ('a12 has an unread answer. Read it in your own session with '
+                            'sessions.py ask --answer a12. Reading it closes the ask.\n')
+    else:
+        assert feedback == 'a12 waits for the user at the PC. No relayed answer counts.\n'
+    pending, other = read_file(tmp_path)['asks']
+    assert pending['id'] == 12 and pending['answer'] == 'Private synthetic reply'
+    assert bool(pending.get('atPc')) == kind.endswith('at PC')
+    assert other['id'] == 13 and 'answer' not in other
+
+
+def draft_ask(root, why='Which draft?', **options):
+    return sessions.run_ask(root, me(root), NOW, None, why, None, state_of=alive, **options)
+
+
+@pytest.fixture
+def answered_draft(tmp_path):
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Review.', askLast=11)
+    with sessions._writing(project(tmp_path)) as conn:
+        owner = store.key_of(conn, SID_A)
+        for title in ('First draft', 'Revision'):
+            store.new_job(conn, owner, title, 'review', sessions._stamp(NOW), 'command', current=title == 'First draft')
+    assert draft_ask(tmp_path, detail='A or B', job='j1') == 0
+    with sessions._writing(project(tmp_path)) as conn:
+        store.put_answer(conn, SID_A, 12, 'Private choice B', sessions._stamp(NOW), SID_C)
+    return tmp_path
+
+
+@pytest.mark.parametrize('change', [dict(detail='C or D'), dict(job='j2'), dict(detail='C or D', at_pc='', later=True)])
+def test_unread_answer_cannot_move_to_changed_options_or_job(answered_draft, change, capsys, monkeypatch):
+    root = answered_draft
+    original = read_file(root)
+    capsys.readouterr()
+    with monkeypatch.context() as patch:
+        patch.setattr(sessions_handover, '_write_own', lambda *args: pytest.fail('rewrote the original ask'))
+        with pytest.raises(sessions.Refusal) as refused:
+            draft_ask(root, **change)
+    assert str(refused.value) == ('The unread answer belongs to the original a12. Nothing changed. '
+                                  'Use a distinct --why for new options or a different job.')
+    assert capsys.readouterr().out == ''
+    assert read_file(root) == original
+    assert draft_ask(root, 'Which revised draft?', detail='C or D', job='j2') == 0
+    old, new = read_file(root)['asks']
+    assert old == original['asks'][0] and old['answer'] == 'Private choice B'
+    assert (new['id'], new['detail'], new['blocks']) == (13, 'C or D', 2) and 'answer' not in new
+    assert 'Private choice B' not in capsys.readouterr().out
+
+
+def test_unchanged_answer_stays_with_original_job_when_current_job_changes(answered_draft, capsys):
+    root = answered_draft
+    [original] = read_file(root)['asks']
+    assert original['job'] == original['blocks'] == 1
+    capsys.readouterr()
+    for unchanged in ({}, dict(detail='A or B', job='1')):
+        assert draft_ask(root, **unchanged) == 0
+        assert 'sessions.py ask --answer a12' in capsys.readouterr().out
+    with sessions._writing(project(root)) as conn:
+        store.make_current(conn, 2, sessions._stamp(NOW))
+    assert draft_ask(root) == 0
+    assert capsys.readouterr().out == ('a12 has an unread answer for the original request. '
+                                       'Use a distinct --why for a different job.\n')
+    assert read_file(root)['asks'] == [original]
+
+
+def test_a_turn_question_still_blocks_when_repeated_with_later(tmp_path, capsys):
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Review.', askLast=3, asks=[
+        {'id': 3, 'run': '', 'why': QUESTION, 'at': '2026-10-06T19:00:00Z', 'turn': True}])
+    assert sessions.run_ask(tmp_path, me(tmp_path), NOW, None, QUESTION, None, state_of=alive, later=True) == 0
+    feedback = capsys.readouterr().out
+    assert '(ask a3).' in feedback and 'Stop here.' in feedback and 'Continue work' not in feedback
+    [pending] = read_file(tmp_path)['asks']
+    assert pending['turn'] and 'later' not in pending
 
 
 def test_a_question_survives_a_go_start_a_new_status_line_and_the_job_closing(tmp_path):

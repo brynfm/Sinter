@@ -1005,6 +1005,13 @@ def run_ask(root: Path, env: Mapping[str, str], now: datetime, run: str | None, 
     tied = _tied_job(caller.root, job, caller, mine) if job is not None else None
     number = _put_ask(payload, mine, line, now, run or '', detail=full, at_pc=at_pc is not None, blocks=tied,
                       project=caller.root, later=later)
+    # Compare the proposed payload with the original ask. Answers live outside the payload.
+    pending = next(item for item in payload['asks'] if item['id'] == number)
+    existing = next((item for item in asks if item.id == number), None)
+    if existing and existing.answer and (pending.get('detail', '') != existing.detail
+                                         or pending.get('blocks') != existing.blocks):
+        raise Refusal(f'The unread answer belongs to the original a{number}. Nothing changed. '
+                      'Use a distinct --why for new options or a different job.')
     _write_own(caller, payload, previous, 'record the ask')
     if taken:
         _drop_copies(root, caller.root, taken, taken=True)
@@ -1012,13 +1019,34 @@ def run_ask(root: Path, env: Mapping[str, str], now: datetime, run: str | None, 
               'ask per action.')
     others = {caller.session_id, *(mine.former_ids if mine is not None else ())}
     same = _same_as(root, files, others, run or '', line, taken)
+    if existing and existing.answer:
+        if pending['run'] or pending.get('atPc'):
+            print(f'a{number} waits for the user at the PC. No relayed answer counts.')
+        elif mine is None or existing.job != mine.current_job or (
+                tied is None and existing.blocks is not None and existing.blocks != mine.current_job):
+            print(f'a{number} has an unread answer for the original request. Use a distinct --why for a different job.')
+        else:
+            print(f'a{number} has an unread answer. Read it in your own session with '
+                  f'sessions.py ask --answer a{number}. Reading it closes the ask.')
+        return 0
+    # A turn's question still blocks even if repeated with --later (j171).
+    pace = 'Continue work that does not depend on it.' if pending.get('later') else 'Stop here.'
     if run is not None:
-        print(f'Asked the user to run it, as a{number}: {run}. Tell them in one line and stop; when they say it '
-              f'ran: sessions.py ask --done {number}.{same}')
+        if existing is None:
+            print(f'Asked the user to run it, as a{number}: {run}')
+        delivery = 'give the user the exact command for their terminal'
+        kind = 'command'
+        when = 'they confirm it ran'
     else:
-        stop = '' if line.endswith(('.', '?', '!', '…')) else '.'
-        print(f'Asked the user, as a{number}: {line}{stop} Ask it in your window too; it stays in Needs you until '
-              f'they answer, then sessions.py ask --done {number}.{same}')
+        if existing is None:
+            stop = '' if line.endswith(('.', '?', '!', '…')) else '.'
+            print(f'Asked the user, as a{number}: {line}{stop}')
+        delivery = 'tell the user what they need to decide and the options'
+        kind = 'question'
+        when = 'they answer'
+    print(f'In Needs you. On first delivery, {delivery} in one factual line. For status updates, state what is '
+          f'pending without repeating the {kind}. End the update with (ask a{number}). {pace} '
+          f'Once {when}, use sessions.py ask --done {number}.{same}')
     return 0
 
 
