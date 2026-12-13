@@ -1,0 +1,78 @@
+{
+  "schema": "sinter-store-change/1",
+  "changes": [
+    {
+      "kind": "trust-remove",
+      "identity": "a6a9b539839b1ab11dbff4fccc5c99428044844d850e6087b81c7858d07c4312",
+      "label": "Cloud coder",
+      "fields": {
+        "account": null,
+        "api": "openai-responses",
+        "baseUrl": "https://api.example.com:443/v1",
+        "harness": "pi",
+        "headers": [],
+        "keyless": false,
+        "provider": "cloud-coder",
+        "proxy": [],
+        "start": []
+      },
+      "canonical": "{\"account\":null,\"api\":\"openai-responses\",\"baseUrl\":\"https://api.example.com:443/v1\",\"harness\":\"pi\",\"headers\":[],\"keyless\":false,\"provider\":\"cloud-coder\",\"proxy\":[],\"start\":[]}",
+      "old": "org"
+    },
+    {
+      "kind": "rule",
+      "level": "own",
+      "old": "open",
+      "new": "org"
+    },
+    {
+      "kind": "floor",
+      "project": "git:deea2cc8933956e697f636ab497fe27245012598",
+      "root": "/srv/example",
+      "path": "old.txt",
+      "old": "personal",
+      "new": "restricted"
+    },
+    {
+      "kind": "floor",
+      "project": "git:deea2cc8933956e697f636ab497fe27245012598",
+      "root": "/srv/example",
+      "path": "drafts/",
+      "old": "own",
+      "new": null
+    },
+    {
+      "kind": "rule",
+      "level": "personal",
+      "old": "machine",
+      "new": "org"
+    },
+    {
+      "kind": "floor",
+      "project": "git:deea2cc8933956e697f636ab497fe27245012598",
+      "root": "/srv/example",
+      "path": "secret/**",
+      "old": "restricted",
+      "new": "personal"
+    },
+    {
+      "kind": "trust",
+      "identity": "f2d8111207a2f84b1b58b6902802ccce85c68e631f9c19a7235545e731bba42f",
+      "label": "LAN box",
+      "fields": {
+        "account": null,
+        "api": "ollama",
+        "baseUrl": "http://192.168.1.20:11434",
+        "harness": "pi",
+        "headers": [],
+        "keyless": true,
+        "provider": "lan-box",
+        "proxy": [],
+        "start": []
+      },
+      "canonical": "{\"account\":null,\"api\":\"ollama\",\"baseUrl\":\"http://192.168.1.20:11434\",\"harness\":\"pi\",\"headers\":[],\"keyless\":true,\"provider\":\"lan-box\",\"proxy\":[],\"start\":[]}",
+      "old": null,
+      "new": "org"
+    }
+  ]
+}

@@ -5,6 +5,7 @@ sandboxed Bash may write <sinter>, so code from there would escape it. No copy y
 
 Then, after that line, one more when cwd is a git work tree without a Sinter marker, an empty folder, or a non-empty
 folder with no git above it (project_nudge).
+Then, quietly, the guard's marked-path list rewritten by the installed sessions.py (guard_paths, j325 R14).
 Then, only for a session that starts on Fable, one more when the Fable week is past its share (fable_line, j116 D7).
 Data only on cwd: stat and scandir, nothing in it is opened, read or run.
 
@@ -30,6 +31,7 @@ MACHINE_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*')
 LIST_READ_BYTES = 64 * 1024
 FABLE_SECONDS = 2.0  # `sessions.py fable --json`: a Python start and a registry read; the entry's timeout is 5 s
 FABLE_ALIAS, FABLE_ID = 'fable', 'claude-fable'  # = sessions_fable.py is_fable (this hook imports nothing)
+GUARD_PATHS_SECONDS = 1.0  # `sessions.py privacy guard-paths` (j325 F17: at most 1 s)
 
 
 def markers() -> tuple[str, ...]:
@@ -122,6 +124,18 @@ def fable_line(claude: Path, model: object) -> str | None:
         return None
 
 
+def guard_paths(claude: Path) -> None:
+    """R14: the guard's marked and write-protected paths rewritten at session start, in the session's folder (its repo
+    listed). Says nothing; a failure or a slow run leaves the list as it was (written by temp + replace)."""
+    try:
+        script = claude / 'skills' / 'sessions' / 'sessions.py'
+        if script.is_file():
+            subprocess.run([sys.executable, str(script), 'privacy', 'guard-paths'], capture_output=True,
+                           timeout=GUARD_PATHS_SECONDS, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except Exception:
+        pass
+
+
 def emit(line: str) -> None:
     sys.stdout.buffer.write((line + '\n').encode('utf-8'))
     sys.stdout.buffer.flush()
@@ -154,6 +168,7 @@ def main() -> int:
         line = project_nudge(Path(os.getcwd()), home, projects_root(claude, home, record) if record else None)
         if line:
             emit(line)
+        guard_paths(claude)
         line = fable_line(claude, started.get('model'))
         if line:
             emit(line)

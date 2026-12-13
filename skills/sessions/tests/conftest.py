@@ -9,7 +9,10 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'skill'))
 sys.path.insert(0, os.path.dirname(__file__))
 
 import board_contract  # noqa: E402
+import outside_hook_high_water  # noqa: E402
+import outside_hook_honour  # noqa: E402
 import outside_hook_privacy  # noqa: E402
+import outside_hook_store  # noqa: E402
 import privacy_scan  # noqa: E402
 import sessions  # noqa: E402
 import sessions_busy  # noqa: E402
@@ -20,7 +23,10 @@ import sessions_pi_identity  # noqa: E402
 import sessions_pi_models  # noqa: E402
 import sessions_pi_server  # noqa: E402
 import sessions_pi_server_stop  # noqa: E402
+import sessions_sender_check  # noqa: E402
 import sessions_setup  # noqa: E402
+import sessions_trust_change  # noqa: E402
+import sessions_trust_floor  # noqa: E402
 from helpers import patch_all  # noqa: E402
 from helpers import project  # noqa: E402
 from helpers import use_home  # noqa: E402
@@ -136,6 +142,37 @@ def privacy_roots(tmp_path, monkeypatch):
     monkeypatch.setattr(outside_hook_privacy, 'KNOWN_FOLDER', _refuse('outside_hook_privacy.KNOWN_FOLDER'))
     monkeypatch.setattr(outside_hook_privacy, 'WALK_CEILING', tmp_path)
     monkeypatch.setattr(privacy_scan, 'LISTS_DIR_OF', lambda env: tmp_path / '.claude' / 'sinter')  # j277 T3
+
+
+@pytest.fixture(autouse=True)
+def store_seams(monkeypatch):
+    """j325 T5: no test reads a real ACL, file attribute, registry value, token, sudo or git through the store reader:
+    each seam raises (a test that needs one sets it); the per-process elevation verdict starts empty."""
+    for seam in ('SDDL_OF', 'ATTRIBUTES_OF', 'REGISTRY_DWORD', 'TOKEN_ELEVATED', 'BUILTIN_ADMIN', 'SUDO_PROBE'):
+        monkeypatch.setattr(outside_hook_honour, seam, _refuse(f'outside_hook_honour.{seam}'))
+    monkeypatch.setattr(outside_hook_store, 'GIT', _refuse('outside_hook_store.GIT'))
+    monkeypatch.setattr(outside_hook_store, '_ELEVATION', {})
+    monkeypatch.setattr(sessions_trust_change, 'ELEVATE', _refuse('sessions_trust_change.ELEVATE'))  # F2
+    monkeypatch.setattr(sessions_trust_floor, 'ANSWER', _refuse('sessions_trust_floor.ANSWER'))  # T9: terminal input
+
+
+@pytest.fixture(autouse=True)
+def high_water_folder(tmp_path, monkeypatch):
+    """j325 T14: no test reads or writes the machine's high-water records (R1): ROOT is a temp folder and both real
+    path calls raise (a test that needs one sets its own)."""
+    monkeypatch.setattr(outside_hook_high_water, 'ROOT', tmp_path / 'high-water')
+    for seam in ('PROFILE_DIR', 'PASSWD_HOME'):
+        monkeypatch.setattr(outside_hook_high_water, seam, _refuse(f'outside_hook_high_water.{seam}'))
+
+
+@pytest.fixture(autouse=True)
+def no_sender(monkeypatch):
+    """j325 T15: every test starts as no gate ran (SENDER None, T16 sets it) and with no store a test before opened
+    (process_store caches one per process)."""
+    monkeypatch.setattr(sessions_sender_check, 'SENDER', None)
+    sessions_sender_check.process_store.cache_clear()
+    yield
+    sessions_sender_check.process_store.cache_clear()
 
 
 @pytest.fixture

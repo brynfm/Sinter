@@ -44,6 +44,7 @@ PYTHON_PROGRAM = re.compile(r'python[\d.]*|py')
 SEARCHES = {'find', 'grep', 'rg', 'ag', 'ack', 'fd', 'du', 'ls', 'tree'}
 SHELLS = {'bash', 'sh', 'zsh', 'dash', 'cmd', 'powershell', 'pwsh', 'conhost', 'tee', 'tail', 'head', 'cat'}
 # Pi's entry script as node's script argument: <package>/dist/[bundle/]cli.js (package.json bin.pi), either slash
+CODEX_PACKAGE = '@openai/codex'  # Codex CLI's npm package: its path in a `node` command line (slashes forward)
 PI_CLI = re.compile(r'pi-coding-agent[\\/]dist[\\/](?:[^\\/]+[\\/])*cli\.js\Z', re.IGNORECASE)
 # node's own options whose value is the next argument (node --help); one left out only hides a Pi so started, which
 # pi.cmd and Pi's shebang never do
@@ -216,6 +217,25 @@ def agy_above(pid: int, rows: list[Process]) -> int | None:
     by_id = {row.pid: row for row in rows}
     own = by_id.get(pid)
     return None if own is None else _nearest_above(own, by_id, lambda row: _short_name(row.name) == 'agy')
+
+
+def is_codex(row: Process) -> bool:
+    """Codex CLI: its own exe (`codex`, `codex.exe`), or a command naming its npm package (`node` on its bin script).
+    Unverified on a machine running Codex (plan T1 S-X): built from the package layout only."""
+    return _short_name(row.name) == 'codex' or CODEX_PACKAGE in row.command.replace('\\', '/').lower()
+
+
+def codex_above(pid: int, rows: list[Process]) -> int | None:
+    """The nearest Codex CLI process (`is_codex`) above `pid`, `_owner`'s id-reuse rule; None: none, or `pid` unlisted."""
+    by_id = {row.pid: row for row in rows}
+    own = by_id.get(pid)
+    return None if own is None else _nearest_above(own, by_id, is_codex)
+
+
+def harness_markers(pid: int, rows: list[Process]) -> set[str]:
+    """Which of 'agy', 'claude', 'pi' and 'codex' run above `pid` in `rows` (each its `*_above`); none when unlisted."""
+    tests = {'agy': agy_above, 'claude': claude_above, 'pi': pi_above, 'codex': codex_above}
+    return {name for name, above in tests.items() if above(pid, rows) is not None}
 
 
 def _tool_call_roots(rows: list[Process]) -> list[Process]:

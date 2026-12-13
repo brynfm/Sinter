@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "destinations": {
+    "2ba6a797f9b29798b392a18a970bd43523c44616cefc234a1a08ae7e6d9ecf63": {
+      "level": "org",
+      "label": "Fictional",
+      "fields": {
+        "account": null,
+        "api": "example",
+        "baseUrl": "https://fixture.invalid:443/v1",
+        "harness": "pi",
+        "headers": [],
+        "keyless": false,
+        "provider": "openai",
+        "proxy": [],
+        "start": []
+      },
+      "confirmedAt": "*"
+    },
+    "85e2b1e255770427c9c12e01a8913bc94d1daa212ca52f0a03de195c9a633963": {
+      "level": "org",
+      "label": "Fictional",
+      "fields": {
+        "account": null,
+        "api": "example",
+        "baseUrl": "https://fixture.invalid:443/v1",
+        "harness": "pi",
+        "headers": [],
+        "keyless": false,
+        "provider": "openai",
+        "proxy": [],
+        "start": [],
+        "billing": "plan"
+      },
+      "confirmedAt": "*"
+    }
+  }
+}

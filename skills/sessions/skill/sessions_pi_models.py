@@ -26,10 +26,11 @@ import sessions_directory
 from sessions_base import NO_WINDOW, Refusal
 import outside_hook_core as core
 import outside_hook_cost as cost
+from sessions_pi_fingerprint import clear_unstable, lowest_only, unstable_entries
 from sessions_pi_spend import Spend, display_usage, level, plan_line, refresh_levels
 from sessions_pi_state import (BILLINGS, COUNT_KEYS, PLAN_PROVIDERS, TIERS, Budget, ModelEntry, Models, budget_data,
                                budget_from, entry_data, entry_fields, entry_from, load_models, models_from, models_lock,
-                               parse_models, read_ledger, read_models_text, save_models)
+                               parse_models, read_ledger, read_models_text, runs, save_models)
 from sessions_store import sanitize
 
 if TYPE_CHECKING:
@@ -428,7 +429,11 @@ def _set(state: Path, env: Mapping[str, str], models: Models, args: argparse.Nam
                 != (probed.model, probed.projects, local, probed.billing):
             raise Refusal(CHANGED_WHILE_CHECKING.format(name=entry.name))
         plan_caps_refusal(entry, models.budgets.get(entry.provider))  # a budget changed during the probe
+        if args.tiers is not None:
+            unstable_entries(state)  # damaged fingerprints.json: refused before anything is written
         save_models(state, replace(models, entries={**models.entries, entry.name: entry}))
+        if args.tiers is not None:
+            clear_unstable(state, entry.name, now)  # R10: the user's tiers end `unstable`
     print(f'Set {entry.name}: {_entry_line(entry)}')
     return 0
 
@@ -491,7 +496,9 @@ def _apply(state: Path, env: Mapping[str, str], models: Models, path: Path, now:
     for entry in entries.values():
         check_entry(entry, env, models.local.get(entry.provider), verb='apply')
     with models_lock(state, now):
-        models = load_models(state)
+        models, unstable = load_models(state), unstable_entries(state)  # damaged: refused before any write
+        entries = {name: replace(entry, tiers=lowest_only(entry.tiers)) if name in unstable else entry
+                   for name, entry in entries.items()}  # R10: an unstable entry stays at TIERS[0] at most
         merged = {**models.budgets, **given.budgets}
         for entry in entries.values():  # a budget changed during the checks
             plan_caps_refusal(entry, merged.get(entry.provider))
@@ -542,11 +549,14 @@ def _entry_line(entry: ModelEntry) -> str:
 
 
 def track_record(lines: list[dict[str, Any]]) -> Counter[tuple[str, str, str]]:
-    """(model, tier, verdict) -> runs, from ledger verdict lines; a run's latest verdict counts, once."""
+    """(model, tier, verdict) -> runs, from ledger verdict lines; a run's latest verdict counts, once; a model's
+    fingerprint line (R10: its model changed) drops its verdicts before it."""
     latest: dict[object, tuple[str, str, str]] = {}
     for index, line in enumerate(lines):
         model, tier, verdict = line.get('model'), line.get('tier'), line.get('verdict')
-        if line.get('kind') == 'verdict' and isinstance(model, str) and tier in TIERS \
+        if line.get('kind') == 'fingerprint':
+            latest = {run: counted for run, counted in latest.items() if counted[0] != model}
+        elif line.get('kind') == 'verdict' and isinstance(model, str) and tier in TIERS \
                 and verdict in ('accepted', 'rejected'):
             latest[line.get('run') or index] = (model, str(tier), str(verdict))
     return Counter(latest.values())
@@ -654,6 +664,11 @@ def _list(state: Path, now: datetime) -> int:
     ledger = read_ledger(state)
     record = track_record(ledger)
     print(f'Pi models ({state}):' if models.entries else NO_MODELS)
+    try:
+        unstable: set[str] | None = unstable_entries(state)
+    except Refusal as error:
+        unstable = None  # not known which are unstable: no TIER_UP at all
+        print(f'  Model fingerprints unreadable, no TIER_UP: {error}')
     for entry in models.entries.values():
         local = models.local.get(entry.provider)
         print(f'  {entry.name}: {_entry_line(entry)}' + (f' (local, no spend, {local.mode})' if local else ''))
@@ -686,7 +701,7 @@ def _list(state: Path, now: datetime) -> int:
         print(f'  {model}: ' + '; '.join(tiers))
     for entry in models.entries.values():
         line = _tier_up(entry, record)
-        if line is not None:
+        if line is not None and unstable is not None and entry.name not in unstable:  # R10: unstable -> none
             print(line)
     return 0
 

@@ -47,7 +47,13 @@
       "deny": [
         "Read(~/.claude/.credentials.json)",
         "Read(~/.claude/history*)",
-        "Read({pi_state_rule}/private/**)"
+        "Read({pi_state_rule}/private/**)",
+        "Read(~/.pi/agent/sessions/**)",
+        "Read({handoff_rule}/**)",
+        "Edit({high_water_rule}/**)",
+        "Read({high_water_rule}/**)",
+        "Edit(**/.claude/privacy.json)",
+        "Edit(**/.sinter-project)"
       ]
     },
     "enabledPlugins": {

@@ -235,12 +235,12 @@ def test_an_empty_root_is_refused(tmp_path):
 def test_a_record_without_a_root_keeps_its_old_shape(tmp_path):
     """Owner-unchanged: an install with no --root writes no `root` key. `before_sinter`: the first apply's backup
     folder, for uninstall (j83 review M2). `projects_folder`: the folder the install used, for the notice hook and
-    doctor (j104 review M1)."""
+    doctor (j104 review M1). `storeHelper`: the store helpers' release hashes, always an object (j248 T19, F6)."""
     world = World(tmp_path)
     assert world.run('install', '--machine', 'home', '--apply', now=NOW)[0] == 0
     assert list(json.loads((world.claude / 'sinter' / 'installed.json').read_text(encoding='utf-8'))) == [
         'machine', 'sinter', 'commit', 'files', 'settings', 'keep_local', 'before_sinter', 'projects_folder',
-        'declined_pieces']  # j387 R14: this list leaves every core piece out
+        'declined_pieces', 'storeHelper']  # j387 R14: this list leaves every core piece out
 
 
 # --machine-file

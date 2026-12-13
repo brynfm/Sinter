@@ -1,0 +1,21 @@
+{
+  "schema": "sinter-store-change/1",
+  "changes": [
+    {
+      "kind": "floor-root",
+      "project": "marker:0123456789abcdef0123456789abcdef",
+      "old": null,
+      "new": [
+        "/srv/project"
+      ]
+    },
+    {
+      "kind": "floor-root",
+      "project": "marker:fedcba9876543210fedcba9876543210",
+      "old": null,
+      "new": [
+        "/srv/project"
+      ]
+    }
+  ]
+}

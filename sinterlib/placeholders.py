@@ -11,6 +11,58 @@ PI_STATE_RULE = 'pi_state_rule'
 RUN_FOLDER_DENY = 'Read({pi_state_rule}/private/**)'  # machines/*.json line; == sessions_pi_private's (a test pins)
 
 
+CLAUDE_RULE = 'claude_rule'
+HANDOFF_RULE = 'handoff_rule'
+HIGH_WATER_RULE = 'high_water_rule'
+HIGH_WATER_EDIT = 'Edit({high_water_rule}/**)'
+WINDOWS_DENIES = ('Read({high_water_rule}/**)', 'Edit(**/.claude/privacy.json)', 'Edit(**/.sinter-project)')
+RULE_LINES = (RUN_FOLDER_DENY, 'Read({claude_rule}/.credentials.json)', 'Read({claude_rule}/history*)',
+              'Read({handoff_rule}/**)', HIGH_WATER_EDIT, WINDOWS_DENIES[0])
+
+
+def _profile_dir() -> Path:
+    from sinterlib.publish_checks import _skill_module
+    return _skill_module('outside_hook_high_water').PROFILE_DIR()
+
+
+def _passwd_home() -> Path:
+    from sinterlib.publish_checks import _skill_module
+    return _skill_module('outside_hook_high_water').PASSWD_HOME()
+
+
+PROFILE_DIR = _profile_dir
+PASSWD_HOME = _passwd_home
+
+
+def high_water_rule_value(env) -> str:
+    """Use the reader's OS lookup. The install home only controls how the resulting absolute path is spelled."""
+    from sinterlib import config
+    try:
+        base = PROFILE_DIR() / 'AppData' / 'Local' if sys.platform == 'win32' else PASSWD_HOME() / '.local' / 'state'
+    except OSError as error:
+        raise config.Refusal('Cannot locate the OS profile for high-water protection.') from error
+    if not base.is_absolute():
+        raise config.Refusal('High-water protection requires an absolute OS profile path.')
+    return rule_form(base / 'sinter' / 'high-water', config.home_dir(env))
+
+
+def rule_values(machine: dict, claude: Path, env) -> dict:
+    """Only resolve the extra rule roots requested by this machine's deny list."""
+    from sinterlib import config
+    settings = machine.get('settings')
+    permissions = settings.get('permissions') if isinstance(settings, dict) else None
+    deny = permissions.get('deny') if isinstance(permissions, dict) else None
+    lines = [line for line in deny if isinstance(line, str)] if isinstance(deny, list) else []
+    values = {PI_STATE_RULE: pi_state_rule_value(env)}
+    if any('{claude_rule}' in line for line in lines):
+        values[CLAUDE_RULE] = rule_form(claude, config.home_dir(env))
+    if any('{handoff_rule}' in line for line in lines):
+        values[HANDOFF_RULE] = rule_form(claude / 'sinter' / 'pi-handoffs', config.home_dir(env))
+    if any('{high_water_rule}' in line for line in lines):
+        values[HIGH_WATER_RULE] = high_water_rule_value(env)
+    return values
+
+
 def expand(value, values: dict):
     """Each {name} placeholder in every string, through lists and objects."""
     if isinstance(value, str):
@@ -25,11 +77,12 @@ def expand(value, values: dict):
 
 
 def unexpand(value, values: dict):
-    """expand's inverse for adopt, path placeholders only, longest text first ({claude} before {home}). One whole
-    string, never a substring, maps back to {pi_state_rule}: the expanded RUN_FOLDER_DENY (review M2)."""
+    """expand's inverse for adopt, path placeholders only, longest text first ({claude} before {home}). Map rule forms
+    back only for whole managed lines. A rule root may be '~' and is never a path substitution."""
     if isinstance(value, str):
-        if values.get(PI_STATE_RULE) and value == expand(RUN_FOLDER_DENY, {PI_STATE_RULE: values[PI_STATE_RULE]}):
-            return RUN_FOLDER_DENY
+        for line in RULE_LINES:
+            if value == expand(line, values):
+                return line
         for name in sorted(PATH_PLACEHOLDERS, key=lambda key: -len(values.get(key, ''))):
             if values.get(name):
                 value = value.replace(values[name], '{' + name + '}')

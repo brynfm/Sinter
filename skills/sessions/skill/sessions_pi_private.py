@@ -25,7 +25,7 @@ from sessions_claude_md import CLAUDE_MD
 from sessions_files import project_root
 from sessions_pi_clone import CONTEXT_ABOVE, CONTEXT_FILES
 from sessions_pi_local import PI_MODELS_FILE, PROVIDER_CHANGED, _is_private, check_unchanged_data, is_loopback
-from sessions_pi_state import BILLINGS, RUN, RUNS_FOLDER, load_models, read_run
+from sessions_pi_state import PLAN_PROVIDERS, RUN, RUNS_FOLDER, load_models, read_run
 from sessions_privacy_paths import SETTINGS
 
 Reason = Literal['done', 'refused-level', 'refused-local-only', 'refused-store', 'refused-out', 'schema-refused',
@@ -170,11 +170,34 @@ def _pi_models(provider: str) -> object:
         raise PrivateRefused('model-changed', PROVIDER_CHANGED.format(name=provider)) from None
 
 
-def _resolved(name: str, provider: str, model_id: str, data: object) -> tuple[DestinationFields, dict[str, Any]]:
+_MISSING_BILLING = object()
+
+
+def _checked_billing(name: str, provider: str, record: sessions_pi_local.LocalProvider | None, billing: object) -> str:
+    # Existing key-only callers are unambiguous. Never infer key for a plan-capable provider.
+    if billing is _MISSING_BILLING and provider not in PLAN_PROVIDERS:
+        return 'key'
+    if (not isinstance(billing, str) or not privacy.valid_billing(billing)
+            or (billing == 'plan' and (record is not None or provider not in PLAN_PROVIDERS))
+            or (billing == 'key' and provider == 'openai-codex')):
+        raise PrivateRefused('model-changed', RESOLVE_REFUSED.format(name=name, detail='unsupported billing'))
+    return billing
+
+
+def resolve_entry(name: str, provider: str, model_id: str, data: object,
+                  record: sessions_pi_local.LocalProvider | None, *,
+                  billing: object = _MISSING_BILLING) -> tuple[DestinationFields, dict[str, Any]]:
+    """One resolve for the gate and `trust set` (j325 R7): Pi's models.json fields, then `start` and `keyless` from the
+    j272 local record (Pi's object lacks them); proxy stays `()`, never the terminal's env."""
+    checked = _checked_billing(name, provider, record, billing)
     try:
-        return privacy.resolve_fields(provider, model_id, data if isinstance(data, Mapping) else {})
+        fields, provider_object = privacy.resolve_fields(provider, model_id, data if isinstance(data, Mapping) else {})
+        privacy.canonical_url(fields.base_url)  # j325 T3 M3: an unreadable URL refuses here, never in identity_of
     except privacy.ResolveRefused as error:  # PF1: T2's exception, the CLI's Refusal
         raise PrivateRefused('model-changed', RESOLVE_REFUSED.format(name=name, detail=error)) from None
+    if record is not None:  # j272 records carry no `keyless` yet (j299 adoption adds it): absent = keyed
+        fields = fields._replace(start=tuple(record.start), keyless=getattr(record, 'keyless', False) is True)
+    return fields._replace(billing=checked), provider_object
 
 
 def _local_only(name: str, provider: str, model_id: str,
@@ -188,7 +211,7 @@ def _local_only(name: str, provider: str, model_id: str,
         check_unchanged_data(record, data)
     except Refusal as error:
         raise PrivateRefused('model-changed', str(error)) from None
-    fields, provider_object = _resolved(name, provider, model_id, data)
+    fields, provider_object = resolve_entry(name, provider, model_id, data, record, billing='key')
     try:
         same = privacy.canonical_url(fields.base_url) == privacy.canonical_url(record.base_url)
     except privacy.ResolveRefused:
@@ -275,14 +298,15 @@ def gate(path: Path, model: str, state: Path, store: StoreView, settings: Path) 
     entry = models.entries.get(model)
     if entry is None:
         raise Refusal(UNKNOWN_MODEL.format(name=model))
-    if type(entry.billing) is not str or entry.billing not in BILLINGS:
-        raise PrivateRefused('model-changed', RESOLVE_REFUSED.format(name=model, detail='unsupported billing'))
     provider, model_id = entry.provider, entry.model.split('/', 1)[-1]
+    record = models.local.get(provider)
+    billing = _checked_billing(model, provider, record, entry.billing)
     if trusted:
-        fields, provider_object = _resolved(model, provider, model_id, _pi_models(provider))
+        fields, provider_object = resolve_entry(model, provider, model_id, _pi_models(provider),
+                                                record, billing=billing)
     else:
-        fields, provider_object = _local_only(model, provider, model_id, models.local.get(provider))
-    fields = fields._replace(billing=entry.billing)
+        fields, provider_object = _local_only(model, provider, model_id, record)
+        fields = fields._replace(billing=billing)
     trust: Trust = store.trust_for_fields(fields) if trusted else 'machine'
     rule = store.rule_for(level)
     if _RANK.get(trust, -1) < _RANK.get(rule, len(TRUSTS)):
@@ -301,17 +325,17 @@ def _at_or_below(path: Path, ceiling: Path) -> bool:
         return False
 
 
-def _marks(root: Path, store: StoreView | None) -> list[Mark]:
+def _marks(root: Path, store: StoreView) -> list[Mark]:
     try:
         marks = privacy.marks_at(root)
     except privacy.ConfigUnreadable:
         raise PrivateRefused('refused-out', CONFIG_UNREADABLE.format(config=root / privacy.CONFIG)) from None
-    floor = store.floor_for_root(root) if store is not None and store.trusted else None
+    floor = store.floor_for_root(root) if store.trusted else None
     return marks + [Mark(root, pattern, privacy.level_value(level)) for pattern, level in
                     (floor.marks.items() if floor is not None else ())]
 
 
-def _covering(path: str, store: StoreView | None = None) -> list[tuple[Mark, str]]:
+def _covering(path: str, store: StoreView) -> list[tuple[Mark, str]]:
     """Every written (and, with a trusted store, floor) mark of a root above `path` covering it, with `path`
     relative to that root; the walk stops at privacy.WALK_CEILING (tests)."""
     parts, ceiling = Path(path).parts, privacy.WALK_CEILING
@@ -333,11 +357,11 @@ def check_out(out: Path, store: StoreView) -> None:
             raise PrivateRefused('refused-out', OUT_PRIVATE.format(out=out))
 
 
-def _nearest_folder(path: str) -> tuple[Path | None, bool]:
+def _nearest_folder(path: str, store: StoreView) -> tuple[Path | None, bool]:
     """(nearest folder F with F/pi-out under a mark covering `path`, whether any mark covers it)."""
     fold = sys.platform in ('win32', 'darwin')
     best: Path | None = None
-    covering = _covering(path)
+    covering = _covering(path, store)
     for mark, relative in covering:
         segments = relative.split('/')
         for count in range(1, len(segments) + (1 if os.path.isdir(path) else 0)):
@@ -363,13 +387,13 @@ def _in_project(path: str) -> bool:
     return False
 
 
-def result_dir(path: Path, run: str) -> Path:
+def result_dir(path: Path, run: str, store: StoreView) -> Path:
     """P6: `<F>/pi-out/<run>/`, F = the nearest marked folder covering `path` (the folder a file or glob mark covers
     is not one: refused); under no mark: inside a project (lexical or real path) refused (review M1: fail closed),
-    outside every project (private-data rule 5) F = its folder."""
+    outside every project (private-data rule 5) F = its folder. `store` = the gate's: its floor marks count (R24)."""
     covered = inside = False
     for candidate in dict.fromkeys((os.path.abspath(path), os.path.realpath(path))):
-        folder, marked = _nearest_folder(candidate)
+        folder, marked = _nearest_folder(candidate, store)
         if folder is not None:
             return folder / RESULT_FOLDER / run
         covered, inside = covered or marked, inside or _in_project(candidate)
@@ -400,8 +424,8 @@ class PrivateRunPrep:
     """sessions_pi.RunPrep of a private run: no repo, clone, branch or commit; the run folder (the worker's cwd, PF17)
     and its agent dir under {pi_state}/private/, the private config beside the record."""
 
-    def __init__(self, gate: Gate, args: argparse.Namespace) -> None:
-        self.gate, self.args = gate, args
+    def __init__(self, gate: Gate, args: argparse.Namespace, store: StoreView) -> None:
+        self.gate, self.args, self.store = gate, args, store  # the store the gate judged: one per run (R24)
         self.source = Path(os.path.abspath(args.private))
         self.out = Path(os.path.abspath(args.out)) if args.out else None
 
@@ -434,7 +458,7 @@ class PrivateRunPrep:
 
     def prepare(self, state: Path, run: str) -> dict[str, Any]:
         base = Path(os.path.abspath(state)) / PRIVATE_FOLDER
-        result = result_dir(self.source, run) if self.args.want == 'result' else None
+        result = result_dir(self.source, run, self.store) if self.args.want == 'result' else None
         run_folder, agent_dir = base / run, base / f'{run}{AGENT_SUFFIX}'
         run_folder.mkdir(parents=True)  # one already there: OSError, the run never starts
         agent_dir.mkdir()
@@ -483,8 +507,8 @@ def prepare_private(root: Path, env: Mapping[str, str], args: argparse.Namespace
     if args.out is not None:
         check_out(Path(args.out), store)
     if args.want == 'result':
-        result_dir(source, 'check')
-    return PrivateRunPrep(gated, args)
+        result_dir(source, 'check', store)
+    return PrivateRunPrep(gated, args, store)
 
 
 # -- verbs on a private run -----------------------------------------------------------------------------------------

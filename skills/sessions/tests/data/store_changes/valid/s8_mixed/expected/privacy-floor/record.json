@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "project": "git:deea2cc8933956e697f636ab497fe27245012598",
+  "roots": [
+    "/srv/example"
+  ],
+  "marks": {
+    "secret/**": "personal",
+    "old.txt": "restricted"
+  }
+}

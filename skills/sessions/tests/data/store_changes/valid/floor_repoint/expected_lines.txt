@@ -1,0 +1,5 @@
+Store changes: 1. Lower protection: 1. Raise protection: 0. Resets: 0.
+[1/1] lowers protection: floor roots
+    project: marker:40f39f91f52aa67ab3996650603fddd2
+    old root: "/home/example/old-place"
+    new root: "/home/example/new-place"

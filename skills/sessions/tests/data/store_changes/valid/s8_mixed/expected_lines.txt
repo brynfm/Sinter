@@ -1,0 +1,36 @@
+Store changes: 7. Lower protection: 4. Raise protection: 3. Resets: 0.
+[1/7] lowers protection: trust "LAN box": (none) -> org
+    identity: f2d8111207a2f84b1b58b6902802ccce85c68e631f9c19a7235545e731bba42f
+    harness: "pi"
+    provider: "lan-box"
+    URL: "http://192.168.1.20:11434"
+    API kind: "ollama"
+    header: (none)
+    proxy: (none)
+    start argv: (none)
+    keyless: yes
+    account: (none)
+    billing: "key"
+[2/7] lowers protection: rule for personal data: machine -> org
+[3/7] lowers protection: floor "secret/**": restricted -> personal
+    project: git:deea2cc8933956e697f636ab497fe27245012598
+    root: "/srv/example"
+[4/7] lowers protection: floor "drafts/": own -> (unmarked)
+    project: git:deea2cc8933956e697f636ab497fe27245012598
+    root: "/srv/example"
+[5/7] raises protection: trust removed "Cloud coder": org -> (none)
+    identity: a6a9b539839b1ab11dbff4fccc5c99428044844d850e6087b81c7858d07c4312
+    harness: "pi"
+    provider: "cloud-coder"
+    URL: "https://api.example.com:443/v1"
+    API kind: "openai-responses"
+    header: (none)
+    proxy: (none)
+    start argv: (none)
+    keyless: no
+    account: (none)
+    billing: "key"
+[6/7] raises protection: rule for own data: open -> org
+[7/7] raises protection: floor "old.txt": personal -> restricted
+    project: git:deea2cc8933956e697f636ab497fe27245012598
+    root: "/srv/example"

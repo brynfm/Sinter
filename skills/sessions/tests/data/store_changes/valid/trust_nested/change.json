@@ -1,0 +1,78 @@
+{
+  "schema": "sinter-store-change/1",
+  "changes": [
+    {
+      "kind": "trust",
+      "identity": "69e4d83eef174e650cd92051d91b8c1068fc7864578e43f933701076f438b3d9",
+      "label": "OpenRouter",
+      "fields": {
+        "account": null,
+        "api": "openai-completions",
+        "baseUrl": "https://openrouter.ai:443/api/v1",
+        "harness": "pi",
+        "headers": [],
+        "keyless": false,
+        "provider": "openrouter",
+        "proxy": [
+          [
+            "https",
+            "http://proxy.example:3128"
+          ]
+        ],
+        "start": []
+      },
+      "canonical": "{\"account\":null,\"api\":\"openai-completions\",\"baseUrl\":\"https://openrouter.ai:443/api/v1\",\"harness\":\"pi\",\"headers\":[],\"keyless\":false,\"provider\":\"openrouter\",\"proxy\":[[\"https\",\"http://proxy.example:3128\"]],\"start\":[]}",
+      "old": "org",
+      "new": "open"
+    },
+    {
+      "kind": "trust",
+      "identity": "a55c81e68b76260f50da8e30bc0282562a816e3e9566b3fa44229125cb31d78c",
+      "label": "Claude team account",
+      "fields": {
+        "account": "team-account",
+        "api": "anthropic-messages",
+        "baseUrl": "https://api.anthropic.com:443",
+        "harness": "claude",
+        "headers": [],
+        "keyless": false,
+        "provider": "anthropic",
+        "proxy": [],
+        "start": []
+      },
+      "canonical": "{\"account\":\"team-account\",\"api\":\"anthropic-messages\",\"baseUrl\":\"https://api.anthropic.com:443\",\"harness\":\"claude\",\"headers\":[],\"keyless\":false,\"provider\":\"anthropic\",\"proxy\":[],\"start\":[]}",
+      "old": null,
+      "new": "org"
+    },
+    {
+      "kind": "trust",
+      "identity": "6163eb6cd5df82383e88c1b79ec2da0ca0cd67cb3c7b933b986a4f26446217bf",
+      "label": "  Local   llama  ",
+      "fields": {
+        "account": null,
+        "api": "openai-completions",
+        "baseUrl": "http://127.0.0.1:8080/v1",
+        "harness": "pi",
+        "headers": [
+          [
+            "openai-organization",
+            "org-example"
+          ]
+        ],
+        "keyless": true,
+        "provider": "local-llama",
+        "proxy": [],
+        "start": [
+          "C:\\llama\\llama-server.exe",
+          "--port",
+          "8080",
+          "--api-key",
+          "<redacted>"
+        ]
+      },
+      "canonical": "{\"account\":null,\"api\":\"openai-completions\",\"baseUrl\":\"http://127.0.0.1:8080/v1\",\"harness\":\"pi\",\"headers\":[[\"openai-organization\",\"org-example\"]],\"keyless\":true,\"provider\":\"local-llama\",\"proxy\":[],\"start\":[\"C:\\\\llama\\\\llama-server.exe\",\"--port\",\"8080\",\"--api-key\",\"<redacted>\"]}",
+      "old": null,
+      "new": "machine"
+    }
+  ]
+}

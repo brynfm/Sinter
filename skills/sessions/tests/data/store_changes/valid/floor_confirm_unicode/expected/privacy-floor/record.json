@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "project": "git:6328831cc39d004df79861c51a3c492aa74e1045",
+  "roots": [
+    "C:\\Dev\\example"
+  ],
+  "marks": {
+    "docs/**": "restricted",
+    "Aangifte \u00e9\u00e9n.pdf": "own",
+    "notes/": "personal"
+  }
+}

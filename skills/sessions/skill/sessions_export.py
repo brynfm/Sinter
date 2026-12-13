@@ -24,6 +24,7 @@ from sessions_coordination import _today_start
 from sessions_directory import find_caller
 from sessions_files import _reading, _session_file, _writing, ask_stands_for, SessionFile, stuck_on_user
 from sessions_project_commands import PROJECT_HANDLE, _project_row, _project_view
+from sessions_sender_verbs import sender_line  # j325 I1: a sender title hides its body (R20)
 
 EXPORT_VERSION = 2  # the contract's version (D14); unrelated to the database's SCHEMA_VERSION. 2: merge tables (j219)
 # A stamp as stored and as --since takes it; [0-9], never the Unicode digit class: other scripts' digits are no stamp.
@@ -279,7 +280,7 @@ def _jobs(conn: store.Connection, names: Mapping[int, str], prefixes: Mapping[in
             'waiting_on': waiting.get(row['id'], []),
             'history': history.get(row['id'], [])}
         if with_text:
-            shown['text'] = store.sanitize(row['text'])
+            shown['text'] = store.sanitize(sender_line(row['title']) or row['text'])
         found.append(shown)
     return found
 

@@ -11,7 +11,7 @@ from typing import Iterable
 from sinterlib import contribute as contributing
 from sinterlib.machine_tokens import map_old_tokens
 from sinterlib.old_install import reading, recorded
-from sinterlib.placeholders import PATH_PLACEHOLDERS, PI_STATE_RULE, expand, pi_state_rule_value, unexpand  # noqa: F401
+from sinterlib.placeholders import PATH_PLACEHOLDERS, PI_STATE_RULE, expand, pi_state_rule_value, rule_values, unexpand  # noqa: F401
 from sinterlib.rule_assembly import (  # noqa: F401 (config also exports the rule and profile API)
     AGENTS_RULE, GENERIC_LANGUAGES_LINE, HEADING_LINE, OWN_PART, OWN_RULES_FILE, PROFILE_HEADING, PROFILE_READERS,
     PROFILE_RULE, PROFILE_SHAPE, REVIEWS_CODE_LINES, SANDBOX_RULE, TIER_MARKERS, TIERS, agents_for_tier,
@@ -544,7 +544,7 @@ def load(sinter: Path, env, machine_name: str, record=None, machine_file=None, r
     if not isinstance(listed, list) or not all(isinstance(each, str) for each in listed):
         raise Refusal(f'"{RETIRE_KEY}" "settings" in settings/shared.json must be a list of dotted key strings.')
     values = {'claude': posix(claude), 'home': posix(home_dir(env)), 'python': machine.get('python', 'python'),
-              'sinter': posix(sinter), PI_STATE_RULE: pi_state_rule_value(env)}
+              'sinter': posix(sinter), **rule_values(machine, claude, env)}
     if selected == ANTIGRAVITY:  # {claude} is the plugin there; the board commands run the Claude tree's sessions.py
         values['claude_config'] = posix(config_dir(env))
     values['root'], root_source = _root(machine, values, record, root, root_label)
@@ -739,6 +739,14 @@ def desired(ctx: Context) -> dict:
     # outside the sandbox). A files-only install has neither.
     # j506: copy the new dependencies before apply.py and config.py. Rollback reverses this order, so even a
     # stopped update or rollback leaves the old or new notice able to import both modules.
+    # The installed notice also resolves OS-backed deny paths. Keep the reader and its two imports in
+    # the notice's own trusted layout, before any importer, so it never imports from a project checkout.
+    if not files_only(ctx) and (ctx.sinter / 'sinterlib/notice.py').is_file():
+        for name in ('outside_hook_core.py', 'outside_hook_privacy.py', 'outside_hook_high_water.py'):
+            source = f'skills/sessions/skill/{name}'
+            script = ctx.sinter / source
+            if script.is_file():
+                out[f'sinter/notice/{source}'] = Want(script.read_bytes(), source)
     modules = () if files_only(ctx) else (ctx.sinter / 'sinterlib').glob('*.py')
     for module in sorted(modules, key=lambda path: (path.name not in ('adopt.py', 'rule_assembly.py'), path)):
         out[f'sinter/notice/sinterlib/{module.name}'] = Want(module.read_bytes(), posix(module.relative_to(ctx.sinter)))

@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "destinations": {
+    "a6a9b539839b1ab11dbff4fccc5c99428044844d850e6087b81c7858d07c4312": {
+      "level": "org",
+      "label": "Cloud coder",
+      "fields": {
+        "account": null,
+        "api": "openai-responses",
+        "baseUrl": "https://api.example.com:443/v1",
+        "harness": "pi",
+        "headers": [],
+        "keyless": false,
+        "provider": "cloud-coder",
+        "proxy": [],
+        "start": []
+      },
+      "confirmedAt": "2026-12-01T00:00:00Z"
+    }
+  }
+}

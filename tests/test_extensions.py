@@ -59,6 +59,48 @@ def fake(monkeypatch, calls):
     monkeypatch.setattr(extensions, 'code_command', lambda ctx: 'code')
 
 
+def test_skip_editor_extensions_is_per_install_and_cannot_prove_a_partial_kit(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    machine(world)
+    vscode(world)
+    from sinterlib import pi_session, proven
+    seen = []
+    real_pi = pi_session.install_lines
+
+    def pi_step(ctx, items, apply):
+        seen.append(apply)
+        return real_pi(ctx, items, apply)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail('A separate editor install must not consult the editor, change it or move good')
+
+    with monkeypatch.context() as isolated:
+        isolated.setattr(extensions, 'plan', unexpected)
+        isolated.setattr(extensions, 'apply', unexpected)
+        isolated.setattr(proven, 'prove', unexpected)
+        isolated.setattr(pi_session, 'install_lines', pi_step)
+        args = ('install', '--machine', 'home', '--skip-editor-extensions')
+        code, plan = world.run(*args)
+        assert code == 0 and 'Write it: sinter.py install --machine home --skip-editor-extensions --apply' in plan
+        assert 'Editor extensions left unchanged' in plan
+        code, report = world.run(*args, '--apply')
+        assert code == 0 and 'Editor extensions left unchanged' in report and 'Check: pass' in report
+        assert seen == [False, True]
+    code, plan = world.run('install')
+    assert code == 0 and 'install  VS Code anthropic.claude-code' in plan
+    assert '--skip-editor-extensions' not in plan
+
+
+def test_skip_editor_extensions_rejects_a_removal_before_writes(tmp_path):
+    world = World(tmp_path)
+    machine(world)
+    vscode(world, **{'ms-python.python': '1.0'})
+    code, report = world.run('install', '--machine', 'home', '--skip-editor-extensions', '--apply',
+                             '--remove-extension', 'ms-python.python')
+    assert code != 0 and 'cannot be combined' in report
+    assert not (world.claude / 'sinter' / 'installed.json').exists()
+
+
 def test_a_machine_with_no_list_has_no_extension_step(tmp_path):
     world = World(tmp_path)
     vscode(world, **{'ms-python.python': '1.0'})
@@ -230,7 +272,10 @@ def test_the_sandbox_linux_list_is_remote_and_reads_the_claude_folder():
     assert machine['settings']['permissions']['additionalDirectories'] == ['{claude}']
     # Security unit 7 F1: {claude} is a working folder, so the Read tool could open the login file.
     assert machine['settings']['permissions']['deny'] == ['Read(~/.claude/.credentials.json)', 'Read(~/.claude/history*)',
-                                                          'Read({pi_state_rule}/private/**)']
+                                                          'Read({pi_state_rule}/private/**)',
+                                                          'Read(~/.pi/agent/sessions/**)',
+                                                          'Read({handoff_rule}/**)',
+                                                          'Edit({high_water_rule}/**)']
 
 
 CREDENTIAL_DENY = ['Read(~/.claude/.credentials.json)', 'Read(~/.claude/history*)']

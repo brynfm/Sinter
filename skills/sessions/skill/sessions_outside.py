@@ -26,6 +26,7 @@ import sessions_fold  # an outside done unfolds what folded under the job (j478 
 import sessions_go  # go_decision read at call time: one rule set with Claude go (spec D3)
 import sessions_handover  # end_waits_on: a Claude session's wait on this row ends at its done (j397)
 import sessions_outside_rows as outside_rows  # per-harness row constants: busy stale, state folder (Pi plan N6)
+import sessions_sender_verbs as sender_verbs  # j325 R20: done --note's named check and title
 import sessions_store as store
 import sessions_wake_file as wake_file
 from sessions_base import AG_PREFIX, AGREEMENT, config_root, LINE_MAX, NOT_SET_UP, process_state, Refusal, \
@@ -707,7 +708,8 @@ def run_done(caller: OutsideCaller, now: datetime, job: str, note_file: str | No
         if note is not None:
             owner = _note_owner(conn, pacing.coordinator, name, found['origin_from'])
             shown = owner_name(conn, caller.project, owner)
-            filed = store.file_external(conn, owner, name, title_of(note), note, stamp)
+            note_title = sender_verbs.judge_named(store.conversation_of(conn, owner), now, note)  # j325 N3, I3
+            filed = store.file_external(conn, owner, name, note_title, note, stamp)
             lines.append(NOTE_FILED.format(id=filed, owner=shown))
         _clear_doing(conn, caller.row_id, title or f'j{number}', stamp)  # B3b-N2: go's doing line, a handle when blank
         if harness.own_tree:
@@ -749,6 +751,7 @@ def _clear_doing(conn: Connection, row: str, title: str, stamp: str) -> None:
 
 def _note_text(project: Path, note_file: str) -> str:
     note = sanitize(_input_text(note_file, 'note'))
+    sender_verbs.store_ready()  # j325 Q7: the store view before done's write transaction
     if not note.strip():
         raise Refusal(BLANK)
     if len(note) > TEXT_MAX:

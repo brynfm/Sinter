@@ -1,0 +1,35 @@
+{
+  "schema": "sinter-store-change/1",
+  "changes": [
+    {
+      "kind": "trust",
+      "identity": "6163eb6cd5df82383e88c1b79ec2da0ca0cd67cb3c7b933b986a4f26446217bf",
+      "label": "Local\u200bllama",
+      "fields": {
+        "account": null,
+        "api": "openai-completions",
+        "baseUrl": "http://127.0.0.1:8080/v1",
+        "harness": "pi",
+        "headers": [
+          [
+            "openai-organization",
+            "org-example"
+          ]
+        ],
+        "keyless": true,
+        "provider": "local-llama",
+        "proxy": [],
+        "start": [
+          "C:\\llama\\llama-server.exe",
+          "--port",
+          "8080",
+          "--api-key",
+          "<redacted>"
+        ]
+      },
+      "canonical": "{\"account\":null,\"api\":\"openai-completions\",\"baseUrl\":\"http://127.0.0.1:8080/v1\",\"harness\":\"pi\",\"headers\":[[\"openai-organization\",\"org-example\"]],\"keyless\":true,\"provider\":\"local-llama\",\"proxy\":[],\"start\":[\"C:\\\\llama\\\\llama-server.exe\",\"--port\",\"8080\",\"--api-key\",\"<redacted>\"]}",
+      "old": null,
+      "new": "machine"
+    }
+  ]
+}

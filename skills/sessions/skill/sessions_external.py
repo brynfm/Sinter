@@ -14,6 +14,7 @@ from typing import Any
 
 import sessions_fold  # beside this script: a dropped job's folded jobs unfold (j478 S)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
+import sessions_sender_verbs as sender_verbs  # j325 R20: named check, R12 raise, code-made titles
 from sessions_base import (  # TEXT_MAX: one cap for every filed text; the mod's FILED_TEXT_MAX matches (test_mod_parity)
     AGREEMENT, _clock, JOB_HANDLE, NOT_SET_UP, process_state, Refusal, ROLE_UNREADABLE, State, _stamp, TEXT_MAX, Who)
 from sessions_outside_rows import harness_of, is_outside, PI, PI_HARNESS, state_folder
@@ -235,7 +236,7 @@ def _outside_job(project: Path, session_id: str, now: datetime, action: str, han
             state = (f"closed {row['closed_how']}" if row['closed_at'] is not None
                      else f"cleared {_clock(row['cleared_at'])}" if row['cleared_at'] is not None
                      else f'waits for your clear (external clear j{number} or external drop j{number})')
-            print(_frame(SHOW_HEADER, row['text'] or row['title'] or ''))
+            print(_frame(SHOW_HEADER, sender_verbs.sender_line(row['title']) or row['text'] or row['title'] or ''))
             print(f'j{number} from outside {name} for {owner}: {state}.')
             return 0
         if row['closed_at'] is not None:
@@ -373,6 +374,7 @@ def file_sent(root: Path, env: Mapping[str, str], now: datetime, caller: Caller,
     `external`'s work for `to` (_send_target), uncleared, under the caps; the name re-checked in the write."""
     target, key, shown = _send_target(root, env, now, caller, coordinator, to, state_of)
     clean = sanitize(text if text is not None else _input_text(text_file or '', 'text'))
+    title = sender_verbs.judge_named(key, now, clean)  # j325 N3: the delivered row, before any write
     if not clean.strip():
         raise Refusal(BLANK)
     if len(clean) > TEXT_MAX:
@@ -384,7 +386,7 @@ def file_sent(root: Path, env: Mapping[str, str], now: datetime, caller: Caller,
             raise Refusal(NAME_FULL.format(name=external, most=OPEN_PER_NAME))
         if store.open_external_count(conn, None) >= OPEN_PER_DB:
             raise Refusal(PROJECT_FULL.format(most=OPEN_PER_DB))
-        number = store.file_external(conn, store.party(conn, key, target), external, title_of(clean), clean,
+        number = store.file_external(conn, store.party(conn, key, target), external, title, clean,
                                      _stamp(now))
     print(FILED.format(id=number, session=shown))
     return 0

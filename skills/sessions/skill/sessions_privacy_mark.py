@@ -31,8 +31,8 @@ from sessions_privacy_paths import GLOB_CHARS, SETTINGS, SettingsUnreadable, _by
     _json_bytes, _prefix, _same, deny_of, deny_rule, mark_pattern, read_settings, stale_rules, workspace_of
 
 DEFAULT_FOLDER = 'private'  # `mark` with no path creates and marks it (D22)
-LOWERING = ('`mark` never lowers a mark. Without a machine store every mark counts restricted, so a lower level '
-            'changes nothing; lowering goes through the store helper once one exists.')  # P7
+LOWERING = ('`mark` never lowers a mark. Lowering is the owner\'s: sessions.py privacy lower PATH --level L in your '
+            'own terminal, through the machine store\'s admin prompt (no store: every mark counts restricted).')  # P7
 GLOB_WARNING = ('warning: a glob also covers stand-ins and outputs that match it (an --out matching a mark is refused); '
                 'mark their folder instead where you can')
 TRACKED = ("warning: {count} tracked file(s) under it are in git history (history is the owner's call); --apply "
@@ -485,15 +485,28 @@ def _run(plan: Plan, env: Mapping[str, str], verb: str, apply: bool, untrack: bo
 def run_mark(root: Path, env: Mapping[str, str], args: argparse.Namespace) -> int:
     """`privacy mark [PATH|GLOB] [--level L] [--apply [--untrack]]` in the repo the command runs in. `root` unused."""
     top = privacy.repo_top(Path.cwd())
-    return _run(mark_plan(top, args.target, args.level), env, 'mark', args.apply, args.untrack)
+    plan = mark_plan(top, args.target, args.level)
+    code = _run(plan, env, 'mark', args.apply, args.untrack)
+    if args.apply:  # j325 T9: guard paths; the owner's terminal is offered the admin prompt (Q-B)
+        import sessions_trust_floor  # a cycle: it imports this module
+        sessions_trust_floor.after_mark(top, env, plan.pattern)
+    return code
 
 
 def run_unmark(root: Path, env: Mapping[str, str], args: argparse.Namespace) -> int:
-    """`privacy unmark PATH|GLOB [--apply]`: the user's own terminal only (P7: no session takes a deny away)."""
+    """`privacy unmark PATH|GLOB [--apply]`: the user's own terminal only (P7: no session takes a deny away). A mark
+    the store's floor holds here leaves it through the admin prompt first (j325 T9)."""
     import sessions_directory  # deferred: a large module the other privacy verbs never need
+    import sessions_trust_floor
     sessions_directory._terminal_only(env)
     top = privacy.repo_top(Path.cwd())
-    return _run(unmark_plan(top, args.target), env, 'unmark', args.apply, False)
+    plan = unmark_plan(top, args.target)
+    if args.apply and not sessions_trust_floor.unmark_floor(top, env, plan.pattern):
+        return 1
+    code = _run(plan, env, 'unmark', args.apply, False)
+    if args.apply:
+        sessions_trust_floor.refresh_guard_paths(env, [top])
+    return code
 
 
 # -- check (D24) -------------------------------------------------------------------------------------------------------

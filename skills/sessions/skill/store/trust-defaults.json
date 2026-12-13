@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "loopback": "machine",
+  "localhost": "machine",
+  "private": null,
+  "plans": {
+    "teams-standard": "org",
+    "teams-premium": "org",
+    "pro": null,
+    "max": null,
+    "ultra": null
+  },
+  "routerHosts": {
+    "openrouter.ai": "open"
+  }
+}

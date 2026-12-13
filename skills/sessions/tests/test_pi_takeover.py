@@ -16,8 +16,10 @@ from pathlib import Path
 import pytest
 
 import outside_hook_core as core
+import outside_hook_high_water as high_water_reader
 import outside_hook_process
 import sessions
+import sessions_high_water as high_water
 import sessions_coordination
 import sessions_day
 import sessions_files
@@ -448,6 +450,26 @@ def test_takeover_when_end_and_last_hook_share_a_second(board, tmp_path):
     mark(seen=ENDED)
     assert pi(tmp_path, 'join', '--role', ROLE) == 0
     assert named(board, NEW) == NAME and named(board, OLD) is None
+
+
+def test_takeover_inherits_level(board, tmp_path, capsys):
+    """j325 T14 (rev 2.5 N5): the successor takes the holder's high-water level with the role, inside join's write
+    transaction; an inherit that cannot be written refuses the join and moves nothing."""
+    high_water.raise_to(row(OLD), 'personal', 'test-raise', NOW)
+    mark()
+    known = high_water_reader.ROOT / high_water_reader.KNOWN
+    for each in known.iterdir():
+        each.unlink()
+    known.rmdir()
+    known.write_bytes(b'')  # no marker can be written: the inherit fails
+    capsys.readouterr()
+    assert pi(tmp_path, 'join', '--role', ROLE) == 2
+    assert 'could not be written' in capsys.readouterr().out
+    assert named(board, OLD) == NAME and named(board, NEW) is None and state(OLD)['bound']['name'] == NAME
+    assert not (high_water_reader.ROOT / f'{row(NEW)}.json').exists()
+    known.unlink()
+    assert pi(tmp_path, 'join', '--role', ROLE) == 0
+    assert named(board, NEW) == NAME and high_water_reader.read_level(row(NEW)) == 'personal'
 
 
 def test_takeover_refused_on_a_locked_new_state_restores_holder_bound(board, tmp_path, capsys, monkeypatch):

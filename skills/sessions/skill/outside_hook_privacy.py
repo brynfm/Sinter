@@ -7,6 +7,7 @@ Levels `own < personal < restricted`; trust `open < org < machine`; anything unk
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
 import re
@@ -23,7 +24,7 @@ Level = Literal['own', 'personal', 'restricted']
 LEVELS: tuple[Level, ...] = ('own', 'personal', 'restricted')
 Trust = Literal['open', 'org', 'machine']
 TRUSTS: tuple[Trust, ...] = ('open', 'org', 'machine')
-StoreReason = Literal['absent', 'untrusted', 'unjudged']  # P1; PRIV never produces `untrusted` (j325's honour check)
+StoreReason = Literal['absent', 'untrusted', 'unjudged']  # P1; `untrusted`: j325's honour check (outside_hook_store)
 CONFIG = '.claude/privacy.json'
 WHOLE_ROOT = '**'  # pattern of the one `restricted` mark an unreadable config stands for (P8)
 FOLDERID_PROGRAM_DATA = '{62AB5D82-FDC1-4DC3-A9DD-070D1D495D97}'
@@ -31,6 +32,16 @@ SKIPPED_FOLDER = '.git'  # the folder walk never enters it (nested projects only
 
 _LEVEL_BY_NAME: dict[str, Level] = {level: level for level in LEVELS}
 _RANK = {level: rank for rank, level in enumerate(LEVELS)}
+
+
+def level_rank(level: object) -> int:
+    """`own` < `personal` < `restricted`; anything else (`Own`, `public`, missing) ranks `restricted`."""
+    return LEVELS.index(level) if level in LEVELS else len(LEVELS) - 1
+
+
+def trust_rank(trust: object) -> int:
+    """`open` < `org` < `machine`; anything else ranks `open`."""
+    return TRUSTS.index(trust) if trust in TRUSTS else 0
 
 
 class ConfigUnreadable(Exception):
@@ -186,12 +197,19 @@ class DestinationFields(NamedTuple):
     api: str
     headers: tuple[tuple[str, str], ...]  # routing headers only, never a credential (P14)
     account: str | None = None
+    proxy: tuple[tuple[str, str], ...] = ()  # (scheme, proxy URL): `()` on every side until a session proxy source (R7)
+    start: tuple[str, ...] = ()  # the local record's on-demand start argv (j272)
+    keyless: bool = False  # the local record says the server takes no key (j299 adoption)
     billing: str = 'key'
+
+
+def valid_billing(value: object) -> bool:
+    return type(value) is str and value in ('key', 'plan')
 
 
 def billing_applies(stored: object, billing: str) -> bool:
     """D7: a legacy trust without billing covers key use only. Unknown values never establish trust."""
-    if type(billing) is not str or billing not in ('key', 'plan'):
+    if not valid_billing(billing):
         return False
     if stored is None:
         return billing == 'key'
@@ -203,6 +221,8 @@ class StoreView(Protocol):
     reason: StoreReason | None  # None iff trusted
 
     def trust_for_fields(self, fields: DestinationFields) -> Trust: ...
+
+    def trust_for_identity(self, identity: str) -> Trust: ...  # j325 R23: a recipient's identity_of hex
 
     def rule_for(self, level: Level) -> Trust: ...
 
@@ -217,6 +237,9 @@ class NoTrustedStore:
         self.reason: StoreReason | None = reason
 
     def trust_for_fields(self, fields: DestinationFields) -> Trust:
+        return 'open'
+
+    def trust_for_identity(self, identity: str) -> Trust:
         return 'open'
 
     def rule_for(self, level: Level) -> Trust:
@@ -257,12 +280,19 @@ def store_root(platform: str) -> Path:
 STORE_ROOT_OF: Callable[[str], Path] = store_root  # seam: tests point it at a temp folder
 
 
-def open_store_view(root: Path) -> StoreView:
-    """P1: folder not there -> `absent` (S4); there (or a stat error) -> `unjudged` until j325 T5 judges it."""
-    return NoTrustedStore('unjudged' if _present(root) else 'absent')
+def open_store_view(root: Path, platform: str = sys.platform) -> StoreView:
+    """P1: folder not there -> `absent` (S4); there (or a stat error) -> j325's honour check: trusted -> the store,
+    else `untrusted` (S4). outside_hook_store imports this module, so it loads here, lazily."""
+    if not is_present(root):
+        return NoTrustedStore('absent')
+    import outside_hook_store
+    state, _why = outside_hook_store.store_state(root, platform)
+    if state == 'trusted':
+        return outside_hook_store.open_store(root, platform)
+    return NoTrustedStore(state)
 
 
-def _present(path: str | Path) -> bool:
+def is_present(path: str | Path) -> bool:
     """Only a clean not-found is absent; any other stat error = present, never the looser answer (review M3)."""
     try:
         os.lstat(path)
@@ -278,7 +308,7 @@ def current_store(platform: str = sys.platform) -> StoreView:
         root = STORE_ROOT_OF(platform)
     except Exception:  # noqa: BLE001 - P1: any known-folder failure is `unjudged` (fails closed)
         return NoTrustedStore('unjudged')
-    return open_store_view(root)
+    return open_store_view(root, platform)
 
 
 # --- a path's level ---------------------------------------------------------------------------------------------------
@@ -357,7 +387,7 @@ def _root_marks(root: Path, walk: _Walk) -> tuple[list[Mark], bool]:
     """S2: with a trusted store a mark counts max(json, floor) when the floor holds it, else `restricted`; floor-only
     entries count; no trusted store -> every mark `restricted`. Unreadable config or floor pattern = the whole root
     restricted (P8). Second value: the root is a project (config present, or a floor pinned to it)."""
-    present = _present(os.path.join(root, CONFIG))
+    present = is_present(os.path.join(root, CONFIG))
     floor = walk.store.floor_for_root(root) if walk.store.trusted else None
     whole = [Mark(root, WHOLE_ROOT, 'restricted')]
     try:
@@ -401,7 +431,7 @@ def _below(folder: str, scopes: list[_Scope], walk: _Walk, covered: bool = False
     while pending:
         directory, relative, outer, owned, covered = pending.pop()
         inner = list(outer)
-        if _present(os.path.join(directory, CONFIG)):
+        if is_present(os.path.join(directory, CONFIG)):
             nested, _ = _root_marks(Path(directory), walk)
             inner.append(_Scope('', relative + '/' if relative else '', nested, True))
             owned = True
@@ -450,10 +480,17 @@ def _is_link(entry: os.DirEntry[str]) -> bool:
 
 # --- where a model call goes ------------------------------------------------------------------------------------------
 
-ROUTING_HEADERS: frozenset[str] = frozenset()  # P14: the positive list j325 T3 fills; a credential never counts
+# P14 positive list, case-folded; a credential never counts. A name joins only with a cited source that it picks the
+# upstream target, org, project or region. OpenAI API reference, Authentication (platform.openai.com/docs/api-reference/
+# authentication): `OpenAI-Organization` and `OpenAI-Project` pick the organization and project a request runs under.
+ROUTING_HEADERS: frozenset[str] = frozenset({'openai-organization', 'openai-project'})
 CREDENTIAL_HEADERS = frozenset({'authorization', 'proxy-authorization', 'x-api-key', 'api-key', 'cookie'})
 CREDENTIAL_PARTS = ('key', 'token', 'secret', 'auth', 'pass', 'pwd', 'session', 'sig', 'cred', 'bearer')
 DEFAULT_PORTS = {'http': 80, 'https': 443}
+REDACTED = '<redacted>'
+# `Name: value`: an RFC 9110 token, then a colon; `host:port` (1 to 5 digits, nothing else) is none (T5 round 2)
+HEADER_FORM = re.compile(r"([!#$%&'*+.^_`|~0-9A-Za-z-]+)\s*:(?![0-9]{1,5}\Z)")
+USER_INFO = re.compile(r'([A-Za-z][A-Za-z0-9+.-]*://)[^/?#\s]*@')  # to the authority's last `@`, as urlsplit reads it
 MODEL_FILE_KEYS = ('baseUrl', 'api', 'headers')  # model-level keys lifted to the provider in the per-run file
 
 
@@ -464,23 +501,94 @@ def is_credential_header(name: str) -> bool:
 
 
 def canonical_url(url: str) -> str:
-    """Scheme and host lower-cased, port explicit, no user info, no trailing `/` (one form per destination). A port
-    or host urllib cannot read (models.json is user-writable) raises ResolveRefused (review M4)."""
+    """Scheme and host lower-cased, port explicit, no user info, query or fragment (a `?key=` never reaches identity,
+    trust.json or the console: M10), no trailing `/`: one form per destination. A port or host urllib cannot read
+    (models.json is user-writable) raises ResolveRefused naming the part, never the URL or urllib's text (N10)."""
+    text = url.strip()
     try:
-        parts = urllib.parse.urlsplit(url.strip())
+        parts = urllib.parse.urlsplit(text)
+    except ValueError:
+        raise ResolveRefused("the base URL's host cannot be read") from None
+    try:
         explicit_port = parts.port
-    except ValueError as error:
-        raise ResolveRefused(f'base URL {url!r} cannot be read: {error}') from error
+    except ValueError:
+        raise ResolveRefused("the base URL's port is not a number from 0 to 65535") from None
     if not parts.netloc:
-        return url.strip().rstrip('/')
+        return re.split(r'[?#]', text, maxsplit=1)[0].rstrip('/')
     scheme = parts.scheme.lower()
     host = parts.hostname or ''
     if ':' in host:
         host = f'[{host}]'
     port = explicit_port if explicit_port is not None else DEFAULT_PORTS.get(scheme)
     netloc = host + (f':{port}' if port is not None else '')
-    query = '?' + parts.query if parts.query else ''
-    return f'{scheme}://{netloc}{parts.path.rstrip("/")}{query}'
+    return f'{scheme}://{netloc}{parts.path.rstrip("/")}'
+
+
+def redacted_argv(argv: tuple[str, ...]) -> list[str]:
+    """j325 T3 M4: the value of a credential-named argument (`--flag value`, `--flag=value`, `NAME=value`; names by
+    is_credential_header) -> REDACTED, so trust.json (world-readable) holds no key; a hidden http(s) URL keeps its
+    canonical form, so another upstream re-keys (T5 M1; a key in its path would show). A header-shaped argument or
+    `=` value naming a credential header (`Authorization: Bearer x`) keeps the name only (T5 M2). Every URL in any
+    argument loses its user info; host, port and path stay (T5 round 2). A flag next redacts nothing. A short flag
+    (`-k SECRET`) cannot be redacted by name: its letter names no credential."""
+    shown: list[str] = []
+    hide_next = False
+    for argument in argv:
+        name, equals, value = argument.partition('=')
+        header = _credential_header(argument)  # before the `=` split: `Bearer x==` holds one
+        if hide_next and not argument.startswith('-'):
+            shown.append(_hidden(argument))
+        elif header is not None:
+            shown.append(header)
+        elif equals and is_credential_header(name.lstrip('-')):
+            shown.append(f'{name}={_hidden(value)}')
+        elif equals and (inner := _credential_header(value)) is not None:
+            shown.append(f'{name}={inner}')
+        else:
+            shown.append(argument)
+        hide_next = argument.startswith('-') and not equals and is_credential_header(argument.lstrip('-'))
+    return [USER_INFO.sub(r'\1', text) for text in shown]
+
+
+def _credential_header(argument: str) -> str | None:
+    """`Name: <redacted>` when `argument` is shaped `Name: value` and Name is a credential header, else None."""
+    shaped = HEADER_FORM.match(argument)
+    return f'{shaped.group(1)}: {REDACTED}' if shaped and is_credential_header(shaped.group(1)) else None
+
+
+def _hidden(value: str) -> str:
+    """A hidden value: an http(s) URL with a host -> canonical_url (user info, query, fragment dropped), else
+    REDACTED (an unreadable port included)."""
+    try:
+        parts = urllib.parse.urlsplit(value.strip())
+        if parts.scheme.lower() in ('http', 'https') and parts.hostname:
+            return canonical_url(value)
+    except (ValueError, ResolveRefused):
+        pass
+    return REDACTED
+
+
+def identity_json(fields: DestinationFields) -> str:
+    """Canonical JSON of every field that decides where bytes go (j325 R7): URLs in canonical form, routing headers
+    only (filtered again: fields may come from anywhere), start argv redacted, never a credential, model id or alias."""
+    routing = {name.casefold() for name in ROUTING_HEADERS}
+    headers = sorted([name.casefold(), str(value)] for name, value in fields.headers
+                     if name.casefold() in routing and not is_credential_header(name))
+    proxy = sorted([scheme.casefold(), canonical_url(address)] for scheme, address in fields.proxy)
+    payload = {'harness': fields.harness, 'provider': fields.provider, 'baseUrl': canonical_url(fields.base_url),
+               'api': fields.api, 'headers': headers, 'proxy': proxy, 'start': redacted_argv(fields.start),
+               'keyless': bool(fields.keyless), 'account': fields.account}
+    # D7: keep the exact historical digest for keys. A plan needs its own confirmation.
+    if not valid_billing(fields.billing):
+        raise ResolveRefused('unsupported billing')
+    if fields.billing == 'plan':
+        payload['billing'] = fields.billing
+    return json.dumps(payload, sort_keys=True, separators=(',', ':'), ensure_ascii=True)
+
+
+def identity_of(fields: DestinationFields) -> str:
+    """sha256 hex of identity_json: the trust.json key of a destination."""
+    return hashlib.sha256(identity_json(fields).encode('utf-8')).hexdigest()
 
 
 def resolve_fields(provider: str, model_id: str,

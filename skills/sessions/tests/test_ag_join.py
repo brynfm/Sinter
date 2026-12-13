@@ -146,7 +146,7 @@ def test_row_id_is_the_hook_cores(board, harness, tmp_path, monkeypatch):
     monkeypatch.setattr(outside_hook_core, 'row_id', spied)
     assert sessions_outside.row_id(CHAT_A, harness.harness) == harness.row_prefix + CHAT_A
     assert ag(harness, tmp_path, 'join', '--role', ROLE) == 0
-    assert calls == [(CHAT_A, harness.row_prefix)] * 2
+    assert calls == [(CHAT_A, harness.row_prefix)] * 3  # the row, the caller, and j325's R20 gate (one rule)
     assert row(board, harness.row_prefix + CHAT_A) is not None
 
 

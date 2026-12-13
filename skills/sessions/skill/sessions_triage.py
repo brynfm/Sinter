@@ -19,6 +19,7 @@ from sessions_base import (_age, JOB_HANDLE, _line, process_state, Refusal, _sta
 from sessions_coordination import Coordinator, project_coordinator
 from sessions_directory import build_directory, Caller, Directory, _session_caller
 from sessions_files import load_session_files, _reading, _writing
+from sessions_sender_verbs import sender_line
 from sessions_setup import _git
 from sessions_stale import JOB_SUBJECT, STALE_GIT_SECONDS
 from sessions_workload import _ids_of, session_work, triage_due, triage_stamp
@@ -102,6 +103,8 @@ def _text_lines(text: str | None) -> list[str]:
 def _text_shown(row) -> list[str]:
     """A job's first text lines; an outside job's under EXTERNAL_HEADER, each behind BODY_PREFIX (j58, task 12
     review I1: a forged `work landed:` line stays the sender's)."""
+    if row['origin'] == 'external' and sender_line(row['title']):
+        return []  # j325: the heading already shows the sender line, even after release
     lines = _text_lines(row['text'])
     if row['origin'] != 'external' or not lines:
         return lines

@@ -1,7 +1,8 @@
 """Pi runner (j240 D2/D3). `pi run` calls launch (--launch STATE RUN), which starts --run STATE RUN detached and
 exits. The runner holds the worker mark (sessions_pi_identity) and a kill-on-close Job Object (sessions_pi_job).
 Pi, its tools and tests inherit both. Each round checks plan limits before authentication and Pi launch, counts
-cost from JSON events, stops at caps, runs tests and commits on a pass or resumes Pi on failure.
+cost from JSON events and checks each reply model with sessions_pi_fingerprint. The runner stops at caps,
+runs tests and commits on a pass or resumes Pi on failure.
 
 Record keys it reads (pi run writes them before launch): `job`, `project`, `title` (job title), `model` (model-list
 name), `piModel` (Pi's provider/id), `provider`, `thinking`, `tier`, `clone`, `brief` (copy outside the clone),
@@ -40,9 +41,9 @@ from sessions_land_state import pid_view
 from sessions_pi_identity import hold_runner_mark, runner_env, worker_env
 from sessions_pi_job import (BREAKAWAY, BREAKAWAY_FROM_JOB, NEW_PROCESS_GROUP, TRAPPED, assign_self_to_new_job,
                              end_own_job, job_stance)
+from sessions_pi_fingerprint import observe_reply
 from sessions_pi_state import (RUNS_FOLDER, Budget, Models, _write_atomic, append_ledger, claim_start,
-                               commit_identity, load_models, read_ledger, read_run, runs, start_lock,
-                               write_record)
+                               commit_identity, load_models, read_ledger, read_run, runs, start_lock, write_record)
 from sessions_store import sanitize, title_of
 
 PI_COMMAND: list[str] | None = None  # test seam: the fake Pi; None -> [node, Pi's cli.js]
@@ -59,8 +60,7 @@ WORKER_TOOLS = 'read,grep,find,ls,edit,write'
 READ_ONLY_TOOLS = 'read,grep,find,ls'
 TOKEN_KEYS = ('input', 'output', 'cacheRead', 'cacheWrite')
 FAILED_STOPS = ('error', 'aborted', 'length')  # last assistant stopReason that fails a round (D2 I6)
-GUARD_UNAVAILABLE = 'Sinter guard unavailable'  # = pi/guard_pi.py UNAVAILABLE; Pi passes a block reason through as the
-#   tool result's whole text (pi-agent-core agent-loop.js createErrorToolResult)
+GUARD_UNAVAILABLE = 'Sinter guard unavailable'  # = pi/guard_pi.py UNAVAILABLE: Pi's tool result text = block reason
 GUARD_FAILURES_MOST = 3
 CAP_STATUS = {'max-run-usd': 'over-budget', 'monthly-usd': 'over-budget', 'max-turns': 'over-budget',
               'max-minutes': 'over-budget', 'idle': 'stopped', 'catalog-miss': 'stopped'}
@@ -391,6 +391,7 @@ class _Runner:
         self.started = time.monotonic()
         self.session_base: float | None = None
         self.report_text = ''
+        self.reply_model: str | None = None  # the last reply model observed (fingerprint)
         self.env = worker_env(os.environ, run, state)
         self.preexec = die_with_runner()
 
@@ -622,6 +623,7 @@ class _Runner:
             event = _event(line) if line.strip() else None
             if event is not None:
                 feed(self.tally, event, now)
+                self.reply_model = observe_reply(self.state, self.record.get('model'), event, self.reply_model)
                 self.report_text = assistant_text(event) or self.report_text
                 if event.get('type') == 'message_end':
                     self.write_live()

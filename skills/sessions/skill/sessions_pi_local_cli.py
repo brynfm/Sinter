@@ -1,8 +1,8 @@
 """pi local (j272 Task 5, spec D1-D4): setup (terminal only: the provider record in Sinter's models.json `local`, its
 key file, its provider in Pi's models.json merging only its own, an optional measuring load, --fit: the context sized
 to the card by trial loads, sessions_pi_local_fit, j374), start / stop / status by hand (D2), fetch
-(sessions_pi_local_fetch). Every verb but fetch first stops orphans and drops dead leases (D2c).
-Part of sessions.py, one module per area (j207)."""
+(sessions_pi_local_fetch). Every verb but fetch first stops orphans and drops dead leases (D2c). follow_alias: the
+provider records' other writer (an always-on alias that moved, T18). Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
 
@@ -26,9 +26,9 @@ from sessions_base import Refusal
 from sessions_directory import _terminal_only
 from sessions_gpu import Waiter, job_not_closed, job_open, wake_lines
 from sessions_pi_job import KILL_SECONDS, kill_tree
-from sessions_pi_local import (KEY_NAME_CLASH, MODES, PI_MODELS_FILE, LocalProvider, _without_userinfo, is_loopback,
-                               key_env_name, key_path, name_refusal, provider_checksum, start_refusal, url_refusal,
-                               write_key)
+from sessions_pi_local import (KEY_NAME_CLASH, MODES, PI_MODELS_FILE, PROVIDER_CHANGED, LocalProvider,
+                               _without_userinfo, is_loopback, key_env_name, key_path, name_refusal, provider_checksum,
+                               start_refusal, url_refusal, write_key)
 from sessions_pi_land import stopper_ids
 from sessions_pi_local_fetch import run_fetch
 from sessions_pi_local_fit import (FIT_MULTI_GPU, FIT_NO_READER, ContextArgument, FitLimits, FitResult, context_argument,
@@ -62,6 +62,8 @@ PI_NOT_FILE = "{path} is not a regular file: setup never overwrites it. Move it 
 PI_DAMAGED = "{path} cannot be read ({detail}): fix it or move it away; setup never overwrites it."
 PI_NOT_OURS = ("{path} has a provider {name} Sinter did not set up: setup never replaces it. Choose another name, or "
                "remove that provider from the file first.")
+ALIAS_FOLLOWED = ("{provider} (always-on) now serves {new}, not {old}: its alias, Pi's model id and the entries "
+                  'naming it ({entries}) follow it; the fingerprint decides their tiers.')
 SERVER_UP = 'The local model server of {name} is up or starting: run pi local stop {name} first.'
 NO_SUCH = 'No local provider {name} (pi local status lists them).'
 RUN_NOT_ENDED = 'Pi run {run} on this server did not end after its kill: the server stays up.'
@@ -259,6 +261,36 @@ def _save_setup(env: Mapping[str, str], now: datetime, p: LocalProvider, entry: 
         save_models(files.state, replace(files.models, local={**files.models.local, p.name: p}))
     print(f'Local provider {p.name} set up: {p.mode}, {p.base_url}, serves {p.alias}. Key: {key} (Pi reads it as '
           f'${key_env_name(p.name)}). Pi provider written to {files.pi_path}.')
+
+
+def follow_alias(state: Path, local: LocalProvider, new: str, now: datetime) -> bool:
+    """An always-on server now serving `new`, not its alias (fingerprint at_health, T18): the model id setup wrote in
+    Pi's models.json -> `new` (already `new` after a crash between the writes: kept), then Sinter's local record and
+    every entry naming <provider>/<old alias>, both under models_lock as _save_setup. Pi's file naming neither id ->
+    Refusal(PROVIDER_CHANGED). Another writer changed the alias meanwhile -> False, nothing written."""
+    old, name = local.alias, local.name
+    with models_lock(state, now):
+        models = load_models(state)
+        current = models.local.get(name)
+        if current is None or current.alias != old:
+            return False
+        pi_path, pi_data, pi_mode = _pi_models()
+        provider = pi_data.get('providers', {}).get(name)
+        listed = provider.get('models') if isinstance(provider, dict) else None
+        ids = [model.get('id') for model in listed if isinstance(model, dict)] if isinstance(listed, list) else []
+        if old not in ids and new not in ids:
+            raise Refusal(PROVIDER_CHANGED.format(name=name))
+        if new not in ids:
+            renamed = [{**model, 'id': new} if isinstance(model, dict) and model.get('id') == old else model
+                       for model in listed or []]
+            _write_atomic(pi_path, json.dumps({**pi_data, 'providers': {
+                **pi_data['providers'], name: {**provider, 'models': renamed}}}, indent=2) + '\n', mode=pi_mode)
+        moved = {entry: replace(item, model=f'{name}/{new}') for entry, item in models.entries.items()
+                 if item.model == f'{name}/{old}'}
+        save_models(state, replace(models, entries={**models.entries, **moved},
+                                   local={**models.local, name: replace(current, alias=new)}))
+    print(ALIAS_FOLLOWED.format(provider=name, new=new, old=old, entries=', '.join(sorted(moved)) or 'none'))
+    return True
 
 
 def _setup(project: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:

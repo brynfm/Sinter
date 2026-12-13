@@ -30,9 +30,9 @@ from sessions_files import (
 from sessions_outside_rows import (AG, AG_HEADING, ag_cells, ag_rows, ended_since_seen, is_outside, KIND, outside_rows,
                                    OutsideRow, PI, PI_HEADING, pi_cells)
 from sessions_agreement import _coordinator_part, _heading_at
-from sessions_strays import agy_above, claude_above, pi_above, Process, read_processes
+from sessions_strays import harness_markers, Process, read_processes
 from sessions_pi_caller import (  # noqa: F401 - re-exported: spec D2 puts it beside antigravity_decision
-    PiContext, pi_allowed, pi_context, pi_project, project_main_tree)
+    PiContext, pi_allowed, pi_context, pi_env_marked, pi_project, project_main_tree)
 from sessions_coordination import (
     Coordinator, coordinator_process, holder_record, holder_running, load_coordinator, project_coordinator,
     _queued_of, say_unavailable)
@@ -687,23 +687,17 @@ def outside_allowed(args: argparse.Namespace) -> bool:
 def _terminal_only(env: Mapping[str, str], processes: Callable[[], list[Process] | None] | None = None,
                    pid: int | None = None) -> None:
     """Refuses a command only the user's terminal may run: CLAUDE_CODE_SESSION_ID, set by a session (and the
-    coordinator mod's sessions tool), present-but-empty too (a stripped value is still a session's shell); (F2) a
-    Claude Code or Pi process above this one: a child can drop the variable, not its parents; an Antigravity caller by
-    `antigravity_decision` on the same rows (refused with OUTSIDE_VERBS, first). List unreadable (a sandbox, no `ps`)
-    -> the variables alone. Limit: a process whose parent has exited is cut off from the tree. The lister runs by fixed
-    path with its own PATH: a caller's PATH or PSModulePath cannot blind it."""
+    coordinator mod's sessions tool), present-but-empty too (a stripped value is still a session's shell); Pi's env
+    marks (`pi_env_marked`); (F2) a Claude Code, Pi or Codex process above this one (`harness_markers`): a child can
+    drop the variables, not its parents; an Antigravity caller by `antigravity_decision` on the same rows (refused
+    with OUTSIDE_VERBS, first). List unreadable (a sandbox, no `ps`) -> the variables alone. Limit: a process whose
+    parent has exited is cut off from the tree. The lister runs by fixed path with its own PATH: a caller's PATH or
+    PSModulePath cannot blind it."""
     rows = (processes or _process_rows)()
-    own = os.getpid() if pid is None else pid
-    markers: set[str] = set()
-    if rows is not None and agy_above(own, rows) is not None:
-        markers.add('agy')
-    if rows is not None and claude_above(own, rows) is not None:
-        markers.add('claude')
-    if rows is not None and pi_above(own, rows) is not None:
-        markers.add('pi')
+    markers: set[str] = set() if rows is None else harness_markers(os.getpid() if pid is None else pid, rows)
     if antigravity_decision(env, markers):
         raise Refusal(OUTSIDE_VERBS)
-    if 'CLAUDE_CODE_SESSION_ID' in env or markers & {'claude', 'pi'}:
+    if 'CLAUDE_CODE_SESSION_ID' in env or pi_env_marked(env) or markers & {'claude', 'pi', 'codex'}:
         raise Refusal(TERMINAL_ONLY)
 
 

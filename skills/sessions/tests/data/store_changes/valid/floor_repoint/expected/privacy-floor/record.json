@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "project": "marker:40f39f91f52aa67ab3996650603fddd2",
+  "roots": [
+    "/home/example/new-place"
+  ],
+  "marks": {
+    "private/": "own"
+  }
+}

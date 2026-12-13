@@ -1,0 +1,11 @@
+{
+  "schema": "sinter-store-change/1",
+  "changes": [
+    {
+      "kind": "helper-update",
+      "oldSha256": null,
+      "newSha256": "ed886d735b3ed7db324ddfcfa30187c3fac4182f623a79e2b8c54ebf92a38a3a",
+      "text": "Write-Output \"helper\"\n"
+    }
+  ]
+}

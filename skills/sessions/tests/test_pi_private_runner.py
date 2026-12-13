@@ -90,7 +90,7 @@ class Rig:
         gated = private.gate(self.source, 'qwen', self.state, ABSENT, settings)
         args = argparse.Namespace(private=str(self.source), want=want, test=command, resume=None, model='qwen',
                                   out=None if want == 'result' else str(self.out))
-        prep = private.PrivateRunPrep(gated, args)
+        prep = private.PrivateRunPrep(gated, args, ABSENT)
         record = {'title': 'Shape of the people file', 'project': str(tmp_path), 'model': 'qwen', 'thinking': 'off',
                   'tier': 'mechanical', 'dispatcher': 'session-a', **prep.fields()}
         assert pi_state.claim_run(self.state, 'j7', record) == RUN

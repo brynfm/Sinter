@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any
 
 import sessions_projects  # beside this script: holds between jobs (spec 2026-10-16)
-import sessions_triage  # beside this script: a due triage named in grant's output (j478 T)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_accounts import accounts_path, Account, active, anchors_match, load as load_accounts, Registry
 from sessions_base import (
@@ -460,6 +459,7 @@ def _grant_to(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     else:
         print(outside_grant_line(who.session_id, who.name, what, line)
               or f'{who.name} is cleared for {what}: {line}. Send it the handover now.')
+    import sessions_triage  # triage imports handover, which in turn imports this module
     once_saved(lambda: sessions_triage.grant_line(caller.root, directory, coordinator, who.session_id, who.name, now))
     once_saved(lambda: print_decisions(caller.root, env, _grant_words(caller.root, line)))  # never changes the grant
     return 0

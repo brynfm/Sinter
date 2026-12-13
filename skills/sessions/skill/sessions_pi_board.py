@@ -1,9 +1,9 @@
 """Pi runs on the board and in agent counts (spec D2 ownership, D7 board, j240). A live run counts as a running agent of
 the session that dispatched it: merge and retire refuse that session while it lives. The board's one `pi` line, the
 `pi` key of the board JSON, the dispatcher's unreviewed runs, the GPU and local model server lines (text board only,
-j272). Reads only, never raises. One PiSnapshot per board,
-merge plan or roadmap build: the run records are read once, however many sessions ask. Part of sessions.py, one module
-per area (j207)."""
+j272), the model fingerprint notes (T18: the text board takes each once). Reads only but those notes, never raises.
+One PiSnapshot per board, merge plan or roadmap build: the run records are read once, however many sessions ask.
+Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import sessions_pi_fingerprint as fingerprint
 from sessions_gpu import BOARD_UNREACHABLE, freed_lines, gpu_lines
 from sessions_pi_spend import display_usage, level, plan_line, refresh_levels
 from sessions_pi_state import (ENDED_STATES, MODELS_FILE, NAME, RUN, RUNS_FOLDER, STATE_ENV, RunView, _run_order,
@@ -108,8 +109,9 @@ class PiSnapshot:
                 'doneToday': sum(1 for view in ended if view.record.get('state') == 'done'),
                 'failedToday': sum(1 for view in ended if view.record.get('state') != 'done')}
 
-    def summary(self, now: datetime) -> dict[str, Any] | None:
-        """Pi facts or a read-only legacy name diagnostic. Other configuration errors hide the summary."""
+    def summary(self, now: datetime, take_notes: bool = False) -> dict[str, Any] | None:
+        """Pi facts or a read-only legacy name diagnostic. Other configuration errors hide the summary.
+        Only the text board consumes pending fingerprint notes."""
         from sessions_pi_models import ModelDiagnostic, models_for_display
 
         state = self.state
@@ -142,18 +144,22 @@ class PiSnapshot:
                 refresh_levels(state, now, spends)
         except Exception:  # advisory: the summary stands without it
             pass
-        return {**self._run_counts(now), 'spend': spend, 'plan': plan}
+        try:  # a damaged fingerprints.json: no notes here (a run refuses on it and says so)
+            notes = fingerprint.notes(state, now, take=take_notes)
+        except Exception:
+            notes = []
+        return {**self._run_counts(now), 'spend': spend, 'plan': plan, **({'notes': notes} if notes else {})}
 
     def board_lines(self, session_id: str, now: datetime, root: str | os.PathLike[str] | None = None) -> list[str]:
         """The board's Pi lines: the summary line, and the caller's unreviewed runs. Empty without models or plan use.
         `root` = the board's project: freed GPU waiters show for it (no root: none shown)."""
-        summary = self.summary(now)
+        summary = self.summary(now, take_notes=True)
         if summary is None:
             return []
         if 'diagnostic' in summary:
             return [pi_line(summary)]
         waiting = self.unreviewed(session_id) if session_id else []
-        return [pi_line(summary), *self.machine_lines(now, root)] + (
+        return [pi_line(summary), *summary.get('notes', []), *self.machine_lines(now, root)] + (
             [UNREVIEWED.format(runs=', '.join(waiting))] if waiting else [])
 
     def machine_lines(self, now: datetime, root: str | os.PathLike[str] | None = None) -> list[str]:

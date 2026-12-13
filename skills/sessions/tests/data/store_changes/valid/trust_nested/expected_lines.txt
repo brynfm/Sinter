@@ -1,0 +1,40 @@
+Store changes: 3. Lower protection: 2. Raise protection: 1. Resets: 0.
+[1/3] lowers protection: trust "Claude team account": (none) -> org
+    identity: a55c81e68b76260f50da8e30bc0282562a816e3e9566b3fa44229125cb31d78c
+    harness: "claude"
+    provider: "anthropic"
+    URL: "https://api.anthropic.com:443"
+    API kind: "anthropic-messages"
+    header: (none)
+    proxy: (none)
+    start argv: (none)
+    keyless: no
+    account: "team-account"
+[2/3] lowers protection: trust "Local llama": (none) -> machine
+    identity: 6163eb6cd5df82383e88c1b79ec2da0ca0cd67cb3c7b933b986a4f26446217bf
+    harness: "pi"
+    provider: "local-llama"
+    URL: "http://127.0.0.1:8080/v1"
+    API kind: "openai-completions"
+    header: "openai-organization"="org-example"
+    proxy: (none)
+    start argv: "C:\llama\llama-server.exe"
+    start argv: "--port"
+    start argv: "8080"
+    start argv: "--api-key"
+    start argv: "<redacted>"
+    keyless: yes
+    account: (none)
+    billing: "key"
+[3/3] raises protection: trust "OpenRouter": org -> open
+    identity: 69e4d83eef174e650cd92051d91b8c1068fc7864578e43f933701076f438b3d9
+    harness: "pi"
+    provider: "openrouter"
+    URL: "https://openrouter.ai:443/api/v1"
+    API kind: "openai-completions"
+    header: (none)
+    proxy: "https"="http://proxy.example:3128"
+    start argv: (none)
+    keyless: no
+    account: (none)
+    billing: "key"

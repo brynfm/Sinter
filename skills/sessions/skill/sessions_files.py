@@ -34,13 +34,10 @@ _Item = TypeVar('_Item')
 
 
 def project_root(folder: Path) -> Path:
-    """The project a working folder belongs to: the first folder at or above it holding this project's
-    agreement or a .git (a folder or a file); else the folder itself.
-
-    One walk, so an agreement in an outer folder never captures a repository inside it. It stops below the
-    home folder: a home folder kept in git (dotfiles) would otherwise make every loose folder under it one
-    project, and the home folder's .claude/ is Claude Code's own.
-    """
+    """The project a working folder belongs to: the first folder at or above it holding this project's agreement or
+    a .git (a folder or a file); else the folder itself. One walk, so an agreement in an outer folder never captures
+    a repository inside it. It stops below the home folder: a home folder kept in git (dotfiles) would otherwise make
+    every loose folder under it one project, and the home folder's .claude/ is Claude Code's own."""
     folder = Path(os.path.abspath(folder))
     home = _home()
     homes = {_key(home), _real(home)} if home is not None else set()
@@ -506,6 +503,9 @@ def write_session_file(project: Path, payload: dict, previous: Path | None = Non
     rows become this one's first (adopt); `carried_asks`: its ask ids -> their new ids, for answers; `closed`: the
     handover jobs `backlog done` closes (no other closes, spec W). `stamp`: now, for the jobs the write closes.
     Returns where its file stood, the record's name in messages."""
+    if previous is not None:  # R17: the parent's high-water level first; a failed write stops the re-key
+        from sessions_high_water import inherit  # here, not at the top: it imports this module (F5)
+        inherit(previous.stem, payload['sessionId'], datetime.now(timezone.utc))
     with _writing(project) as conn:
         store.write_session(conn, payload, stamp or _stamp(datetime.now(timezone.utc)),
                             previous.stem if previous is not None else None, absorbs, carried_asks, closed)

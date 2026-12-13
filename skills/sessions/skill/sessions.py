@@ -9,8 +9,7 @@ It reads Claude Code's files. Of them it changes only two, on a command: setup a
 retention (cleanupPeriodDays) in ~/.claude/settings.json; tidy deletes old subagent transcripts. Else it writes only
 in a project that has been set up: <project>/.claude/rules/sessions.md, the agreement every session there loads, and
 <project>/.claude/session-roles/: sessions.db, every session's record and the coordinator's (sessions_store.py), and
-the coordinator's notes (.md).
-Design: docs/ in the source folder.
+the coordinator's notes (.md). Design: docs/ in the source folder.
 
     sessions.py                                       this project's sessions
     sessions.py all                                   every project's sessions on this machine
@@ -30,8 +29,7 @@ Design: docs/ in the source folder.
     sessions.py relabel j<N>|n<N> --work|--note|--into j<M>   a job made a note or a note a job, text kept
     sessions.py backlog add --from SESSION --job LINE (--text TEXT | --text-file FILE)
     sessions.py backlog done j<id> [--note-file FILE]
-    sessions.py wait --on SESSION --job LINE --then LINE
-    sessions.py wait --done
+    sessions.py wait --on SESSION --job LINE --then LINE | wait --done
     sessions.py status [--doing LINE] [--next LINE ...] [--stuck LINE [--job j<id>]]
     sessions.py open --name N --brief-file F [--model M] [--dry-run]   a new session, named and briefed, under this one
     sessions.py launch UUID                           an opened session's terminal runs it; never run it yourself
@@ -106,8 +104,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_accounts           Claude accounts by weekly reset: the machine-wide registry, in use, prompts, requests
     sessions_pace               the places at once the week's pace allows (day --pace on)
     sessions_spend              which tracked account to be on: spend order, switch advice
-    sessions_outside_rows       outside rows (Antigravity, Pi) on the listing: state, busy or quiet, the rows; by harness
-                                the Claude-verb refusal and grant line; Pi sessions' month cost; per-harness constants
+    sessions_outside_rows       AG, Pi rows: listing, verb refusal, grant line, Pi month cost, per-harness constants
     sessions_wake_file          a Pi row's wake file: made after the commit (grant, message, clear), its cap; grant line
     sessions_ag_rows            sessions_outside_rows' old name: its Antigravity names, re-exported
     sessions_pi_caller          pi session: a Pi caller, a refused Pi shell or none; a Pi caller's project (j353)
@@ -178,13 +175,10 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_fable              fable: the Fable spend guard's verdict, its hook, the board's fableGuard (j116)
     sessions_process_chain      the process tree above this process: chain_state (j260 D1a), walk_chain, markers_here
     sessions_external           external, send, inbox: outside work in, replies out; text made safe to print (j58)
-    sessions_outside            an outside harness's verbs, harness-neutral (Harness record, AG): caller check, row id,
-                                join, leave, status, inbox, go, done (Pi plan I10)
-    sessions_ag                 ag: an Antigravity chat's row on the board: caller check, row id, join, leave,
-                                status, inbox, go (Claude go's go_decision), done
+    sessions_outside            outside harness verbs (Harness record, AG): caller check, row id, join..done (Pi I10)
+    sessions_ag                 ag: an Antigravity chat's board row: caller check, row id, join..done (go_decision)
     sessions_ag_text            Antigravity text: the rewrite table, the leftover check, the size cap (install and bridge)
-    sessions_bridge             bridge: a project's Claude rules -> .agents/rules files, unsafe lines dropped; join's
-                                missing or stale check
+    sessions_bridge             bridge: Claude rules -> .agents/rules, unsafe lines dropped; join's missing/stale check
     sessions_export             export --json: projects and jobs as one versioned object for outside readers (j199)
     sessions_lanes              batch: parses a plan's batch marks, task Files and Produces for `sessions.py batch` (j207)
     sessions_batch              batch: the command; its pass lines, run-and-land steps, --lane-paths (j207)
@@ -197,20 +191,16 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_merge_check        merge --check: every record's orphans, counts, rename, mentions, stored state (j219)
     sessions_merge_text         merge: the dry-run text, the first prompt, the command (j219)
     sessions_merge_apply        merge --apply: snapshot, one transaction, commit, then the files (j219)
-    sessions_pi_state           pi: Pi workers' machine state: {pi_state}, models.json, ledger, start lock, run
-                                claims and liveness, provider spend, reconcile (j240)
+    sessions_pi_state           pi: workers' state: {pi_state}, models.json, ledger, start lock, claims, spend (j240)
+    sessions_pi_fingerprint     pi: model fingerprint: local server probe, seen-sets, lower-only reset, unstable (j325)
     sessions_pi_spend           pi: paid spend per provider: month total (workers + Pi sessions), levels, the level file (j402)
     sessions_pi_local           pi local: local-model provider records, URL and key rules, checksum, drift check (j272)
     sessions_pi_local_cli       pi local: setup, start, stop, status: records, key, Pi's provider, measure (j272)
     sessions_pi_local_fetch     pi local fetch: one file over https, size + yes, disk floor, resume, sha256, unzip (j272)
-    sessions_pi_local_fit       pi local setup --fit: local-limits.json reader, the start's -c, the fit rule, trial
-                                loads through acquire / stop_server (j374)
-    sessions_pi_local_template  pi local setup: the model's GGUF chat template, later system turns allowed; its
-                                file under <localRoot>/templates (j359)
-    sessions_pi_identity        pi: a worker's env allowlist; the kernel-state worker mark (runner mutex, ancestors,
-                                own Job Object; POSIX session leader) every verb but busy refuses (j240)
-    sessions_pi_models          pi models: the list, month spend, track record, TIER_UP; add, set, remove, budget,
-                                apply from the user's terminal; the PI_PROBE seam (j240)
+    sessions_pi_local_fit       pi local setup --fit: local-limits.json, the start's -c, the fit rule, trial loads (j374)
+    sessions_pi_local_template  pi local setup: the GGUF chat template, later system turns allowed (j359)
+    sessions_pi_identity        pi: a worker's env allowlist; the kernel-state worker mark every verb but busy refuses (j240)
+    sessions_pi_models          pi models: list, spend, track record, TIER_UP; add/set/remove/budget/apply; PI_PROBE (j240)
     sessions_pi_job             pi: the runner's kill-on-close Job Object, its end, kill_tree, breakaway check (j240)
     sessions_pi_runner          pi: the detached runner: Pi rounds, live cost and caps, tests, commit; launch (j240)
     sessions_pi_clone           pi run: the clone outside the project, room and workspace checks (j240)
@@ -226,15 +216,11 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_pi_tree            a Pi session branch beyond the target: tree holds landed commits, branch tip, rebase line
     sessions_pi_board           Pi runs on the board and in agent counts: the pi line, the board key, live runs per dispatcher (j240)
     sessions_pi                 pi: the parser; run, status, stop, report, the wait (j240)
-    sessions_gpu                gpu: the machine-wide GPU record gpu.json: holds, waiters, freed, needs; take, release,
-                                free, the go check; the gpu command (j272)
-    sessions_pi_server          pi local: the on-demand local model server: server.lock, server.json, leases, start,
-                                verify, stop, orphans, live servers and probes for the GPU record (j272)
+    sessions_gpu                gpu: the GPU record gpu.json: holds, waiters, freed, needs; take, release, go check (j272)
+    sessions_pi_server          pi local model server: lock, leases, start, verify, stop, orphans, GPU probes (j272)
     sessions_pi_server_os       pi local: the server's OS side: detached launcher, HTTP probe, tree kill, argv (j272)
-    sessions_pi_run_local       pi run on a local provider: local refusals, always-on endpoint check, the lease from
-                                acquire to the runner to every end, the key in Pi's env only, wake lines (j272)
-    sessions_pi_server_stop     pi local: the server's record files, ownership check, the stop and the clear that frees
-                                its GPU hold and waiters; a failed start or stop carries the waiters it woke (j272)
+    sessions_pi_run_local       pi run local: refusals, endpoint check, lease to every end, Pi-env key, wakes (j272)
+    sessions_pi_server_stop     pi local: record files, owner check, stop and clear (GPU hold, woken waiters) (j272)
     sessions_pi_lease           pi session lease: a live Pi process's lease keeps its local model server up (j350)
     sessions_pi_billing         pi session billing: how a Pi session's provider bills (plan, key, unknown), in its
                                 state file (j484)
@@ -242,6 +228,14 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_privacy_report     privacy scan (the gate), history, share (j277)
     sessions_privacy_mark       privacy mark, unmark: plans and applies a mark; the private: check line (j277)
     sessions_privacy_paths      mark patterns, Read deny rules, the workspace, .gitignore and settings bytes (j277)
+    sessions_trust              destination trust: level and trust ranks, identity, shipped defaults (j325)
+    sessions_trust_change       store change file, its console text, helper choice, elevated launch (j325)
+    sessions_trust_floor        project id, floors, privacy confirm/lower, mark's admin offer, guard paths (j325)
+    sessions_trust_check        machine store diagnostics, G12 list refresh and board count (j325)
+    sessions_trust_cli          store setup [--update-helper]; trust list, set, remove; privacy rules set (j325)
+    sessions_high_water         high-water records: raise (never lower), inherit on re-key and Pi takeover (j325)
+    sessions_sender_check       sender checks: free text only to readers the rule trusts; code-made titles (j325)
+    sessions_sender_verbs       sender checks in verbs: text table, the _dispatch gate, named delivery check (j325)
 """
 
 from __future__ import annotations
@@ -280,6 +274,7 @@ import sessions_outside_rows
 import sessions_wake_file
 import sessions_ag_rows
 import sessions_pi_caller
+import sessions_sender_verbs
 import sessions_directory
 import sessions_resolve
 import sessions_park
@@ -365,6 +360,7 @@ import sessions_pi_server_stop
 import sessions_pi_lease
 import sessions_pi_billing
 import sessions_privacy
+import sessions_trust_cli
 from sessions_busy import run_busy
 from sessions_closed import run_closed
 from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
@@ -426,7 +422,15 @@ from sessions_roadmap import run_roadmap
 from sessions_go import run_go
 from sessions_advance import run_advance, run_plan
 from sessions_spaces import run_space, run_survey
-from sessions_check import run_check, _spaces_checks, _sandbox_checks, _retention_check, _transcripts_gone
+from sessions_check import run_check as _run_check, _spaces_checks, _sandbox_checks, _retention_check, _transcripts_gone
+
+
+def run_check(root: Path, env: Mapping[str, str]) -> int:
+    """Show the optional store diagnostics without changing the session checks' exit status."""
+    from sessions_trust_check import store_check_lines
+    for line in store_check_lines(env):
+        print('info  ' + line)
+    return _run_check(root, env)
 
 
 def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now: datetime) -> int:
@@ -441,6 +445,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         sessions_pi_caller.require_extension_listing(env, pi.session_id or '', now)
     if pi.kind == 'none' and not outside_allowed(args) and antigravity_caller(env, markers):  # j215 D3
         raise Refusal(OUTSIDE_VERBS)
+    sessions_sender_verbs.sender_gate(args, env, now, pi, markers)  # j325 R20: before any verb, one walk
     if args.command in (None, 'all'):
         directory = build_directory(root, env, now, everything=args.command == 'all')
         for path in directory.stale:
@@ -589,6 +594,10 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return sessions_gpu.run_gpu(root, env, now, args)
     if args.command == 'privacy':
         return sessions_privacy.run_privacy(root, env, now, args)
+    if args.command == 'store':
+        return sessions_trust_cli.run_store(root, env, now, args)
+    if args.command == 'trust':
+        return sessions_trust_cli.run_trust(root, env, now, args)
     if args.command == 'queue':
         return run_queue(root, env, now, args.session, args.job, args.text_file, args.drop, project=args.project,
                          phase=args.phase, text=args.text, replaces=args.replaces, **sessions_labels.flags_of(args))
@@ -956,6 +965,8 @@ def build_parser() -> argparse.ArgumentParser:
     sessions_pi.add_pi_parser(commands)
     sessions_gpu.add_gpu_parser(commands)
     sessions_privacy.add_privacy_parser(commands)
+    sessions_trust_cli.add_store_parser(commands)
+    sessions_trust_cli.add_trust_parser(commands)
     working = commands.add_parser('job', help="this session's current job, or one by handle; correct its stage, "
                                               'close, start, switch or merge jobs')
     working.add_argument('words', nargs='*', help='[j<id>] [done | drop | current | reopen | keep], or new "<title>"')
@@ -1270,9 +1281,7 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None,
 
 
 def _hook_main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) -> int:
-    """`fable --hook` (PreModelSwitch, j116 M14), `permission --hook` (j123), `remote --hook` (PreToolUse on
-    AskUserQuestion; B-M2: the Pi gate's refusal too) and `background --hook` (Stop, j291): a non-zero exit would block,
-    so any failure (argument parsing, sessions.py's refusals, a write error) prints nothing and exits 0."""
+    """`--hook` of fable, permission, remote (the Pi gate too), background: non-zero blocks, so any failure exits 0."""
     _utf8_output()
     said = io.StringIO()
     try:

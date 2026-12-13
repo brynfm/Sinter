@@ -50,19 +50,24 @@ def _marketplace(sinter: Path) -> dict:
 
 
 def _kit_deny(deny: list, system: str) -> list:
-    """The machine list's deny rules for managed settings: {pi_state_rule} -> this system's default, a rule with a
+    """The machine list's deny rules for managed settings: rule roots -> system defaults, a rule with a
     path placeholder dropped (one value per machine), any other {name} refused (no silent drop)."""
+    values = {placeholders.PI_STATE_RULE: PI_STATE_DEFAULTS[system], placeholders.HANDOFF_RULE: '~/.claude/sinter/pi-handoffs',
+              placeholders.HIGH_WATER_RULE: ('~/AppData/Local' if system == 'windows' else '~/.local/state')
+              + '/sinter/high-water'}
+    if system == 'windows' and placeholders.HIGH_WATER_EDIT in deny:
+        deny = [*deny, *[rule for rule in placeholders.WINDOWS_DENIES if rule not in deny]]
     out = []
     for rule in deny:
         names = set(PLACEHOLDER.findall(rule)) if isinstance(rule, str) else set()
-        unknown = names - {placeholders.PI_STATE_RULE, *placeholders.PATH_PLACEHOLDERS}
+        unknown = names - {*values, *placeholders.PATH_PLACEHOLDERS}
         if unknown:
             named = ', '.join(f'{{{name}}}' for name in sorted(unknown))
             raise Refusal(f'{DENY_SOURCE} deny rule {rule} holds {named}: the admin kit knows no value for it. Expand '
                           'it or teach admin_kit.')
         if names & set(placeholders.PATH_PLACEHOLDERS):
             continue
-        out.append(placeholders.expand(rule, {placeholders.PI_STATE_RULE: PI_STATE_DEFAULTS[system]}))
+        out.append(placeholders.expand(rule, values))
     return out
 
 

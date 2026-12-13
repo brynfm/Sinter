@@ -94,6 +94,9 @@ there says where they go. An install on the remote host alone installs no fonts.
 - The apply also installs the VS Code extensions the machine needs (`vscode_extensions`) and lists the others as
   `extra`. Those are yours and Sinter never removes them. `--remove-extension <id>` is for an old Sinter extension the
   plan names; check first that no other project uses it.
+- If you manage editor extensions separately, add `--skip-editor-extensions` to both the plan and the apply.
+  It leaves VS Code and code-server extensions alone for that run. Pi's session integration still updates.
+  This option cannot remove extensions or mark a build as proven. A later ordinary install checks editors again.
 - After `Check: FAIL`, fix what it names and run `install`, then `--apply`, again. To undo the install, run
   `sinter.py rollback` and then add `--apply`. Rollback refuses an item you edited since, and names it.
 - On a machine other than the canary, `--apply` refuses a commit the canary has not installed cleanly, and the plan
@@ -162,7 +165,7 @@ A files-only list (`cloud`) writes `CLAUDE.md`, skills, agents and `sinter/insta
 
 ### Settings
 
-`{claude}` is the Claude config folder, `{sinter}` the Sinter folder and `{pi_state_rule}` Pi's state folder in Claude Code's rule form (`~/...` under the home folder, else `//...`); install fills them in.
+`{claude}` and `{sinter}` are the Claude config and Sinter folders. The rules use `{pi_state_rule}` for Pi state, `{handoff_rule}` for Pi handoffs and `{high_water_rule}` for OS-backed high-water records. Install uses `~/...` under the home folder and `//...` elsewhere.
 
 | Key | Value | Lists | Why |
 |---|---|---|---|
@@ -175,7 +178,8 @@ A files-only list (`cloud`) writes `CLAUDE.md`, skills, agents and `sinter/insta
 | `modelSettings` | `autoCompactWindow` 400000 for opus, fable, sonnet, haiku | all but `cloud` | the conversation size at which a session compacts, per model |
 | `outputStyle` | `"Concise"` | all but `cloud` | shorter answers, so fewer output tokens |
 | `permissions.additionalDirectories` | `["{claude}"]` | `linux-sandbox`, `linux` | sessions may edit the Claude config folder, where handoff notes and Sinter's state live |
-| `permissions.deny` | `["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)", "Read({pi_state_rule}/private/**)"]` | all but `cloud` | sessions never read Claude Code's stored credentials or prompt history, nor a private Pi run's folder |
+| `permissions.deny` | `["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)", "Read({pi_state_rule}/private/**)", "Read(~/.pi/agent/sessions/**)", "Read({handoff_rule}/**)", "Edit({high_water_rule}/**)"]` | `linux-sandbox`, `linux`, `macos` | protect login files, prompt history, Pi sessions, private runs, handoffs and high-water records. Windows also denies high-water reads and edits to privacy metadata |
+| `permissions.deny` | `["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)", "Read({pi_state_rule}/private/**)", "Read(~/.pi/agent/sessions/**)", "Read({handoff_rule}/**)", "Edit({high_water_rule}/**)", "Read({high_water_rule}/**)", "Edit(**/.claude/privacy.json)", "Edit(**/.sinter-project)"]` | `windows` | protect login files, prompt history, Pi sessions, private runs, handoffs and high-water records. Windows also denies high-water reads and edits to privacy metadata |
 
 ### Hooks
 

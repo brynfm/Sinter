@@ -5,6 +5,7 @@
     python sinter.py install ... --root FOLDER  your projects folder ({root}), recorded on --apply
     python sinter.py install ... --contribute yes|no   contribute back to Sinter (asked until answered), recorded on --apply
     python sinter.py install --apply            write it (only on the user's yes); installs missing VS Code extensions
+    python sinter.py install --skip-editor-extensions  leave VS Code extensions to a separate installation
     python sinter.py install --apply --remove-extension ID   also uninstall an extra one (only on the user's yes)
     python sinter.py install --apply --unproven   a commit the canary machine has not installed cleanly
                                                 (only on the user's yes)
@@ -145,6 +146,8 @@ def _install_flags(args, context) -> str:
         flags.append(f'--contribute {args.contribute}')
     if args.sandbox:
         flags.append('--sandbox')
+    if args.skip_editor_extensions:
+        flags.append('--skip-editor-extensions')
     if args.harness:
         flags.append(f'--harness {args.harness}')
     elif context.harness == config.ANTIGRAVITY:  # a record or the list chose it: bare, it would pick Claude beside one
@@ -166,6 +169,8 @@ def build_parser(sinter_dir=HERE) -> argparse.ArgumentParser:
                          help='contribute back to Sinter (off until answered); with --apply, recorded')
     install.add_argument('--apply', action='store_true')
     install.add_argument('--discard', action='append', default=[], metavar='ID')
+    install.add_argument('--skip-editor-extensions', action='store_true',
+                         help='leave editor extensions unchanged for this install only. The Pi integration still updates.')
     install.add_argument('--remove-extension', action='append', default=[], metavar='ID',
                          help='with --apply: uninstall this extra VS Code extension (only on the user\'s yes)')
     install.add_argument('--unproven', action='store_true',
@@ -327,6 +332,8 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
         if args.command == 'install':
             if args.discard and not args.apply:
                 raise config.Refusal('--discard goes with --apply.')
+            if args.skip_editor_extensions and args.remove_extension:
+                raise config.Refusal('--skip-editor-extensions cannot be combined with --remove-extension.')
             if args.remove_extension and not args.apply:
                 raise config.Refusal('--remove-extension goes with --apply.')
             if args.uncommitted and not args.apply:
@@ -353,6 +360,8 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
                 raise config.Refusal(proven.refusal(gated))
             claude = context.harness == config.CLAUDE
             full = claude and not config.files_only(context)  # files-only (j131): no extensions, packs, marketplace
+            if args.skip_editor_extensions and not full:
+                raise config.Refusal('--skip-editor-extensions requires a full Claude Code installation.')
             for flag, given in (('--sandbox', args.sandbox), ('--remove-extension', args.remove_extension)):
                 if given and not claude:
                     raise config.Refusal(config.CLAUDE_ONLY.format(what=flag))
@@ -364,7 +373,7 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
             warned = core_pieces.warning(declined or [], record.declined_pieces)
             if args.apply and declined is not None:
                 record.declined_pieces = declined
-            vscode = extensions.plan(context) if full else None
+            vscode = extensions.plan(context) if full and not args.skip_editor_extensions else None
             asked = [] if context.contribute else [contribute.QUESTION]  # j376: asked until answered
             if args.apply:
                 extensions.check_removals(vscode, args.remove_extension)
@@ -383,14 +392,17 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
                     more += statusing.validate_causes(validated)
                 if full:
                     lines += packs.reminder(config.config_dir(env), now)  # before the extensions' closing lines
-                added, installed = extensions.apply(context, vscode, args.remove_extension)
-                lines += added
-                if not installed:  # the files were written: a cause, the check's line last (D1, review M3)
-                    more.append(statusing.EXTENSIONS_FAILED)
+                if not args.skip_editor_extensions:
+                    added, installed = extensions.apply(context, vscode, args.remove_extension)
+                    lines += added
+                    if not installed:
+                        more.append(statusing.EXTENSIONS_FAILED)
             else:
                 lines = planning.format_plan(context, items, vscode, _install_flags(args, context))
                 if full:
                     lines += packs.reminder(config.config_dir(env), now)
+            if args.skip_editor_extensions:
+                lines.append('Editor extensions left unchanged for this install. This run cannot advance good.')
             if not claude:  # review I1: the Claude tree's prefix copy, read only; before an apply's Check lines
                 lines += antigravity.approval_lines(context, items) + antigravity.claude_copy_lines(context, items)
             else:  # final review I1: the plugin's hook pins the database schema; read only
@@ -424,7 +436,7 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
             if args.apply:  # D1: the record from disk, plan and lists anew; LAST line Check: pass / Check: FAIL
                 checked = migrate_install.check_lines(env, context, python_ok(context.values['python']), made, more, now)
                 failed = checked[-1] == statusing.CHECK_FAIL
-                if not failed:  # D3 after Check: pass; D1 order: proven lines, then the check's
+                if not failed and not args.skip_editor_extensions:  # a partial canary update never proves a full kit
                     checked[:0] = proven.prove(sinter_dir, canary, context.harness, dirty,
                                                statusing.EXTENSIONS_FAILED in more)
                 lines += checked

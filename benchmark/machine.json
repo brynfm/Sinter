@@ -26,6 +26,6 @@
       "claude-code-setup@claude-plugins-official": false,
       "claude-security@claude-plugins-official": false
     },
-    "permissions": {"additionalDirectories": ["{claude}"], "deny": ["Read(/{claude}/.credentials.json)", "Read(/{claude}/history*)"]}
+    "permissions": {"additionalDirectories": ["{claude}"], "deny": ["Read({claude_rule}/.credentials.json)", "Read({claude_rule}/history*)"]}
   }
 }

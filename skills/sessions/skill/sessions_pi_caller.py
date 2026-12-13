@@ -31,6 +31,7 @@ PI_AGENT_ENV = 'PI_CODING_AGENT'  # Pi sets it in the shells it starts; any valu
 PI_SESSION_ENV = 'PI_SESSION_ID'  # absent or blank: a `!` command, or Pi's exposeSessionEnvironment off
 PI_SESSION_FILE_ENV = 'PI_SESSION_FILE'  # the session's JSONL; absent: an ephemeral session (--no-session)
 PI_MARK_ENV = core.PI_MARK_ENV  # the sinter-session extension's mark in Pi's env; guard envforge.ts lists it
+AI_AGENT_ENV = 'AI_AGENT'  # Pi sets `pi` in its shells; another value is another agent's
 PI_ENV_MARKERS = (PI_AGENT_ENV, PI_SESSION_ENV)  # either one opens the Pi context: a shell keeping one is still Pi's
 CLAUDE_ENV_MARKERS = ('CLAUDE_CODE_SESSION_ID', 'CLAUDE_PID')  # Claude Code's; present-but-empty counts
 PI_HEADER_MAX = 65536  # bytes of the session file's first line read
@@ -74,6 +75,13 @@ def _pi_key_in(env: Mapping[str, str], name: str) -> bool:
     if sys.platform == 'win32':
         return any(key.upper() == name for key in env)
     return name in env
+
+
+def pi_env_marked(env: Mapping[str, str]) -> bool:
+    """Pi's env marks (spec D4): a PI_ENV_MARKERS key or the extension's PI_MARK_ENV, present-but-empty too; AI_AGENT
+    only when `pi`. Never PI_CODING_AGENT_DIR: a variable Pi reads, the user may set it anywhere."""
+    keys = any(_pi_key_in(env, name) for name in (*PI_ENV_MARKERS, PI_MARK_ENV))
+    return keys or _pi_value(env, AI_AGENT_ENV).strip().lower() == 'pi'
 
 
 def _pi_value(env: Mapping[str, str], name: str) -> str:

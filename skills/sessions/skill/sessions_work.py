@@ -43,6 +43,7 @@ from sessions_project_commands import (
 from sessions_external import _one_line as external_one_line, frame_external, title_of
 from sessions_handover import _ids_of, _queued_handle, _refuse_unbuilt
 from sessions_park import park_key
+from sessions_sender_verbs import sender_line  # j325 Q1: a sender title hides its body
 from sessions_decisions import print_decisions
 from sessions_workload import session_work
 
@@ -249,11 +250,10 @@ def _job_title(row) -> str:
 
 
 def _job_shown(row, block: str) -> str:
-    """`job`'s show of one job: an outside job's text first, framed (EXTERNAL_HEADER, body behind `  | `), then its
-    block, ours; any other job's block alone."""
+    """`job`'s show: an outside job's text (a sender title instead of its body, Q1) framed, then its block."""
     if row['origin'] != 'external':
         return block
-    return frame_external(row['origin_name'] or '', row['text'] or row['title'] or '') + '\n' + block
+    return frame_external(row['origin_name'] or '', sender_line(row['title']) or row['text'] or row['title'] or '') + '\n' + block
 
 
 def _job_waiting(row, files: Mapping[str, SessionFile]) -> str | None:

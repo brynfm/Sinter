@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "rules": {
+    "own": "org",
+    "personal": "org",
+    "restricted": "machine"
+  }
+}

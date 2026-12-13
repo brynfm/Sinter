@@ -1,0 +1,25 @@
+{
+  "schema": "sinter-store-change/1",
+  "changes": [
+    {
+      "kind": "trust",
+      "identity": "bcd5f681095863c4c7f78222068d6d30505851cfc03926deec6805384ec44033",
+      "label": "Fictional",
+      "fields": {
+        "account": null,
+        "api": "example",
+        "baseUrl": "https://fixture.invalid:443/v1",
+        "harness": "claude",
+        "headers": [],
+        "keyless": false,
+        "provider": "openai",
+        "proxy": [],
+        "start": [],
+        "billing": "plan"
+      },
+      "canonical": "{\"account\":null,\"api\":\"example\",\"baseUrl\":\"https://fixture.invalid:443/v1\",\"billing\":\"plan\",\"harness\":\"claude\",\"headers\":[],\"keyless\":false,\"provider\":\"openai\",\"proxy\":[],\"start\":[]}",
+      "old": null,
+      "new": "org"
+    }
+  ]
+}

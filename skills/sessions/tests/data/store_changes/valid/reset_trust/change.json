@@ -1,0 +1,29 @@
+{
+  "schema": "sinter-store-change/1",
+  "changes": [
+    {
+      "kind": "trust",
+      "identity": "a6a9b539839b1ab11dbff4fccc5c99428044844d850e6087b81c7858d07c4312",
+      "label": "Cloud coder",
+      "fields": {
+        "account": null,
+        "api": "openai-responses",
+        "baseUrl": "https://api.example.com:443/v1",
+        "harness": "pi",
+        "headers": [],
+        "keyless": false,
+        "provider": "cloud-coder",
+        "proxy": [],
+        "start": []
+      },
+      "canonical": "{\"account\":null,\"api\":\"openai-responses\",\"baseUrl\":\"https://api.example.com:443/v1\",\"harness\":\"pi\",\"headers\":[],\"keyless\":false,\"provider\":\"cloud-coder\",\"proxy\":[],\"start\":[]}",
+      "old": null,
+      "new": "org"
+    },
+    {
+      "kind": "reset",
+      "file": "trust.json",
+      "oldSha256": "e7620fc31a347f3eedf2d4433d441f8cc9d595847c128c13110832991fdf6f6e"
+    }
+  ]
+}

@@ -27,8 +27,8 @@ REASONS = {
     'permissions.allow': 'sessions write their handoff notes without a prompt',
     'permissions.additionalDirectories': 'sessions may edit the Claude config folder, where handoff notes and '
                                          "Sinter's state live",
-    'permissions.deny': "sessions never read Claude Code's stored credentials or prompt history, nor a private "
-                        "Pi run's folder",
+    'permissions.deny': 'protect login files, prompt history, Pi sessions, private runs, handoffs and high-water records. '
+                        'Windows also denies high-water reads and edits to privacy metadata',
     'modelSettings': 'the conversation size at which a session compacts, per model',
     'outputStyle': 'shorter answers, so fewer output tokens',
     'skillOverrides': 'off: a skill another installed skill duplicates; name-only: a skill used now and then, listed '
@@ -154,8 +154,9 @@ def _files(sinter: Path, lists: dict) -> list[str]:
 
 def _settings(shared: dict, lists: dict) -> list[str]:
     out = ['', '### Settings', '',
-           '`{claude}` is the Claude config folder, `{sinter}` the Sinter folder and `{pi_state_rule}` Pi\'s state '
-           "folder in Claude Code's rule form (`~/...` under the home folder, else `//...`); install fills them in.",
+           '`{claude}` and `{sinter}` are the Claude config and Sinter folders. The rules use `{pi_state_rule}` '
+           'for Pi state, `{handoff_rule}` for Pi handoffs and `{high_water_rule}` for OS-backed high-water '
+           'records. Install uses `~/...` under the home folder and `//...` elsewhere.',
            '',
            '| Key | Value | Lists | Why |', '|---|---|---|---|']
     seen: dict = {}
@@ -164,6 +165,14 @@ def _settings(shared: dict, lists: dict) -> list[str]:
             if dotted.split('.')[0] not in SECTIONS:
                 seen.setdefault(dotted, _value(source, dotted))
     for dotted, value in seen.items():
+        if dotted == 'permissions.deny' and dotted not in _keys(shared):
+            shown = {name: _shown(dotted, _value(data_settings(data), dotted)) for name, data in lists.items()
+                     if dotted in _keys(data_settings(data))}
+            if len(set(shown.values())) > 1:
+                for lines, names in _grouped(shown).items():
+                    where = ', '.join(f'`{name}`' for name in names)
+                    out.append(f'| `{dotted}` | {lines} | {where} | {_reason(dotted)} |')
+                continue
         out.append(f'| `{dotted}` | {_shown(dotted, value)} | {_where(dotted, shared, lists)} | {_reason(dotted)} |')
     return out
 

@@ -17,6 +17,8 @@ from pathlib import Path
 from typing import Any
 
 import sessions_busy
+import sessions_pi_fingerprint as fingerprint
+import sessions_pi_server
 from sessions_base import Refusal, config_root, process_creation_time
 from sessions_directory import find_caller
 from sessions_gpu import GpuUnreachable, Waiter, freed_waiters, job_not_closed, job_open, root_key, wake_lines
@@ -25,7 +27,7 @@ from sessions_land_state import pid_view
 from sessions_pi_local import LocalProvider, is_loopback, key_env_name, read_key
 from sessions_pi_models import HOME_PROVIDER
 from sessions_pi_server import (MODELS_ROUTE, Lease, MachineBusy, _get, acquire, drop_lease, reconcile_local,
-                                update_lease)
+                                served_ids, update_lease)
 from sessions_pi_server_stop import server_file, woken_of
 from sessions_pi_state import (ENDED_STATES, RUNS_FOLDER, RunView, _write_atomic, load_models, read_run, reconcile,
                                state_dir)
@@ -46,6 +48,8 @@ NO_STUCK = '(No stuck line set: {why})'
 PROVIDER_GONE = 'The local provider {name} is gone from models.json: rerun pi local setup {name}.'
 MARKER_HELD = ('The endpoint of {provider} answers, but its down marker {path} cannot be removed ({detail}): close '
                'what holds it, then run again.')
+FINGERPRINT_UNWRITABLE = ("{provider}'s model fingerprint cannot be recorded ({detail}): the run is refused and its "
+                          'server lease dropped. Close what holds the file, then run again.')
 MODELS_CHANGED = 'The model list changed while this run started (pi local setup or pi models set): run again.'
 NOT_LEASED = ('Pi run {run} started, but its hold on the local model server of {provider} did not move to its runner '
               '({why}): asked the run to stop (pi status {run}).')
@@ -128,8 +132,9 @@ def _stuck(env: Mapping[str, str], now: datetime, job: str, text: str) -> None:
 
 
 def bring_up(env: Mapping[str, str], now: datetime, local: LocalProvider, lease: Lease) -> int | None:
-    """Spec D2 steps 2-4 (on-demand) or the endpoint check (always-on), outside every lock. None: go on to the claim.
-    sessions_busy.MACHINE_BUSY: a wait, its stuck line set. Refusal: refused, the wake lines of what it freed printed."""
+    """Spec D2 steps 2-4 (on-demand) or the endpoint check (always-on), outside every lock, each then the model
+    fingerprint (T18). None: go on to the claim. sessions_busy.MACHINE_BUSY: a wait, its stuck line set. Refusal:
+    refused, the wake lines of what it freed printed; a fingerprint refusal drops the lease just taken."""
     project = Path(lease.root)
     if local.mode == 'always-on':
         return _endpoint(env, now, local, lease)
@@ -145,6 +150,13 @@ def bring_up(env: Mapping[str, str], now: datetime, local: LocalProvider, lease:
     except Refusal as refusal:
         _wake(woken_of(refusal), project)
         raise
+    try:
+        fingerprint.at_verify(state_dir(env), local, read_key(local, env), sessions_pi_server.HTTP_GET, now)
+    except (Refusal, OSError) as error:  # an unwritable record too: never a leaked lease or a traceback
+        release(env, now, local.name, project, lease.job, project, whole=True)
+        if isinstance(error, Refusal):
+            raise
+        raise Refusal(FINGERPRINT_UNWRITABLE.format(provider=local.name, detail=error)) from None
     return None
 
 
@@ -167,11 +179,14 @@ def _clear_marker(marker: Path, provider: str) -> None:
 
 def _endpoint(env: Mapping[str, str], now: datetime, local: LocalProvider, lease: Lease) -> int | None:
     """D1 always-on: never started or stopped here. Up (the models route answers 200 with the key) -> its down marker
-    removed. Down -> exit 75 + stuck line (no waiter: no release event exists, D2b), this job added to the marker;
-    down again while the marker names this job -> Refusal (M3: one 75 per job, whichever ran between)."""
-    marker = server_file(env, local.name, DOWN_SUFFIX)
-    if _get(local.base_url.rstrip('/') + MODELS_ROUTE, read_key(local, env))[0] == 200:
+    removed, then the fingerprint flow (T18: a moved alias followed). Down -> exit 75 + stuck line (no waiter: no
+    release event exists, D2b), this job added to the marker; down again while the marker names this job -> Refusal
+    (M3: one 75 per job, whichever ran between)."""
+    marker, key = server_file(env, local.name, DOWN_SUFFIX), read_key(local, env)
+    status, body = _get(local.base_url.rstrip('/') + MODELS_ROUTE, key)
+    if status == 200:
         _clear_marker(marker, local.name)
+        fingerprint.at_health(state_dir(env), local, key, served_ids(body), sessions_pi_server.HTTP_GET, now)
         return None
     mine, found = {'root': root_key(lease.root), 'job': lease.job}, _down_jobs(marker)
     if mine in found:

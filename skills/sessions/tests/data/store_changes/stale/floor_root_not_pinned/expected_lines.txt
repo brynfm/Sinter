@@ -1,0 +1,5 @@
+Store changes: 2. Lower protection: 1. Raise protection: 1. Resets: 0.
+[1/2] lowers protection: floor "secret/**": restricted -> own
+    project: git:9c4b2e7a1d3f5068b7c2a4e6d8f0135792468ace
+    root: "/srv/scratch"
+[2/2] raises protection: rule for own data: open -> org

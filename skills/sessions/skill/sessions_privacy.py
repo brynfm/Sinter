@@ -65,7 +65,7 @@ def private_block_text() -> str:
 def add_privacy_parser(commands: argparse._SubParsersAction) -> None:
     """`privacy` and its verbs, on sessions.py's command parser."""
     privacy = commands.add_parser('privacy', help='privacy mode for this git repo: on, off, check, scan, history, share, '
-                                                  'mark, unmark')
+                                                  'mark, unmark, confirm, lower, guard-paths, rules set')
     verbs = privacy.add_subparsers(dest='privacy_verb', required=True)
     on = verbs.add_parser('on', help='plan privacy mode here; --apply turns it on')
     on.add_argument('--apply', action='store_true')
@@ -83,12 +83,22 @@ def add_privacy_parser(commands: argparse._SubParsersAction) -> None:
     share.add_argument('--apply', action='store_true')
     share.add_argument('--name', help='the public identity, when privacy.json does not exist yet')
     marks.add_mark_parsers(verbs)
+    import sessions_trust_floor  # a cycle (j325 T9): it imports this module
+    sessions_trust_floor.add_floor_parsers(verbs)
+    import sessions_trust_cli  # j325 T11 (F7): it imports sessions_trust_floor
+    sessions_trust_cli.add_rules_parser(verbs)
 
 
 def run_privacy(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:
     """One verb on the repo the command runs in. `root` (the Claude config) and `now` are unused: lists come from
-    `env` (privacy_scan.LISTS_DIR_OF)."""
+    `env` (privacy_scan.LISTS_DIR_OF). `confirm`, `lower`, `guard-paths`: sessions_trust_floor (j325 T9)."""
     verb = args.privacy_verb
+    if verb in ('confirm', 'lower', 'guard-paths'):
+        import sessions_trust_floor
+        return sessions_trust_floor.run_privacy_floor(root, env, now, args)
+    if verb == 'rules':  # j325 T11 (F7)
+        import sessions_trust_cli
+        return sessions_trust_cli.run_rules(root, env, now, args)
     if verb in ('mark', 'unmark'):  # unmark checks the terminal before anything else
         return (marks.run_mark if verb == 'mark' else marks.run_unmark)(root, env, args)
     top = repo_top(Path.cwd())

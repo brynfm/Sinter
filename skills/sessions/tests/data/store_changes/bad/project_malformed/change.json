@@ -1,0 +1,13 @@
+{
+  "schema": "sinter-store-change/1",
+  "changes": [
+    {
+      "kind": "floor",
+      "project": "git:xyz",
+      "root": "C:\\Dev\\example",
+      "path": "docs/",
+      "old": null,
+      "new": "own"
+    }
+  ]
+}

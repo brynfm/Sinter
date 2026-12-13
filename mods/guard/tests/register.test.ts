@@ -70,17 +70,25 @@ const GIT_FILES: Record<string, string> = {
 }
 
 // texts: files fs.read finds, by path, beside GIT_FILES. failsAbove: fs.exists fails for paths outside that folder only.
-type World = { cwd?: string; diskFails?: boolean; failsAbove?: string; linux?: boolean; texts?: Record<string, string> }
+// env: variables beside the home one.
+type World = {
+  cwd?: string
+  diskFails?: boolean
+  env?: Record<string, string>
+  failsAbove?: string
+  linux?: boolean
+  texts?: Record<string, string>
+}
 
 // The engine hands these hooks Windows paths (backslashes); the fake disk compares forward-slash ones.
 const slashes = (path: string) => path.split(BACKSLASH).join('/')
 
 // The test's hooks sit beneath the guard: the engine's nouns it reads, and the tool itself. Reaching the tool
 // means the guard let the call through; `seen` lists those calls, `writes` what the guard wrote to disk.
-const world = (on: On, { linux = false, cwd = linux ? '/home/robin/proj' : ACME, diskFails = false, failsAbove, texts }: World = {}) => {
+const world = (on: On, { linux = false, cwd = linux ? '/home/robin/proj' : ACME, diskFails = false, env, failsAbove, texts }: World = {}) => {
   const seen: string[] = []
   const writes: { path: string; text: string }[] = []
-  mock.env(on, linux ? { HOME: '/home/robin' } : { USERPROFILE: ROBIN_HOME.split('/').join(SEP) })
+  mock.env(on, { ...(linux ? { HOME: '/home/robin' } : { USERPROFILE: ROBIN_HOME.split('/').join(SEP) }), ...env })
   // The kit, run on Windows, puts this machine's drive before a `/` rooted path (`C:\home\...`); a Linux engine
   // does not, so the Linux world takes the drive off again.
   const onDisk = (path: string) => (linux ? slashes(path).replace(/^[A-Za-z]:/, '') : slashes(path))
@@ -475,3 +483,59 @@ test('a CRLF CLAUDE.md with trailing spaces on the heading still counts', async 
   expect(seen).toEqual([])
 })
 
+
+// G12 (privatepaths.ts; Ruling F8): the guard list at `<CLAUDE_CONFIG_DIR or ~/.claude>/sinter/guard-paths.json`, read
+// after the other rules let the command through; no list: off.
+const CONFIG = `${ROBIN_HOME}/cfg`
+const CONFIG_ENV = { CLAUDE_CONFIG_DIR: CONFIG.split('/').join(SEP) }
+const GUARD_LIST = JSON.stringify({ marked: [`${ACME}/data/salary.xlsx`], writeProtected: [`${ACME}/.claude/privacy.json`] })
+
+test('G12: a command naming a marked path, or writing privacy.json, is refused when the guard list names it', async ($, on) => {
+  const { seen } = world(on, { env: CONFIG_ENV, texts: { [`${CONFIG}/sinter/guard-paths.json`]: GUARD_LIST } })
+  const read = await $.tool.call({ tool: 'Bash', command: 'cat data/salary.xlsx' })
+  const written = await $.tool.call({ tool: 'PowerShell', command: 'echo x > .claude/privacy.json' })
+  await $.tool.call({ tool: 'Bash', command: 'cat data/report.xlsx' })
+  expect(read.deny).toContain('guard G12')
+  expect(written.deny).toContain('guard G12')
+  expect(seen).toEqual(['cat data/report.xlsx'])
+})
+
+test('G12: a guard list under home is not read when CLAUDE_CONFIG_DIR is set: off', async ($, on) => {
+  const { seen, writes } = world(on, { env: CONFIG_ENV, texts: { [`${ROBIN_HOME}/.claude/sinter/guard-paths.json`]: GUARD_LIST } })
+  await $.tool.call({ tool: 'Bash', command: 'cat data/salary.xlsx' }) // the list sits under CLAUDE_CONFIG_DIR, not home
+  expect(seen).toEqual(['cat data/salary.xlsx'])
+  expect(writes).toEqual([])
+})
+
+test('G12: a guard list that is no JSON object is off and logged', async ($, on) => {
+  const { seen, writes } = world(on, { env: CONFIG_ENV, texts: { [`${CONFIG}/sinter/guard-paths.json`]: '[]' } })
+  await $.tool.call({ tool: 'Bash', command: 'cat data/salary.xlsx' })
+  await $.tool.call({ tool: 'Bash', command: 'cat data/report.xlsx' }) // fix 1, M7: logged once per text
+  expect(seen).toEqual(['cat data/salary.xlsx', 'cat data/report.xlsx'])
+  expect(writes.length).toBe(1)
+  expect(writes[0].text).toContain('guard G12')
+})
+
+// Fix 1, M9: G12 runs only once judgeCommand let the command through.
+test('G12: a command another rule refuses keeps that rule reason', async ($, on) => {
+  world(on, { env: CONFIG_ENV, texts: { [`${CONFIG}/sinter/guard-paths.json`]: GUARD_LIST } })
+  const result = await $.tool.call({ tool: 'Bash', command: 'sqlite3 sessions.db "UPDATE asks SET answer = 1"; cat data/salary.xlsx' })
+  expect(result.deny).toBe("guard G9: writing the sessions database outside sessions.py forges other sessions' records: refused.")
+})
+
+// Fix 1, I3: a wildcard that could meet a mark is judged by its folder's names, listed through the engine.
+test('G12: a wildcard is refused only when its folder holds a marked name it matches', async ($, on) => {
+  const { seen } = world(on, { env: CONFIG_ENV, texts: { [`${CONFIG}/sinter/guard-paths.json`]: GUARD_LIST } })
+  const entry = (name: string) => ({ name, kind: 'file' as const, size: 1, mtimeMs: 1, isLink: false })
+  let listFails = false
+  on('fs.list', ($, e) =>
+    !listFails && slashes(e.path ?? '') === `${ACME}/data` ? { value: ['salary.xlsx', 'report.xlsx'].map(entry) } : { deny: 'ENOENT' },
+  )
+  const marked = await $.tool.call({ tool: 'Bash', command: 'cat data/s*' })
+  await $.tool.call({ tool: 'Bash', command: 'cat data/r*' })
+  listFails = true
+  const unlisted = await $.tool.call({ tool: 'Bash', command: 'cat data/s*' })
+  expect(marked.deny ?? '').toContain('matches `salary.xlsx`')
+  expect(unlisted.deny ?? '').toContain('could not be listed')
+  expect(seen).toEqual(['cat data/r*'])
+})

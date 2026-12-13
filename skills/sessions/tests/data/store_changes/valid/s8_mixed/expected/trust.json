@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "destinations": {
+    "f2d8111207a2f84b1b58b6902802ccce85c68e631f9c19a7235545e731bba42f": {
+      "level": "org",
+      "label": "LAN box",
+      "fields": {
+        "account": null,
+        "api": "ollama",
+        "baseUrl": "http://192.168.1.20:11434",
+        "harness": "pi",
+        "headers": [],
+        "keyless": true,
+        "provider": "lan-box",
+        "proxy": [],
+        "start": []
+      },
+      "confirmedAt": "*"
+    }
+  }
+}

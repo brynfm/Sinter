@@ -46,7 +46,7 @@ from sessions_project_commands import (
     _link_facts, _link_tags, _namer, _project_data, PROJECT_HISTORY_BOARD, _project_order, _project_text_line,
     _project_view)
 from sessions_external import _one_line, BOARD_MORE, board_line, BOARD_SHOWN, frame_external
-from sessions_work import _job_line, _job_progress, _job_sender, _job_title, _job_waiting
+from sessions_work import _job_line, _job_progress, _job_sender, _job_title, _job_waiting, sender_line
 from sessions_stale import _reached_finish, stale_jobs
 from sessions_jobs import fact_tags
 from sessions_progress import PlanProgress
@@ -404,6 +404,8 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
         who = (f'coordinator {_holder_name(root, coordinator, caller.records)} '
                f'({"running" if running else "not running"})')
     lines = [f'{caller.root.name or caller.root}: {who}. {now.astimezone().strftime("%Y-%m-%d %H:%M")}.']
+    from sessions_trust_check import board_store_lines
+    lines.extend(board_store_lines(os.environ if env is None else env, project=caller.root))
     mode = mode_label(caller.root)
     if mode != ATTENDED:  # attended: the header as before (j68 D2)
         day = coordinator.day if coordinator is not None else None
@@ -1009,7 +1011,7 @@ def _board_jobs(root: Path, project: Path, directory: Directory, files: Mapping[
     for row in rows:
         owner, owner_name = named(row['owner_id'])
         joined = projects_by_id.get(row['project']) if row['project'] is not None else None
-        text = '' if row['closed_at'] and row['closed_at'] < today else row['text'] or ''
+        text = '' if row['closed_at'] and row['closed_at'] < today else sender_line(row['title']) or row['text'] or ''
         if row['origin'] == 'external':  # j58: outside text pre-framed for the dashboard, the pane and here --json
             text = frame_external(row['origin_name'] or '', text) if text else ''
         out.append({

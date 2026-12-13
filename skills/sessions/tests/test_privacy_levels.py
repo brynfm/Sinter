@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+import outside_hook_honour as honour
 import outside_hook_privacy as privacy
 from outside_hook_privacy import Floor, NoTrustedStore, level_of, matches
 
@@ -42,6 +43,13 @@ def _config(root, entries, **extra):
     private = [{'path': path, 'level': level} if level is not None else {'path': path} for path, level in entries]
     (root / privacy.CONFIG).write_text(json.dumps({'version': 1, 'private': private, **extra}), encoding='utf-8')
     return root
+
+
+def _not_honoured(monkeypatch):
+    """j325 T5: a present store is judged; here its honour check cannot read the folder, so `untrusted` (S4)."""
+    def unreadable(path):
+        raise OSError(5, 'Access is denied')
+    monkeypatch.setattr(honour, 'ATTRIBUTES_OF', unreadable)
 
 
 def _file(path):
@@ -184,17 +192,19 @@ def test_store_root_ignores_env_redirect(tmp_path, monkeypatch):
     after = {platform: privacy.store_root(platform) for platform in ('win32', 'darwin', 'linux')}
     assert before == after == {'win32': real_program_data / 'sinter',
                                'darwin': Path('/Library/Application Support/sinter'), 'linux': Path('/etc/sinter')}
-    assert privacy.open_store_view(privacy.store_root('win32')).reason != 'absent'
+    _not_honoured(monkeypatch)
+    assert privacy.open_store_view(privacy.store_root('win32'), 'win32').reason == 'untrusted'
     monkeypatch.setattr(privacy, 'STORE_ROOT_OF', privacy.store_root)
-    assert privacy.current_store('win32').reason == 'unjudged'
+    assert privacy.current_store('win32').reason == 'untrusted'
 
 
-def test_store_present_is_unjudged(tmp_path):
-    absent = privacy.open_store_view(tmp_path / 'none')
+def test_store_present_not_honoured_is_untrusted(tmp_path, monkeypatch):
+    _not_honoured(monkeypatch)
+    absent = privacy.open_store_view(tmp_path / 'none', 'win32')
     assert (absent.trusted, absent.reason) == (False, 'absent')
     (tmp_path / 'store').mkdir()
-    present = privacy.open_store_view(tmp_path / 'store')
-    assert (present.trusted, present.reason) == (False, 'unjudged')
+    present = privacy.open_store_view(tmp_path / 'store', 'win32')
+    assert (present.trusted, present.reason) == (False, 'untrusted')
     assert privacy.current_store().reason == 'absent'  # conftest: the store root is an absent temp folder
 
 

@@ -255,3 +255,13 @@ def no_process_list(request, monkeypatch):
 def confinement():
     """`confined` itself, for a test that drives it with planted variables or a fake registry."""
     return confined
+
+
+@pytest.fixture(autouse=True)
+def fictional_high_water_profile(monkeypatch, tmp_path_factory):
+    """OS-backed high-water roots bypass HOME and USERPROFILE. Keep installer tests off the real profile."""
+    from sinterlib import placeholders
+    def profile():
+        return tmp_path_factory.getbasetemp() / 'fictional-profile'
+    monkeypatch.setattr(placeholders, 'PROFILE_DIR', profile)
+    monkeypatch.setattr(placeholders, 'PASSWD_HOME', profile)

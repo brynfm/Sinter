@@ -37,6 +37,7 @@ class Record:
     projects_folder: str = ''  # the projects folder the last apply used; the notice hook and doctor read it (j104 M1)
     declined_pieces: list = field(default_factory=list)  # core pieces the machine list leaves out (core_pieces, R14)
     contribute: str = ''  # install --contribute: 'yes' | 'no'; '' = unanswered (sinterlib.contribute, j376)
+    store_helper: dict = field(default_factory=dict)  # key storeHelper: release hashes (store_hash, R19, F6)
 
 
 def record_path(claude: Path) -> Path:
@@ -44,6 +45,7 @@ def record_path(claude: Path) -> Path:
 
 
 FORMER_RECORD_FIELDS = {OLD_BEFORE_FIELD: 'before_sinter'}  # reader: a record field an old install wrote -> its current one
+RECORD_KEYS = {'storeHelper': 'store_helper'}  # installed.json key -> Record field, where the two differ
 
 
 def load_record(claude: Path) -> Record:
@@ -67,6 +69,7 @@ def record_from(data: dict) -> Record:
     for former, current in FORMER_RECORD_FIELDS.items():
         if former in data and current not in data:
             data[current] = data[former]
+    data = {RECORD_KEYS.get(key, key): value for key, value in data.items()}
     return Record(**{key: data[key] for key in Record.__dataclass_fields__ if key in data})
 
 
@@ -84,6 +87,9 @@ def record_json(record: Record) -> bytes:
         del data['declined_pieces']  # every core piece installed: the record as before R14
     if not data['contribute']:
         del data['contribute']  # unanswered: the record as before j376
+    helpers = data.pop('store_helper')
+    if helpers:  # empty = no apply since T19 wrote it: the record as it was
+        data['storeHelper'] = helpers
     return (json.dumps(data, indent=2, ensure_ascii=False) + '\n').encode('utf-8')
 
 
@@ -205,7 +211,24 @@ def build(ctx, record: Record, live_settings: dict | None = None) -> list:
         live = owned_settings.read(live_settings, entry)
         if live is not owned_settings.MISSING and dotted not in entries and not _leaves_planned(items, entry.path, live):
             items.append(Item('settings:' + dotted, RETIRE, live, None, '', entry))
-    return items
+    return [_guard_denials(item) for item in items]
+
+
+def _guard_denials(item: Item) -> Item:
+    """Do not remove an existing denial just because it matches a previous install record."""
+    if item.entry is None or item.action not in (REPLACE, REMOVE, RETIRE):
+        return item
+    path = item.entry.path
+    if path == ('permissions', 'deny'):
+        old, new = item.old, item.new
+    elif path == ('permissions',) and isinstance(item.old, dict) and 'deny' in item.old:
+        old = item.old['deny']
+        new = item.new.get('deny') if isinstance(item.new, dict) else None
+    else:
+        return item
+    if isinstance(old, list) and (not old or (isinstance(new, list) and all(line in new for line in old))):
+        return item
+    return Item(item.id, EDITED, item.old, item.new, 'would remove a permission denial', item.entry)
 
 
 def _leaves_planned(items: list, path: tuple, live) -> bool:

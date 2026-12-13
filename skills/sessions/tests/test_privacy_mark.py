@@ -279,7 +279,8 @@ def test_mark_works_with_mode_off(repo, tmp_path, capsys):
     config = read_config(repo)
     assert config['mode'] is False and marked(repo) == [('/private/', 'restricted')]
     assert privacy_hooks.hook_state(repo, 'pre-commit') == 'absent'
-    assert not (tmp_path / '.claude' / 'sinter').exists()  # no names list needed
+    state = tmp_path / '.claude' / 'sinter'  # no names list needed; j325 T9's guard-paths.json alone is there
+    assert [path.name for path in state.iterdir()] == ['guard-paths.json']
     assert marks.mark_check_lines(repo) == [(True, 'private: 1 path, ignored, denied')]
 
 

@@ -25,6 +25,7 @@ import sessions_pi_session_install
 import sessions_pi_spend
 import sessions_pi_state
 import sessions_store as store
+import sessions_sender_verbs as sender_verbs  # j325 R16: --brief vs the run's destination
 from sessions_ag_rows import OUTSIDE
 from sessions_base import TEXT_MAX, Refusal
 from sessions_directory import _mine, _session_caller
@@ -229,6 +230,7 @@ def _refusals(state: Path, now: datetime, args: argparse.Namespace, job: str, re
     if entry is None:
         raise Refusal(UNKNOWN_MODEL.format(name=args.model))
     local = models.local.get(entry.provider)
+    sender_verbs.judge_brief(entry, local)  # j325 R16: a leveled sender's brief, before any other refusal
     if getattr(args, 'keep_up', False) and (local is None or local.mode != 'on-demand'):  # M8: after the name check
         raise Refusal(run_local.KEEP_UP_ON_DEMAND.format(model=entry.name, provider=entry.provider))
     if args.tier not in entry.tiers:

@@ -1,0 +1,17 @@
+{
+  "schema": "sinter-store-change/1",
+  "changes": [
+    {
+      "kind": "rule",
+      "level": "personal",
+      "old": null,
+      "new": "org"
+    },
+    {
+      "kind": "rule",
+      "level": "personal",
+      "old": null,
+      "new": "open"
+    }
+  ]
+}

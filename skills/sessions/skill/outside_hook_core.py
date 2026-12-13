@@ -36,6 +36,7 @@ KEY_PROJECT = 'project'  # project root the row is on the board of; a file namin
 KEY_SEEN_AT = 'seenAt'  # STAMP_FORMAT: the hook's last call
 KEY_BUSY = 'busy'
 KEY_MODEL = 'model'  # Pi's provider/id
+KEY_IDENTITY = 'identity'  # S2: the identity_of hex S2's `privacy` hook writes; S1 never reads it (j325 R23)
 KEY_COST = 'cost'  # {COST_OFFSET, COST_BY_DAY, COST_BY_MONTH_PROVIDER} (D8) + j484 D5's plan and held keys
 KEY_NOTIFIED = 'notified'  # notify keys already shown: kept_keys trims them
 KEY_SUCCESSOR = 'successor'  # row id of the session file that took this one over (D3)

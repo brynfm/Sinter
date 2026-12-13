@@ -28,6 +28,7 @@ from sessions_directory import build_directory, Caller, Directory
 from sessions_files import Ask, _own_key, SessionFile, _writing
 from sessions_project_commands import _is_coordinator
 from sessions_resolve import resolve_session
+from sessions_sender_verbs import sender_line
 
 CLOSE_ASK = re.compile(r'\bclos(?:e|ed|es|ing)\b', re.IGNORECASE)  # an ask about closing a session or tab
 
@@ -63,6 +64,8 @@ def retitle(conn: store.Connection, number: int, title: str, stamp: str, by: str
         raise ValueError(f'j{number}: no such job')
     if (found['title'] or '') == title:
         return False
+    if found['origin'] == 'external' and sender_line(found['title']):
+        raise Refusal(f'j{number} keeps its sender title to protect the outside message.')
     store.set_fields(conn, number, title=title)
     store.add_history(conn, number, found['stage'], stamp, by, prefix + RETITLED.format(old=found['title'] or ''))
     return True

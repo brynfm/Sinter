@@ -1,0 +1,14 @@
+Store changes: 4. Lower protection: 3. Raise protection: 0. Resets: 0.
+[1/4] lowers protection: floor roots
+    project: git:6328831cc39d004df79861c51a3c492aa74e1045
+    old root: (no record)
+    new root: "C:\Dev\example"
+[2/4] lowers protection: floor "Aangifte \u00e9\u00e9n.pdf": (unconfirmed) -> own
+    project: git:6328831cc39d004df79861c51a3c492aa74e1045
+    root: "C:\Dev\example"
+[3/4] lowers protection: floor "notes/": (unconfirmed) -> personal
+    project: git:6328831cc39d004df79861c51a3c492aa74e1045
+    root: "C:\Dev\example"
+[4/4] no level change: floor "docs/**": (unconfirmed) -> restricted
+    project: git:6328831cc39d004df79861c51a3c492aa74e1045
+    root: "C:\Dev\example"

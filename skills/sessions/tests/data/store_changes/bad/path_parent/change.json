@@ -1,0 +1,13 @@
+{
+  "schema": "sinter-store-change/1",
+  "changes": [
+    {
+      "kind": "floor",
+      "project": "git:6328831cc39d004df79861c51a3c492aa74e1045",
+      "root": "C:\\Dev\\example",
+      "path": "docs/../../secret",
+      "old": null,
+      "new": "own"
+    }
+  ]
+}

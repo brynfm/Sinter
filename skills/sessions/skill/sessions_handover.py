@@ -39,6 +39,7 @@ from sessions_coordination import (
     project_coordinator, say_unavailable)
 from sessions_day import _clearance_of, _grant_to
 from sessions_external import frame_external, post_reverse, reverse_note
+from sessions_sender_verbs import sender_line  # j325: a sender title hides its body (R20)
 from sessions_park import park_of
 from sessions_directory import (
     build_directory, Caller, _chain, _coordinator_line, _derived_address_in, Directory, _folder, _mine, Row,
@@ -63,7 +64,8 @@ def format_backlog(entries: list[Entry], queued: Iterable[Queued] = (),
                    folded: Mapping[int, str] | None = None) -> str:
     """A session's open requests, oldest first, each under the framing its live message had, by handle (j<id>);
     then the work the coordinator queued for it, then the work other sessions filed for it (D3: a request from a
-    session, under a handover's framing, with its sender). `folded`: a folded job's line under its Job line (j478 S)."""
+    session, under a handover's framing, with its sender). A protected outside job shows only its sender line.
+    `folded`: a folded job's line under its Job line (j478 S)."""
     folded = folded or {}
     queued = list(queued)
     if not entries and not queued:
@@ -97,7 +99,7 @@ def format_backlog(entries: list[Entry], queued: Iterable[Queued] = (),
     for item in outside:
         when = item.queued.replace('T', ' ').rstrip('Z')[:16]
         blocks.append(f'{item.handle}. From outside {item.external}, filed {when}.\n   Job: {item.job}\n'
-                      + frame_external(item.external or '', item.text or item.job))
+                      + frame_external(item.external or '', sender_line(item.job) or item.text or item.job))
     return '\n\n'.join(blocks)
 
 

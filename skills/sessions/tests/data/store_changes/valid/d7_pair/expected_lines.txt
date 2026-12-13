@@ -1,0 +1,25 @@
+Store changes: 2. Lower protection: 2. Raise protection: 0. Resets: 0.
+[1/2] lowers protection: trust "Fictional": (none) -> org
+    identity: 2ba6a797f9b29798b392a18a970bd43523c44616cefc234a1a08ae7e6d9ecf63
+    harness: "pi"
+    provider: "openai"
+    URL: "https://fixture.invalid:443/v1"
+    API kind: "example"
+    header: (none)
+    proxy: (none)
+    start argv: (none)
+    keyless: no
+    account: (none)
+    billing: "key"
+[2/2] lowers protection: trust "Fictional": (none) -> org
+    identity: 85e2b1e255770427c9c12e01a8913bc94d1daa212ca52f0a03de195c9a633963
+    harness: "pi"
+    provider: "openai"
+    URL: "https://fixture.invalid:443/v1"
+    API kind: "example"
+    header: (none)
+    proxy: (none)
+    start argv: (none)
+    keyless: no
+    account: (none)
+    billing: "plan"

@@ -184,6 +184,8 @@
   ["CIDE_X", "test", "a test fixture name: proves other product variables are not passed on"]
  ],
  "state_sites": [
+  ["sinterlib/placeholders.py", "base / 'sinter' / 'high-water'", "The OS-backed high-water reader uses only this directory. It has no legacy location."],
+  ["sinterlib/placeholders.py", "claude / 'sinter' / 'pi-handoffs'", "The deny rule must match the installer handoff location. Older layouts must be migrated before installation."],
   ["scripts/sinter_workspace.py", "base = local / \"sinter\" / \"workspace\"", "Workspace was introduced after the rename. Only the verified installation in its new directory may supply executable Zed tasks."],
   ["mods/sinter-extension/workspace/start.py", "home / \"AppData/Local/sinter/workspace/links\" /", "Workspace bindings were introduced after the rename. Do not import trust from another state directory."],
   ["mods/sinter-extension/workspace/connection_plan.py", "local / \"sinter\", local / \"sinter/workspace\", path\\.parent", "Workspace creates and checks each directory of the project setup list. No legacy list exists."],
@@ -240,6 +242,7 @@
   ["harness/antigravity/probe/install_probe.py", "probe, gemini / 'cide'\\)", "probe, run by hand on a test home"],
   ["rehearsal/witness.py", "roots.localappdata / 'cide'", "rehearsal witness: lists the installer's new-name folder on the real machine, names only, never writes"],
   ["skills/sessions/skill/sessions_export.py", "SNAPSHOT_NAME = 'cide-export.json'", "a file name, not a state folder: the same bytes are written under the old name too"],
-  ["skills/sessions/skill/outside_hook_privacy.py", "KNOWN_FOLDER\\(FOLDERID_PROGRAM_DATA\\) / 'sinter'", "the machine privacy store (spec S7): a fixed machine-wide folder, not the per-user state folder; no old name to read"]
+  ["skills/sessions/skill/outside_hook_privacy.py", "KNOWN_FOLDER\\(FOLDERID_PROGRAM_DATA\\) / 'sinter'", "the machine privacy store (spec S7): a fixed machine-wide folder, not the per-user state folder; no old name to read"],
+  ["skills/sessions/skill/sessions_trust_floor.py", "config_root\\(env\\) / 'sinter' / GUARD_PATHS", "the guard's path list (Ruling F8): a fixed path the guard mod reads, not the state folder; written fresh by every refresh, no old name to read"]
  ]
 }

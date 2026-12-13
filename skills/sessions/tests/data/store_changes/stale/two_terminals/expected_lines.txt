@@ -1,0 +1,14 @@
+Store changes: 2. Lower protection: 2. Raise protection: 0. Resets: 0.
+[1/2] lowers protection: trust "Cloud coder": (none) -> org
+    identity: a6a9b539839b1ab11dbff4fccc5c99428044844d850e6087b81c7858d07c4312
+    harness: "pi"
+    provider: "cloud-coder"
+    URL: "https://api.example.com:443/v1"
+    API kind: "openai-responses"
+    header: (none)
+    proxy: (none)
+    start argv: (none)
+    keyless: no
+    account: (none)
+    billing: "key"
+[2/2] lowers protection: rule for personal data: machine -> open

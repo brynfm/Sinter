@@ -271,7 +271,7 @@ def _listed(body: bytes, field: str) -> list[Any] | None:
     return value if isinstance(value, list) else None
 
 
-def _ids(body: bytes) -> list[str]:
+def served_ids(body: bytes) -> list[str]:
     return [item['id'] for item in _listed(body, 'data') or [] if isinstance(item, dict)
             and isinstance(item.get('id'), str)]
 
@@ -323,7 +323,7 @@ def _verify(p: LocalProvider, key: str, process: tuple[int, int | None, object],
         if MONOTONIC() >= deadline:
             raise _Unverified(NOT_READY.format(seconds=p.health_seconds), resource=True, timed_out=True)
         SLEEP(HEALTH_PAUSE_SECONDS)
-    served = _ids(body)
+    served = served_ids(body)
     if p.alias not in served:
         raise _Unverified(OTHER_MODEL.format(served=', '.join(served) or 'no model', alias=p.alias), resource=False)
     route = models if _get(models, None)[0] == 401 else _origin(p.base_url) + KEYED_ROUTE

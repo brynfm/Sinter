@@ -1,0 +1,12 @@
+{
+  "schema": "sinter-store-change/1",
+  "changes": [
+    {
+      "kind": "rule",
+      "level": "personal",
+      "old": "machine",
+      "new": "machine",
+      "new": "open"
+    }
+  ]
+}

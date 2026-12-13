@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+import outside_hook_honour as honour
 import outside_hook_privacy as privacy
 import sessions_pi
 import sessions_pi_local
@@ -294,13 +295,20 @@ def test_s4_pass_trust_is_machine(tmp_path, deny_settings):
     assert [model['id'] for model in passed.provider_object['providers'][LOCAL]['models']] == [MODEL_ID]
 
 
-def test_store_present_refuses_even_local(tmp_path, monkeypatch, deny_settings):
+def test_unjudged_store_refuses_untrusted_takes_s4(tmp_path, monkeypatch, deny_settings):
     local_setup()
     refused('refused-store', gate_on, outside_file(tmp_path), 'qwen', NoTrustedStore('unjudged'), deny_settings)
     folder = tmp_path / 'machine-store'
     folder.mkdir()
-    monkeypatch.setattr(privacy, 'STORE_ROOT_OF', lambda platform: folder)  # P1: present = unjudged
-    refused('refused-store', gate_on, outside_file(tmp_path), 'qwen', privacy.current_store(), deny_settings)
+    monkeypatch.setattr(privacy, 'STORE_ROOT_OF', lambda platform: folder)
+
+    def unreadable(path):
+        raise OSError(5, 'Access is denied')
+    monkeypatch.setattr(honour, 'ATTRIBUTES_OF', unreadable)
+    store = privacy.current_store('win32')  # j325 T5: present, not honoured -> `untrusted`
+    assert store.reason == 'untrusted'
+    passed = gate_on(outside_file(tmp_path), 'qwen', store, deny_settings)  # S4: the local entry passes
+    assert (passed.level, passed.trust) == ('restricted', 'machine')
 
 
 # -- the gate: a trusted store (j325 shape) -------------------------------------------------------------------------
@@ -319,6 +327,40 @@ def test_gate_fields_carry_entry_billing(tmp_path, deny_settings, monkeypatch, b
     monkeypatch.setattr(store, 'trust_for_fields', lambda fields: seen.append(fields) or 'machine')
     passed = gate_on(outside_file(tmp_path), 'demo', store, deny_settings)
     assert seen == [passed.fields] and seen[0].billing == billing
+
+
+@pytest.mark.parametrize('before, after', [('key', 'plan'), ('plan', 'key')])
+def test_gate_needs_same_billing_as_store(tmp_path, deny_settings, monkeypatch, before, after):
+    from test_trust_store import entry, trusted_store
+
+    source = outside_file(tmp_path)
+    billing_setup(before)
+    fields, _ = private.resolve_entry('demo', 'openai', MODEL_ID, private._pi_models('openai'), None,
+                                      billing=before)
+    view = trusted_store(monkeypatch, tmp_path, trust=[entry(fields, 'machine')])
+    passed = gate_on(source, 'demo', view, deny_settings)
+    assert passed.fields == fields and fields.billing == before
+    billing_setup(after)
+    refused('refused-level', gate_on, source, 'demo', view, deny_settings)
+
+
+def test_resolve_entry_requires_explicit_plan_route_billing():
+    for provider in ('openai', 'openai-codex'):
+        data = {'providers': {provider: {'baseUrl': REMOTE, 'api': 'api', 'models': [{'id': MODEL_ID}]}}}
+        args = ('demo', provider, MODEL_ID, data, None)
+        for kwargs in ({}, {'billing': 'unknown'}, {'billing': None}):
+            with pytest.raises(private.PrivateRefused, match='unsupported billing'):
+                private.resolve_entry(*args, **kwargs)
+        assert private.resolve_entry(*args, billing='plan')[0].billing == 'plan'
+
+
+def test_local_only_cannot_grant_machine_to_plan(tmp_path, deny_settings, monkeypatch):
+    local_setup()
+    models = private.load_models(state())
+    models.entries['qwen'] = dataclasses.replace(models.entries['qwen'], billing='plan')
+    monkeypatch.setattr(private, 'load_models', lambda _: models)
+    for view in (ABSENT, TrustedStore('machine')):
+        refused('model-changed', gate_on, outside_file(tmp_path), 'qwen', view, deny_settings)
 
 
 def test_local_gate_uses_entry_billing_and_keeps_account(tmp_path, deny_settings, monkeypatch):
@@ -348,8 +390,9 @@ def test_bad_entry_billing_refused_before_trust(tmp_path, deny_settings, monkeyp
 def test_billing_swapped_before_claim_refused(tmp_path, deny_settings, monkeypatch, before, after):
     source = outside_file(tmp_path)
     billing_setup(before)
-    passed = gate_on(source, 'demo', TrustedStore('machine'), deny_settings)
-    prep = private.PrivateRunPrep(passed, argparse.Namespace(private=source, out=None, model='demo'))
+    store = TrustedStore('machine')
+    passed = gate_on(source, 'demo', store, deny_settings)
+    prep = private.PrivateRunPrep(passed, argparse.Namespace(private=source, out=None, model='demo'), store)
     monkeypatch.setattr(private, 'CONTEXT_FILES', ())  # no walk outside the fixture
     prep.check(state(), None)
     billing_setup(after)
@@ -380,7 +423,7 @@ def test_model_file_outside_run_folder_and_hashed(tmp_path, deny_settings):
     path, digest = private.write_model_file(tmp_path / 'agent', gated)
     assert path == tmp_path / 'agent' / 'models.json' and digest == hashlib.sha256(path.read_bytes()).hexdigest()
     assert json.loads(path.read_text(encoding='utf-8')) == gated.provider_object
-    prep = private.PrivateRunPrep(gated, private_args(source, out=str(tmp_path / 'out')))
+    prep = private.PrivateRunPrep(gated, private_args(source, out=str(tmp_path / 'out')), ABSENT)
     prep.check(state(), None)
     run_folder, agent = state() / 'private' / 'j7-1', state() / 'private' / 'j7-1.agent'
     assert prep.prepare(state(), 'j7-1') == {'agentDir': str(agent)}  # PF11: pi_argv reads it from the record
@@ -395,14 +438,15 @@ def test_model_file_outside_run_folder_and_hashed(tmp_path, deny_settings):
 def test_result_refused_for_file_mark_only(tmp_path):
     for marks in ((('/data/people.csv', 'restricted'),), (('*.csv', 'own'),)):
         root = marked(tmp_path, *marks)
-        assert 'mark its folder first' in refused('refused-out', private.result_dir, root / 'data' / 'people.csv', 'j7-1')
+        text = refused('refused-out', private.result_dir, root / 'data' / 'people.csv', 'j7-1', ABSENT)
+        assert 'mark its folder first' in text
     root = marked(tmp_path, ('/data/', 'own'), ('/data/sub/', 'restricted'))
-    assert private.result_dir(root / 'data' / 'people.csv', 'j7-1') == root / 'data' / 'pi-out' / 'j7-1'
-    assert private.result_dir(root / 'data' / 'sub' / 'x.csv', 'j7-1') == root / 'data' / 'sub' / 'pi-out' / 'j7-1'
+    assert private.result_dir(root / 'data' / 'people.csv', 'j7-1', ABSENT) == root / 'data' / 'pi-out' / 'j7-1'
+    assert private.result_dir(root / 'data' / 'sub' / 'x.csv', 'j7-1', ABSENT) == root / 'data' / 'sub' / 'pi-out' / 'j7-1'
     root = marked(tmp_path, ('/data/**', 'own'))
-    assert private.result_dir(root / 'data' / 'people.csv', 'j7-1') == root / 'data' / 'pi-out' / 'j7-1'
+    assert private.result_dir(root / 'data' / 'people.csv', 'j7-1', ABSENT) == root / 'data' / 'pi-out' / 'j7-1'
     source = outside_file(tmp_path)  # outside every project: F = its folder (P6)
-    assert private.result_dir(source, 'j7-2') == source.parent / 'pi-out' / 'j7-2'
+    assert private.result_dir(source, 'j7-2', ABSENT) == source.parent / 'pi-out' / 'j7-2'
 
 
 # -- through pi run -------------------------------------------------------------------------------------------------
@@ -545,13 +589,14 @@ def test_result_refused_inside_project_under_no_mark(tmp_path):
     """Review M1: inside a project (privacy.json or .git above), a path under no mark is refused (mark a folder
     first); outside every project its own folder holds the result (plan P6 rule 5)."""
     root = marked(tmp_path, ('/data/sub/', 'own'))
-    assert 'mark its folder first' in refused('refused-out', private.result_dir, root / 'data' / 'people.csv', 'j7-1')
+    text = refused('refused-out', private.result_dir, root / 'data' / 'people.csv', 'j7-1', ABSENT)
+    assert 'mark its folder first' in text
     repo = tmp_path / 'repo'
     (repo / '.git').mkdir(parents=True)
     (repo / 'x.csv').write_text('a\n1\n', encoding='utf-8')
-    refused('refused-out', private.result_dir, repo / 'x.csv', 'j7-1')
+    refused('refused-out', private.result_dir, repo / 'x.csv', 'j7-1', ABSENT)
     source = outside_file(tmp_path)
-    assert private.result_dir(source, 'j7-2') == source.parent / 'pi-out' / 'j7-2'
+    assert private.result_dir(source, 'j7-2', ABSENT) == source.parent / 'pi-out' / 'j7-2'
 
 
 @pytest.mark.parametrize('marker', ['CLAUDE.md', '.claude/settings.json', '.claude/rules/sessions.md'])
@@ -563,7 +608,8 @@ def test_result_refused_in_a_claude_project_without_git(tmp_path, marker):
     (folder / marker).write_text('x\n', encoding='utf-8')
     (folder / 'data').mkdir()
     (folder / 'data' / 'x.csv').write_text('a\n1\n', encoding='utf-8')
-    assert 'mark its folder first' in refused('refused-out', private.result_dir, folder / 'data' / 'x.csv', 'j7-1')
+    text = refused('refused-out', private.result_dir, folder / 'data' / 'x.csv', 'j7-1', ABSENT)
+    assert 'mark its folder first' in text
 
 
 def link_folder(link, target):
@@ -602,12 +648,12 @@ def test_result_through_link_judged_by_real_path(tmp_path):
     loose.mkdir()
     link_folder(loose / 'into', root / 'data')
     real = Path(os.path.realpath(root / 'data'))
-    assert private.result_dir(loose / 'into' / 'people.csv', 'j7-1') == real / 'pi-out' / 'j7-1'
+    assert private.result_dir(loose / 'into' / 'people.csv', 'j7-1', ABSENT) == real / 'pi-out' / 'j7-1'
     (root / 'notes').mkdir()
     (root / 'notes' / 'a.csv').write_text('a\n1\n', encoding='utf-8')
     link_folder(loose / 'notes', root / 'notes')
-    refused('refused-out', private.result_dir, loose / 'notes' / 'a.csv', 'j7-2')
+    refused('refused-out', private.result_dir, loose / 'notes' / 'a.csv', 'j7-2', ABSENT)
     (tmp_path / 'away').mkdir()
     (tmp_path / 'away' / 'b.csv').write_text('a\n1\n', encoding='utf-8')
     link_folder(root / 'data' / 'away', tmp_path / 'away')  # the reverse: lexically marked wins
-    assert private.result_dir(root / 'data' / 'away' / 'b.csv', 'j7-3') == root / 'data' / 'pi-out' / 'j7-3'
+    assert private.result_dir(root / 'data' / 'away' / 'b.csv', 'j7-3', ABSENT) == root / 'data' / 'pi-out' / 'j7-3'

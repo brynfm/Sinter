@@ -9,6 +9,7 @@ mark leaves it to another row. Store calls through sessions_store's own function
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 import outside_hook_core as core
@@ -17,6 +18,7 @@ import sessions_outside_rows as outside_rows
 import sessions_store as store
 from sessions_base import Refusal
 from sessions_coordination import _coordinator_from
+from sessions_high_water import inherit
 from sessions_store import Connection
 
 QUEUE_LOST = ('Taking {name} over would drop queued work {jobs} from the coordinator queue: nothing changed. Tell the '
@@ -90,6 +92,7 @@ def take_over(conn: Connection, folder: Path, project: Path, holder: dict, own: 
     NameBound with `bound_text`); refused -> Refusal, the transaction rolls back, nothing changed. Returns that `bound`
     (None: it had none) for the caller to put back when its own `bound` write or the commit fails."""
     old_row, new_row = holder['sessionId'], own['sessionId']
+    inherit(old_row, new_row, datetime.now(timezone.utc))  # rev 2.5 N5: fails -> raises, the takeover rolls back
     data = store.read_coordinator(conn)
     coordinator = _coordinator_from(data) if data is not None else None
     today = coordinator.day.id if coordinator is not None and coordinator.day is not None else None

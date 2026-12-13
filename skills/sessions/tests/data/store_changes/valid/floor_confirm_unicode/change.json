@@ -1,0 +1,37 @@
+{
+  "schema": "sinter-store-change/1",
+  "changes": [
+    {
+      "kind": "floor",
+      "project": "git:6328831cc39d004df79861c51a3c492aa74e1045",
+      "root": "C:\\Dev\\example",
+      "path": "docs/**",
+      "old": null,
+      "new": "restricted"
+    },
+    {
+      "kind": "floor",
+      "project": "git:6328831cc39d004df79861c51a3c492aa74e1045",
+      "root": "C:\\Dev\\example",
+      "path": "Aangifte \u00e9\u00e9n.pdf",
+      "old": null,
+      "new": "own"
+    },
+    {
+      "kind": "floor-root",
+      "project": "git:6328831cc39d004df79861c51a3c492aa74e1045",
+      "old": null,
+      "new": [
+        "C:\\Dev\\example"
+      ]
+    },
+    {
+      "kind": "floor",
+      "project": "git:6328831cc39d004df79861c51a3c492aa74e1045",
+      "root": "C:\\Dev\\example",
+      "path": "notes/",
+      "old": null,
+      "new": "personal"
+    }
+  ]
+}

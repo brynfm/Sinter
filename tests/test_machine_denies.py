@@ -1,0 +1,92 @@
+"""T21 templates, OS-backed reader parity and managed defaults. No profile or installed settings reads."""
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from helpers import World
+from sinterlib import admin_kit, placeholders as p, publish_checks
+
+ROOT = Path(__file__).resolve().parents[1]
+COMMON = ['Read(~/.claude/.credentials.json)', 'Read(~/.claude/history*)', 'Read({pi_state_rule}/private/**)',
+          'Read(~/.pi/agent/sessions/**)', 'Read({handoff_rule}/**)', 'Edit({high_water_rule}/**)']
+WINDOWS = ['Read({high_water_rule}/**)', 'Edit(**/.claude/privacy.json)', 'Edit(**/.sinter-project)']
+
+
+@pytest.mark.parametrize('system', ['windows', 'linux', 'linux-sandbox', 'macos', 'cloud'])
+def test_machine_denies_exact_strings(system):
+    kind = json.loads((ROOT / 'machines' / f'{system}.json').read_text(encoding='utf-8'))
+    if system == 'cloud':
+        assert kind['install'] == 'files' and not kind['settings']
+        return
+    lines = kind['settings']['permissions']['deny']
+    assert lines == COMMON + (WINDOWS if system == 'windows' else [])
+    values = {'pi_state_rule': '~/pi', 'handoff_rule': '//other/handoffs', 'high_water_rule': '~/high'}
+    assert p.unexpand(p.expand(lines, values), values) == lines
+    assert not set(p.PATH_PLACEHOLDERS).intersection(values)
+
+
+@pytest.mark.parametrize('system', ['windows', 'linux', 'macos'])
+def test_kit_defaults(system):
+    result = admin_kit._kit_deny(COMMON, system)
+    root = '~/AppData/Local' if system == 'windows' else '~/.local/state'
+    assert f'Edit({root}/sinter/high-water/**)' in result
+    assert (f'Read({root}/sinter/high-water/**)' in result) == (system == 'windows')
+    assert 'Read(~/.claude/sinter/pi-handoffs/**)' in result
+    assert not any('{' in line for line in result)
+
+
+@pytest.mark.parametrize('platform', ['win32', 'linux'])
+def test_high_water_rule_matches_reader(platform, tmp_path, monkeypatch):
+    reader = publish_checks._skill_module('outside_hook_high_water')
+    for module in (p, reader):
+        monkeypatch.setattr(module, 'PROFILE_DIR', lambda: tmp_path / 'profile')
+        monkeypatch.setattr(module, 'PASSWD_HOME', lambda: tmp_path / 'passwd')
+    home = tmp_path / 'different'
+    expected = reader.high_water_root(platform)
+    with monkeypatch.context() as scope:
+        scope.setattr(p.sys, 'platform', platform)
+        assert p.high_water_rule_value({'HOME': str(home)}) == p.rule_form(expected, home)
+
+
+@pytest.mark.parametrize('replace', [True, False])
+def test_an_ordinary_update_never_drops_a_recorded_extra_denial(tmp_path, replace):
+    world = World(tmp_path)
+    first = ['Read(~/example/**)', 'Edit(~/retained/**)']
+    world.shared({'permissions': {'deny': first}})
+    assert world.run('install', '--machine', 'home', '--apply')[0] == 0
+    world.shared({'permissions': {'deny': [first[0], 'Read(~/new/**)']}} if replace else {})
+    code, plan = world.run('install')
+    assert 'would remove a permission denial' in plan
+    assert world.run('install', '--apply')[0] != 0
+    assert world.settings()['permissions']['deny'] == first
+    world.shared({'permissions': {'deny': [*first, 'Read(~/new/**)']}})
+    assert world.run('install', '--apply')[0] == 0
+    assert world.settings()['permissions']['deny'] == [*first, 'Read(~/new/**)']
+
+
+def test_installed_notice_imports_its_own_high_water_reader(tmp_path):
+    world = World(tmp_path)
+    for module in (ROOT / 'sinterlib').glob('*.py'):
+        world.sinter_file('sinterlib/' + module.name, module.read_bytes())
+    names = ('outside_hook_high_water.py', 'outside_hook_core.py', 'outside_hook_privacy.py')
+    for name in names:
+        path = 'skills/sessions/skill/' + name
+        world.sinter_file(path, (ROOT / path).read_bytes())
+    assert world.run('install', '--machine', 'home', '--apply')[0] == 0
+    notice = world.claude / 'sinter/notice'
+    program = """
+import sys
+from pathlib import Path
+notice = Path.cwd()
+sys.path.insert(0, str(notice))
+from sinterlib import placeholders as p, publish_checks
+reader = publish_checks._skill_module('outside_hook_high_water')
+for name in ('outside_hook_high_water', 'outside_hook_core', 'outside_hook_privacy'):
+    assert Path(sys.modules[name].__file__).parent == notice / 'skills/sessions/skill'
+reader.PROFILE_DIR = reader.PASSWD_HOME = lambda: notice / 'sample'
+assert p.PROFILE_DIR() == p.PASSWD_HOME() == notice / 'sample'
+"""
+    subprocess.run([sys.executable, '-I', '-S', '-B', '-c', program], cwd=notice, check=True)

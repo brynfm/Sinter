@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "destinations": {
+    "69e4d83eef174e650cd92051d91b8c1068fc7864578e43f933701076f438b3d9": {
+      "level": "org",
+      "label": "OpenRouter",
+      "fields": {
+        "account": null,
+        "api": "openai-completions",
+        "baseUrl": "https://openrouter.ai:443/api/v1",
+        "harness": "pi",
+        "headers": [],
+        "keyless": false,
+        "provider": "openrouter",
+        "proxy": [
+          [
+            "https",
+            "http://proxy.example:3128"
+          ]
+        ],
+        "start": []
+      },
+      "confirmedAt": "2026-12-01T00:00:00Z"
+    }
+  }
+}

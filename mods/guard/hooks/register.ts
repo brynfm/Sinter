@@ -11,6 +11,7 @@ import { registerCap } from './cap.ts'
 import { registerWorktrees } from './worktrees.ts'
 import { registerLeftovers } from './leftovers.ts'
 import { commandOf, crashStreaks, shellCatch } from './crash.ts'
+import { guardPathsFile, guardPathsOf, judgePrivatePaths, type Listing } from './privatepaths.ts'
 
 const LOG_LINES = 50
 const streaks = crashStreaks()
@@ -59,13 +60,58 @@ const sessionCwd = async ($: EngineInterface, command: string): Promise<string |
   }
 }
 
+// A folder's entry names for G12's wildcard words; null: unreadable.
+const listing = async ($: EngineInterface, folder: string): Promise<Listing> => {
+  try {
+    const entries: unknown = await $.fs.list(folder)
+    if (!Array.isArray(entries)) return null
+    return entries.flatMap(entry => (typeof entry?.name === 'string' ? [entry.name as string] : []))
+  } catch {
+    return null
+  }
+}
+
+// G12 (privatepaths.ts, Ruling F8): the list sessions.py writes at `<CLAUDE_CONFIG_DIR or ~/.claude>/sinter/
+// guard-paths.json`. None or unreadable: off (`sessions.py check` says so); no JSON object: off, logged once per text
+// (fix 1, M7: the log keeps LOG_LINES). A wildcard that could meet a mark: its folders listed, judged again. macOS
+// folds case (fix 1, M6). A throw in the judgement itself reaches verdict's CRASH.
+let malformedLogged = ''
+const privateVerdict = async ($: EngineInterface, cwd: string | null, where: string | undefined, command: string, shell: Shell) => {
+  const file = guardPathsFile(await $.env.get('CLAUDE_CONFIG_DIR').catch(() => undefined), where)
+  if (file === null) return null
+  let text: string
+  try {
+    text = await $.fs.read(file)
+  } catch {
+    return null
+  }
+  const paths = guardPathsOf(text)
+  if (paths === null) {
+    if (malformedLogged !== `${file}\n${text}`) {
+      malformedLogged = `${file}\n${text}`
+      await log($, command, `guard G12: ${file} holds no JSON object; G12 off`)
+    }
+    return null
+  }
+  if (paths.marked.length + paths.writeProtected.length === 0) return null
+  const at = (raw: string | null | undefined) => (raw ? (absolute(raw) ?? undefined) : undefined)
+  const parsed = parse(command, shell, { cwd: at(cwd) ?? null, home: at(where) })
+  const fold = (await $.session.info().catch(() => undefined))?.platform === 'macos'
+  const first = judgePrivatePaths(parsed, command, paths, { shell, fold })
+  if (first === null || typeof first === 'string') return first
+  const listings = new Map<string, Listing>()
+  for (const folder of first.list) listings.set(folder, await listing($, folder))
+  return judgePrivatePaths(parsed, command, paths, { shell, fold, listings })
+}
+
 // Each disk piece fails open on its own (command.ts): no directory or no disk turns the git rules off, never the
 // python rule. A throw anywhere else is a bug in the check: CRASH, and the dispatch refuses the command (crash.ts).
 const verdict = async ($: EngineInterface, command: string, shell: Shell): Promise<string | null | typeof CRASH> => {
   try {
     const cwd = await sessionCwd($, command)
     const where = await rawHome($).catch(() => undefined)
-    return await judgeCommand(guardFs($), cwd, where, command, shell, error => log($, command, error))
+    const judged = await judgeCommand(guardFs($), cwd, where, command, shell, error => log($, command, error))
+    return judged ?? (await privateVerdict($, cwd, where, command, shell))
   } catch (error) {
     await log($, command, error)
     return CRASH

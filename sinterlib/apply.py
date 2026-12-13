@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 
 from sinterlib import config
 from sinterlib import plan as planning
-from sinterlib import proven
+from sinterlib import proven, store_hash
 from sinterlib import settings as owned_settings
 from sinterlib.adopt import ANTIGRAVITY_PATH_MARKS, _drop_skill, adopt, keep_local  # noqa: F401 (existing callers)
 from sinterlib.config import (CLAUDE, CLAUDE_MD, LOCAL, NO_GIT, SANDBOX_RULE, Refusal, local_list, machine_source,
@@ -425,6 +425,7 @@ def run(ctx, record, items: list, discard: list, now, sandbox: bool = False) -> 
     live = owned_settings.load(ctx.claude / 'settings.json') if with_settings else {}
     carried = _carried(ctx, stopped, live)
     version = sinter_version(ctx.sinter)
+    record.store_helper = store_hash.release_helper_hashes(ctx.sinter)  # R19 release hash, shared ref (T19, F6)
     out, folder, live_next = [], None, False  # live_next: the manifest is written, so live writes may follow
     at = ''  # what was being written when an OSError stopped the apply (D1)
     try:  # final M3: the backup and its manifest too; stopped there, the half folder goes (nothing live written)
