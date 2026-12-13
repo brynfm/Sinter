@@ -302,6 +302,53 @@ def test_provider_spend_counts_open_records(state):
     assert provider_spend(state, 'openai', NOW) == 0
 
 
+def test_omitted_legacy_cost_is_still_accepted(state):
+    write_record(state, 'j1-1', {'provider': 'fixture', 'private': True, 'state': 'done'})
+    assert reconcile(state, NOW) == ['j1-1']
+    assert read_ledger(state)[0]['costUsd'] == 0.0
+    assert provider_spend(state, 'fixture', NOW) == 0.0
+
+
+@pytest.mark.parametrize('amount', [10**400, float('inf'), float('-inf'), float('nan'), -1, True, None, 'fixture-value'])
+def test_malformed_cost_stops_reconciliation_and_spend_without_booking_zero(state, amount):
+    write_record(state, 'j1-1', {'provider': 'fixture', 'private': True, 'costUsd': amount, 'state': 'done'})
+    with pytest.raises(Refusal, match='invalid recorded cost'):
+        reconcile(state, NOW)
+    assert read_ledger(state) == []
+    with pytest.raises(Refusal, match='invalid recorded cost'):
+        provider_spend(state, 'fixture', NOW)
+    with pytest.raises(Refusal, match='invalid recorded cost'):
+        provider_spend(state, 'fixture', NOW, lines=[_end_line('j2-1', 'fixture', amount)], views=[])
+
+
+def test_private_status_survives_bad_cost_before_formatting(state, monkeypatch, capsys):
+    import sessions_pi as pi
+    import sessions_pi_run_local as local
+
+    monkeypatch.setattr(local, 'project_of', lambda *_: state.parent)
+    monkeypatch.setattr(local, 'settle', lambda *_: None)
+    write_record(state, 'j1-1', {'private': True, 'costUsd': 10**400, 'state': 'done', 'reason': 'fixture-text',
+                                 'project': 'fixture-path', 'testOutput': 'fixture-log'})
+    for key in ('j1-1', None):
+        assert pi._status(state.parent, {}, state, NOW, key) == 0
+        text = capsys.readouterr().out
+        assert 'invalid recorded cost' in text and 'fixture-' not in text and 'Pi run j1-1: done' in text
+        assert '$' not in text and read_ledger(state) == []
+
+
+def test_invalid_cost_does_not_crash_ordinary_status(state, monkeypatch, capsys):
+    import sessions_pi as pi
+    import sessions_pi_run_local as local
+
+    monkeypatch.setattr(local, 'project_of', lambda *_: state.parent)
+    monkeypatch.setattr(local, 'settle', lambda *_: None)
+    write_record(state, 'j1-1', {'state': 'done', 'costUsd': 10**400, 'model': 'ordinary'})
+    assert pi._status(state.parent, {}, state, NOW, 'j1-1') == 0
+    text = capsys.readouterr().out
+    assert 'invalid recorded cost' in text and 'Cost ?' in text and 'ordinary' in text
+    assert read_ledger(state) == []
+
+
 def test_reconcile_dead_run_once(state):
     pid, start = _me()
     dead_pid, dead_start = _dead()

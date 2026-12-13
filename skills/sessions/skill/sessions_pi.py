@@ -38,7 +38,8 @@ from sessions_pi_land import VERDICTS, caller_ids, run_clean, run_diff, run_land
 from sessions_pi_session import add_session_parser, run_session
 from sessions_pi_models import (PLAN_ROUTE_UNVERIFIED, add_models_parser, auth_check, native_plan_route,
                                 plan_caps_refusal, run_models)
-from sessions_pi_private import REFUSED_VERBS, WANTS, prepare_private, refuse_verb, status_lines
+from sessions_pi_private import (REASONS, REFUSED_VERBS, WANTS, _count as _private_count, prepare_private,
+                                 refuse_verb, status_lines)
 from sessions_pi_state import (ENDED_STATES, RUNNER_GONE, RUNS_FOLDER, TIERS, RunView, claim_run, end_run_forced,
                                load_models, read_run, reconcile, runs, start_lock, state_dir,
                                write_record)
@@ -139,7 +140,10 @@ def run_pi(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Nam
     if args.pi_verb in REFUSED_VERBS:  # D23: nothing of a private run is handed to Claude
         refuse_verb(state, args.pi_verb, args.run)
     if args.pi_verb == 'run':
-        return _run(root, env, now, state, args, prepare_private(root, env, args, state) if args.private else None)
+        if args.private is not None and not args.private.strip():
+            raise Refusal('--private needs a nonblank source path.')
+        prep = prepare_private(root, env, args, state) if args.private is not None else None
+        return _run(root, env, now, state, args, prep)
     if args.pi_verb == 'status':
         return _status(root, env, state, now, args.run)
     if args.pi_verb == 'stop':
@@ -515,14 +519,34 @@ def _one_line(value: object) -> str:
 def _cost_text(record: Mapping[str, Any]) -> str:
     """A run's cost as status prints it: USD; a plan run (j484 M6) its token count, never dollars."""
     if record.get('billing') != 'plan':
-        return f'${float(record.get("costUsd") or 0):.4f}'
+        try:
+            return f'${sessions_pi_state.recorded_cost(record):.4f}'
+        except Refusal:
+            return '?'
     tokens = record.get('tokens')
     counts = tokens.values() if isinstance(tokens, dict) else ()
     total = sum(count for count in counts if isinstance(count, int) and not isinstance(count, bool))
     return f'plan (no dollars): {total} tokens'
 
 
-def summary(view: RunView) -> str:
+def _private_cost(record: Mapping[str, Any]) -> str:
+    """Only runner counts and finite amounts. Damaged evidence is not a zero bill."""
+    billing = record.get('billing', 'key')
+    if billing == 'plan':
+        tokens = record.get('tokens')
+        if not isinstance(tokens, dict) or not tokens or any(
+                key not in sessions_pi_runner.TOKEN_KEYS or type(count) is not int or count < 0
+                for key, count in tokens.items()):
+            return 'plan (no dollars): ? tokens'
+    elif billing != 'key' or 'costUsd' not in record:
+        return '?'
+    try:
+        return _cost_text(record)
+    except ValueError:  # the sum of parseable token counts can exceed Python's integer text limit
+        return 'plan (no dollars): ? tokens'
+
+
+def summary(view: RunView, *, listing: bool = False) -> str:
     """A run as the waiter and `pi status RUN` print it: status, cost, rounds, tests, branch, commit, report; a private
     run's hand-over fields."""
     record = view.record
@@ -530,18 +554,30 @@ def summary(view: RunView) -> str:
     if status not in ENDED_STATES:  # live: its stage; else not yet reconciled (lock busy): never its stored state
         status = ('running' if 'runnerPid' in record else 'starting') if view.live else RUNNER_GONE
     reason = record.get('reason')
-    lines = [f'Pi run {view.run}: {status}' + (f' ({_one_line(reason)})' if reason else '') + '.',
-             f'Cost {_cost_text(record)} ({record.get("model")}, {record.get("provider")}, '
+    # D23: project paths, model labels and clone fields never enter either private display.
+    if record.get('private', False) is not False:
+        if reason and reason not in REASONS:
+            reason = sessions_pi_state.PRIVATE_FAILED
+        title = f'Pi run {view.run}: {status}' + (f' ({reason})' if reason else '') + '.'
+        cost_text = _private_cost(record)
+        if listing:
+            return f'{title} Private, {cost_text}.'
+        tier = record.get('tier') if record.get('tier') in TIERS else '?'
+        counts = f'rounds {_private_count(record.get("rounds"))}; turns {_private_count(record.get("turns"))}.'
+        return '\n'.join([title, f'Cost {cost_text} (private, {tier}); {counts}', *status_lines(record)])
+
+    title = f'Pi run {view.run}: {status}' + (f' ({_one_line(reason)})' if reason else '') + '.'
+    if listing:
+        return (f'{title} Job {record.get("job")}, {record.get("model")}, '
+                f'{_cost_text(record)}, {record.get("project")}.')
+    lines = [title, f'Cost {_cost_text(record)} ({record.get("model")}, {record.get("provider")}, '
              f'{record.get("tier")}); rounds {record.get("rounds", 0)}; turns {record.get("turns", 0)}.']
     if 'testExit' in record:
         lines.append(f'Tests: exit {record["testExit"]}, output {record.get("testOutput")}.')
-    if not record.get('private'):  # D23: a private run has no clone, branch or commit
-        lines.append(f'Branch {record.get("branch")} in {record.get("clone")}'
-                     + (f'; commit {record["commit"]}.' if record.get('commit') else '; no commit.'))
+    lines.append(f'Branch {record.get("branch")} in {record.get("clone")}'
+                 + (f'; commit {record["commit"]}.' if record.get('commit') else '; no commit.'))
     if record.get('report'):
         lines.append(f'Report {OUTSIDE}: pi report {view.run} ({record["report"]}).')
-    if record.get('private'):  # D23: the hand-over's code-made fields, all Claude gets (final I1)
-        lines.extend(status_lines(record))
     return '\n'.join(lines)
 
 
@@ -581,8 +617,7 @@ def _status(root: Path, env: Mapping[str, str], state: Path, now: datetime, run:
     if not views:
         print('No Pi runs on this machine yet.')
     for view in views:
-        print(summary(view).split('\n', 1)[0] + f' Job {view.record.get("job")}, {view.record.get("model")}, '
-              f'{_cost_text(view.record)}, {view.record.get("project")}.')
+        print(summary(view, listing=True))
     return 0
 
 

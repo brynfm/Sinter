@@ -704,9 +704,13 @@ def _month_of(stamp: object) -> tuple[int, int] | None:
     return _month(moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc))
 
 
-def _cost(data: Mapping[str, Any]) -> float:
-    value = data.get('costUsd')
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else 0.0
+def recorded_cost(data: Mapping[str, Any]) -> float:
+    """A missing cost precedes the runner's first update. Never turn a damaged amount into zero spend."""
+    value = data.get('costUsd', 0)
+    # Compare before converting. A large JSON integer can overflow float() and even math.isfinite().
+    if type(value) not in (int, float) or not 0 <= value <= sys.float_info.max:
+        raise Refusal('Pi has an invalid recorded cost. Check the run and ledger before continuing.')
+    return float(value)
 
 
 def _ended(lines: list[dict[str, Any]]) -> set[object]:
@@ -732,7 +736,7 @@ def provider_spend(state: Path, provider: str, now: datetime, views: list[RunVie
     a caller totalling many providers reads them once."""
     lines = read_ledger(state) if lines is None else lines
     month = _month(now)
-    total = sum(_cost(line) for line in _first_ends(lines) if line.get('provider') == provider
+    total = sum(recorded_cost(line) for line in _first_ends(lines) if line.get('provider') == provider
                 and line.get('billing') != 'plan' and _month_of(line.get('at')) == month)  # j484: plan = no USD
     ended = _ended(lines)
     if views is None:
@@ -740,7 +744,7 @@ def provider_spend(state: Path, provider: str, now: datetime, views: list[RunVie
                    and (result := _run_data(state, run)) is not None and result[0] is not None)
     else:
         records = ((view.run, view.record) for view in views)
-    return total + sum(_cost(record) for run, record in records if run not in ended
+    return total + sum(recorded_cost(record) for run, record in records if run not in ended
                        and record.get('provider') == provider and record.get('billing') != 'plan')
 
 
@@ -775,7 +779,7 @@ def reconcile(state: Path, now: datetime) -> list[str]:
             append_ledger(state, {'kind': 'end', 'run': view.run, 'job': record.get('job'),
                                   'project': record.get('project'), 'model': record.get('model'),
                                   'provider': record.get('provider'), 'tier': record.get('tier'),
-                                  'costUsd': _cost(record), 'status': status, 'reason': reason, 'at': at,
+                                  'costUsd': recorded_cost(record), 'status': status, 'reason': reason, 'at': at,
                                   **({'billing': 'plan'} if record.get('billing') == 'plan' else {})})
             if not finished and record.get('state') != 'unreadable':
                 write_record(state, view.run, {**record, 'state': status, 'reason': reason, 'ended': _stamp(now)})

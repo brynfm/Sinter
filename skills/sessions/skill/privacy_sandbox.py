@@ -57,6 +57,11 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
+def _invalid_constant(value: str) -> None:
+    """The JSON decoder otherwise permits NaN and signed infinity anywhere in a settings file."""
+    raise ValueError('Invalid JSON number')
+
+
 def _enabled_in(path: Path) -> bool:
     """Missing settings are neutral. Unreadable files or ambiguous sandbox settings count as on."""
     try:
@@ -66,7 +71,8 @@ def _enabled_in(path: Path) -> bool:
     except OSError:
         return True
     try:
-        data = json.loads(path.read_bytes().decode('utf-8'), object_pairs_hook=_unique_object)
+        data = json.loads(path.read_bytes().decode('utf-8'), object_pairs_hook=_unique_object,
+                          parse_constant=_invalid_constant)
     except (OSError, ValueError, RecursionError):
         return True
     if not isinstance(data, dict):
