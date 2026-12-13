@@ -27,24 +27,20 @@ description: Public web site or web app for many users: TypeScript, typecheck, u
 - [stripe-connect](../pieces/stripe-connect.md): marketplace payments held until release (optional)
 - [pwa](../pieces/pwa.md): install + offline, when users return to it as an app (suggested, optional)
 
-## Sessions
+## Roles
 
-A map to propose from; each opens when its first real work arrives. Backup, tests, security: every project (`/sessions suggest`).
-Tried: a public marketplace web app's design phase (2026-11) ran architect, frontend, backend, tests, security, brand.
+These roles build on the project’s core team. Reuse a role that already covers the work. Open a session for an additional role when its first work arrives.
 
-- architect (tried): stack decision and the design across sessions: seams, each domain's questions, exit gate, build
-  hand-off. Not building pieces, not pacing. Opens: first stack or cross-domain design decision. Crossed hand-backs
-  -> a short follow-up to each naming the other's record and commit (2026-11).
-- frontend (tried): pages, components, design tokens, i18n UI. Not APIs, domain logic or database. Opens: first real page.
-- backend (tried): APIs, business logic, jobs; while one design owns them, also the database layer, payments and
-  sign-in. Opens: first API past a stub.
-- auth (suggested): only once sign-in outgrows backend: sign-in, sessions, permissions. Builds them; the security session audits them. Opens: first login.
-- database (suggested): only once data work outgrows backend: schema, migrations, query cost, data fixes. Not business logic. Opens: first migration on data that matters.
-- tests (tried): test map, tiers and budget, gate scripts, backup plan. Not feature code. Opens: with the design.
-- security (tried): threat model and acceptance list at design time, audit plan per trust boundary, audits later;
-  findings to their owners. Not fixes. Opens: with the design, before code.
-- brand (tried): name viability, trademark and name-clash research, domains, handles. Not page copy or code. Opens:
-  only when a name is at stake.
+A public marketplace project used architect, frontend, backend, tests, security and brand during design (2026-11).
+
+- architect (tried): leads the stack recommendation and design across roles, including interfaces, open questions, acceptance checks and the handoff to builders. For a shared change, give each role the other role's record and commit (2026-11). Opens: first stack or cross-domain design decision.
+- frontend (tried): owns pages, components, design tokens and localised UI. Opens: first real page.
+- backend (tried): owns APIs, business logic and jobs. It can also cover the database, payments and sign-in while they share one design. Opens: first API beyond a stub.
+- auth (suggested): takes over sign-in, user sessions and permissions once they outgrow backend. Security audits the implementation. Opens: first login that needs a separate owner.
+- database (suggested): takes over schema, migrations, query cost and data repairs once they outgrow backend. Opens: first migration on important data that needs a separate owner.
+- tests (tried): owns the test map, tiers, budget and gate scripts. The backup role owns the backup plan. Builders own their feature tests. Opens: with the design.
+- security (tried): defines the threat model and acceptance checklist during design, plans audits for each trust boundary and reports findings to the responsible roles. Opens: with the design, before code.
+- brand (tried): researches name viability, trademarks, name clashes, domains and handles. Opens: only when a name is at stake.
 
 ## Tools
 

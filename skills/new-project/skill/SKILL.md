@@ -178,8 +178,8 @@ design document.
    confidential: the row and notes name paths only, never content.
 6. **Sessions and board:** the agreement and the coordinator exist since step 1. Now the project part, drafted from
    the design document: `sessions.py setup --project-part FILE` (first fill of an empty project part). Then `/sessions
-   suggest`, in one message: the core sessions (coordinator, project manager, tests, security, backup; workspace
-   style: one set for the folder) plus the stack's `## Sessions` roles with work now, each with its name and
+   suggest`, in one message: the core roles (coordinator, project manager, tests, security, backup; workspace
+   style: one set for the folder) plus the stack's `## Roles` with work now (`## Sessions` in older stacks). Give each a name and
    starter prompt. The default is all of them; no "one session with agents", "start small" or "later" for a core
    role. The user may decline a role, never the coordinator: `sessions.py decline <role>` records it; `ready` shows
    it; never offered again unless the user asks. Asked for one session with agents: say what it loses (the README

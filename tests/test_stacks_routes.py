@@ -29,6 +29,7 @@ def test_no_skill_reads_stacks_index_directly():
 
 def test_the_detector_flags_stacks_paths_only():
     assert direct_reads("the stacks skill's `INDEX.md` picks the stack")
+    assert direct_reads('stacks skill, `stacks/<name>.md`, `## Roles`')
     assert direct_reads('stacks skill, `stacks/<name>.md`, `## Sessions`')
     assert direct_reads('read skills/stacks/skill/stacks/local-data-web-app.md')
     assert direct_reads('read ~/.claude/skills/stacks/stacks/x.md')

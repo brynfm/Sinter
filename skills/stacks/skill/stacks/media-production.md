@@ -32,10 +32,10 @@ description: Trailers, stills and carousels for a project's audience: shots as d
 - Optional: [editor-python-recipes](../pieces/editor-python-recipes.md) under the shot capture.
 - Optional: [blender-recipes](../pieces/blender-recipes.md) for stills and turntables from models.
 
-## Sessions
+## Roles
 
-- media (suggested): cut lists, stills, review page, references; reads the source project read-only.
-- source project's session (suggested): owns the shot-capture recipe and runs it on a handover from media; frames to the media project's capture folder.
+- media (suggested): owns cut lists, stills, the review page and references. Uses approved read-only source material.
+- capture (suggested): the source project's role owns and runs the capture recipe. Route any handoff through both project coordinators and the required access checks. Keep projects separate if no approved route is available.
 
 ## Tools
 

@@ -34,14 +34,14 @@ description: Desktop app for the user: proven only as a local web app in the bro
 - [tauri](../pieces/tauri.md): web-view shell, Rust core (suggested, optional)
 - [electron](../pieces/electron.md): web-view shell with own Chromium (suggested, optional)
 
-## Sessions
+## Roles
 
-A map to propose from; each opens when its first real work arrives. Backup, tests, security: every project (`/sessions suggest`).
+These roles build on the project’s core team. Reuse a role that already covers the work. Open a session for an additional role when its first work arrives.
 
-- core (tried): pipeline, profiles, tuning window, gates, specs and plans. Not hardware or models. Opens: at the start.
-- hardware (tried): one device or sensor: protocol, firmware side, bring-up. Not the pipeline. Opens: first device work beyond a stub.
-- model (tried): datasets, training, evaluation, inference crate. Not plugging it in. Opens: the app trains its own model.
-- site (tried): website and store pages. Not the app. Opens: the app ships to others.
+- core (tried): owns the pipeline, profiles, tuning window, gates, specs and plans. Opens: at the start.
+- hardware (tried): owns the protocol, firmware and setup for a device or sensor. Opens: first device work beyond a stub.
+- model (tried): owns datasets, training, evaluation and inference. Core handles integration. Opens: the app trains its own model.
+- site (tried): owns the website and store pages. Opens: the app ships to others.
 
 ## Tools
 

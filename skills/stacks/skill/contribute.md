@@ -7,15 +7,14 @@ out.
 An organisation entry, or a lesson about one, is the organisation's: never an issue on Sinter (`org` in the index marks
 them). Offer to note it in the organisation's own repo; the user's call.
 
-When: the user asks ("contribute this project's pieces to stacks", its sessions too), or the contribute rule offers
+When: the user asks ("contribute this project's pieces to stacks", its roles too), or the contribute rule offers
 it (installed only where the person said yes at install).
 
 1. Read the project's own records: README, CLAUDE.md, dependency files, decision records (grep first; at most 150
    lines a read). Run `python "${CLAUDE_SKILL_DIR}/stacks.py" index` and `show` the entries the project overlaps.
 2. List the candidates to the user in one message, one line each: new piece, new lesson (for which entry),
    correction, new stack, tools for a stack (a skill, plugin or mod that helped or failed: what for, how long),
-   sessions for a stack (from `sessions.py` notes: roles that kept their context and earned
-   it; one a job could have held, leave out). The user picks. A pick in step 2 is not a yes to post.
+   roles for a stack (use `sessions.py` notes to identify ongoing responsibilities across jobs and sessions). The user picks. A pick in step 2 is not a yes to post.
 3. Rules for every field, the title included:
    - Strip: host names, URLs, IP addresses, file paths, repository or branch names,
      internal product, team or system names, internal packages or libraries, table or field names, customer or
@@ -30,7 +29,7 @@ it (installed only where the person said yes at install).
 4. Per pick, write the body, already stripped, to a file: `<sinter>/issues/<YYYY-MM-DD>-stacks-<short>.md`
    (`<sinter>` = the Sinter folder on this machine, the one holding `sinter.py`; the folder is gitignored). Shape:
 
-       # stacks: <new piece|lesson|correction|new stack|tools for <stack>|sessions for <stack>>: <name>
+       # stacks: <new piece|lesson|correction|new stack|tools for <stack>|roles for <stack>>: <name>
        Realm:
        Piece (version used):
        Project: <generic description>, machine <its --machine name>, in use since <month>, scale <rough band>
@@ -40,8 +39,8 @@ it (installed only where the person said yes at install).
        Went wrong, and the fix:
        Pick it again? <yes or no, and why>
 
-   Sessions: Piece = each role, generic name, what it owned and did not; Went well = what it held that a job could
-   not; Went wrong = a role too narrow, or never used.
+   For a role, give its generic name and responsibilities. Describe why the project needed continuity across
+   tasks. Flag roles that became too narrow or never found work. Leave out account, session and agent identifiers.
 
 5. Check the file against step 3 yourself. Print the title and body exactly as in the file, with the account it
    would post as (step 6), and post only on their yes to that print. A change the user asks for: edit the file and

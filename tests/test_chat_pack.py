@@ -777,7 +777,7 @@ STACKS_EXCLUDED = {'stacks/claude-tooling.md', 'pieces/shared-tree-sessions.md',
                    'pieces/dash.md', 'pieces/plotly.md', 'pieces/clientside-js-module.md',
                    'pieces/design-tokens-mirror.md', 'pieces/thin-callbacks-pure-core.md',
                    'pieces/local-model-runners.md'}  # + contribute, integrate
-SESSIONS_KEPT = {'stacks/dashboard.md', 'stacks/presentation.md', 'stacks/recurring-report.md'}
+ROLES_KEPT = {'stacks/dashboard.md', 'stacks/presentation.md', 'stacks/recurring-report.md'}
 
 
 def test_stacks_packs_every_entry_but_the_excluded(real):
@@ -790,9 +790,10 @@ def test_stacks_packs_every_entry_but_the_excluded(real):
     assert packed == source - STACKS_EXCLUDED
     for name in ('contribute.md', 'integrate.md'):
         assert f'skills/stacks/{name}' not in files
-    for path in packed:  # a stack's sessions are Sinter's /sessions map, but for the office stacks one chat Project each
-        holds = bool(re.search(r'(?m)^## Sessions', files[f'skills/stacks/{path}'].decode('utf-8')))
-        assert holds == (path in SESSIONS_KEPT), path
+    for path in packed:  # Office stacks retain the responsibility for one chat Project per output.
+        text = files[f'skills/stacks/{path}'].decode('utf-8')
+        assert not re.search(r'(?m)^## Sessions$', text), path
+        assert bool(re.search(r'(?m)^## Roles$', text)) == (path in ROLES_KEPT), path
     dropped = {entry['source']: entry['why'] for entry in manifest['skills']['stacks']['files']
                if entry['action'] == 'drop'}
     for name in STACKS_EXCLUDED | {'contribute.md', 'integrate.md'}:

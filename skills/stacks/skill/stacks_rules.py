@@ -8,7 +8,7 @@ STATUSES = {'proven', 'tried', 'suggested', 'gap'}
 KEYS = {'name', 'kind', 'realm', 'status', 'proven_by', 'description'}
 SECTIONS = {
     'piece': ['## Pick it when', '## Pros', '## Cons', '## Lessons', '## Proven by', '## Instead'],
-    'stack': ['## Pick it when', '## Not for', '## Pieces', '## Sessions', '## Tools', '## Proven by', '## Gaps'],
+    'stack': ['## Pick it when', '## Not for', '## Pieces', '## Roles', '## Tools', '## Proven by', '## Gaps'],
 }
 MACHINE_PATH = re.compile(r'(?<![A-Za-z])[A-Za-z]:[\\/]|/home/|Users/')  # a drive letter, not a URL's scheme
 ROLE = re.compile(r'^- [^(\n]+ \((proven|tried|suggested)\): ', re.MULTILINE)
@@ -84,11 +84,11 @@ def _pieces_problems(body: str) -> list[str]:
     return [] if linked_names(section(body, '## Pieces')) else ['Pieces: a stack links at least one piece']
 
 
-def _stack_lines_problems(body: str) -> list[str]:
+def _stack_lines_problems(body: str, heading: str) -> list[str]:
     problems = []
-    sessions = [line for line in section(body, '## Sessions').splitlines() if line.startswith('- ')]
-    if not sessions or not all(ROLE.match(line) for line in sessions):
-        problems.append('Sessions: each line is "- role (proven|tried|suggested): ..."')
+    roles = [line for line in section(body, heading).splitlines() if line.startswith('- ')]
+    if not roles or not all(ROLE.match(line) for line in roles):
+        problems.append('Roles: each line is "- role (proven|tried|suggested): ..."')
     tools = [line for line in section(body, '## Tools').splitlines() if line.startswith('- ')]
     if not tools or not all(TOOL.match(line) for line in tools):
         problems.append('Tools: each line is "- tool (proven|tried|suggested|declined[, YYYY-MM]): ..."')
@@ -103,10 +103,14 @@ def structural_problems(fields: dict, body: str, stem: str, folder: str) -> list
     kind = fields.get('kind')
     if kind in SECTIONS:
         found = re.findall(r'^## .*$', body, re.MULTILINE)
-        if found != SECTIONS[kind]:
+        # Accept the original heading in older organisation stacks. Preserve the exact order and reject both.
+        expected = SECTIONS[kind]
+        if kind == 'stack' and '## Sessions' in found:
+            expected = ['## Sessions' if title == '## Roles' else title for title in expected]
+        if found != expected:
             problems.append(f'sections: expected {", ".join(SECTIONS[kind])}; found {", ".join(found) or "none"}')
         elif kind == 'stack':
-            problems.extend(_stack_lines_problems(body))
+            problems.extend(_stack_lines_problems(body, '## Sessions' if '## Sessions' in found else '## Roles'))
     if kind == 'stack':  # whatever the section order, a stack links a piece
         problems.extend(_pieces_problems(body))
     return problems

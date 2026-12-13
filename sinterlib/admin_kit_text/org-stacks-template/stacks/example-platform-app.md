@@ -20,13 +20,15 @@ description: Example only: a web app your organisation builds on its own platfor
 
 - [example-cluster-deploy](../pieces/example-cluster-deploy.md): how the app reaches the cluster.
 
-## Sessions
+## Roles
 
-- one session per part (suggested): replace with how work on this stack is split.
+Describe the work each project role owns. Multiple sessions can support a role, with one active at a time.
+
+- application (suggested): replace with a responsibility the project needs across tasks.
 
 ## Tools
 
-- your deploy command (suggested): replace with the tools a session should use here.
+- your deploy command (suggested): replace with the tools each role needs.
 
 ## Proven by
 

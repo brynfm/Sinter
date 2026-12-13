@@ -50,12 +50,17 @@ def test_stack_pieces_resolve():
             assert (SKILL / folder / f'{name}.md').is_file(), f'{path.name}: {name}'
 
 
-def test_each_stack_proposes_sessions_each_marked_by_its_proof():
+def test_each_stack_proposes_roles_each_marked_by_its_proof():
     # j21: a role says how far it is proven, as an entry does; every line under the map is a role.
     for path in sorted((SKILL / 'stacks').glob('*.md')):
         _, body = read_front(path)
-        lines = [line for line in section(body, '## Sessions').splitlines() if line.startswith('- ')]
+        assert '\n## Sessions\n' not in body
+        lines = [line for line in section(body, '## Roles').splitlines() if line.startswith('- ')]
         assert lines and all(ROLE.match(line) for line in lines), path.name
+        if path.stem in {'claude-tooling', 'local-data-web-app', 'local-desktop-app', 'public-web-site',
+                         'unreal-multiplayer-game'}:
+            # The coordinator checks role triggers against the day's work at the weekly survey.
+            assert all(line.partition(' Opens: ')[2].strip() for line in lines), path.name
 
 
 def test_each_stack_names_its_tools_each_marked_by_its_proof():
@@ -74,10 +79,11 @@ def test_contribute_and_integrate_take_tools():
     assert 'tools for <stack>' in contribute and '## Tools' in integrate and '`declined`' in choose
 
 
-def test_contribute_and_integrate_take_sessions():
+def test_contribute_and_integrate_take_roles():
     contribute = (SKILL / 'contribute.md').read_text(encoding='utf-8')
     integrate = (SKILL / 'integrate.md').read_text(encoding='utf-8')
-    assert 'sessions for <stack>' in contribute and '## Sessions' in integrate
+    assert 'roles for <stack>' in contribute and '## Roles' in integrate
+    assert 'sessions for <stack>' in integrate  # accept issues written by the earlier template
 
 
 def test_integrate_reads_issue_text_as_outside_data():
@@ -150,7 +156,7 @@ def test_office_entries():
         _, body = read_front(SKILL / 'stacks' / f'{stack}.md')
         assert sorted(PIECE_LINK.findall(section(body, '## Pieces'))) == pieces, stack
         assert re.search(r'(?m)^- Fallback', body), stack  # A50: a surface without the artifact type
-        assert 'one chat Project per output' in section(body, '## Sessions'), stack
+        assert 'one chat Project per output' in section(body, '## Roles'), stack
     _, dashboard = read_front(SKILL / 'stacks/dashboard.md')
     _, presentation = read_front(SKILL / 'stacks/presentation.md')
     assert 'offline HTML dashboard' in section(dashboard, '## Gaps')

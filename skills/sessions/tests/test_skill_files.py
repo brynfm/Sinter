@@ -198,15 +198,15 @@ def test_suggest_md_names_the_tests_session_and_the_testing_skill():
     assert '`tests` session' in suggest and '`testing` skill' in suggest and '.claude/tests.json' in suggest
 
 
-def test_suggest_md_gives_a_workspace_one_core_session_set_and_one_coordinator():
-    # j224 (owner 2026-11-29): Style: workspace = one tests, security and backup session for the whole folder.
+def test_suggest_md_gives_a_workspace_one_core_role_set_and_one_coordinator():
+    # j224 (owner 2026-11-29): Style: workspace shares the tests, security and backup roles across the folder.
     suggest = ' '.join(text('suggest.md').split())
-    assert '`Style: workspace` = one session of each for the whole folder, covering every repository' in suggest
+    assert '`Style: workspace` = one of each role for the whole folder, covering every repository' in suggest
     assert '`docs/security/audit-plan.md`, `docs/backup.md`)' in suggest and 'from inside each repository' in suggest
-    assert 'the machine record stays per machine' in suggest and 'the core set is the folder' in suggest
+    assert 'the machine record stays per machine' in suggest and 'The folder shares a core team.' in suggest
     # j387 final review I2: the workspace's pm is a core session like the others (R1, R3), never the coordinator
     assert 'one coordinator serves the whole folder' in suggest and 'also acting as project manager' not in suggest
-    assert 'a project with little work is one session in its space' in suggest
+    assert 'a project with little work has one building role in its space' in suggest
 
 
 def test_suggest_md_says_once_that_a_workspace_starter_prompt_names_the_repositories():
@@ -552,13 +552,15 @@ def test_suggest_md_gives_a_new_repo_the_core_set_and_the_coordinator_first():
     suggest = ' '.join(text('suggest.md').split())
     assert 'A new or young repo: the core set from the start (coordinator, project manager, tests, security, backup)' in suggest
     assert 'The coordinator comes first in every project and is never trimmed' in suggest
+    assert 'Only the user can decline it.' in suggest
+    assert 'project role, one active at a time' in text('SKILL.md')
     assert 'right after setup (always: the full set is the default)' in suggest  # j387 2b: was "new-project: always"
     assert 'one session, no coordinator' not in suggest and 'about 3 or more sessions' not in suggest
 
 
 def test_suggest_md_sizes_a_new_repo_from_the_design_documents_first_build():
     suggest = ' '.join(text('suggest.md').split())
-    assert "a building session per feature area in the design document's first build" in suggest
+    assert "a building role per feature area in the design document's first build" in suggest
     assert 'a new repo has no commits to size them by' in suggest
     assert "the project manager's starter prompt names `docs/design/design.md` under Read first" in suggest
     assert 'when the document is theirs' in suggest
@@ -719,7 +721,7 @@ def test_onboarding_runs_each_fix_in_its_own_session_and_stops_early_from_new_pr
         assert line in onboarding, line
 
 
-def test_suggest_md_keeps_core_roles_as_sessions_and_sizes_building_sessions_only():
+def test_suggest_md_keeps_core_roles_with_their_own_sessions_and_sizes_building_roles_only():
     # j387 2b (R1, R3; softening audit items 3, 7, 9, 10): the context-builds-up test is for stack and domain roles
     # only; a one-session project is a declined set, not a normal case; the user declines, never trims.
     suggest = ' '.join(text('suggest.md').split())
@@ -727,9 +729,11 @@ def test_suggest_md_keeps_core_roles_as_sessions_and_sizes_building_sessions_onl
                  'One session and no `docs/backup.md`', 'One session and no `.claude/tests.json`',
                  'One session in the project: that session leads', 'Propose opening those only'):
         assert gone not in suggest, gone
-    for line in ('Stack and domain roles only: a role = a session when its context builds up',
-                 'Core roles (coordinator, project manager, tests, security, backup) are sessions always, never an '
-                 'agent instead', 'core set and stack roles are never sized by commits',
+    assert 'a role = a session' not in suggest.lower()
+    for line in ('`## Roles`, or `## Sessions` in older stacks', 'one active at a time',
+                 'Add a stack or domain role when its context builds up',
+                 'Core roles (coordinator, project manager, tests, security, backup) always need their own sessions.',
+                 'Agents may assist them.', 'core set and stack roles are never sized by commits',
                  'the user may decline any (`sessions.py decline <role>`)', 'Workspace style only:',
                  "the first build's areas count as work now", 'Backup declined', 'Tests declined'):
         assert line in suggest, line

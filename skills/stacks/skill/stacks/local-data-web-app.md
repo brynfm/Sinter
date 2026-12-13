@@ -39,14 +39,14 @@ description: Python + Dash app served on localhost: data, charts, tables, one us
 - [mcp-thin-adapter](../pieces/mcp-thin-adapter.md): typed access for sessions, a third adapter over the core (optional)
 - [encrypted-archive-backup](../pieces/encrypted-archive-backup.md): data and secrets git does not hold (optional)
 
-## Sessions
+## Roles
 
-A map to propose from; each opens when its first real work arrives. Backup, tests, security: every project (`/sessions suggest`).
+These roles build on the project’s core team. Reuse a role that already covers the work. Open a session for an additional role when its first work arrives.
 
-- core (suggested): calculations and domain logic, golden numbers. Not callbacks or layouts. Opens: first calculation people rely on.
-- GUI (suggested): pages, callbacks, charts, tokens. Not calculations. Opens: pages pass a handful.
-- data (suggested): intake, schema, migrations, storage upkeep. Opens: first outside data feed.
-- services (suggested): Windows service, tasks, watchdog, deploys. Opens: first worker that outlives the GUI.
+- core (suggested): owns calculations, domain logic and reference results. Opens: first calculation people rely on.
+- GUI (suggested): owns pages, callbacks, charts and design tokens. Opens: when pages grow beyond a handful.
+- data (suggested): handles intake, schemas, migrations and storage upkeep. Opens: first outside data feed.
+- services (suggested): handles Windows services, scheduled tasks, watchdogs and deployments. Opens: first worker that outlives the GUI.
 
 ## Tools
 

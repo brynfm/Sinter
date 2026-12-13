@@ -26,9 +26,9 @@ description: Slides for a meeting or to send: a Slides artifact by default; a Po
 - [pptx-file](../pieces/pptx-file.md): template, PowerPoint editors, offline, confidential.
 - [stand-in-data](../pieces/stand-in-data.md): confidential figures, before the deck.
 
-## Sessions
+## Roles
 
-- one chat Project per output (suggested): one deck's files, notes and stand-in kept together; a new deck starts a new Project.
+- presentation author (suggested): keeps the deck files, notes and stand-in together. Use one chat Project per output so the next deck starts in its own Project.
 
 ## Tools
 

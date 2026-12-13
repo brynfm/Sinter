@@ -28,9 +28,9 @@ description: Figures read at a glance from a table, once or on a refresh: a Data
 - [power-bi](../pieces/power-bi.md): advice only; large or live source, many viewers.
 - [stand-in-data](../pieces/stand-in-data.md): confidential data, before any other piece.
 
-## Sessions
+## Roles
 
-- one chat Project per output (suggested): one dashboard's files, notes and stand-in kept together; a new dashboard starts a new Project.
+- dashboard author (suggested): keeps the dashboard files, notes and stand-in together. Use one chat Project per output so the next dashboard starts in its own Project.
 
 ## Tools
 

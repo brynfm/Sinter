@@ -9,6 +9,7 @@
 5. Status `suggested` or `gap`, or nothing fits: research as usual (the knowledge skill's research mode) and say the
    catalog had nothing proven for it.
 6. An adopted entry's Lessons apply from day one: carry each one that fits into the project's rules or plan.
-   An adopted stack's `## Sessions` = the team map `/sessions suggest` proposes from; say so in one line.
+   Use the stack's `## Roles` map with `/sessions suggest`. Read `## Sessions` in older stacks as roles.
+   Explain that a role stays with the project when the active harness session changes.
    Its `## Tools`: propose each that fits the work, one line each (a toolbox one through the toolbox skill); never
    a `declined` one.

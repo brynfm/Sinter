@@ -32,22 +32,22 @@ description: Unreal 5 C++ multiplayer game: plugins, CSV tuning, scripted editor
 - [server-authority-register](../pieces/server-authority-register.md): every network entry point checked and counted
 - [modelling-loop](../pieces/modelling-loop.md): complex assets in capped rounds with a critic
 
-## Sessions
+## Roles
 
-A map to propose from; each opens when its first real work arrives. Backup, tests, security: every project (`/sessions suggest`).
+These roles build on the project’s core team. Reuse a role that already covers the work. Open a session for an additional role when its first work arrives.
 
-- game design (proven): vision, systems, economy, lore docs. Not code, not the look. Opens: design outgrows one page.
-- art (proven): design language, colour and material calls, art briefs. Not building assets. Opens: first look decisions.
-- match (proven): game mode, rounds, scoring, team rules. Not HUD, not authority fixes. Opens: first playable round.
-- one per gameplay system (proven): character, weapons, bots, vehicles. Split a system when its work is steady; flight feel split from vehicle actors.
-- server authority (proven): network entry points, [server-authority-register](../pieces/server-authority-register.md). Not gameplay design. Opens: first RPC.
-- terrain (proven): maps and their pipeline, vegetation, terrain perf. Not the look. Opens: first real map.
-- buildings (tried): building assets, [modelling-loop](../pieces/modelling-loop.md). Not placement, not other assets. Opens: first complex asset.
-- audio (proven): sound effects, the mix, sound tools. Not VFX, not mechanics. Opens: first sound pass.
-- UI (proven): every 2D screen, HUD, menus, UI kit. Not world art. Opens: first screen past a debug HUD.
-- gates and perf (proven): gate scripts and harnesses, perf baselines; takes the tests role. Not a feature's own tests. Opens: run checks need their own upkeep.
-- persistence (suggested): saves, accounts, progression across matches. Opens: first thing that must survive a match.
-- VFX (suggested): effects and their budgets. Not sound. Opens: effects outgrow the features that use them.
+- game design (proven): owns the vision, systems, economy and lore documents. Opens: design outgrows one page.
+- art (proven): owns visual language, colour, materials and art briefs. Asset builders use those briefs. Opens: first visual decisions.
+- match (proven): owns game modes, rounds, scoring and team rules. Opens: first playable round.
+- gameplay systems (proven): give each system its own role as the project grows. Flight feel can grow into a separate responsibility from vehicle code. Opens: a system has steady work.
+- server authority (proven): owns network entry points and the [server-authority-register](../pieces/server-authority-register.md). Opens: first RPC.
+- terrain (proven): owns maps, the terrain pipeline, vegetation and performance. Opens: first real map.
+- buildings (tried): owns building assets and the [modelling loop](../pieces/modelling-loop.md). Coordinate placement with the map owner. Opens: first complex asset.
+- audio (proven): owns sound effects, mixing and sound tools. Opens: first sound pass.
+- UI (proven): owns screens, the HUD, menus and UI kit. Opens: first screen beyond a debug display.
+- gates and perf (proven): covers the tests role with gate scripts, test harnesses and performance baselines. Builders own their feature tests. Opens: checks need their own upkeep.
+- persistence (suggested): owns saves, accounts and progression. Opens: information must survive a match.
+- VFX (suggested): owns visual effects and their performance budgets. Opens: effects outgrow the features that use them.
 
 ## Tools
 

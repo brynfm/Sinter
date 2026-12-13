@@ -38,7 +38,10 @@ Entry rules (contributions and integration follow them; `stacks_rules.py` checks
   `media` | `office` | `any`), `status`, `proven_by` (generic project descriptions, never real names; empty for `suggested` and `gap`),
   `description` (the index line).
 - Piece sections: Pick it when, Pros, Cons, Lessons (trap -> fix, each with a generic project description and
-  month), Proven by, Instead. Stack sections: Pick it when, Not for, Pieces (links, optional ones marked), Sessions, Tools (skills, plugins,
+  month), Proven by, Instead. Stack sections: Pick it when, Not for, Pieces (links, optional ones marked), Roles, Tools (skills, plugins,
   mods: status as entries, or `declined` with why), Proven by, Gaps.
+- Write `## Roles` for project responsibilities. Older organisation stacks may call this section `## Sessions`.
+  A role can have several harness sessions, one active at a time. An agent helps with a bounded task.
+  A stack suggests work and ownership. It grants no access and starts no processes.
 - A decision with its reasons, never a code snippet or tutorial. No machine path, no project folder, no person's
   name ("the user"). A number is a dated measurement from its project.

@@ -155,14 +155,14 @@
       "variant": "chat/skills/stacks/SKILL.md",
       "variant_of": "skills/stacks/skill/SKILL.md",
       "pins": {
-        "skills/stacks/skill/SKILL.md": "61abc7e7117fe98563e6e83a3c0eb74abeac3f2e7150d20c704baa6c230dfc9d",
-        "skills/stacks/skill/choose.md": "39c21347d054b14fd7f63963c003d34b1f66b37301dfab5fcc790c18b7e7b1c8",
+        "skills/stacks/skill/SKILL.md": "1f395640c76d7f97e676f3b9ee4cec9cf7ca386c7d75f7eaa6db2c99b148350b",
+        "skills/stacks/skill/choose.md": "c8edf7cbf6d2c4eca9848beaedcbdb7df7d95b468f17d2d61369063521ed765f",
         "skills/stacks/skill/pieces/ci-pipelines.md": "a1e6a99d83b91b91212c5497f39535f975cf998267f3bd071602002fb8ea09b4",
         "skills/stacks/skill/pieces/python.md": "d08e251980334bf342339178d61d38716a7bc680a95a907089e6d79c623a29e1",
-        "skills/stacks/skill/stacks/public-web-site.md": "93815d0d868f0465e43b1856533734034766cbad5d2d969b2304353cec0ae9ef",
+        "skills/stacks/skill/stacks/public-web-site.md": "564880797a5132f1e26d0b457cf4ac523f1f4f96d52ecbf102290da2b0362991",
         "skills/stacks/skill/pieces/typescript-web.md": "47eaaaa85b590803931f606dddce35cc1da9b0ab7c6b3c509ec31fe6ca5b8a36",
-        "skills/stacks/skill/stacks/local-desktop-app.md": "12bc1db9e9c79dcfcbcd3f2b1c88db922f68e4f04703a594c35209a3bf8ce927",
-        "skills/stacks/skill/stacks/unreal-multiplayer-game.md": "67ed3d34ee458c3ab2cd897d0bee0b8d689d25ea8317f4eabce3bfab65ee7200",
+        "skills/stacks/skill/stacks/local-desktop-app.md": "5cf74e068c24adf6c0b4f590e29c84bbf79a88ea0390c3961555f0421dfe5978",
+        "skills/stacks/skill/stacks/unreal-multiplayer-game.md": "d3eb02863925f7e2245672351c8ec04f9b5c47acbe662772f2e5819535b612c3",
         "skills/stacks/skill/pieces/encrypted-archive-backup.md": "c8534d0cd56b28138087870fccce59661527aec79434f0d912fe4f2f322b171d",
         "skills/stacks/skill/pieces/gate-scripts.md": "e9338fb1e53ca3448d85e9da9d21c70e9b7f1fc5923cf7ae576ffa8016891d1d",
         "skills/stacks/skill/pieces/test-selection.md": "8664b425a2b9cfbd0586359826790ad0d7425b932a2ad3db44807373185e3ac9",
@@ -170,7 +170,7 @@
         "skills/stacks/skill/pieces/pwa.md": "90a5643e967c55da4f140ec5db52ca2a191356dee1a230d23fc5c27afa4a75f0",
         "skills/stacks/skill/pieces/electron.md": "8c6befb62eb009840525253cb74fbdf69b5a1577c11d4d03bee80245aff7feba",
         "skills/stacks/skill/pieces/nextjs.md": "ec62e58fb9bdfae6f8c8d317dc0ac6607ae1867e3e8db4d5fbdf23b894f4acb4",
-        "skills/stacks/skill/stacks/media-production.md": "97d70116bfe2a9e706cee55b22330210aa4a75ab45a34ee81dc68c7231953df7"
+        "skills/stacks/skill/stacks/media-production.md": "1d378be9109fa07300aae7d434ab97cf1fde8efd8a7e0649a881fb480541e261"
       },
       "files": [
         {
@@ -223,28 +223,28 @@
           "path": "stacks/local-desktop-app.md",
           "source": "skills/stacks/skill/stacks/local-desktop-app.md",
           "action": "chat",
-          "why": "Sessions section cut; the five Dash-only pieces unlinked; the Tools line naming the toolbox cut",
+          "why": "Omit the Roles section and toolbox line. Remove the five links to Dash-only pieces.",
           "surface": "both"
         },
         {
           "path": "stacks/media-production.md",
           "source": "skills/stacks/skill/stacks/media-production.md",
           "action": "chat",
-          "why": "Sessions section and the Tools lines naming the toolbox cut",
+          "why": "Omit the Roles section and references to the toolbox.",
           "surface": "both"
         },
         {
           "path": "stacks/public-web-site.md",
           "source": "skills/stacks/skill/stacks/public-web-site.md",
           "action": "chat",
-          "why": "Sessions section and the Tools lines naming the toolbox cut; the frontend-design line names the packed design-direction skill; the author's project template named in Proven by",
+          "why": "Omit the Roles section and references to the toolbox. Point frontend design to the packed design-direction skill and credit the project template in Proven by.",
           "surface": "both"
         },
         {
           "path": "stacks/unreal-multiplayer-game.md",
           "source": "skills/stacks/skill/stacks/unreal-multiplayer-game.md",
           "action": "chat",
-          "why": "Sessions section cut; shared-tree-sessions unlinked; the Tools lines naming the toolbox cut",
+          "why": "Omit the Roles section and references to the toolbox. Remove the link to shared-tree-sessions.",
           "surface": "both"
         },
         {
@@ -809,7 +809,7 @@
       "variant": "chat/skills/new-project/SKILL.md",
       "variant_of": "skills/new-project/skill/SKILL.md",
       "pins": {
-        "skills/new-project/skill/SKILL.md": "18d5f89bcc6540c01fc29075bbfeb82e09febd1df5c3ef59c93d695d5f65f94c",
+        "skills/new-project/skill/SKILL.md": "ccff8c44fe6afbdd6c1a42dcf84e5c750033773819985e1ded814d367b22bdb1",
         "skills/new-project/skill/templates/CLAUDE.md": "7495312739b811b12b08fe2770abf9aae8643581bb2c85e3086858eb33f64049",
         "rules/compact-instructions.md": "c716bfb1d4b4978b4487e49843bf3d73d79cfed9d553526e7875d530f27993d1"
       },

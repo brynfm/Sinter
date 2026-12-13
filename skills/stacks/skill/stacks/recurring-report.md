@@ -28,9 +28,9 @@ description: A report or note made again on a rhythm, daily to yearly: the routi
 - [data-artifact](../pieces/data-artifact.md): figures at a glance, not confidential.
 - [excel-workbook](../pieces/excel-workbook.md): readers in Excel.
 
-## Sessions
+## Roles
 
-- one chat Project per output (suggested): one report's routine, files and notes kept together; a new report starts a new Project.
+- report owner (suggested): keeps the report routine, files and notes together. Use one chat Project per output so another report starts in its own Project.
 
 ## Tools
 

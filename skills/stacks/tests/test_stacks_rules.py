@@ -13,7 +13,7 @@ PIECE_FIELDS = {'name': 'x', 'kind': 'piece', 'realm': 'web', 'status': 'proven'
 PIECE_BODY = '\n'.join(f'{heading}\ntext\n' for heading in rules.SECTIONS['piece'])
 STACK_FIELDS = {**PIECE_FIELDS, 'kind': 'stack'}
 STACK_BODY = ('## Pick it when\ntext\n\n## Not for\ntext\n\n## Pieces\n- [x](../pieces/x.md) the piece\n\n'
-              '## Sessions\n- Builder (proven): builds\n\n## Tools\n- A tool (declined, 2026-01): why\n- B (tried): ok\n\n'
+              '## Roles\n- Builder (proven): builds\n\n## Tools\n- A tool (declined, 2026-01): why\n- B (tried): ok\n\n'
               '## Proven by\ntext\n\n## Gaps\ntext\n')
 
 
@@ -84,9 +84,9 @@ def test_structural_problems_stack_pieces_and_line_shapes():
     no_link = STACK_BODY.replace('- [x](../pieces/x.md) the piece', '- none')
     problems = rules.structural_problems(STACK_FIELDS, no_link, 'x', 'stacks')
     assert len(problems) == 1 and 'Pieces' in problems[0]
-    bad_session = STACK_BODY.replace('- Builder (proven): builds', '- Builder builds')
-    problems = rules.structural_problems(STACK_FIELDS, bad_session, 'x', 'stacks')
-    assert len(problems) == 1 and 'Sessions' in problems[0]
+    bad_role = STACK_BODY.replace('- Builder (proven): builds', '- Builder builds')
+    problems = rules.structural_problems(STACK_FIELDS, bad_role, 'x', 'stacks')
+    assert len(problems) == 1 and 'Roles' in problems[0]
     bad_tool = STACK_BODY.replace('- B (tried): ok', '- B: ok')
     problems = rules.structural_problems(STACK_FIELDS, bad_tool, 'x', 'stacks')
     assert len(problems) == 1 and 'Tools' in problems[0]
@@ -95,7 +95,18 @@ def test_structural_problems_stack_pieces_and_line_shapes():
     assert len(problems) == 1 and 'Tools' in problems[0]  # a declined tool says when
     empty = STACK_BODY.replace('- Builder (proven): builds\n', '')
     problems = rules.structural_problems(STACK_FIELDS, empty, 'x', 'stacks')
-    assert len(problems) == 1 and 'Sessions' in problems[0]
+    assert len(problems) == 1 and 'Roles' in problems[0]
+
+
+def test_legacy_roles_heading_is_an_alias_only_at_the_same_position():
+    legacy = STACK_BODY.replace('## Roles', '## Sessions')
+    assert rules.structural_problems(STACK_FIELDS, legacy, 'x', 'stacks') == []
+    for replacement in ('## Sessions\n## Roles', '## Roles\n## Sessions', '## Roles\n## Roles', '## Sessions\n## Sessions'):
+        bad = STACK_BODY.replace('## Roles', replacement)
+        assert any('sections' in p for p in rules.structural_problems(STACK_FIELDS, bad, 'x', 'stacks'))
+    for body in (legacy, STACK_BODY):
+        malformed = body.replace('(proven): builds', 'without evidence')
+        assert any('Roles' in p for p in rules.structural_problems(STACK_FIELDS, malformed, 'x', 'stacks'))
 
 
 def test_structural_problems_wrong_sections_do_not_raise():

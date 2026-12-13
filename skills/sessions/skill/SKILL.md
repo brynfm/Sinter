@@ -1,11 +1,11 @@
 ---
 name: sessions
-description: Find and message this project's other Claude sessions, each owning a part. Use before asking or handing work to another session; when work is another's part; when told to contact one; when its question, handover or hand-back arrives; to set a project up, register, list sessions, or the coordinator.
+description: Find and message the project's registered sessions by role. Use before asking or handing work to another session; when work is another's part; when told to contact one; when its question, handover or hand-back arrives; to set a project up, register, list sessions, or the coordinator.
 ---
 
-# sessions: find the session that owns the work, and work with it
+# sessions: find the role that owns the work
 
-The user runs one Claude session per part of a project, each keeping its context; they hand each other work. Also: suggest sessions to start (§8), and the coordinator.
+Several harness sessions can support a project role, one active at a time. Check registration before acting. See §8 to propose roles and suggest sessions to start.
 
 - Run it with the `sessions` tool (`args`: words after `sessions.py`) or Bash: `python "${CLAUDE_SKILL_DIR}/sessions.py"` (`python3` off Windows). Below, `sessions.py` means either.
 - Pi sessions on the board: `${CLAUDE_SKILL_DIR}/pi-sessions.md`.

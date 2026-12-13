@@ -46,7 +46,7 @@ def piece(name, realm='web', status='suggested', description='An example piece.'
 def stack(name, realm='web', status='suggested', description='An example stack.'):
     return (f'---\nname: {name}\nkind: stack\nrealm: {realm}\nstatus: {status}\nproven_by:\n'
             f'description: {description}\n---\n\n## Pick it when\n\n- x\n\n## Not for\n\n- x\n\n'
-            '## Pieces\n\n- [python](../pieces/python.md): x\n\n## Sessions\n\n- one session (suggested): x\n\n'
+            '## Pieces\n\n- [python](../pieces/python.md): x\n\n## Roles\n\n- builder (suggested): x\n\n'
             '## Tools\n\n- a tool (suggested): x\n\n## Proven by\n\n## Gaps\n\n- x\n')
 
 
@@ -105,6 +105,18 @@ def test_no_source_index_equals_shipped_index():
     assert text.splitlines()[0] == 'Stacks index: shipped'
     assert entry_lines(text) == SHIPPED_LINES
     assert warnings(text) == []
+
+
+@pytest.mark.parametrize('heading', ['## Roles', '## Sessions'])
+def test_check_index_and_show_keep_the_original_role_heading(tmp_path, monkeypatch, heading):
+    folder = org(tmp_path / 'custom')
+    monkeypatch.setenv(ENV, str(folder))
+    body = stack('custom-app').replace('## Roles', heading)
+    path = put(folder, 'stacks', 'custom-app', body)
+    assert stacks.check(folder, os.environ) == ([], [])
+    assert 'org:stacks/custom-app.md' in index()
+    assert stacks.show('custom-app', os.environ) == (0, body, '')
+    assert path.read_bytes() == body.encode('utf-8')
 
 
 def test_env_beats_machine_list(tmp_path, monkeypatch, config):

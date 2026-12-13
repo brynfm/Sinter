@@ -1,6 +1,6 @@
-# Suggesting spaces and sessions
+# Suggesting spaces and project roles
 
-Read this when the user asks you to suggest sessions (`/sessions suggest`), right after setup (always: the full set is the default), and,
+Read this when the user asks you to suggest roles or sessions (`/sessions suggest`), right after setup (always: the full set is the default), and,
 as the coordinator, when commits, plans or requests land where no session's note covers them. `sessions.py` means
 the script in this folder, as in SKILL.md.
 
@@ -13,31 +13,31 @@ the script in this folder, as in SKILL.md.
 3. **The stack's map first.** A project on a catalog stack (its spec or CLAUDE.md names it; the stack's text via
    `python "$HOME/.claude/skills/stacks/stacks.py" show NAME` (`$CLAUDE_CONFIG_DIR/skills/...` when set; `python3`
    where `python` is absent);
-   `## Sessions`): show the whole map with each role's status, and which have work now. Propose opening those; the
-   rest open when their first real work arrives (their line says when; the coordinator watches, coordinator.md §8).
-   Stack and domain roles only: a role = a session when its context builds up over many tasks; a job done now and
-   then stays a skill or agent. Core roles (coordinator, project manager, tests, security, backup) are sessions
-   always, never an agent instead. Fit the map to the project: rename, merge, drop. Then the commits below decide
-   the rest.
-   **Then building sessions in each space** (the core set and stack roles are never sized by commits), sized by the
+   `## Roles`, or `## Sessions` in older stacks). Show the whole map with each role's status. Identify work
+   now and when other roles will be needed. The coordinator watches for that point (coordinator.md §8).
+   A role belongs to its project. Several harness sessions can support it, one active at a time. Preserve its
+   jobs and handoff across a switch. A matching name gives no access. Check registration before acting.
+   Add a stack or domain role when its context builds up over many tasks. A skill or agent can handle a single job.
+   Core roles (coordinator, project manager, tests, security, backup) always need their own sessions.
+   Agents may assist them. Keep every core role unless the user declines it. Adapt stack roles to the project.
+   **Then building roles in each space** (the core set and stack roles are never sized by commits), sized by the
    content: an area with steady work of its own (about 10 commits or more in 90 days, an open plan, or a distinct
    system) gets one; quiet neighbours share one. No cap: give each a reason; the user may decline any (`sessions.py
-   decline <role>`). The coordinator comes first in every project and is never trimmed: it writes the
-   board. A new or young repo: the core set from the start (coordinator, project manager, tests, security,
+   decline <role>`). The coordinator comes first in every project and is never trimmed for size or cost.
+   Only the user can decline it. It writes the board. A new or young repo: the core set from the start (coordinator, project manager, tests, security,
    backup) plus the stack's roles with work now (the first build's areas count as work now), plus a building
-   session per feature area in the design document's
+   role per feature area in the design document's
    first build (`docs/design/design.md`: Features by area, Scope; a new repo has no commits to size them by); the
    project manager's starter prompt names `docs/design/design.md` under Read first (and the companion
    `docs/design/companion.md`, when the document is theirs). Workspace style only: one coordinator serves the whole folder;
-   a project with little work is one session in its space (its
-   building session; the core set is the folder's).
+   a project with little work has one building role in its space. The folder shares a core team.
    **A part is what changes together:** a folder, or a vertical feature slice (its types, logic, UI and tests) where
    features cut across folders, so one session builds a feature end to end, never handing a few lines to another.
    Files every slice touches (a shared types file, the app shell): list them in the project's CLAUDE.md as
    `Hotspot files: <paths>: a small edit commits at once by pathspec; a task reworking one starts only when the
    coordinator clears it, or runs in its own worktree and lands by git merge --ff-only.` The coordinator then
    clears one such task at a time.
-   **Core roles by style (backup, tests, security below):** `Style: workspace` = one session of each for the whole
+   **Core roles by style (backup, tests, security below):** `Style: workspace` = one of each role for the whole
    folder, covering every repository, not one per project; it keeps its role's files in each repository
    (`.claude/tests.json`, `docs/security/audit-plan.md`, `docs/backup.md`) and runs its tools from
    inside each repository; the machine record stays per machine. Per project: one per project, as below.

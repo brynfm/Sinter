@@ -24,12 +24,12 @@ description: Tools for Claude sessions: stdlib Python CLIs, TypeScript plugins w
 - [electron-node-tests](../pieces/electron-node-tests.md): JS/TS tests without a Node install
 - [decision-records](../pieces/decision-records.md): dated design docs
 
-## Sessions
+## Roles
 
-A map to propose from; each opens when its first real work arrives. Backup, tests, security: every project (`/sessions suggest`).
+These roles build on the project’s core team. Reuse a role that already covers the work. Open a session for an additional role when its first work arrives.
 
-- dev (tried): skills, mods, rules, settings, install; pushes and installs. Not test budgets or audits. Opens: at the start.
-- project manager (tried): open tasks grouped into projects, their order, the roadmap. Not code, not the day's pacing. Opens: tasks pass what one list holds.
+- dev (tried): builds the skills, mods, rules, settings and installer. The coordinator handles Git integration under the project's policy. Opens: at the start.
+- project manager (tried): groups open tasks into projects, orders them and maintains the roadmap. The coordinator paces the day. Keep one project manager across stacks. Opens: when tasks outgrow one list.
 
 ## Tools
 
