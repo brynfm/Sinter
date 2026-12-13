@@ -10,6 +10,7 @@ import sys
 from collections.abc import Iterable
 from pathlib import Path
 
+import sessions_fold  # a job made current lists its folded jobs (j478 S)
 import sessions_next
 import sessions_store as store
 
@@ -528,8 +529,8 @@ def _skill(conn: store.Connection, owner: int, event: Event, stamp: str) -> list
         found = store.job(conn, named)
         if store.rank(stage) > store.rank(found['stage']):
             store.set_stage(conn, named, stage, stamp, 'mod', name)
-            return [f"j{named}: current, {found['stage']} -> {stage}"]
-        return [f'j{named}: current']
+            return [f"j{named}: current, {found['stage']} -> {stage}"] + sessions_fold.pickup(conn, named)
+        return [f'j{named}: current'] + sessions_fold.pickup(conn, named)
     number = store.new_job(conn, owner, title, stage, stamp, 'mod', current=True)
     return [f'j{number}: new at {stage}']
 
@@ -559,7 +560,7 @@ def _plan(conn: store.Connection, owner: int, invocation: Invocation, stamp: str
         number = found['id']
         if not found['current']:
             store.make_current(conn, number, stamp)
-            said.append(f'j{number}: current')
+            said += [f'j{number}: current', *sessions_fold.pickup(conn, number)]
     elif current is not None and not current['plan_file']:
         number = current['id']
     else:

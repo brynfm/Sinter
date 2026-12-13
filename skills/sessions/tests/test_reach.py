@@ -166,7 +166,7 @@ def test_the_verdict_says_when_the_message_hands_back_a_request_the_receiver_gav
 def test_an_item_the_receiver_queued_for_the_sender_is_a_hand_back_until_it_is_finished(tmp_path, capsys):
     paced(tmp_path)
     assert sessions.run_queue(tmp_path, me(tmp_path, sid=SID_B, pid=101), NOW, 'guns', job='Sights',
-                              state_of=alive) == 0  # ships queues work for guns
+                              state_of=alive, work=True) == 0  # ships queues work for guns
     assert verdict(tmp_path, ADDRESS_B, capsys)['handBack'] is True
     number = sessions.load_coordinator(project(tmp_path)).data['queue'][SID_A]['items'][0]['id']
     put_file(tmp_path, SID_A, 'Weapons.', queueDone=[number])

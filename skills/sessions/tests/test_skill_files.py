@@ -475,24 +475,29 @@ def test_the_coordinator_orders_fewest_ready_first_with_aging_and_keeps_a_grante
     # final review I2: the board marks the row (Python reads PASSED_OVER_HOURS); the model compares no number
     assert 'a row marked `passed over`' in during and 'PASSED_OVER_HOURS' not in during
     assert 'keeps its place until its ready work is 0 or the user moves it' in during
-    assert '`triage:`' in during and 'triage your jobs: read triage.md' in during
+    # j478 T (task 12 review I3): a `triage:` line is information; go and grant put triage first, never a wake
+    assert '`triage:` lines inform: triage comes first when that session next takes work; never wake or grant just to triage.' in during
+    assert 'triage your jobs' not in during and 'triage turn' not in during
     assert 'approved work in progress' in during and 'priority first' in during
 
 
 def test_triage_md_is_the_triage_procedure_and_skill_md_points_to_it():
     triage = ' '.join(text('triage.md').split())
-    for words in ('sessions.py jobs', 'job jN done', 'job jN --merge jM', 'job jN drop --why "<reason>"',
-                  'INTAKE_STALE_DAYS', 'never dropped silently', 'creates no jobs except by merge',
-                  'sessions.py triage done'):
+    for words in ('sessions.py triage`', 'sessions.py triage close jN,jM --why "<reason>"', 'job jN --merge jM',
+                  'job jN keep', 'UNTOUCHED_DAYS', 'TRIAGE_DUE_DAYS', 'Code tags, never closes',
+                  'creates no jobs except by merge', 'sessions.py triage done'):  # j478 T: the session's own read
         assert words in triage, words
+    assert 'INTAKE_STALE_DAYS' not in triage and 'TRIAGE_OVER' not in triage
     assert len(triage.split()) <= 350
-    assert '**Triage turn:** `${CLAUDE_SKILL_DIR}/triage.md`' in text('SKILL.md')
+    assert '**Triage your own list:** `${CLAUDE_SKILL_DIR}/triage.md`' in text('SKILL.md')
 
 
 def test_the_triage_and_aging_constants_are_defined_once_in_sessions_base():
     base = text('sessions_base.py')
-    for name in ('PASSED_OVER_HOURS', 'INTAKE_STALE_DAYS'):
+    for name in ('PASSED_OVER_HOURS', 'UNTOUCHED_DAYS', 'KEPT_QUIET_DAYS', 'TRIAGE_DUE_DAYS'):
         assert len(re.findall(rf'^{name} = \d+', base, re.M)) == 1, name
+    assert not re.search(r'^TRIAGE_OVER', base, re.M)  # j478 T: the count rule retired
+    assert not re.search(r'^INTAKE_STALE_DAYS', base, re.M)  # j478 T: UNTOUCHED_DAYS tags instead; no reader left
 
 
 def test_the_coordinator_keeps_the_defect_check_and_at_risk_rules_and_a_capitalised_numbers_sentence():

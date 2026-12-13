@@ -95,7 +95,8 @@ def test_grant_follows_a_retired_name(tmp_path, capsys):
 def test_queue_follows_a_retired_name(tmp_path, capsys, caller):
     merged(tmp_path)
     capsys.readouterr()
-    assert sessions.run_queue(tmp_path, caller(tmp_path), NOW, 'sound', job='Mix the shots', state_of=alive) == 0
+    assert sessions.run_queue(tmp_path, caller(tmp_path), NOW, 'sound', job='Mix the shots',
+                              state_of=alive, work=True) == 0
     assert NOTE in capsys.readouterr().err
     assert [job['owner'] for job in jobs_of(tmp_path) if job['title'] == 'Mix the shots'] == [guns_key(tmp_path)]
 
@@ -123,7 +124,8 @@ def test_backlog_from_follows_a_retired_name(tmp_path, capsys):
     merged(tmp_path)
     capsys.readouterr()
     assert sessions.run_backlog(tmp_path, ships(tmp_path), NOW, 'add', sender='sound', job='Fit the gun',
-                                text_file=str(message_file(tmp_path, 'The whole message.')), state_of=alive) == 0
+                                text_file=str(message_file(tmp_path, 'The whole message.')), state_of=alive,
+                                work=True) == 0
     assert NOTE in capsys.readouterr().err
     assert [entry['fromId'] for entry in read_file(tmp_path, SID_B)['backlog']] == [SID_A]
 

@@ -2,6 +2,7 @@
 answer the coordinator relays word for word. A session reads a relayed answer as the user's own words, so who may
 record one, and what is refused, matter most."""
 import re
+from datetime import datetime, timezone
 from textwrap import indent
 
 import pytest
@@ -435,3 +436,17 @@ def test_a_closed_session_gets_its_answer_when_it_next_runs(crewed, capsys):
         "Recorded the user's answer to guns a1. guns has no address now: it sees the answer in sessions.py ask when "
         'it next runs.\n')
     assert asks(crewed)[0]['answer'] == WORDS
+
+
+def test_a_parked_session_with_an_end_on_another_day_names_its_date(crewed, capsys):
+    """Task 13 review I1 (j478 F4): the park's end, not today, prints with its date."""
+    coordinator_file(crewed, SID_C, 102, START + 102, day=DAY, grants={SID_A: GRANT}, parks={SID_A: {
+        'by': 'coordinator', 'since': '2026-10-06T19:30:00Z', 'until': '2026-10-08T12:00:00Z',
+        'reason': 'waits for review'}})
+    ask(crewed, why=QUESTION)
+    capsys.readouterr()
+    assert relay(crewed, 'a1') == 0
+    ends = datetime(2026, 10, 8, 12, 0, tzinfo=timezone.utc).astimezone().strftime('%Y-%m-%d %H:%M')
+    assert capsys.readouterr().out.splitlines()[0] == (
+        "No place given back: guns is parked (waits for review); it goes on once `park guns --off` lifts it, on the "
+        f"user's word, or at {ends} when it ends.")

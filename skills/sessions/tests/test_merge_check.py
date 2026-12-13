@@ -7,7 +7,8 @@ from pathlib import Path
 import sessions
 import sessions_store as store
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, alive, cli, jsonl, listing, me, patch_all, project, put_file,
-                     read_coordinator, refuse_database, title, wait_on, with_spaces, write_record, write_transcript)
+                     read_coordinator, refuse_database, stamp_triage, title, wait_on, with_spaces, write_record,
+                     write_transcript)
 from sessions import Space
 from test_merge_apply import FROM, apply, files_of
 from test_merge_cli import handoff
@@ -34,8 +35,10 @@ def board_outputs(root):
 
 
 def merge_board(root, monkeypatch):
-    """test_merge_plan's board (effects the caller and target; SFX, VFX closed; terrain the coordinator) in spaces."""
+    """test_merge_plan's board (effects the caller and target; SFX, VFX closed; terrain the coordinator) in spaces;
+    each triaged (j478 T: the golden predates triage lines)."""
     folder = board(root, monkeypatch, coordinator={})
+    stamp_triage(root, folder=folder)
     with_spaces(root, Space('Game', 'the play.', ('effects', 'terrain')), Space('Audio', 'sound.', ('SFX', 'VFX')))
     return folder
 

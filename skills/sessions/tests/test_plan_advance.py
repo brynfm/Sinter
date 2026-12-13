@@ -8,7 +8,8 @@ import pytest
 import sessions
 import sessions_store as store
 from helpers import (DECISION_HEADER, NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated, coordinator_file,
-                     crew, decision_note, jsonl, me, project, put_file, title, wait_on, write_record, write_transcript)
+                     crew, decision_note, jsonl, me, project, put_file, title, triaged, wait_on, write_record,
+                     write_transcript)
 
 AT = '2026-10-06T19:00:00Z'
 
@@ -18,10 +19,11 @@ def status(*next_lines, stuck='', on=''):
 
 
 def setting(root, at_once=3, total=None, ui=False):
-    """guns (100) j1 j2, ships (101) j3, terrain (102) the coordinator; UI (103) j4 with `ui`; a day open."""
+    """guns (100) j1 j2, ships (101) j3, terrain (102) the coordinator; UI (103) j4 with `ui`; a day open; each
+    triaged (j478 T: go after a plan, not triage first)."""
     crew(root)
     coordinated(root)
-    coordinator_file(root, SID_C, 102, START + 102)
+    coordinator_file(root, SID_C, 102, START + 102, triage=triaged())
     put_file(root, SID_A, 'Weapons.', status=status('recoil', 'spread'))
     put_file(root, SID_B, 'Craft.', status=status('hull'))
     if ui:

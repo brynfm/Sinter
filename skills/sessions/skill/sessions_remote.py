@@ -260,7 +260,7 @@ def phone_list(caller: Caller, directory: Directory, files: Mapping[str, Session
     if day is None or not day.open:
         head = 'Day: none open.'
     elif day.paused_at(now):
-        head = f'Day: {_pause_text(day)}.'
+        head = f'Day: {_pause_text(day, now)}.'
     else:
         head = (f'Day: {_day_text(day)}; {_started_today(day, files.values())} of '
                 f'{"no limit" if day.total is None else day.total} started.')

@@ -71,10 +71,10 @@ const needsOf = (board: Board): Need[] => {
 // No lineMax (older data): uncut. reopenFailed (j161 Part 2): the mod's 2nd reopen today did not start; reopenWhy
 // (j427): the extension's reason, from the first refusal: both as sessions_workload.reopen_failed_text.
 const openMeText = (g: { id: string; name: string | null; ready?: number; top?: string; topTitle?: string;
-                         reopenFailed?: boolean; reopenWhy?: string }, lineMax?: number): string => {
+                         notesUnread?: number; toTriage?: number; reopenFailed?: boolean; reopenWhy?: string }, lineMax?: number): string => {
   const name = g.name || `(no name) ${String(g.id).slice(0, 8)}`
   const line = g.reopenFailed || g.reopenWhy ? `opened ${name}, it did not start` + (g.reopenWhy ? `: ${g.reopenWhy}` : '')
-    : `open me: ${name}, ${g.ready || 0} ready` + (g.top ? ` (top: ${g.top} ${g.topTitle || ''})` : '')
+    : [`open me: ${name}, ${g.ready || 0} ready`, ...queueInfo(g)].join(', ') + (g.top ? ` (top: ${g.top} ${g.topTitle || ''})` : '')
   return lineMax === undefined || line.length <= lineMax ? line : `${line.slice(0, lineMax - 3)}...`
 }
 

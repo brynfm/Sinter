@@ -1082,11 +1082,21 @@ test("a folded session row's counts: cleared, open, queued, commands to run", ()
 })
 
 // j55: a parked session says so: a count on its folded row, a line in its body; data from before park reads not parked.
+test('notes and triage remain information, even without any ready work', () => {
+  const info = { notesUnread: 2, toTriage: 3 }
+  assert.deepEqual(page.foldedCounts(session(info)), ['2 unread notes', '3 to triage'])
+  const b = { ...board([]), closedBars: [{ id: 'closed', work: 0, ready: 0, openMe: false, ...info }] }
+  const [bar] = page.closedColumns(b)
+  assert.equal(bar.openMe, false)
+  assert.equal(bar.text, 'closed, 2 unread notes, 3 to triage')
+})
+
 test('dashboard marks a parked session', () => {
   const since = '2026-10-16T07:30:00Z'
   const until = '2026-10-16T12:00:00Z'
   const hhmm = iso => { const d = new Date(iso); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
   const park = { by: 'coordinator', since, until, reason: 'out of scope today' }
+  assert.match(page.parkText(session({ park: { ...park, until: '2026-12-02T11:30:00' } }), since), /until 2026-12-02 11:30/)
   assert.equal(page.parkText(session({ park })), `out of scope today (by coordinator since ${hhmm(since)}, until ${hhmm(until)})`)
   assert.equal(page.parkText(session({ park: { ...park, by: 'self', until: null } })), `out of scope today (by self since ${hhmm(since)})`)
   const { until: _until, ...noUntil } = park // a board that left `until` out: no time, never a bad one
@@ -1538,7 +1548,7 @@ test('the key marker sits in a session row\'s meta after its space tag, and in t
   const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', '..', 'coordinator',
     'dashboard', 'app.js'), 'utf8')
   assert.match(source, /meta\.push\(h\('span\.space-tag', \{\}, s\.space\)\)\s*const fableMark = fableMarkSpan\(s\.fableMark\)\s*if \(fableMark\) meta\.push\(fableMark\)/)
-  assert.match(source, /co\.state\.text\),\s*fableMarkSpan\(board\.coordinator && board\.coordinator\.fableMark\), termControl\(board, co\.id\)/)
+  assert.match(source, /co\.state\.text\),\s*\.\.\.queueInfo\(board\.coordinator\)\.map\(text => h\('span\.counts', \{\}, text\)\),\s*fableMarkSpan\(board\.coordinator && board\.coordinator\.fableMark\), termControl\(board, co\.id\)/)
 })
 
 test("accountRowText for one tracked account reads like the Week text plus the reset; advice is not in it", () => {

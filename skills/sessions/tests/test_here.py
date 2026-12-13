@@ -1,8 +1,10 @@
 """`here`: a session's own line, for the coordinator mod's status line above its chat box (Robin 2026-10-15)."""
 import json
+from datetime import datetime, timezone
 
 import board_contract
 import sessions
+from sessions_when import when_text
 from helpers import NOW, SID_A, SID_B, SID_C, START, alive, cli, coordinated, coordinator_file, crew, me, put_file
 
 JOB = {'id': 51, 'stage': 'build', 'plan_file': 'docs/plan.md', 'plan_done': 3, 'plan_total': 7}
@@ -132,7 +134,7 @@ def test_here_shows_own_park(tmp_path, capsys):
     put_file(tmp_path, SID_A, 'Weapons.', status={'doing': 'Reading the board', 'next': [], 'stuck': '',
                                                   'at': '2026-10-06T19:48:00Z'})
     assert sessions.run_here(tmp_path, me(tmp_path), NOW, state_of=alive) == 0
-    until = sessions._clock('2026-10-06T22:00:00Z')
+    until = when_text('2026-10-06T22:00:00Z', NOW)  # past local midnight in a zone east of UTC: dated (j478 F4)
     assert capsys.readouterr().out == f'parked until {until}: review · Reading the board\n'
     found = here_json(tmp_path, capsys)
     assert found['session']['park']['reason'] == 'review' and matches_the_mods_here_type(found)
@@ -143,3 +145,16 @@ def test_here_shows_own_park(tmp_path, capsys):
 def test_here_json_outside_a_set_up_project_is_null(tmp_path, capsys):
     assert cli(tmp_path, 'here', '--json', **me(tmp_path)) == 0
     assert capsys.readouterr().out == 'null\n'
+
+
+def test_here_shows_a_park_ending_another_day_with_its_date(tmp_path, capsys):
+    """Task 13 review m1 (j478 F4): the here line's park end, not today, carries its date."""
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102, parks={SID_A: {
+        'by': 'coordinator', 'since': '2026-10-06T19:30:00Z', 'until': '2026-10-08T12:00:00Z', 'reason': 'review'}})
+    put_file(tmp_path, SID_A, 'Weapons.', status={'doing': 'Reading the board', 'next': [], 'stuck': '',
+                                                  'at': '2026-10-06T19:48:00Z'})
+    assert sessions.run_here(tmp_path, me(tmp_path), NOW, state_of=alive) == 0
+    until = datetime(2026, 10, 8, 12, 0, tzinfo=timezone.utc).astimezone().strftime('%Y-%m-%d %H:%M')
+    assert capsys.readouterr().out == f'parked until {until}: review · Reading the board\n'

@@ -2322,11 +2322,48 @@ describe('reopen on grant', () => {
     expect(target(co)).toBe('map-0000')
   })
 
-  test('test_reopen_respects_room_share: no room, share spent or no place free -> no write', () => {
+  test('test_reopen_respects_room_share: room decides, shareSpent alone never holds', () => {
     expect(target(reopenBoard({}, { room: false }))).toBe(null)
-    expect(target(reopenBoard({}, { shareSpent: 50 }))).toBe(null)
+    expect(target(reopenBoard({}, { shareSpent: 50 }))).toBe('ui-0000')
+    expect(target(reopenBoard({}, { shareSpent: 50, room: false }))).toBe(null)
     expect(target(reopenBoard({}, { working: 2 }))).toBe(null)
     expect(target(reopenBoard({}, { room: undefined }))).toBe(null) // an older sessions.py: never
+  })
+
+  test('j501: reopen a planned question only on an explicit board signal, under the same gates', () => {
+    const question = { item: 'p1', id: 'ui-0000', hold: 'user' as const }
+    const ui = bar('ui', { ready: 0, openMe: false })
+    const row = { closedBars: [ui], planNotRunning: [], reopenPlan: [question] }
+    for (const remote of [false, true]) {
+      expect(target(reopenBoard({ ...row, remote }))).toBe(ui.id)
+      expect(target(reopenBoard({ ...row, remote, reopenPlan: undefined }))).toBe(null)
+      expect(target(reopenBoard({ ...row, remote }, { shareSpent: 50 }))).toBe(ui.id)
+    }
+    expect(target(reopenBoard(row, { open: false }))).toBe(null)
+    const anotherReady = { ...row, closedBars: [bar('ui')] }
+    expect(target(reopenBoard(anotherReady))).toBe(ui.id)
+    expect(target(reopenBoard({ ...anotherReady, reopenPlan: [{ ...question, hold: 'held' }] }))).toBe(null)
+    expect(target(reopenBoard(row), { [ui.id]: { day: '2026-10-13', at: NOW - DAY, attempts: 2 } })).toBe(null)
+    expect(target(reopenBoard(row), { [ui.id]: { day: '2026-10-13', at: NOW - DAY, attempts: 0, total: REOPEN_ATTEMPTS_TOTAL } })).toBe(null)
+    expect(target(reopenBoard(row, { working: 2 }))).toBe(null)
+    expect(target(reopenBoard(row, { room: false }))).toBe(null)
+    expect(target(reopenBoard(row, { pausedUntil: 'later' }))).toBe(null)
+    expect(target(reopenBoard({ ...row, reopening: { id: ui.id, at: 'now' } }))).toBe(null)
+    expect(target(reopenBoard({ ...row, sessions: [session('new', { id: ui.id })] }))).toBe(null)
+    for (const flags of [{ transcriptGone: true }, { reopenFailed: true }, { coordinator: true }])
+      expect(target(reopenBoard({ ...row, closedBars: [{ ...ui, ...flags }] }))).toBe(null)
+  })
+
+  test('j483: describe a skipped plan handle without echoing a session name, then choose the next', () => {
+    const b = reopenBoard({ closedBars: [bar('ui', { name: 'Sample name', ready: 0, openMe: false }), bar('map')],
+      reopenPlan: [{ item: 'p1', id: 'ui-0000', hold: 'held' }, { item: 'p2', id: 'map-0000' }] })
+    const choice = reopenChoice(b, {}, NOW)
+    expect(choice.target?.id).toBe('map-0000')
+    const before = decide(inputs({ ...b, reopenPlan: undefined }))
+    const after = decide(inputs(b))
+    expect(after.wake).toEqual(before.wake)
+    expect(after.nudges).toEqual(before.nudges)
+    expect(choice.held).toBe('p1: no ready planned job')
   })
 
   test('day closed or paused -> no write', () => {

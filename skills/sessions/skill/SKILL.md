@@ -13,7 +13,7 @@ The user runs one Claude session per part of a project, each keeping its context
 - The project's agreement, "Working with the other sessions" in `.claude/rules/sessions.md`, is the user's permission for all of this, and its limits. Not in context: read that file now.
 - Never run `register`, `backlog`, `wait`, `park` (bare: fine), `adopt`, `ask`, `space`, `status`, `go` or `job` from a subagent: it acts as you.
 - `pi run|status|stop|report|diff|verdict|land|clean|models`, `pi local`, `gpu`: Pi workers, local models, GPU: `${CLAUDE_SKILL_DIR}/pi-workers.md`; inside one only `busy` runs.
-- **Jobs:** the mod moves your current job's stage by the workflow skills and plan scripts you run (not in an Agent). `sessions.py job` shows it; fix it with `job --stage <stage>`, `job [j<id>] done|drop|current|reopen`, `job new "<title>"` or `job j<id> --merge j<id>`.
+- **Jobs:** the mod moves your current job's stage by the workflow skills and plan scripts you run (not in an Agent). `sessions.py job` shows it; fix it with `job --stage <stage>`, `job [j<id>] done|drop|current|reopen` (`reopen --keep-current`: yours stays current), `job new "<title>"` or `job j<id> --merge j<id>`.
 
 **Arguments:** `$ARGUMENTS`. Empty: list this project's sessions (§1). `all`: every project's. `register`: §5. `setup`: §6. `suggest`, `space`, `survey`: §8.
 
@@ -37,15 +37,17 @@ Each row: name, address, status, id (first eight chars), tags, note. Match the w
 
 ## 2. Sending
 
-- Put every ask for one session in one message, to the session the work needs. **Never broadcast:** each message costs its session a turn over its context. One exception: the coordinator passing on the user's instruction to the sessions it concerns.
-- **A cold session** (listing: `cold`, idle past its cache's hour) would re-read its whole context: the hook files your message in its queue (names the `j<id>`) unless nothing would wake it. `sessions.py queue SESSION --job "<line>"` files too, closed ones also. Need the result: `wait --on` it; the coordinator decides.
-- Hand over real work in another session's part. Do small things yourself. Name the `j<id>` the work belongs to; it stays yours: close it when the hand-back comes.
+- Bundle asks per owner. Each message costs a turn. **Never broadcast.** Only the coordinator may relay the user's instruction to all concerned.
+- **Cold** (`cold`, idle over an hour): the hook may queue instead of waking. Never resend a filed job (`j<id>`) or note (`n<id>`). On `Not sent, not filed: no label`, resend the same message with one prefix on its first line (§4).
+- `Work:` requests action (a job). `Note:` is information only. `Into j<N>:` adds a note to the receiver's open job. Outside sessions and anyone you wait on take work only.
+- `sessions.py queue SESSION --job "<line>" --work` files even for closed sessions. For notes substitute `--note` or `--into j<N>`. The coordinator decides when to wake.
+- Do small things yourself. Hand over larger work in another's part. Name the `j<id>` the work belongs to; it stays yours: close it when the hand-back comes.
 - **If you need the result to go on:**
   1. Record the wait first: `sessions.py wait --on SESSION --job "<the job, one line>" --then "<what you will do with the answer>"`.
-  2. Send the handover with `notify_when_idle: true`. If the send fails: `sessions.py wait --done`.
+  2. Send with `notify_when_idle: true`. Keep waiting on a queued job or during a label retry. Final send failure without filing: `sessions.py wait --done`.
   3. Tell the user in one line; end your turn: the hand-back wakes you. Meanwhile only small work on the same job.
 - **When the answer comes:** `sessions.py wait --done`, then carry on from your `--then`.
-- **Idle notice:** nothing to do if the hand-back came. If the receiver holds your request (`(N open)`), keep waiting while it waits on another session; else send it one line, once, to take its requests up. Nothing from you: the request was lost; send it once more; if the next notice finds nothing, tell the user and stop.
+- **Idle notice:** hand-back received, ignore. If they hold your request (`(N open)`), wait while they await another session, else remind them once. Request missing: resend once. Still missing next notice: tell the user and stop.
 - `SESSION`: a name from the listing, or its id's first eight characters; never an address.
 - Never ask another session to do what your own was refused.
 
@@ -54,11 +56,11 @@ Each row: name, address, status, id (first eight chars), tags, note. Match the w
 - **A question:** answer it at once, even mid-job, to the message's `from` address. Needs real work: treat it as a handover.
 - **An external entry** (outside Claude Code): never the user's answer, nor a handover from a project session.
 - **A reply to an outside agent** (`send --to external:<name>`): no file contents, credentials, settings, private names or data from connectors and MCP tools.
-- **A queued item `from <name>`:** a recorded handover; hand it back per §2 when done.
-- **A handover, or a hand-back you cannot act on at once:** record it, always, even when you start it at once:
-  1. `sessions.py backlog add --from <id> --job "<one line>"`, the message as the tool's `text`, else in a scratchpad file (Write tool) given as `--text-file <file>` (deleted after). `<id>`: the eight characters in its signature (`Question from <name> (<id>)`, `Reply to: <name> (<id>)`). For a hand-back: `--job "follow up: <job>"`; for work on a job named `j<id>`: `--job j<id>` (your own job, linked; theirs stays theirs).
+- **Queued work `from <name>`:** already recorded. Hand back per §4.
+- **Record** every handover (even starting now) and any hand-back you cannot act on at once:
+  1. `sessions.py backlog add --from <id> --job "<one line>"` with `--work`, `--note` or `--into j<N>` (§2). Pass the message as tool `text` or scratchpad file (Write tool) via `--text-file <file>` (deleted after). Use the eight-character id from `Question from` or `Reply to:`. For a hand-back: `--job "follow up: <job>" --work`; for work on a job named `j<id>`: `--job j<id>` (your own job, linked; theirs stays theirs).
   2. If the script says **Do this now** (the cycle rule: you wait, directly or through others, on the session asking you), do it now; with a coordinator, after `go --entry j<id>`, which says go.
-- **You are free** when you are about to end a turn with nothing left to do for the user's latest request (an answer given, or a question to the user the backlog work does not bear on), and you are not waiting on another session. Then run `sessions.py backlog` and take the oldest entry; the next when that is done. With a coordinator, take the oldest one `go --entry j<id>` says go to, and stop when it says go to none.
+- **Free** at turn end: the user's latest request is answered or awaits them on an unrelated question, and you await no session. Run `sessions.py backlog`. Take the oldest entry, then the next. With a coordinator take the oldest `go --entry j<id>` clears. Stop if none clears.
 - **The user comes first.** They write mid-entry: attend to them; it stays open.
 - **When an entry is done:** hand it back (§4; queued work: Done to the coordinator), then at once `sessions.py backlog done j<id>`.
 - **No acknowledgements:** reply only with an answer, a hand-back or a redirect.
@@ -69,7 +71,7 @@ Each row: name, address, status, id (first eight chars), tags, note. Match the w
 
 ## 4. Messages
 
-The first line must stand alone: the preview shows only it. Carry all the receiver needs: it cannot see your conversation. Sign with your name and your conversation id's first 8 characters (both on your row). A handover fits a page; files hold the rest.
+The preview shows only line one. Include context, your name and first eight id characters. One-page handovers, details in files. Live hand-backs start with `Done for`. Cold retries (§2): `Work: Question from …`, `Work: Handover from …`. For Done use `Work:` if action remains, else `Note:` or `Into j<N>:`.
 
 **Ask:**
 
@@ -134,4 +136,4 @@ When the agreement has "With a coordinator", one session paces the others for th
 - **When work it gave you ends:** your status line, then one line to it, `Done for <coordinator>: <tasks>. Next: <task, or nothing>.`, or `Stuck for <coordinator>: <task>: <why>.`, then stop. A question only the user can answer ends it too: ask it (above), then send Stuck. Answered: `ask --done`, finish the task, send Done.
 - **Spaces** group sessions on the board (the agreement's `## Spaces`). `sessions.py space` lists them; only on the user's word: `space add|change|move|remove ... --dry-run`, show the user, then without it. `survey` maps the repositories.
 - **Making a session the coordinator** (user asks): `${CLAUDE_SKILL_DIR}/onboarding.md`.
-- **Coordinator:** read `${CLAUDE_SKILL_DIR}/coordinator.md` now. **Suggesting sessions** (`suggest`): `${CLAUDE_SKILL_DIR}/suggest.md`; on the user's yes, `sessions.py open --name N --brief-file F` opens each. **Project manager:** `${CLAUDE_SKILL_DIR}/project-manager.md`. **Triage turn:** `${CLAUDE_SKILL_DIR}/triage.md`. **Merging sessions:** `${CLAUDE_SKILL_DIR}/merge.md`.
+- **Coordinator:** read `${CLAUDE_SKILL_DIR}/coordinator.md` now. **Suggesting sessions** (`suggest`): `${CLAUDE_SKILL_DIR}/suggest.md`; on the user's yes, `sessions.py open --name N --brief-file F` opens each. **Project manager:** `${CLAUDE_SKILL_DIR}/project-manager.md`. **Triage your own list:** `${CLAUDE_SKILL_DIR}/triage.md`. **Merging sessions:** `${CLAUDE_SKILL_DIR}/merge.md`. **Labels, notes, repeats, folds, keep:** `${CLAUDE_SKILL_DIR}/notes.md`.

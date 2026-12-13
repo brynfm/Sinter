@@ -14,8 +14,8 @@ from pathlib import Path
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
-    JOB_HANDLE, _line, LINE_MAX, _one_line, _parse_stamp, process_state, Record, Refusal, _stamp, State, _text_line,
-    Who)
+    JOB_HANDLE, _line, LINE_MAX, LINK_BY, LINK_PHASE, LINK_PHASE_SET, LINK_PROJECT, _one_line, _parse_stamp,
+    process_state, Record, Refusal, _stamp, State, _text_line, Who)
 from sessions_files import load_session_files, _own_key, project_gates, _reading, SessionFile, _writing
 from sessions_coordination import (
     coordinator_process, holder_record, project_coordinator, say_unavailable, _today_start)
@@ -156,7 +156,7 @@ def _project_text_line(row, whole: sessions_projects.Count, check: sessions_proj
 def _link_facts(conn: store.Connection) -> tuple[dict[int, sqlite3.Row], dict[int, list]]:
     """Every project by id, and each held job's open targets: what a job line's tags need, in one read."""
     return ({row['id']: row for row in store.projects(conn, True, '')},
-            sessions_projects.held(store.after_edges(conn)))
+            sessions_projects.held(store.after_edges(conn, for_display=True)))
 
 
 def _link_tags(row, projects: Mapping[int, sqlite3.Row], held: Mapping[int, list]) -> list[str]:
@@ -167,7 +167,8 @@ def _link_tags(row, projects: Mapping[int, sqlite3.Row], held: Mapping[int, list
         closed = f" ({found['closed_how']})" if found is not None and found['closed_how'] else ''
         tags.append(f"p{row['project']}{closed}" + (f" {row['phase']}" if row['phase'] else ''))
     if row['id'] in held:
-        tags.append('held: after ' + ', '.join(f"j{edge['after']}" for edge in held[row['id']]))
+        tags.append('held: after ' + ', '.join('unavailable job' if edge['after'] is None else f"j{edge['after']}"
+                                                for edge in held[row['id']]))
     return tags
 
 
@@ -217,13 +218,14 @@ def _project_lines(conn: store.Connection, row, now: datetime, root: Path, direc
         if None in phases:
             shown.append(f'other {phases[None].done}/{phases[None].counted}')
         lines.append('Phases: ' + ' · '.join(shown))
-    held = sessions_projects.held(store.after_edges(conn))
+    held = sessions_projects.held(store.after_edges(conn, for_display=True))
     groups: dict[str, list[str]] = {}
     for job in store.project_jobs(conn, number):
         line = (f"  j{job['id']}  {job['phase'] or 'other'}  {job['closed_how'] or job['stage']}  "
                 f"{job['title'] or '(no title)'}")
         if job['id'] in held:
             line += ' · held: after ' + ', '.join(
+                'unavailable job' if edge['after'] is None else
                 f"j{edge['after']} ({_owner_name(root, directory, edge['after_owner_id'])}, {edge['after_stage']})"
                 for edge in held[job['id']])
         groups.setdefault(_owner_name(root, directory, job['owner_id']), []).append(line)
@@ -312,11 +314,13 @@ def _project_json(root: Path, env: Mapping[str, str], now: datetime, number: int
         assert conn is not None
         counts = sessions_projects.progress(store.project_counts(conn))
         history, jobs, edges = store.project_history(conn, number), store.project_jobs(conn, number), \
-            store.after_edges(conn)
+            store.after_edges(conn, for_display=True)
     named = _namer(root, build_directory(root, env, now, state_of, caller=caller))
     held = sessions_projects.held(edges)
     after: dict[int, list[dict]] = {}
     for edge in edges:
+        if edge['after'] is None:
+            continue
         after.setdefault(edge['job'], []).append({
             'handle': f"j{edge['after']}", 'title': edge['after_title'] or '', 'owner': named(edge['after_owner_id'])[1],
             'stage': edge['after_stage'], 'open': edge['after_closed_at'] is None})
@@ -542,16 +546,10 @@ def _kept_lines(conn: store.Connection, kept: Iterable[int]) -> list[str]:
     edges = store.after_edges(conn)
     lines = []
     for number in kept:
-        holders = [f"j{row['job']}" for row in edges if row['after'] == number and row['job_closed_at'] is None]
+        holders = [f"j{row['job']}" if store.job(conn, row['job']) is not None else 'unavailable job'
+                   for row in edges if row['after'] == number and row['job_closed_at'] is None]
         lines.append(f"j{number} kept: {', '.join(holders)} {'comes' if len(holders) == 1 else 'come'} after it.")
     return lines
-
-
-def _print_kept(caller: Caller, kept: list[int]) -> None:
-    if kept:
-        with _reading(caller.root) as conn:
-            if conn is not None:
-                print('\n'.join(_kept_lines(conn, kept)))
 
 
 def _after_targets(values: list[str]) -> list[int]:
@@ -578,11 +576,12 @@ def _link_change(found, new_project: int | None, new_phase: str | None) -> str:
     words = []
     if new_project != found['project']:
         moved = (found['project'], new_project)
-        words.append('project ' + ' -> '.join(f'p{item}' if item else 'none' for item in moved))
+        words.append(LINK_PROJECT.format(old=f'p{moved[0]}' if moved[0] else 'none',
+                                         new=f'p{moved[1]}' if moved[1] else 'none'))
     if found['phase'] != new_phase and (found['phase'] or new_project == found['project']):
-        words.append(f"phase {found['phase'] or 'none'} -> {new_phase or 'none'}")
+        words.append(LINK_PHASE.format(old=found['phase'] or 'none', new=new_phase or 'none'))
     elif new_phase:
-        words.append(f'phase {new_phase}')
+        words.append(LINK_PHASE_SET.format(phase=new_phase))
     return ', '.join(words)
 
 
@@ -658,7 +657,7 @@ def _job_links(root: Path, env: Mapping[str, str], now: datetime, caller: Caller
             else:
                 who = _owner_name(root, build_directory(root, env, now, state_of, caller=caller), caller.session_id)
                 store.link_job(conn, number, new_project, new_phase, _stamp(now),
-                               f'{_link_change(found, new_project, new_phase)} by {who}')
+                               LINK_BY.format(change=_link_change(found, new_project, new_phase), who=who))
         else:
             new_phase = None if phase == 'none' else phase
             store.link_job(conn, number, found['project'], new_phase)

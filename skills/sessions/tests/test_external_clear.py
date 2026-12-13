@@ -6,7 +6,8 @@ import pytest
 
 import sessions_external as external
 from helpers import (NOW, OUTSIDE_NAME, SID_A, SID_B, SID_C, START, alive, cli, coordinator_file, crew,
-                     crewed, drop_coordinator, me, project, read_coordinator, sessions, store)  # noqa: F401 (crewed)
+                     crewed, drop_coordinator, me, project, read_coordinator, sessions, store,  # noqa: F401 (crewed)
+                     triaged)
 
 NL = chr(10)
 STAMP = '2026-10-06T20:00:00Z'  # NOW as the commands stamp it
@@ -247,13 +248,13 @@ def test_an_outside_name_written_into_the_database_is_cleaned_before_it_prints(c
 
 def test_clearing_grants_nothing(crewed, capsys):
     number = cleared(crewed)
-    coordinator_file(crewed, SID_C, 102, START + 102, day=DAY, grants={})
+    coordinator_file(crewed, SID_C, 102, START + 102, day=DAY, grants={}, triage=triaged())  # j478 T: not triage
     capsys.readouterr()
     assert sessions.run_go(crewed, guns(crewed), NOW, entry=f'j{number}', state_of=alive) == sessions.STOP
     assert capsys.readouterr().out.startswith('Not cleared: this waits for the coordinator')
     grant = {'name': 'guns', 'count': 1, 'tasks': f'j{number}', 'granted': '2026-10-06T13:00:00Z', 'pid': 100,
              'procStart': str(START + 100)}
-    coordinator_file(crewed, SID_C, 102, START + 102, day=DAY, grants={SID_A: grant})
+    coordinator_file(crewed, SID_C, 102, START + 102, day=DAY, grants={SID_A: grant}, triage=triaged())
     assert sessions.run_go(crewed, guns(crewed), NOW, entry=f'j{number}', state_of=alive) == 0
     assert _row(crewed, number)['current'] == 1
 
@@ -371,7 +372,7 @@ def test_a_coordinator_write_leaves_outside_rows_as_they_were(crewed):
                                                  {'id': hidden, 'job': 'Forged', 'text': 'forged', 'queued': 'x'}]}}
     for queue in (data['queue'], forged, {}):
         with sessions._writing(project(crewed)) as conn:
-            assert store.write_coordinator(conn, {**data, 'queue': queue}, STAMP) == []
+            store.write_coordinator(conn, {**data, 'queue': queue}, STAMP, changed=[shown, hidden])  # even as own edits
         assert {number: _row(crewed, number) for number in (shown, hidden)} == before
 
 
@@ -379,7 +380,7 @@ def test_a_coordinator_queue_command_keeps_a_cleared_row(crewed):
     shown = cleared(crewed)
     before = _row(crewed, shown)
     assert sessions.run_queue(crewed, me(crewed, sid=SID_C, pid=102), NOW, 'ships', job='Fit the hull',
-                              state_of=alive) == 0
+                              state_of=alive, work=True) == 0
     assert _row(crewed, shown) == before
     assert [item['id'] for item in read_coordinator(crewed)['queue'][SID_A]['items']] == [shown]
 
@@ -405,7 +406,7 @@ def test_a_new_coordinator_lists_cleared_rows_for_their_owner_again(crewed):
 def test_the_coordinators_queue_list_marks_outside_work(crewed, capsys):
     number = cleared(crewed)
     capsys.readouterr()
-    assert sessions.run_queue(crewed, me(crewed, sid=SID_C, pid=102), NOW, 'guns', state_of=alive) == 0
+    assert sessions.run_queue(crewed, me(crewed, sid=SID_C, pid=102), NOW, 'guns', state_of=alive, work=True) == 0
     assert capsys.readouterr().out == f'guns:{NL}  j{number}  Fix the gun  (from outside {NAME}, unverified)' + NL
 
 

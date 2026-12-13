@@ -59,12 +59,17 @@ export const jobLine = (text: string, followUp = false): string | null => {
   return letters.length <= JOB_LINE_MAX ? line : `${letters.slice(0, JOB_LINE_MAX - 3).join('').trimEnd()}...`
 }
 
-// The id of the job `sessions.py queue` made, from its first line ("Queued for ships as j17: ..."); null when it made
-// none.
-export const filedNumber = (exitCode: number, stdout: string): number | null => {
+type Filing = { kind: 'job' | 'note'; id: number } | { kind: 'refused'; id: null }
+const NO_LABEL = 'Not filed: no label. Resend starting with Work:, Note: or Into j<N>: (or pass --work, --note, --into j<N>).'
+
+// Only this exact refusal prevents live delivery. Exit 2 also covers busy and unrelated refusals.
+export const filedNumber = (exitCode: number, stdout: string): Filing | null => {
+  if (exitCode === 2 && stdout.split(/\r?\n/).includes(NO_LABEL)) return { kind: 'refused', id: null }
   if (exitCode !== 0) return null
-  const found = /^Queued for .+? as j(\d+): /m.exec(stdout)
-  return found ? Number(found[1]) : null
+  const found = /^(?:Queued for .+? as j([1-9]\d*)|Filed for .+? as note n([1-9]\d*)(?: on j[1-9]\d*)?): /m.exec(stdout)
+  if (!found) return null
+  const id = Number(found[1] ?? found[2])
+  return Number.isSafeInteger(id) ? { kind: found[1] ? 'job' : 'note', id } : null
 }
 
 export const FILED_TEXT_MAX = 8000 // sessions.py TEXT_MAX: a queued job keeps this much of a message
@@ -74,7 +79,7 @@ export const MERGED = 'merged into ' // reach's `why` for a merged source's tab 
 // What the model reads as the send's result: nothing was sent, where the message is, how to wait for the answer, and
 // when the queue kept only the start of a long message (`textLength`). A retired name's no says the merge, not cold
 // (j219 P8): the target may be warm, the name is what refused.
-export const coldRefusal = (reach: Reach, job: number, textLength = 0): string => {
+const jobRefusal = (reach: Reach, job: number, textLength: number): string => {
   const facts = [
     reach.idleMinutes === null ? '' : `idle ${reach.idleMinutes} min`,
     reach.context === null ? '' : `${Math.round(reach.context / 1000)}k context`,
@@ -88,4 +93,18 @@ export const coldRefusal = (reach: Reach, job: number, textLength = 0): string =
     `--then "<what you will do with the answer>"; the coordinator decides when to wake it.` +
     (textLength > FILED_TEXT_MAX ? ` Only its first ${FILED_TEXT_MAX} characters were filed: file the rest with sessions.py queue.` : '')
   )
+}
+
+export const coldRefusal = (reach: Reach, filing: Filing, textLength = 0, stdout = ''): string => {
+  if (filing.kind === 'refused') return 'Not sent, not filed: no label. Resend starting with Work:, Note: or Into j<N>:'
+  const ref = (filing.kind === 'note' ? 'n' : 'j') + filing.id
+  const result = filing.kind === 'note'
+    ? 'not sent; filed for ' + (reach.name ?? 'that session') + ' as note ' + ref +
+      ', not a job. If it is work: sessions.py relabel ' + ref + ' --work.'
+    : jobRefusal(reach, filing.id, textLength)
+  // Keep the filing warnings, never the message body or unrelated decision output.
+  const warnings = stdout.split(/\r?\n/).filter(line =>
+    line.startsWith('Filed as ' + (filing.kind === 'note' ? 'note ' : 'work ') + ref + '; ') ||
+    line.startsWith(ref + ' may repeat j'))
+  return [result, ...warnings].join('\n')
 }

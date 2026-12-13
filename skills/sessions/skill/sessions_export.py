@@ -35,7 +35,7 @@ SNAPSHOT_NAME = 'sinter-export.json'  # one file, the latest (design S1)
 OLD_SNAPSHOT_NAME = 'cide-export.json'  # reader: outside readers know this name; the same bytes are written under it
 # too until the removal job (remove_old_snapshot then takes the file away)
 EXPORT_KEYS = ('schema_version', 'as_of', 'since', 'project', 'dates_rule', 'projects', 'jobs', 'merges',
-               'merged_sessions')  # export_data's keys: a file holding all of them is ours
+               'merged_sessions', 'notes', 'job_links', 'refused')  # export_data's keys: a file holding all is ours
 SNAPSHOT_DEFAULT = FILES_DIR / 'export'  # under session-roles: never tracked (S2)
 SNAPSHOT_FOLDER_KEY = 'snapshot_folder'  # settings table: the folder as given, relative to the project root or absolute
 SNAPSHOT_RESET = 'none'  # `--folder none`: back to SNAPSHOT_DEFAULT
@@ -81,13 +81,58 @@ def export_data(conn: store.Connection | None, now: datetime, project: int | Non
     names, prefixes = _names(conn) if conn is not None else ({}, {})
     projects = _projects(conn, now, names, with_text) if conn is not None else []
     jobs = _jobs(conn, names, prefixes, with_text) if conn is not None else []
+    starts: set[str] = _id_starts(conn, prefixes) if conn is not None else set()
+    visible = {job['id'] for job in jobs}  # every job the export lists, before the filters
     return {'schema_version': EXPORT_VERSION, 'as_of': _stamp(now), 'since': since, 'project': project,
             'dates_rule': DATES_RULE,
             'projects': [shown for shown in projects if project is None or shown['id'] == project],
             'jobs': [job for job in jobs if _selected(job, project, since)],
-            'merges': _merges(conn, names, with_text, _id_starts(conn, prefixes)) if conn is not None else [],
-            'merged_sessions': _merged_sessions(conn, names, _id_starts(conn, prefixes)) if conn is not None
-            else []}
+            'merges': _merges(conn, names, with_text, starts) if conn is not None else [],
+            'merged_sessions': _merged_sessions(conn, names, starts) if conn is not None else [],
+            'notes': _notes(conn, names, starts, visible, with_text) if conn is not None else [],
+            'job_links': _links(conn, names, visible) if conn is not None else [],
+            'refused': _refused(conn, names, starts, with_text) if conn is not None else []}
+
+
+# -- schema 21 (j478): whole whatever the filters; names, never ids; a hidden job is no id; title, text: --with-text --
+
+def _who(names: Mapping[int, str], starts: set[str], row: int | None, kept: object) -> str | None:
+    """A row's stored name, else the name kept on the record unless it is an id's start (D6); else None."""
+    return (names.get(row) if row is not None else None) or _named(kept, starts)
+
+
+def _texts(row: Mapping, with_text: bool) -> dict:
+    return {'title': store.sanitize(row['title']), 'text': store.sanitize(row['text'])} if with_text else {}
+
+
+def _notes(conn: store.Connection, names: Mapping[int, str], starts: set[str], visible: set[int], with_text: bool
+           ) -> list[dict]:
+    with store.classified(conn.path):
+        rows = conn.execute('SELECT * FROM notes ORDER BY id').fetchall()
+    return [{'id': row['id'], 'handle': f"n{row['id']}", 'owner': names.get(row['owner']),
+             'job': row['job'] if row['job'] in visible else None, 'origin': row['origin'],
+             'sender': _who(names, starts, row['origin_from'], row['origin_name']), 'reason': row['reason'],
+             'created_at': _stamp_or_none(row['created_at']), 'read_at': _stamp_or_none(row['read_at']),
+             'read_by': _who(names, starts, row['read_by'], None),
+             'promoted': row['promoted'] if row['promoted'] in visible else None, **_texts(row, with_text)}
+            for row in rows]
+
+
+def _links(conn: store.Connection, names: Mapping[int, str], visible: set[int]) -> list[dict]:
+    """Every link row, oldest first; one naming a job the export leaves out is left out."""
+    with store.classified(conn.path):
+        rows = conn.execute('SELECT job, other, kind, at, by FROM job_links ORDER BY rowid').fetchall()
+    return [{'job': row['job'], 'other': row['other'], 'kind': row['kind'], 'at': _stamp_or_none(row['at']),
+             'by': names.get(row['by']) if row['by'] is not None else None}
+            for row in rows if row['job'] in visible and row['other'] in visible]
+
+
+def _refused(conn: store.Connection, names: Mapping[int, str], starts: set[str], with_text: bool) -> list[dict]:
+    with store.classified(conn.path):
+        rows = conn.execute('SELECT * FROM refused ORDER BY id').fetchall()
+    return [{'id': row['id'], 'target': names.get(row['target']),
+             'sender': _who(names, starts, row['sender'], row['sender_name']), 'at': _stamp_or_none(row['at']),
+             'resent': row['resent'], **_texts(row, with_text)} for row in rows]
 
 
 # -- merges (j219, R28): an allow-list of keys; names, never a session or conversation id; no paths ---------------

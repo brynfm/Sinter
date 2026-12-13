@@ -149,7 +149,7 @@ def test_release_moves_jobs_and_grant(board, tmp_path, capsys):
         own = store.new_job(conn, store.key_of(conn, SID_C), 'Pace the day', 'intake', STAMP, 'command', True)
     rewrite_row(board, backlog=[request(SID_A, 'guns', job='Fit the gun')])
     assert sessions.run_queue(tmp_path, coordinator_env(tmp_path), NOW, NAME, job='Paint the hull',
-                              state_of=alive) == 0
+                              state_of=alive, work=True) == 0
     current = ag_job(board, 'Test the gun', current=True)
     moved = open_ids(board, ROW_A)
     assert len(moved) == 3 and current in moved

@@ -92,7 +92,8 @@ def test_queue_and_grant_to_a_merged_tab_land_on_its_target(tmp_path):  # never 
     merged(tmp_path, tab=True)
     assert sessions.run_grant(tmp_path, terrain(tmp_path), NOW, SID_D[:8], 1, 'j1', state_of=alive) == 0
     assert list(read_coordinator(tmp_path)['grants']) == [SID_A]
-    assert sessions.run_queue(tmp_path, ships(tmp_path), NOW, SID_D[:8], job='Mix the shots', state_of=alive) == 0
+    assert sessions.run_queue(tmp_path, ships(tmp_path), NOW, SID_D[:8], job='Mix the shots',
+                              state_of=alive, work=True) == 0
     assert [job['owner'] for job in jobs_of(tmp_path) if job['title'] == 'Mix the shots'] == [guns_key(tmp_path)]
 
 

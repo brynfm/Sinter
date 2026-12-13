@@ -87,7 +87,7 @@ def finished_jobs(project: Path) -> list[dict] | None:
     try:
         return [dict(row) for row in connection.execute(
             "SELECT id, title, origin, closed_at, plan_file, plan_total FROM jobs "  # origin: the store cleans the title
-            "WHERE closed_how = 'done' AND closed_at IS NOT NULL")]
+            f"WHERE closed_how = 'done' AND closed_at IS NOT NULL AND {store._VISIBLE_JOB}")]
     except sqlite3.Error:
         return None  # a database never filled or older than plan columns: no jobs to name
     finally:

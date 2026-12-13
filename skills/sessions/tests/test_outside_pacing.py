@@ -131,7 +131,7 @@ def test_release_pi_row(board, tmp_path, capsys):
     the coordinator's backlog. `external remove` refuses while the name is bound; a name bound nowhere is refused."""
     opened(tmp_path)
     env = env_of(tmp_path)
-    assert sessions.run_queue(tmp_path, env, NOW, NAME, job='Fit the gun', state_of=alive) == 0
+    assert sessions.run_queue(tmp_path, env, NOW, NAME, job='Fit the gun', state_of=alive, work=True) == 0
     assert sessions.run_grant(tmp_path, env, NOW, NAME, 1, 'j1', state_of=alive) == 0
     with pytest.raises(sessions.Refusal) as refused:
         sessions_files._in_scope(lambda: external.run_external(tmp_path, env, NOW, 'remove', NAME, state_of=alive,
@@ -280,7 +280,7 @@ def test_board_sessions_never_hold_pi_id(board, tmp_path):
     bind(tmp_path, stuck='Which hull?', on='user')
     opened(tmp_path, grants={PI_ROW: pi_grant()})
     state_file(tmp_path, board, seenAt=moment(NOW - timedelta(minutes=5)), busy=True)
-    assert sessions.run_queue(tmp_path, env_of(tmp_path), NOW, NAME, job='Fit the gun', state_of=alive) == 0
+    assert sessions.run_queue(tmp_path, env_of(tmp_path), NOW, NAME, job='Fit the gun', state_of=alive, work=True) == 0
     data = board_json(tmp_path)
     for key in ('sessions', 'emptyTabs', 'notRunning', 'closedBars'):
         assert PI_ROW not in json.dumps(data[key]) and NAME not in json.dumps(data[key]), key

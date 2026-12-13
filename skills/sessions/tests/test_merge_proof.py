@@ -137,6 +137,17 @@ def _waits(conn, owner, on):
                         'VALUES (?, ?, ?, ?, ?, ?, ?)', (owner, on, SOURCE_ID, 'SFX', 'Mix', 'Test it', STAMP)).lastrowid
 
 
+def _note(conn, owner, origin_from=None, read_by=None):
+    return conn.execute("INSERT INTO notes (owner, origin, origin_from, title, text, reason, created_at, read_at, "
+                        "read_by) VALUES (?, 'queued', ?, 'Mix', 'Mix it.', 'label', ?, ?, ?)",
+                        (owner, origin_from, STAMP, STAMP if read_by else None, read_by)).lastrowid
+
+
+def _refused(conn, target, sender):
+    return conn.execute("INSERT INTO refused (target, sender, sender_name, title, text, at) "
+                        "VALUES (?, ?, 'SFX', 'Mix', 'Mix it.', ?)", (target, sender, STAMP)).lastrowid
+
+
 SEEDS = {  # each leaves one integer reference to the folded source's old row: (table, column, the row's rowid)
     'jobs.owner': lambda conn, target, source: ('jobs', 'owner', job(conn, source, 'Left behind')),
     'jobs.origin_from': lambda conn, target, source: (  # owned by VFX: the target's counts stay as they were
@@ -162,6 +173,14 @@ SEEDS = {  # each leaves one integer reference to the folded source's old row: (
         (source,)).lastrowid),
     'merges.target': lambda conn, target, source: ('merges', 'target', conn.execute(
         "INSERT INTO merges (target, counts, sources) VALUES (?, '{}', '[]')", (source,)).lastrowid),
+    # j478 schema 21: every sessions key the three new tables hold (spec Merges)
+    'notes.owner': lambda conn, target, source: ('notes', 'owner', _note(conn, source)),
+    'notes.origin_from': lambda conn, target, source: ('notes', 'origin_from', _note(conn, target, origin_from=source)),
+    'notes.read_by': lambda conn, target, source: ('notes', 'read_by', _note(conn, target, read_by=source)),
+    'job_links.by': lambda conn, target, source: ('job_links', 'by', conn.execute(
+        "INSERT INTO job_links (job, other, kind, at, by) VALUES (1, 2, 'folds', ?, ?)", (STAMP, source)).lastrowid),
+    'refused.target': lambda conn, target, source: ('refused', 'target', _refused(conn, source, target)),
+    'refused.sender': lambda conn, target, source: ('refused', 'sender', _refused(conn, target, source)),
 }
 
 

@@ -14,6 +14,7 @@ import pytest
 import sessions
 import sessions_base
 import sessions_projects
+import sessions_notes_store as notes_store
 import sessions_store as store
 import sessions_work
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, alive, answer, cli, crew, crewed,  # noqa: F401 (a fixture)
@@ -23,7 +24,7 @@ from test_external_clear import NL, cleared, send
 from test_project_json import setting as dropped_setting
 
 TOP_KEYS = ['schema_version', 'as_of', 'since', 'project', 'dates_rule', 'projects', 'jobs', 'merges',
-            'merged_sessions']
+            'merged_sessions', 'notes', 'job_links', 'refused']
 DATES_RULE = ("Sinter holds actual dates only: created, stage changes, closed, and a project's start and due; no "
               'planned task dates.')
 PROJECT_KEYS = ['id', 'handle', 'name', 'lead', 'start', 'due', 'state', 'percent', 'done', 'counted', 'phases',
@@ -40,6 +41,11 @@ MERGE_COUNT_KEYS = ['party', 'counts']
 MERGE_SOURCE_KEYS = ['name', 'registered']
 MERGE_SOURCE_TEXT_KEYS = ['note', 'doing', 'stuck', 'wait']
 MERGED_SESSION_KEYS = ['name', 'target', 'merge_id']
+NOTE_KEYS = ['id', 'handle', 'owner', 'job', 'origin', 'sender', 'reason', 'created_at', 'read_at', 'read_by',
+             'promoted']  # j478 schema 21
+LINK_KEYS = ['job', 'other', 'kind', 'at', 'by']
+REFUSED_KEYS = ['id', 'target', 'sender', 'at', 'resent']
+TITLE_TEXT_KEYS = ['title', 'text']  # notes' and refused rows' text keys: as a job's text, --with-text only
 
 NULL = type(None)
 PROJECT_TYPES = {
@@ -351,7 +357,7 @@ def test_queue_to_untitled_session_owner_null(crewed, capsys):
     untitled_ships(tmp_path)
     run(tmp_path, capsys, 'status', '--doing', 'The hull', env=ships(tmp_path))  # a row, so queue finds it
     live_record(tmp_path, SID_D)  # the filer's own record runs: a peer's queue proves its sender (j260 D3)
-    run(tmp_path, capsys, 'queue', SID_B[:8], '--job', 'Paint the hull',
+    run(tmp_path, capsys, 'queue', SID_B[:8], '--job', 'Paint the hull', '--work',
         env=me(tmp_path, sid=SID_D, pid=os.getpid()))  # j1, stored under ships's id start
     conn = store.connect(database(tmp_path))
     try:
@@ -399,6 +405,65 @@ def test_current_db_bytes_unchanged(tmp_path, capsys):
     export(tmp_path, capsys, '--with-text')
     assert database(tmp_path).read_bytes() == before
     assert sorted(path.name for path in database(tmp_path).parent.iterdir()) == folder
+
+
+# -- schema 21's tables (j478 task 2): appended keys, v2 kept ------------------------------------------------------
+
+FILED_AT, READ_AT = '2026-12-12T10:00:00Z', '2026-12-12T11:00:00Z'
+
+
+def schema_21_setting(root, capsys):
+    """guns's j1 and j2; an uncleared outside job j3; a note on j1 from ships, read by guns, promoted to j2; a note
+    on j3 whose sender name is an id's start; j2 folds under j1; j3 may repeat j1; refused: ships's (resent as j2)
+    and an unnamed sender's."""
+    crew(root)
+    new_task(root, capsys, 'Fit the gun')
+    new_task(root, capsys, 'Calibrate the sights')  # not like j1: no repeat flag (j478)
+    dirty = 'Line one' + chr(13) + chr(10) + 'line two' + chr(0x202e)  # a CRLF and a bidi override
+    with sessions._writing(project(root)) as conn:
+        guns, ships = store.key_of(conn, SID_A), store.party(conn, SID_B, 'ships')
+        outside = store.file_external(conn, guns, 'pi:scout', 'Scout', 'Scout it.', FILED_AT)
+        read = notes_store.add_note(conn, guns, 'Calibre', dirty, 'into j1', 'handover', FILED_AT, origin_from=ships,
+                                    origin_name='ships', job=1)
+        notes_store.mark_notes_read(conn, [read], READ_AT, by=guns)
+        notes_store.set_promoted(conn, read, 2)
+        unread = notes_store.add_note(conn, guns, 'Scouted', 'x', 'label', 'queued', FILED_AT, origin_name=SID_B[:8],
+                                      job=outside)
+        notes_store.add_link(conn, 2, 1, 'folds', FILED_AT, guns)
+        notes_store.add_link(conn, outside, 1, 'possible_repeat', FILED_AT, None)  # names a hidden job: left out
+        resent = notes_store.add_refused(conn, guns, ships, 'ships', 'No label', dirty, READ_AT)
+        notes_store.set_resent(conn, resent, 2, 'job')
+        anonymous = notes_store.add_refused(conn, guns, None, SID_B[:8], 'Anon', 'y', READ_AT)
+    edit(root, ("UPDATE sessions SET name = 'Gun crew' WHERE conversation_id = ?", (SID_A,)),
+         ("UPDATE sessions SET name = 'Fleet' WHERE conversation_id = ?", (SID_B,)))
+    return read, unread, resent, anonymous
+
+
+def test_export_carries_notes_links_and_refused(tmp_path, capsys):
+    read, unread, resent, anonymous = schema_21_setting(tmp_path, capsys)
+    found = export(tmp_path, capsys)
+    assert list(found) == TOP_KEYS and found['schema_version'] == 2  # keys appended: v2 kept (export.md)
+    assert found['notes'] == [
+        {'id': read, 'handle': f'n{read}', 'owner': 'Gun crew', 'job': 1, 'origin': 'handover', 'sender': 'Fleet',
+         'reason': 'into j1', 'created_at': FILED_AT, 'read_at': READ_AT, 'read_by': 'Gun crew', 'promoted': 2},
+        {'id': unread, 'handle': f'n{unread}', 'owner': 'Gun crew', 'job': None, 'origin': 'queued', 'sender': None,
+         'reason': 'label', 'created_at': FILED_AT, 'read_at': None, 'read_by': None, 'promoted': None}]
+    assert found['job_links'] == [{'job': 2, 'other': 1, 'kind': 'folds', 'at': FILED_AT, 'by': 'Gun crew'}]
+    assert found['refused'] == [
+        {'id': resent, 'target': 'Gun crew', 'sender': 'Fleet', 'at': READ_AT, 'resent': 2},
+        {'id': anonymous, 'target': 'Gun crew', 'sender': None, 'at': READ_AT, 'resent': None}]
+    assert [list(item) for item in found['notes']] == [NOTE_KEYS] * 2
+    assert [list(item) for item in found['refused']] == [REFUSED_KEYS] * 2
+    assert [list(item) for item in found['job_links']] == [LINK_KEYS]
+    assert SID_B[:8] not in json.dumps(found)
+    texts = export(tmp_path, capsys, '--with-text')
+    assert [list(item) for item in texts['notes']] == [NOTE_KEYS + TITLE_TEXT_KEYS] * 2
+    assert [list(item) for item in texts['refused']] == [REFUSED_KEYS + TITLE_TEXT_KEYS] * 2
+    clean = 'Line one' + chr(10) + 'line two'
+    assert (texts['notes'][0]['title'], texts['notes'][0]['text']) == ('Calibre', clean)
+    assert (texts['refused'][0]['title'], texts['refused'][0]['text']) == ('No label', clean)
+    later = export(tmp_path, capsys, '--since', '2027-01-01T00:00:00Z')  # whole whatever the flags
+    assert (len(later['notes']), len(later['job_links']), len(later['refused'])) == (2, 1, 2)
 
 
 # -- which jobs; merged_into (D9, D10) -----------------------------------------------------------------------------
@@ -604,12 +669,12 @@ def test_orders(tmp_path, capsys):
 
 # -- the history promise (D14) -------------------------------------------------------------------------------------
 
-KEPT_TABLES = ('jobs', 'job_history', 'projects', 'project_history')
+KEPT_TABLES = ('jobs', 'job_history', 'projects', 'project_history', 'notes', 'job_links', 'refused')
 # Any whitespace between words; a schema-qualified name (main.jobs) and quoted forms ("jobs", [jobs], `jobs`).
 _QUOTED = '["`\\[]?'
 _CLOSED = '["`\\]]?'
 DELETE_KEPT = re.compile(f'DELETE\\s+FROM\\s+(?:{_QUOTED}\\w+{_CLOSED}\\s*\\.\\s*)?{_QUOTED}'
-                         '(jobs|job_history|projects|project_history)(?![A-Za-z0-9_])', re.I)
+                         '(jobs|job_history|projects|project_history|notes|job_links|refused)(?![A-Za-z0-9_])', re.I)
 _DELETE_HEAD = re.compile('DELETE\\s+FROM\\s*$', re.I)  # a built statement's text up to its table
 _DELETE_FIELD = re.compile('DELETE\\s+FROM\\s*\\{(\\w*)', re.I)  # str.format: the field naming the table
 _DELETE_PERCENT = re.compile('DELETE\\s+FROM\\s*%s', re.I)
@@ -981,11 +1046,14 @@ def test_since_set_aside(tmp_path, capsys):
     assert [stamp for stamp in other_stamps(jobs[3]) if stamp is not None and stamp >= stamp_at(1)] == [stamp_at(2)]
 
 
-def test_since_title_edit_not_included(tmp_path, capsys):
+def test_since_title_edit_included_by_its_history_entry(tmp_path, capsys):
+    # j478 F3: a retitle writes history `retitled from "<old>"`, stamped: an event (D12), no longer a bare edit
     crew(tmp_path)
     new_task(tmp_path, capsys, 'Fit the gun')
     at(tmp_path, capsys, 2, 'job', 'j1', '--title', 'Fit the big gun')
-    assert export_at(tmp_path, capsys, 3, '--since', stamp_at(1))['jobs'] == []  # no stamp: no event (D12)
+    (job,) = export_at(tmp_path, capsys, 3, '--since', stamp_at(1))['jobs']
+    assert job['title'] == 'Fit the big gun' and (job['history'][-1]['at'], job['history'][-1]['by']) == (stamp_at(2),
+                                                                                                   'session')
     assert export_at(tmp_path, capsys, 3)['jobs'][0]['title'] == 'Fit the big gun'
 
 
@@ -1078,7 +1146,8 @@ def test_export_md_tables_list_each_objects_keys_in_order():
             tables, rows = [*tables, rows], []
     assert tables == [TOP_KEYS, PROJECT_KEYS + PROJECT_TEXT_KEYS, PHASE_KEYS, PROJECT_HISTORY_KEYS + ['change'],
                       JOB_KEYS + JOB_TEXT_KEYS, JOB_HISTORY_KEYS + ['note'], WAITING_KEYS, MERGE_KEYS,
-                      MERGE_COUNT_KEYS, MERGE_SOURCE_KEYS + MERGE_SOURCE_TEXT_KEYS, MERGED_SESSION_KEYS]
+                      MERGE_COUNT_KEYS, MERGE_SOURCE_KEYS + MERGE_SOURCE_TEXT_KEYS, MERGED_SESSION_KEYS,
+                      NOTE_KEYS + TITLE_TEXT_KEYS, LINK_KEYS, REFUSED_KEYS + TITLE_TEXT_KEYS]
 
 
 def test_export_md_lf_endings_and_width():

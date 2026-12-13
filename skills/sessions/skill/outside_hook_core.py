@@ -381,7 +381,7 @@ def kept_keys(keys: list[str], pending_keys: set[str]) -> list[str]:
 
 
 # -- the database read: once ag_hook's layer (ruling R1); ag_hook imports it since j361 ----------------------------
-SCHEMA_EXPECTED = 20  # sessions_store.SCHEMA_VERSION: another schema -> nothing read
+SCHEMA_EXPECTED = 21  # sessions_store.SCHEMA_VERSION: another schema -> nothing read
 DB_TIMEOUT_S = 0.3  # a writer holding the database past this: nothing read (the hook never waits on it)
 DATABASE = Path('.claude') / 'session-roles' / 'sessions.db'  # sessions_base.DATABASE
 AG_HARNESS = 'antigravity:'  # sessions_outside.AG.name_prefix: a bound Antigravity row's name starts so
@@ -393,7 +393,13 @@ PI_TESTED_FROM = (1, 9, 1)  # Pi versions proven with the board lines, wake and 
 PI_TESTED_BELOW = (1, 10, 0)
 SESSION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')  # sessions_base.SESSION_ID: the coordinator's holder
 GRANTED_JOB = re.compile(r'\bj([1-9][0-9]{0,8})\b')  # sessions_go.GRANTED_JOB: the jobs a grant names
-_VISIBLE_JOB = "(origin != 'external' OR cleared_at IS NOT NULL)"  # sessions_store._VISIBLE_JOB
+# Keep in sync with sessions_store._VISIBLE_JOB, including calendar validation.
+_VISIBLE_JOB = """(typeof(origin)='text' AND (
+    (origin COLLATE BINARY IN ('handover','queued','request','log','next')
+     AND cleared_at IS NULL AND cleared_by IS NULL)
+    OR (origin COLLATE BINARY='external' AND cleared_by COLLATE BINARY='coordinator'
+        AND typeof(cleared_at)='text' AND length(cleared_at)=20 AND cleared_at NOT GLOB '0000-*'
+        AND cleared_at COLLATE BINARY=strftime('%Y-%m-%dT%H:%M:%SZ',cleared_at,'+0 seconds'))))"""
 
 
 class Unreadable(Exception):

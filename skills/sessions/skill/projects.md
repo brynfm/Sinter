@@ -45,8 +45,8 @@ that count toward it. No effort, no estimates, no per-task dates: progress is ta
 ## Handovers
 
 - Project work handed over carries a line `Project: p1 <name> (<phase>)`.
-- Receiving it: `backlog add ... --project p1 --phase <phase>`. No such line: no link; the lead links it later.
-- The coordinator queues it linked: `queue SESSION --job "..." --project p1 --phase <phase>`.
+- Receiving it: `backlog add ... --work --project p1 --phase <phase>`. No such line: no link; the lead links it later.
+- The coordinator queues it linked: `queue SESSION --job "..." --work --project p1 --phase <phase>`.
 
 ## Counting and the date
 
@@ -61,6 +61,6 @@ that count toward it. No effort, no estimates, no per-task dates: progress is ta
 - The user says start it anyway: `job j14 current` (it notes the hold).
 - A task of a dropped project: `go` refuses it (STOP); the user decides: `job j<id> drop`, or
   `job j<id> --project none` to keep it. Any session can clear that STOP so.
-- Closing the earlier task, done or dropped, frees it. A routine drop (next list, queue tidy) never closes a task
+- Closing the earlier task, done or dropped, frees it. A routine drop (next list) never closes a task
   another comes after: the output says `j12 kept: j14 comes after it`. Once nothing waits on it, the next such write
   drops it.

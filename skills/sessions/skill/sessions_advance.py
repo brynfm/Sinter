@@ -8,6 +8,7 @@ from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import sessions_notes  # beside this script: a closed session's unread notes, to the coordinator (j478)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (ACTIVE_MINUTES, GRANT_MAX, HOLD_IDLE_MINUTES, _line, process_state, Refusal, _stamp,
                            State, UNKNOWN_ADDRESS, Who)
@@ -33,7 +34,7 @@ ON_THE_USER = ('asks the user', 'stuck')  # _blocker's words for a wait only a p
 
 
 def _handles(numbers) -> str:
-    return ', '.join(f'j{number}' for number in numbers)
+    return ', '.join('unavailable job' if number is None else f'j{number}' for number in numbers)
 
 
 def _hand_releases(coordinator: Coordinator, now: datetime) -> dict[str, datetime]:
@@ -43,10 +44,10 @@ def _hand_releases(coordinator: Coordinator, now: datetime) -> dict[str, datetim
             if timedelta(minutes=-1) <= now - at <= timedelta(minutes=ACTIVE_MINUTES)}
 
 
-def _holds(project: Path, job: int) -> list[int]:
+def _holds(project: Path, job: int) -> list[int | None]:
     """The open jobs `job` waits on."""
     with _reading(project) as conn:
-        edges = store.after_edges(conn) if conn is not None else []
+        edges = store.after_edges(conn, for_display=True) if conn is not None else []
     return [edge['after'] for edge in edges if edge['job'] == job and edge['after_closed_at'] is None]
 
 
@@ -183,7 +184,8 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
         for entry in items:
             row = _item_row(entry, directory)
             grant = grant_for(current, row.session_id if row else entry['sessionId'], row.record if row else None)
-            done = all(closed(n) for n in _named(entry['tasks']))
+            # An unavailable row (including a partial outside clearance) is no evidence of completion.
+            done = all(n in jobs and closed(n) for n in _named(entry['tasks']))
             state = entry['state']
             if state == 'granted' and grant is None:
                 state = 'done' if done else 'pending'
@@ -228,6 +230,9 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
                 continue
             row = _item_row(entry, directory)
             open_jobs = [n for n in _named(entry['tasks']) if not closed(n)]
+            if not open_jobs:  # hidden jobs must never turn into an unnamed grant
+                blockers.append((entry, 'job unavailable'))
+                continue
             blocker = _blocker(entry, row, current, directory, closed, held, hand, caller.root, per_job, now,
                                lambda: working(current), places - ahead)
             if blocker is not None or row is None or row.record is None:
@@ -269,8 +274,9 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
         if filling and day is not None:
             holding = working(current)
             room = _room(day, current, directory, files, spent_share)
-            ready = [row for row in directory.running if _ready(row, current, directory, held, ending, caller, now,
-                                                                     per_job)]
+            untouched = _untouched(held, works)
+            ready = [row for row in directory.running if _ready(row, current, directory, untouched, ending, caller,
+                                                                     now, per_job)]
             free = places - len(holding) - len(waiting)
             on_user = [(entry, why) for entry, why in blockers if why in ON_THE_USER]
             shown = blockers if ready else on_user
@@ -298,6 +304,8 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
                                   'text': reopen_failed_text(name)} if entry.session_id in failed else
                                  {'sig': _sig('closed', [entry.session_id], list(work.jobs)),
                                   'text': open_me_text(name, work)})
+        # 6. Needs you (j478 P1): a closed session's note unread over NOTES_CLOSED_DAYS: the coordinator reads it.
+        needs += sessions_notes.closed_note_needs(caller.root, directory, files, now)
         paused = day is not None and day.open and day.paused_at(now)
 
         if changed:
@@ -319,18 +327,19 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
         lines += [f"Needs you: {n['text']}" for n in needs]
         lines += [f"grant lapsed: {g['name']}: its jobs are closed" for g in lapsed]
         if paused and day is not None:
-            lines.append(f'{_pause_text(day)}: advance grants nothing until then; day resume lifts it.')
+            lines.append(f'{_pause_text(day, now)}: advance grants nothing until then; day resume lifts it.')
         print('\n'.join(lines) if lines else 'Nothing to advance.')
         return 0
 
 
 def plan_not_running(items: list[dict], directory: Directory, files: Mapping[str, SessionFile],
-                     works: Mapping[str, Work]) -> list[dict]:
+                     works: Mapping[str, Work], *, include_held: bool = False) -> list[dict]:
     """Pending or granted plan items whose session is not running and one of whose named jobs is ready in that session
     (its `Work.jobs`: an item naming only held, blocked or closed jobs would reopen a tab advance cannot use, final
     review M-b), in plan order: `{item, id}` (j161 R11: the mod's reopen target is the first openMe one; j433: a
     granted one closed by a restart comes first in its turn). id: the closed session's current id when the item names
-    one it had before a /clear (closedBars are keyed by it)."""
+    one it had before a /clear (closedBars are keyed by it). With include_held the board also gets skipped items
+    and the pending items that could reopen solely to show a question. Neither reserves a granted place."""
     found = [entry for entry in items
              if entry['state'] in ('pending', 'granted') and _item_row(entry, directory) is None]
     if not found:
@@ -343,8 +352,18 @@ def plan_not_running(items: list[dict], directory: Directory, files: Mapping[str
         return next((now_id for now_id in closed
                      if sid in getattr(files.get(now_id), 'former_ids', ())), sid)
 
-    return [{'item': entry['id'], 'id': sid} for entry, sid in ((entry, current(entry['sessionId'])) for entry in found)
-            if set(_named(entry['tasks'])) & set(works.get(sid, NO_WORK).jobs)]
+    result = []
+    for entry in found:
+        sid = current(entry['sessionId'])
+        work = works.get(sid, NO_WORK)
+        named = set(_named(entry['tasks']))
+        item = {'item': entry['id'], 'id': sid}
+        if named.intersection(work.jobs):
+            result.append(item)
+        elif include_held:
+            question = entry['state'] == 'pending' and named and named.issubset(work.user_wait_jobs)
+            result.append({**item, 'hold': 'parked' if work.parked else 'user' if question else 'held'})
+    return result
 
 
 def _waiting(items: list[dict], directory: Directory, files: Mapping[str, SessionFile], works: Mapping[str, Work],
@@ -403,6 +422,12 @@ def _room(day: Day, coordinator: Coordinator, directory: Directory, files: Mappi
         _grant_left(coordinator, other, directory) for other in coordinator.grants) - freed) < day.total)
 
 
+def _untouched(held: set[int], works: Mapping[str, Work]) -> set[int]:
+    """Jobs that make no session ready: `held` (an after edge) and those tagged to triage (j478 B: the owner reviews
+    them first). Need 4, the board's `not offered` and `holding a place` read the same set."""
+    return held | {number for work in works.values() for number in work.tagged}
+
+
 def _ready(row: Row, coordinator: Coordinator, directory: Directory, held: set[int], ending: set[str], caller,
            now: datetime, per_job: bool = False) -> bool:
     """decide.ts's `ready`, simply: `not_ready` finds no reason. `caller`: the coordinator, which takes no work."""
@@ -451,10 +476,11 @@ def not_ready(row: Row, coordinator: Coordinator, directory: Directory, held: se
 
 
 def not_offered(coordinator: Coordinator, directory: Directory, holder_pid: int | None, project: Path,
-                now: datetime) -> dict[str, str]:
-    """The board's `not offered:` (j191): each running session's `not_ready` reason, held jobs and the mode read as
-    advance reads them; the coordinator's process (`holder_pid`) takes no work. Sessions it would offer: absent."""
-    _, held = _jobs(project, ())
+                now: datetime, works: Mapping[str, Work]) -> dict[str, str]:
+    """The board's `not offered:` (j191): each running session's `not_ready` reason, held jobs (`works`: tagged ones
+    too) and the mode read as advance reads them; the coordinator's process (`holder_pid`) takes no work. Sessions
+    it would offer: absent."""
+    held = _untouched(_jobs(project, ())[1], works)
     per_job = read_mode(project) == AUTONOMOUS
     reasons = {row.session_id: not_ready(row, coordinator, directory, held, set(), holder_pid, now, per_job)
                for row in directory.running}
@@ -499,7 +525,8 @@ def place_holders(coordinator: Coordinator, directory: Directory, holder, caller
             pending.append((entry, places - ahead))
 
     own_pid = holder.pid if holder is not None else None  # review M4: the coordinator takes no work, the reader may
-    ready = any(not_ready(row, coordinator, directory, held, set(), own_pid, now, per_job) is None
+    untouched = _untouched(held, works)  # `held` alone below: a plan item's jobs are never tagged
+    ready = any(not_ready(row, coordinator, directory, untouched, set(), own_pid, now, per_job) is None
                 for row in directory.running)
     if not ready and not any(_blocker(entry, _item_row(entry, directory), coordinator, directory, closed, held, hand,
                                       caller.root, per_job, now, lambda: holding, left) == 'no place free'

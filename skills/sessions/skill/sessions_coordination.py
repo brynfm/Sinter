@@ -21,12 +21,13 @@ import sessions_next  # beside this script: next lines as jobs (stage 4)
 import sessions_process_chain  # chain_state read at call time: tests replace its readers
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
-    AGREEMENT, AGREEMENT_LOCK_FILE, _clock, COORDINATOR_FILE, DEFAULT_AT_ONCE, DEFAULT_WEEK_DAYS,
+    AGREEMENT, AGREEMENT_LOCK_FILE, COORDINATOR_FILE, DEFAULT_AT_ONCE, DEFAULT_WEEK_DAYS,
     FILES_DIR, LOCK_STALE_SECONDS, LOCK_WAIT_SECONDS, _number, parse_filetime, _parse_moment, _parse_stamp,
     process_state, _queue_items, record_state, QUEUE_ORPHAN_DAYS, Queued, Record, Refusal, _same_start, SESSION_ID, _stamp, State,
     _text, WEEK_DAYS, WINDOW_SLACK, WriteFailed, JOB_HANDLE)
 from sessions_files import load_session_files, _own_key, _reading, SessionFile, Start, _writing
 from sessions_agreement import _coordinator_part
+from sessions_when import when_text
 
 if TYPE_CHECKING:  # annotations only: a run-time import here would be a cycle
     from sessions_directory import Caller
@@ -96,8 +97,8 @@ def _today_start(now: datetime) -> datetime:
     return datetime.combine(now.astimezone().date(), datetime.min.time()).astimezone()
 
 
-def _pause_text(day: Day) -> str:
-    return f'Paused until {_clock(day.paused_until)} ({day.pause_reason})'
+def _pause_text(day: Day, now: datetime) -> str:
+    return f'Paused until {when_text(day.paused_until, now)} ({day.pause_reason})'
 
 
 @dataclasses.dataclass(frozen=True)
@@ -250,9 +251,11 @@ class Coordinator:
     data: dict  # the whole record: a write keeps what it does not change
     day: Day | None = None
     grants: tuple[Grant, ...] = ()
+    # Display provenance only. Never accept this flag from stored data or add it to the payload.
+    legacy_queue: bool = dataclasses.field(default=False, compare=False, repr=False)
 
 
-def _coordinator_from(data: object) -> Coordinator | None:
+def _coordinator_from(data: object, *, legacy_queue: bool = False) -> Coordinator | None:
     """The coordinator as its data holds it; None when no session took the role or the data is damaged."""
     holder = data.get('holder') if isinstance(data, dict) else None
     if not isinstance(holder, str) or not SESSION_ID.fullmatch(holder):
@@ -261,7 +264,7 @@ def _coordinator_from(data: object) -> Coordinator | None:
     grants = data.get('grants') if isinstance(data.get('grants'), dict) else {}
     return Coordinator(holder=holder, pid=pid if isinstance(pid, int) and not isinstance(pid, bool) else None,
                        proc_start=parse_filetime(data.get('holderProcStart')), since=_text(data.get('since')),
-                       data=data, day=_day(data.get('day')),
+                       data=data, day=_day(data.get('day')), legacy_queue=legacy_queue,
                        grants=tuple(grant for grant in (_grant(key, value) for key, value in grants.items())
                                     if grant is not None))
 
@@ -272,16 +275,19 @@ def load_coordinator(project: Path) -> Coordinator | None:
         if conn is not None:
             return _coordinator_from(store.read_coordinator(conn))
     try:
-        return _coordinator_from(json.loads((project / FILES_DIR / COORDINATOR_FILE).read_text(encoding='utf-8')))
+        data = json.loads((project / FILES_DIR / COORDINATOR_FILE).read_text(encoding='utf-8'))
+        return _coordinator_from(data, legacy_queue=True)
     except (OSError, ValueError):
         return None
 
 
-def write_coordinator(project: Path, data: dict, stamp: str) -> list[int]:
+def write_coordinator(project: Path, data: dict, stamp: str, changed: Iterable[int] = (),
+                      added: Iterable[int] = ()) -> None:
     """Write the coordinator's record whole. Only the session taking the role writes it, through the script.
-    Returns the unlisted queued jobs kept open as after-targets (P4)."""
+    `changed`: the queued jobs whose owner, title or text the command itself edited; `added`: the ids it gives new
+    items (store.write_coordinator)."""
     with _writing(project) as conn:
-        return store.write_coordinator(conn, data, stamp)
+        store.write_coordinator(conn, data, stamp, changed, added)
 
 
 def agreement_lock(project: Path) -> contextlib.AbstractContextManager[None]:
@@ -350,9 +356,11 @@ def _own_jobs(caller: Caller, mine: SessionFile | None) -> list:
 
 def _named_own_job(caller: Caller, mine: SessionFile | None, line: str):
     """The caller's open job a `go --task` line names (stage 4, D5): by leading handle, else by title, listed
-    first; None when it names none."""
+    first. An unresolved leading handle cannot spend a grant as a free-text start."""
     jobs = _own_jobs(caller, mine)
     number = sessions_next.job_named(line, jobs)
+    if number is None and (missing := sessions_next.handle_of(line)) is not None:
+        raise Refusal(f'You have no open j{missing} (see backlog).')
     return next((job for job in jobs if job['id'] == number), None) if number is not None else None
 
 
@@ -378,7 +386,7 @@ def _next_queue_id(data: Mapping[str, object], files: Mapping[str, SessionFile],
 def _tidied_queue(data: Mapping[str, object], files: Mapping[str, SessionFile], now: datetime) -> dict:
     """The queue as the coordinator's next write keeps it: items under an id a session had before a /clear move to
     its file's id; finished items go; a key naming no session file goes once its newest item is QUEUE_ORPHAN_DAYS
-    old; empty keys go."""
+    old (from the write only: its jobs stay open, spec W); empty keys go."""
     current = {former: file.session_id for file in files.values() for former in file.former_ids}
     current.update((sid, sid) for sid in files)
     finished = {number for file in files.values() for number in file.queue_done}
@@ -536,14 +544,16 @@ def _my_queued(caller: Caller, mine: SessionFile | None) -> list[Queued]:
     return _queued_of(project_coordinator(caller.root), caller.session_id, mine)
 
 
-def _save_coordinator(caller: Caller, data: dict, what: str, now: datetime) -> list[int]:
-    """Write the coordinator's record, its queue tidied (_tidied_queue). A failed write changes nothing, and says
-    so in one line (WriteFailed). Returns the queued jobs kept open as after-targets (P4)."""
+def _save_coordinator(caller: Caller, data: dict, what: str, now: datetime, changed: Iterable[int] = (),
+                      added: Iterable[int] = ()) -> None:
+    """Write the coordinator's record, its queue tidied (_tidied_queue; a re-keyed id needs no `changed`: reads fold
+    every key). A failed write changes nothing, and says so in one line (WriteFailed). `changed`, `added`: as in
+    write_coordinator."""
     queue = _tidied_queue(data, load_session_files(caller.root), now)
     data = {key: value for key, value in data.items() if key != 'queue'}
     if queue:
         data['queue'] = queue
     try:
-        return write_coordinator(caller.root, data, _stamp(now))
+        write_coordinator(caller.root, data, _stamp(now), changed, added)
     except OSError as error:
         raise WriteFailed(f'Could not {what} ({error}). Nothing changed; try again in a moment.') from error

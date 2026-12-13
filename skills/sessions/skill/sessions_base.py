@@ -69,7 +69,7 @@ EVENTS_DIR = 'events'  # the coordinator mod's event files, in FILES_DIR (spec J
 NOTEBOOK = FILES_DIR / '_coordinator.md'  # coordinator.md "Your notebook"
 NOTEBOOK_WORDS = 1_500  # coordinator.md's ceiling: read whole after every /clear and compaction; grew ~200 a day (j266)
 NOTEBOOK_PRUNE = 'prune it now (standing choices stay; dated entries over a week old, superseded and finished ones go)'
-JOB_ACTIONS = ('done', 'drop', 'current', 'reopen')
+JOB_ACTIONS = ('done', 'drop', 'current', 'reopen', 'keep')
 UNBUILT = ('spec', 'plan')  # designed, not built: done waits until the plan has run (j115, user 2026-10-15)
 HOLD_IDLE_MINUTES = 30  # j78: one held a place 11 h, cleared and idle, while nothing else could start
 CLOSE_IDLE_MINUTES = HOLD_IDLE_MINUTES  # j161: idle this long with no work -> the board says it can close
@@ -77,8 +77,17 @@ BACKGROUND_BUSY_MINUTES = 120  # j291: idle on its own background run holds a se
 BACKGROUND_ENDED_MINUTES = 15  # j475: an ended background task's line stays on the board this long
 STOP_SLACK_SECONDS = 60  # j291: Stop hook save vs the record's idle stamp, either first; > every Stop timeout
 PASSED_OVER_HOURS = 24  # j161 4a: a session with ready work passed over this long goes first in the coordinator's order
-INTAKE_STALE_DAYS = 14  # j161 4b: an intake job older than this goes to the user in a triage turn, never dropped alone
-TRIAGE_OVER = 10  # j161 4b: a session holding more open jobs than this is triaged (once a day, or +TRIAGE_OVER // 2)
+TRIAGE_DUE_DAYS = 7  # j478 T, owner 2026-12-12: a session reads and triages its own list about weekly; replaces
+# j161 4b's count rule (TRIAGE_OVER, retired): a big list is not a stale one, a small one can be
+UNTOUCHED_DAYS = 30  # j478 B, owner 2026-12-12: a month untouched, intake, never started = no live discussion holds it
+KEPT_QUIET_DAYS = 90  # j478 B, owner 2026-12-12: a job the owner kept as still valid is not tagged again for 3 months
+# j478 F1, owner Q7 2026-12-12 (asked for a proposal; coordinator's two weeks, decision d192): the coordinator acts on
+# another session's job only when that session's last activity is older than this; a closer one decides for itself
+CLOSED_LONG_DAYS = 14
+NOTE_PREVIEW = 300  # j478 P1: `notes` prints this much of each note's text, enough to judge it; `note n<id>`: whole
+NOTES_READ_SHOWN = 50  # j478 P1: `notes --all` adds this many read notes, newest first: the recent past, not all
+NOTES_CLOSED_DAYS = 1  # j478 P1: a closed session's note unread this long goes to the coordinator's needs list
+REFUSED_SHOWN_HOURS = 24  # j478: a refused unlabelled message stays on the coordinator's board this long, never silent
 # j161 Part 2: the mod's reopen ask, in FILES_DIR/dashboard beside open-terminal.json (mods/coordinator/hooks/pane.ts
 # REOPEN_ASK, REOPEN_FAILED). A fresh ask holds a place until its session registers or this many minutes pass.
 REOPEN_WAIT_MINUTES = 10
@@ -147,7 +156,7 @@ ASKS_NUDGE = 5  # open questions on the board from which it nudges a review (j38
 ASKS_WALK = 10  # open questions past which the coordinator offers the user a chat walk-through
 ASK_NOW_SLACK = timedelta(minutes=1)  # a turn's question this soon before its session went idle: waiting now
 RUN_MAX = 1000  # an ask's command: printable ASCII, typed unrun into a terminal (S13)
-QUEUE_ORPHAN_DAYS = 14  # a queue key naming no session file goes once its newest item is this old
+QUEUE_ORPHAN_DAYS = 14  # a key naming no session file leaves the saved queue at this age; its jobs stay open (W)
 DEFAULT_AT_ONCE = 3
 PACE_EXTRA_MAX = 2  # j440, the day's pace on: at most this many places more than the day's number, never under one
 FORWARD_MIN_HOURS = 1  # j497 D2: the shortest time to a reset the forward rate divides by
@@ -925,6 +934,20 @@ JOB_HANDLE = re.compile(r'j([1-9][0-9]{0,8})')
 _MERGE_TEXT = 'merged into j'  # no regex special in it: the pattern below takes it as is
 MERGE_NOTE = _MERGE_TEXT + '{target}'  # a merge's history note; export reads merged_into back from it (j199 D10)
 MERGE_NOTE_PATTERN = re.compile(_MERGE_TEXT + '([1-9][0-9]*)')
+# Admin history notes (j478 B: never restart a job's untouched clock, sessions_tagged.ADMIN_NOTES). The store's own
+# writers' are defined in sessions_store (it cannot import this module) and named here; the rest defined here.
+NEW_NOTE, MOVED_TO, MOVED_NOTE, QUEUED_TO = store.NEW_NOTE, store.MOVED_TO, store.MOVED_NOTE, store.QUEUED_TO
+CLEARED_NOTE, STAGE_2_NOTE, CURRENT_NOTE = store.CLEARED_NOTE, store.STAGE_2_NOTE, store.CURRENT_NOTE
+MERGE_MOVED = 'moved from {source} (merge)'  # a job from a merged database (sessions_merge_fold), by 'command'
+MOVE_NOTE = 'moved from {source} to {target}'  # a job moved between sessions (j478 F2)
+LINK_PROJECT = 'project {old} -> {new}'  # `job --project`: the parts of a link change (_link_change), joined ', '
+LINK_PHASE = 'phase {old} -> {new}'
+LINK_PHASE_SET = 'phase {phase}'
+LINK_BY = '{change} by {who}'
+KEPT_NOTE = 'kept: {why}'  # `job jN keep`: activity, quiet KEPT_QUIET_DAYS (not admin)
+TRIAGE_NOTE = 'triage: {why}'  # `triage close`: the session's own close, activity (j478 T)
+TO_TRIAGE_NOTE = 'to triage: {why}'  # F1 flag, written with the coordinator prefix: live while newer than
+# the owner's triage stamp (j478 T, F1)
 
 
 def grant_job_ids(tasks: str) -> frozenset[int]:

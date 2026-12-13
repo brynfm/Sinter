@@ -77,7 +77,7 @@ def test_the_coordinator_is_described_apart_and_the_caller_knows_whether_it_is_i
         'stuckKind': 'user', 'stuckAnswered': False, 'fableMark': None,  # j108 D3: attended project, no marker
         'open': [{'from': 'guns', 'job': 'place the turret bug', 'received': '2026-10-06T19:00:00Z'}],
         'waitsOn': {'name': 'ships', 'job': 'a decision', 'since': '2026-10-06T19:00:00Z', 'id': SID_B,
-                    'cold': False}, 'asks': []}
+                    'cold': False}, 'asks': [], 'notesUnread': 0}
     assert 'terrain' not in [row['name'] for row in data['sessions']]
     assert board_json(tmp_path)['caller'] == {'name': 'guns', 'id': SID_A, 'isCoordinator': False}
 
@@ -284,10 +284,12 @@ def test_sessions_not_running_appear_only_with_work(tmp_path):
                                                      'currentJob': None,
                                                      'requests': [{'from': 'guns', 'job': 'draw the ammo counter',
                                                                    'received': '2026-10-06T19:00:00Z'}],
-                                                     'queuedJobs': [], 'openMe': True, 'work': 1, 'ready': 1,
+                                                     'queuedJobs': [], 'openMe': True, 'work': 1, 'ready': 1, 'toTriage': 0,
                                                      'top': 'j1', 'topTitle': 'draw the ammo counter', 'triage': False,
+                                                     'notesUnread': 0,
                                                      'parent': None, 'opened': None}]
-    put_file(tmp_path, SID_D, 'UI.', updatedAt='2026-10-06T19:00:00Z')
+    with sessions._writing(project(tmp_path)) as conn:  # UI finishes j1 (backlog done; spec W)
+        store.close_job(conn, 1, 'done', '2026-10-06T19:30:00Z', 'command')
     assert board_json(tmp_path)['notRunning'] == []
 
 
@@ -419,7 +421,8 @@ def test_jobs_carry_every_field_the_page_draws(tmp_path):
         'from': None, 'current': True, 'setAside': None, 'closedAt': None, 'closedHow': None, 'closedToday': False,
         'waiting': 'you', 'project': None, 'after': [], 'held': False, 'facts': {},
         'finishedAt': None,
-        'history': [{'stage': 'intake', 'at': '2026-10-06T20:00:00Z', 'by': 'session', 'note': 'new'}]}
+        'history': [{'stage': 'intake', 'at': '2026-10-06T20:00:00Z', 'by': 'session', 'note': 'new'},
+                    {'stage': 'intake', 'at': '2026-10-06T20:00:00Z', 'by': 'command', 'note': 'current'}]}  # j478 B
 
 
 def _planned_job(root, done=1, total=7, plan='docs/plans/p.md'):
@@ -964,8 +967,9 @@ def test_closed_without_work_dropped_from_json(tmp_path):
     closed_session(tmp_path, status={'doing': 'the panel', 'next': [], 'stuck': '', 'at': NEXT_AT})
     data = board_json(tmp_path)
     assert closed_entry(data, SID_D) is None
-    assert bar(data, SID_D) == {'id': SID_D, 'name': 'UI', 'space': None, 'work': 0, 'ready': 0, 'openMe': False,
-                                                                    'triage': False}
+    assert bar(data, SID_D) == {'id': SID_D, 'name': 'UI', 'space': None, 'work': 0, 'ready': 0, 'toTriage': 0,
+                                'openMe': False,
+                                'triage': False, 'notesUnread': 0}
 
 
 def test_closed_bars_hold_dormant_and_old_never_a_same_name_one_holding_nothing(tmp_path):

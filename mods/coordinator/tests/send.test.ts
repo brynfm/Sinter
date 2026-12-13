@@ -4,6 +4,7 @@ import { FILED_TEXT_MAX, coldRefusal, filedNumber, jobLine, parseReach, type Rea
 const reach = (over: Partial<Reach> = {}): Reach => ({
   allow: false, id: '73239255-5541-4fe5-a139-c1bcc509206e', name: 'ships', cold: true, idleMinutes: 120, context: 150_000, why: 'cold', handBack: false, ...over,
 })
+const job = (id: number) => ({ kind: 'job' as const, id })
 const printed = (value: object) => `${JSON.stringify(value)}\n`
 
 test('reach --json is read whole: a verdict to file, or one to deliver', () => {
@@ -71,38 +72,42 @@ test('a cut never splits a character in two', () => {
 })
 
 test("filing is read from the queue command's own words: the job it made", () => {
-  expect(filedNumber(0, 'Queued for ships as j17: Sights: box reflex. It is in its backlog, from you; nothing was sent to wake it.\n')).toBe(17)
-  expect(filedNumber(0, 'Queued for ships as j17: Sights.\nj17 is in p3 Guns, phase build.\n')).toBe(17)
+  expect(filedNumber(0, 'Queued for ships as j17: Sights: box reflex. It is in its backlog, from you; nothing was sent to wake it.\n')).toEqual(job(17))
+  expect(filedNumber(0, 'Queued for ships as j17: Sights.\nj17 is in p3 Guns, phase build.\n')).toEqual(job(17))
+  expect(filedNumber(0, 'Filed for ships as note n7 on j17: Context.\n')).toEqual({ kind: 'note', id: 7 })
+  expect(filedNumber(2, 'Filed for ships as note n7: Context.\n')).toBeNull()
+  expect(filedNumber(2, 'Not filed: no label. Resend starting with Work:, Note: or Into j<N>: (or pass --work, --note, --into j<N>).\r\n')).toEqual({ kind: 'refused', id: null })
+  expect(filedNumber(2, 'The sessions database is busy')).toBeNull()
   expect(filedNumber(2, 'Queued for ships as j17: Sights.\n')).toBeNull()
   expect(filedNumber(0, 'This project has no coordinator: queue records work in a project that has one.')).toBeNull()
   expect(filedNumber(0, '')).toBeNull()
 })
 
 test('the refusal tells the sender what happened, the handle, and how to wait for the result', () => {
-  expect(coldRefusal(reach(), 17)).toBe(
+  expect(coldRefusal(reach(), job(17))).toBe(
     'ships is cold (idle 120 min, 150k context): not sent; filed as j17 in its queue. Need the result? sessions.py wait ' +
       '--on 73239255 --job "<the job, one line>" --then "<what you will do with the answer>"; the coordinator decides when to wake it.',
   )
 })
 
 test('a message longer than a queued job keeps is said to be cut, never silently', () => {
-  expect(coldRefusal(reach(), 17, 8000)).not.toContain('Only its first')
-  expect(coldRefusal(reach(), 17, 8001).endsWith(' Only its first 8000 characters were filed: file the rest with sessions.py queue.')).toBe(true)
+  expect(coldRefusal(reach(), job(17), 8000)).not.toContain('Only its first')
+  expect(coldRefusal(reach(), job(17), 8001).endsWith(' Only its first 8000 characters were filed: file the rest with sessions.py queue.')).toBe(true)
   expect(FILED_TEXT_MAX).toBe(8000)
 })
 
 test('a refusal says only what it knows: no idle time, no prompt size, no name', () => {
-  expect(coldRefusal(reach({ idleMinutes: null, context: null }), 3).startsWith('ships is cold: not sent; filed as j3')).toBe(true)
-  expect(coldRefusal(reach({ context: null }), 3).startsWith('ships is cold (idle 120 min): not sent;')).toBe(true)
-  expect(coldRefusal(reach({ name: null }), 3).startsWith('that session is cold (idle 120 min, 150k context):')).toBe(true)
-  expect(coldRefusal(reach({ context: 149_600 }), 3)).toContain('150k context')
+  expect(coldRefusal(reach({ idleMinutes: null, context: null }), job(3)).startsWith('ships is cold: not sent; filed as j3')).toBe(true)
+  expect(coldRefusal(reach({ context: null }), job(3)).startsWith('ships is cold (idle 120 min): not sent;')).toBe(true)
+  expect(coldRefusal(reach({ name: null }), job(3)).startsWith('that session is cold (idle 120 min, 150k context):')).toBe(true)
+  expect(coldRefusal(reach({ context: 149_600 }), job(3))).toContain('150k context')
 })
 
 test("a retired name's refusal says it merged into its target, never that the target is cold (j219 P8)", () => {
   const merged = reach({ name: 'guns', why: 'merged into guns', cold: false, idleMinutes: null, context: null })
-  expect(coldRefusal(merged, 17)).toBe(
+  expect(coldRefusal(merged, job(17))).toBe(
     'that session is merged into guns: not sent; filed as j17 in its queue. Need the result? sessions.py wait ' +
       '--on 73239255 --job "<the job, one line>" --then "<what you will do with the answer>"; the coordinator decides when to wake it.',
   )
-  expect(coldRefusal({ ...merged, cold: true, idleMinutes: 120 }, 17)).not.toContain('cold')
+  expect(coldRefusal({ ...merged, cold: true, idleMinutes: 120 }, job(17))).not.toContain('cold')
 })

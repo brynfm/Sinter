@@ -22,12 +22,13 @@ from pathlib import Path
 import outside_hook_core as core  # row_id read at call time: one rule with the hooks (Pi plan N4)
 import sessions_bridge  # bridge_state read at call time: the seam tests replace
 import sessions_directory  # its _markers_above read at call time: the seam tests replace
+import sessions_fold  # an outside done unfolds what folded under the job (j478 S)
 import sessions_go  # go_decision read at call time: one rule set with Claude go (spec D3)
 import sessions_handover  # end_waits_on: a Claude session's wait on this row ends at its done (j397)
 import sessions_outside_rows as outside_rows  # per-harness row constants: busy stale, state folder (Pi plan N6)
 import sessions_store as store
 import sessions_wake_file as wake_file
-from sessions_base import AG_PREFIX, AGREEMENT, _clock, config_root, LINE_MAX, NOT_SET_UP, process_state, Refusal, \
+from sessions_base import AG_PREFIX, AGREEMENT, config_root, LINE_MAX, NOT_SET_UP, process_state, Refusal, \
     _stamp, State, STUCK_ON_WORDS, TEXT_MAX, _unstuck
 from sessions_coordination import Coordinator, Grant, grant_for, _pause_text, project_coordinator
 from sessions_day import past_share
@@ -40,6 +41,7 @@ from sessions_mode import SHARE_SPENT
 from sessions_park import Park, park_of
 from sessions_pi_caller import PI_NO_SESSION_ID, PI_SESSION_ENV, pi_mark, pi_project, require_extension
 from sessions_store import Connection, sanitize, title_of
+from sessions_when import when_text
 
 CONVERSATION_MAX = 256  # an outside id's cap (ANTIGRAVITY_CONVERSATION_ID measured: a 36-character UUID)
 BARE_PREFIX = 'sessions.py'  # the command lines' start when no prefix file says the real one
@@ -507,7 +509,7 @@ def run_status(caller: OutsideCaller, now: datetime, doing: str | None, stuck: s
     stuck_line = _status_line('--stuck', stuck) if stuck is not None else None
     stamp = _stamp(now)
     with _writing(caller.project) as conn:
-        payloads = store.read_sessions(conn)  # read back whole: a payload without its backlog closes handover jobs
+        payloads = store.read_sessions(conn)  # read back whole: a stale backlog skips jobs closed since (spec W)
         own = _own_payload(payloads, caller.row_id) or _payload(None, caller.row_id)
         status = own.get('status') or {'doing': '', 'next': [], 'stuck': '', 'at': ''}
         if stuck_line is None:
@@ -596,7 +598,7 @@ def run_go(caller: OutsideCaller, now: datetime, entry: str, harness: Harness) -
         facts = dataclasses.replace(facts, paid_spend=stop)
     decision = sessions_go.go_decision(facts, line, now)
     if decision.code != 0:
-        print(_stop_text(decision, facts, prefix, harness))
+        print(_stop_text(decision, facts, prefix, harness, now))
         return decision.code
     stamp = _stamp(now)
     day = facts.coordinator.day if facts.coordinator is not None else None
@@ -633,7 +635,8 @@ def _go_text(decision: sessions_go.GoDecision, line: str, prefix: str, harness: 
     return sessions_go.PLAIN.get(decision.kind, 'Go.')
 
 
-def _stop_text(decision: sessions_go.GoDecision, facts: sessions_go.GoFacts, prefix: str, harness: Harness) -> str:
+def _stop_text(decision: sessions_go.GoDecision, facts: sessions_go.GoFacts, prefix: str, harness: Harness,
+               now: datetime) -> str:
     """A STOP in this harness's words: its own command lines, no Claude verb."""
     kind, number, later, verb = decision.kind, facts.number, harness.texts.later, harness.verb
     day = facts.coordinator.day if facts.coordinator is not None else None
@@ -641,14 +644,15 @@ def _stop_text(decision: sessions_go.GoDecision, facts: sessions_go.GoFacts, pre
         return (f'STOP: j{number} is in p{facts.project}, dropped. Ask the user what becomes of it ({prefix} {verb} '
                 'status --stuck T --on user); start nothing on it.')
     if kind == 'held':
-        targets = ', '.join(f'j{after} ({_one_line(owner)}, {stage})' for after, owner, stage in facts.holds)
+        targets = ', '.join('unavailable job' if after is None else f'j{after} ({_one_line(owner)}, {stage})'
+                            for after, owner, stage in facts.holds)
         return f'STOP: j{number} comes after {targets}, still open. Start another job; only the user can say otherwise.'
     if kind == 'parked' and facts.park is not None:
         park = facts.park
-        return (f'Not cleared: parked since {_clock(_stamp(park.since))} ({_one_line(park.reason)}), by {park.by}. '
+        return (f'Not cleared: parked since {when_text(_stamp(park.since), now)} ({_one_line(park.reason)}), by {park.by}. '
                 f'{later}')
     if kind == 'paused' and day is not None:
-        return f'{_pause_text(day)}: start nothing new. {later}'
+        return f'{_pause_text(day, now)}: start nothing new. {later}'
     if kind == 'share_spent':
         return SHARE_SPENT.format(share=facts.share_spent)
     if kind == 'paid_spend' and facts.paid_spend is not None:
@@ -701,6 +705,7 @@ def run_done(caller: OutsideCaller, now: datetime, job: str, note_file: str | No
         if harness.own_tree:
             lines.append(_tip_line(conn, number, role, tip, target, stamp))
         store.close_job(conn, number, 'done', stamp, 'session')
+        lines += sessions_fold.unfold_said(conn, number, 'outside done', stamp, key)  # spec S: no job done
         ended = sessions_handover.end_waits_on(conn, caller.row_id, name, number, stamp)
         if ended:
             names = ', '.join(owner_name(conn, caller.project, waiter) for waiter in ended)

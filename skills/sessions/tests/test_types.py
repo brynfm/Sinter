@@ -10,7 +10,7 @@ import pytest
 
 SKILL = Path(__file__).resolve().parent.parent / 'skill'
 MODULES = sorted(path.name for path in SKILL.glob('sessions*.py'))  # every part (j207 split sessions.py)
-MOST = 97
+MOST = 91
 
 
 def test_the_code_map_names_every_part():

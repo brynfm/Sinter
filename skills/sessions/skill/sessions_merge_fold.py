@@ -10,12 +10,12 @@ import json
 from collections.abc import Iterable
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from sessions_base import QUEUE_DONE_MAX
+from sessions_base import MERGE_MOVED, QUEUE_DONE_MAX
 from sessions_coordination import _coordinator_from
 from sessions_merge import ASKS_KEPT, DISSOLVED, RENUMBERED
 from sessions_merge_files import UNNAMED  # a history note's name for a source with none (T8 review m8)
 
-MOVED = 'moved from {source} (merge)'  # job_history, by 'command'
+MOVED = MERGE_MOVED  # job_history, by 'command': an admin note (j478 B)
 LEAD_MOVED = 'lead moved from {source} (merge)'  # project_history, by 'command'
 
 

@@ -12,7 +12,7 @@ def test_a_handover_is_recorded_whole_and_its_message_file_deleted(tmp_path, cap
     text = 'Handover from ships: fit the gun.\nWhere: c:\\Dev\\Acme\\Plugins'
     path = message_file(tmp_path, text)
     assert sessions.run_backlog(tmp_path, me(tmp_path), NOW, 'add', sender='ships', job='Fit the gun',
-                                text_file=str(path), state_of=alive) == 0
+                                text_file=str(path), state_of=alive, work=True) == 0
     assert not path.exists()
     assert read_file(tmp_path)['backlog'] == [{'id': 1, 'from': 'ships', 'fromId': SID_B, 'job': 'Fit the gun',
                                                'text': text, 'received': '2026-10-06T20:00:00Z'}]
@@ -196,7 +196,7 @@ def test_a_write_that_fails_changes_nothing_says_so_in_one_line_and_keeps_the_me
     path = message_file(tmp_path, 'Handover from ships: fit the gun.')
     refuse_database(monkeypatch)
     for call in (lambda: sessions.run_backlog(tmp_path, me(tmp_path), NOW, 'add', sender='ships', job='Fit the gun',
-                                              text_file=str(path), state_of=alive),
+                                              text_file=str(path), state_of=alive, work=True),
                  lambda: sessions.run_backlog(tmp_path, me(tmp_path), NOW, 'done', number='j1'),
                  lambda: sessions.run_wait(tmp_path, me(tmp_path), NOW, 'ships', 'Fit the gun', 'Test it', False,
                                            state_of=alive),

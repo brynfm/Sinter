@@ -380,8 +380,10 @@ def test_day_roll_keeps_ag_grant_while_its_job_is_current(board, tmp_path):
 
 def test_queue_to_ag_row(board, tmp_path, capsys):
     join(tmp_path)
-    assert sessions.run_queue(tmp_path, coordinator_env(tmp_path), NOW, NAME, job='Fit the gun', state_of=alive) == 0
-    assert sessions.run_queue(tmp_path, env_of(tmp_path), NOW, NAME, job='Paint the hull', state_of=alive) == 0  # guns
+    assert sessions.run_queue(tmp_path, coordinator_env(tmp_path), NOW, NAME, job='Fit the gun',
+                              state_of=alive, work=True) == 0
+    assert sessions.run_queue(tmp_path, env_of(tmp_path), NOW, NAME, job='Paint the hull',
+                              state_of=alive, work=True) == 0  # guns
     with sessions._reading(board) as conn:
         titles = sorted(row['title'] for row in store.open_jobs(conn, store.key_of(conn, ROW_A)))
     assert titles == ['Fit the gun', 'Paint the hull']

@@ -28,7 +28,7 @@ def test_a_new_database_has_the_schema_version_and_the_delete_journal(tmp_path):
     assert conn.execute('PRAGMA journal_mode').fetchone()[0] == 'delete'
     tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert {'sessions', 'former_ids', 'statuses', 'waits', 'starts', 'asks', 'jobs', 'coordinator',
-            'settings'} <= tables
+            'settings', 'notes', 'job_links', 'refused'} <= tables  # notes...: schema 21 (j478)
 
 
 def test_a_database_left_in_wal_is_put_back_to_delete_on_opening(tmp_path):
@@ -272,7 +272,7 @@ def test_backlog_entries_are_jobs_that_keep_their_ids_while_listed(tmp_path):
     conn = made(tmp_path)
     write(conn, payload(backlog=[entry(job='one'), entry(job='two')]))
     ids = [row['id'] for row in conn.execute("SELECT id FROM jobs WHERE origin = 'handover' ORDER BY id")]
-    write(conn, payload(backlog=[entry(job='two')]), stamp='2026-10-07T09:00:00Z')
+    write(conn, payload(backlog=[entry(job='two')]), stamp='2026-10-07T09:00:00Z', closed=[ids[0]])  # backlog done
     rows = conn.execute('SELECT id, title, closed_at, closed_how FROM jobs ORDER BY id').fetchall()
     assert [(row['id'], row['title'], row['closed_how']) for row in rows] == [(ids[0], 'one', 'done'),
                                                                              (ids[1], 'two', None)]
@@ -280,10 +280,29 @@ def test_backlog_entries_are_jobs_that_keep_their_ids_while_listed(tmp_path):
     assert [item['job'] for item in stored(conn)[SID_A]['backlog']] == ['two']
 
 
+@pytest.mark.parametrize('by,at', [('coordinator', CLOSED), (None, CLOSED), ('coordinator', None)])
+def test_inconsistent_handover_cannot_use_a_stale_backlog_or_current_job(tmp_path, by, at):
+    conn = made(tmp_path)
+    write(conn, payload(backlog=[entry(job='one'), entry(job='two')]))
+    before = stored(conn)[SID_A]['backlog']
+    assert [item['id'] for item in before] == [1, 2]
+    store.begin_write(conn)
+    conn.execute('UPDATE jobs SET current = 1, cleared_at = ?, cleared_by = ? WHERE id = 1', (at, by))
+    store.commit(conn)
+    assert store.job(conn, 1) is None
+    record = stored(conn)[SID_A]
+    assert 'currentJob' not in record
+    assert record['backlog'] == before[1:]
+    write(conn, payload(backlog=before[::-1]), closed=[1])
+    assert stored(conn)[SID_A]['backlog'] == before[1:]
+    hidden = conn.execute('SELECT closed_at, backlog_order FROM jobs WHERE id = 1').fetchone()
+    assert tuple(hidden) == (None, 0)
+
+
 def test_two_equal_entries_are_two_jobs(tmp_path):
     conn = made(tmp_path)
     write(conn, payload(backlog=[entry(), entry()]))
-    write(conn, payload(backlog=[entry()]))
+    write(conn, payload(backlog=[entry()]), closed=[2])  # backlog done j2
     assert conn.execute('SELECT COUNT(*) FROM jobs WHERE closed_at IS NULL').fetchone()[0] == 1
     assert stored(conn)[SID_A]['backlog'] == [{**entry(), 'id': 1}]
 
@@ -383,9 +402,9 @@ def item(number, job='Grass', queued='2026-10-15T08:00:00Z'):
     return {'id': number, 'job': job, 'text': f'All of {job}.', 'queued': queued}
 
 
-def save(conn, data, stamp='2026-10-15T09:00:00Z'):
+def save(conn, data, stamp='2026-10-15T09:00:00Z', changed=()):
     store.begin_write(conn)
-    store.write_coordinator(conn, data, stamp)
+    store.write_coordinator(conn, data, stamp, changed)
     store.commit(conn)
 
 
@@ -416,13 +435,12 @@ def test_queued_items_are_jobs_with_their_queue_ids(tmp_path):
     assert store.last_job_id(conn) == 3
 
 
-def test_an_item_left_out_of_the_queue_is_dropped(tmp_path):
+def test_an_item_left_out_of_the_queue_stays_open(tmp_path):  # spec W: only queue --drop closes one
     conn = made(tmp_path)
     save(conn, coordinator(queue={SID_B: {'name': 'ships', 'items': [item(3), item(4)]}}))
     save(conn, coordinator(queue={SID_B: {'name': 'ships', 'items': [item(4)]}}), stamp='2026-10-15T10:00:00Z')
-    job = conn.execute('SELECT closed_how, closed_at FROM jobs WHERE id = 3').fetchone()
-    assert (job['closed_how'], job['closed_at']) == ('dropped', '2026-10-15T10:00:00Z')
-    assert [entry['id'] for entry in store.read_coordinator(conn)['queue'][SID_B]['items']] == [4]
+    assert conn.execute('SELECT closed_at FROM jobs WHERE id = 3').fetchone()[0] is None
+    assert [entry['id'] for entry in store.read_coordinator(conn)['queue'][SID_B]['items']] == [3, 4]
 
 
 def test_a_queued_item_a_session_finished_stays_closed(tmp_path):
@@ -433,10 +451,12 @@ def test_a_queued_item_a_session_finished_stays_closed(tmp_path):
     assert [entry['id'] for entry in store.read_coordinator(conn)['queue'][SID_B]['items']] == [4]
 
 
-def test_a_queue_key_moved_by_the_coordinators_tidy_moves_the_job(tmp_path):
+def test_a_queue_key_moves_the_job_only_as_the_commands_own_edit(tmp_path):  # spec W: a stale key never moves it
     conn = made(tmp_path)
     save(conn, coordinator(queue={SID_B: {'name': 'ships', 'items': [item(3)]}}))
     save(conn, coordinator(queue={SID_C: {'name': 'ships, new', 'items': [item(3)]}}))
+    assert list(store.read_coordinator(conn)['queue']) == [SID_B]
+    save(conn, coordinator(queue={SID_C: {'name': 'ships, new', 'items': [item(3)]}}), changed=[3])
     assert list(store.read_coordinator(conn)['queue']) == [SID_C]
     assert conn.execute('SELECT COUNT(*) FROM jobs').fetchone()[0] == 1
 
@@ -565,7 +585,7 @@ def test_of_two_equal_entries_the_one_named_by_id_is_the_one_kept(tmp_path):
     conn = made(tmp_path)
     write(conn, payload(backlog=[entry(), entry()]))
     first, second = stored(conn)[SID_A]['backlog']
-    write(conn, payload(backlog=[second]))
+    write(conn, payload(backlog=[second]), closed=[first['id']])  # backlog done names the first
     assert [item['id'] for item in stored(conn)[SID_A]['backlog']] == [second['id']]
     assert conn.execute('SELECT closed_how FROM jobs WHERE id = ?', (first['id'],)).fetchone()[0] == 'done'
 

@@ -80,6 +80,8 @@ test('a session: its state, clearance, doing, the question for the user, then ea
 test('pane marks a parked session', () => {
   const park = { by: 'coordinator' as const, since: '2026-10-16T07:30:00Z', until: '2026-10-16T12:00:00Z', reason: 'out of scope today' }
   const lines = paneLines(here({ session: { ...here().session!, park } }), new Set())
+  const later = { ...park, until: '2026-12-02T11:30:00' }
+  expect(texts(paneLines(here({ session: { ...here().session!, park: later } }), new Set()))[1]).toContain('until 2026-12-02 11:30')
   const text = `Parked: out of scope today (by coordinator since ${clock(park.since)}, until ${clock(park.until)})`
   expect(texts(lines).slice(0, 2)).toEqual(['guns · idle 4 min', text])
   expect(lines[1].tone).toBe('warning')

@@ -9,6 +9,7 @@ import pytest
 
 import sessions
 import sessions_store as store
+import sessions_notes_store as notes
 from helpers import NOW, SID_A, SID_B, SID_C, SID_D, cli, jsonl, project, put_file, title, write_record, write_transcript
 from test_adopt import SID_E, adopt, setting
 
@@ -169,6 +170,54 @@ def test_key_of_finds_a_merged_conversation(tmp_path):
         assert store.key_of(conn, SID_C) is None
 
 
+def schema_21_rows(conn, owner, by):
+    """One of each schema 21 row naming `owner` or `by` in every sessions-key column (j478 spec Merges): notes.owner,
+    origin_from, read_by; job_links.by; refused.target, sender. Returns (note, link rowid, refused) ids."""
+    first, second = (store.new_job(conn, owner, title, 'intake', STAMP, 'command', False) for title in ('Old', 'New'))
+    number = notes.add_note(conn, owner, 'Heads up', 'Read me.', 'label', 'queued', STAMP, origin_from=by)
+    notes.mark_notes_read(conn, [number], LATER, by=by)
+    notes.add_link(conn, first, second, 'folds', STAMP, by)
+    link = conn.execute('SELECT MAX(rowid) FROM job_links').fetchone()[0]
+    refused = notes.add_refused(conn, owner, by, 'SFX', 'Mix', 'Mix it.', STAMP)
+    return number, link, refused
+
+
+def schema_21_keys(conn, number, link, refused):
+    found = conn.execute('SELECT owner, origin_from, read_by FROM notes WHERE id = ?', (number,)).fetchone()
+    by = conn.execute('SELECT by FROM job_links WHERE rowid = ?', (link,)).fetchone()[0]
+    sent = conn.execute('SELECT target, sender FROM refused WHERE id = ?', (refused,)).fetchone()
+    return (*found, by, *sent)
+
+
+def test_merge_repoints_notes_links_and_refused(tmp_path):
+    for sid in (SID_A, SID_B):
+        put_file(tmp_path, sid, 'A part.')
+    with sessions._writing(project(tmp_path)) as conn:
+        target, gone = store.key_of(conn, SID_A), store.key_of(conn, SID_B)
+        owned = schema_21_rows(conn, gone, gone)
+        named = schema_21_rows(conn, target, gone)
+        store._merge(conn, gone, target, LATER)
+        assert schema_21_keys(conn, *owned) == (target,) * 6
+        assert schema_21_keys(conn, *named) == (target,) * 6
+        assert notes.unread_count(conn, [target]) == 0 and len(notes.notes_of(conn, [target])) == 2
+        assert conn.execute('SELECT COUNT(*) FROM job_links').fetchone()[0] == 2  # moved, none gone
+
+
+def test_clear_former_id_keeps_its_notes(tmp_path):
+    # /clear: the row keeps its key under the new id, its notes with it; a party row the new id had folds in
+    put_file(tmp_path, SID_A, 'Effects.')
+    with sessions._writing(project(tmp_path)) as conn:
+        key, party = store.key_of(conn, SID_A), store.party(conn, SID_C, 'effects')
+        mine = notes.add_note(conn, key, 'Before the clear', 'Kept.', 'label', 'queued', STAMP)
+        early = notes.add_note(conn, party, 'Under the new id', 'Folds in.', 'label', 'queued', STAMP,
+                               origin_from=party)
+        [data] = store.read_sessions(conn)
+        store.write_session(conn, {**data, 'sessionId': SID_C, 'formerIds': [SID_A]}, LATER, previous_id=SID_A)
+        assert store.key_of(conn, SID_C) == key
+        assert [found['id'] for found in notes.unread_notes(conn, [key])] == [mine, early]
+        assert notes.note(conn, early)['origin_from'] == key
+
+
 def export_setting(root):
     """A merge into `effects` whose record holds every kind of thing the export must leave out: conversation ids,
     sessions row ids (old_id, counts keys), paths, extra, an ask map."""
@@ -196,7 +245,7 @@ def test_export_merge_objects_hold_names_never_ids(tmp_path):
         found = sessions.export_data(conn, NOW, None, None, False)
         texted = sessions.export_data(conn, NOW, None, None, True)
     assert sessions.EXPORT_VERSION == 2 == found['schema_version']
-    assert list(found)[-2:] == ['merges', 'merged_sessions']
+    assert list(found)[-5:] == ['merges', 'merged_sessions', 'notes', 'job_links', 'refused']
     assert found['merges'] == [{
         'id': number, 'at': STAMP, 'new_name': 'effects', 'plan_id': 'plan01', 'target': 'effects',
         'names': ['SFX', 'VFX'],

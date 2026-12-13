@@ -30,7 +30,10 @@ _REFERENCES = (
     ('waits', 'on_session', '1'), ('asks', 'session', '1'), ('ask_answers', 'session', '1'),
     ('projects', 'lead', 'closed_at IS NULL'), ('starts', 'session', '1'), ('former_ids', 'session', '1'),
     ('merged_sessions', 'target', '1'), ('merges', 'target', '1'), ('relayed_answers', 'session', '1'),
-    ('relayed_answers', 'recorder', '1'))  # IN (marks) skips a NULL recorder
+    ('relayed_answers', 'recorder', '1'),  # IN (marks) skips a NULL recorder
+    # j478 schema 21: every sessions key (sessions_notes_store._SESSION_KEYS); rows never close
+    ('notes', 'owner', '1'), ('notes', 'origin_from', '1'), ('notes', 'read_by', '1'), ('job_links', 'by', '1'),
+    ('refused', 'target', '1'), ('refused', 'sender', '1'))
 
 
 @dataclass(frozen=True)

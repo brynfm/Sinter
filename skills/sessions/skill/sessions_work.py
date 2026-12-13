@@ -12,13 +12,22 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 
+import sessions_fold  # beside this script: replaced jobs folded under the new one (j478)
 import sessions_jobs  # beside this script: job stages (spec 2026-10-15 stage 2)
+import sessions_labels  # beside this script: sender labels on queue and backlog add (j478)
 import sessions_next  # beside this script: next lines as jobs (stage 4)
+import sessions_notes  # beside this script: notes on a job, the unread notes line (j478)
+import sessions_notes_store as notes_store  # beside this script: possible-repeat flags on job lines (j478)
+import sessions_owner  # beside this script: a retitle keeps the old title in history (j478 F3)
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
+import sessions_relabel  # beside this script: a reopen undoing a relabel marks its note read (j478)
+import sessions_repeat  # beside this script: possible repeats, flagged and cleared (j478)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
+import sessions_triage  # beside this script: each session triages its own list (j478 T)
 from sessions_base import (
-    _age, _clock, EVENTS_DIR, FILES_DIR, JOB_ACTIONS, JOB_HANDLE, _line, MERGE_NOTE, _cut_text, _one_line,
-    TRIAGE_OVER, ORIGIN_WORDS, process_state, _queue_items, Queued, Record, Refusal, ROLE_UNREADABLE, _stamp,
+    _age, _clock, EVENTS_DIR, FILES_DIR, JOB_ACTIONS, JOB_HANDLE, KEPT_NOTE, KEPT_QUIET_DAYS, _line, MERGE_NOTE,
+    _cut_text, _one_line,
+    ORIGIN_WORDS, process_state, _queue_items, Queued, Record, Refusal, ROLE_UNREADABLE, _stamp,
     State, TEMP_MAX_AGE, _trim_job)
 from sessions_files import (
     asks_on_user, once_saved, stuck_on_user, _input_text, last_job_id, load_session_files, _own_key, _reading,
@@ -26,10 +35,11 @@ from sessions_files import (
 from sessions_coordination import (
     BY_PROCESS, Coordinator, coordinator_process, holder_record, _next_queue_id, own_process, project_coordinator, _queue_data,
     queued_for, _save_coordinator, say_unavailable)
-from sessions_directory import build_directory, Caller, _holder_name, _mine, _owner_name, _session_caller
+from sessions_directory import (build_directory, Caller, Directory, _holder_name, _mine, _owner_name,
+                                _session_caller)
 from sessions_resolve import resolve_session
 from sessions_project_commands import (
-    _after_targets, _job_links, _link_facts, _link_tags, _link_words, _linked_line, _print_kept, _project_named)
+    _after_targets, _job_links, _link_facts, _link_tags, _link_words, _linked_line, _project_named)
 from sessions_external import _one_line as external_one_line, frame_external, title_of
 from sessions_handover import _ids_of, _queued_handle, _refuse_unbuilt
 from sessions_park import park_key
@@ -44,11 +54,14 @@ PEER_UNPROVEN = ('queue files work as a running session of this project: run it 
 def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | None, job: str | None = None,
               text_file: str | None = None, drop: str | None = None,
               state_of: Callable[[int, int | None], State] = process_state, project: str | None = None,
-              phase: str | None = None, text: str | None = None) -> int:
+              phase: str | None = None, text: str | None = None, work: bool = False, note: bool = False,
+              into: int | None = None, replaces: Sequence[int] | None = None) -> int:
     """`queue`: the coordinator records work for a session, running or closed, without a message (no turn of its
     context), lists what it holds, or drops an item. The session sees each item in its backlog as j<id>. Any other
     session of the project files work the same way with --job, and listing and --drop stay the coordinator's (D3,
-    spec 2026-10-17: `_queue_for_peer`)."""
+    spec 2026-10-17: `_queue_for_peer`). Every filing is labelled (j478 P1: --work, --note, --into jN, or the
+    title's first word): a note reserves no queue id."""
+    labels = {'work': work, 'note': note, 'into': into}
     if drop is not None and (job is not None or text_file is not None or text is not None):
         raise Refusal('--drop takes nothing else: drop an item, or queue one.')
     if (text_file is not None or text is not None) and job is None:
@@ -57,6 +70,8 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
         raise Refusal('Give --text or --text-file, not both.')
     if (project is not None or phase is not None) and job is None:
         raise Refusal('--project and --phase go with --job: the queued job is linked as it is recorded.')
+    if replaces is not None and (job is None or drop is not None):
+        raise Refusal('--replaces goes with --job: the new work the old jobs fold under.')
     _link_words(project, phase)
     caller = _session_caller(root, env, unreadable=ROLE_UNREADABLE, writes=job is not None or drop is not None)
     coordinator = project_coordinator(caller.root)
@@ -68,7 +83,7 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
         say_unavailable()  # D1a: chain unreadable -> env identity, as before (filing passes)
     if proven is False or holder is None:
         return _queue_for_peer(root, env, now, caller, coordinator, holder, session, job, text_file, drop, state_of,
-                               project, phase, text)
+                               project, phase, text, labels, replaces)
     directory = build_directory(root, env, now, state_of, caller=caller)
     files = load_session_files(caller.root)
     who = resolve_session(directory, session or '', files=files, antigravity=True,
@@ -87,10 +102,10 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
             raise Refusal(f'j{number} is outside work: sessions.py external drop j{number} drops it.')
         with _writing(caller.root) as conn:  # D4: a command's drop closes it, after-target or not
             store.close_job(conn, number, 'dropped', _stamp(now), 'command', 'dropped from the queue')
+            unfolded = sessions_fold.unfold_said(conn, number, 'queue --drop', _stamp(now), _own_key(conn, caller, None))
         kept = {key: (name, [item for item in held if item.id != number]) for key, (name, held) in current.items()}
-        kept_open = _save_coordinator(caller, {**coordinator.data, 'queue': _queue_data(kept)}, f'drop j{number}', now)
-        print(f'Dropped j{number} for {who.name}: {target.job}.')
-        _print_kept(caller, kept_open)
+        _save_coordinator(caller, {**coordinator.data, 'queue': _queue_data(kept)}, f'drop j{number}', now)
+        print('\n'.join([f'Dropped j{number} for {who.name}: {target.job}.', *unfolded]))
         return 0
     if job is None:
         print(f'{who.name}: nothing queued.' if not items else '\n'.join(
@@ -101,15 +116,27 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
                                 for item in items]))
         return 0
     text = _input_text(text_file, 'text') if text_file is not None else text or ''
-    line, text = _trim_job(job, text)
-    text = _cut_text(text, 'ask the coordinator for the rest')
     joins = _project_named(caller, project)
-    number = _next_queue_id(coordinator.data, files, last_job_id(caller.root))
     key = park_key(who.session_id, directory.files.get(who.session_id) or files.get(who.session_id))  # review F1
+    filing = sessions_labels.label_message(
+        caller.root, lambda conn: (store.party(conn, key, who.name), _own_key(conn, caller, None)),
+        target_id=who.session_id, target_name=who.name, sender_name=directory.display.get(caller.session_id) or
+        caller.session_id[:8], origin='queued', title=job, text=text, labels=labels, stamp=_stamp(now),
+        waiting=sessions_labels.waits_on(directory.waits, directory.aliases, caller.session_id, who.session_id),
+        linked=joins is not None, replaces=replaces or (), coordinator=True,
+        name_of=lambda conversation: _owner_name(root, directory, conversation))
+    if filing.labelled.note is not None:
+        sessions_labels.note_filed(caller.root, filing)
+        if text_file is not None:
+            _unlink_text_file_once_saved(Path(text_file))
+        return 0
+    line, text = _trim_job(filing.label.title, text)
+    text = _cut_text(text, 'ask the coordinator for the rest')
+    number = _next_queue_id(coordinator.data, files, last_job_id(caller.root))
     _, held = current.get(key, (who.name, []))
     current[key] = (who.name, held + [Queued(id=number, job=line, text=text, queued=_stamp(now))])
-    kept_open = _save_coordinator(caller, {**coordinator.data, 'queue': _queue_data(current), 'queueLast': number},
-                                  f'queue the work for {who.name}', now)
+    _save_coordinator(caller, {**coordinator.data, 'queue': _queue_data(current), 'queueLast': number},
+                      f'queue the work for {who.name}', now, added=[number])
     if joins is not None:  # C1: after the save, on the same transaction; the queue's own rows never carry it
         with _writing(caller.root) as conn:
             store.link_job(conn, number, joins['id'], None if phase in (None, 'none') else phase)
@@ -118,7 +145,7 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     print(f'Queued for {who.name} as j{number}: {line}. It sees it in its backlog; grant it when its turn comes.')
     if joins is not None:
         print(_linked_line(number, joins, None if phase in (None, 'none') else phase))
-    _print_kept(caller, kept_open)
+    sessions_labels.warn(caller.root, filing, f'j{number}')
     once_saved(lambda: print_decisions(caller.root, env, line))  # never changes the queue
     return 0
 
@@ -126,7 +153,8 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
 def _queue_for_peer(root: Path, env: Mapping[str, str], now: datetime, caller: Caller, coordinator: Coordinator,
                     holder: Record | None, session: str | None, job: str | None, text_file: str | None,
                     drop: str | None, state_of: Callable[[int, int | None], State], project: str | None,
-                    phase: str | None, text: str | None = None) -> int:
+                    phase: str | None, text: str | None = None, labels: Mapping | None = None,
+                    replaces: Sequence[int] | None = None) -> int:
     """`queue` from a session that is not the coordinator (D3): it files work for another session of the project,
     running or closed, and nothing is sent, so nothing wakes it. One queued job under that session with the caller as
     its sender, written in this command's transaction (store.queue_work); never through the coordinator's record,
@@ -154,12 +182,23 @@ def _queue_for_peer(root: Path, env: Mapping[str, str], now: datetime, caller: C
                                                                                      caller.session_id):
         raise Refusal('A session files no work for itself: job new "<title>" adds to its own.')
     text = _input_text(text_file, 'text') if text_file is not None else text or ''
-    line, text = _trim_job(job, text)
-    text = _cut_text(text, "the rest is in the sender's conversation")
     joins = _project_named(caller, project)
     key = park_key(who.session_id, directory.files.get(who.session_id) or files.get(who.session_id))  # as the queue
     sender_name = directory.display.get(directory.aliases.get(caller.session_id, caller.session_id)) or \
         caller.session_id[:8]
+    filing = sessions_labels.label_message(
+        caller.root, lambda conn: (store.party(conn, key, who.name), _own_key(conn, caller, mine)),
+        target_id=who.session_id, target_name=who.name, sender_name=sender_name, origin='queued', title=job,
+        text=text, labels=labels or {}, stamp=_stamp(now), linked=joins is not None, replaces=replaces or (),
+        name_of=lambda conversation: _owner_name(root, directory, conversation),
+        waiting=sessions_labels.waits_on(directory.waits, directory.aliases, caller.session_id, who.session_id))
+    if filing.labelled.note is not None:
+        sessions_labels.note_filed(caller.root, filing)
+        if text_file is not None:
+            _unlink_text_file_once_saved(Path(text_file))
+        return 0
+    line, text = _trim_job(filing.label.title, text)
+    text = _cut_text(text, "the rest is in the sender's conversation")
     with _writing(caller.root) as conn:
         number = store.queue_work(conn, key, who.name, _own_key(conn, caller, mine), caller.session_id, sender_name,
                                   line, text, _stamp(now))
@@ -170,6 +209,7 @@ def _queue_for_peer(root: Path, env: Mapping[str, str], now: datetime, caller: C
     print(f'Queued for {who.name} as j{number}: {line}. It is in its backlog, from you; nothing was sent to wake it.')
     if joins is not None:
         print(_linked_line(number, joins, None if phase in (None, 'none') else phase))
+    sessions_labels.warn(caller.root, filing, f'j{number}')
     once_saved(lambda: print_decisions(caller.root, env, line))  # never changes the queue
     return 0
 
@@ -260,7 +300,7 @@ def _job_block(row, now: datetime, files: Mapping[str, SessionFile], history=Non
 
 
 def _job_words(words: list[str]) -> tuple[int | None, str | None, str | None]:
-    """`job`'s words: [j<id>] [done | drop | current | reopen], or new "<title>"."""
+    """`job`'s words: [j<id>] [done | drop | current | reopen | keep], or new "<title>"."""
     rest, handle = list(words), None
     if rest and JOB_HANDLE.fullmatch(rest[0]):
         handle = int(rest.pop(0)[1:])
@@ -270,29 +310,52 @@ def _job_words(words: list[str]) -> tuple[int | None, str | None, str | None]:
         return handle, rest[0], None
     if handle is None and len(rest) == 2 and rest[0] == 'new':
         return None, 'new', _line('new', rest[1])
-    raise Refusal('job takes [j<id>] [done | drop | current | reopen], or new "<title>", with --stage, --title, '
-                  '--merge, '
-                  '--project with --phase, or --after.')
+    raise Refusal('job takes [j<id>] [done | drop | current | reopen [--keep-current] | keep], or new "<title>" '
+                  '[--replaces j<A>,j<B>], with --stage, --title, --merge, --not-repeat, --unfold, '
+                  '--project with --phase, --after, --owner <session>, or --to-triage --why; the coordinator: '
+                  '--for-owner (--because, --refold).')
 
 
-def _reopen(conn: store.Connection, key: int | None, number: int | None, stamp: str) -> int:
-    """`job j<id> reopen` (CIDE #19): a job closed by mistake open again, at the stage it had, and current."""
+def _reopen(conn: store.Connection, key: int | None, number: int | None, stamp: str,
+            keys: Sequence[int] = (), keep_current: bool = False) -> int:
+    """`job j<id> reopen` (CIDE #19): a job closed by mistake open again, at the stage it had, and current. `keys`:
+    the session's rows under every id it has had (sessions_triage.own_keys), so whatever triage close closed reopens
+    (task 12 review I2); one held under a former id's row reopens not current (the own row keeps its one current
+    job). `keep_current` (j478 F7): reopened, not current; a `next` job refused (the next status write drops it)."""
     if number is None:
         raise Refusal('job reopen takes the closed job: job j<id> reopen.')
     found = store.job(conn, number)
-    if found is None or found['owner'] != key:
+    if found is None or (found['owner'] != key and found['owner'] not in keys):
         raise Refusal(f'j{number} is not a job of yours (sessions.py jobs --all lists them).')
     if found['closed_at'] is None:
         raise Refusal(f'j{number} is open: nothing to reopen.')
     if found['origin'] == 'external' and found['closed_how'] == 'dropped':  # j58 R27: the coordinator's drop stands
         raise Refusal(f'j{number} is outside work that was dropped: it stays dropped.')
-    stage = store.reopen_job(conn, number, stamp, 'session')
-    print(f"Reopened j{number} at {stage}, your current job: {found['title']}.")
+    if keep_current and found['origin'] == 'next':  # never current, never set aside: the next write drops it again
+        raise Refusal(f'j{number} came from your next list: the next status write would drop it again. Reopen it '
+                      f'without --keep-current, or list it: sessions.py status --next j{number}.')
+    former = found['owner'] != key  # ledger M-T12-3: current under that row = a second current job
+    undone = sessions_relabel.relabelled_note(conn, number)  # read before the reopen writes its own row
+    stage = store.reopen_job(conn, number, stamp, 'session', make_current=not (keep_current or former))
+    print(f"Reopened j{number} at {stage}, " + ('under a former id of yours, not made current' if former
+                                                else 'not made current' if keep_current else 'your current job')
+          + f": {found['title']}.")
+    _say(sessions_fold.reopen_closed_with(conn, number, stamp, 'session', key))  # j478 S: what closed with it
+    _say(sessions_fold.pickup(conn, number) if not (keep_current or former) else [])
+    if undone is not None:  # spec P1: the relabel undone, its note is not news
+        notes_store.mark_notes_read(conn, [undone], stamp, key)
+        print(f'n{undone} marked read: j{number} is work again.')
     return 0
 
 
-def _own_open(conn: store.Connection, key: int, number: int):
-    found = store.job(conn, number)
+def _say(lines: Iterable[str]) -> None:
+    for line in lines:
+        print(line)
+
+
+def _own_open(conn: store.Connection, key: int | None, number: int):
+    """Job `number`, open and owned by row `key` (None: a caller with no row, which owns none), else a Refusal."""
+    found = store.job(conn, number) if key is not None else None
     if found is None or found['closed_at'] is not None or found['owner'] != key:
         raise Refusal(f'j{number} is not an open job of yours (sessions.py jobs lists them).')
     return found
@@ -314,28 +377,50 @@ def run_job(root: Path, env: Mapping[str, str], now: datetime, words: Iterable[s
             title: str | None = None, merge: str | None = None, event_file: str | None = None,
             project: str | None = None, phase: str | None = None, after: list[str] | None = None,
             state_of: Callable[[int, int | None], State] = process_state, agent_seen: str | None = None,
-            why: str | None = None) -> int:
+            why: str | None = None, not_repeat: bool = False, replaces: Sequence[int] | None = None,
+            unfold: bool = False, keep_current: bool = False, for_owner: bool = False, because: str | None = None,
+            to_triage: bool = False, owner: str | None = None, refold: bool = False) -> int:
     """`job`: this session's current job, or one by handle with its history; the session's corrections (spec stage
     2): --stage (any direction), done, drop, new, current, reopen (CIDE #19), --merge, --title; its project and phase, and what it
-    comes after (projects spec). --event-file, --agent-seen: the mod's reports."""
+    comes after (projects spec); --not-repeat clears a possible-repeat flag (j478). --event-file, --agent-seen: the
+    mod's reports. --keep-current: with reopen, the current job stays current (j478 F7)."""
     words = list(words)
+    alone = not (words or not_repeat or unfold or keep_current or for_owner or to_triage or refold) and all(
+        value is None for value in (stage, title, merge, project, phase, after, why, replaces, because, owner))
     if agent_seen is not None:
-        if words or any(value is not None for value in (stage, title, merge, event_file, project, phase, after, why)):
+        if not alone or event_file is not None:
             raise Refusal('--agent-seen takes nothing else.')
         return _agent_seen(root, env, now, agent_seen)
     if event_file is not None:
-        if words or any(value is not None for value in (stage, title, merge, project, phase, after, why)):
+        if not alone:
             raise Refusal('--event-file takes nothing else.')
         return _job_event(root, env, now, event_file)
     handle, action, new_title = _job_words(words)
-    if why is not None and (action != 'drop' or not _one_line(why).strip()):
-        raise Refusal('--why is the reason for a drop, one line: job j<id> drop --why "<reason>".')
+    asked = sessions_owner.asked_change(handle, action, title, owner, unfold, refold, for_owner, to_triage, because,
+                                        why, keep_current)  # j478 F1, F2: checked before anything is read
+    if why is not None and ((action not in ('drop', 'keep') and asked is None) or not _one_line(why).strip()):
+        raise Refusal('--why is the reason for a drop, a keep, --for-owner or --to-triage, one line: job j<id> drop '
+                      '--why "<reason>", '
+                      'job j<id> keep --why "<why it is still valid>".')
+    if action == 'keep' and (handle is None or why is None):  # j478 B: owner only, checked at the write
+        raise Refusal('job keep takes the job and why it is still valid: job j<id> keep --why "<line>".')
+    kept = _line('--why', why) if action == 'keep' else ''  # every check before the first write
     if action == 'new' and (project is not None or phase is not None or after is not None):
         raise Refusal('job new makes the job; link it in a second command (job --project p<id>, job --after j<id>).')
+    if replaces is not None and action != 'new':
+        raise Refusal('--replaces goes with job new "<title>" (or queue, backlog add): the old jobs fold under it.')
+    if unfold and handle is None:
+        raise Refusal('--unfold takes the folded job: job j<id> --unfold.')
+    if keep_current and action != 'reopen':
+        raise Refusal('--keep-current goes with reopen: job j<id> reopen --keep-current.')
     changes = [name for name, value in (('an action', action), ('--stage', stage), ('--title', title),
                                         ('--merge', merge), ('--project' if project is not None else '--phase',
                                                              project if project is not None else phase),
-                                        ('--after', after)) if value is not None]  # P8: a project and phase, one
+                                        ('--after', after),
+                                        ('--not-repeat', True if not_repeat else None),
+                                        ('--unfold', True if unfold else None), ('--owner', owner),
+                                        ('--to-triage', True if to_triage else None),
+                                        ('--refold', True if refold else None)) if value is not None]  # P8
     if len(changes) > 1:
         raise Refusal(f'One change at a time: {" and ".join(changes)} given.')
     _link_words(project, phase, phase_alone=True)
@@ -343,6 +428,8 @@ def run_job(root: Path, env: Mapping[str, str], now: datetime, words: Iterable[s
     caller = _session_caller(root, env, writes=bool(changes))
     files = load_session_files(caller.root)
     mine, _ = _mine(caller, files)
+    if asked is not None:
+        return sessions_owner.run_owner_change(root, env, now, caller, mine, files, asked, state_of)
     if project is not None or phase is not None or targets is not None:
         return _job_links(root, env, now, caller, mine, handle, project, phase, targets, state_of)
     if not changes:
@@ -357,28 +444,50 @@ def run_job(root: Path, env: Mapping[str, str], now: datetime, words: Iterable[s
                 key = _own_key(conn, caller, mine, make=False) if conn is not None else None
                 found = store.current_job(conn, key) if key is not None else None
             links = _link_tags(found, *_link_facts(conn)) if found is not None and conn is not None else []
+            on_job = sessions_notes.job_note_lines(conn, found['id']) if found is not None and conn is not None else []
+            folded = sessions_fold.folded_lines(conn, found['id']) if found is not None and conn is not None else []
+            if found is not None and conn is not None:
+                links += sessions_repeat.repeat_tags({found['id']: notes_store.repeats_of(conn, found['id'], True)}, found['id'])
+                links += sessions_fold.fold_tags(sessions_fold.open_folds(conn), found['id'])
         if history is not None:
             owner = _owner_name(root, build_directory(root, env, now, caller=caller), found['owner_id'])
             print(_job_shown(found, _job_block(found, now, files, history, owner, links)))
         else:
             print(_job_shown(found, _job_block(found, now, files, links=links)) if found is not None
                   else 'No current job.')
+        _say(on_job + folded)
         return 0
     stamp = _stamp(now)
+    directory = build_directory(root, env, now, state_of, caller=caller) if replaces or action == 'reopen' else None
     with _writing(caller.root) as conn:
+        if action == 'keep' and handle is not None:  # j478 M4: owner check before any write (a Refusal commits them)
+            _own_open(conn, _own_key(conn, caller, mine, make=False), handle)
         key = _own_key(conn, caller, mine)
+        assert key is not None  # make=True always gives a row
         if action == 'new':
             named = (None if sessions_jobs.UNTITLED.fullmatch(new_title)
                      else sessions_next.job_named(new_title, store.open_jobs(conn, key)))
             if named is not None:  # R46: a listed job of that title, not a twin
                 store.make_current(conn, named, stamp)
                 print(f"j{named} is your current job: {store.job(conn, named)['title']}.")
+                _say(sessions_fold.pickup(conn, named) + _replaces(conn, root, directory, named, replaces, key, stamp))
                 return 0
             number = store.new_job(conn, key, new_title, 'intake', stamp, 'session', current=True)
             print(f'j{number} is your current job: {new_title}.')
+            _say(_replaces(conn, root, directory, number, replaces, key, stamp))
+            flagged = sessions_repeat.flag_repeat(conn, number, [key], stamp, key,  # spec P2.4; not on a reuse
+                                                  skip=sessions_fold.folded_ids(conn, number))
+            if flagged is not None:
+                print(flagged)
             return 0
         if action == 'reopen':
-            return _reopen(conn, key, handle, stamp)
+            assert directory is not None  # built above for a reopen
+            session_id = directory.aliases.get(caller.session_id, caller.session_id)
+            return _reopen(conn, key, handle, stamp, sessions_triage.own_keys(conn, directory, session_id),
+                           keep_current)
+        if unfold and handle is not None:
+            print(f'j{handle} unfolded from j{sessions_fold.unfold(conn, handle, stamp, key)}: back in your queue.')
+            return 0
         found = _own_open(conn, key, handle) if handle is not None else store.current_job(conn, key)
         if found is None:
             raise Refusal('You have no current job: name one by its handle (sessions.py jobs lists yours).')
@@ -389,58 +498,78 @@ def run_job(root: Path, env: Mapping[str, str], now: datetime, words: Iterable[s
             store.set_stage(conn, number, stage, stamp, 'session', 'correction')
             print(f'j{number} is at {stage}.')
         elif title is not None:
-            store.set_fields(conn, number, title=_line('--title', title))
-            print(f'j{number} is called {_one_line(title)}.')
+            if sessions_owner.retitle(conn, number, _line('--title', title), stamp, 'session'):
+                print(f'j{number} is called {_one_line(title)}.')
+            else:  # task 13 review m4: no row, no clock restart
+                print(f'j{number} is already called {_one_line(title)}: nothing changed.')
         elif merge is not None:
             match = JOB_HANDLE.fullmatch(merge.strip())
             target = _own_open(conn, key, int(match.group(1))) if match is not None else None
             if target is None or target['id'] == number:
                 raise Refusal(f'--merge names another open job of yours, j<id>: {merge} is not one.')
+            sessions_fold.check_merge(conn, number, target['id'])
+            sessions_fold.carry_folds(conn, number, target['id'], stamp, key)
             store.close_job(conn, number, 'merged', stamp, 'session', MERGE_NOTE.format(target=target['id']))
             store.make_current(conn, target['id'], stamp)
             print(f"Merged j{number} into j{target['id']}, now current: {target['title']}.")
+            _say(sessions_fold.pickup(conn, target['id']))
+        elif not_repeat:
+            cleared = sessions_repeat.clear_repeat(conn, number, stamp, key)
+            print(f"j{number} is not a repeat of {', '.join(f'j{other}' for other in cleared)}: flag cleared.")
+        elif action == 'keep':  # j478 B: activity, stage unchanged; not tagged to triage for KEPT_QUIET_DAYS
+            store.add_history(conn, number, found['stage'], stamp, 'session', KEPT_NOTE.format(why=kept))
+            print(f'j{number} kept ({kept}): not tagged to triage again for {KEPT_QUIET_DAYS} days.')
         elif action == 'current':
             store.make_current(conn, number, stamp)
             print(f"j{number} is your current job: {found['title']}.")
-            holds = sessions_projects.held(store.after_edges(conn)).get(number, [])
+            _say(sessions_fold.pickup(conn, number))
+            holds = sessions_projects.held(store.after_edges(conn, for_display=True)).get(number, [])
             if holds:  # the person's word outranks the order: started, and said
-                waits_on = ', '.join(f"j{edge['after']}" for edge in holds)
+                waits_on = ', '.join('unavailable job' if edge['after'] is None else f"j{edge['after']}"
+                                     for edge in holds)
                 print(f'j{number} comes after {waits_on}, still open: started on the word given.', file=sys.stderr)
         else:
             if action == 'done':
                 _refuse_unbuilt(found)
             how = 'done' if action == 'done' else 'dropped'
-            store.close_job(conn, number, how, stamp, 'session', _line('--why', why) if why is not None else '')
+            note = _line('--why', why) if why is not None else ''
+            _say(sessions_fold.folded_lines(conn, number))  # spec S: the folded list first, then the close
+            together = sessions_fold.close_folded(conn, number, how, stamp, 'session')
+            store.close_job(conn, number, how, stamp, 'session', note)
             promoted = store.current_job(conn, key)
             print(f"Closed j{number} ({how}): {found['title']}."
                   + (f" Current: j{promoted['id']}." if promoted is not None else ''))
+            _say(sessions_fold.closed_lines(conn, number, together))
+            _say(sessions_fold.pickup(conn, promoted['id']) if promoted is not None else [])  # the set-aside job back
     return 0
 
 
-def run_triage(root: Path, env: Mapping[str, str], now: datetime, words: Iterable[str] = ()) -> int:
-    """`triage done` (j161 4b, R7): the session's triage turn ends with it. Stamps today and its current open-job count
-    in the coordinator's data (`triage[conversationId] = {date, count}`), so the board raises no triage line until the
-    count rises by TRIAGE_OVER // 2 or a day passes. Refused for a caller that is no session of this project, and in a
-    project with no coordinator (the stamp has no home)."""
-    if list(words) != ['done']:
-        raise Refusal('triage takes done: sessions.py triage done, at the end of your triage turn.')
-    caller = _session_caller(root, env, need_records=False)
-    coordinator = project_coordinator(caller.root)
-    if coordinator is None:
-        raise Refusal('This project has no coordinator: the triage stamp lives in its record, so nothing was written.')
-    directory = build_directory(root, env, now, caller=caller)
-    session_id = directory.aliases.get(caller.session_id, caller.session_id)
-    work = session_work(caller.root, directory, coordinator, now).get(session_id)
-    if work is None or not {session_id, caller.session_id} & set(load_session_files(caller.root)):
-        raise Refusal('This session is not registered in this project: register it first (sessions.py register).')
-    today = now.astimezone().date().isoformat()
-    with _writing(caller.root) as conn:
-        written = store.set_triage_stamp(conn, session_id, work.open_jobs, today)  # jobs only, as triage_due (M-c)
-    if not written:
-        raise Refusal('This project has no coordinator record: nothing was written.')
-    print(f'Triage stamped for {today}: {work.open_jobs} open jobs. The board raises triage again if the count rises '
-          f'by {TRIAGE_OVER // 2} or tomorrow.')
-    return 0
+def _replaces(conn: store.Connection, root: Path, directory: Directory | None, number: int,
+              replaces: Sequence[int] | None, key: int, stamp: str) -> list[str]:
+    """`job new --replaces`: the listed jobs folded under job `number` (the caller its owner), said."""
+    if not replaces:
+        return []
+    assert directory is not None  # run_job builds it whenever replaces is given
+    return sessions_fold.apply_replaces(conn, number, replaces, key, False, stamp,
+                                        lambda conversation: _owner_name(root, directory, conversation))
+
+
+def run_triage(root: Path, env: Mapping[str, str], now: datetime, words: Iterable[str] = (), hints: bool = False,
+               why: str | None = None, done: bool = False,
+               state_of: Callable[[int, int | None], State] = process_state) -> int:
+    """`triage` (j478 T, sessions_triage): no words lists the session's own list (--hints), `close j1,j5 --why ...
+    [--done]` closes exactly those, `done` stamps. Each flag goes with its own words only."""
+    words = list(words)
+    action = words[0] if words else None
+    if action not in (None, 'close', 'done') or (action == 'done' and len(words) > 1):
+        raise Refusal('triage takes no words (your list), close j<N>,j<M> --why "<line>" [--done], or done.')
+    if (hints and action is not None) or ((why is not None or done) and action != 'close'):
+        raise Refusal('--hints goes with triage alone; --why and --done go with triage close.')
+    if action == 'close':
+        return sessions_triage.run_triage_close(root, env, now, words[1:], why, done, state_of)
+    if action == 'done':
+        return sessions_triage.run_triage_done(root, env, now)
+    return sessions_triage.run_triage_list(root, env, now, hints, state_of)
 
 
 def _same_folder(first: Path, second: Path) -> bool:
@@ -496,12 +625,16 @@ def run_jobs(root: Path, env: Mapping[str, str], now: datetime, everyone: bool =
             raise Refusal('--since is a date, like 2026-10-15.') from error
         since_stamp = _stamp(day.astimezone())  # that local midnight
     caller = _session_caller(root, env, writes=False)
+    if not everyone and not closed:  # j478 T: a session looking for its next task triages first when due
+        sessions_triage.print_first(root, env, now, caller)
     files = load_session_files(caller.root)
     mine, _ = _mine(caller, files)
     with _reading(caller.root) as conn:
         key = _own_key(conn, caller, mine, make=False) if conn is not None and not everyone else None
         rows = [] if conn is None or (key is None and not everyone) else store.job_list(conn, key, closed, since_stamp)
         facts = _link_facts(conn) if rows and conn is not None else ({}, {})
+        repeats = notes_store.repeat_pairs(conn) if rows and conn is not None else {}
+        held = sessions_fold.open_folds(conn) if rows and conn is not None else {}
     directory = build_directory(root, env, now, caller=caller) if everyone and rows else None
     places: dict[int, int] = {}
     counted: dict[int, int] = {}
@@ -510,6 +643,10 @@ def run_jobs(root: Path, env: Mapping[str, str], now: datetime, everyone: bool =
         counted[row['owner']] = counted.get(row['owner'], 0) + 1
         places[row['id']] = counted[row['owner']]  # R55: its place on its owner's list, gaps closed
     print('\n'.join(_job_line(row, now, files, _owner_name(root, directory, row['owner_id']) if directory else None,
-                              place=places.get(row['id']), links=_link_tags(row, *facts)) for row in rows)
+                              place=places.get(row['id']),
+                              links=_link_tags(row, *facts) + sessions_repeat.repeat_tags(repeats, row['id'])
+                              + sessions_fold.fold_tags(held, row['id']))
+                    for row in rows)
           or 'No jobs.')
+    sessions_notes.print_unread(caller, mine)
     return 0

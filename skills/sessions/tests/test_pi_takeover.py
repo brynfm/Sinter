@@ -438,7 +438,11 @@ def test_takeover_refused_when_queue_rebuild_drops_a_job(board, tmp_path, capsys
     coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY, grants={row(OLD): GRANT}, queue={
         SID_A: {'name': 'guns', 'items': [{'id': 50, 'job': 'Load the guns', 'text': '', 'queued': STAMP}]}})
     write = store.write_coordinator
-    monkeypatch.setattr(store, 'write_coordinator', lambda conn, data, stamp: write(conn, {**data, 'queue': {}}, stamp))
+
+    def write_then_drop(conn, *args, **kwargs):  # a rebuild that loses j50 (spec W: the real one never closes)
+        write(conn, *args, **kwargs)
+        store.close_job(conn, 50, 'dropped', STAMP, 'command')
+    monkeypatch.setattr(store, 'write_coordinator', write_then_drop)
     mark()
     capsys.readouterr()
     assert pi(tmp_path, 'join', '--role', ROLE) == 2

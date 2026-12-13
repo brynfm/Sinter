@@ -7,8 +7,10 @@ import sessions
 import sessions_store as store
 from sessions_base import _clock, _stamp, PASSED_OVER_HOURS
 from sessions_files import project_agents
+from sessions_when import when_text  # j478 F4: a park or pause stamp's date when not today
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, cli, coordinated, coordinator_file, crew, jsonl, me,
-                     project, put_file, request, seen_all, title, wait_on, with_spaces, write_record, write_transcript)
+                     project, put_file, request, seen_all, title, triaged, wait_on, with_spaces, write_record,
+                     write_transcript)
 from sessions import Space, State
 
 
@@ -49,7 +51,7 @@ def test_board_row_shows_parked_line(tmp_path):
         SID_A: {'by': 'coordinator', 'since': '2026-10-06T19:30:00Z', 'until': None, 'reason': 'waits for review'},
         SID_B: {'by': 'self', 'since': '2026-10-06T19:40:00Z', 'until': '2026-10-06T22:00:00Z', 'reason': 'usage'}})
     lines = board(tmp_path, sid=SID_C, pid=102).splitlines()
-    since, later, until = (sessions._clock(stamp) for stamp in (
+    since, later, until = (when_text(stamp, NOW) for stamp in (
         '2026-10-06T19:30:00Z', '2026-10-06T19:40:00Z', '2026-10-06T22:00:00Z'))
     guns, ships = (next(at for at, line in enumerate(lines) if line.startswith(f'{name} ('))
                    for name in ('guns', 'ships'))
@@ -324,7 +326,8 @@ def test_sessions_not_running_appear_only_with_work(tmp_path):
     put_file(tmp_path, SID_D, 'UI.', updatedAt='2026-10-06T19:00:00Z',
              backlog=[request(SID_A, 'guns', job='draw the ammo counter')])
     assert 'open me: UI, 1 ready (top: j1 draw the ammo counter)' in board(tmp_path)  # j161: was `not running: ...`
-    put_file(tmp_path, SID_D, 'UI.', updatedAt='2026-10-06T19:00:00Z')
+    with sessions._writing(project(tmp_path)) as conn:  # UI finishes j1 (backlog done; spec W)
+        store.close_job(conn, 1, 'done', '2026-10-06T19:30:00Z', 'command')
     assert 'UI' not in board(tmp_path)
 
 
@@ -417,10 +420,10 @@ GATES_NEW_TODAY = int(datetime.fromisoformat(GATES_ASKED.replace('Z', '+00:00'))
 
 def mixed_crew(root):
     """guns busy with a command for the user; ships idle, stuck, waiting on guns; terrain the coordinator; UI
-    closed, holding a request."""
+    closed, holding a request; each triaged (j478 T: these boards pin other lines)."""
     crew(root, statuses=('busy', 'idle', 'idle'))
     coordinated(root)
-    coordinator_file(root, SID_C, 102, START + 102)
+    coordinator_file(root, SID_C, 102, START + 102, triage=triaged())
     put_file(root, SID_A, 'Weapons.', status={'doing': 'attachments plan, task 5', 'next': ['task 6', 'task 7'],
                                               'stuck': '', 'at': '2026-10-06T19:48:00Z'},
              asks=[{'id': 1, 'run': 'Scripts/gates.ps1 -All', 'why': 'the gates need the GPU',

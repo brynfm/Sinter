@@ -288,7 +288,8 @@ def test_wake_on_message(board, tmp_path, capsys):
 
 
 def test_no_wake_on_bare_queue(board, tmp_path):
-    assert sessions.run_queue(tmp_path, claude(tmp_path), NOW, MAPPER, job='Map the coast', state_of=alive) == 0
+    assert sessions.run_queue(tmp_path, claude(tmp_path), NOW, MAPPER, job='Map the coast',
+                              state_of=alive, work=True) == 0
     assert not wake(M_CHAT).exists()
 
 

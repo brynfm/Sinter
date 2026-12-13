@@ -16,8 +16,8 @@ import sessions_gpu as gpu
 import sessions_pi_server
 import sessions_store as store
 from helpers import (DECISION_HEADER, NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated,
-                     coordinator_file, crew, decision_note, drop_coordinator, me, no_record, project, put_file,
-                     read_coordinator, read_file, refuse_database, request, wait_on, write_record)
+                     coordinator_file, crew, decision_note, drop_coordinator, jobs_of, me, no_record, project, put_file,
+                     read_coordinator, read_file, refuse_database, request, triaged, wait_on, write_record)
 from sessions import State
 from sessions_base import WriteFailed
 from sessions_busy import MACHINE_BUSY
@@ -27,11 +27,13 @@ GRANT = {'name': 'guns', 'count': 3, 'tasks': 'attachments tasks 5-7', 'granted'
          'procStart': str(START + 100)}
 
 
-def paced(root, day=DAY, grants=None):
-    """guns, ships and terrain running here, terrain (process 102) the coordinator, with its day and grants."""
+def paced(root, day=DAY, grants=None, stamps=None):
+    """guns, ships and terrain running here, terrain (process 102) the coordinator, with its day and grants. `stamps`:
+    the record's triage stamps; None: each session triaged (j478 T: go's other rules, not triage first)."""
     crew(root)
     coordinated(root)
-    coordinator_file(root, SID_C, 102, START + 102, day=day, grants=grants or {})
+    coordinator_file(root, SID_C, 102, START + 102, day=day, grants=grants or {},
+                     triage=triaged() if stamps is None else stamps)
 
 
 def go(root, task=None, entry=None, sid=SID_A, pid=100, states=None, needs=None):
@@ -301,6 +303,39 @@ def test_go_for_a_job_the_grant_does_not_name_stops_and_spends_nothing(tmp_path,
     assert capsys.readouterr().out == 'Go: this is the last one cleared. Think which of your skills fit it, then start.\n'
 
 
+@pytest.mark.parametrize('current, task', [(False, 'j1'), (True, 'j1'), (True, 'j1: first step')])
+def test_go_task_cannot_spend_a_grant_after_clearance_is_lost(tmp_path, current, task):
+    paced(tmp_path)
+    put_file(tmp_path, SID_A, 'Guns.')
+    boss = me(tmp_path, sid=SID_C, pid=102)
+    stamp = sessions._stamp(NOW)
+    with sessions._writing(project(tmp_path)) as conn:
+        owner = store.party(conn, SID_A, 'guns')
+        assert store.file_external(conn, owner, 'pi:scout', 'Survey', 'Details', stamp) == 1
+        assert store.clear_external(conn, 1, stamp)
+        if current:
+            store.new_job(conn, owner, 'Current', 'intake', stamp, 'command', current=True)
+    assert sessions.run_plan(tmp_path, boss, NOW, 'add', 'guns', 1, 'j1', state_of=alive) == 0
+    assert sessions.run_advance(tmp_path, boss, NOW, state_of=alive) == 0
+    assert read_coordinator(tmp_path)['grants'][SID_A]['tasks'] == 'j1'
+    with sessions._writing(project(tmp_path)) as conn:
+        conn.execute('UPDATE jobs SET cleared_by = NULL WHERE id = 1')
+    before = read_file(tmp_path), jobs_of(tmp_path)
+    with pytest.raises(sessions.Refusal, match='You have no open j1'):
+        go(tmp_path, entry='j1')
+    with pytest.raises(sessions.Refusal, match='You have no open j1'):
+        go(tmp_path, task=task)
+    assert (read_file(tmp_path), jobs_of(tmp_path)) == before
+
+
+def test_go_task_preserves_words_and_resolves_a_leading_handle(tmp_path):
+    named_grant(tmp_path, 'j1, j2', count=2)
+    assert go(tmp_path, task='Check the notes about j99') == 0
+    assert go(tmp_path, task='j2: first step') == 0
+    assert [s['task'] for s in read_file(tmp_path)['starts']] == ['Check the notes about j99', 'Paint it']
+    assert [job['id'] for job in jobs_of(tmp_path) if job['current']] == [2]
+
+
 def test_go_for_a_job_under_a_grant_naming_no_jobs_goes(tmp_path, capsys):
     paced(tmp_path, grants={SID_A: {**GRANT, 'count': 1, 'tasks': 'one job (jobs list empty)'}})
     sessions.run_status(tmp_path, me(tmp_path), NOW, None, ['Fit the gun'], None, state_of=alive)
@@ -477,7 +512,7 @@ def test_go_for_a_task_already_started_still_passes_while_parked(tmp_path, capsy
     # j55 final T2-M1: a resume spends nothing; the park stops new work only.
     paced(tmp_path, grants={SID_A: GRANT})
     assert go(tmp_path, 'attachments task 5') == 0
-    coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY, parks=PARKED)
+    coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY, parks=PARKED, triage=triaged())
     capsys.readouterr()
     assert go(tmp_path, 'attachments task 5') == 0
     assert capsys.readouterr().out == 'Go (already started: attachments task 5).\n'
@@ -489,8 +524,8 @@ def test_go_for_a_task_already_started_stops_once_the_park_ends(tmp_path, capsys
     # from the coordinator's; the started task waits for a re-grant (`plan add`) like any taken-back grant.
     paced(tmp_path, grants={SID_A: GRANT})
     assert go(tmp_path, 'attachments task 5') == 0
-    coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY, parks=PARKED)
-    coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY)  # park lifted: grant still taken back
+    coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY, parks=PARKED, triage=triaged())
+    coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY, triage=triaged())  # park lifted: grant taken back
     capsys.readouterr()
     assert go(tmp_path, 'attachments task 5') == sessions.STOP
 

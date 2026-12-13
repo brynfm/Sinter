@@ -25,6 +25,9 @@ Design: docs/ in the source folder.
     sessions.py ready [--json]                        is the full setup in place: coordinator, core roles, board page
     sessions.py decline [--undo] ROLE                 record a declined session role in the agreement (ready counts it)
     sessions.py backlog                               this session's open requests, in full
+    sessions.py notes [--all] [--for SESSION]         unread notes, marked read; --for: the coordinator, a closed one's
+    sessions.py note n<id>                            one note, whole
+    sessions.py relabel j<N>|n<N> --work|--note|--into j<M>   a job made a note or a note a job, text kept
     sessions.py backlog add --from SESSION --job LINE (--text TEXT | --text-file FILE)
     sessions.py backlog done j<id> [--note-file FILE]
     sessions.py wait --on SESSION --job LINE --then LINE
@@ -50,7 +53,8 @@ Design: docs/ in the source folder.
     sessions.py grant SESSION --count N --tasks LINE  the coordinator clears a session for its next N tasks
     sessions.py plan [add SESSION --count N --tasks LINE | drop p<n>]  the coordinator's plan for the day
     sessions.py job j<id> drop --why LINE             drop a job, the reason kept in its history
-    sessions.py triage done                           end of a triage turn: stamps today's count (board: triage: lines)
+    sessions.py triage [--hints]                      your own list to triage: tagged and flagged first (j478 T)
+    sessions.py triage close j<N>,j<M> --why LINE [--done]  close exactly those own jobs; triage done stamps it
     sessions.py park [SESSION] [--reason LINE [--until WHEN] | --off]  park a session (never ready, nudged, granted)
     sessions.py grants                                the standing grants, the parks and the recent take-backs
     sessions.py advance [--json]                      the coordinator: finished grants back, the plan's next out
@@ -85,6 +89,18 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_files              project root, each session's own file, the database scope a command writes in
     sessions_store              the database, sessions.db
     sessions_opened_store       opened sessions' rows: parent, opening -> running, merge, forget, stale (j404)
+    sessions_coordinator_store  the coordinator's record: data, queue as queued jobs, triage stamps (j478; re-exported by store)
+    sessions_external_store     outside work's rows: names, outside jobs, outbox replies (j478; re-exported by store)
+    sessions_notes_store        schema 21's rows: notes, job links (folds, repeats), refused messages (j478)
+    sessions_route              labels (Work:, Note:, Into jN:), label warnings, duplicate checks; pure (j478)
+    sessions_labels             labels on queue and backlog add: checks, notes, refused rows, warnings printed (j478)
+    sessions_repeat             backlog copies caught, possible-repeat flags set and cleared (j478)
+    sessions_notes              notes, note: reading notes; unread lines and counts, refused rows on the board (j478)
+    sessions_fold               --replaces: old jobs folded under the new one; pickup lines, close together, unfold (j478)
+    sessions_tagged             untouched intake jobs tagged to triage, live; admin history notes (j478 B)
+    sessions_relabel            relabel: job <-> note in one step, who may, the owner told; reopen undoes it (j478)
+    sessions_owner              retitle: a job's new title, the old one kept in history (j478 F3)
+    sessions_when               a park or pause stamp as text: its date when not today (j478 F4)
     sessions_agreement          the agreement's parts and rendering
     sessions_coordination       the coordinator's file: day, grants, usage budget, queue
     sessions_accounts           Claude accounts by weekly reset: the machine-wide registry, in use, prompts, requests
@@ -123,6 +139,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_work               queue, job, jobs, triage; job events
     sessions_adopt              adopt, forget, recover-prompt; the handoff note (j203)
     sessions_stale              jobs --stale: open jobs that look finished (j203)
+    sessions_triage             triage: a session's own list, close, done; triage first when due (j478 T)
     sessions_day                day, grant, grants, park; day roll (j68); week-used readings
     sessions_usage              budget, usage, usage fable, agents, requests, account (j203)
     sessions_seen               seen: when the user last looked at each session, seen.json (j209)
@@ -272,6 +289,8 @@ import sessions_state_dir
 import sessions_setup
 import sessions_project_commands
 import sessions_handover
+import sessions_fold
+import sessions_labels
 import sessions_work
 import sessions_adopt
 import sessions_stale
@@ -379,6 +398,8 @@ from sessions_launch import DEFAULT_MODEL, run_launch
 from sessions_open import HARNESSES, run_open
 from sessions_routes import run_routes
 from sessions_work import run_job, run_jobs, run_queue, run_triage
+from sessions_notes import note_number, run_note, run_notes
+from sessions_relabel import run_relabel
 from sessions_adopt import run_adopt, run_forget, run_recover_prompt
 from sessions_stale import run_stale_jobs
 from sessions_day import run_day, run_day_roll, run_grant, run_grants, run_park
@@ -438,7 +459,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
                            getattr(args, 'job', None), getattr(args, 'text_file', None),
                            getattr(args, 'number', None), project=getattr(args, 'project', None),
                            phase=getattr(args, 'phase', None), text=getattr(args, 'text', None),
-                           note_file=getattr(args, 'note_file', None))
+                           note_file=getattr(args, 'note_file', None), replaces=getattr(args, 'replaces', None),
+                           **sessions_labels.flags_of(args))
     if args.command == 'wait':
         return run_wait(root, env, now, args.on, args.job, args.then, args.done)
     if args.command == 'status':
@@ -566,12 +588,21 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return sessions_privacy.run_privacy(root, env, now, args)
     if args.command == 'queue':
         return run_queue(root, env, now, args.session, args.job, args.text_file, args.drop, project=args.project,
-                         phase=args.phase, text=args.text)
+                         phase=args.phase, text=args.text, replaces=args.replaces, **sessions_labels.flags_of(args))
     if args.command == 'job':
         return run_job(root, env, now, args.words, args.stage, args.title, args.merge, args.event_file, args.project,
-                       args.phase, args.after, agent_seen=args.agent_seen, why=args.why)
+                       args.phase, args.after, agent_seen=args.agent_seen, why=args.why,
+                       not_repeat=args.not_repeat, replaces=args.replaces, unfold=args.unfold,
+                       keep_current=args.keep_current, for_owner=args.for_owner, because=args.because,
+                       to_triage=args.to_triage, owner=args.owner, refold=args.refold)
     if args.command == 'triage':
-        return run_triage(root, env, now, args.words)
+        return run_triage(root, env, now, args.words, args.hints, args.why, args.done)
+    if args.command == 'notes':
+        return run_notes(root, env, now, args.all, args.for_session)
+    if args.command == 'note':
+        return run_note(root, env, now, note_number(args.handle))
+    if args.command == 'relabel':
+        return run_relabel(root, env, now, args.handle, args.work, args.note, args.into)
     if args.command == 'close-ask':
         return run_close_ask(root, env, now, args.session)
     if args.command == 'seen':
@@ -708,6 +739,8 @@ def build_parser() -> argparse.ArgumentParser:
                          '.claude/session-roles: deleted after reading; any other file is kept)')
     add.add_argument('--project', help="the handover's project (p<id>), from its Project: line")
     add.add_argument('--phase', help='its phase in that project: analysis, design, build, rollout')
+    sessions_labels.add_label_flags(add)
+    sessions_fold.add_replaces_flag(add)
     done = actions.add_parser('done', help='remove a finished request, after handing it back')
     done.add_argument('number', help='the finished job, by its handle (j7)')
     done.add_argument('--note-file', help='what you did, for a job from a Pi session (needed then): it reaches its '
@@ -892,6 +925,8 @@ def build_parser() -> argparse.ArgumentParser:
     queue.add_argument('--drop', help="the coordinator withdraws a queued job, by its handle (j7)")
     queue.add_argument('--project', help='with --job: link the queued job to a project (p<id>)')
     queue.add_argument('--phase', help='its phase in that project: analysis, design, build, rollout')
+    sessions_labels.add_label_flags(queue)
+    sessions_fold.add_replaces_flag(queue)
     outside = commands.add_parser('external', help='the outside harnesses (harness:role) that may file work here; '
                                                    "add and remove: the coordinator's, on the user's word")
     outside.add_argument('action', nargs='?', choices=('add', 'remove', 'show', 'clear', 'drop', 'release'),
@@ -920,11 +955,27 @@ def build_parser() -> argparse.ArgumentParser:
     sessions_privacy.add_privacy_parser(commands)
     working = commands.add_parser('job', help="this session's current job, or one by handle; correct its stage, "
                                               'close, start, switch or merge jobs')
-    working.add_argument('words', nargs='*', help='[j<id>] [done | drop | current], or new "<title>"')
+    working.add_argument('words', nargs='*', help='[j<id>] [done | drop | current | reopen | keep], or new "<title>"')
     working.add_argument('--stage', help='set the stage, any direction: intake, spec, plan, build, review, gates')
     working.add_argument('--title', help='rename it, one line')
     working.add_argument('--merge', help='close it as merged into this job (j<id>), which becomes current')
-    working.add_argument('--why', help='with drop: the reason, one line, kept in its history')
+    working.add_argument('--why', help='with drop: the reason; keep: why still valid; --for-owner, --to-triage: what the '
+                                       'owner reads; one line, kept in its history')
+    working.add_argument('--not-repeat', action='store_true', dest='not_repeat',
+                         help='clear its possible-repeat flag (the job is not a repeat of the one it names)')
+    sessions_fold.add_replaces_flag(working)
+    working.add_argument('--unfold', action='store_true', help='a folded job back in your queue: separate work')
+    working.add_argument('--keep-current', action='store_true', dest='keep_current',
+                         help='with reopen: reopened, your current job stays current')
+    working.add_argument('--owner', help='move it to this session (yours; the coordinator: with --for-owner)')
+    working.add_argument('--for-owner', action='store_true', dest='for_owner',
+                         help="the coordinator: act on a long-closed session's never-started job, or undo its own")
+    working.add_argument('--because', choices=('cancelled', 'landed', 'repeat'),
+                         help='with drop|done --for-owner: the obvious case')
+    working.add_argument('--to-triage', action='store_true', dest='to_triage',
+                         help="the coordinator: flag another session's open job for its owner's triage (--why)")
+    working.add_argument('--refold', action='store_true',
+                         help="with --for-owner: fold back a job the coordinator unfolded (its undo)")
     working.add_argument('--event-file', help="the coordinator mod's report of a call; deleted after reading")
     working.add_argument('--agent-seen', help="the coordinator mod's report of an agent: <model> [effort]; the "
                                               'current job keeps the strongest')
@@ -933,8 +984,25 @@ def build_parser() -> argparse.ArgumentParser:
     working.add_argument('--after', action='append',
                          help='it comes after this job (j<id>; repeat, or a comma list); the list replaces the old '
                               'one; none clears it')
-    triaging = commands.add_parser('triage', help='done: end of a triage turn, stamps today so the board stops asking')
-    triaging.add_argument('words', nargs='*', help='done')
+    reading = commands.add_parser('notes', help='your unread notes (information, never jobs), marked read as shown')
+    reading.add_argument('--all', action='store_true', help='the last read ones too')
+    reading.add_argument('--for', dest='for_session', help="the coordinator: a session's notes (a closed one's)")
+    one_note = commands.add_parser('note', help='one note, whole, by its handle')
+    one_note.add_argument('handle', help='n<id>')
+    relabelling = commands.add_parser('relabel', help='a job made a note, or a note made a job or put on a job: '
+                                                     'one step, its text kept')
+    relabelling.add_argument('handle', help='j<N> or n<N>')
+    labels = relabelling.add_mutually_exclusive_group(required=True)
+    labels.add_argument('--work', action='store_true', help='make it a job')
+    labels.add_argument('--note', action='store_true', help='make it a note (the job closes dropped; job reopen '
+                                                            'undoes it)')
+    labels.add_argument('--into', metavar='j<M>', help='a note on open job j<M> of the same session')
+    triaging = commands.add_parser('triage', help='your own list to triage; close j<N>,j<M> --why LINE [--done]; '
+                                                  'done: stamps it, due again in TRIAGE_DUE_DAYS')
+    triaging.add_argument('words', nargs='*', help='none (the list), close j<N>,j<M>, or done')
+    triaging.add_argument('--hints', action='store_true', help='per job: work landed, possible repeat')
+    triaging.add_argument('--why', help='close: the reason, kept in each job\'s history')
+    triaging.add_argument('--done', action='store_true', help='close: closed done, not dropped')
     closing = commands.add_parser('close-ask', help="ask the board extension to close a session's tab the board marks "
                                                     "auto close (reopened by the coordinator, idle, not used lately)")
     closing.add_argument('session', help='the session: its name, or the start of its id')

@@ -1,6 +1,7 @@
 """Tests for the day's pause (`day pause`, `day resume`) and the daily usage budget (`budget`): stage B of the
 planned-work design."""
 import json
+import re
 from datetime import date, datetime, timedelta, timezone
 
 import pytest
@@ -10,6 +11,7 @@ from helpers import patch_all  # noqa: E402
 from helpers import (NOW, SID_A, SID_C, START, alive, coordinated, coordinator_file, crew, drop_coordinator, me,
                      no_record, project, read_coordinator)
 from sessions import State
+from sessions_when import when_text  # j478 F4: a park or pause stamp's date when not today
 
 DAY = {'id': '2026-10-06T09:00:00Z', 'closed': None, 'mode': 'normal', 'atOnce': 3, 'total': None}
 GRANT = {'name': 'guns', 'count': 3, 'tasks': 'attachments tasks 5-7', 'granted': '2026-10-06T13:00:00Z', 'pid': 100,
@@ -79,7 +81,7 @@ def test_the_coordinator_pauses_the_day_until_tomorrow_keeping_its_grants_then_r
     paced(tmp_path, grants={SID_A: GRANT})
     assert day(tmp_path, 'pause', until='tomorrow', reason='Robin is playing') == 0
     midnight = sessions._stamp(sessions._tomorrow(NOW))
-    assert capsys.readouterr().out == (f'Day paused until {sessions._clock(midnight)}: Robin is playing. go and grant '
+    assert capsys.readouterr().out == (f'Day paused until {when_text(midnight, NOW)}: Robin is playing. go and grant '
                                        'start nothing new until then; day resume lifts it.\n')
     current = role(tmp_path)
     assert (current.day.paused_until, current.day.pause_reason) == (midnight, 'Robin is playing')
@@ -136,7 +138,7 @@ def test_a_new_day_starts_unpaused_and_day_set_keeps_the_pause(tmp_path):
 def test_go_while_paused_stops_even_with_clearance_left(tmp_path, capsys):
     paced(tmp_path, day=PAUSED, grants={SID_A: GRANT})
     assert go(tmp_path, 'attachments task 5') == sessions.STOP
-    assert capsys.readouterr().out == (f'Paused until {sessions._clock(UNTIL)} (Robin is playing): start nothing new; '
+    assert capsys.readouterr().out == (f'Paused until {when_text(UNTIL, NOW)} (Robin is playing): start nothing new; '
                                        'write your status line and stop.\n')
     assert no_record(tmp_path)  # no start written
 
@@ -167,8 +169,8 @@ def test_the_pause_lapses_at_its_stamp_with_no_write(tmp_path, capsys):
 
 def test_grant_refuses_while_paused_but_still_takes_a_grant_back(tmp_path, capsys):
     paced(tmp_path, day=PAUSED, grants={SID_A: GRANT})
-    with pytest.raises(sessions.Refusal, match=r'Paused until \d\d:\d\d \(Robin is playing\): no grants until then, or '
-                                               r'the user lifts it \(day resume\)'):
+    with pytest.raises(sessions.Refusal, match=re.escape(f'Paused until {when_text(UNTIL, NOW)} (Robin is playing): no '
+                                                         'grants until then, or the user lifts it (day resume)')):
         grant(tmp_path, 1)
     assert [g.count for g in role(tmp_path).grants] == [3]
     assert grant(tmp_path, 0, None) == 0
@@ -181,7 +183,7 @@ def test_the_board_shows_the_pause_and_today(tmp_path):
     paced(tmp_path, day=PAUSED)
     text = board_text(tmp_path)
     assert (f'Day: open since {sessions._clock(DAY["id"])}, normal day, 0 of 3 places held, tasks unlimited, paused '
-            f'until {sessions._clock(UNTIL)} (Robin is playing).') in text
+            f'until {when_text(UNTIL, NOW)} (Robin is playing).') in text
     data = board_json(tmp_path)
     assert (data['day']['pausedUntil'], data['day']['pauseReason']) == (UNTIL, 'Robin is playing')
     midnight = sessions._tomorrow(NOW)
@@ -588,7 +590,7 @@ def test_a_request_file_that_cannot_be_written_back_is_kept_for_the_next_run(tmp
     paced(tmp_path)
     path = ask(tmp_path, f'{NOW_MS}-0000', {'at': NOW_MS, 'atOnce': 4})
     patch_all(monkeypatch, 'write_coordinator',
-                        lambda project, data, stamp: (_ for _ in ()).throw(OSError('busy')))
+                        lambda project, data, stamp, changed=(), added=(): (_ for _ in ()).throw(OSError('busy')))
     with pytest.raises(sessions.WriteFailed, match='Could not apply the requests'):
         sessions.run_requests(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, state_of=alive)
     assert path.exists() and role(tmp_path).day.at_once == 3

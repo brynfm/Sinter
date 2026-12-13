@@ -175,7 +175,10 @@ export const paneLines = (here: Here | null, opened: ReadonlySet<number>, error:
   if (day !== null) lines.push(day)
   const park = session?.park // j55: absent (older sessions.py) or null: not parked
   if (park != null) {
-    const until = park.until != null ? `, until ${clock(park.until)}` : ''
+    const end = park.until ? new Date(park.until) : null
+    const date = end && Number.isFinite(end.getTime()) && end.toDateString() !== new Date(here.at).toDateString()
+      ? `${end.getFullYear()}-${pad(end.getMonth() + 1)}-${pad(end.getDate())} ` : ''
+    const until = park.until != null ? `, until ${date}${clock(park.until)}` : ''
     lines.push({ text: `Parked: ${park.reason} (by ${park.by} since ${clock(park.since)}${until})`, tone: 'warning', wrap: true })
   }
   if (session?.cleared) {

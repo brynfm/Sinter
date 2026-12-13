@@ -1,5 +1,7 @@
 """The store's jobs at stage 2 (spec 2026-10-15 "Stage 2"): stage, the current job, history, closing, moving."""
+import re
 import sqlite3
+from pathlib import Path
 
 import pytest
 
@@ -86,6 +88,52 @@ def test_closing_the_current_job_brings_back_the_newest_set_aside_one(tmp_path):
     assert store.current_job(conn, owner) is None
 
 
+def test_closing_never_promotes_an_inconsistent_job_or_records_a_start(tmp_path):
+    conn = made(tmp_path)
+    owner = store.party(conn, SID_A, 'team')
+    first, hidden, last = [store.new_job(conn, owner, name, 'spec', at, 'mod', current=True)
+                           for name, at in [('first', STAMP), ('hidden', STAMP), ('last', LATER)]]
+    conn.execute('UPDATE jobs SET cleared_at = ? WHERE id = ?', (STAMP, hidden))
+    old = dict(row(conn, hidden)), history(conn, hidden)
+    store.close_job(conn, last, 'done', LATER, 'session')
+    assert store.current_job(conn, owner)['id'] == first
+    store.make_current(conn, hidden, LATER)
+    assert store.current_job(conn, owner)['id'] == first
+    store.close_job(conn, first, 'done', LATER, 'session')
+    assert store.current_job(conn, owner) is None
+    assert (dict(row(conn, hidden)), history(conn, hidden)) == old
+
+
+def test_a_valid_start_releases_a_hidden_current_without_scheduling_it_for_resume(tmp_path):
+    conn = made(tmp_path)
+    owner = store.party(conn, SID_A, 'team')
+    hidden = store.new_job(conn, owner, 'hidden', 'spec', STAMP, 'mod', current=True)
+    conn.execute("UPDATE jobs SET cleared_by = 'coordinator' WHERE id = ?", (hidden,))
+    assert store.current_job(conn, owner) is None
+    before = dict(row(conn, hidden))
+    valid = store.new_job(conn, owner, 'valid', 'spec', LATER, 'mod', current=True)
+    assert store.current_job(conn, owner)['id'] == valid
+    assert dict(row(conn, hidden)) == {**before, 'current': 0}
+    store.close_job(conn, valid, 'done', LATER, 'session')
+    assert store.current_job(conn, owner) is None
+
+
+def test_replacing_next_skips_inconsistent_and_uncleared_rows_entirely(tmp_path):
+    conn = made(tmp_path)
+    owner = store.party(conn, SID_A, 'team')
+    ids = [(None, name) for name in ['visible', 'bad', 'outside', 'drop']]
+    (valid, bad, outside, drop), *_ = store.set_next_list(conn, owner, ids, STAMP, 'session')
+    conn.execute('UPDATE jobs SET cleared_at = ? WHERE id = ?', (STAMP, bad))
+    conn.execute("UPDATE jobs SET origin = 'external' WHERE id = ?", (outside,))
+    def snapshot():
+        return [(dict(row(conn, i)), history(conn, i)) for i in (bad, outside)]
+    before = snapshot()
+    assert store.set_next_list(conn, owner, [(valid, '')], LATER, 'session') == ([valid], [], [drop], [])
+    assert snapshot() == before
+    assert store.set_next_list(conn, owner, [(bad, ''), (outside, ''), (valid, '')], LATER, 'session')[0] == [valid]
+    assert snapshot() == before
+
+
 def test_done_moves_a_job_to_done_while_dropped_and_merged_keep_their_stage(tmp_path):
     conn = made(tmp_path)
     owner = store.party(conn, SID_A, 'guns')
@@ -102,7 +150,8 @@ def test_a_stage_change_writes_one_history_row_and_no_change_writes_none(tmp_pat
     number = store.new_job(conn, store.party(conn, SID_A, 'guns'), 'A', 'spec', STAMP, 'mod', current=True)
     assert store.set_stage(conn, number, 'plan', LATER, 'mod', 'writing-plans') is True
     assert store.set_stage(conn, number, 'plan', LATER, 'mod', 'writing-plans') is False
-    assert history(conn, number) == [('spec', 'mod', 'new'), ('plan', 'mod', 'writing-plans')]
+    assert history(conn, number) == [('spec', 'mod', 'new'), ('spec', 'command', 'current'),  # j478 B: started
+                                     ('plan', 'mod', 'writing-plans')]
     assert row(conn, number)['stage_at'] == LATER
 
 
@@ -123,7 +172,7 @@ def test_a_handover_is_a_job_at_intake_and_backlog_done_closes_it_at_done(tmp_pa
     store.write_session(conn, payload(SID_A, [entry()]), STAMP)
     number = conn.execute('SELECT id FROM jobs').fetchone()[0]
     assert (row(conn, number)['stage'], row(conn, number)['current']) == ('intake', 0)
-    store.write_session(conn, payload(SID_A), LATER)
+    store.write_session(conn, payload(SID_A), LATER, closed=[number])  # backlog done names it (spec W)
     assert (row(conn, number)['stage'], row(conn, number)['closed_how']) == ('done', 'done')
     assert history(conn, number) == [('intake', 'command', 'new'), ('done', 'command', 'done')]
 
@@ -137,6 +186,7 @@ def test_a_queued_job_the_coordinator_drops_closes_dropped_and_the_set_aside_job
     store.write_coordinator(conn, {'holder': SID_B, 'queue': {SID_A: {'name': 'guns', 'items': [item]}}}, STAMP)
     assert (row(conn, 50)['stage'], history(conn, 50)) == ('intake', [('intake', 'command', 'new')])
     store.make_current(conn, 50, LATER)
+    store.close_job(conn, 50, 'dropped', LATER, 'command', 'dropped from the queue')  # queue --drop, then its save
     store.write_coordinator(conn, {'holder': SID_B, 'queue': {}}, LATER)
     assert (row(conn, 50)['closed_how'], row(conn, 50)['stage']) == ('dropped', 'intake')
     assert store.current_job(conn, owner)['id'] == mine
@@ -195,26 +245,54 @@ def test_a_queued_job_listed_under_another_session_leaves_both_current_jobs_whol
     store.make_current(conn, 50, LATER)  # Mine set aside
     ships = store.party(conn, SID_B, 'ships')
     theirs = store.new_job(conn, ships, 'Theirs', 'spec', STAMP, 'mod', current=True)
-    store.write_coordinator(conn, {'holder': SID_B, 'queue': {SID_B: {'name': 'ships', 'items': [item]}}}, LATER)
+    store.write_coordinator(conn, {'holder': SID_B, 'queue': {SID_B: {'name': 'ships', 'items': [item]}}}, LATER,
+                            changed=[50])  # the command's own move (spec W)
     assert (row(conn, 50)['owner'], row(conn, 50)['current'], row(conn, 50)['set_aside']) == (ships, 0, None)
     assert store.current_job(conn, ships)['id'] == theirs
     assert store.current_job(conn, guns)['id'] == mine
     assert history(conn, 50)[-1] == ('intake', 'command', 'queued to ships')
 
 
+# Kept for ever (j383; j478 schema 21): no row of these goes, job_history and job_links are append-only, a note's
+# title and text never change. Adjacent string literals are joined first, so SQL split across them is read whole.
+_KEPT_SQL = re.compile(
+    r'(?i)\b(DELETE\s+FROM\s+(jobs|job_history|notes|job_links|refused)\b'
+    r'|UPDATE\s+(OR\s+\w+\s+)?(job_history|job_links)\b'
+    r'|DROP\s+TABLE\s+(IF\s+EXISTS\s+)?(job_history|notes|job_links|refused)\b'
+    r'|REPLACE\s+INTO\s+(job_history|notes|job_links|refused)\b'
+    r'''|UPDATE\s+(OR\s+\w+\s+)?notes\s+SET\s+(?:(?!\bWHERE\b)[^'";])*?\b(title|text)\s*=)''')
+_ADJACENT_LITERALS = re.compile(r'''(['"])\s*[rRbBfFuU]{0,2}(['"])''')  # a literal's close, the next one's open
+# The one change job_links takes: merge repointing who wrote a link (a sessions key, never the pair's state).
+_LINK_REPOINT = ('sessions_notes_store.py', 'UPDATE job_links SET by = ? WHERE by = ?')
+
+
+def _kept_sql_broken(name, text):
+    joined = _ADJACENT_LITERALS.sub('', text)
+    found = [f'{name}: {m.group(0)}' for m in _KEPT_SQL.finditer(joined)
+             if (name, joined[m.start():m.start() + len(_LINK_REPOINT[1])]) != _LINK_REPOINT
+             or joined.count(_LINK_REPOINT[1]) != 1]
+    found += [f'{name}: {m.group(0)}' for m in re.finditer(r'(?i)\bDROP\s+TABLE\s+(IF\s+EXISTS\s+)?jobs\b', joined)
+              if name != 'sessions_store.py' or joined.count(m.group(0)) != 1]
+    return found
+
+
 def test_no_code_deletes_a_job_or_rewrites_its_history(tmp_path):
     """j383 (the user 2026-10-20): job records are kept for ever, and job_history (a row with its time at each stage
     change, intake to done) is append-only: a timesheet reads both. A job closes, never goes; the one DROP is the
-    jobs rebuild (schemas 3 -> 4 and 16 -> 17), after its rows are copied across."""
-    import re
-    from pathlib import Path
+    jobs rebuild (schemas 3 -> 4 and 16 -> 17), after its rows are copied across. j478: notes, job_links and refused
+    rows too (spec P1, S)."""
+    nl = chr(10)
+    for planted in ("'DELETE FROM '" + nl + "    'notes WHERE id = ?'", "f'UPDATE notes '" + nl + "f'SET text = ?'",
+                    "'UPDATE job_links SET kind = ?'", "'DROP TABLE IF EXISTS refused'", "'delete from job_links'",
+                    "'UPDATE notes SET read_at = ?, title = ? WHERE id = ?'", "'REPLACE INTO notes VALUES (1)'",
+                    "'UPDATE OR REPLACE job_links SET by = ?'", "'DELETE FROM refused'"):
+        assert _kept_sql_broken('planted.py', planted), planted
+    for allowed in ("'UPDATE notes SET read_at = ? WHERE text = ?'", "'UPDATE notes SET owner = ? WHERE owner = ?'",
+                    "'DELETE FROM notes_old'", "'UPDATE refused SET resent = ? WHERE id = ?'"):
+        assert _kept_sql_broken('planted.py', allowed) == [], allowed
+    assert _kept_sql_broken('planted.py', repr(_LINK_REPOINT[1]))  # allowed in its one file only
     skill = Path(store.__file__).parent
     found = []
     for path in sorted(skill.glob('*.py')):
-        text = path.read_text(encoding='utf-8')
-        found += [f'{path.name}: {m.group(0)}' for m in re.finditer(
-            r'(?i)\b(DELETE\s+FROM\s+(jobs|job_history)\b|UPDATE\s+(OR\s+\w+\s+)?job_history\b|DROP\s+TABLE\s+(IF\s+EXISTS\s+)?job_history\b|'
-            r'REPLACE\s+INTO\s+job_history\b)', text)]
-        found += [f'{path.name}: {m.group(0)}' for m in re.finditer(r'(?i)\bDROP\s+TABLE\s+(IF\s+EXISTS\s+)?jobs\b', text)
-                  if path.name != 'sessions_store.py' or text.count(m.group(0)) != 1]
+        found += _kept_sql_broken(path.name, path.read_text(encoding='utf-8'))
     assert found == []

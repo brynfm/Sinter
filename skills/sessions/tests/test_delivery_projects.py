@@ -551,7 +551,7 @@ def test_project_shows_progress_phases_tasks_and_history(tmp_path, capsys):
 def hand_over(root, env, job, project_handle=None, phase=None, sender='guns'):
     return sessions.run_backlog(root, env, NOW, 'add', sender=sender, job=job,
                                 text_file=str(message_file(root, 'The whole message.')), state_of=alive,
-                                project=project_handle, phase=phase)
+                                project=project_handle, phase=phase, work=True)
 
 
 def linked(root, number):
@@ -598,10 +598,11 @@ def test_queue_links_the_queued_job(tmp_path, capsys):
     as_coordinator(tmp_path)
     before = dump(tmp_path)
     with pytest.raises(sessions.Refusal, match='no p9'):
-        sessions.run_queue(tmp_path, terrain(tmp_path), NOW, 'ships', job='Sub-CA', project='p9', state_of=alive)
+        sessions.run_queue(tmp_path, terrain(tmp_path), NOW, 'ships', job='Sub-CA', project='p9',
+                           state_of=alive, work=True)
     assert dump(tmp_path) == before
     assert sessions.run_queue(tmp_path, terrain(tmp_path), NOW, 'ships', job='Sub-CA', project='p1', phase='design',
-                              state_of=alive) == 0
+                              state_of=alive, work=True) == 0
     out = said(capsys)
     assert out.startswith('Queued for ships as j1: Sub-CA.') and 'j1 is in p1 Secrets management, phase design.' in out
     assert linked(tmp_path, 1) == (1, 'design')
@@ -612,18 +613,18 @@ def test_a_coordinator_save_after_a_link_keeps_it(tmp_path, capsys):
     new_project(tmp_path, capsys)
     as_coordinator(tmp_path)
     sessions.run_queue(tmp_path, terrain(tmp_path), NOW, 'ships', job='Sub-CA', project='p1', phase='design',
-                       state_of=alive)
+                       state_of=alive, work=True)
     assert sessions.run_day(tmp_path, terrain(tmp_path), NOW, 'open', unlimited=True, state_of=alive) == 0
     assert sessions.run_grant(tmp_path, terrain(tmp_path), NOW, 'ships', 1, 'Sub-CA', state_of=alive) == 0
-    assert sessions.run_queue(tmp_path, terrain(tmp_path), NOW, 'guns', job='Sights', state_of=alive) == 0
+    assert sessions.run_queue(tmp_path, terrain(tmp_path), NOW, 'guns', job='Sights', state_of=alive, work=True) == 0
     assert linked(tmp_path, 1) == (1, 'design')
 
 
 def test_queue_drop_closes_the_job_itself(tmp_path, capsys):
     crew(tmp_path)
     as_coordinator(tmp_path)
-    sessions.run_queue(tmp_path, terrain(tmp_path), NOW, 'ships', job='Sub-CA', state_of=alive)
-    assert sessions.run_queue(tmp_path, terrain(tmp_path), NOW, 'ships', drop='j1', state_of=alive) == 0
+    sessions.run_queue(tmp_path, terrain(tmp_path), NOW, 'ships', job='Sub-CA', state_of=alive, work=True)
+    assert sessions.run_queue(tmp_path, terrain(tmp_path), NOW, 'ships', drop='j1', state_of=alive, work=True) == 0
     conn = stored(tmp_path)
     assert store.job(conn, 1)['closed_how'] == 'dropped'
     assert store.history(conn, 1)[-1]['note'] == 'dropped from the queue'
@@ -652,13 +653,13 @@ def queued_after(tmp_path):
     return conn
 
 
-def test_write_coordinator_keeps_an_unlisted_after_target_open(tmp_path):
+def test_write_coordinator_leaves_an_unlisted_queued_job_open(tmp_path):
     conn = queued_after(tmp_path)
-    assert store.write_coordinator(conn, {'holder': SID_C}, LATER) == [5]
+    assert store.write_coordinator(conn, {'holder': SID_C}, LATER) is None
     assert store.job(conn, 5)['closed_at'] is None
-    store.set_after(conn, 6, [])
-    assert store.write_coordinator(conn, {'holder': SID_C}, LATER) == []
-    assert store.job(conn, 5)['closed_how'] == 'dropped'
+    store.set_after(conn, 6, [])  # nothing comes after j5 now: a save still never closes by absence (spec W)
+    store.write_coordinator(conn, {'holder': SID_C}, LATER)
+    assert store.job(conn, 5)['closed_at'] is None
 
 
 def test_delete_coordinator_keeps_after_targets(tmp_path):
@@ -670,15 +671,15 @@ def test_delete_coordinator_keeps_after_targets(tmp_path):
     assert store.job(conn, 5)['closed_how'] == 'dropped'
 
 
-def test_queue_says_which_job_a_save_kept(tmp_path, capsys):
+def test_a_queue_save_leaves_an_unlisted_job_open_and_prints_no_kept_line(tmp_path, capsys):
     crew(tmp_path)
     coordinated(tmp_path)
     orphan = {SID_D: {'name': 'gone', 'items': [{'id': 7, 'job': 'Old', 'text': '', 'queued': '2026-09-01T00:00:00Z'}]}}
     coordinator_file(tmp_path, SID_C, 102, PROCESS_START + 102, queue=orphan)
     new_task(tmp_path, capsys, 'Vault VM')  # j8, guns's
     run(tmp_path, capsys, 'job', 'j8', '--after', 'j7')
-    assert sessions.run_queue(tmp_path, terrain(tmp_path), NOW, 'ships', job='Sub-CA', state_of=alive) == 0
-    assert 'j7 kept: j8 comes after it.' in said(capsys)
+    assert sessions.run_queue(tmp_path, terrain(tmp_path), NOW, 'ships', job='Sub-CA', state_of=alive, work=True) == 0
+    assert 'kept' not in said(capsys)  # the save closes nothing, so it keeps nothing to say (spec W)
     conn = stored(tmp_path)
     assert store.job(conn, 7)['closed_at'] is None
     conn.close()

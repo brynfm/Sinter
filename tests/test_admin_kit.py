@@ -24,7 +24,7 @@ pytestmark = pytest.mark.skipif(shutil.which('git') is None, reason='git is not 
 NOW = datetime(2026, 11, 2, 9, 0, 0)
 PLUGINS = ('guard', 'coordinator', 'screen-share')
 # What MODS.md lists. A new process call or a network call changes what the admin approves: update MODS.md, then this.
-PROCESS_CALLS = {'guard': 1, 'coordinator': 6, 'screen-share': 1}
+PROCESS_CALLS = {'guard': 1, 'coordinator': 7, 'screen-share': 1}
 # plugins/mods/admin, 2026-11-02: a user's mod never runs on these where the built-in guard loads.
 GUARDED = ('classic.', 'prompt.compose', 'prompt.section', 'prompt.context', 'prompt.attachment', 'skill.prompt',
            'attribution.text', 'session.compact', 'settings.read', 'session.append')
@@ -229,6 +229,15 @@ def test_the_text_lists_each_process_call_and_no_mod_uses_the_network():
         source = mod_source(name)
         assert len(re.findall(r'\$\.process\.run\(', source)) == count, name
         assert '$.http' not in source and not re.search(r'\bfetch\(', source), name
+
+
+def test_coordinator_note_reminder_pins_the_calling_project_and_session():
+    mods = (admin_kit.TEXT / 'MODS.md').read_text(encoding='utf-8')
+    assert '`sessions.py here --json`' in mods and 'unread note count' in mods
+    register = (ROOT / 'mods/coordinator/hooks/register.ts').read_text(encoding='utf-8')
+    call = ("$.process.run([python(), await sessionsScript($), 'here', '--json'], { "
+            "cwd: root, env: { CLAUDE_CODE_SESSION_ID: id, CLAUDE_PID: live.pid }, timeoutMs: 3_000, })")
+    assert ' '.join(register.split()).count(call) == 1
 
 
 def test_only_the_named_hosts_are_addressed_in_the_mods():

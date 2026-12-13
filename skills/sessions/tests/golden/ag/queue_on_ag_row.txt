@@ -1,2 +1,3 @@
 exit 0
 Queued for antigravity:orchestrator as j2: Test the hull. It sees it in its backlog; grant it when its turn comes.
+j2 may repeat j1 "Paint the hull".

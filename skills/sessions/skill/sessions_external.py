@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import sessions_fold  # beside this script: a dropped job's folded jobs unfold (j478 S)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (  # TEXT_MAX: one cap for every filed text; the mod's FILED_TEXT_MAX matches (test_mod_parity)
     AGREEMENT, _clock, JOB_HANDLE, NOT_SET_UP, process_state, Refusal, ROLE_UNREADABLE, State, _stamp, TEXT_MAX, Who)
@@ -247,11 +248,13 @@ def _outside_job(project: Path, session_id: str, now: datetime, action: str, han
             store.clear_external(conn, number, _stamp(now))
         else:
             store.drop_external(conn, number, _stamp(now))
+            unfolded = sessions_fold.unfold_said(conn, number, 'external drop', _stamp(now),
+                                                 store.key_of(conn, session_id))  # a merge target may hold folds
     if action == 'clear':
         wake_file.wake_later(env, row['session_conversation'], now)  # after the commit; no Pi row: nothing made
         print(f'Cleared j{number} for {owner}: its backlog lists it; it starts only when go says go.')
     else:
-        print(f'Dropped j{number} (from outside {name}, for {owner}).')
+        print('\n'.join([f'Dropped j{number} (from outside {name}, for {owner}).', *unfolded]))
     return 0
 
 

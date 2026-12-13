@@ -92,7 +92,7 @@ def _job_data(row: sqlite3.Row, held: Mapping[int, list]) -> dict:
             'closed': _local_date(row['closed_at']) if row['closed_at'] else None,
             'planDone': row['plan_done'], 'planTotal': row['plan_total'],
             'model': row['model'], 'effort': row['effort'],
-            'waitsOn': [edge['after'] for edge in held.get(row['id'], [])]}
+            'waitsOn': [edge['after'] for edge in held.get(row['id'], []) if edge['after'] is not None]}
 
 
 def _jobs_data(rows: list, held: Mapping[int, list]) -> list[dict]:
@@ -111,7 +111,7 @@ def _groups(conn: store.Connection, jobs: list, now: datetime) -> tuple[list[dic
     are too old to show, whose jobs are left out too."""
     projects = store.projects(conn, closed=True, today=_stamp(now))
     counts = sessions_projects.progress(store.project_counts(conn))
-    held = sessions_projects.held(store.after_edges(conn))
+    held = sessions_projects.held(store.after_edges(conn, for_display=True))
     holding_open = {row['project'] for row in jobs if row['closed_at'] is None and row['project'] is not None}
     shown = [row for row in projects if _is_shown(row, holding_open, now)]
     older = {row['id'] for row in projects} - {row['id'] for row in shown}

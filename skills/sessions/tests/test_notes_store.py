@@ -1,0 +1,266 @@
+"""Schema 21's store (j478 task 2, spec P1, S, "Unlabelled messages", Schema): notes, job_links and refused rows; the
+20 -> 21 upgrade keeps every job and history row. One database in a temp folder per test."""
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import sessions
+import sessions_store as store
+import sessions_notes_store as notes
+from helpers import SID_A, SID_B, SID_C, project, put_file
+from sessions_base import LINE_MAX, TEXT_MAX, _cut_text, _trim_job
+
+STAMP = '2026-12-12T10:00:00Z'
+LATER = '2026-12-12T11:00:00Z'
+NEW_TABLES = ('notes', 'job_links', 'refused')
+
+
+@pytest.fixture
+def conn(tmp_path):
+    connection = store.connect(tmp_path / store.DB_NAME)
+    store.begin_write(connection)
+    store.create(connection)
+    yield connection
+    store.rollback(connection)
+    connection.close()
+
+
+def row_of(conn, sid, name):
+    return store.party(conn, sid, name)
+
+
+def job(conn, owner, title, closed=False):
+    number = store.new_job(conn, owner, title, 'intake', STAMP, 'command', False, text=f'{title}, whole.')
+    if closed:
+        conn.execute("UPDATE jobs SET closed_at = ?, closed_how = 'done' WHERE id = ?", (STAMP, number))
+    return number
+
+
+def note(conn, owner, title='Heads up', **options):
+    return notes.add_note(conn, owner, title, f'{title}: the text.', 'label', 'queued', STAMP, **options)
+
+
+def schema_of(conn):
+    return {found['name']: found['sql'] for found in conn.execute(
+        "SELECT name, sql FROM sqlite_master WHERE tbl_name IN ('notes', 'job_links', 'refused')")}
+
+
+# -- schema 21 -------------------------------------------------------------------------------------------------------
+
+def test_upgrade_20_to_21_keeps_every_job_and_history_row(tmp_path):
+    put_file(tmp_path, SID_A, 'Guns.')
+    database = project(tmp_path) / '.claude' / 'session-roles' / store.DB_NAME
+    with sessions._writing(project(tmp_path)) as conn:
+        owner = store.key_of(conn, SID_A)
+        for title in ('Fit the gun', 'Paint the hull', 'Load the crates'):
+            job(conn, owner, title, closed=title == 'Paint the hull')
+        for table in NEW_TABLES:
+            conn.execute(f'DROP TABLE IF EXISTS {table}')
+        conn.execute('PRAGMA user_version = 20')
+        jobs = [tuple(found) for found in conn.execute('SELECT * FROM jobs ORDER BY id')]
+        history = [tuple(found) for found in conn.execute('SELECT rowid, * FROM job_history ORDER BY rowid')]
+    old = sqlite3.connect(database)
+    try:
+        assert old.execute("SELECT COUNT(*) FROM sqlite_master WHERE name IN ('notes', 'job_links', 'refused')"
+                           ).fetchone()[0] == 0
+    finally:
+        old.close()
+    with sessions._writing(project(tmp_path)) as conn:
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION == 21
+        assert [tuple(found) for found in conn.execute('SELECT * FROM jobs ORDER BY id')] == jobs
+        assert [tuple(found) for found in conn.execute('SELECT rowid, * FROM job_history ORDER BY rowid')] == history
+        upgraded = schema_of(conn)
+    assert len(jobs) == 3 and len(history) >= 3
+    fresh = store.connect(tmp_path / 'fresh' / store.DB_NAME)
+    try:
+        store.begin_write(fresh)
+        store.create(fresh)
+        store.commit(fresh)
+        assert schema_of(fresh) == upgraded  # one source for create and upgrade
+    finally:
+        fresh.close()
+    assert set(NEW_TABLES) <= set(upgraded)
+
+
+def test_the_notes_store_loads_before_sessions_store():
+    # No import cycle at load (ledger M-T1-2): sessions_store reaches the notes store lazily
+    skill = Path(store.__file__).parent
+    ran = subprocess.run([sys.executable, '-c', 'import sessions_notes_store, sessions_store; '
+                          'print(sessions_store.SCHEMA_VERSION, len(sessions_notes_store.NOTES_DDL))'],
+                         cwd=skill, capture_output=True, text=True, timeout=60)
+    assert ran.returncode == 0, ran.stderr
+    assert ran.stdout.split()[0] == str(store.SCHEMA_VERSION)
+
+
+# -- notes -----------------------------------------------------------------------------------------------------------
+
+def test_add_note_cuts_title_and_text_as_jobs(conn, capsys):
+    owner = row_of(conn, SID_A, 'guns')
+    title = 'Fit the gun ' + 'x' * LINE_MAX
+    text = 'y' * TEXT_MAX
+    number = notes.add_note(conn, owner, title, text, 'label', 'queued', STAMP)
+    assert capsys.readouterr().out == ''  # the store says nothing (spec R)
+    trimmed, whole = _trim_job(title, text)  # the queue's own cut, as a queued job's title and text
+    stored = notes.note(conn, number)
+    assert (stored['title'], stored['text']) == (trimmed, _cut_text(whole, notes.CUT_REST))
+    assert len(stored['title']) == LINE_MAX and stored['text'].endswith(f'[cut at {TEXT_MAX} characters: '
+                                                                       f'{notes.CUT_REST}]')
+    short = notes.add_note(conn, owner, 'Fit' + chr(10) + ' the gun', 'Short.', 'label', 'queued', STAMP)
+    assert (notes.note(conn, short)['title'], notes.note(conn, short)['text']) == ('Fit the gun', 'Short.')
+    assert notes.note(conn, number + 99) is None
+
+
+def test_a_note_keeps_its_origin_sender_and_job(conn):
+    owner, sender = row_of(conn, SID_A, 'guns'), row_of(conn, SID_B, 'ships')
+    on = job(conn, owner, 'Fit the gun')
+    number = notes.add_note(conn, owner, 'Calibre', 'Use the 40mm.', 'into j1', 'handover', STAMP,
+                            origin_from=sender, origin_name='ships', job=on)
+    stored = notes.note(conn, number)
+    assert (stored['owner'], stored['origin'], stored['origin_from'], stored['origin_name'], stored['job'],
+            stored['reason'], stored['created_at'], stored['read_at'], stored['promoted']) == (
+        owner, 'handover', sender, 'ships', on, 'into j1', STAMP, None, None)
+    with pytest.raises(sqlite3.IntegrityError):
+        notes.add_note(conn, owner, 'Odd', 'Odd.', 'label', 'gossip', STAMP)
+
+
+def test_mark_read_only_marks_named_unread(conn):
+    owner, reader, other = row_of(conn, SID_A, 'guns'), row_of(conn, SID_B, 'ships'), row_of(conn, SID_C, 'terrain')
+    first, second, third = (note(conn, owner, title) for title in ('One', 'Two', 'Three'))
+    notes.mark_notes_read(conn, [second], STAMP, by=reader)
+    notes.mark_notes_read(conn, [first, second], LATER, by=other)
+    read = {number: (notes.note(conn, number)['read_at'], notes.note(conn, number)['read_by'])
+            for number in (first, second, third)}
+    assert read == {first: (LATER, other), second: (STAMP, reader), third: (None, None)}
+    notes.mark_notes_read(conn, [], LATER)
+    assert [found['id'] for found in notes.unread_notes(conn, [owner])] == [third]
+
+
+def test_promote_once(conn):
+    owner = row_of(conn, SID_A, 'guns')
+    number = note(conn, owner)
+    made, second = job(conn, owner, 'Heads up'), job(conn, owner, 'Again')
+    notes.set_promoted(conn, number, made)
+    with pytest.raises(ValueError, match=f'n{number}'):
+        notes.set_promoted(conn, number, second)
+    assert notes.note(conn, number)['promoted'] == made
+    with pytest.raises(ValueError, match='no note'):
+        notes.set_promoted(conn, number + 99, made)
+
+
+def test_unread_count_over_several_owner_rows(conn):
+    # a session's every key (its rows before a /clear or a merge) counts: spec P1 "Counts and listing"
+    now_row, former_row, other = row_of(conn, SID_A, 'guns'), row_of(conn, SID_B, 'guns'), row_of(conn, SID_C, 'x')
+    numbers = [note(conn, now_row, 'One'), note(conn, former_row, 'Two'), note(conn, now_row, 'Three'),
+               note(conn, other, 'Elsewhere')]
+    notes.mark_notes_read(conn, [numbers[2]], STAMP)
+    assert notes.unread_count(conn, [now_row, former_row]) == 2
+    assert notes.unread_count(conn, iter([now_row, now_row])) == 1
+    assert notes.unread_count(conn, []) == 0
+    assert [found['id'] for found in notes.unread_notes(conn, [former_row, now_row])] == numbers[:2]  # oldest first
+    assert notes.unread_notes(conn, []) == []
+    assert [found['id'] for found in notes.notes_of(conn, [now_row, former_row])] == numbers[2::-1]  # newest first
+    assert [found['id'] for found in notes.notes_of(conn, [now_row, former_row], limit=2)] == numbers[2:0:-1]
+    assert notes.notes_of(conn, []) == []
+
+
+def test_notes_on_a_job_follow_it(conn):
+    owner, mover = row_of(conn, SID_A, 'guns'), row_of(conn, SID_B, 'ships')
+    on, other = job(conn, owner, 'Fit the gun'), job(conn, owner, 'Paint')
+    first, loose = note(conn, owner, 'One', job=on), note(conn, owner, 'Loose')
+    notes.set_note_job(conn, loose, on)
+    note(conn, owner, 'Other', job=other)
+    assert [found['id'] for found in notes.notes_on_job(conn, on)] == [first, loose]
+    assert notes.move_job_notes(conn, on, mover) == 2
+    assert {found['owner'] for found in notes.notes_on_job(conn, on)} == {mover}
+    assert {found['owner'] for found in notes.notes_on_job(conn, other)} == {owner}
+
+
+# -- job links -------------------------------------------------------------------------------------------------------
+
+def test_pair_state_is_the_newest_row(conn):
+    owner = row_of(conn, SID_A, 'guns')
+    old, new = job(conn, owner, 'Old'), job(conn, owner, 'New')
+    assert notes.pair_state(conn, old, new) is None
+    notes.add_link(conn, old, new, 'folds', STAMP, owner)
+    assert (notes.pair_state(conn, old, new), notes.folds(conn)) == ('folds', {old: new})
+    notes.add_link(conn, old, new, 'unfolds', LATER, None)
+    assert (notes.pair_state(conn, old, new), notes.folds(conn)) == ('unfolds', {})
+    assert notes.pair_state(conn, new, old) is None  # a pair is ordered: folds old -> new
+    notes.add_link(conn, old, new, 'folds', LATER, owner)
+    assert (notes.pair_state(conn, old, new), notes.folds(conn)) == ('folds', {old: new})
+    assert conn.execute('SELECT COUNT(*) FROM job_links').fetchone()[0] == 3  # append-only
+
+
+def test_link_kind_outside_the_four_refused(conn):
+    owner = row_of(conn, SID_A, 'guns')
+    old, new = job(conn, owner, 'Old'), job(conn, owner, 'New')
+    with pytest.raises(ValueError, match='merges'):
+        notes.add_link(conn, old, new, 'merges', STAMP, owner)
+    with pytest.raises(sqlite3.IntegrityError):  # the table's own CHECK too
+        conn.execute("INSERT INTO job_links (job, other, kind, at) VALUES (?, ?, 'merges', ?)", (old, new, STAMP))
+    assert conn.execute('SELECT COUNT(*) FROM job_links').fetchone()[0] == 0
+    for kind in notes.LINK_KINDS:
+        notes.add_link(conn, old, new, kind, STAMP, None)
+    assert notes.LINK_KINDS == ('folds', 'unfolds', 'possible_repeat', 'not_repeat')
+
+
+def test_folds_skips_pairs_under_a_closed_job(conn):
+    owner = row_of(conn, SID_A, 'guns')
+    old, new = job(conn, owner, 'Old'), job(conn, owner, 'New')
+    gone_old, gone_new = job(conn, owner, 'Old two'), job(conn, owner, 'New two', closed=True)
+    notes.add_link(conn, old, new, 'folds', STAMP, owner)
+    notes.add_link(conn, gone_old, gone_new, 'folds', STAMP, owner)
+    assert notes.folds(conn) == {old: new}
+
+
+def test_repeats_of_reads_each_pairs_newest_row(conn):
+    owner = row_of(conn, SID_A, 'guns')
+    first, second, new = job(conn, owner, 'Mix'), job(conn, owner, 'Mix it'), job(conn, owner, 'Mix the trailer')
+    for earlier in (second, first):
+        notes.add_link(conn, new, earlier, 'possible_repeat', STAMP, None)
+    assert notes.repeats_of(conn, new) == [first, second]
+    notes.add_link(conn, new, second, 'not_repeat', LATER, owner)
+    assert notes.repeats_of(conn, new) == [first]
+    assert notes.repeats_of(conn, first) == []
+
+
+# -- refused ---------------------------------------------------------------------------------------------------------
+
+def test_set_resent_marks_one_row(conn):
+    target, sender = row_of(conn, SID_A, 'guns'), row_of(conn, SID_B, 'ships')
+    first = notes.add_refused(conn, target, sender, 'ships', 'Fit the gun', 'Fit it.', STAMP)
+    second = notes.add_refused(conn, target, sender, 'ships', 'Paint', 'Paint it.', LATER)
+    filed = job(conn, target, 'Fit the gun')
+    notes.set_resent(conn, first, filed, 'job')
+    assert [found['id'] for found in notes.unmatched_refused(conn, target, sender)] == [second]
+    assert [(found['id'], found['resent'], found['resent_kind']) for found in notes.refused_since(conn, STAMP)] == [
+        (first, filed, 'job'), (second, None, None)]
+    notes.set_resent(conn, first, filed + 1, 'note')  # the first match stands
+    assert [found['resent'] for found in notes.refused_since(conn, LATER)] == [None]
+    assert (notes.refused_since(conn, STAMP)[0]['resent'], notes.refused_since(conn, STAMP)[0]['resent_kind']) == (
+        filed, 'job')
+
+
+def test_set_resent_kind_is_job_or_note(conn):
+    """R5: job and note ids overlap, so the kind is stored; anything else is refused by the table."""
+    target, sender = row_of(conn, SID_A, 'guns'), row_of(conn, SID_B, 'ships')
+    first = notes.add_refused(conn, target, sender, 'ships', 'Fit the gun', 'Fit it.', STAMP)
+    with pytest.raises(sqlite3.IntegrityError):
+        notes.set_resent(conn, first, 1, 'jobs')
+
+
+def test_unmatched_refused_per_target_and_sender_newest_first(conn):
+    target, sender, other = row_of(conn, SID_A, 'guns'), row_of(conn, SID_B, 'ships'), row_of(conn, SID_C, 'x')
+    older = notes.add_refused(conn, target, None, 'pi:scout', 'Look', 'Look around.', STAMP)
+    newer = notes.add_refused(conn, target, None, 'pi:scout', 'Look again', 'Look.', LATER)
+    notes.add_refused(conn, target, sender, 'ships', 'Paint', 'Paint it.', LATER)
+    notes.add_refused(conn, other, None, 'pi:scout', 'Elsewhere', 'No.', LATER)
+    assert [found['id'] for found in notes.unmatched_refused(conn, target, None)] == [newer, older]
+    long = notes.add_refused(conn, other, sender, 'ships', 'x' * (LINE_MAX + 1), 'y' * (TEXT_MAX + 1), LATER)
+    stored = notes.unmatched_refused(conn, other, sender)[0]
+    assert stored['id'] == long and len(stored['title']) == LINE_MAX
+    assert stored['text'].endswith(f'[cut at {TEXT_MAX} characters: {notes.CUT_REST}]')
+    assert (stored['sender_name'], stored['at']) == ('ships', LATER)

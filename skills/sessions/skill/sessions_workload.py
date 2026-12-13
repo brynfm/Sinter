@@ -7,14 +7,16 @@ from __future__ import annotations
 import dataclasses
 import sqlite3
 from collections.abc import Iterable, Mapping
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import sessions_fold  # beside this script: folded jobs leave the counts (j478 S)
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from sessions_base import _parse_stamp, PASSED_OVER_HOURS, TRIAGE_OVER, UNBUILT
-from sessions_files import asks_on_user, load_session_files, _reading, SessionFile, Start, stuck_holds
+import sessions_tagged  # beside this script: untouched jobs tagged to triage leave the counts (j478 B)
+from sessions_base import _parse_stamp, PASSED_OVER_HOURS, TRIAGE_DUE_DAYS, UNBUILT
+from sessions_files import ask_stands_for, asks_on_user, load_session_files, _reading, SessionFile, Start, stuck_holds
 from sessions_park import park_of
 
 if TYPE_CHECKING:
@@ -28,7 +30,8 @@ class Work:
     `ready`: of those, what `advance` could grant now. `top`: the first ready job, `title` its title (None, '': no
     ready job, or only answered asks); `jobs`: every ready job, for advance's need key. `open_jobs`: open jobs only,
     no asks (triage counts these). `passed_over`: hours its ready jobs have waited for a start, once past
-    PASSED_OVER_HOURS (final review I2); None under it or none ready."""
+    PASSED_OVER_HOURS (final review I2); None under it or none ready. `tagged_at`: the newest tag moment of its tagged
+    jobs; `flagged`: its open jobs with a live coordinator flag (j478 T: both make triage due)."""
     work: int
     ready: int
     top: int | None
@@ -37,6 +40,17 @@ class Work:
     parked: bool = False  # the board says `closed, parked`, not held
     open_jobs: int = 0
     passed_over: int | None = None
+    folded: int = 0  # open jobs folded under another (spec S): out of every count above
+    to_triage: int = 0  # open jobs tagged to triage (j478 B): out of work, ready, top, jobs; in open_jobs
+    tagged: tuple[int, ...] = ()  # those jobs' ids (advance's needs leave them out)
+    tagged_at: datetime | None = None
+    flagged: int = 0
+    user_wait_jobs: tuple[int, ...] = ()  # j501: a pending plan may reopen the question, never clear its work
+
+    @property
+    def keeps_open(self) -> int:
+        """What keeps a tab from closing (`can_close`): work and jobs tagged to triage, which wait for the owner."""
+        return self.work + self.to_triage
 
 
 NO_WORK = Work(0, 0, None)
@@ -69,13 +83,22 @@ def session_work(project: Path, directory: Directory, coordinator: Coordinator |
         if conn is None:
             return out
         held = set(sessions_projects.held(store.after_edges(conn)))
+        folds = sessions_fold.open_folds(conn)
+        named = sessions_tagged.held_jobs(conn, coordinator, {**files, **directory.files})
+        running = {row.session_id for row in directory.running}
         for session_id, ids in targets.items():
             keys: list[int] = []
             for conversation in [session_id, *sorted(ids - {session_id})]:  # its own id's jobs first
                 key = store.key_of(conn, conversation)
                 if key is not None and key not in keys:
                     keys.append(key)
-            jobs = {row['id']: row for key in keys for row in store.open_jobs(conn, key)}
+            every = {row['id']: row for key in keys for row in store.open_jobs(conn, key)}
+            listed = {number for number, row in every.items() if row['next_rank'] is not None} \
+                if session_id in running else set()  # a closed session's next list holds nothing
+            tagged = sessions_tagged.tagged_jobs(conn, keys, now, named, listed)
+            stamp = triage_stamp(coordinator.data, ids) if coordinator is not None else None
+            flags = sessions_tagged.flags(conn, every, stamp[1] if stamp is not None else None)
+            jobs = {number: row for number, row in every.items() if number not in folds and number not in tagged}
             file = directory.files.get(session_id) or files.get(session_id)
             asks = file.asks if file is not None else ()
             on_user = asks_on_user(asks)
@@ -87,10 +110,26 @@ def session_work(project: Path, directory: Directory, coordinator: Coordinator |
                 or any(item.turn or item.blocks is None for item in on_user)))
             ready = [] if holds else [row for number, row in jobs.items()
                                        if number not in held and number not in blocked and row['stage'] not in UNBUILT]
+            # A single explicit question may be filed directly or by a matching stuck line. The grant stays held.
+            user_wait_jobs: tuple[int, ...] = ()
+            status = file.status if file is not None else None
+            if not parked and file is not None and file.waiting is None and len(on_user) == 1:
+                ask = on_user[0]
+                matches = status is None or not status.stuck or (
+                    status.stuck_on == 'user' and ask_stands_for(status, ask) and stuck_holds(status, asks))
+                if matches and ask.why.strip() and not (ask.run or ask.turn or ask.dialog or ask.later):
+                    stuck_job = status.stuck_job if status is not None and status.stuck else None
+                    user_wait_jobs = tuple(n for n, row in jobs.items() if n not in held and row['stage'] not in UNBUILT
+                                           and stuck_job in (None, n) and ask.blocks in (None, n))
             out[session_id] = Work(work=len(jobs) + answered, ready=0 if holds else len(ready) + answered,
+                                   user_wait_jobs=user_wait_jobs,
                                    top=ready[0]['id'] if ready else None, title=ready[0]['title'] if ready else '',
-                                   jobs=tuple(row['id'] for row in ready), parked=parked, open_jobs=len(jobs),
-                                   passed_over=_passed_over(ready, file.starts if file is not None else (), now))
+                                   jobs=tuple(row['id'] for row in ready), parked=parked,
+                                   open_jobs=len(jobs) + len(tagged),
+                                   passed_over=_passed_over(ready, file.starts if file is not None else (), now),
+                                   folded=len(set(every) & set(folds)), to_triage=len(tagged),
+                                   tagged=tuple(sorted(tagged)), tagged_at=max(tagged.values(), default=None),
+                                   flagged=len(flags))
     return out
 
 
@@ -133,29 +172,38 @@ def top_data(work: Work) -> dict:
     return {'top': f'j{work.top}', 'topTitle': work.title} if work.top is not None else {}
 
 
-def _stamps_of(data: Mapping, ids: set[str]) -> list[tuple[str, int]]:
-    """The triage stamps (date, count) a coordinator's data holds under any of a session's ids; damaged ones skipped."""
+def triage_stamp(data: Mapping, ids: set[str]) -> tuple[str, datetime] | None:
+    """A session's newest triage stamp (`triage done`) under any of its ids: (its local date, its moment); damaged ones
+    skipped. A stamp written before j478 has no `at`: it counts to the end of its day."""
     stamps = data.get('triage')
     found = []
     for session_id in ids:
         item = stamps.get(session_id) if isinstance(stamps, dict) else None
-        if (isinstance(item, dict) and isinstance(item.get('date'), str) and isinstance(item.get('count'), int)
-                and not isinstance(item['count'], bool)):
-            found.append((item['date'], item['count']))
-    return found
+        if not isinstance(item, dict) or not isinstance(item.get('date'), str):
+            continue
+        moment = _parse_stamp(item['at']) if isinstance(item.get('at'), str) else None
+        if moment is None:
+            try:
+                moment = datetime.combine(date.fromisoformat(item['date']) + timedelta(days=1), time()).astimezone()
+            except ValueError:
+                continue
+        found.append((item['date'], moment))
+    return max(found, key=lambda stamp: stamp[1], default=None)
 
 
 def triage_due(coordinator: Coordinator | None, ids: set[str], work: Work, now: datetime) -> bool:
-    """j161 4b: more than TRIAGE_OVER open jobs (asks not counted, M-c), and no triage stamped today (`triage done`)
-    unless the count rose by TRIAGE_OVER // 2 since it (R7: the stamp lives in the coordinator's data,
-    `triage: {conversationId: {date, count}}`). No coordinator: no triage (the stamp has no home)."""
-    if coordinator is None or work.open_jobs <= TRIAGE_OVER:
+    """j478 T: a session holding an open job (asks not counted) triages its own list when it has no stamp, its stamp
+    is older than TRIAGE_DUE_DAYS, one of its jobs was tagged after it (B), or a coordinator flag is newer (F1). A job
+    still tagged at `triage done` waits for the weekly rule. No coordinator: never (the stamp has no home); closed
+    sessions: the callers never ask (no line, JSON false)."""
+    if coordinator is None or work.open_jobs < 1:
         return False
-    today = now.astimezone().date().isoformat()
-    stamped = [count for date, count in _stamps_of(coordinator.data, ids) if date == today]
-    return not stamped or work.open_jobs >= max(stamped) + TRIAGE_OVER // 2
+    stamp = triage_stamp(coordinator.data, ids)
+    if stamp is None or now - stamp[1] > timedelta(days=TRIAGE_DUE_DAYS):
+        return True
+    return (work.tagged_at is not None and work.tagged_at > stamp[1]) or work.flagged > 0
 
 
-def triage_text(name: str, work: Work) -> str:
-    """Open jobs only (final review M-c): an answered ask is work, never a job to triage."""
-    return f'triage: {name} holds {work.open_jobs} open jobs (over {TRIAGE_OVER})'
+def triage_text(name: str, last: str | None) -> str:
+    """The board's line for a running session due (j478 T): for the coordinator's eyes, it wakes no one."""
+    return f'triage: {name} due (last {last or "never"})'

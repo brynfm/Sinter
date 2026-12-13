@@ -3,18 +3,21 @@ and a bare entry number are refused (review B-F2)."""
 import pytest
 
 import sessions
-from helpers import NOW, SID_A, SID_B, SID_C, START, add, alive, coordinated, coordinator_file, crew, me, read_file
+from helpers import (NOW, SID_A, SID_B, SID_C, START, add, alive, coordinated, coordinator_file, crew, me, put_file,
+                     read_file, request, triaged)
 
 def setting(root, queued=()):
     """guns (SID_A, the caller), ships and terrain running; terrain the coordinator, its queue for guns holding
-    `queued` ids; guns holding two handovers from ships, First and Second."""
+    `queued` ids; guns holding two handovers from ships, First and Second; each triaged (j478 T: the backlog's own
+    lines, no Triage first line on top)."""
     crew(root)
     coordinated(root)
     items = [{'id': number, 'job': f'Queued {number}', 'text': '', 'queued': '2026-10-06T19:00:00Z'}
              for number in queued]
-    coordinator_file(root, SID_C, 102, START + 102, queue={SID_A: {'name': 'guns', 'items': items}} if items else {})
+    coordinator_file(root, SID_C, 102, START + 102, queue={SID_A: {'name': 'guns', 'items': items}} if items else {},
+                     triage=triaged())
     add(root, SID_B, job='First')
-    add(root, SID_B, job='Second')
+    add(root, SID_B, job='Second', text='Another message.')  # equal text from one sender is a copy (j478 P2.1)
 
 
 def ids(root):
@@ -57,8 +60,8 @@ def test_backlog_done_by_handle_closes_that_job_and_keeps_the_others_ids(tmp_pat
 
 def test_of_two_equal_requests_the_handle_names_the_one_finished(tmp_path):
     crew(tmp_path)
-    add(tmp_path, SID_B)
-    add(tmp_path, SID_B)
+    put_file(tmp_path, SID_A, 'Guns.', backlog=[request(SID_B, 'ships'), request(SID_B, 'ships')], pid=100,
+             procStart=str(START + 100))  # `backlog add` of an equal request files nothing now (j478 P2.1)
     assert done(tmp_path, 'j2') == 0
     assert ids(tmp_path) == [1]
 
@@ -117,15 +120,15 @@ def test_queue_names_and_drops_by_job_handle(tmp_path, capsys):
     coordinator_file(tmp_path, SID_C, 102, START + 102)
     terrain = me(tmp_path, sid=SID_C, pid=102)
     for job in ('Sights', 'Barrels'):
-        sessions.run_queue(tmp_path, terrain, NOW, 'guns', job=job, state_of=alive)
+        sessions.run_queue(tmp_path, terrain, NOW, 'guns', job=job, state_of=alive, work=True)
     out = capsys.readouterr().out
     assert 'Queued for guns as j1: Sights.' in out and 'Queued for guns as j2: Barrels.' in out
-    sessions.run_queue(tmp_path, terrain, NOW, 'guns', state_of=alive)
+    sessions.run_queue(tmp_path, terrain, NOW, 'guns', state_of=alive, work=True)
     assert capsys.readouterr().out.startswith('guns:\n  j1  Sights  (queued ')
-    assert sessions.run_queue(tmp_path, terrain, NOW, 'guns', drop='j1', state_of=alive) == 0
+    assert sessions.run_queue(tmp_path, terrain, NOW, 'guns', drop='j1', state_of=alive, work=True) == 0
     assert capsys.readouterr().out == 'Dropped j1 for guns: Sights.\n'
     with pytest.raises(sessions.Refusal, match=r'^q2 is not a queued job: name it j<id> \(see queue SESSION\)\.$'):
-        sessions.run_queue(tmp_path, terrain, NOW, 'guns', drop='q2', state_of=alive)
+        sessions.run_queue(tmp_path, terrain, NOW, 'guns', drop='q2', state_of=alive, work=True)
 
 
 @pytest.mark.parametrize('doing, job, line', [

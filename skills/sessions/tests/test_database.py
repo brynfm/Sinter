@@ -180,7 +180,8 @@ def test_a_refused_commit_keeps_the_handover_message_file(tmp_path, capsys, monk
     crew(tmp_path)
     path = message_file(tmp_path, 'The whole message.')
     monkeypatch.setattr(store, 'commit', refuse)
-    assert cli(tmp_path, 'backlog', 'add', '--from', 'ships', '--job', 'Fit the gun', '--text-file', str(path),
+    assert cli(tmp_path, 'backlog', 'add', '--from', 'ships', '--job', 'Fit the gun', '--work',
+               '--text-file', str(path),
                CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100') == 2
     assert capsys.readouterr().out.strip() == sessions.BUSY
     assert path.exists()

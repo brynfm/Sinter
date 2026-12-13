@@ -72,18 +72,22 @@ VFX: closed, 1 held
   {
    "id": "73239255-5541-4fe5-a139-c1bcc509206e",
    "name": "SFX",
+   "notesUnread": 0,
    "openMe": false,
    "ready": 0,
    "space": "Audio",
+   "toTriage": 0,
    "triage": false,
    "work": 3
   },
   {
    "id": "2a9d8f32-98b6-4e76-ba4f-4ad78c78bccc",
    "name": "VFX",
+   "notesUnread": 0,
    "openMe": false,
    "ready": 0,
    "space": "Audio",
+   "toTriage": 0,
    "triage": false,
    "work": 1
   }
@@ -101,6 +105,7 @@ VFX: closed, 1 held
   "idleMinutes": 0,
   "isBusy": false,
   "name": "terrain",
+  "notesUnread": 0,
   "open": [],
   "running": true,
   "state": "idle",
@@ -498,6 +503,7 @@ VFX: closed, 1 held
    "name": "SFX",
    "next": [],
    "nextJobs": [],
+   "notesUnread": 0,
    "open": 0,
    "openMe": false,
    "opened": null,
@@ -507,6 +513,7 @@ VFX: closed, 1 held
    "ready": 0,
    "requests": [],
    "space": "Audio",
+   "toTriage": 0,
    "triage": false,
    "work": 3
   },
@@ -517,6 +524,7 @@ VFX: closed, 1 held
    "name": "VFX",
    "next": [],
    "nextJobs": [],
+   "notesUnread": 0,
    "open": 0,
    "openMe": false,
    "opened": null,
@@ -526,6 +534,7 @@ VFX: closed, 1 held
    "ready": 0,
    "requests": [],
    "space": "Audio",
+   "toTriage": 0,
    "triage": false,
    "work": 1
   }
@@ -544,6 +553,7 @@ VFX: closed, 1 held
  "projectName": "Acme",
  "projects": [],
  "raised": [],
+ "refused": [],
  "remote": false,
  "reopenWaitMinutes": 10,
  "reopening": null,
@@ -584,6 +594,7 @@ VFX: closed, 1 held
    "limitedUntil": null,
    "name": "effects",
    "notReady": "asks the user",
+   "notesUnread": 0,
    "open": [],
    "opened": null,
    "parent": null,
@@ -605,6 +616,7 @@ VFX: closed, 1 held
    "startedAt": 1791309622527,
    "state": "idle",
    "status": null,
+   "toTriage": 0,
    "triage": false,
    "unverified": false,
    "waitingFor": null,

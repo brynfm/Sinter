@@ -204,7 +204,7 @@ def test_join_verbs_and_board(board, tmp_path, capsys):
     with sessions._writing(board) as conn:
         store.post_outbox(conn, NAME, SID_A, 'guns', 'Use the blue palette.', STAMP)
     assert sessions.run_queue(tmp_path, coordinator_env(tmp_path), NOW, NAME, job='Paint the hull',
-                              text='Two coats.', state_of=alive) == 0
+                              text='Two coats.', state_of=alive, work=True) == 0
     check(tmp_path, 'ag_inbox.txt', ag(capsys, tmp_path, 'inbox'))
     check(tmp_path, 'ag_inbox_again.txt', ag(capsys, tmp_path, 'inbox'))
 
@@ -213,7 +213,7 @@ def test_join_verbs_and_board(board, tmp_path, capsys):
     check(tmp_path, 'grant_on_ag_row.txt', printed(capsys, lambda: sessions.run_grant(
         tmp_path, coordinator_env(tmp_path), NOW, NAME, 1, f'j{number}', state_of=alive)))
     check(tmp_path, 'queue_on_ag_row.txt', printed(capsys, lambda: sessions.run_queue(
-        tmp_path, coordinator_env(tmp_path), NOW, NAME, job='Test the hull', state_of=alive)))
+        tmp_path, coordinator_env(tmp_path), NOW, NAME, job='Test the hull', state_of=alive, work=True)))
     check(tmp_path, 'ag_go_cleared.txt', ag(capsys, tmp_path, 'go', '--entry', f'j{number}'))
     check(tmp_path, 'ag_done_not_started.txt', ag(capsys, tmp_path, 'done', 'j99'))
     check(tmp_path, 'ag_done.txt', ag(capsys, tmp_path, 'done', f'j{number}'))

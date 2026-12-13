@@ -97,7 +97,7 @@ def test_a_set_aside_next_job_off_the_list_stays_open_and_requeue_or_merge_clear
     queue = {'holder': SID_B, 'queue': {SID_A: {'name': 'guns', 'items': [{'id': 7, 'job': 'Q', 'queued': STAMP}]}}}
     store.write_coordinator(conn, queue, STAMP)
     store.set_next_list(conn, owner, [(7, 'Q'), (None, 'M')], STAMP, 'session')  # M: j8
-    store.write_coordinator(conn, {'holder': SID_B, 'queue': {SID_B: queue['queue'][SID_A]}}, LATER)
+    store.write_coordinator(conn, {'holder': SID_B, 'queue': {SID_B: queue['queue'][SID_A]}}, LATER, changed=[7])
     store.close_job(conn, 8, 'merged', LATER, 'session')
     rows = {r['id']: (r['owner'], r['next_rank'], r['closed_at']) for r in conn.execute('SELECT * FROM jobs')}
     assert rows[1][1:] == (None, None) and rows[7][:2] == (other, None) and rows[8][1] is None

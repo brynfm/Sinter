@@ -8,7 +8,7 @@ import pytest
 import sessions
 import sessions_store as store
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated, coordinator_file, crew, jsonl,
-                     me, project, put_file, refuse_database, title, write_record, write_transcript)
+                     me, project, put_file, refuse_database, title, triaged, write_record, write_transcript)
 
 AT = '2026-10-06T19:00:00Z'
 REASON = 'the user plays it'
@@ -20,10 +20,11 @@ def status(*next_lines):
 
 
 def setting(root, open_day=True):
-    """guns (100) j1 j2, ships (101) j3, terrain (102) the coordinator; files carry their process (/clear follows)."""
+    """guns (100) j1 j2, ships (101) j3, terrain (102) the coordinator; files carry their process (/clear follows);
+    each triaged (j478 T: go starts, not triage first)."""
     crew(root)
     coordinated(root)
-    coordinator_file(root, SID_C, 102, START + 102)
+    coordinator_file(root, SID_C, 102, START + 102, triage=triaged())
     put_file(root, SID_A, 'Weapons.', status=status('recoil', 'spread'), pid=100, procStart=str(START + 100),
              name='guns')
     put_file(root, SID_B, 'Craft.', status=status('hull'), pid=101, procStart=str(START + 101), name='ships')
@@ -48,7 +49,9 @@ def parks_data(root):
 
 
 def clock(moment):
-    return moment.astimezone().strftime('%H:%M')
+    """A park stamp as printed (j478 F4): HH:MM on NOW's local day, else YYYY-MM-DD HH:MM."""
+    local = moment.astimezone()
+    return local.strftime('%H:%M' if local.date() == NOW.astimezone().date() else '%Y-%m-%d %H:%M')
 
 
 def out_of(capsys):
@@ -225,7 +228,7 @@ def test_park_with_no_grant_says_so(tmp_path, capsys):
 
 def test_queued_jobs_stay_queued_after_park(tmp_path):
     setting(tmp_path)
-    sessions.run_queue(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'guns', job='Sights', state_of=alive)
+    sessions.run_queue(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'guns', job='Sights', state_of=alive, work=True)
     before = role(tmp_path).data['queue']
     park(tmp_path, 'guns', REASON)
     assert role(tmp_path).data['queue'] == before

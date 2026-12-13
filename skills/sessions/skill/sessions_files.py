@@ -497,14 +497,16 @@ def write_atomic(target: Path, text: str) -> Path:
 
 
 def write_session_file(project: Path, payload: dict, previous: Path | None = None, absorbs: str | None = None,
-                       stamp: str | None = None, carried_asks: Mapping[int, int] | None = None) -> Path:
+                       stamp: str | None = None, carried_asks: Mapping[int, int] | None = None,
+                       closed: Iterable[int] = ()) -> Path:
     """Write a session's own record: its rows in the project's database. `previous`: the record its conversation
     had before it changed (/clear, a fork), whose row takes the new id. `absorbs`: an adopted session's id, whose
-    rows become this one's first (adopt); `carried_asks`: its ask ids -> their new ids, for answers.
-    `stamp`: now, for the jobs the write closes. Returns where its file stood, the record's name in messages."""
+    rows become this one's first (adopt); `carried_asks`: its ask ids -> their new ids, for answers; `closed`: the
+    handover jobs `backlog done` closes (no other closes, spec W). `stamp`: now, for the jobs the write closes.
+    Returns where its file stood, the record's name in messages."""
     with _writing(project) as conn:
         store.write_session(conn, payload, stamp or _stamp(datetime.now(timezone.utc)),
-                            previous.stem if previous is not None else None, absorbs, carried_asks)
+                            previous.stem if previous is not None else None, absorbs, carried_asks, closed)
     return project / FILES_DIR / f"{payload['sessionId']}.json"
 
 
@@ -694,9 +696,6 @@ def _open_write(project: Path) -> tuple[store.Connection, list[Path]]:
     conn = store.connect(project / DATABASE)
     try:
         _refuse_working_tree_schema(conn, project)
-        if 0 < store.version(conn) < store.SCHEMA_VERSION:  # R43: the copy before the lock, never inside it
-            store.backup_before_upgrade(conn, (project / DATABASE).parent,
-                                        datetime.now().astimezone().date().isoformat())
         store.begin_write(conn)
         found = store.version(conn)  # read again inside: another process may have upgraded meanwhile
         imported: list[Path] = []
@@ -704,6 +703,9 @@ def _open_write(project: Path) -> tuple[store.Connection, list[Path]]:
             store.create(conn)
             imported = _import_json(conn, project)
         elif found < store.SCHEMA_VERSION:
+            # Reserve the writer through copy and upgrade. R43: backup() on the writer itself would hang.
+            with contextlib.closing(store.connect(conn.path, read_only=True)) as reader:
+                store.backup_before_upgrade(reader, conn.path.parent, datetime.now().astimezone().date().isoformat())
             store.upgrade(conn, found)
         return conn, imported
     except BaseException:

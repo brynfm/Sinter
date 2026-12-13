@@ -1,7 +1,8 @@
 """Tests for `grants` (j55 D5): the standing grants, the parks and the recent take-backs, read-only."""
 import sessions
+from sessions_when import when_text  # j478 F4: a park or pause stamp's date when not today
 from helpers import (DECISION_HEADER, NOW, cli, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew,
-                     decision_note, me, project, read_coordinator, refuse_database)
+                     decision_note, me, project, read_coordinator, refuse_database, triaged)
 
 DAY = {'id': '2026-10-06T09:00:00Z', 'closed': None, 'mode': 'normal', 'atOnce': 3, 'total': None}
 GRANT = {'name': 'guns', 'count': 3, 'tasks': 'j1, j2', 'granted': '2026-10-06T19:30:00Z', 'pid': 100,
@@ -27,7 +28,8 @@ def test_grants_lists_grants_parks_and_recent_take_backs(tmp_path, capsys):
     clock = sessions._clock
     assert capsys.readouterr().out.splitlines() == [
         f'guns: 3 of 3 left (j1, j2), granted {clock("2026-10-06T19:30:00Z")}, plan p1',
-        f'parked: ships: by coordinator since {clock("2026-10-06T19:40:00Z")}, until {clock("2026-10-06T22:00:00Z")}: '
+        f'parked: ships: by coordinator since {when_text("2026-10-06T19:40:00Z", NOW)}, until '
+        f'{when_text("2026-10-06T22:00:00Z", NOW)}: '
         'waits for review',
         f'taken back: ships at {clock("2026-10-06T19:55:00Z")}']
     assert read_coordinator(tmp_path) == before  # read-only
@@ -89,10 +91,10 @@ def test_a_grant_whose_session_is_not_running_shows_no_left_count(tmp_path, caps
 def test_grant_prints_the_decisions_for_its_tasks(tmp_path, capsys):  # j194 D4: job titles by handle, then the text
     crew(tmp_path)
     coordinated(tmp_path)
-    coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY)
+    coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY, triage=triaged())  # j478 T: no first-task line
     path = decision_note(project(tmp_path))
     terrain = me(tmp_path, sid=SID_C, pid=102)
-    assert sessions.run_queue(tmp_path, terrain, NOW, 'guns', job='Redraw the logo', state_of=alive) == 0
+    assert sessions.run_queue(tmp_path, terrain, NOW, 'guns', job='Redraw the logo', state_of=alive, work=True) == 0
     capsys.readouterr()
     assert sessions.run_grant(tmp_path, terrain, NOW, 'guns', 1, 'j1', state_of=alive) == 0
     out = capsys.readouterr().out.splitlines()

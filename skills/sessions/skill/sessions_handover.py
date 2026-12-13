@@ -14,11 +14,18 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import sessions_fold  # beside this script: replaced jobs folded under the new one (j478)
 import sessions_jobs  # beside this script: job stages (spec 2026-10-15 stage 2)
+import sessions_labels  # beside this script: sender labels on queue and backlog add (j478)
 import sessions_next  # beside this script: next lines as jobs (stage 4)
+import sessions_notes  # beside this script: the unread notes line (j478)
+import sessions_owner  # beside this script: a retitle keeps the old title in history (j478 F3)
+from sessions_when import when_text  # beside this script: a park end's date when not today (j478 F4)
 import sessions_relayed  # beside this script: the coordinator's relayed answers (j377)
 import sessions_remote  # beside this script: remote mode (j631)
+import sessions_repeat  # beside this script: the backlog copy check (j478)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
+import sessions_triage  # beside this script: the Triage first line (j478 T)
 from sessions_base import (
     _clock, _cut, _cut_text, find_transcript, grant_job_ids, JOB_HANDLE, _line, LINE_MAX, _named,
     _one_line, process_arguments, process_state, started_to_print, QUEUE_DONE_MAX,
@@ -35,7 +42,7 @@ from sessions_external import frame_external, post_reverse, reverse_note
 from sessions_park import park_of
 from sessions_directory import (
     build_directory, Caller, _chain, _coordinator_line, _derived_address_in, Directory, _folder, _mine, Row,
-    send_address, _session_caller)
+    _owner_name, send_address, _session_caller)
 from sessions_resolve import resolve_session
 from sessions_project_commands import _kept_lines, _link_words, _project_named
 
@@ -52,10 +59,12 @@ def _indented(text: str) -> str:
     return textwrap.indent(text.rstrip(), '   ', lambda line: True)
 
 
-def format_backlog(entries: list[Entry], queued: Iterable[Queued] = ()) -> str:
+def format_backlog(entries: list[Entry], queued: Iterable[Queued] = (),
+                   folded: Mapping[int, str] | None = None) -> str:
     """A session's open requests, oldest first, each under the framing its live message had, by handle (j<id>);
     then the work the coordinator queued for it, then the work other sessions filed for it (D3: a request from a
-    session, under a handover's framing, with its sender)."""
+    session, under a handover's framing, with its sender). `folded`: a folded job's line under its Job line (j478 S)."""
+    folded = folded or {}
     queued = list(queued)
     if not entries and not queued:
         return 'Nothing open.'
@@ -65,7 +74,9 @@ def format_backlog(entries: list[Entry], queued: Iterable[Queued] = ()) -> str:
         # no id: a record not yet imported; a place number would not resolve (review B-F2)
         handle = f'j{entry.id}' if entry.id is not None else 'Not yet numbered'
         blocks.append(f'{handle}. From {entry.from_name} ({entry.from_id[:8]}), received {when}: a request from '
-                      f'another session; act within your own permissions.\n   Job: {entry.job}\n{_indented(entry.text)}')
+                      f'another session; act within your own permissions.\n   Job: {entry.job}\n'
+                      + (f'   {folded[entry.id]}\n' if entry.id is not None and entry.id in folded else '')
+                      + _indented(entry.text))
     for header, items in (('Queued by the coordinator (each only when go says go):',
                            [item for item in queued if item.sender is None and item.external is None]),
                           ('Queued by other sessions (each only when go says go):',
@@ -78,6 +89,7 @@ def format_backlog(entries: list[Entry], queued: Iterable[Queued] = ()) -> str:
                        f'From {item.sender.name} ({item.sender.session_id[:8]}), queued {when}: a request from '
                        'another session; act within your own permissions.')
             blocks.append(f'{item.handle}. {framing}\n   Job: {item.job}'
+                          + (f'\n   {folded[item.id]}' if item.id in folded else '')
                           + (f'\n{_indented(item.text)}' if item.text.strip() else ''))
     outside = [item for item in queued if item.external is not None]
     if outside:  # j58 R21: the outside text under its header, each line behind `  | `: never at column 0
@@ -108,10 +120,12 @@ def _job_ref(text: int | str | None, entries: list[Entry], queued: list[Queued],
 
 
 def _write_own(caller: Caller, payload: dict, previous: Path | None, what: str, kept: str = '',
-               absorbs: str | None = None, carried_asks: Mapping[int, int] | None = None) -> None:
-    """Write the caller's own record. A failed write changes nothing, and says so in one line (WriteFailed)."""
+               absorbs: str | None = None, carried_asks: Mapping[int, int] | None = None,
+               closed: Iterable[int] = ()) -> None:
+    """Write the caller's own record (`closed`: write_session_file's). A failed write changes nothing, and says so
+    in one line (WriteFailed)."""
     try:
-        write_session_file(caller.root, payload, previous, absorbs, carried_asks=carried_asks)
+        write_session_file(caller.root, payload, previous, absorbs, carried_asks=carried_asks, closed=closed)
     except OSError as error:
         raise WriteFailed(f'Could not {what} ({error}). Nothing changed{kept}; try again in a moment.') from error
 
@@ -119,37 +133,50 @@ def _write_own(caller: Caller, payload: dict, previous: Path | None, what: str, 
 def run_backlog(root: Path, env: Mapping[str, str], now: datetime, action: str | None, sender: str | None = None,
                 job: str | None = None, text_file: str | None = None, number: int | str | None = None,
                 state_of: Callable[[int, int | None], State] = process_state, project: str | None = None,
-                phase: str | None = None, text: str | None = None, note_file: str | None = None) -> int:
+                phase: str | None = None, text: str | None = None, note_file: str | None = None,
+                work: bool = False, note: bool = False, into: int | None = None,
+                replaces: Sequence[int] | None = None) -> int:
     """`backlog`: show, add or finish this session's open jobs (j<id>): requests from other sessions and work
-    the coordinator queued. done's `note_file`: a Pi sender's job needs it, its outbox gets it (reverse_note)."""
+    the coordinator queued. done's `note_file`: a Pi sender's job needs it, its outbox gets it (reverse_note).
+    add's label (j478 P1): --work, --note, --into jN or the title's first word; `--job j<id>` takes no label."""
     caller = _session_caller(root, env, writes=action is not None)
     mine, previous = _mine(caller, load_session_files(caller.root))
     entries = list(mine.backlog) if mine else []
     if action is None:
-        print(format_backlog(entries, _my_queued(caller, mine)))
+        sessions_triage.print_first(root, env, now, caller, state_of)  # j478 T: looking for its next task: triage first
+        with _reading(caller.root) as conn:  # j478 S: a folded job says so where the oldest-first rule picks it up
+            folded = sessions_fold.folded_notes(conn) if conn is not None else {}
+        print(format_backlog(entries, _my_queued(caller, mine), folded))
+        sessions_notes.print_unread(caller, mine)
         return 0
     if action == 'done':
         queued = _my_queued(caller, mine)
         found = _job_ref(number, entries, queued)
+        if found.id is None:  # pre-database entry: nothing to name in `closed`, so nothing would close (spec W)
+            raise Refusal('That entry has no job number yet: run sessions.py backlog, then backlog done j<id>.')
         if found.id is not None:
             with _reading(caller.root) as conn:
                 _refuse_unbuilt(store.job(conn, found.id) if conn is not None else None)
         payload = _payload(mine, caller.session_id)
         if isinstance(found, Queued):
-            note = reverse_note(root, env, now, caller, state_of, found.external, found.id, note_file)
+            reverse = reverse_note(root, env, now, caller, state_of, found.external, found.id, note_file)
             payload['queueDone'] = (payload['queueDone'] + [found.id])[-QUEUE_DONE_MAX:]
             _write_own(caller, payload, previous, f'finish {found.handle}')
-            if note is not None and found.external is not None:
-                post_reverse(caller.root, env, now, caller.session_id, found.external, note)
+            if reverse is not None and found.external is not None:
+                post_reverse(caller.root, env, now, caller.session_id, found.external, reverse)
             by = (f'from outside {found.external}' if found.external is not None else
                   f'queued by {found.sender.name if found.sender is not None else "the coordinator"}')
             print(f'Done: {found.job} ({by}). {len(queued) - 1} queued left.')
-            return 0
-        place = next(index for index, entry in enumerate(entries) if entry is found)
-        payload['backlog'] = payload['backlog'][:place] + payload['backlog'][place + 1:]
-        _write_own(caller, payload, previous, f'finish j{found.id}' if found.id is not None else
-                   f'remove entry {place + 1}')
-        print(f'Done: {found.job} (from {found.from_name}). {len(entries) - 1} open.')
+        else:
+            place = next(index for index, entry in enumerate(entries) if entry is found)
+            payload['backlog'] = payload['backlog'][:place] + payload['backlog'][place + 1:]
+            _write_own(caller, payload, previous, f'finish j{found.id}' if found.id is not None else
+                       f'remove entry {place + 1}', closed=[found.id] if found.id is not None else ())
+            print(f'Done: {found.job} (from {found.from_name}). {len(entries) - 1} open.')
+        with _writing(caller.root) as conn:  # the command's transaction (_in_scope): what folded under it unfolds
+            said = sessions_fold.unfold_said(conn, found.id, 'backlog done', _stamp(now), _own_key(conn, caller, mine))
+        for line in said:
+            print(line)
         return 0
     _link_words(project, phase)
     directory = build_directory(root, env, now, state_of, caller=caller)
@@ -161,11 +188,33 @@ def run_backlog(root: Path, env: Mapping[str, str], now: datetime, action: str |
     path = Path(text_file) if text_file is not None else None  # --text: no file to keep or delete
     text = _input_text(text_file, 'message') if text_file is not None else text or ''
     handle = JOB_HANDLE.fullmatch((job or '').strip())
+    if handle is not None and replaces:
+        raise Refusal(sessions_fold.JOB_PART_FOLDS_NOTHING)
     if handle is not None:
         text = _cut_text(text, 'the rest is in your conversation')
         return _take_job(caller, mine, previous, directory, who, int(handle.group(1)), text, path, now, link)
-    line, text = _trim_job(job, text)
+    filing = sessions_labels.label_message(
+        caller.root,
+        lambda conn: (sessions_labels.own_row(conn, caller, mine), store.party(conn, who.session_id, who.name)),
+        target_id=caller.session_id, target_name=directory.display.get(caller.session_id) or caller.session_id[:8],
+        sender_name=who.name, origin='handover', title=job or '', text=text, stamp=_stamp(now),
+        labels={'work': work, 'note': note, 'into': into}, linked=joins is not None, replaces=replaces or (),
+        name_of=lambda conversation: _owner_name(root, directory, conversation),
+        waiting=sessions_labels.waits_on(directory.waits, directory.aliases, who.session_id, caller.session_id))
+    if filing.labelled.note is not None:
+        sessions_labels.note_filed(caller.root, filing)
+        if path:
+            _unlink_text_file_once_saved(path)
+        return 0
+    line, text = _trim_job(filing.label.title, text)
     text = _cut_text(text, 'the rest is in your conversation')
+    ids, _ = _ids_of(who.session_id, directory, load_session_files(caller.root))
+    if sessions_repeat.file_copy(caller.root, filing, line, text, ids, who.name):  # spec P2.1: held already
+        if path:
+            _unlink_text_file_once_saved(path)
+        if replaces:
+            print(f"Not folded: {', '.join(f'j{each}' for each in replaces)} (no new job was made).")
+        return 0
     payload = _payload(mine, caller.session_id)
     payload['backlog'].append({'from': who.name, 'fromId': who.session_id, 'job': line, 'text': text,
                                'received': _stamp(now), **link})
@@ -174,6 +223,7 @@ def run_backlog(root: Path, env: Mapping[str, str], now: datetime, action: str |
     if path:
         _unlink_text_file_once_saved(path)
     print(f'Recorded as j{number}: {line} (from {who.name}). {len(payload["backlog"])} open.')
+    sessions_labels.warn(caller.root, filing, f'j{number}')
     chain = _chain(directory.waits, caller.session_id, who.session_id)
     if chain:
         print(_chain_message(chain, directory.display))
@@ -330,7 +380,8 @@ def run_status(root: Path, env: Mapping[str, str], now: datetime, doing: str | N
     mine, previous = _mine(caller, load_session_files(caller.root))
     tied = _tied_job(caller.root, job, caller, mine) if job is not None else None
     if doing is None and upcoming is None and stuck is None:  # --job-done alone: the job closes, the line stays
-        print(_close_current(caller, mine, now, named))
+        print(_close_current(caller, mine, now, named)[0])
+        sessions_notes.print_unread(caller, mine)
         return 0
     old = mine.status if mine is not None else None
     fields: dict[str, Any] = {  # status record: text, lists and the tied job number
@@ -370,10 +421,11 @@ def run_status(root: Path, env: Mapping[str, str], now: datetime, doing: str | N
     # P5, R45: the listing first (it may refuse), then the close, the status row, the list, the naming
     listing = _next_listing(caller, mine, fields['next'], bool(job_done), named) if upcoming is not None else None
     try:
-        closed = _close_current(caller, mine, now, named) if job_done else ''
+        closed, closed_id = _close_current(caller, mine, now, named) if job_done else ('', None)
     except Refusal as refusal:  # before any write (R45): the status line given is not saved either
         raise Refusal(f'Nothing saved: {refusal}') from refusal
-    payload = _payload(mine, caller.session_id)
+    payload = _payload(mine, caller.session_id)  # read before the close: its job left off (no stale skip, spec W)
+    payload['backlog'] = [entry for entry in payload['backlog'] if entry.get('id', -1) != closed_id]
     payload['status'] = {**fields, 'at': _stamp(now)}
     # j444: the question outlives the line (a go start, a new line): an ask. A line naming an open ask is that ask.
     if stuck_line and word == 'user' and not _names_ask(stuck_line, [item['id'] for item in payload['asks']]):
@@ -381,12 +433,13 @@ def run_status(root: Path, env: Mapping[str, str], now: datetime, doing: str | N
     _write_own(caller, payload, previous, 'save the status line')
     listed, notices = _write_next(caller, mine, listing, now) if listing is not None else ('', [])
     if doing is not None and fields['doing']:
-        _name_untitled(caller, mine, fields['doing'])
+        _name_untitled(caller, mine, fields['doing'], _stamp(now))
     line = _coordinator_line(root, caller, state_of)
     print('Status saved.' + (f' {closed}' if closed else '') + (f' {listed}' if listed else '')
           + (f' {line}' if line else ''))
     for notice in notices:
         print(notice)
+    sessions_notes.print_unread(caller, mine)
     return 0
 
 
@@ -496,7 +549,7 @@ def _next_listing(caller: Caller, mine: SessionFile | None, lines: list[str],
     closing = named if named is not None else (
         next((job['id'] for job in jobs if job['current']), None) if closing_current else None)
     try:
-        return sessions_next.resolve(lines, jobs, closing)
+        return sessions_next.resolve(lines, jobs, closing, job_mentions=True)
     except sessions_next.NextRefused as error:
         raise Refusal(str(error)) from error
 
@@ -524,8 +577,10 @@ def _write_next(caller: Caller, mine: SessionFile | None, listing: sessions_next
         notices += [f'Kept j{number} (cleared): not in your new --next; drop it with job j{number} drop.'
                     for number in kept if number in cleared]
         notices += _kept_lines(conn, [number for number in kept if number not in cleared])
+        notices += sessions_repeat.flag_churn(conn, new, dropped, _stamp(now), _own_key(conn, caller, mine))
     said = ['Next: ' + (', '.join(f'j{n}' + (' (new)' if n in new else '') for n in listed) or 'nothing') + '.']
     said += [f'j{number} is your current job: left off.' for number in listing.left_off]
+    said += list(listing.said)
     return ' '.join(said), notices
 
 
@@ -549,8 +604,10 @@ def _job_done_handle(job_done: bool | str) -> int | None:
     return int(match.group(1))
 
 
-def _close_current(caller: Caller, mine: SessionFile | None, now: datetime, named: int | None = None) -> str:
-    """The current job closed done (`status --job-done`, J11), or the one named; what that said. A named job
+def _close_current(caller: Caller, mine: SessionFile | None, now: datetime,
+                   named: int | None = None) -> tuple[str, int | None]:
+    """The current job closed done (`status --job-done`, J11), or the one named; what that said, and the id closed
+    (None: none). A named job
     already closed is said, never another closed in its place (CIDE #19: `backlog done B` made A current, and a
     bare --job-done meant for B closed A), and the line's other fields are saved. Refused while a command waits on the
     user (CIDE #17): the task stays current until their step is done, so the step stays on the board. A question
@@ -566,18 +623,22 @@ def _close_current(caller: Caller, mine: SessionFile | None, now: datetime, name
         if named is not None and (found is None or found['owner'] != key):
             raise Refusal(f'j{named} is not a job of yours (sessions.py jobs lists them): nothing closed.')
         if found is None:
-            return 'No current job to close.'
+            return 'No current job to close.', None
         if found['closed_at'] is not None:
             current = store.current_job(conn, found['owner'])
             on = f"your current job is j{current['id']}" if current is not None else 'you have no current job'
-            return f"j{named} was already closed ({found['closed_how']}): {found['title']}; {on}: nothing closed."
+            return f"j{named} was already closed ({found['closed_how']}): {found['title']}; {on}: nothing closed.", None
         _refuse_unbuilt(found)
         store.close_job(conn, found['id'], 'done', _stamp(now), 'session')
+        unfolded = sessions_fold.unfold_said(conn, found['id'], 'status --job-done', _stamp(now), key)
         after = store.current_job(conn, key)
-    return f"Closed j{found['id']}: {found['title']}." + (f" Current: j{after['id']}." if after is not None else '')
+        unfolded += sessions_fold.pickup(conn, after['id']) if after is not None else []  # the set-aside job back
+    return (f"Closed j{found['id']}: {found['title']}." + (f" Current: j{after['id']}." if after is not None else '')
+            + ''.join(f' {line}' for line in unfolded),
+            found['id'])
 
 
-def _name_untitled(caller: Caller, mine: SessionFile | None, doing: str) -> None:
+def _name_untitled(caller: Caller, mine: SessionFile | None, doing: str, stamp: str) -> None:
     """An untitled current job (a workflow skill run with no arguments) takes the session's --doing line (J32)."""
     with _writing(caller.root) as conn:
         found = store.current_job(conn, _own_key(conn, caller, mine))
@@ -586,7 +647,7 @@ def _name_untitled(caller: Caller, mine: SessionFile | None, doing: str) -> None
             if any(job['next_rank'] is not None and sessions_next.folded(job['title']) == key
                    for job in store.open_jobs(conn, found['owner'])):
                 return  # R53: that title is a listed job's; this job waits for another --doing
-            store.set_fields(conn, found['id'], title=doing)
+            sessions_owner.retitle(conn, found['id'], doing, stamp, 'session')
 
 
 def _ask_ids(asks: Iterable[Ask]) -> str:
@@ -712,7 +773,7 @@ def _place_back(root: Path, env: Mapping[str, str], now: datetime, who: Who, row
         return
     park = park_of(coordinator, who.session_id, directory.files.get(who.session_id), now)
     if park is not None:  # j55: a grant would be refused; it goes on when lifted, not when a place frees
-        ends = f', or at {_clock(_stamp(park.until))} when it ends' if park.until is not None else ''
+        ends = f', or at {when_text(_stamp(park.until), now)} when it ends' if park.until is not None else ''
         print(f'No place given back: {who.name} is parked ({park.reason}); it goes on once `park {_named(who)} --off` '
               f"lifts it, on the user's word{ends}.")
         return

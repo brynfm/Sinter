@@ -20,7 +20,8 @@ import sessions_pi_job
 import sessions_pi_models
 import sessions_pi_runner as runner
 import sessions_pi_state as pi_state
-from helpers import NOW, SID_A, SID_B, SID_C, START, alive, cli, coordinated, coordinator_file, crew, git_project, me
+from helpers import (NOW, SID_A, SID_B, SID_C, START, alive, cli, coordinated, coordinator_file, crew, git_project, me,
+                     triaged)
 from sessions_base import State, process_creation_time, process_state
 from sessions_land_state import pid_view
 from sessions_pace import places_now
@@ -381,7 +382,7 @@ def test_refused_start_still_refreshes_levels(pi, monkeypatch, capsys):
 
 def test_run_not_counted_against_day_or_pace(pi, monkeypatch, capsys):
     coordinated(pi.root)
-    coordinator_file(pi.root, SID_C, 102, START + 102)  # running, no day open: go says stop
+    coordinator_file(pi.root, SID_C, 102, START + 102, triage=triaged())  # running, no day open: go says stop
     assert sessions.run_go(pi.root, me(pi.root), NOW, 'Other task', None, state_of=alive) == sessions.STOP
     boss = me(pi.root, sid=SID_C, pid=102)
     assert sessions.run_usage(pi.root, me(pi.root), NOW, seven_day=20, seven_day_resets='2026-10-10T08:00:00Z') == 0

@@ -3,10 +3,39 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import re
+from collections.abc import Mapping, Sequence
 
+import sessions_store as store
 from sessions_directory import _columns
-from sessions_outside_rows import ag_item, model_quoted, OutsideRow, PI_HEADING, pi_cells
+from sessions_external import valid_name
+from sessions_outside_rows import ag_item, harness_of, model_quoted, OutsideRow, PI, PI_HARNESS, PI_HEADING, pi_cells
+
+
+PI_TIPS_SHOWN = 3  # The coordinator reads the brief every wake. Full hashes stay in board --json.
+
+
+def pi_tip_lines(conn: store.Connection, sessions: list[OutsideRow], jobs: Sequence, today: str) -> list[str]:
+    """G9: commits on jobs finished today by still-bound Pi rows. Never a verdict on landing."""
+    names = {r.session_id: r.name for r in sessions if harness_of(r.session_id) == PI
+             and valid_name(r.name) and r.name.startswith(PI_HARNESS)}
+    if not names:
+        return []
+    done = [j for j in jobs if j['owner_id'] in names and j['closed_how'] == 'done'
+            and j['closed_at'] and j['closed_at'] >= today]
+    if not done:
+        return []
+    facts = store.job_facts(conn, [j['id'] for j in done])
+    tips: dict[tuple[str, str], int] = {}
+    for job in sorted(done, key=lambda j: (j['closed_at'], j['id']), reverse=True):
+        sha = facts.get(job['id'], {}).get('committed', {}).get('last')
+        if isinstance(sha, str) and re.fullmatch(r'[0-9a-f]{40}', sha):
+            tips.setdefault((names[job['owner_id']], sha), job['id'])
+    lines = [f'Pi job done today  j{number}  {name}  committed {sha[:12]}'
+             for (name, sha), number in list(tips.items())[:PI_TIPS_SHOWN]]
+    if len(tips) > len(lines):
+        lines.append(f'  +{len(tips) - len(lines)} more Pi commits (board --json)')
+    return lines
 
 
 def pi_block(rows: list[OutsideRow], held: Mapping[str, str | None]) -> list[str]:

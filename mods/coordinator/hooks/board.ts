@@ -64,6 +64,8 @@ export type PiBoardRow = {
 export type BackgroundLine = { what: string; kind: string; state: 'running' | 'done' | 'failed' | 'stopped' | 'ended'; since: string; endedAt: string | null }
 
 export type BoardSession = {
+  notesUnread?: number
+  toTriage?: number
   name: string | null
   id: string
   shortId: string
@@ -130,6 +132,8 @@ export type BoardSession = {
 // A session not running that holds requests, queued work or a status line (board truth §8): its tasks stay on the
 // board while it is closed. The fields after `space` are absent in older data.
 export type BoardGone = {
+  notesUnread?: number
+  toTriage?: number
   name: string | null
   id: string
   open: number
@@ -160,6 +164,8 @@ export type BoardGone = {
 
 // j161: one bar per registered closed session (dormant, then old), work 0 too: the graph draws them dimmed.
 export type BoardClosedBar = {
+  notesUnread?: number
+  toTriage?: number
   id: string
   name: string | null
   space: string | null
@@ -282,6 +288,7 @@ export type BoardStuck = {
 }
 
 export type Board = {
+  refused?: { sender: string; target: string; title: string; at: string; resent: boolean }[]
   generatedAt: string
   project: string
   projectName: string
@@ -356,6 +363,8 @@ export type Board = {
   reopenWaitMinutes?: number
   reopening?: { id: string; at: string } | null
   planNotRunning?: { item: string; id: string }[]
+  // j483: same order, with held items included when present. 'user' reopens a question only, never a grant.
+  reopenPlan?: { item: string; id: string; hold?: 'held' | 'parked' | 'user' }[]
 }
 
 // sessions_pi_board.pi_summary: live runs, runs ended today, this month's spend per provider (usd = workers + Pi sessions, budget null = none set, level none|ok|warn|wind-down|spent).
@@ -430,6 +439,7 @@ export type TokensSkipped = { kind: string; count: number }
 
 // `budget`: today's share of the week, null when off; `usedToday`: `used` when its date is today, else 0.
 export type BoardCoordinator = {
+  notesUnread?: number
   name: string
   id: string
   running: boolean

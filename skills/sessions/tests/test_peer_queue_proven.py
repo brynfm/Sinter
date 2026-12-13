@@ -44,7 +44,7 @@ def without_record(root, monkeypatch, pid=None):
 
 
 def file_for(root, env, session='ships'):
-    return sessions_work.run_queue(root, env, NOW, session, job='Sights', state_of=alive)
+    return sessions_work.run_queue(root, env, NOW, session, job='Sights', state_of=alive, work=True)
 
 
 def refused(root, env, session='ships'):

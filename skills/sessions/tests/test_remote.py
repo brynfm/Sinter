@@ -14,6 +14,7 @@ from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordin
                      put_file, read_file, write_record)
 from sessions_base import ACTIVE_MINUTES, _clock, DATABASE, Refusal, _stamp, State
 from sessions_coordination import project_coordinator
+from sessions_when import when_text  # j478 F4: a park or pause stamp's date when not today
 from sessions_directory import find_caller
 
 NOT_REMOTE = 'Not remote: ask in your window.\n'
@@ -459,7 +460,7 @@ def test_phone_list_heads_with_day_working_and_count(crewed, capsys):
     open_day(crewed, total=4)
     assert listed(crewed, capsys)[0] == 'Day: normal day, 3 working at once, at most 4 tasks; 1 of 4 started.'
     open_day(crewed, pausedUntil='2026-10-07T00:00:00Z', pauseReason='the user sleeps')
-    assert listed(crewed, capsys)[0] == f'Day: Paused until {_clock("2026-10-07T00:00:00Z")} (the user sleeps).'
+    assert listed(crewed, capsys)[0] == f'Day: Paused until {when_text("2026-10-07T00:00:00Z", NOW)} (the user sleeps).'
 
 
 def test_phone_list_ranks_blocking_asks_first(crewed, capsys):

@@ -175,7 +175,7 @@ def test_a_later_stage_moves_the_current_job_forward_and_an_unmapped_skill_nothi
     assert apply(db, skill('superpowers:writing-plans')) == []
     assert apply(db, skill('frontend-design')) == []
     conn, _, _ = db
-    assert [h['by'] for h in store.history(conn, 1)] == ['mod', 'mod']
+    assert [h['by'] for h in store.history(conn, 1)] == ['mod', 'command', 'mod']  # j478 B: its current row
 
 
 def test_an_earlier_stage_skill_starts_a_new_job_and_sets_the_current_one_aside(db):

@@ -117,7 +117,7 @@ def test_the_session_corrects_the_stage_in_any_direction_and_history_says_by_ses
     assert run(tmp_path, 'job', 'j1', '--stage', 'spec') == 0
     with sessions._reading(project(tmp_path)) as conn:
         assert [(h['stage'], h['by']) for h in store.history(conn, 1)] == [
-            ('intake', 'session'), ('review', 'session'), ('spec', 'session')]
+            ('intake', 'session'), ('intake', 'command'), ('review', 'session'), ('spec', 'session')]  # j478 B: current
     assert run(tmp_path, 'job', '--stage', 'done') == 2
 
 

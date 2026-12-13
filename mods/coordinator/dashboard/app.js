@@ -216,16 +216,22 @@ const coordinatorBar = (board
 // (closedBars: dormant, then old, work 0 too) as a short dimmed column after the running ones; open-me ones amber.
 // A running id, or the running coordinator's, is never drawn twice. Older data: none.
 // j167: a lost one (transcript gone, nothing to reopen) is drawn apart, never amber.
+const queueInfo = (s                                                     )           => [
+  ...(s?.notesUnread ? [`${s.notesUnread} unread notes`] : []),
+  ...(s?.toTriage ? [`${s.toTriage} to triage`] : []),
+]
 const closedText = (c                )         => c.transcriptGone ? 'lost: its conversation is gone; recover or forget'
   : c.openMe ? `closed, ${c.ready} ready: open me`
-  : c.ready > 0 ? `closed, ${c.ready} ready` : c.work > 0 ? `closed, ${c.work} held` : 'closed, nothing queued'
+  : c.ready > 0 ? `closed, ${c.ready} ready` : c.work > 0 ? `closed, ${c.work} held`
+  : c.toTriage || c.notesUnread ? 'closed' : 'closed, nothing queued'
 const closedColumns = (board                          )                 => {
   if (!board || !Array.isArray(board.closedBars)) return []
   const running = new Set(board.sessions.map(s => s.id))
   if (board.coordinator && board.coordinator.running) running.add(board.coordinator.id)
   return board.closedBars.filter(c => c && !running.has(c.id)).map(c => ({ id: c.id, name: c.name, height: GRAPH_FLOOR,
     openMe: Boolean(c.openMe) && !c.transcriptGone,
-    className: `bar closed cold${c.transcriptGone ? ' lost' : c.openMe ? ' open-me needs' : ''}`, text: closedText(c) }))
+    className: `bar closed cold${c.transcriptGone ? ' lost' : c.openMe ? ' open-me needs' : ''}`,
+    text: [closedText(c), ...queueInfo(c)].join(', ') }))
 }
 
 // Running agents (the user, 2026-10-22): one box per agent under its session's bar, stacked down from the graph's
@@ -1430,10 +1436,10 @@ const needsOf = (board       )         => {
 // No lineMax (older data): uncut. reopenFailed (j161 Part 2): the mod's 2nd reopen today did not start; reopenWhy
 // (j427): the extension's reason, from the first refusal: both as sessions_workload.reopen_failed_text.
 const openMeText = (g
-                                                                     , lineMax         )         => {
+                                                                                                              , lineMax         )         => {
   const name = g.name || `(no name) ${String(g.id).slice(0, 8)}`
   const line = g.reopenFailed || g.reopenWhy ? `opened ${name}, it did not start` + (g.reopenWhy ? `: ${g.reopenWhy}` : '')
-    : `open me: ${name}, ${g.ready || 0} ready` + (g.top ? ` (top: ${g.top} ${g.topTitle || ''})` : '')
+    : [`open me: ${name}, ${g.ready || 0} ready`, ...queueInfo(g)].join(', ') + (g.top ? ` (top: ${g.top} ${g.topTitle || ''})` : '')
   return lineMax === undefined || line.length <= lineMax ? line : `${line.slice(0, lineMax - 3)}...`
 }
 
@@ -2100,6 +2106,7 @@ const coordinatorRow = (board       , query        )                     => {
     h('ul.group-rows', {}, h('li.row.coordinator', { id: `row-${co.id}` },
       h('div.row-top.wraps', {}, sessionLink(co.id, co.name),
         h(`span.state${co.state.tone ? `.${co.state.tone}` : ''}`, {}, co.state.text),
+        ...queueInfo(board.coordinator).map(text => h('span.counts', {}, text)),
         fableMarkSpan(board.coordinator && board.coordinator.fableMark), termControl(board, co.id)))))
 }
 
@@ -2185,10 +2192,13 @@ const emptyTabsLine = (board                          )                => {
 
 // j55: a parked session's line (as the board's text row): why, by whom, since, until. null: not parked (absent in
 // data from an older sessions.py, or null).
-const parkText = (s              )                => {
+const parkText = (s              , at         )                => {
   const park = s.park
   if (park == null) return null
-  const until = park.until != null ? `, until ${clockOf(ms(park.until))}` : ''
+  const end = park.until ? new Date(park.until) : null
+  const date = end && Number.isFinite(end.getTime()) && end.toDateString() !== new Date(at ?? park.since).toDateString()
+    ? `${end.getFullYear()}-${pad(end.getMonth() + 1)}-${pad(end.getDate())} ` : ''
+  const until = park.until != null ? `, until ${date}${clockOf(ms(park.until))}` : ''
   return `${park.reason} (by ${park.by} since ${clockOf(ms(park.since))}${until})`
 }
 
@@ -2200,6 +2210,7 @@ const foldedCounts = (s              )           => [
   ...(s.queued && s.queued.length ? [`${s.queued.length} queued`] : []),
   ...(openAsksOf(s).length ? [`${openAsksOf(s).length} to run`] : []), // review M3: answered: not the user's
   ...(s.ready ? [`${s.ready} ready`] : []), // j161: work advance could grant now (sessions.py counts it)
+  ...queueInfo(s),
 ]
 // j161: running, nothing queued, idle long enough (sessions.py canClose; no TS copy of its rule): a quiet mark.
 const canCloseMark = (s              )                                         => s.canClose
@@ -2281,7 +2292,7 @@ const sessionRow = (s              , board       , changed             , showSpa
   const st = stateText(s, board)
   const sleeping = asleep(s, board) && !needsYou(s)
   const folded = !sleeping && !openRows.has(s.id)
-  const park = parkText(s)
+  const park = parkText(s, board.generatedAt)
   const classes = `li.row.${kind}${sleeping ? '.asleep' : ''}${needsYou(s) ? '.needs' : ''}${changed.has(s.id) ? '.changed' : ''}${folded ? '.folded' : ''}${park !== null ? '.parked' : ''}${nestedClass(depth)}`
   const state = h(`span.state${st.tone ? `.${st.tone}` : ''}`, { title: s.unverified ? 'Its process could not be checked' : null }, st.text)
   // The name is never cut (j373, user 2026-10-20: at side-bar width it went first): its own line, the controls below;
@@ -2290,6 +2301,7 @@ const sessionRow = (s              , board       , changed             , showSpa
     return h(classes, { id: `row-${s.id}`, title: s.status ? s.status.doing : '' },
       h('div.row-top.wraps', {}, sessionLink(s.id, nameOf(s), s.name), underMark(under),
         park !== null ? h('span.counts', { title: park }, 'parked') : null,
+        ...queueInfo(s).map(text => h('span.counts', {}, text)),
         state, unseenSpan(s), canCloseSpan(s), termControl(board, s.id)))
   const counts = folded ? foldedCounts(s) : []
   const fold = h('button.ctl.fold', { type: 'button', 'aria-expanded': String(!folded), 'data-focus': `session-fold:${s.id}`,
@@ -2317,6 +2329,7 @@ const sessionRow = (s              , board       , changed             , showSpa
     meta.push(h('span', { title: s.queued.map(q => `j${q.id}: ${q.job}`).join('\n') }, `${s.queued.length} queued`))
   if (openAsksOf(s).length) meta.push(h('span.warn', { title: openAsksOf(s).map(a => a.run).join('\n') }, `${openAsksOf(s).length} to run`)) // review M3
   if (s.ready) meta.push(`${s.ready} ready`)
+  meta.push(...queueInfo(s))
   if (s.waitsOn && !waitSaidByStuck(status, s.waitsOn))
     meta.push(h('span', { title: s.waitsOn.job }, `waits on ${s.waitsOn.name}`, stuckMark(stuckOf(board, s.id, 'wait')))) // else the stuck line says it
   if (s.releasedAt) meta.push(`released ${clockOf(ms(s.releasedAt))}`)
@@ -2495,6 +2508,7 @@ const goneRow = (g           , tag = 'li', depth = 0, under                = nul
     onclick: () => vscode.postMessage({ type: 'reopen', id: g.id }) }, 'reopen') : null,
   g.open ? h('span.warn', {}, `${g.open} open `) : null,
   g.queued ? h('span.warn', {}, `${g.queued} queued `) : null,
+  ...queueInfo(g).map(text => h('span.dim', {}, text + ' ')),
   ...withHandle(doingOf({ doing: g.doing, currentJob: g.currentJob })),
   nextOf(g).length ? h('ol.steps', {}, nextOf(g).map(taskItem)) : null) }
 

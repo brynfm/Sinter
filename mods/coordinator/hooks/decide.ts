@@ -36,6 +36,7 @@ export type Memory = {
   placeHeld: Record<string, { sig: string; at: number }> // j78: holding-a-place reasons a wake told, by session: grant
   errorHolds: number // F3: API-error back-offs running since a wake turn last ended without one
   reopens: ReopenMemory // j161 Part 2: reopen.json asks written today, by closed session (reopenChoice)
+  reopenHeld?: string // j483: repeat a diagnostic only after the reason or plan changes
   closes?: CloseMemory // j169 D6: close-ask runs, by running session (closeChoice); absent in older memory
   closeAsked?: Record<string, string> // j169 m6: sessions a close-ask took, id -> name, until seen gone (closedNews)
 }
@@ -812,9 +813,9 @@ export const decide = (inputs: Inputs): Decision => {
 // j161 Part 2 (reopen on grant, ruling R11): which closed session the coordinator's tick asks the Sinter extension (sinter.sinter)
 // to open (reopen.json), and which asks failed. Pure; the caller runs `sessions.py busy` (exit 75: hold) before it
 // writes, then records the write with reopenWritten. Every number is the board's (no copy of a sessions.py constant):
-// reopenWaitMinutes, day.room/shareSpent (advance's _room), day.working/atOnceNow, planNotRunning, closedBars.
-// target: the first pending or granted plan item whose session is not running and is openMe in closedBars (never the
-// coordinator, never held-only: openMe false), while the coordinator's own board, the day open and not paused, room, a
+// reopenWaitMinutes, day.room (advance's _room), day.working/atOnceNow, planNotRunning, closedBars.
+// target: the first pending or granted item with openMe, or a pending question identified by the board (j501).
+// Neither choice grants work. Only on the coordinator's own board, the day open and not paused, room, a
 // place free, no ask pending (board.reopening, or one of ours still inside the wait and not registered), under
 // REOPEN_ATTEMPTS since it last ran and REOPEN_ATTEMPTS_TOTAL today. Every project mode (j169 rev 3 R1).
 // failed: {id: day} for sessions whose last of REOPEN_ATTEMPTS, or of REOPEN_ATTEMPTS_TOTAL today, passed the wait
@@ -826,7 +827,7 @@ export const REOPEN_ATTEMPTS = 2
 // is not reopened without end. Past it, once its last wait passed unregistered: in `failed` (j433 review BI1), so
 // sessions.py frees the place its granted plan item keeps.
 export const REOPEN_ATTEMPTS_TOTAL = 4
-export type ReopenChoice = { target: { id: string; name: string } | null; failed: Record<string, string>; reopens: ReopenMemory }
+export type ReopenChoice = { target: { id: string; name: string } | null; failed: Record<string, string>; reopens: ReopenMemory; held?: string }
 
 export const reopenChoice = (board: Board, reopens: ReopenMemory, now: number): ReopenChoice => {
   const today = board.today?.date
@@ -856,18 +857,35 @@ export const reopenChoice = (board: Board, reopens: ReopenMemory, now: number): 
   const day = board.day
   const pending = board.reopening != null ||
     Object.entries(kept).some(([id, r]) => r.attempts > 0 && now - r.at < waitMs && !registered(id))
-  const allowed = board.caller.isCoordinator && day != null && day.open && !day.pausedUntil && day.room === true &&
-    day.shareSpent == null && day.working < (day.atOnceNow ?? day.atOnce) && !pending
-  if (!allowed) return { ...none, failed }
-  for (const item of board.planNotRunning ?? []) {
+  if (!board.caller.isCoordinator) return { ...none, failed }
+  // j501: room is authoritative, including any configured autonomous limit. Never re-gate on shareSpent.
+  const gate = !day?.open ? 'day closed' : day.pausedUntil ? 'day paused' : day.room === false ? 'day or project limit' :
+    day.room !== true ? 'room unknown' : pending ? 'reopen pending' :
+    day.working < (day.atOnceNow ?? day.atOnce) ? '' : 'no place free'
+  const plan: NonNullable<Board['reopenPlan']> = board.reopenPlan ?? board.planNotRunning ?? []
+  const result: ReopenChoice = { ...none, failed }
+  const skips: string[] = []
+  for (const item of plan) {
     const bar = closed.find(c => c.id === item.id)
-    if (!bar || !bar.openMe || bar.coordinator || item.id === board.coordinator?.id) continue
-    if (bar.reopenFailed || runningNamed(bar.name)) continue // the board's record of today's failure; running anew
     const tried = kept[item.id]
-    if (tried && (tried.attempts >= REOPEN_ATTEMPTS || (tried.total ?? tried.attempts) >= REOPEN_ATTEMPTS_TOTAL)) continue
-    return { target: { id: item.id, name: bar.name ?? item.id.slice(0, 8) }, failed, reopens: kept }
+    // The board checks the named jobs. A job-specific question may leave unrelated work ready.
+    const question = item.hold === 'user' && bar && bar.work > 0 &&
+      (bar.openMe ? bar.ready > 0 : bar.openMe === false && bar.ready === 0)
+    const why = !bar ? 'no closed row' : bar.coordinator || item.id === board.coordinator?.id ? 'coordinator' :
+      bar.transcriptGone ? 'transcript gone' : registered(item.id) ? 'already running' :
+      bar.reopenFailed ? 'previous start failed' : item.hold === 'parked' ? 'parked' :
+      !(question || (item.hold === undefined && bar.openMe)) ? 'no ready planned job' :
+      tried && (tried.attempts >= REOPEN_ATTEMPTS || (tried.total ?? tried.attempts) >= REOPEN_ATTEMPTS_TOTAL)
+        ? 'attempt limit' : gate
+    if (!why && bar) {
+      result.target = { id: item.id, name: bar.name ?? item.id.slice(0, 8) }
+      break
+    }
+    // j483: only bounded plan handles and fixed reasons in the heartbeat. No wake, message, question text or name.
+    skips.push(`${/^p\d{1,9}$/.test(item.item) ? item.item : 'plan item'}: ${why}`)
   }
-  return { ...none, failed }
+  if (skips.length) result.held = skips.slice(0, 3).join(', ') + (skips.length > 3 ? ` (+${skips.length - 3} more)` : '')
+  return result
 }
 
 // The memory after a reopen.json write for `id` at `now`: one more attempt today, and one more in the day's total.

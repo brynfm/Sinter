@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import sessions_projects  # beside this script: holds between jobs (spec 2026-10-16)
+import sessions_triage  # beside this script: a due triage named in grant's output (j478 T)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_accounts import accounts_path, Account, active, anchors_match, load as load_accounts, Registry
 from sessions_base import (
@@ -20,6 +21,7 @@ from sessions_base import (
     parse_filetime, process_state, Record, Refusal, ROLE_UNREADABLE, _same_start, SESSION_ID, _stamp, State, _text,
     Who)
 from sessions_pace import places_now
+from sessions_when import when_text
 from sessions_background import is_working
 from sessions_files import load_session_files, once_saved, project_limits, _reading, SessionFile
 from sessions_coordination import (
@@ -171,7 +173,7 @@ def _change_day(caller: Caller, coordinator: Coordinator, now: datetime, action:
         if prune:
             print(prune)
     elif action == 'pause':
-        print(f'Day paused until {_clock(day.paused_until)}: {day.pause_reason}. go and grant start nothing new until '
+        print(f'Day paused until {when_text(day.paused_until, now)}: {day.pause_reason}. go and grant start nothing new until '
               'then; day resume lifts it.')
     elif action == 'resume':
         print('Day resumed.')
@@ -392,7 +394,7 @@ def _grant_to(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     if day is None or not day.open:
         raise Refusal('No day is open: open one first (day open).')
     if count > 0 and day.paused_at(now):
-        raise Refusal(f'{_pause_text(day)}: no grants until then, or the user lifts it (day resume).')
+        raise Refusal(f'{_pause_text(day, now)}: no grants until then, or the user lifts it (day resume).')
     spent_share = past_share(caller.root, now) if count > 0 else None  # review F3: the share holds grant as advance
     if spent_share is not None:
         raise Refusal(SHARE_SPENT.format(share=spent_share))
@@ -458,6 +460,7 @@ def _grant_to(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     else:
         print(outside_grant_line(who.session_id, who.name, what, line)
               or f'{who.name} is cleared for {what}: {line}. Send it the handover now.')
+    once_saved(lambda: sessions_triage.grant_line(caller.root, directory, coordinator, who.session_id, who.name, now))
     once_saved(lambda: print_decisions(caller.root, env, _grant_words(caller.root, line)))  # never changes the grant
     return 0
 
@@ -621,7 +624,7 @@ def run_park(root: Path, env: Mapping[str, str], now: datetime, session: str | N
             else 'no grant to take back')
     print(f'Parked {who.name}: {took}' + (f', {", ".join(removed)} removed from the plan' if removed else '')
           + f'; no ready wake, nudge, place or grant until `park {_named(who)} --off`'
-          + (f' or {_clock(_stamp(moment))}' if moment is not None else '') + '.')
+          + (f' or {when_text(_stamp(moment), now)}' if moment is not None else '') + '.')
     return 0
 
 
@@ -634,7 +637,8 @@ def _park_lines(coordinator: Coordinator, directory: Directory, now: datetime) -
         if found is not None:
             names[found[0]] = row.name or row.short_id
     return [f'{names.get(key) or _text(stored[key].get("name")) or key[:8]}: by {park.by} since '
-            f'{_clock(_stamp(park.since))}' + (f', until {_clock(_stamp(park.until))}' if park.until is not None else '')
+            f'{when_text(_stamp(park.since), now)}'
+            + (f', until {when_text(_stamp(park.until), now)}' if park.until is not None else '')
             + f': {park.reason}' + ('' if key in names else ' (closed)') for key, park in standing.items()]
 
 

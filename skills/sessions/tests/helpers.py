@@ -322,6 +322,21 @@ def coordinator_file(root, holder, pid, proc_start, folder=None, **fields):
     return folder / '.claude' / 'session-roles' / store.DB_NAME
 
 
+def triaged(*session_ids, at=NOW):
+    """coordinator_file's `triage` field: a fresh stamp (`triage done` at `at`) for each session, all four by default.
+    For fixtures whose test is not about triage: no stamp = due (j478 T), and go, grant, jobs, backlog and the board
+    then put triage first."""
+    stamp = {'date': at.astimezone().date().isoformat(), 'at': sessions._stamp(at), 'count': 0}
+    return {session_id: dict(stamp) for session_id in session_ids or (SID_A, SID_B, SID_C, SID_D)}
+
+
+def stamp_triage(root, *session_ids, at=NOW, folder=None):
+    """triaged() written into the coordinator's record as it stands (the rest kept), as `triage done` writes it."""
+    with sessions._writing(folder or project(root)) as conn:
+        for session_id, stamp in triaged(*session_ids, at=at).items():
+            assert store.set_triage_stamp(conn, session_id, stamp['count'], stamp['date'], stamp['at'])
+
+
 def read_coordinator(root, folder=None):
     coordinator = sessions.load_coordinator(folder or project(root))
     return coordinator.data if coordinator is not None else None
@@ -382,7 +397,7 @@ def message_file(root, text):
 
 def add(root, sender, job='Fit the gun', text='The whole message.', env=None):
     return sessions.run_backlog(root, env or me(root), NOW, 'add', sender=sender, job=job,
-                                text_file=str(message_file(root, text)), state_of=alive)
+                                text_file=str(message_file(root, text)), state_of=alive, work=True)
 
 
 # -- the command line -----------------------------------------------------------------------------

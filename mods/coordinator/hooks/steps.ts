@@ -450,6 +450,9 @@ async function reopen($: EngineInterface, tick: Tick) {
   const now = await $.clock.now()
   const choice = reopenChoice(board, memory.reopens ?? {}, now)
   memory.reopens = choice.reopens
+  if (choice.held && choice.held !== memory.reopenHeld) await note($, `reopen held: ${choice.held}`)
+  if (choice.held) memory.reopenHeld = choice.held
+  else delete memory.reopenHeld
   const folder = `${await projectRoot($)}/.claude/session-roles/dashboard`
   const failed = JSON.stringify(choice.failed)
   const before = await $.fs.read(`${folder}/${REOPEN_FAILED}`).catch(() => null)

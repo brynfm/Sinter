@@ -29,7 +29,8 @@ Reference for readers (planning apps, report scripts). `sessions.py` is beside t
 
 ## Compatibility
 
-- `schema_version` is `2` (2 added `merges`, `merged_sessions`). It is this contract's version, unrelated to the
+- `schema_version` is `2` (2 added `merges`, `merged_sessions`; later in v2: `notes`, `job_links`,
+  `refused`). It is this contract's version, unrelated to the
   database's own.
 - Within v2: keys are only added, at the end of their object; values are only added to a set. A reader ignores
   unknown keys and accepts unknown values.
@@ -49,6 +50,9 @@ Reference for readers (planning apps, report scripts). `sessions.py` is beside t
 | `jobs` | list | | Job objects, by `id` ascending. |
 | `merges` | list | | Merge objects, by `id` ascending. |
 | `merged_sessions` | list | | Retired session names, oldest first. |
+| `notes` | list | | Note objects, by `id` ascending. |
+| `job_links` | list | | Link objects, oldest first. |
+| `refused` | list | | Refused objects, by `id` ascending. |
 
 ## Project object
 
@@ -204,6 +208,53 @@ One per retired name, whole whatever the flags. A name a later merge took over s
 | `target` | text or null | | The session that answers to it now: its stored name; null when unknown or unnamed. |
 | `merge_id` | int | | The merge object's `id` that retired it. |
 
+## notes, job_links, refused
+
+Whole whatever the flags. A note is a message filed as information, never a job; a link folds a replaced job under
+its new one or flags a possible repeat (a pair's state is its newest row); a refused row is a message turned away
+for having no label. A note's and a refused row's `title` and `text` hold message text, as a job's `text` does:
+text only (`--with-text`), cleaned.
+
+Note object:
+
+| Key | Type | Values | Meaning |
+|---|---|---|---|
+| `id` | int | | Never reused. |
+| `handle` | text | `n<id>` | |
+| `owner` | text or null | | The receiving session's stored name. |
+| `job` | int or null | | The job it is a note on; null when none or a job the export leaves out. |
+| `origin` | text | `queued`, `handover`, `notice` | How it arrived. |
+| `sender` | text or null | | The sender's stored name, else the name kept on the note; null when neither. |
+| `reason` | text | `label`, `into j<id>`, `relabelled`, `copy of j<id>`, `notice` | Why it is a note. |
+| `created_at` | stamp or null | | |
+| `read_at` | stamp or null | | Null = unread. |
+| `read_by` | text or null | | The reading session's stored name. |
+| `promoted` | int or null | | The job made from it. |
+| `title` | text | | Text only. |
+| `text` | text | | Text only. |
+
+Link object (a row naming a job the export leaves out is left out):
+
+| Key | Type | Values | Meaning |
+|---|---|---|---|
+| `job` | int | | `folds`, `unfolds`: the old job; `possible_repeat`, `not_repeat`: the new job. |
+| `other` | int | | `folds`, `unfolds`: the new job; `possible_repeat`, `not_repeat`: the earlier job. |
+| `kind` | text | `folds`, `unfolds`, `possible_repeat`, `not_repeat` | |
+| `at` | stamp or null | | |
+| `by` | text or null | | The writing session's stored name. |
+
+Refused object:
+
+| Key | Type | Values | Meaning |
+|---|---|---|---|
+| `id` | int | | Never reused. |
+| `target` | text or null | | The session it was sent to. |
+| `sender` | text or null | | The sender's stored name, else the name kept on the row; null when neither. |
+| `at` | stamp or null | | |
+| `resent` | int or null | | The job or note id a matching labelled resend filed; null = not resent. |
+| `title` | text | | Text only. |
+| `text` | text | | Text only. |
+
 ## Rules
 
 - Stamps are UTC `YYYY-MM-DDTHH:MM:SSZ`. A stored stamp that is empty or malformed prints null. Dates (`start`, `due`)
@@ -211,7 +262,8 @@ One per retired name, whole whatever the flags. A name a later merge took over s
 - A null stamp never matches `--since`.
 - Names (`lead`, `owner`, `name`, `target`, `party`) are the stored name or null. A stored name that is only the
   start of the session's id counts as none. No session or conversation ids are exported.
-- Text only keys (`due_why`, `docs`, `change`, `text`, `note`, `doing`, `stuck`, `wait`) appear only with
+- Text only keys (`due_why`, `docs`, `change`, `text`, `note`, `doing`, `stuck`, `wait`; a note's and a refused
+  row's `title`) appear only with
   `--with-text`, at the end of their object. All of them are cleaned: line breaks normalised; characters that could
   forge a line, hide text or reorder it dropped. Outside entries' titles are cleaned too. Other titles and names print
   as stored, and may hold such characters: do not assume they are clean. The line itself is always ASCII-escaped JSON.
@@ -219,7 +271,7 @@ One per retired name, whole whatever the flags. A name a later merge took over s
 ## History promise
 
 Job and project ids are never reused. Merged and dropped jobs are kept. History is never pruned. A test scans the
-skill for any `DELETE` on the jobs, job history, projects and project history tables.
+skill for any `DELETE` on the jobs, job history, projects, project history, notes, job links and refused tables.
 
 ## --since
 
@@ -228,8 +280,8 @@ An event filter, not a mirror.
 - `projects` always lists every project (or the `--project` one), whole.
 - `jobs` lists a job, whole, when any of these is at or after STAMP: `created_at`, `stage_at`, `closed_at`,
   `set_aside`, a history entry's `at`, a `waiting_on` item's `since`.
-- An edit with no stamp is not an event: a title, `after`, a phase alone, or a wait ending. A reader that needs a
-  mirror takes the full export.
+- An edit with no stamp is not an event: `after`, a phase alone, or a wait ending. A retitle writes a history entry
+  (`retitled from "<old>"`), so it is one. A reader that needs a mirror takes the full export.
 - A status line's `since` moves with every status write of its session, so a stuck job can be listed again with no
   change of its own.
 - Use: keep the last `as_of`, pass it back. The boundary second may repeat: dedupe by id.

@@ -9,9 +9,11 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 
+import sessions_fold  # beside this script: a job's folded jobs listed at pickup (j478)
 import sessions_gpu as gpu  # beside this script: the machine-wide GPU record (j272, spec D5b)
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
+import sessions_triage  # beside this script: triage first when due (j478 T)
 from sessions_store import Connection
 from sessions_base import (AGREEMENT, _clock, _line, NO_DAY_STARTS_MAX, process_state, Queued, Refusal, _stamp, State,
                            STOP, _unstuck, LINE_MAX, WriteFailed)
@@ -28,6 +30,7 @@ from sessions_handover import _job_ref, _write_own
 from sessions_mode import SHARE_SPENT
 from sessions_board import _caller_grant
 from sessions_park import Park, park_of
+from sessions_when import when_text
 
 # j438 (the user, 2026-10-21): every session at least thinks about the skills it has, for repeatable work. Told at each
 # new start; the session alone decides which fit, none included (never the coordinator). A resumed task was told once.
@@ -100,6 +103,8 @@ def run_go(root: Path, env: Mapping[str, str], now: datetime, task: str | None =
         if _waits_on(directory, sender, {caller.session_id} | ({mine.session_id} if mine is not None else set())):
             decision = go_decision(dataclasses.replace(facts, sender_waits=True), line, now)
             waiter = directory.display.get(directory.aliases.get(sender, sender), sender[:8])
+    if decision.kind in AFTER_TRIAGE and sessions_triage.caller_due(root, env, now, caller, state_of):  # reads only
+        decision = go_decision(dataclasses.replace(facts, triage_due=True), line, now)
     code = _claude_answer(root, caller, mine, previous, now, line, facts, decision, waiter,
                           lambda: _repository(root, env, now, caller))
     if unchecked is not None:
@@ -113,9 +118,10 @@ def run_go(root: Path, env: Mapping[str, str], now: datetime, task: str | None =
 # -- the decision both callers share (spec D3 [I5]): Claude go here, an Antigravity chat's in sessions_ag -------------
 
 GO_KINDS = ('dropped', 'held', 'gpu_held', 'paid_spend', 'no_coordinator', 'coordinator', 'started', 'parked',
-            'paused', 'sender_waits', 'share_spent', 'other_job', 'cleared', 'coordinator_gone', 'day_not_open',
+            'paused', 'sender_waits', 'share_spent', 'other_job', 'triage_first', 'cleared', 'coordinator_gone', 'day_not_open',
             'used_up_current', 'used_up', 'no_grant')  # go's rules, in the order they answer
 AFTER_SENDER = GO_KINDS[GO_KINDS.index('sender_waits') + 1:]  # answers a waiting sender overrides
+AFTER_TRIAGE = ('cleared',)  # j478 T, R14: the one answer a due triage replaces: work would start (a stop stands)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -128,7 +134,7 @@ class GoFacts:
     number: int | None = None  # the job go names; None: a --task line with no job
     project: int | None = None  # that job's project and how it closed (None: open, or none)
     closed_how: str | None = None
-    holds: tuple[tuple[int, str, str], ...] = ()  # the open jobs it comes after: (id, owner's name, stage)
+    holds: tuple[tuple[int | None, str, str], ...] = ()  # the open jobs it comes after: (id, owner's name, stage)
     share_spent: int | None = None  # past_share: the share used up, else None
     park: Park | None = None
     open_titles: Mapping[int, str] = dataclasses.field(default_factory=dict)  # the grant's named jobs still open
@@ -140,6 +146,7 @@ class GoFacts:
     gpu_kind: str | None = None  # the task's GPU need: engine or local
     gpu_stuck: str | None = None  # the stuck line a GPU stop writes; None: the caller's own engine step
     paid_spend: str | None = None  # j402 D4: a Pi session's wind-down stop text; None: no stop (Claude, AG)
+    triage_due: bool = False  # j478 T: the caller's own triage is due (Claude go only)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -157,7 +164,8 @@ def go_decision(facts: GoFacts, line: str, now: datetime) -> GoDecision:
     earlier are checked too), then a Pi session's paid spend at wind-down (j402 D4: today's started task goes on, no
     coordinator needed); a task started today spends nothing; a park before the pause
     (j55), the pause before a waiting sender; a grant's clearance before the coordinator running, the day open and
-    the grant used up (j168: naming the open current job started today)."""
+    the grant used up (j168: naming the open current job started today). A due triage (j478 T) replaces only the
+    clearance itself, after the share and the grant's other jobs (R14: never a stop, never a grant of its own)."""
     number = facts.number
     if number is not None and facts.closed_how == 'dropped':
         return GoDecision('dropped', STOP)
@@ -192,6 +200,8 @@ def go_decision(facts: GoFacts, line: str, now: datetime) -> GoDecision:
             return GoDecision('share_spent', STOP, left, named)
         if number is not None and named and number not in named:
             return GoDecision('other_job', STOP, left, named)
+        if facts.triage_due:  # j478 T, R14: replaces only a start; every stop above and below holds; nothing spent
+            return GoDecision('triage_first', STOP)
         return GoDecision('cleared', 0, left, named, _following(facts, named, day_id) if left > 1 else None)
     if not facts.coordinator_running:
         return GoDecision('coordinator_gone', STOP)
@@ -231,10 +241,11 @@ def go_facts(conn: Connection | None, coordinator: Coordinator | None, starts: t
     found = store.job(conn, number) if conn is not None and number is not None else None
     project = store.project(conn, found['project']) if conn is not None and found is not None \
         and found['project'] is not None else None
-    edges = sessions_projects.held(store.after_edges(conn)).get(number, []) \
+    edges = sessions_projects.held(store.after_edges(conn, for_display=True)).get(number, []) \
         if conn is not None and number is not None else []
     dropped = project is not None and project['closed_how'] == 'dropped'
-    holds = tuple((edge['after'], owner_of(edge['after_owner_id']), edge['after_stage']) for edge in edges) \
+    holds = tuple((None, '', '') if edge['after'] is None else
+                  (edge['after'], owner_of(edge['after_owner_id']), edge['after_stage']) for edge in edges) \
         if edges and not dropped else ()
     named = _granted_jobs(grant) if grant is not None else []
     jobs = [store.job(conn, job) for job in named] if conn is not None else []
@@ -411,7 +422,8 @@ def _claude_answer(root: Path, caller: Caller, mine: SessionFile | None, previou
         print(f'STOP: j{number} is in p{facts.project}, dropped. Ask the user: drop it (job j{number} drop) or unlink '
               f'it (job j{number} --project none).')
     elif kind == 'held':
-        targets = ', '.join(f'j{after} ({owner}, {stage})' for after, owner, stage in facts.holds)
+        targets = ', '.join('unavailable job' if after is None else f'j{after} ({owner}, {stage})'
+                            for after, owner, stage in facts.holds)
         print(f'STOP: j{number} comes after {targets}, still open. Start another task; to start it anyway, the user '
               f'says so and you run job j{number} current.')
     elif kind == 'gpu_held':
@@ -431,10 +443,12 @@ def _claude_answer(root: Path, caller: Caller, mine: SessionFile | None, previou
         print(f'Go (already started: {line}).')
     elif kind == 'parked' and facts.park is not None:  # j55: work the user asks for in its own window never runs go
         park = facts.park
-        print(f'Not cleared: parked since {_clock(_stamp(park.since))} ({park.reason}), by {park.by}. Your own '
+        print(f'Not cleared: parked since {when_text(_stamp(park.since), now)} ({park.reason}), by {park.by}. Your own '
               "user's requests go ahead.")
     elif kind == 'paused' and day is not None:  # before the cycle rule: a wait across a pause is accepted
-        print(f'{_pause_text(day)}: start nothing new; write your status line and stop.')
+        print(f'{_pause_text(day, now)}: start nothing new; write your status line and stop.')
+    elif kind == 'triage_first':  # j478 T: no start, no stuck line cleared: nothing written
+        print(sessions_triage.TRIAGE_FIRST)
     elif kind == 'sender_waits':
         _record_start(caller, mine, previous, now, day_id, line, 'wait')
         print(f'Go: {waiter} is waiting on this. {SKILLS_NUDGE}')
@@ -477,20 +491,24 @@ def _go_job(caller: Caller, mine: SessionFile | None, now: datetime, line: str, 
     """The current-job rules for a start that goes: the named job becomes current; a task with no current job
     resumes the set-aside job of that title, else starts a job at intake."""
     stamp = _stamp(now)
+    folded: list[str] = []  # pickup (spec S): a job made current lists its folded jobs
     with _writing(caller.root) as conn:
         key = _own_key(conn, caller, mine)
         if number is not None:
             found = store.job(conn, number)
             if found is not None and found['closed_at'] is None and found['owner'] == key:
                 store.make_current(conn, number, stamp)
-            return
-        if store.current_job(conn, key) is not None:
-            return
-        aside = next((job for job in store.open_jobs(conn, key) if job['set_aside'] and job['title'] == line), None)
-        if aside is not None:
+                folded = sessions_fold.pickup(conn, number)
+        elif store.current_job(conn, key) is not None:
+            pass
+        elif (aside := next((job for job in store.open_jobs(conn, key)
+                             if job['set_aside'] and job['title'] == line), None)) is not None:
             store.make_current(conn, aside['id'], stamp)
+            folded = sessions_fold.pickup(conn, aside['id'])
         else:
             store.new_job(conn, key, line, 'intake', stamp, 'command', current=True)
+    for each in folded:
+        print(each)
 
 
 GRANTED_JOB = re.compile(r'\bj([1-9][0-9]{0,8})\b')

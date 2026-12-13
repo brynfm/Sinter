@@ -14,10 +14,11 @@ import sessions
 import sessions_coordination
 import sessions_external as external
 import sessions_files
+import sessions_fold
 import sessions_go
 import sessions_outside
 from helpers import (NOW, SID_A, SID_B, SID_C, START, alive, cli, coordinated, coordinator_file, crew, me,
-                     patch_all, project, request, store, use_home)
+                     patch_all, project, request, store, triaged, use_home)
 from sessions_base import LINE_MAX, TEXT_MAX
 from sessions_mode import AUTONOMOUS
 from outside_cases import AG_CASE, harness  # noqa: F401 -- the fixture
@@ -58,7 +59,9 @@ def joined(harness, board, tmp_path, capsys):
 
 
 def opened(tmp_path, day=DAY, grants=None, **fields):
-    coordinator_file(tmp_path, SID_C, 102, START + 102, day=day, grants=grants or {}, **fields)
+    """The coordinator's record; each Claude session triaged (j478 T: the Claude side of go parity is not triage)."""
+    coordinator_file(tmp_path, SID_C, 102, START + 102, day=day, grants=grants or {},
+                     **{'triage': triaged(), **fields})
 
 
 def ag_env(harness, tmp_path):
@@ -159,7 +162,7 @@ def test_inbox_messages_then_jobs(harness, joined, tmp_path, capsys):
     with sessions._writing(joined) as conn:
         store.post_outbox(conn, harness.name(ROLE), SID_A, 'guns', 'Use the blue palette.', STAMP)
     assert sessions.run_queue(tmp_path, coordinator_env(tmp_path), NOW, harness.name(ROLE), job='Paint the hull',
-                              text='Two coats.', state_of=alive) == 0
+                              text='Two coats.', state_of=alive, work=True) == 0
     capsys.readouterr()
     assert ag(harness, tmp_path, 'inbox', '--peek') == 0
     peeked = capsys.readouterr().out
@@ -355,6 +358,23 @@ def test_done_own_started_job_only(harness, joined, tmp_path, capsys):
     assert ag(harness, tmp_path, 'done', f'j{started}') == 2  # closed: no open job of this row
 
 
+def test_done_unfolds_what_folded_under_it(harness, joined, tmp_path, capsys):
+    """j478 S: an outside done is no `job done`: the jobs folded under the closed one go back to the queue."""
+    old, new = ag_job(harness, joined, 'Map the hull'), ag_job(harness, joined, 'Test the hull')
+    with sessions._writing(joined) as conn:
+        assert sessions_fold.apply_replaces(conn, new, [old], store.key_of(conn, harness.row(CHAT_A)), False,
+                                            STAMP) == [f'j{old} folded under j{new}: Map the hull.']
+    opened(tmp_path, grants={harness.row(CHAT_A): ag_grant(harness, 1, f'j{new}')})
+    assert ag(harness, tmp_path, 'go', '--entry', f'j{new}') == 0
+    capsys.readouterr()
+    assert ag(harness, tmp_path, 'done', f'j{new}') == 0
+    assert f'j{old} back in the queue (unfolded: j{new} closed by outside done).' in capsys.readouterr().out
+    assert job_row(joined, old)['closed_at'] is None
+    with sessions._reading(joined) as conn:
+        assert sessions_fold.open_folds(conn) == {}
+        assert store.history(conn, old)[-1]['note'] == f'unfolded: j{new} closed by outside done'
+
+
 def test_done_prints_next_cleared(harness, joined, tmp_path, capsys):
     first, second = ag_job(harness, joined, 'Map the hull'), ag_job(harness, joined, 'Test the hull')
     opened(tmp_path, grants={harness.row(CHAT_A): ag_grant(harness, 2, f'j{first}, j{second}')})
@@ -402,7 +422,7 @@ def test_done_note_through_clear(harness, joined, tmp_path, capsys):
 
 def test_done_note_to_coordinator(harness, joined, tmp_path, capsys):
     assert sessions.run_queue(tmp_path, coordinator_env(tmp_path), NOW, harness.name(ROLE), job='Paint the hull',
-                              state_of=alive) == 0
+                              state_of=alive, work=True) == 0
     [number] = [row['id'] for row in _open_jobs(harness, joined)]
     assert sessions.run_grant(tmp_path, coordinator_env(tmp_path), NOW, harness.name(ROLE), 1, f'j{number}',
                               state_of=alive) == 0

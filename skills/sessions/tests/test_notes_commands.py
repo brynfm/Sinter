@@ -1,0 +1,299 @@
+"""j478 task 7 (spec P1 Reading notes, Unlabelled messages Record): `notes`, `note n<N>`, notes on a job, the unread
+line in backlog, jobs and status, the board's notesUnread and refused rows, the coordinator's needs line for a closed
+session's unread notes. Temp project only."""
+import json
+from datetime import timedelta
+
+import pytest
+
+import sessions
+import sessions_notes_store as notes_store
+from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated, coordinator_file, crew, jsonl,
+                     me, project, put_file, store, title, write_transcript)
+from sessions_base import _clock, _stamp, Refusal
+
+GUNS, SHIPS, TERRAIN = (SID_A, 100), (SID_B, 101), (SID_C, 102)  # terrain is the coordinator
+LONG = 'x' * 290 + 'TAILTAILTAIL' + 'y' * 100  # its first 300 characters end inside TAIL
+
+
+@pytest.fixture
+def crewed(tmp_path):
+    """guns (A, 100), ships (B, 101), terrain (C, 102) running; terrain the coordinator."""
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102)
+    return tmp_path
+
+
+def env(root, by):
+    sid, pid = by
+    return me(root, sid=sid, pid=pid)
+
+
+def queue(root, session, job, text=None, by=GUNS, **labels):
+    return sessions.run_queue(root, env(root, by), NOW, session, job=job, text=text, state_of=alive, **labels)
+
+
+def notes(root, by=SHIPS, all_=False, for_session=None, now=NOW):
+    return sessions.run_notes(root, env(root, by), now, all_, for_session, state_of=alive)
+
+
+def note(root, number, by=SHIPS):
+    return sessions.run_note(root, env(root, by), NOW, number)
+
+
+def rows(root):
+    with sessions._reading(project(root)) as conn:
+        return [dict(row) for row in conn.execute('SELECT * FROM notes ORDER BY id')] if conn is not None else []
+
+
+def key(root, sid):
+    with sessions._reading(project(root)) as conn:
+        return store.key_of(conn, sid)
+
+
+def own_job(root, sid, job_title):
+    with sessions._writing(project(root)) as conn:
+        return store.new_job(conn, store.party(conn, sid, None), job_title, 'intake', '2026-10-06T19:10:00Z',
+                             'command', False)
+
+
+def put_note(root, sid, note_title, at, text='Kept for you.', sender='guns'):
+    """A note for `sid` filed at `at`, as a labelled queue files it."""
+    with sessions._writing(project(root)) as conn:
+        return notes_store.add_note(conn, store.party(conn, sid, None), note_title, text, 'label', 'queued',
+                                    _stamp(at), origin_name=sender)
+
+
+def closed_ui(root):
+    """UI (SID_D): registered, its transcript kept, not running."""
+    write_transcript(root, SID_D, jsonl(title(SID_D, 'UI')))
+    put_file(root, SID_D, 'UI.')
+
+
+def board_json(root, by=TERRAIN):
+    environment = env(root, by)
+    caller = sessions.find_caller(root, environment)
+    directory = sessions.build_directory(root, environment, NOW, alive, caller=caller)
+    return sessions.board_data(root, caller, directory, sessions.load_session_files(caller.root), NOW, alive)
+
+
+def board_text(root, by=TERRAIN):
+    environment = env(root, by)
+    caller = sessions.find_caller(root, environment)
+    directory = sessions.build_directory(root, environment, NOW, alive, caller=caller)
+    return sessions.format_board(root, caller, directory, sessions.load_session_files(caller.root), NOW, alive)
+
+
+# -- notes, note n<N> --------------------------------------------------------------------------------------------
+
+def test_notes_lists_unread_and_marks_only_printed_read(crewed, capsys):
+    queue(crewed, 'ships', 'The build is green', text=LONG, note=True)
+    queue(crewed, 'ships', 'Docs moved', text='See the new folder.', note=True)
+    queue(crewed, 'guns', 'For guns', text='Not yours.', by=SHIPS, note=True)
+    capsys.readouterr()
+    assert notes(crewed) == 0
+    out = capsys.readouterr().out
+    assert 'n1 label from guns: The build is green' in out and 'n2 label from guns: Docs moved' in out
+    assert LONG[:300] in out and LONG[:301] not in out
+    assert 'sessions.py relabel n1 --work' in out and 'sessions.py relabel n2 --work' in out
+    assert 'For guns' not in out
+    found = rows(crewed)
+    assert [(row['id'], row['read_at'] is not None, row['read_by']) for row in found] == [
+        (1, True, key(crewed, SID_B)), (2, True, key(crewed, SID_B)), (3, False, None)]
+    queue(crewed, 'ships', 'Later one', text='After the read.', note=True)
+    assert rows(crewed)[3]['read_at'] is None  # filed after the read: still unread
+    capsys.readouterr()
+    assert notes(crewed) == 0
+    out = capsys.readouterr().out
+    assert 'n4 label from guns: Later one' in out and 'n1 ' not in out
+
+
+def test_notes_with_none_unread_says_so(crewed, capsys):
+    assert notes(crewed) == 0
+    assert capsys.readouterr().out == 'No unread notes (notes --all lists read ones).\n'
+
+
+def test_notes_all_shows_read(crewed, capsys):
+    queue(crewed, 'ships', 'The build is green', text='All tests pass.', note=True)
+    notes(crewed)
+    queue(crewed, 'ships', 'Docs moved', text='See the new folder.', note=True)
+    capsys.readouterr()
+    assert notes(crewed, all_=True) == 0
+    out = capsys.readouterr().out
+    assert 'n2 label from guns: Docs moved' in out
+    assert 'Read (last 50):' in out and 'n1 label from guns: The build is green' in out
+    assert out.index('n2 ') < out.index('Read (last 50):') < out.index('n1 ')
+    assert all(row['read_at'] is not None for row in rows(crewed))
+
+
+def test_note_shows_one_whole(crewed, capsys):
+    queue(crewed, 'ships', 'The build is green', text=LONG, note=True)
+    queue(crewed, 'ships', 'Docs moved', text='See the new folder.', note=True)
+    capsys.readouterr()
+    assert note(crewed, 1) == 0
+    out = capsys.readouterr().out
+    assert out.startswith('n1 label from guns: The build is green\n') and LONG in out and 'Docs moved' not in out
+    assert 'sessions.py relabel n1 --work' in out
+    assert [row['read_at'] is not None for row in rows(crewed)] == [True, False]
+
+
+def test_note_unknown_or_malformed_is_refused(crewed):
+    with pytest.raises(Refusal, match='There is no n9'):
+        note(crewed, 9)
+    with pytest.raises(Refusal, match="n<id>"):
+        sessions.note_number('j3')
+    assert sessions.note_number(' n12 ') == 12
+
+
+def test_note_of_another_session_is_shown_but_left_unread(crewed, capsys):
+    queue(crewed, 'ships', 'The build is green', text='All tests pass.', note=True)
+    capsys.readouterr()
+    assert note(crewed, 1, by=GUNS) == 0
+    assert 'All tests pass.' in capsys.readouterr().out
+    assert rows(crewed)[0]['read_at'] is None
+
+
+def test_job_show_lists_notes_on_it(crewed, capsys):
+    number = own_job(crewed, SID_B, 'Hull plating')
+    queue(crewed, 'ships', 'Use the thicker plate', text='3 mm.', into=number)
+    queue(crewed, 'ships', 'Unrelated', text='Elsewhere.', note=True)
+    capsys.readouterr()
+    assert sessions.run_job(crewed, env(crewed, SHIPS), NOW, [f'j{number}']) == 0
+    out = capsys.readouterr().out
+    assert f'Notes on j{number}:' in out and f'n1 into j{number} from guns: Use the thicker plate (unread)' in out
+    assert 'Unrelated' not in out
+
+
+# -- the unread line ---------------------------------------------------------------------------------------------
+
+def test_unread_line_in_backlog_jobs_status(crewed, capsys):
+    line = '2 unread notes (sessions.py notes)'
+    queue(crewed, 'ships', 'The build is green', text='All tests pass.', note=True)
+    queue(crewed, 'ships', 'Docs moved', text='See the new folder.', note=True)
+    capsys.readouterr()
+    ships = env(crewed, SHIPS)
+    sessions.run_backlog(crewed, ships, NOW, None)
+    assert line in capsys.readouterr().out.splitlines()
+    sessions.run_jobs(crewed, ships, NOW)
+    assert line in capsys.readouterr().out.splitlines()
+    sessions.run_status(crewed, ships, NOW, 'Hull work', None, None, state_of=alive)
+    assert line in capsys.readouterr().out.splitlines()
+    notes(crewed)
+    capsys.readouterr()
+    for run in (lambda: sessions.run_backlog(crewed, ships, NOW, None), lambda: sessions.run_jobs(crewed, ships, NOW),
+                lambda: sessions.run_status(crewed, ships, NOW, 'Hull work', None, None, state_of=alive)):
+        run()
+        assert 'unread notes' not in capsys.readouterr().out
+    sessions.run_jobs(crewed, env(crewed, GUNS), NOW)
+    assert 'unread notes' not in capsys.readouterr().out
+
+
+def test_notes_counted_across_a_clear(crewed, capsys):
+    put_note(crewed, SID_D, 'Before the clear', NOW - timedelta(hours=1))  # guns's former conversation
+    put_file(crewed, SID_A, 'Guns.', formerIds=[SID_D])
+    capsys.readouterr()
+    sessions.run_jobs(crewed, env(crewed, GUNS), NOW)
+    assert '1 unread notes (sessions.py notes)' in capsys.readouterr().out
+    assert next(row for row in board_json(crewed)['sessions'] if row['name'] == 'guns')['notesUnread'] == 1
+    assert notes(crewed, by=GUNS) == 0
+    assert 'Before the clear' in capsys.readouterr().out
+    assert rows(crewed)[0]['read_at'] is not None
+
+
+def test_forget_keeps_notes(crewed):
+    put_note(crewed, SID_D, 'Kept', NOW - timedelta(hours=1))
+    closed_ui(crewed)
+    sessions.run_forget(crewed, env(crewed, TERRAIN), NOW, 'UI', state_of=alive)
+    assert [row['title'] for row in rows(crewed)] == ['Kept']
+
+
+# -- coordinator: --for, the needs line ---------------------------------------------------------------------------
+
+def test_notes_for_refused_unless_coordinator(crewed):
+    closed_ui(crewed)
+    put_note(crewed, SID_D, 'For UI', NOW - timedelta(days=2))
+    with pytest.raises(Refusal, match="coordinator's"):
+        notes(crewed, by=GUNS, for_session='UI')
+    assert rows(crewed)[0]['read_at'] is None
+
+
+def test_notes_for_sets_read_by(crewed, capsys):
+    closed_ui(crewed)
+    put_note(crewed, SID_D, 'For UI', NOW - timedelta(days=2))
+    capsys.readouterr()
+    assert notes(crewed, by=TERRAIN, for_session='UI') == 0
+    assert 'n1 label from guns: For UI' in capsys.readouterr().out
+    [found] = rows(crewed)
+    assert found['read_at'] is not None and found['read_by'] == key(crewed, SID_C)
+
+
+def test_closed_session_unread_notes_reach_the_coordinator(crewed, capsys):
+    closed_ui(crewed)
+    put_note(crewed, SID_D, 'Old one', NOW - timedelta(days=2))
+    put_note(crewed, SID_D, 'New one', NOW - timedelta(hours=2))
+    capsys.readouterr()
+    assert sessions.run_advance(crewed, env(crewed, TERRAIN), NOW, state_of=alive) == 0
+    assert 'Needs you: notes: UI (closed) 2 unread: sessions.py notes --for UI' in capsys.readouterr().out.splitlines()
+    assert sessions.run_advance(crewed, env(crewed, TERRAIN), NOW, as_json=True, state_of=alive) == 0
+    needs = json.loads(capsys.readouterr().out)['needs']
+    assert {'sig': f'notes:{SID_D}:n1,n2', 'text': 'notes: UI (closed) 2 unread: sessions.py notes --for UI'} in needs
+
+
+def test_closed_session_notes_under_a_day_raise_no_need(crewed, capsys):
+    closed_ui(crewed)
+    put_note(crewed, SID_D, 'New one', NOW - timedelta(hours=2))
+    capsys.readouterr()
+    sessions.run_advance(crewed, env(crewed, TERRAIN), NOW, state_of=alive)
+    assert 'notes:' not in capsys.readouterr().out
+
+
+# -- the board ---------------------------------------------------------------------------------------------------
+
+def test_note_never_counts_as_ready_or_work(crewed):
+    queue(crewed, 'ships', 'The build is green', text='All tests pass.', note=True)
+    put_note(crewed, SID_C, 'For the coordinator', NOW - timedelta(hours=1), sender='ships')
+    closed_ui(crewed)
+    put_note(crewed, SID_D, 'For UI', NOW - timedelta(hours=1))
+    data = board_json(crewed)
+    ships = next(row for row in data['sessions'] if row['name'] == 'ships')
+    assert (ships['work'], ships['ready'], ships['notesUnread']) == (0, 0, 1)
+    assert data['coordinator']['notesUnread'] == 1
+    ui = next(item for item in data['closedBars'] if item['id'] == SID_D)
+    assert (ui['work'], ui['ready'], ui['openMe'], ui['notesUnread']) == (0, 0, False, 1)
+    assert all(item['id'] != SID_D for item in data['notRunning'])  # notes are no work: no closed entry
+    lines = board_text(crewed).splitlines()
+    assert '  1 unread notes' in lines[lines.index(next(line for line in lines if line.startswith('ships (')))
+                                       + 1:]
+    assert 'UI: closed' in lines and lines[lines.index('UI: closed') + 1] == '  1 unread notes'
+
+
+def test_board_lists_refused_24h_and_marks_resent(crewed):
+    with sessions._writing(project(crewed)) as conn:
+        notes_store.add_refused(conn, store.party(conn, SID_B, None), store.party(conn, SID_A, None), 'guns',
+                                'Too old', 'Gone.', _stamp(NOW - timedelta(hours=25)))
+    with pytest.raises(Refusal):
+        queue(crewed, 'ships', 'Fit the gun', text='Box reflex.')
+    with pytest.raises(Refusal):
+        queue(crewed, 'ships', 'Paint the hull', text='Grey.')
+    queue(crewed, 'ships', 'Fit the gun', text='Box reflex.', work=True)
+    refused = board_json(crewed)['refused']
+    at = _stamp(NOW)
+    assert refused == [{'sender': 'guns', 'target': 'ships', 'title': 'Fit the gun', 'at': at, 'resent': True},
+                       {'sender': 'guns', 'target': 'ships', 'title': 'Paint the hull', 'at': at, 'resent': False}]
+    lines = board_text(crewed).splitlines()
+    assert f'refused: {_clock(at)} resent | guns -> ships: Fit the gun' in lines
+    assert f'refused: {_clock(at)} | guns -> ships: Paint the hull' in lines
+    assert not any('Too old' in line for line in lines)
+    assert board_json(crewed, by=GUNS)['refused'] == []  # the coordinator's only
+    assert not any(line.startswith('refused: ') for line in board_text(crewed, by=GUNS).splitlines())
+
+
+def test_the_command_line_takes_notes_and_note(tmp_path, monkeypatch):
+    seen = []
+    monkeypatch.setattr(sessions, 'run_notes', lambda *args, **kwargs: seen.append(('notes', *args[3:])) or 0)
+    monkeypatch.setattr(sessions, 'run_note', lambda *args, **kwargs: seen.append(('note', *args[3:])) or 0)
+    assert cli(tmp_path, 'notes') == 0 and seen[-1] == ('notes', False, None)
+    assert cli(tmp_path, 'notes', '--all', '--for', 'UI') == 0 and seen[-1] == ('notes', True, 'UI')
+    assert cli(tmp_path, 'note', 'n12') == 0 and seen[-1] == ('note', 12)
+    assert cli(tmp_path, 'note', 'j12') == 2

@@ -24,7 +24,7 @@ import {
   answered, commandEvent, committedJob, compileGates, factCommand, factEvent, type JobEvent, toolEvent, withResult,
 } from './jobs.ts'
 import { iso, live, MIN, note, slashes } from './live.ts'
-import { PANE, PANE_COMMAND, PANE_TITLE, paneLines, paneSessionId } from './pane.ts'
+import { PANE, PANE_COMMAND, PANE_TITLE, paneLines, paneSessionId, parseHere } from './pane.ts'
 import { drawPane } from './panedraw.tsx'
 import {
   dialogRefusal, noteTyped, phoneAtTakeOver, questionAnswered, questionAsked, runSpoke, switchRemoteOn,
@@ -32,7 +32,7 @@ import {
 import { fromThePerson, isRemoteSurface, questionOf, toolQuestion } from './question.ts'
 import { AGENT_ANSWER_DENY, SPOKE_DENY, answersByAgent, runsSpoke } from './remote.ts'
 import { advancePlan, clearCarried, DONE_CUT_SHORT, holdRoutineDone, planOpen, readHeld } from './routinedone.ts'
-import { configFolder, EVENT_TIMEOUT_MS, projectRoot, readPid, runSessions } from './run.ts'
+import { configFolder, EVENT_TIMEOUT_MS, projectRoot, python, readPid, runSessions, sessionsScript } from './run.ts'
 import { screenShareOn } from './screenshareflag.ts'
 import { coldRefusal, filedNumber, jobLine, MERGED, parseReach } from './send.ts'
 import { isShellTool, SESSIONS_TOOL, sessionsCall, sessionsText } from './sessionstool.ts'
@@ -61,6 +61,31 @@ const DB_FILE = 'sessions.db'
 const REQUESTS_KEPT = 5
 const REQUESTS_RETRY_MS = MIN // after a failed `requests` run: not every beat
 const EVENT_RETRY_MS = 2_000
+
+// j478: the first prompt can beat the first tick, and a peer's board may be ten minutes old.
+// Capture both before the typed check or held digest can yield to a different caller.
+const noteCaller = ($: EngineInterface) => Promise.all([projectRoot($), $.session.id()])
+
+// A switch before the read leaves it due (undefined). Never run notes (it marks them read).
+const noteReminder = async ($: EngineInterface, caller: Awaited<ReturnType<typeof noteCaller>>) => {
+  const [root, id] = caller
+  const [currentRoot, currentId] = await noteCaller($)
+  if (currentRoot !== root || currentId !== id) return undefined
+  if (!root || !id || !(await $.fs.exists(`${root}/.claude/rules/sessions.md`))) return null
+  await readPid($)
+  if (!live.pid) return null
+  const ran = await $.process.run([python(), await sessionsScript($), 'here', '--json'], {
+    cwd: root, env: { CLAUDE_CODE_SESSION_ID: id, CLAUDE_PID: live.pid }, timeoutMs: 3_000,
+  })
+  if (ran.exitCode !== 0 || ran.isStdoutTruncated) return null
+  const here = parseHere(ran.stdout)
+  if (!here || typeof here.isCoordinator !== 'boolean') return null
+  const row = here.isCoordinator ? here.coordinator : here.session
+  const count = row?.notesUnread ?? 0
+  if (row?.id !== id || !Number.isSafeInteger(count) || count <= 0) return null
+  if (await projectRoot($) !== root || await $.session.id() !== id) return null
+  return `${count} unread notes (sessions.py notes)`
+}
 
 const readTheBoard: Step = async ($, tick) => {
   const ran = await runSessions($, ['board', '--json'])
@@ -356,13 +381,19 @@ const judgeSend = async ($: EngineInterface, e: { to: string; text: string }): P
   const job = jobLine(e.text, reach.handBack)
   if (reach.allow || reach.id === null || job === null) return null
   const filed = await sendRun($, ['queue', reach.id, `--job=${job}`, '--text-file', '-'], e.text)
-  const number = filedNumber(filed.exitCode, filed.stdout)
-  if (number === null) {
+  const filing = filedNumber(filed.exitCode, filed.stdout) ??
+    (filed.exitCode === 2 ? filedNumber(2, filed.stderr) : null)
+  if (filing === null) {
     await note($, `send not filed (exit ${filed.exitCode}): ${(filed.stdout + filed.stderr).trim().slice(0, 120)}`)
     return null
   }
-  await note($, `filed a message for ${reach.name ?? reach.id.slice(0, 8)} as j${number}: ${reach.why.startsWith(MERGED) ? reach.why : 'it is cold'}`)
-  return coldRefusal(reach, number, e.text.length)
+  const result = coldRefusal(reach, filing, e.text.length, filed.stdout)
+  const name = reach.name ?? reach.id.slice(0, 8)
+  const action = filing.kind === 'refused' ? `not filed for ${name}: no label`
+    : `filed a message for ${name} as ${filing.kind === 'note' ? 'n' : 'j'}${filing.id}: ${reach.why.startsWith(MERGED) ? reach.why : 'it is cold'}`
+  // A clock/log failure after filing must never turn into a second, live delivery.
+  await note($, action).catch(() => {})
+  return result
 }
 
 const ensureStarted = ($: EngineInterface) => {
@@ -388,9 +419,15 @@ export const register: Register = (on, options) => {
   live.nudge = options.nudge !== false
   live.paneOption = options.pane !== false
   live.holdDone = options.holdDone !== false
+  // A new start or accepted compact supersedes any read in flight. No count survives a prompt.
+  let notesDue: { state: 'due' | 'reading' | 'done' } | null = null
+  let notesStart = 0
   on('session.start', async ($, e, next) => {
+    const start = ++notesStart
+    notesDue = null
     // j74: `usage --fable`'s headless claude is no session of the user's: no tick, status line or tool there.
     if ((await $.env.get('SINTER_USAGE_PROBE')) === '1') return next(e)
+    if (start === notesStart) notesDue = { state: 'due' } // a slower probe cannot rearm a newer start
     ensureStarted($)
     refreshStatusLine($)
     registerSessionsTool($)
@@ -564,6 +601,7 @@ export const register: Register = (on, options) => {
   }).catch(($, e, next) => next(e))
 
   on('prompt.submit', async ($, e, next) => {
+    const due = notesDue
     if (e.origin?.kind === 'scheduled-trigger' && e.text.trim() === LOOP_TICK && (await beatsForCoordinator($))) {
       const now = await $.clock.now()
       if (live.loopToldAt !== null && now - live.loopToldAt < LOOP_TELL_MS) return { drop: LOOP_DROPPED }
@@ -576,6 +614,7 @@ export const register: Register = (on, options) => {
       live.loopToldAt = after
       return next({ ...e, text: LOOP_END })
     }
+    const caller = due?.state === 'due' && !e.command ? await noteCaller($).catch(() => null) : null
     if (fromThePerson(e)) {
       live.asked = null // `spoke` answers every turn's question
       await noteTyped($, e) // before any dialog of this turn asks for the stamp
@@ -585,20 +624,42 @@ export const register: Register = (on, options) => {
     // that re-writes the cache). Cleared only once that entry entered; one held meanwhile stays (by heldKey). The
     // coordinator's session only: the list is the project's, in the store every session of it reads.
     // j116 I7: a main-loop Fable line no tool result carried rides along too; one the prompt did not take waits.
-    if (e.command) return next(e)
+    if (e.command) {
+      const result = await next(e)
+      if (due && due === notesDue && result.drop === undefined && /^\/compact(?:\s|$)/.test(e.text.trim())) {
+        notesDue = { state: 'due' }
+      }
+      return result
+    }
     const held = live.dashboard === null ? [] : await readHeld($)
     const digest = held.length > 0 ? digestText(held) : null
+    let reminder: string | null = null
+    if (caller && due && due === notesDue && due.state === 'due') {
+      due.state = 'reading'
+      const line = await noteReminder($, caller).catch(() => null)
+      if (due === notesDue) {
+        if (line === undefined) due.state = 'due'
+        else if (line === null) due.state = 'done'
+        else reminder = line
+      }
+    }
     const fable = fableTake(FABLE_MAIN)
-    if (digest === null && fable.length === 0) return next(e)
+    if (digest === null && fable.length === 0 && reminder === null) return next(e)
     const keepFable = () => live.fableLines.set(FABLE_MAIN, [...fable, ...(live.fableLines.get(FABLE_MAIN) ?? [])])
     let result: Awaited<ReturnType<typeof next>>
     try {
-      result = await next({ ...e, context: [...(e.context ?? []), ...fable, ...(digest === null ? [] : [digest])] })
+      const context = [...(e.context ?? []), ...fable, ...(digest === null ? [] : [digest])]
+      if (reminder !== null) context.push(reminder)
+      result = await next({ ...e, context })
     } catch (error) {
+      if (due && reminder !== null) due.state = 'due'
       keepFable()
       throw error
     }
     const entered = result.drop === undefined ? result.context ?? [] : []
+    if (due && due === notesDue && reminder !== null) {
+      due.state = entered.includes(reminder) ? 'done' : 'due' // dropped or stripped: read afresh next time
+    }
     if (!fable.every(line => entered.includes(line))) keepFable()
     if (digest !== null && entered.includes(digest)) await clearCarried($, held)
     return result

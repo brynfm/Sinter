@@ -11,9 +11,10 @@ import sessions
 import sessions_gpu as gpu
 import sessions_store as store
 from helpers import (NOW, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, me, project,
-                     put_file, request, wait_on)
+                     put_file, request, triaged, wait_on)
 from sessions import State
 from sessions_mode import AUTONOMOUS
+from sessions_when import when_text  # j478 F4: a park or pause stamp's date when not today
 
 GOLDEN = Path(__file__).with_name('go_golden.json')
 DAY = {'id': '2026-10-06T09:00:00Z', 'closed': None, 'mode': 'normal', 'atOnce': 3, 'total': None}
@@ -25,9 +26,10 @@ CLOCKS = ('2026-10-06T19:30:00Z', PAUSED_UNTIL)  # local-time renderings: masked
 
 
 def paced(root, day=DAY, grants=None, **fields):
+    """Each session triaged (j478 T): the pinned answers are go's other rules."""
     crew(root)
     coordinated(root)
-    coordinator_file(root, SID_C, 102, START + 102, day=day, grants=grants or {}, **fields)
+    coordinator_file(root, SID_C, 102, START + 102, day=day, grants=grants or {}, **{'triage': triaged(), **fields})
 
 
 def go(root, task=None, entry=None, sid=SID_A, pid=100, states=None, needs=None):
@@ -181,8 +183,8 @@ STATES = {state.__name__: state for state in (
 
 
 def masked(text):
-    for stamp in CLOCKS:
-        text = text.replace(sessions._clock(stamp), f'<clock {stamp}>')
+    for stamp in CLOCKS:  # a park or pause stamp with its date first (when_text), then a bare clock
+        text = text.replace(when_text(stamp, NOW), f'<clock {stamp}>').replace(sessions._clock(stamp), f'<clock {stamp}>')
     return text
 
 

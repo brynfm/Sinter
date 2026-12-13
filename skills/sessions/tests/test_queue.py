@@ -7,7 +7,7 @@ import pytest
 
 import sessions
 from helpers import DECISION_HEADER, NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew, \
-    decision_note, jobs_of, me, project, put_file, read_file, request, wait_on, write_record
+    decision_note, jobs_of, me, project, put_file, read_file, request, triaged, wait_on, write_record
 
 
 def stamp(moment):
@@ -96,10 +96,11 @@ def test_every_coordinator_write_tidies_the_queue(tmp_path):
 # -- the queue command --------------------------------------------------------------------------------------------
 
 def coordinated_crew(root, **fields):
-    """guns, ships and terrain running here; terrain (process 102) is the coordinator."""
+    """guns, ships and terrain running here; terrain (process 102) is the coordinator; each triaged (j478 T: the
+    queue's answers, not triage first)."""
     crew(root)
     coordinated(root)
-    coordinator_file(root, SID_C, 102, START + 102, **fields)
+    coordinator_file(root, SID_C, 102, START + 102, **{'triage': triaged(), **fields})
 
 
 def queue(root, session, job=None, text=None, drop=None, sid=SID_C, pid=102):
@@ -110,7 +111,7 @@ def queue(root, session, job=None, text=None, drop=None, sid=SID_C, pid=102):
         path.write_text(text, encoding='utf-8')
         text_file = str(path)
     return sessions.run_queue(root, me(root, sid=sid, pid=pid), NOW, session, job=job, text_file=text_file,
-                              drop=drop, state_of=alive)
+                              drop=drop, state_of=alive, work=True)
 
 
 def held(root):
@@ -292,9 +293,9 @@ def test_a_closed_session_holding_only_queued_work_stays_in_view(tmp_path):
                                                              'currentJob': None, 'requests': [],
                                                              'queuedJobs': [{'id': 4, 'job': 'Settings tab',
                                                                              'queued': '2026-10-06T20:00:00Z'}],
-                                                             'openMe': False, 'work': 1, 'ready': 1,  # j161: gone
+                                                             'openMe': False, 'work': 1, 'ready': 1, 'toTriage': 0,  # j161: gone
                                                              'top': 'j4', 'topTitle': 'Settings tab',
-                                                             'triage': False,
+                                                             'triage': False, 'notesUnread': 0,
                                                              'transcriptGone': True, 'parent': None,
                                                              'opened': None}]
 
@@ -329,7 +330,7 @@ def test_queued_work_takes_its_text_from_standard_input(tmp_path, monkeypatch):
     text = 'The whole handover … · done.'
     monkeypatch.setattr('sys.stdin', io.TextIOWrapper(io.BytesIO(text.encode('utf-8')), encoding='cp1252'))
     assert sessions.run_queue(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'guns', job='Sights', text_file='-',
-                              state_of=alive) == 0
+                              state_of=alive, work=True) == 0
     assert held(tmp_path)['queue'][SID_A]['items'][0]['text'] == text
 
 
@@ -398,7 +399,7 @@ def test_standard_input_carries_the_rest_and_a_long_text_is_cut_like_a_handovers
     text = 'All of it … done.'
     monkeypatch.setattr('sys.stdin', io.TextIOWrapper(io.BytesIO(text.encode('utf-8')), encoding='cp1252'))
     assert sessions.run_queue(tmp_path, me(tmp_path, sid=SID_A, pid=100), NOW, 'ships', job='Sights', text_file='-',
-                              state_of=alive) == 0
+                              state_of=alive, work=True) == 0
     assert only_job(tmp_path)['text'] == text
     assert peer(tmp_path, 'ships', 'Long', text='x' * (sessions.TEXT_MAX + 5)) == 0
     long = next(row for row in jobs_of(tmp_path) if row['title'] == 'Long')
@@ -443,10 +444,10 @@ def test_a_trimmed_job_line_goes_on_top_before_the_text_is_cut(tmp_path):
 def test_queue_and_backlog_take_text(tmp_path):
     coordinated_crew(tmp_path)
     assert sessions.run_queue(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'guns', job='Sights',
-                              text='No file.', state_of=alive) == 0
+                              text='No file.', state_of=alive, work=True) == 0
     assert held(tmp_path)['queue'][SID_A]['items'][0]['text'] == 'No file.'
     assert sessions.run_queue(tmp_path, me(tmp_path, sid=SID_A, pid=100), NOW, 'ships', job='Hull',
-                              text='From a peer.', state_of=alive) == 0
+                              text='From a peer.', state_of=alive, work=True) == 0
     assert next(row for row in jobs_of(tmp_path) if row['owner_name'] == 'ships')['text'] == 'From a peer.'
     assert sessions.build_parser().parse_args(['queue', 'guns', '--job', 'x', '--text', 'a']).text == 'a'
     assert sessions.build_parser().parse_args(['backlog', 'add', '--from', 's', '--job', 'x', '--text', 'a']).text == 'a'

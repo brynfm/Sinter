@@ -42,11 +42,13 @@
   "fableMark": null,
   "work": 0,
   "ready": 0,
+  "toTriage": 0,
   "canClose": false,
   "startedAt": 1791309622527,
   "closeByCoordinator": false,
   "triage": false,
   "finishedUnseen": false,
+  "notesUnread": 0,
   "parent": null,
   "opened": null
  },
@@ -84,11 +86,13 @@
   "fableMark": null,
   "work": 0,
   "ready": 0,
+  "toTriage": 0,
   "canClose": false,
   "startedAt": 1791309622527,
   "closeByCoordinator": false,
   "triage": false,
   "finishedUnseen": true,
+  "notesUnread": 0,
   "parent": null,
   "opened": null
  }

@@ -11,7 +11,7 @@ import pytest
 import sessions
 import sessions_store as store
 import sessions_reopen
-from helpers import NOW, SID_A, SID_B, SID_C, SID_D, alive, jsonl, me, project, put_file, title, write_record, write_transcript
+from helpers import NOW, SID_A, SID_B, SID_C, SID_D, alive, answer, jsonl, me, project, put_file, title, write_record, write_transcript
 from sessions_base import (Refusal, FILES_DIR, REOPEN_CLAIMED_FILE, REOPEN_FAILED_FILE, REOPEN_FILE, REOPEN_REFUSED_FILE,
                            REOPEN_WAIT_MINUTES)
 from test_board_json import SID_E, board_json, closed_entry, bar, closed_session
@@ -79,6 +79,66 @@ def test_board_json_carries_the_reopen_fields(tmp_path):
     assert data['day']['room'] is True and data['day']['shareSpent'] is None
     ask(tmp_path)
     assert board_json(tmp_path, sid=SID_C, pid=102)['reopening'] == {'id': SID_D, 'at': '2026-10-06T20:00:00.000Z'}
+
+
+@pytest.mark.parametrize('hold', ['user', 'plain', 'two', 'other question', 'dependency', 'turn', 'later', 'blocked',
+                                  'folded', 'triage', 'answered'])
+def test_reopen_question_does_not_clear_a_planned_job(tmp_path, capsys, monkeypatch, hold):
+    import sessions_workload
+
+    setting(tmp_path, at_once=1)
+    question = 'Which sample?'
+    asks = [{'id': 1, 'run': '', 'why': 'Other?' if hold == 'other question' else question,
+             'at': '2026-10-06T19:50:00Z', 'turn': hold == 'turn', 'later': hold == 'later'}]
+    if hold == 'two':
+        asks.append({**asks[0], 'id': 2, 'why': 'Second?'})
+    line = status('panel', stuck=question, on='blocked' if hold == 'blocked' else 'user')
+    closed_session(tmp_path, status=status('panel') if hold == 'plain' else line, asks=asks, askLast=len(asks))
+    if hold == 'dependency':
+        with sessions._writing(project(tmp_path)) as conn:
+            store.set_after(conn, 4, [1])
+    plan(tmp_path, 'add', 'UI', 1, 'j4')
+    if hold == 'answered':
+        answer(tmp_path, SID_D)
+    # Inject the exclusions at the workload boundary. A live pending plan normally prevents automatic tagging.
+    if hold == 'folded':
+        monkeypatch.setattr(sessions_workload.sessions_fold, 'open_folds', lambda conn: {4: 1})
+    if hold == 'triage':
+        monkeypatch.setattr(sessions_workload.sessions_tagged, 'tagged_jobs',
+                            lambda conn, keys, *args: {4: NOW} if store.key_of(conn, SID_D) in keys else {})
+    data = board_json(tmp_path, sid=SID_C, pid=102)
+    if hold == 'answered':
+        assert data['planNotRunning'] == [{'item': 'p1', 'id': SID_D}] and 'reopenPlan' not in data
+        return
+    assert data['planNotRunning'] == []
+    eligible = hold in ('user', 'plain')
+    assert data['reopenPlan'] == [{'item': 'p1', 'id': SID_D, 'hold': 'user' if eligible else 'held'}]
+    assert bar(data, SID_D)['ready'] == 0 and bar(data, SID_D)['openMe'] is False
+    if eligible:
+        write_record(tmp_path, 103, SID_D)
+        assert advance(tmp_path, capsys, as_json=True)['sends'] == []
+    assert states(tmp_path) == [('p1', 'pending')]
+
+
+@pytest.mark.parametrize('answered', [False, True])
+def test_incomplete_clearance_never_reopens_or_receives_a_grant(tmp_path, capsys, answered):
+    setting(tmp_path, at_once=1)
+    question = 'Which sample?'
+    asks = [{'id': 1, 'run': '', 'why': question, 'at': '2026-10-06T19:50:00Z'}]
+    closed_session(tmp_path, status=status('panel', stuck=question, on='user'), asks=asks, askLast=1)
+    plan(tmp_path, 'add', 'UI', 1, 'j4')
+    with sessions._writing(project(tmp_path)) as conn:
+        conn.execute("UPDATE jobs SET origin='external', cleared_at='2026-10-06T19:59:00Z' WHERE id=4")
+    if answered:
+        answer(tmp_path, SID_D)
+    data = board_json(tmp_path, sid=SID_C, pid=102)
+    assert not data['planNotRunning']
+    assert all(item.get('hold') == 'held' for item in data.get('reopenPlan', []))
+    assert all(job['id'] != 4 for job in data['jobs'])
+    write_record(tmp_path, 103, SID_D)
+    result = advance(tmp_path, capsys, as_json=True)
+    assert result['sends'] == []
+    assert states(tmp_path) == [('p1', 'pending')]
 
 
 def test_board_json_room_false_past_the_share(tmp_path, monkeypatch):

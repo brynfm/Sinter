@@ -23,11 +23,20 @@ from typing import Any, Protocol
 import sessions_next as next_lines
 
 DB_NAME = 'sessions.db'
-SCHEMA_VERSION = 20
+SCHEMA_VERSION = 21
 BUSY_SECONDS = 5  # how long a statement waits on another process's write before it gives up (spec J8)
 BACKUPS_KEPT = 7
 CONVERSATION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')  # a queue key the coordinator could have written
 STAGES = ('intake', 'spec', 'plan', 'build', 'review', 'gates', 'done')  # a job's ladder (spec stage 2), in order
+# Admin history notes the store's writers use (j478 B): bookkeeping, never a restart of a job's untouched clock
+# (sessions_tagged.ADMIN_NOTES). Here, the lowest module, as sessions_base imports this one; sessions_base names them.
+NEW_NOTE = 'new'
+MOVED_TO = 'moved to {owner}'  # an outside row's open jobs to the session it joins (reown_open_jobs)
+MOVED_NOTE = 'moved'  # the same, no name given
+QUEUED_TO = 'queued to {name}'
+CLEARED_NOTE = 'cleared by the coordinator'  # outside work let in
+STAGE_2_NOTE = 'stage 2'  # the 2 -> 3 upgrade's one row per job
+CURRENT_NOTE = 'current'  # made its owner's current job (schema 21 on): started, never tagged to triage
 
 # Each session's newest rate-limit reading (stage 1b, J6): one row per session, its latest.
 _USAGE = """CREATE TABLE usage (
@@ -58,7 +67,8 @@ _JOB_STAGES = (
 _JOB_STAGES_FILL = (
     "UPDATE jobs SET stage = 'done' WHERE closed_how = 'done'",
     "UPDATE jobs SET stage_at = COALESCE(closed_at, NULLIF(created_at, ''), strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))",
-    "INSERT INTO job_history (job, stage, at, by, note) SELECT id, stage, stage_at, 'import', 'stage 2' FROM jobs",
+    f"INSERT INTO job_history (job, stage, at, by, note) SELECT id, stage, stage_at, 'import', '{STAGE_2_NOTE}' "
+    'FROM jobs',
 )
 
 # Stage 4: jobs remade (SQLite cannot alter a CHECK): origin `next`, `next_rank` = the place on its owner's next
@@ -371,6 +381,12 @@ _RELAYED_ANSWERS = ('CREATE TABLE IF NOT EXISTS relayed_answers (id INTEGER PRIM
                     'INTEGER, typed_after TEXT, shown_at TEXT)',)
 
 
+def _notes_tables(conn: Connection) -> None:
+    """Schema 21 (j478): notes, job_links, refused; their DDL and rows in sessions_notes_store (this file's budget)."""
+    import sessions_notes_store  # lazy: it imports this module
+    sessions_notes_store.create_tables(conn)
+
+
 # Steps taking version N to N + 1, in order: SQL text, or a callable taking the connection.
 UPGRADES: dict[int, tuple[str | Callable[[Connection], None], ...]] = {
     1: (_USAGE,), 2: (*_JOB_STAGES, *_JOB_STAGES_FILL), 3: (_rebuild_jobs, _list_status_lines), 4: _PROJECTS,
@@ -378,7 +394,7 @@ UPGRADES: dict[int, tuple[str | Callable[[Connection], None], ...]] = {
     11: _JOB_FACTS, 12: (_per_job_blocks,), 13: (_decisions,), 14: (_key_flag,), 15: (_ask_log,),
     16: (_rebuild_jobs_v17, *_INBOX), 17: _MERGES, 18: (_opened_columns,),
     # 19 -> 20 adds the opened columns again where missing: a database the j377 branch made at its own 19 lacks them
-    19: (_opened_columns, *_RELAYED_ANSWERS)}
+    19: (_opened_columns, *_RELAYED_ANSWERS), 20: (_notes_tables,)}
 
 
 class StoreError(Exception):
@@ -540,6 +556,7 @@ def create(conn: Connection) -> None:
         for statement in (*_INBOX, *_MERGES, *_RELAYED_ANSWERS):
             conn.execute(statement)
         _opened_columns(conn)
+        _notes_tables(conn)
         conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
 
 
@@ -609,7 +626,7 @@ def replace_with_retries(source: str | Path, target: Path) -> None:
             time.sleep(REPLACE_PAUSE_SECONDS)
 
 
-def _copy(conn: Connection, target: Path) -> None:
+def _copy(conn: Connection, target: Path, *, upgrade: bool = False) -> None:
     """Copy to `<target>.partial` (no backup glob matches it), check it, then rename onto `target`: a copy cut short
     never stands as a backup (review B-F7). On any failure the partial goes."""
     partial = target.with_name(target.name + '.partial')
@@ -619,6 +636,10 @@ def _copy(conn: Connection, target: Path) -> None:
             try:
                 conn.backup(copy)
                 verdict = copy.execute('PRAGMA quick_check').fetchone()[0]
+                if upgrade and verdict == 'ok':
+                    if copy.execute('PRAGMA user_version').fetchone()[0] != version(conn):
+                        raise StoreDamaged(conn.path, 'its pre-upgrade copy has the wrong schema version')
+                    verdict = copy.execute('PRAGMA integrity_check').fetchone()[0]
             finally:
                 copy.close()
         if verdict != 'ok':
@@ -629,15 +650,44 @@ def _copy(conn: Connection, target: Path) -> None:
             partial.unlink()
 
 
+def _same_backup(previous: Path, fresh: Path) -> bool:
+    """A retry can keep a byte-identical standalone copy without accumulating copies on repeated failures."""
+    if previous.is_symlink() or not previous.is_file():
+        return False
+    if any(os.path.lexists(str(previous) + suffix) for suffix in ('-journal', '-wal', '-shm')):
+        return False
+    with contextlib.suppress(OSError):
+        if previous.stat().st_nlink != 1:
+            return False
+        with previous.open('rb') as old, fresh.open('rb') as new:
+            while True:
+                chunk = new.read(131072)
+                if chunk != old.read(131072):
+                    return False
+                if not chunk:
+                    return True
+    return False
+
+
 def backup_before_upgrade(conn: Connection, folder: Path, today: str) -> Path:
-    """The copy before an upgrade rewrites a table (R43, R51): <folder>/backup/pre-v<N>-<today>.db, outside the
-    daily copies' prune, so kept. Only outside a transaction: a backup from a connection holding a write
-    transaction waits on itself for ever (measured: hung > 120 s)."""
-    target = folder / 'backup' / f'pre-v{SCHEMA_VERSION}-{today}.db'
-    if target.is_file():
-        return target  # P6: the first copy stands; a second process may copy after the first one's upgrade
-    target.parent.mkdir(parents=True, exist_ok=True)
-    _copy(conn, target)
+    """The caller holds BEGIN IMMEDIATE on a separate connection. Keep prior generations outside daily pruning."""
+    if conn.in_transaction:
+        raise StoreBusy(conn.path, 'pre-upgrade backup needs a separate idle reader')
+    base = folder / 'backup' / f'pre-v{SCHEMA_VERSION}-{today}.db'
+    base.parent.mkdir(parents=True, exist_ok=True)
+    previous: Path | None = None
+    target, number = base, 0
+    while any(os.path.lexists(str(target) + part + suffix) for part in ('', '.partial')
+              for suffix in ('', '-journal', '-wal', '-shm')):
+        previous = target
+        number += 1
+        target = base.with_name(f'{base.stem}-{number:04d}.db')
+    _copy(conn, target, upgrade=True)
+    if previous is not None and _same_backup(previous, target):
+        target.unlink()
+        target = previous
+    if target != base:
+        print(f'sessions.db: using backup/{target.name} for this upgrade, earlier copies kept', file=sys.stderr)
     return target
 
 
@@ -813,6 +863,8 @@ def _merge(conn: Connection, gone: int, into: int, stamp: str, carried_asks: Map
     for table in ('statuses', 'waits', 'starts', 'asks', 'ask_answers', 'usage', 'agents'):
         conn.execute(f'DELETE FROM {table} WHERE session = ?', (gone,))
     _opened().repoint_parents(conn, gone, into)  # j404: its children follow; its parent and state carry over
+    import sessions_notes_store  # lazy: it imports this module
+    sessions_notes_store.repoint_sessions(conn, gone, into)  # j478: notes, link writers, refused rows name `into`
     conn.execute('DELETE FROM sessions WHERE id = ?', (gone,))
 
 
@@ -831,7 +883,8 @@ def reown_open_jobs(conn: Connection, gone: int, into: int, stamp: str, owner_na
                      'AND closed_at IS NULL', (into, owner_name, gone))
         for number in moved:
             stage = conn.execute('SELECT stage FROM jobs WHERE id = ?', (number,)).fetchone()['stage']
-            _history(conn, number, stage, stamp, 'command', f'moved to {owner_name}' if owner_name else 'moved')
+            _history(conn, number, stage, stamp, 'command',
+                     MOVED_TO.format(owner=owner_name) if owner_name else MOVED_NOTE)
     return moved
 
 
@@ -874,21 +927,23 @@ def _sender_name(name: object, sender_id: object) -> str:
     return sender_id[:8] if isinstance(sender_id, str) else ''
 
 
-def _write_backlog(conn: Connection, key: int, entries: Iterable[Mapping], stamp: str) -> None:
-    """The backlog as the session's open handover jobs: an entry naming its job (`id`) keeps that job; one that
-    names none (a record from before the database) keeps a job matched by content, in order; a new one is a new job;
-    a job no longer listed is closed done (`backlog done`)."""
+def _write_backlog(conn: Connection, key: int, entries: Iterable[Mapping], stamp: str, closed: Iterable[int]) -> None:
+    """The backlog as the session's open handover jobs: an entry naming its job (`id`) keeps it, never makes one (closed
+    or moved since read: skipped, said on stderr); one naming none (pre-database) keeps a job matched by content, in
+    order, else is a new job. Only ids in `closed` close (`backlog done`); one left off the list stays open (spec W)."""
     jobs = conn.execute("SELECT id, origin_id, origin_name, title, text, created_at FROM jobs WHERE owner = ? "
-                        "AND origin = 'handover' AND closed_at IS NULL ORDER BY backlog_order, id", (key,)).fetchall()
+                        "AND origin = 'handover' AND closed_at IS NULL "
+                        f"AND {_VISIBLE_JOB} ORDER BY backlog_order, id", (key,)).fetchall()
     unclaimed = {job['id']: job for job in jobs}
     pending: list[tuple[int, Mapping]] = []
     for order, item in enumerate(entries):
-        number = item.get('id')
-        if isinstance(number, int) and not isinstance(number, bool) and number in unclaimed:
-            del unclaimed[number]
-            conn.execute('UPDATE jobs SET backlog_order = ? WHERE id = ?', (order, number))
-        else:
+        if not _queue_ids([item.get('id')]):
             pending.append((order, item))
+        elif item['id'] in unclaimed:
+            del unclaimed[item['id']]
+            conn.execute('UPDATE jobs SET backlog_order = ? WHERE id = ?', (order, item['id']))
+        else:  # a stale payload: a peer closed or moved it since; an INSERT would bring it back as a new job
+            print(f"j{item['id']} skipped: closed or moved since this backlog was read", file=sys.stderr)
     pool: dict[tuple, list[int]] = {}
     for job in unclaimed.values():
         pool.setdefault((job['origin_id'], _sender_name(job['origin_name'], job['origin_id']), job['title'],
@@ -898,9 +953,7 @@ def _write_backlog(conn: Connection, key: int, entries: Iterable[Mapping], stamp
         found = pool.get((item.get('fromId'), name, item.get('job') or '', item.get('text') or '',
                           item.get('received') or ''))
         if found:
-            number = found.pop(0)
-            del unclaimed[number]
-            conn.execute('UPDATE jobs SET backlog_order = ? WHERE id = ?', (order, number))
+            conn.execute('UPDATE jobs SET backlog_order = ? WHERE id = ?', (order, found.pop(0)))
             continue
         sender = party(conn, item['fromId'], item.get('from')) if isinstance(item.get('fromId'), str) else None
         received = item.get('received') or ''
@@ -910,8 +963,8 @@ def _write_backlog(conn: Connection, key: int, entries: Iterable[Mapping], stamp
                               (key, item.get('job') or '', item.get('text') or '', sender, item.get('fromId'), name,
                                received, order, received or stamp, item.get('project'),
                                item.get('phase'))).lastrowid  # P10: the link in the INSERT
-        _history(conn, number, 'intake', received or stamp, 'command', 'new')
-    for number in unclaimed:
+        _history(conn, number, 'intake', received or stamp, 'command', NEW_NOTE)
+    for number in sorted(set(_queue_ids(closed)) & {job['id'] for job in jobs}):
         close_job(conn, number, 'done', stamp, 'command')
 
 
@@ -921,14 +974,15 @@ def _queue_ids(numbers: Iterable[object]) -> list[int]:
 
 
 def write_session(conn: Connection, payload: Mapping, stamp: str, previous_id: str | None = None,
-                  absorbs: str | None = None, carried_asks: Mapping[int, int] | None = None) -> None:
+                  absorbs: str | None = None, carried_asks: Mapping[int, int] | None = None,
+                  closed: Iterable[int] = ()) -> None:
     """A session's payload (sessions.py's `_payload` shape) as rows, in the open write transaction; `stamp`: now,
     for the jobs it closes.
 
     `previous_id`: the id its conversation had before (/clear, a fork); that row takes the new id. `absorbs`: an
     adopted session's id, whose rows become this one's first, so its jobs keep their ids (spec J22);
     `carried_asks`: its ask ids -> their new ids here, for their answers. Ids in queueDone close those queued jobs
-    done."""
+    done; ids in `closed` (`backlog done`) close those handover jobs done, and no other handover job closes."""
     conversation_id = payload['sessionId']
     with classified(conn.path):
         key = _own_row(conn, conversation_id, previous_id, stamp)
@@ -980,11 +1034,11 @@ def write_session(conn: Connection, payload: Mapping, stamp: str, previous_id: s
                           1 if ask.get('atPc') else 0, ask.get('blocks'), 1 if ask.get('later') else 0))
         kept = ', '.join('?' * len(seen))  # an answer outlives the session's rewrites, not its ask
         conn.execute(f'DELETE FROM ask_answers WHERE session = ? AND id NOT IN ({kept})', (key, *seen))
-        _write_backlog(conn, key, payload.get('backlog') or [], stamp)
+        _write_backlog(conn, key, payload.get('backlog') or [], stamp, closed)
         if done:
             marks = ', '.join('?' * len(done))
-            for found in conn.execute(f"SELECT id FROM jobs WHERE (origin = 'queued' OR (origin = 'external' AND "
-                                      f'cleared_at IS NOT NULL AND owner = ?)) AND closed_at IS NULL AND id IN ({marks})',
+            for found in conn.execute("SELECT id FROM jobs WHERE (origin = 'queued' OR (origin = 'external' AND owner = ?)) "
+                                      f'AND {_VISIBLE_JOB} AND closed_at IS NULL AND id IN ({marks})',
                                       (key, *done)).fetchall():  # j58 Q2, R26: only its owner closes outside work
                 close_job(conn, found['id'], 'done', stamp, 'command')
 
@@ -1022,13 +1076,14 @@ def read_sessions(conn: Connection) -> list[dict]:
         asks = _grouped(conn.execute('SELECT * FROM asks ORDER BY session, id'), 'session')
         answers = {(row['session'], row['id']): row for row in conn.execute('SELECT * FROM ask_answers')}
         backlog = _grouped(conn.execute("SELECT * FROM jobs WHERE origin = 'handover' AND closed_at IS NULL "
-                                        'ORDER BY owner, backlog_order, id'), 'owner')
+                                        f'AND {_VISIBLE_JOB} ORDER BY owner, backlog_order, id'), 'owner')
         listed = _grouped(conn.execute('SELECT id, owner, title, origin FROM jobs WHERE next_rank IS NOT NULL '
                                        f'AND {_VISIBLE_JOB} ORDER BY owner, next_rank, id'), 'owner')
-        currents = {row['owner']: row['id'] for row in conn.execute('SELECT id, owner FROM jobs WHERE current = 1')}
+        currents = {row['owner']: row['id'] for row in conn.execute(
+            f'SELECT id, owner FROM jobs WHERE current = 1 AND {_VISIBLE_JOB}')}
         listed_at = {row['owner']: row['at'] for row in conn.execute(
             'SELECT jobs.owner, MAX(job_history.at) AS at FROM job_history JOIN jobs ON jobs.id = job_history.job '
-            'WHERE jobs.next_rank IS NOT NULL GROUP BY jobs.owner')}
+            f'WHERE jobs.next_rank IS NOT NULL AND {_VISIBLE_JOB} GROUP BY jobs.owner')}
     payloads = []
     for row in rows:
         key, status, wait = row['id'], statuses.get(row['id']), waits.get(row['id'])
@@ -1265,7 +1320,13 @@ def jobs_not_dropped(conn: Connection) -> list[sqlite3.Row]:
 _JOB_SELECT = 'SELECT jobs.*, sessions.conversation_id AS owner_id FROM jobs JOIN sessions ON sessions.id = jobs.owner'
 # j58: outside work stays out of every session and board listing until the coordinator clears it; the coordinator's
 # own reads of uncleared rows use their own query
-_VISIBLE_JOB = "(jobs.origin != 'external' OR jobs.cleared_at IS NOT NULL)"
+# Match both fields and the writer's UTC format. The outside hook mirrors this without importing the store.
+_VISIBLE_JOB = """(typeof(jobs.origin)='text' AND (
+    (jobs.origin COLLATE BINARY IN ('handover','queued','request','log','next')
+     AND jobs.cleared_at IS NULL AND jobs.cleared_by IS NULL)
+    OR (jobs.origin COLLATE BINARY='external' AND jobs.cleared_by COLLATE BINARY='coordinator'
+        AND typeof(jobs.cleared_at)='text' AND length(jobs.cleared_at)=20 AND jobs.cleared_at NOT GLOB '0000-*'
+        AND jobs.cleared_at COLLATE BINARY=strftime('%Y-%m-%dT%H:%M:%SZ',jobs.cleared_at,'+0 seconds'))))"""
 _SETTABLE = frozenset({'title', 'plan_file', 'plan_task', 'plan_done', 'plan_total'})
 
 
@@ -1284,21 +1345,29 @@ def _history(conn: Connection, job: int, stage: str, stamp: str, by: str, note: 
                  (job, stage, stamp, by, note))
 
 
+add_history = _history  # public name: command modules (sessions_fold) write a job's history row
+
+
 def _set_current_aside(conn: Connection, owner: int, stamp: str) -> None:
-    conn.execute('UPDATE jobs SET current = 0, set_aside = ? WHERE owner = ? AND current = 1', (stamp, owner))
+    # A stale hidden current must release the unique slot, without scheduling it for later promotion.
+    conn.execute(f'UPDATE jobs SET current = 0, set_aside = CASE WHEN {_VISIBLE_JOB} THEN ? ELSE set_aside END '
+                 'WHERE owner = ? AND current = 1', (stamp, owner))
 
 
-def _make_current_row(conn: Connection, number: int) -> None:
-    """A job becomes its owner's current job and leaves its next list, in one UPDATE (R44's CHECK)."""
+def _make_current_row(conn: Connection, number: int, stamp: str) -> None:
+    """A job becomes its owner's current job and leaves its next list, in one UPDATE (R44's CHECK); a CURRENT_NOTE
+    history row at its stage says it started (j478 B: never tagged to triage)."""
     conn.execute('UPDATE jobs SET current = 1, set_aside = NULL, next_rank = NULL WHERE id = ?', (number,))
+    stage = conn.execute('SELECT stage FROM jobs WHERE id = ?', (number,)).fetchone()['stage']
+    _history(conn, number, stage, stamp, 'command', CURRENT_NOTE)
 
 
-def _promote(conn: Connection, owner: int) -> None:
+def _promote(conn: Connection, owner: int, stamp: str) -> None:
     """The owner's newest set-aside open job becomes current (J12); none: no current job."""
     found = conn.execute('SELECT id FROM jobs WHERE owner = ? AND closed_at IS NULL AND set_aside IS NOT NULL '
-                         'ORDER BY set_aside DESC, id DESC LIMIT 1', (owner,)).fetchone()
+                         f'AND {_VISIBLE_JOB} ORDER BY set_aside DESC, id DESC LIMIT 1', (owner,)).fetchone()
     if found is not None:
-        _make_current_row(conn, found['id'])
+        _make_current_row(conn, found['id'], stamp)
 
 
 def job(conn: Connection, number: int) -> sqlite3.Row | None:
@@ -1336,7 +1405,10 @@ def new_job(conn: Connection, owner: int, title: str, stage: str, stamp: str, by
         number = conn.execute('INSERT INTO jobs (owner, title, text, origin, created_at, stage, stage_at, current) '
                               'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
                               (owner, title, text, origin, stamp, stage, stamp, int(current))).lastrowid
-        _history(conn, number, stage, stamp, by, 'new')
+        assert number is not None  # the INSERT made a row
+        _history(conn, number, stage, stamp, by, NEW_NOTE)
+        if current:
+            _history(conn, number, stage, stamp, 'command', CURRENT_NOTE)
     return number
 
 
@@ -1371,11 +1443,12 @@ def job_facts(conn: Connection, jobs: Iterable[int] | None = None) -> dict[int, 
 def make_current(conn: Connection, number: int, stamp: str) -> None:
     """The job becomes its owner's current job; the one before is set aside."""
     with classified(conn.path):
-        found = conn.execute('SELECT owner, current FROM jobs WHERE id = ?', (number,)).fetchone()
+        found = conn.execute(f'SELECT owner, current FROM jobs WHERE id = ? AND closed_at IS NULL '
+                             f'AND {_VISIBLE_JOB}', (number,)).fetchone()
         if found is None or found['current']:
             return
         _set_current_aside(conn, found['owner'], stamp)
-        _make_current_row(conn, number)
+        _make_current_row(conn, number, stamp)
 
 
 def set_stage(conn: Connection, number: int, stage: str, stamp: str, by: str, note: str = '') -> bool:
@@ -1443,15 +1516,17 @@ def close_job(conn: Connection, number: int, how: str, stamp: str, by: str, note
                      'set_aside = NULL, backlog_order = NULL, next_rank = NULL WHERE id = ?', (stamp, how, stage, stamp, number))
         _history(conn, number, stage, stamp, by, note or how)
         if found['current']:
-            _promote(conn, found['owner'])
+            _promote(conn, found['owner'], stamp)
 
 
-def reopen_job(conn: Connection, number: int, stamp: str, by: str) -> str:
-    """A closed job open again (CIDE #19), at its last stage before it closed, and its owner's current job; that
-    stage."""
+def reopen_job(conn: Connection, number: int, stamp: str, by: str, make_current: bool = True,
+               note: str = 'reopened') -> str:
+    """A closed job open again (CIDE #19), at its last stage before it closed, and its owner's current job (unless
+    `make_current` is False: a job reopened with the one it folds under, j478 S); that stage."""
     with classified(conn.path):
-        found = conn.execute('SELECT origin, cleared_at, closed_how FROM jobs WHERE id = ?', (number,)).fetchone()
-        if found is not None and found['origin'] == 'external' and found['cleared_at'] is None:
+        found = conn.execute(f'SELECT owner, origin, {_VISIBLE_JOB} AS visible, closed_how FROM jobs WHERE id = ?',
+                             (number,)).fetchone()
+        if found is not None and not found['visible']:
             raise ValueError(f'j{number} is outside work the coordinator has not cleared: never reopened')  # j58 R5
         if found is not None and found['origin'] == 'external' and found['closed_how'] == 'dropped':
             raise ValueError(f'j{number} is outside work that was dropped: never reopened')  # j58 R27
@@ -1459,8 +1534,10 @@ def reopen_job(conn: Connection, number: int, stamp: str, by: str) -> str:
         stage = next((row['stage'] for row in reversed(rows) if row['stage'] != 'done'), 'intake')
         conn.execute('UPDATE jobs SET closed_at = NULL, closed_how = NULL, stage = ?, stage_at = ? WHERE id = ?',
                      (stage, stamp, number))
-        _history(conn, number, stage, stamp, by, 'reopened')
-    make_current(conn, number, stamp)
+        _history(conn, number, stage, stamp, by, note)
+        if make_current and found is not None:  # closed, so never current: the one before set aside
+            _set_current_aside(conn, found['owner'], stamp)
+            _make_current_row(conn, number, stamp)
     return stage
 
 
@@ -1474,7 +1551,7 @@ def _after_targets(conn: Connection) -> set[int]:
 
 
 def set_next_list(conn: Connection, owner: int, entries: Iterable[tuple[int | None, str]], stamp: str, by: str,
-                  created: str | None = None, held: Collection[int] = ()
+                  created: str | None = None, held: Collection[int] = (), *, visible_only: bool = True
                   ) -> tuple[list[int], list[int], list[int], list[int]]:
     """The owner's next list (stage 4) as `entries` in order: (job id, title); id None = a new job of origin
     `next` at intake. A job listed before and not now leaves the list; one of origin `next` never started (not
@@ -1483,11 +1560,13 @@ def set_next_list(conn: Connection, owner: int, entries: Iterable[tuple[int | No
     job comes after it (P4) or it is in `held`, cleared by the coordinator: CIDE #10). A job kept so is looked at
     again each write, and drops at the first after its hold ends."""
     made = created or stamp
+    # Only the 3 -> 4 migration predates external work and its clearance columns.
+    visible = f' AND {_VISIBLE_JOB}' if visible_only else ''
     with classified(conn.path):
         before = [row['id'] for row in conn.execute(
             "SELECT id FROM jobs WHERE owner = ? AND (next_rank IS NOT NULL OR (origin = 'next' AND current = 0 AND "
-            'set_aside IS NULL AND closed_at IS NULL)) ORDER BY id', (owner,)).fetchall()]
-        conn.execute('UPDATE jobs SET next_rank = NULL WHERE owner = ? AND next_rank IS NOT NULL', (owner,))
+            f'set_aside IS NULL AND closed_at IS NULL)){visible} ORDER BY id', (owner,)).fetchall()]
+        conn.execute(f'UPDATE jobs SET next_rank = NULL WHERE owner = ? AND next_rank IS NOT NULL{visible}', (owner,))
         listed: list[int] = []
         new: list[int] = []
         for place, (number, title) in enumerate(entries):
@@ -1495,10 +1574,11 @@ def set_next_list(conn: Connection, owner: int, entries: Iterable[tuple[int | No
                 number = conn.execute("INSERT INTO jobs (owner, title, text, origin, created_at, stage, stage_at, "
                                       "next_rank) VALUES (?, ?, '', 'next', ?, 'intake', ?, ?)",
                                       (owner, title, made, made, place)).lastrowid
-                _history(conn, number, 'intake', made, by, 'new')
+                _history(conn, number, 'intake', made, by, NEW_NOTE)
                 new.append(number)
             else:
-                found = conn.execute('SELECT current, closed_at FROM jobs WHERE id = ?', (number,)).fetchone()
+                found = conn.execute(f'SELECT current, closed_at FROM jobs WHERE id = ? AND owner = ?{visible}',
+                                     (number, owner)).fetchone()
                 if found is None or found['current'] or found['closed_at'] is not None:
                     continue  # R44: never listed; resolve leaves it off, this guards a caller that did not
                 conn.execute('UPDATE jobs SET next_rank = ? WHERE id = ?', (place, number))
@@ -1528,7 +1608,8 @@ def import_next(conn: Connection, owner: int, lines: Iterable[str], at: str, sta
     upgrade (_list_status_lines), whose jobs have no cleared_at yet."""
     jobs = _open_jobs(conn, owner, visible_only)
     listing = next_lines.resolve(list(lines), jobs, strict=False)
-    set_next_list(conn, owner, zip(listing.ids, listing.titles), stamp, 'import', created=at or stamp)
+    set_next_list(conn, owner, zip(listing.ids, listing.titles), stamp, 'import', created=at or stamp,
+                  visible_only=visible_only)
     return list(listing.skipped) + [f'j{number} is current: left off' for number in listing.left_off]
 
 
@@ -1570,7 +1651,7 @@ def projects(conn: Connection, closed: bool, today: str) -> list[sqlite3.Row]:
     """Open projects, by id; `closed`: every one. Always also any closed at or after `today` (a stamp) and any closed
     one an open job still links (P5)."""
     where = ('1' if closed else 'projects.closed_at IS NULL OR projects.closed_at >= ? OR EXISTS (SELECT 1 FROM jobs '
-             'WHERE jobs.project = projects.id AND jobs.closed_at IS NULL)')
+             f'WHERE jobs.project = projects.id AND jobs.closed_at IS NULL AND {_VISIBLE_JOB})')
     with classified(conn.path):
         return conn.execute(f'{_PROJECT_SELECT} WHERE {where} ORDER BY projects.id',
                             () if closed else (today,)).fetchall()
@@ -1613,22 +1694,27 @@ def set_after(conn: Connection, number: int, afters: Iterable[int]) -> None:
         conn.executemany('INSERT INTO job_after (job, after) VALUES (?, ?)', [(number, after) for after in afters])
 
 
-def after_edges(conn: Connection) -> list[sqlite3.Row]:
-    """Every hold, with both jobs' state: a target closed long ago is still named (review I4)."""
+def after_edges(conn: Connection, *, for_display: bool = False) -> list[sqlite3.Row]:
+    """Keep every edge for scheduling and cycle checks. For display, an unavailable target retains only its
+    closure state, so it can hold the job without disclosing a handle, owner, stage or title."""
+    target = (f'LEFT JOIN (SELECT id, owner, stage, title FROM jobs WHERE {_VISIBLE_JOB}) AS target '
+              'ON target.id = job_after.after ' if for_display else '')
+    source = 'target' if for_display else 'prerequisite'
     with classified(conn.path):
         return conn.execute(
-            'SELECT job_after.job, held.closed_at AS job_closed_at, job_after.after, target.closed_at AS '
-            'after_closed_at, owner.conversation_id AS after_owner_id, target.stage AS after_stage, target.title AS '
-            'after_title FROM job_after '
-            'JOIN jobs AS held ON held.id = job_after.job JOIN jobs AS target ON target.id = job_after.after '
-            'JOIN sessions AS owner ON owner.id = target.owner ORDER BY job_after.job, job_after.after').fetchall()
+            f'SELECT job_after.job, held.closed_at AS job_closed_at, {source}.id AS after, '
+            'prerequisite.closed_at AS after_closed_at, owner.conversation_id AS after_owner_id, '
+            f'{source}.stage AS after_stage, {source}.title AS after_title FROM job_after '
+            'JOIN jobs AS held ON held.id = job_after.job JOIN jobs AS prerequisite ON prerequisite.id = job_after.after '
+            f'{target}LEFT JOIN sessions AS owner ON owner.id = {source}.owner '
+            'ORDER BY job_after.job, job_after.after').fetchall()
 
 
 def project_counts(conn: Connection) -> list[sqlite3.Row]:
-    """Linked jobs counted by project, phase and how closed (None: open); every linked job, whoever owns it."""
+    """Visible linked jobs counted by project, phase and how closed (None: open), whoever owns them."""
     with classified(conn.path):
         return conn.execute('SELECT project, phase, closed_how, COUNT(*) AS n FROM jobs WHERE project IS NOT NULL '
-                            'GROUP BY project, phase, closed_how').fetchall()
+                            f'AND {_VISIBLE_JOB} GROUP BY project, phase, closed_how').fetchall()
 
 
 def project_jobs(conn: Connection, number: int) -> list[sqlite3.Row]:
@@ -1662,7 +1748,7 @@ def board_jobs(conn: Connection, today: str, limit: int = 50) -> tuple[list[sqli
     `limit` closed (today's among them), by id; with each one's history, oldest row first. One read, so jobs and
     history agree."""
     where = ('(jobs.closed_at IS NULL OR jobs.closed_at >= ? OR jobs.id IN (SELECT id FROM jobs WHERE closed_at IS '
-             f'NOT NULL ORDER BY closed_at DESC, id DESC LIMIT ?)) AND {_VISIBLE_JOB}')
+             f'NOT NULL AND {_VISIBLE_JOB} ORDER BY closed_at DESC, id DESC LIMIT ?)) AND {_VISIBLE_JOB}')
     with classified(conn.path):
         rows = conn.execute(f'{_JOB_SELECT} WHERE {where} ORDER BY jobs.id', (today, limit)).fetchall()
         found: dict[int, list] = {}
@@ -1740,253 +1826,10 @@ def open_asks(conn: Connection) -> list[sqlite3.Row]:
                             'ORDER BY asks.at, asks.session, asks.id').fetchall()
 
 
-# -- the coordinator's record ------------------------------------------------------------------------------------
-
-def write_coordinator(conn: Connection, data: Mapping, stamp: str) -> list[int]:
-    """The coordinator's data (sessions.py's dict) in the open write transaction: one JSON value, its `queue` as
-    queued jobs keeping their queue ids (ruling R1). An open queued job the queue no longer lists is closed dropped
-    at `stamp`; an item some session lists in queueDone is written closed done. A queue key or holder no session
-    could have is skipped, as sessions.py's reader skips it. Returns the unlisted queued jobs kept open because an
-    open job comes after them (P4): such a job comes back in read_coordinator's queue and _tidied_queue drops it at
-    each save, kept again each time: stable, harmless."""
-    stored = {name: value for name, value in data.items() if name != 'queue'}
-    raw = data.get('queue')
-    queue = raw if isinstance(raw, Mapping) else {}
-    holder = data.get('holder')
-    holder = holder if isinstance(holder, str) and CONVERSATION_ID.fullmatch(holder) else None
-    with classified(conn.path):
-        conn.execute('INSERT OR REPLACE INTO coordinator (only, data) VALUES (1, ?)', (json.dumps(stored),))
-        finished = {number for row in conn.execute('SELECT queue_done FROM sessions')
-                    for number in json.loads(row['queue_done'])}
-        sender = party(conn, holder, None) if holder else None
-        listed: list[int] = []
-        for conversation_id, value in queue.items():
-            if not CONVERSATION_ID.fullmatch(str(conversation_id)) or not isinstance(value, Mapping):
-                continue
-            name = value.get('name') or conversation_id[:8]
-            owner = party(conn, conversation_id, name)
-            for entry in value.get('items') or []:
-                if not isinstance(entry, Mapping) or not _queue_ids([entry.get('id')]):
-                    continue
-                number = entry['id']
-                listed.append(number)
-                found = conn.execute('SELECT origin, closed_at, owner, current, stage FROM jobs WHERE id = ?',
-                                     (number,)).fetchone()
-                if found is None:
-                    closed = number in finished
-                    stage = 'done' if closed else 'intake'
-                    conn.execute("INSERT INTO jobs (id, owner, title, text, origin, origin_from, origin_id, "
-                                 "owner_name, created_at, closed_at, closed_how, stage, stage_at) "
-                                 "VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?, ?)",
-                                 (number, owner, entry.get('job') or '', entry.get('text') or '', sender, holder, name,
-                                  entry.get('queued') or '', stamp if closed else None, 'done' if closed else None,
-                                  stage, stamp))
-                    _history(conn, number, stage, stamp, 'command', 'new')
-                elif found['origin'] == 'external':
-                    continue  # j58 R1: outside work is never written back through the queue: owner, title, text kept
-                elif found['origin'] != 'queued':
-                    raise ValueError(f'queue id {number} is job {number}, which is not queued work (write the '
-                                     'coordinator before any backlog in a fixture)')
-                elif found['closed_at'] is None:
-                    if found['owner'] != owner:  # re-queued to another session: never its current job (one a session)
-                        conn.execute('UPDATE jobs SET current = 0, set_aside = NULL, next_rank = NULL WHERE id = ?', (number,))
-                        if found['current']:
-                            _promote(conn, found['owner'])
-                        _history(conn, number, found['stage'], stamp, 'command', f'queued to {name}')
-                    conn.execute('UPDATE jobs SET owner = ?, owner_name = ?, title = ?, text = ?, created_at = ? '
-                                 'WHERE id = ?', (owner, name, entry.get('job') or '', entry.get('text') or '',
-                                                 entry.get('queued') or '', number))
-        marks = ', '.join('?' * len(listed))
-        keep = f' AND id NOT IN ({marks})' if listed else ''
-        return _drop_queued(conn, conn.execute(f"SELECT id FROM jobs WHERE origin = 'queued' AND closed_at IS NULL"
-                                               f'{keep}', listed).fetchall(), stamp)
-
-
-def queue_work(conn: Connection, owner_id: str, owner_name: str, sender: int | None, sender_id: str,
-               sender_name: str, title: str, text: str, stamp: str) -> int:
-    """Work a session files for another (`queue` from a session that is not the coordinator, spec 2026-10-17 D3), in
-    the open write transaction: one queued job under the owner (keyed as the coordinator's queue keys it), its sender
-    the filing session (`sender`: its row; its id and name as read back by read_coordinator). The job's id is the
-    next the database gives, past every queue id (the coordinator's next passes it: sessions.py's _next_queue_id).
-    Never through write_coordinator, which names the coordinator as every new item's sender."""
-    with classified(conn.path):
-        owner = party(conn, owner_id, owner_name)
-        number = conn.execute("INSERT INTO jobs (owner, title, text, origin, origin_from, origin_id, origin_name, "
-                              "owner_name, created_at, stage, stage_at) "
-                              "VALUES (?, ?, ?, 'queued', ?, ?, ?, ?, ?, 'intake', ?)",
-                              (owner, title, text, sender, sender_id, _sender_name(sender_name, sender_id),
-                               owner_name, stamp, stamp)).lastrowid
-        assert number is not None  # the INSERT made a row
-        _history(conn, number, 'intake', stamp, 'command', 'new')
-    return number
-
-
-def add_external(conn: Connection, name: str, stamp: str) -> None:
-    """An outside harness name the coordinator lets file work (j58); a name already kept stays as it was."""
-    with classified(conn.path):
-        conn.execute('INSERT OR IGNORE INTO externals (name, added_at) VALUES (?, ?)', (name, stamp))
-
-
-def remove_external(conn: Connection, name: str) -> None:
-    """The name gone, with its unread replies: a name added again later never reads what was meant for this one."""
-    with classified(conn.path):
-        conn.execute('DELETE FROM externals WHERE name = ?', (name,))
-        conn.execute('DELETE FROM outbox WHERE to_name = ? AND read_at IS NULL', (name,))
-
-
-def externals(conn: Connection) -> list[str]:
-    with classified(conn.path):
-        return [row['name'] for row in conn.execute('SELECT name FROM externals ORDER BY name')]
-
-
-def file_external(conn: Connection, owner_row_id: int, name: str, title: str, text: str, stamp: str) -> int:
-    """Outside work for a session (j58), in the open write transaction: one job of origin `external` under the
-    owner's row, uncleared (no listing shows it until the coordinator clears it: _VISIBLE_JOB)."""
-    with classified(conn.path):
-        number = conn.execute("INSERT INTO jobs (owner, title, text, origin, origin_name, created_at, stage, stage_at) "
-                              "VALUES (?, ?, ?, 'external', ?, ?, 'intake', ?)",
-                              (owner_row_id, title, text, name, stamp, stamp)).lastrowid
-        assert number is not None  # the INSERT made a row
-        _history(conn, number, 'intake', stamp, 'command', 'new')
-    return number
-
-
-def open_external_count(conn: Connection, name: str | None) -> int:
-    """Open outside jobs, uncleared or cleared (spec D3: a clear frees no place under the caps; done or dropped
-    does): one name's, or the whole project's (None)."""
-    query = "SELECT COUNT(*) FROM jobs WHERE origin = 'external' AND closed_at IS NULL"
-    with classified(conn.path):
-        if name is None:
-            return conn.execute(query).fetchone()[0]
-        return conn.execute(f'{query} AND origin_name = ?', (name,)).fetchone()[0]
-
-
-def post_outbox(conn: Connection, to_name: str, from_session: str, from_name: str, text: str, stamp: str) -> int:
-    """A session's reply to an outside name (j58 T6), unread until that name's inbox reads it."""
-    with classified(conn.path):
-        number = conn.execute('INSERT INTO outbox (to_name, from_session, from_name, text, created_at) '
-                              'VALUES (?, ?, ?, ?, ?)', (to_name, from_session, from_name, text, stamp)).lastrowid
-        assert number is not None  # the INSERT made a row
-    return number
-
-
-def unread_outbox(conn: Connection, name: str) -> list[sqlite3.Row]:
-    """One outside name's unread replies, oldest first."""
-    with classified(conn.path):
-        return conn.execute('SELECT * FROM outbox WHERE to_name = ? AND read_at IS NULL ORDER BY id',
-                            (name,)).fetchall()
-
-
-def mark_read(conn: Connection, ids: Iterable[int], stamp: str) -> None:
-    """Stamp these replies read; only rows still unread are stamped (a read one keeps its first stamp)."""
-    with classified(conn.path):
-        conn.executemany('UPDATE outbox SET read_at = ? WHERE id = ? AND read_at IS NULL',
-                         [(stamp, number) for number in ids])
-
-
-def external_job(conn: Connection, number: int) -> sqlite3.Row | None:
-    """One outside job as the coordinator's verbs read it (external show|clear|drop, j58 R19), cleared or not, open or
-    closed, with its owner's session name and conversation id: their own query, past _VISIBLE_JOB. None for any
-    other id."""
-    with classified(conn.path):
-        return conn.execute('SELECT jobs.*, sessions.name AS session_name, sessions.conversation_id AS '
-                            'session_conversation FROM jobs JOIN sessions ON sessions.id = jobs.owner WHERE jobs.id = ? '
-                            "AND jobs.origin = 'external'", (number,)).fetchone()
-
-
-def uncleared_externals(conn: Connection) -> list[sqlite3.Row]:
-    """Open outside jobs the coordinator has not cleared, oldest first, with their owner's conversation id: the
-    board's own read for its clearing lines (j58 T5), past _VISIBLE_JOB; the board shows them only to the coordinator
-    and the user."""
-    with classified(conn.path):
-        return conn.execute('SELECT jobs.id, jobs.origin, jobs.origin_name, jobs.title, sessions.conversation_id AS '
-                            'owner_id, sessions.name AS session_name FROM jobs JOIN sessions ON sessions.id = jobs.owner '
-                            "WHERE jobs.origin = 'external' AND jobs.cleared_at IS NULL AND jobs.closed_at IS NULL "
-                            'ORDER BY jobs.id').fetchall()
-
-
-def clear_external(conn: Connection, number: int, stamp: str) -> bool:
-    """The coordinator clears an open uncleared outside job (j58): its target lists it from now on. False: no such row."""
-    with classified(conn.path):
-        found = conn.execute("SELECT stage FROM jobs WHERE id = ? AND origin = 'external' AND closed_at IS NULL "
-                             'AND cleared_at IS NULL', (number,)).fetchone()
-        if found is None:
-            return False
-        conn.execute("UPDATE jobs SET cleared_at = ?, cleared_by = 'coordinator' WHERE id = ?", (stamp, number))
-        _history(conn, number, found['stage'], stamp, 'command', 'cleared by the coordinator')
-        return True
-
-
-def drop_external(conn: Connection, number: int, stamp: str) -> bool:
-    """The coordinator drops an open outside job (j58), cleared or not: closed dropped, its name's place under the
-    cap free again. False: no such row."""
-    with classified(conn.path):
-        found = conn.execute("SELECT 1 FROM jobs WHERE id = ? AND origin = 'external' AND closed_at IS NULL",
-                             (number,)).fetchone()
-        if found is None:
-            return False
-        close_job(conn, number, 'dropped', stamp, 'command', 'dropped by the coordinator')
-        return True
-
-
-def _drop_queued(conn: Connection, rows: Iterable[sqlite3.Row], stamp: str) -> list[int]:
-    """Queued jobs the queue no longer holds, closed dropped; one an open job comes after kept open (P4)."""
-    targets, kept = _after_targets(conn), []
-    for found in rows:
-        if found['id'] in targets:
-            kept.append(found['id'])
-        else:
-            close_job(conn, found['id'], 'dropped', stamp, 'command')
-    return kept
-
-
-def read_coordinator(conn: Connection) -> dict | None:
-    """The coordinator's data as last written, its `queue` from the open queued jobs (by id, under each owner's
-    current conversation id), an item filed by a session carrying its `sender` {id, name}, and the open cleared outside
-    jobs carrying `external` (their outside name: j58 R1, the target's backlog reads them here; cleaned to one line as
-    at filing: the database is same-user writable); None when no session took the role."""
-    with classified(conn.path):
-        row = conn.execute('SELECT data FROM coordinator WHERE only = 1').fetchone()
-        if row is None:
-            return None
-        jobs = conn.execute('SELECT jobs.*, sessions.conversation_id FROM jobs JOIN sessions ON sessions.id = '
-                            "jobs.owner WHERE (jobs.origin = 'queued' OR (jobs.origin = 'external' AND "
-                            'jobs.cleared_at IS NOT NULL)) AND jobs.closed_at IS NULL ORDER BY jobs.id').fetchall()
-    data = json.loads(row['data'])
-    queue: dict[str, dict] = {}
-    for job in jobs:
-        held = queue.setdefault(job['conversation_id'], {'name': job['owner_name'], 'items': []})
-        held['items'].append({'id': job['id'], 'job': job['title'], 'text': job['text'], 'queued': job['created_at'],
-                              **({'external': ' '.join(sanitize(job['origin_name'] or '').split())}
-                                 if job['origin'] == 'external' else
-                                 {'sender': {'id': job['origin_id'], 'name': job['origin_name']}}
-                                 if job['origin_name'] and job['origin_id'] else {})})
-    if queue:
-        data['queue'] = queue
-    return data
-
-
-def set_triage_stamp(conn: Connection, owner: str, count: int, today: str) -> bool:
-    """j161 R7: `triage[owner] = {date: today, count}` in the coordinator's data, in the open write transaction (the
-    rest of the record, its holder and grants, untouched); stamps of other days go (they no longer count). False
-    when no session holds the role."""
-    with classified(conn.path):
-        row = conn.execute('SELECT data FROM coordinator WHERE only = 1').fetchone()
-        if row is None:
-            return False
-        data = json.loads(row['data'])
-        old = data.get('triage')
-        kept = {key: value for key, value in (old.items() if isinstance(old, dict) else ())
-                if isinstance(value, dict) and value.get('date') == today}
-        data['triage'] = {**kept, owner: {'date': today, 'count': count}}
-        conn.execute('UPDATE coordinator SET data = ? WHERE only = 1', (json.dumps(data),))
-        return True
-
-
-def delete_coordinator(conn: Connection, stamp: str) -> list[int]:
-    """No session holds the role: its record goes, and its queue with it (open queued jobs closed dropped, but an
-    after-target kept open: P4). Returns the kept ids."""
-    with classified(conn.path):
-        conn.execute('DELETE FROM coordinator')
-        return _drop_queued(conn, conn.execute("SELECT id FROM jobs WHERE origin = 'queued' AND closed_at IS NULL")
-                            .fetchall(), stamp)
+# The coordinator's record and outside work live in their own modules (j478: this file's line budget); re-exported
+# here so every caller keeps `store.<name>`. Last in the file: they import this module's names.
+from sessions_coordinator_store import (  # noqa: E402,F401
+    _drop_queued, delete_coordinator, queue_work, read_coordinator, set_triage_stamp, write_coordinator)
+from sessions_external_store import (  # noqa: E402,F401
+    add_external, clear_external, drop_external, external_job, externals, file_external, mark_read,
+    open_external_count, post_outbox, remove_external, uncleared_externals, unread_outbox)

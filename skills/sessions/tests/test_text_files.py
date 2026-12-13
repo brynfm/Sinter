@@ -29,12 +29,12 @@ def written(path, text='The whole handover.', encoding='utf-8'):
 
 def add(root, path):
     return sessions.run_backlog(root, me(root), NOW, 'add', sender='ships', job='Fit the gun', text_file=str(path),
-                                state_of=alive)
+                                state_of=alive, work=True)
 
 
 def queue(root, path, sid=SID_C, pid=102):
     return sessions.run_queue(root, me(root, sid=sid, pid=pid), NOW, 'ships', job='Sights', text_file=str(path),
-                              state_of=alive)
+                              state_of=alive, work=True)
 
 
 def coordinated_crew(root):

@@ -135,6 +135,69 @@ def test_after_clear_the_line_goes_and_the_job_carries_cleared_at(crewed, capsys
     assert job['clearedAt'] == STAMP
 
 
+@pytest.mark.parametrize('when,by', [
+    ('', None), (STAMP, None), (None, 'coordinator'), ('0000-01-01T00:00:00Z', 'coordinator'),
+    ('2026-02-29T00:00:00Z', 'coordinator'), ('2026-10-06T20:00:00+00:00', 'coordinator'),
+])
+def test_board_omits_partial_clearances_and_repeated_titles(crewed, capsys, when, by):
+    from helpers import put_file
+    put_file(crewed, SID_A, 'Queue owner')
+    bad = send(crewed, 'Hidden title' + NL + 'Hidden body')
+    good = send(crewed, 'Visible title' + NL + 'Visible body')
+    clear(crewed, good)
+    with sessions._writing(project(crewed)) as conn:
+        conn.execute('UPDATE jobs SET cleared_at=?, cleared_by=?, next_rank=0 WHERE id=?', (when, by, bad))
+        conn.execute('UPDATE jobs SET next_rank=1 WHERE id=?', (good,))
+        conn.execute('INSERT INTO job_after(job,after) VALUES (?,?)', (good, bad))
+    for who in (guns, coordinator, user):
+        data = board_json(crewed, who(crewed), capsys)
+        assert 'Hidden' not in json.dumps(data)
+        row = next(r for r in data['sessions'] if r['id'] == SID_A)
+        assert row['status']['nextJobs'] == [good] and row['status']['next'] == ['Visible title']
+        assert [item['id'] for item in row['queued']] == [good]
+        kept = next(job for job in data['jobs'] if job['id'] == good)
+        assert kept['held'] is True and kept['after'] == []  # still blocked, no hidden handle or owner
+        assert 'Visible body' in kept['text']
+    with sessions._writing(project(crewed)) as conn:
+        conn.execute("UPDATE jobs SET cleared_at=?, cleared_by='coordinator' WHERE id=?", (STAMP, bad))
+    shown = board_json(crewed, coordinator(crewed), capsys)
+    kept = next(job for job in shown['jobs'] if job['id'] == good)
+    assert kept['held'] and kept['after'] == [{'handle': f'j{bad}', 'owner': 'guns', 'open': True}]
+
+
+
+@pytest.mark.parametrize('when,by', [
+    ('', None), (STAMP, None), (None, 'coordinator'), ('0000-01-01T00:00:00Z', 'coordinator'),
+    ('2026-02-29T00:00:00Z', 'coordinator'), ('2026-10-06T20:00:00+00:00', 'coordinator'),
+    ('2026-10-06T24:00:00Z', 'coordinator'), (STAMP + chr(0), 'coordinator'),
+])
+def test_incomplete_clearance_never_reaches_workload_or_reopen(crewed, when, by):
+    import outside_hook_core
+    bad = send(crewed, 'Invalid outside row')
+    good = send(crewed, 'Cleared outside row')
+    clear(crewed, good)
+    with sessions._writing(project(crewed)) as conn:
+        conn.execute('UPDATE jobs SET cleared_at=?, cleared_by=? WHERE id=?', (when, by, bad))
+        owner = store.key_of(conn, SID_A)
+        assert store.job(conn, bad) is None
+        assert [r['id'] for r in store.open_jobs(conn, owner)] == [good]
+        assert [r['id'] for r in store.board_jobs(conn, STAMP)[0]] == [good]
+        assert [x['id'] for x in store.read_coordinator(conn)['queue'][SID_A]['items']] == [good]
+        assert [r['id'] for r in conn.execute(f'SELECT id FROM jobs WHERE {outside_hook_core._VISIBLE_JOB}')] == [good]
+        assert not store.clear_external(conn, bad, STAMP)
+        with pytest.raises(ValueError, match='never reopened'):
+            store.reopen_job(conn, bad, STAMP, 'command')
+
+
+def test_ordinary_job_with_an_external_clearance_is_not_runnable(crewed, capsys):
+    assert add(crewed, 'ships') == 0
+    inside = board_json(crewed, coordinator(crewed), capsys)['jobs'][0]['id']
+    with sessions._writing(project(crewed)) as conn:
+        conn.execute("UPDATE jobs SET cleared_at=?, cleared_by='coordinator' WHERE id=?", (STAMP, inside))
+        assert store.job(conn, inside) is None
+        assert not store.board_jobs(conn, STAMP)[0]
+
+
 def test_a_job_from_inside_carries_cleared_at_null(crewed, capsys):
     assert add(crewed, 'ships') == 0
     data = board_json(crewed, coordinator(crewed), capsys)

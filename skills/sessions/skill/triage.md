@@ -1,26 +1,29 @@
-# A triage turn
+# Triage your own list
 
-Read this when the coordinator grants you a triage turn ("triage your jobs: read triage.md"), or your board row shows
-`triage: NAME holds N open jobs (over M)`. `sessions.py` is the script in this folder, run as SKILL.md says.
+Read this when go, grant, `jobs` or `backlog` says `Triage first`. It comes about weekly (TRIAGE_DUE_DAYS,
+sessions_base.py), or sooner when one of your jobs is tagged or flagged. `sessions.py` is the script in this folder, run
+as SKILL.md says. Work the user asks for in your own window needs no go: triage never blocks it.
 
 ## 1. Your job
 
-Shrink your own open jobs to the real ones. A low `N ready` on the board = the coordinator grants the session earlier.
+Read your own list and decide each close yourself. Code tags, never closes: an intake job untouched UNTOUCHED_DAYS
+(sessions_base.py) is tagged to triage; the coordinator may flag one with a reason. Nothing closes until you name it.
+Keep the list to real jobs: the board's `N ready` counts them, and the coordinator grants by it.
 
 - **Your jobs only.** Never touch another session's job.
 - **A triage turn creates no jobs except by merge.** No new work, no re-planning; nothing built this turn.
-- **Little thought per job:** title, stage, history (`sessions.py job j<id>`). Never read code to judge one.
+- **Little thought per job:** its block in the list; `sessions.py job j<id>` for history. Never read code to judge one.
 
 ## 2. The turn
 
-1. `sessions.py jobs`: your open jobs, each with its stage.
-2. Finished (its work landed, commit made): `sessions.py job jN done`.
-3. Duplicates (same work as another of yours): `sessions.py job jN --merge jM` closes jN into jM.
-4. Dead (superseded, no longer wanted, nothing left to do): `sessions.py job jN drop --why "<reason>"`, one line; it
-   stays in the job's history.
-5. Intake jobs older than INTAKE_STALE_DAYS (sessions_base.py): never dropped silently. List them to the user, one
-   line each (`jN title, age`), and ask keep or drop. Their answer decides; nothing before it.
-6. Unsure about a job: leave it open.
-7. End: `sessions.py triage done`. It stamps today and your open-job count; the board raises triage again the next day,
-   or when the count rises well above it.
-8. Reply in a line: closed, merged, dropped, left for the user. Update your status line.
+1. `sessions.py triage`: tagged (`untouched D days`) and flagged (`flagged: why`) jobs first, then every open job with
+   its stage, age and first text lines; folded jobs under their job. `--hints` adds work landed and possible repeats
+   where known; your reading decides.
+2. Finished or not needed: `sessions.py triage close jN,jM --why "<reason>"` (`--done` when its work landed). Exactly
+   those close; the reason stays in each job's history; `job jN reopen` undoes it.
+3. Same work as another of yours: `sessions.py job jN --merge jM`.
+4. Still wanted: leave it open. A tagged one you keep: `sessions.py job jN keep --why "<reason>"`.
+5. Unsure: leave it open, or ask the user in one line.
+6. End: `sessions.py triage done`. It stamps now; triage is due again after TRIAGE_DUE_DAYS, or when a job is tagged
+   or flagged after the stamp. A tagged job left as is waits for the weekly read.
+7. Reply in a line: closed, merged, kept, left. Then run go again for your task.

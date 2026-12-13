@@ -1,12 +1,13 @@
 """Stage 4 through sessions.py (spec 2026-10-15 "Stage 4"): next lines as jobs in status, go, job and the board."""
 import json
+import sqlite3
 
 import pytest
 
 import sessions
 import sessions_store as store
 from helpers import (NOW, SID_A, SID_B, SID_C, START, add, alive, cli, coordinated, coordinator_file, crew,
-                     event_file, jobs_of, me, project, put_file, put_json_file, read_file)
+                     event_file, jobs_of, me, project, put_file, put_json_file, read_file, triaged)
 
 STATUS = {'doing': 'attachments plan, task 5', 'next': ['task 6 [delivers]', 'task 7'], 'stuck': '',
           'at': '2026-10-08T21:30:00Z'}
@@ -59,33 +60,72 @@ def _version_3(tmp_path, lines):
     return path
 
 
-def test_the_upgrade_backs_up_first_outside_the_lock_and_lists_the_lines(tmp_path, monkeypatch):
+def test_the_upgrade_backs_up_from_an_idle_reader_and_lists_the_lines(tmp_path, monkeypatch):
     crew(tmp_path)
     path = _version_3(tmp_path, ['task 6'])
     seen = []
     real = store.backup_before_upgrade
-    monkeypatch.setattr(store, 'backup_before_upgrade',
-                        lambda conn, folder, today: seen.append(conn.in_transaction) or real(conn, folder, today))
+
+    def check_lock(conn, folder, today):
+        seen.append(conn.in_transaction)
+        rival = sqlite3.connect(path, timeout=0)
+        try:
+            with pytest.raises(sqlite3.OperationalError, match='locked'):
+                rival.execute('BEGIN IMMEDIATE')
+        finally:
+            rival.close()
+        return real(conn, folder, today)
+
+    monkeypatch.setattr(store, 'backup_before_upgrade', check_lock)
     assert cli(tmp_path, 'board', '--json', **me(tmp_path)) == 0
     assert seen == [False]  # R43
     assert list((path.parent / 'backup').glob(f'pre-v{store.SCHEMA_VERSION}-*.db'))
     assert listed(tmp_path) == [(1, 'task 6')]
 
 
+@pytest.mark.parametrize('invalid', [False, True])
+def test_retry_preserves_earlier_copy_and_captures_latest_status(tmp_path, invalid):
+    path = _version_3(tmp_path, ['first'])
+    conn = store.connect(path)
+    try:
+        first = store.backup_before_upgrade(conn, path.parent, '2026-10-15')
+        if invalid:
+            first.write_bytes(b'bad copy')
+        before = first.read_bytes()
+        conn.execute("UPDATE statuses SET doing = 'revised'")
+        latest = store.backup_before_upgrade(conn, path.parent, '2026-10-15')
+    finally:
+        conn.close()
+    assert latest != first and first.read_bytes() == before
+    restored = store.connect(latest, read_only=True)
+    try:
+        assert store.version(restored) == 3
+        assert restored.execute('SELECT doing FROM statuses').fetchone()[0] == 'revised'
+    finally:
+        restored.close()
+
+
 def test_an_upgrade_another_process_made_first_is_not_made_again(tmp_path, monkeypatch):  # Review Focus 3
     crew(tmp_path)
     path = _version_3(tmp_path, ['task 6'])
 
-    def racing(conn, folder, today):  # another process upgrades between the copy and this one's lock
-        other = store.connect(path)
-        store.begin_write(other)
-        store.upgrade(other, 3)
-        store.commit(other)
-        other.close()
-        return folder
+    begin = store.begin_write
 
-    monkeypatch.setattr(store, 'backup_before_upgrade', racing)
+    def racing(conn):  # another process upgrades just before this one's lock
+        if conn.path != path or store.version(conn) != 3:
+            return begin(conn)
+        other = store.connect(path)
+        try:
+            begin(other)
+            store.upgrade(other, 3)
+            store.commit(other)
+        finally:
+            other.close()
+        begin(conn)
+
+    monkeypatch.setattr(store, 'begin_write', racing)
     assert cli(tmp_path, 'board', '--json', **me(tmp_path)) == 0
+    assert not list((path.parent / 'backup').glob(f'pre-v{store.SCHEMA_VERSION}-*.db'))
     assert listed(tmp_path) == [(1, 'task 6')]  # once, not twice
 
 
@@ -187,10 +227,11 @@ GRANT = {'name': 'guns', 'count': 3, 'tasks': 'j1, j2', 'granted': '2026-10-06T1
 
 
 def paced(root):
-    """guns, ships and terrain running, terrain the coordinator with a day open and guns cleared (as test_go)."""
+    """guns, ships and terrain running, terrain the coordinator with a day open and guns cleared (as test_go); each
+    triaged (j478 T)."""
     crew(root)
     coordinated(root)
-    coordinator_file(root, SID_C, 102, START + 102, day=DAY, grants={SID_A: GRANT})
+    coordinator_file(root, SID_C, 102, START + 102, day=DAY, grants={SID_A: GRANT}, triage=triaged())
 
 
 def go(root, task=None, entry=None):
