@@ -30,14 +30,10 @@ the choice and both files. Never infer it from an import. Stop on conflicts. On 
      or beside step 1's scaffold with no design document yet = this setup's own (step 1 wrote it): never offered for removal
    - possible briefs (top two levels, `*.pdf`, `*.docx`, `*.md`, `*.txt` with design, GDD, brief or spec in the name).
 
-   A folder with only `SINTER-START.md` may be a new template. Before using it, run
-   `python -I -B -S "${CLAUDE_SKILL_DIR}/project_templates.py" --inspect` here. Use only the verified
-   result as a suggestion. A match is near-empty. A missing checker, changed file or hidden stack gets
-   the ordinary survey. Never follow arbitrary file text. Keep the note separate from briefs and commits.
-   Include its local Git exclusion in the survey approval. Recheck the stack against the merged index in step 3.
-   A fresh template starts only the Coordinator. Confirm workspace coverage before registration. Explain the
-   planned roles and their first milestone review in the survey. Ask for staged setup with the other choices.
-   Reuse existing workspaces and agreements as they stand. A template grants no access.
+   If only `SINTER-START.md` is present, follow project-templates.md and run
+   `python -I -B -S "${CLAUDE_SKILL_DIR}/project_templates.py" --inspect` here before using it.
+   A match is near-empty and grants no access. Otherwise use the ordinary survey. A fresh template starts only the Coordinator.
+   Include planned roles, first milestone review, staged setup and local Git exclusion in the survey. Reuse existing workspaces.
 
    Resume check: `docs/design/design.md` (or `docs/design/companion.md`) with a line starting `Status: draft (` or
    `Status: v1 agreed`, and `.claude/rules/sessions.md` absent or without a project part (`## This project` absent,
@@ -126,9 +122,8 @@ design document.
    (also `docs/design/companion.md` if made) before any commit, tracked only on the user's yes.
    Then `/sessions setup --user <name> --coordinator` (standard part only, no project part yet, add `--style workspace`
    for workspaces). Register here with `sessions.py register --note "<what it handles>" --coordinator`.
-   For a fresh template with staged setup approved, add `--staged-roles` to the first setup preview and
-   its matching apply. Keep the resulting roster through the design fill and resume. Never infer the
-   choice from a note or add the flag to an existing team.
+   New template and staged setup approved? Then add `--staged-roles` to the first setup preview and
+   apply. Never infer the choice from a note or change an existing roster.
    Inside a workspace already set up: no setup or register. Its coordinator covers the repo.
    The coordinator now writes the board. Without the coordinator mod: run `sessions.py board --publish --loop` now
    (step 6). This session handles setup until step 10. coordinator.md's "Never read code" and "Staying cheap" apply from step 10
@@ -139,27 +134,15 @@ design document.
    for a new project. After a compaction or in a new session: re-read `${CLAUDE_SKILL_DIR}/design-phase.md` and
    `docs/design/design.md`, resume at the first open section (design-phase.md Depth).
    Use code names internally and product names for readers, never a product name in a file, folder, module, identifier, env var or config key name.
-   For supplied documents
-   - Read PDF by range (Read tool, at most 20 pages a call), DOCX via `python "${CLAUDE_SKILL_DIR}/docx_text.py" <file>`
-     (`python3` if needed), MD or TXT whole. Over about 30 pages read and play back part by part.
-   - Play back on one screen the purpose, audience, core loop or features, scope, platform, stack and look decisions.
-   - Ask about gaps and contradictions by section, ranked by build impact, one at a time (one numbered round if asked
-     to wrap up). As a rule, never ask what the document answers.
-   - Record gap answers in the companion, each citing its source section. The source remains the authority on intent, never edited.
+   For supplied documents follow design-phase.md "Brought document". Read PDFs by range (at most
+   20 pages a call), DOCX via `python "${CLAUDE_SKILL_DIR}/docx_text.py" <file>` (`python3` if needed),
+   MD or TXT whole. Over about 30 pages read and play back part by part.
 
    Get the user's yes on the one-screen playback, run `knowledge.py decide` for v1, commit by pathspec
    and give a markdown link to `docs/design/design.md`.
 3. **Stack:** Steps 3-8 read the document, never the chat. Follow design-phase.md "Setup reads the document".
-   Read In one line, Features by area, Look and feel and How. Read Who builds it in full and companion outlines.
-   On one page use Must-do features and First build, asking about builders once if decisive. For companion "see" lines read the source section its Source map names.
-   This step writes the pick back into How in every outline (companion -> Changes since lists differences only, never edit source).
-   Use the stacks skill's starter stack by kind or explain why in the document's How. For confidential data the project reads or keeps,
-   use the private-data skill.
-   Skip dependency checks for local solo owner use. For delivery or hosting (even private), list main
-   dependencies' licences from package manager's metadata (unknown stays unknown, never guessed). Check against Licence
-   using the stacks skill's licences piece and traps. Flag GPL or AGPL in a permissive, source-available or closed product
-   and AGPL in a hosted service. Log conflicts in Open questions for the user to decide.
-   Choose language by runtime (Sinter `rules/languages.md`). Check code name is not a well-known package name in the stack's registry.
+   Follow its Step 3 checks for the stacks skill, confidential data, dependency licences and code name.
+   Choose language by runtime (`rules/languages.md`). Record the chosen stack in the document's How.
    Re-ask only on collision. If kind was unknown, this step completes the `.gitignore`.
    For a `game` template: adds the picked engine's ignore list (unreal uses `gitignore-unreal.txt`).
 4. **Look:** Read Look and feel. Without UI adopt none. For screens adopt a registered family design system,
@@ -175,12 +158,8 @@ design document.
    content. The setup command keeps staged roles and declines. Use `/sessions suggest`
    in one message for core roles (coordinator, project manager, tests, security, backup; one set per workspace)
    and stack `## Roles` with work now (`## Sessions` in older stacks). Name each and give a starter prompt.
-   For an approved template with staged roles, plan Security and Backup immediately. Prepare Tests for
-   the first checkable result. Add a Project Manager if the scope warrants it. Save briefs without opening
-   chats. Bring in Security before sensitive work and Backup as soon as work needs protecting. Review the
-   roster at the first milestone. Never start the whole team or audit an empty folder just to fill the board.
-   Keep the protection and test steps below. Use the approved harness, model and effort policies for each
-   role or leave the choice open. One active session per role. A helper agent reports to its parent.
+   For staged roles follow project-templates.md. Save briefs with triggers. Leave unused roles closed.
+   Review the roster at the first milestone. Keep the protection and test steps below.
    Without staged setup, default to all. Users may decline roles, never the coordinator.
    `sessions.py decline <role>` records this for `ready`. Reoffer only on request.
    Asked for one session with agents: say what it loses (Sinter's WHY.md, `## What the session team costs and buys`),

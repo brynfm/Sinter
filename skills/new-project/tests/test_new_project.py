@@ -509,6 +509,9 @@ def test_knowledge_core_runs_before_step_2_always():
 def test_step_2_reads_a_brought_document_plays_it_back_and_asks_only_gaps():
     text = skill_text()
     step = flat(text[text.index('2. **Project design document:**'):text.index('3. **Stack:**')])
+    assert 'follow design-phase.md "Brought document"' in step
+    design = (SKILL / 'design-phase.md').read_text(encoding='utf-8')
+    step += ' ' + flat(design.split('## Brought document\n', 1)[1].split('\n## Confidential', 1)[0])
     for mark in ('at most 20 pages a call', '`python "${CLAUDE_SKILL_DIR}/docx_text.py" <file>`', 'MD or TXT whole',
                  'part by part', 'one screen', 'ranked by build impact', 'one at a time',
                  'never ask what the document answers', 'each citing its source section', 'never edited',
@@ -690,6 +693,15 @@ def test_adopt_never_reads_transcript_messages_and_names_merge_md_by_skill():
     assert "the sessions skill's `merge.md`" in flat(text)
 
 
+def _stack_checks(entry):
+    # The compact entry must send step 3 to the matching section in the required design guide.
+    assert 'Follow design-phase.md "Setup reads the document"' in entry
+    assert 'Follow its Step 3 checks' in entry
+    design = (SKILL / 'design-phase.md').read_text(encoding='utf-8')
+    section = design.split('## Setup reads the document\n', 1)[1]
+    return flat(section.split('Step 3 checks\n', 1)[1].split("Step 8's licence,", 1)[0])
+
+
 def test_setup_steps_read_the_design_document_never_the_chat():
     text = skill_text()
     steps = {3: ('3. **Stack:**', '4. **Look:**'), 4: ('4. **Look:**', '5. **Knowledge:**'),
@@ -705,6 +717,8 @@ def test_setup_steps_read_the_design_document_never_the_chat():
              8: ('Scope: first build', 'how we know it works', 'the product name moves into one code source', '`## Names`')}
     for number, (start, end) in steps.items():
         step = flat(text[text.index(start):text.index(end)])
+        if number == 3:
+            step += ' ' + _stack_checks(step)
         for mark in marks[number]:
             assert mark in step, (number, mark)
         assert not re.search(r'\bspec\b', step), number
@@ -739,6 +753,7 @@ def test_chat_steps_read_the_design_document():
 def test_stack_step_lists_dependency_licences_and_flags_copyleft():
     text = flat(skill_text())
     step = text[text.index('3. **Stack:**'):text.index('4. **Look:**')]
+    step += ' ' + _stack_checks(step)
     for mark in ("package manager's metadata", 'never guessed', 'AGPL in a hosted service', 'licences piece',
                  'Open questions',
                  # final review F6: a source-available product clashes with copyleft too

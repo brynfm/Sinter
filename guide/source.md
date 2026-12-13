@@ -24,7 +24,7 @@ Suppose you choose both units. Design can then check that the label fits on a ph
 ## What day one gives you
 
 - A coordinator helps divide the work. The project board shows what needs your attention.
-- A session looks after testing and matches changes to the checks they need. The project rules call for a full test run at milestones.
+- Plan checks from day one. Bring in the Tests role when there is a result to check. The project rules call for a full test run at milestones.
 - Independent reviews cover plans and finished work, with more scrutiny where mistakes would cost more.
 - You can use the same setup on another machine. Setup never reads your login or credential files.
 
@@ -84,7 +84,10 @@ A role is a responsibility in your project. A session is the conversation where 
 
 A handoff helps you return to the work. For Summit Trail it might say “Both units fit on a phone. Next, check the label contrast on the map.”
 
-- For a new project, say “new project” in an empty folder.
+For a new project, choose a template or say “new project” in an empty folder. A template prepares a brief for one Coordinator. It opens no chats. Plan Security and Backup now. Bring them in before sensitive work or as soon as something needs protecting. At the first milestone, review the roster. Add a Project Manager when the scope calls for one.
+
+- In VS Code on Windows, choose “Sinter: New Project”. In Zed, press N in “Sinter: Workspace”.
+- In the Sinter folder, try `python sinter.py new website` for a sample plan.
 - For an existing project, run `/sessions` in Claude Code.
 - You can follow the board in VS Code's side bar or open it in a browser.
 

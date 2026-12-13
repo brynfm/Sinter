@@ -97,6 +97,13 @@ Every new project has a code name and a product name, two separate words, both s
 
 ## Brought document
 
+In step 2, read only permitted sources as directed in SKILL.md.
+
+- Play back on one screen the purpose, audience, core loop or features, scope, platform, stack and look decisions.
+- Ask about gaps and contradictions by section, ranked by build impact, one at a time (one numbered round if asked
+  to wrap up). As a rule, never ask what the document answers.
+- Record gap answers in the companion, each citing its source section. The source remains the authority on intent, never edited.
+
 - The user's document stays the authority on intent and is never edited, here or by any later step. It sits at `docs/design/source/brief.<ext>` after step 1 (a neutral name: the user's file name may hold the product name; `brief-2.<ext>` and on for more); the Source map keeps its original title.
 - `docs/design/design.md` is the companion, outline `companion`: Names (as the sources give them, or the pair agreed now); In one line; Source map (each source document's path, original title and its sections, one line each); Playback summary; Gap answers, each citing its source section; Who builds it, Features by area, Look and feel, First build and How, each filled only where the source is silent and "see" plus the source section elsewhere (setup reads these; How's Licence line always in full form (Method)); Changes since (what differs from the sources after the playback).
 - When `docs/design/design.md` already exists and is the user's own (an adopted repo, or a brought document at that path): never overwrite it. The companion goes to `docs/design/companion.md`, same outline, and every later mention of the design document means that path.
@@ -163,11 +170,24 @@ Setup reads the file, never the chat. Each step names the section it reads. The 
 | Skills named in setup | How and kind: design-systems (screens), website (a site), private-data (confidential data), production-change (a deployment), a security audit plan (data, accounts, services) |
 | 4 Look | Look and feel; none when the product has no screens. Writes the design system back into Look and feel |
 | 5 Knowledge project part | one row: `docs/design/` (what, who, scope, names; will NOT answer: current behaviour) |
-| 6 Sessions | For staged templates start only the Coordinator, plan Security and Backup, bring in Tests at the first checkable result and add a Project Manager by scope. Review at the first milestone. Otherwise use the full set (coordinator, project manager, tests, security, backup). Include Features by area that sit in the first build become the building parts (a new repo has no commit history for the sizing); stack roles with work now (the first build's areas count as work now); Who builds it: hours a week, for how many building sessions run at once; the coordinator's project part; starter prompts cite sections (confidential: never content); the project manager's prompt names the document |
+| 6 Sessions | For staged templates start only the Coordinator, plan Security and Backup, bring in Tests at the first checkable result and add a Project Manager by scope. Review at the first milestone. Otherwise use the full set (coordinator, project manager, tests, security, backup). Features by area that sit in the first build become the building parts (a new repo has no commit history for the sizing); stack roles with work now (the first build's areas count as work now); Who builds it: hours a week, for how many building sessions run at once; the coordinator's project part; starter prompts cite sections (confidential: never content); the project manager's prompt names the document |
 | 7 Backup | How: data kept; confidential: the local-only design files |
 | 8 First plan | Scope: first build; How: how we know it works becomes the gates; licence goes into the manifest; the product name moves into one code source |
 
 Use the feature heading for the chosen outline. What differs: one page: Must-do features stands for Features by area (one area unless grouped), First build for Scope: first build; companion: First build for Scope: first build, and a line reading "see" plus a section -> the source section its Source map names. Who builds it: full and companion hold it; one page has none (a small tool): step 3 asks once only if the answer would change the pick, step 6 plans one building session. Picks are written back into How in every outline (the companion's too; Changes since only lists what differs from the source); never the source. Steps never edit the brought document.
+
+Step 3 checks
+
+Read In one line, Features by area, Look and feel and How. Read Who builds it in full and companion outlines.
+On one page use Must-do features and First build, asking about builders once if decisive. For companion "see" lines read the source section its Source map names.
+This step writes the pick back into How in every outline (companion -> Changes since lists differences only, never edit source).
+Use the stacks skill's starter stack by kind or explain why in the document's How. For confidential data the project reads or keeps,
+use the private-data skill.
+Skip dependency checks for local solo owner use. For delivery or hosting (even private), list main
+dependencies' licences from package manager's metadata (unknown stays unknown, never guessed). Check against Licence
+using the stacks skill's licences piece and traps. Flag GPL or AGPL in a permissive, source-available or closed product
+and AGPL in a hosted service. Log conflicts in Open questions for the user to decide.
+Choose language by runtime (Sinter `rules/languages.md`). Check code name is not a well-known package name in the stack's registry.
 
 Step 8's licence, from the Licence line:
 - The manifest's licence field carries the SPDX id; code and assets: the code id, or `<code id> AND <assets id>` (such as `MIT AND CC-BY-4.0`) when the package ships the assets.

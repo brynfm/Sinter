@@ -157,9 +157,11 @@ chat/HOW-TO.md lists the chat skills, and INSTALL.md lists what Antigravity leav
 
 ## Using it
 
-On the first day, choose a template with `python sinter.py new` or open an empty folder and say "new project".
-Try `python sinter.py new website` to see the proposed roles and the first check. Choose **Empty** to decide the
-stack with the Coordinator. [Project templates](skills/new-project/skill/project-templates.md) explains the folder preview and handoff.
+On the first day, open an empty folder and say "new project" or start with a template.
+On Windows, choose “Sinter: New Project” in VS Code or press N in Zed's “Sinter: Workspace” task.
+From the Sinter folder, run `python sinter.py new` to list templates. Try `python sinter.py new website`
+to see the proposed roles and first check. Choose Empty to decide the stack with the Coordinator.
+See [Project templates](skills/new-project/skill/project-templates.md) for the folder preview and handoff.
 
 A template starts with one Coordinator. Security and Backup have a place on the roster right away. Bring them
 in before sensitive work or when there's something worth protecting. Tests joins for the first checkable
