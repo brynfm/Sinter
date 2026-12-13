@@ -35,7 +35,15 @@ header, .line, .actions, #terminals, .publication, .filters, #sections, .foot, .
 }
 header, .line, .filters, .publication, .foot { justify-content: space-between; flex-wrap: wrap }
 header { padding-bottom: 14px; border-bottom: 1px solid var(--line) }
-.project { flex: 1 1 145px; min-width: 0 }
+.project { display: flex; align-items: center; gap: 12px; flex: 1 1 200px; min-width: 0 }
+.project > div { min-width: 0 }
+#project-mark { flex: none; padding: 2px; border-radius: 12px }
+#project-art { display: block; border-radius: 10px; object-fit: cover }
+#project-mark:hover { outline: 1px solid var(--accent) }
+#art-tools { padding: 12px 0; border-bottom: 1px solid var(--line); color: var(--muted) }
+#art-tools .actions { margin-top: 6px; color: var(--fg) }
+#image-add { background: var(--panel); border-color: var(--line) }
+#art-status { padding-top: 8px; color: var(--muted) }
 .caption, h4 { color: var(--muted); font-size: .87em; font-weight: 600; text-transform: uppercase; letter-spacing: .08em }
 h1 { font-size: 1.85em; letter-spacing: -.035em; line-height: 1.25; margin-top: 2px; font-weight: 600 }
 h2 { font-size: 1.14em; font-weight: 600; letter-spacing: -.015em }
@@ -69,7 +77,7 @@ header .actions button { padding: 5px 8px }
 #age { color: var(--warn); font-weight: 600; white-space: nowrap }
 #empty, .empty { padding: 18px 12px }
 #empty { background: var(--panel); border: 1px solid var(--line); border-radius: 5px }
-#snapshot { display: flex; flex-direction: column; min-height: 225px; flex: 1 }
+#snapshot { display: flex; flex-direction: column; min-height: auto; flex: 1 }
 .filters { gap: 9px; margin-bottom: 10px }
 #sections { gap: 4px }
 #sections button { font-weight: 500; gap: 6px; padding: 6px 9px }
@@ -91,7 +99,8 @@ input {
 }
 input::placeholder { color: var(--vscode-input-placeholderForeground, var(--muted)) }
 .panes {
-  display: grid; grid-template-columns: minmax(0, 42fr) minmax(0, 58fr); flex: 1; min-height: 180px;
+  /* The role list scrolls inside its pane. Let the action bar sit below a tall image picker. */
+  contain: size; display: grid; grid-template-columns: minmax(0, 42fr) minmax(0, 58fr); flex: 1; min-height: 180px;
   border: 1px solid var(--line); border-radius: 6px; overflow: hidden;
 }
 #results, #detail { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin }

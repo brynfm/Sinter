@@ -284,14 +284,63 @@ const THEMES = [["sinter", "Sinter", "Sinter"], ["light", "Light", "Sinter Light
 const themeForVsCode = (name                    , light         )         =>
   THEMES.find(([, , editor]) => editor === name)?.[0] ?? (light ? 'light' : 'sinter')
 
-// j33: a browser tab's theme. VS Code's choice, unless this browser picked another while that choice stood (`saved`:
-// `<picked> <VS Code's theme then>`). No VS Code here: the pick stands. Neither: the device (j308 P5), light on a light
-// one (`deviceLight`), else Sinter.
-const browserTheme = (follow                    , saved                    , deviceLight = false)         => {
-  const known = (name                    )          => THEMES.some(([key]) => key === name)
+// The two standalone pages share the fixed page keys in build/palette.json. Never pass a payload key to CSS.
+const PAGE_COLORS = [
+  '--mark-active', '--mark-complete', '--mark-queued', '--mark-urgent', '--scrim', '--raised', '--track', '--hover',
+  '--line', '--outline', '--text', '--text-dim', '--text-muted', '--ghost', '--accent', '--success', '--amber', '--red',
+  '--tint-accent', '--tint-amber', '--tint-ghost', '--tint-shine', '--on-fill', '--glow-tint', '--tint-success', '--plot', '--ring',
+]
+const knownTheme = (value         )                  => THEMES.some(([key]) => key === value)
+const pageColors = (base         , input         )                  => {
+  if (!knownTheme(base) || !input || typeof input !== 'object' || Array.isArray(input)) return null
+  const proto = Object.getPrototypeOf(input)
+  if ((proto !== Object.prototype && proto !== null) || Reflect.ownKeys(input).length !== PAGE_COLORS.length) return null
+  const colors           = []
+  for (const key of PAGE_COLORS) {
+    const value          = Object.getOwnPropertyDescriptor(input, key)?.value
+    if (typeof value !== 'string' || !/^#[\da-f]{6}(?:[\da-f]{2})?$/i.test(value)) return null
+    colors.push(value)
+  }
+  return colors
+}
+const pagePainter = (root             ) => {
+  let applied = false
+  return (base        , colors                 )       => {
+    root.dataset.theme = base // keep the base layout, type and motion
+    if (colors) PAGE_COLORS.forEach((key, i) => root.style.setProperty(key, colors[i]))
+    else if (applied) PAGE_COLORS.forEach(key => root.style.removeProperty(key))
+    applied = !!colors
+  }
+}
+// Scope a local choice to the publication's base and whether it has a palette. No colours in storage.
+const themeScope = (base                    , custom         )         =>
+  knownTheme(base) ? (custom ? `custom:${base}` : base) : ''
+
+// A local pick lasts while the published choice stands. No publication or pick follows the device.
+const browserTheme = (follow                    , saved                    , deviceLight = false, custom = false)         => {
   const [picked, when = ''] = (saved ?? '').split(' ')
-  if (known(picked) && when === (follow ?? '')) return picked
-  return known(follow) ? follow           : deviceLight ? 'light' : 'sinter'
+  if (knownTheme(picked) && when === themeScope(follow, custom)) return picked
+  if (custom && knownTheme(follow)) return 'custom'
+  return knownTheme(follow) ? follow : deviceLight ? 'light' : 'sinter'
+}
+
+// Only the sidebar listens for this message. Re-read the current editor theme on reset.
+const sidebarTheme = (editor              , paint                                                 ) => {
+  let custom = false
+  const follow = ()       => { if (!custom) paint(editor(), null) }
+  const receive = (message                                                             )       => {
+    if (message?.type !== 'sinterColors' || !knownTheme(message.base)) return
+    if (message.colors === null) {
+      custom = false
+      follow()
+      return
+    }
+    const colors = pageColors(message.base, message.colors)
+    if (!colors) return
+    custom = true
+    paint(message.base, colors)
+  }
+  return { follow, receive }
 }
 
 // j308 P8: the Motion switch. The user's stored choice stands; none stored, the device's reduced-motion ask decides.
@@ -2904,7 +2953,7 @@ const accept = (next         )       => {
 if (typeof module === 'object' && module.exports)
   module.exports = { themeForVsCode, browserTheme, stillChoice, span, needsYou, holdsClearance, kindOf, asleep, counts, sorted, heightOf, stateText, needsOf, needKey, runLine, askMarks, needsCount, boardNeedsCount, askSummaryText, askNudgeText, relayedText, renderRelayed, needGroups, needCount, needWhenText, needGroupOpen, needGroupToggled, needChoicesKept, merge,
     doingOf, byActivity, needChanges, needRow, needGroupRow, spaceForRow,
-    spaceGroups, boardView, foldKey,
+    spaceGroups, boardView, foldKey, pageColors, pagePainter, sidebarTheme,
     signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
     accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, gaugeFableText, fableMarkView, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, backgroundLineText, backgroundBoxes, usageItems, readoutWords, placeWhy, placeHolders, agEntries, agBlock, piEntries, piBlock,
     stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD, GRAPH_FLOOR, closedColumns, openMeText, canCloseMark, unseenMark, closeControl,
@@ -2955,13 +3004,16 @@ const start = ()       => {
 
   // ---- Theme (j23): the side bar follows VS Code's; a browser tab has its own switch ----------------------------------
 
-  const showTheme = (name        )       => {
-    document.documentElement.dataset.theme = name
+  const paint = pagePainter(document.documentElement)
+  const showTheme = (name        , colors                 )       => {
+    paint(name, colors)
     iconState = null // the tab icon wears the theme's tokens: drawn again at the next tick
   }
-  let paintTheme = ()       => {} // a browser tab's, again after each theme.js read
+  let readTheme = ()       => {} // a browser tab's, again after each theme.js read
   if (vscode) {
-    const follow = ()       => showTheme(themeForVsCode(document.body.dataset.vscodeThemeName, document.body.classList.contains('vscode-light')))
+    const { follow, receive } = sidebarTheme(() =>
+      themeForVsCode(document.body.dataset.vscodeThemeName, document.body.classList.contains('vscode-light')), showTheme)
+    window.addEventListener('message', event => receive(event.data))
     follow()
     new MutationObserver(follow).observe(document.body, { attributes: true, attributeFilter: ['class', 'data-vscode-theme-name'] })
   } else {
@@ -2970,24 +3022,36 @@ const start = ()       => {
     box.className = 'theme-switch'
     box.setAttribute('role', 'group')
     box.setAttribute('aria-label', 'Theme')
-    for (const [name, label] of THEMES) {
+    let base
+    let colors                  = null
+    const paintTheme = ()       => {
+      const deviceLight = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: light)').matches
+      const now = browserTheme(base, kept.read(), deviceLight, !!colors)
+      if (now === 'custom' && base) showTheme(base, colors)
+      else showTheme(now, null)
+      for (const button of Array.from(box.children)                 ) button.setAttribute('aria-pressed', String(button.dataset.theme === now))
+    }
+    const choice = (name        , label        )                    => {
       const button = document.createElement('button')
       button.type = 'button'
       button.textContent = label
       button.dataset.theme = name
       button.addEventListener('click', () => {
-        kept.write(`${name} ${window.__THEME__ ?? ''}`)
+        kept.write(`${name} ${themeScope(base, !!colors)}`)
         paintTheme()
       })
-      box.append(button)
+      return button
     }
-    paintTheme = () => {
-      const deviceLight = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: light)').matches
-      const now = browserTheme(window.__THEME__, kept.read(), deviceLight)
-      showTheme(now)
-      for (const button of Array.from(box.children)                 ) button.setAttribute('aria-pressed', String(button.dataset.theme === now))
+    for (const [name, label] of THEMES) box.append(choice(name, label))
+    const custom = choice('custom', 'Custom')
+    readTheme = () => {
+      base = window.__THEME__
+      colors = pageColors(base, window.__SINTER_COLORS__)
+      if (colors && !custom.parentNode) box.append(custom)
+      if (!colors) custom.remove()
+      paintTheme()
     }
-    paintTheme()
+    readTheme()
     const row = document.getElementById('theme-row') // in the System fold (j105 D5); an older index.html has none
     if (row) {
       row.hidden = false
@@ -3072,8 +3136,10 @@ const start = ()       => {
       script.addEventListener('error', done)
       document.body.append(script)
       // VS Code's theme may have changed since this tab opened. No file: left as it is.
+      // Older publishers write only the base. Keep the last good selection locally until a script loads.
+      window.__SINTER_COLORS__ = undefined
       const theme = h('script', { src: `theme.js?t=${Date.now()}` })
-      theme.addEventListener('load', () => { theme.remove(); paintTheme() })
+      theme.addEventListener('load', () => { theme.remove(); readTheme() })
       theme.addEventListener('error', () => theme.remove())
       document.body.append(theme)
     }

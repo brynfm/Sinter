@@ -94,6 +94,36 @@ to see the handoff before you decide. **Create Project** writes one file in a fr
 opening message. Security, Backup and Tests can stay on the plan until needed. See
 [Project templates](../skills/new-project/skill/project-templates.md) for the timetable and checks.
 
+**Theme Studio** in the workspace, or **Sinter: Open Theme Studio**, keeps a palette for this project.
+Choose **Use for project** on a built-in, **Make a copy** to start from it, or **Blank canvas**.
+Give the copy a distinct name and edit the colour swatches. Preview the board, roadmap and workspace.
+The readability check shows which pairs need attention before you can choose **Save and use**.
+**Follow editor** returns to the editor's colours and keeps the copies. Up to 32 copies fit per project.
+**Delete copy** asks before removing one. The five shipped themes and editor settings stay intact.
+
+Click the mark by the project name to choose a still PNG or JPEG up to 4 MiB, 8192 pixels per side
+and 16 megapixels. VS Code keeps a square 192-pixel copy in local workspace storage. **Use generated icon**
+restores the emblem. Changing a project image is independent of choosing a theme.
+
+When the project holds its board and roadmap, the extension shares the base and page colours through
+the pages' generated `theme.js`. Names, images and the collection stay in local storage. A browser can
+pick another built-in or return to **Custom**. Reload the roadmap after a change. An older copy of a
+page gains the control when its owner next refreshes the page files.
+
+To share a palette, choose **Export** on a copy and save the JSON in a plain local folder. A teammate
+can paste it into **Import**, review the colours and save another copy. For a team distribution, run
+these from the Sinter clone on Windows or a supported local Linux filesystem. The first command checks
+the palette and shows the outputs. The second creates a new folder. Use your own absolute paths.
+
+```powershell
+python scripts/sinter_theme.py C:\Themes\Harbor.json --out C:\Themes\Harbor
+python scripts/sinter_theme.py C:\Themes\Harbor.json --out C:\Themes\Harbor --apply
+```
+
+`theme.sinter.json` is the original palette. `theme.vsix` contributes just a VS Code colour theme.
+`theme.zed.json` goes in [Zed's themes directory](https://zed.dev/docs/themes) if you choose to install it.
+The exporter leaves editor installation, team deployment and theme selection to you.
+
 **Images** opens one or two PNG or JPEG images from this project. **Connections** shows CLI detection,
 native setup instructions and a local list for GitHub, Google Drive and custom MCP. Click **Scope & steps** to see
 the route and open an official guide. **Add to list** saves a preference for this project on this machine.

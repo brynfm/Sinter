@@ -28,6 +28,9 @@ THEME_FILES = sorted('themes/sinter' + ('' if key == 'sinter' else '-' + key) + 
 VSIX = '{http://schemas.microsoft.com/developer/vsx-schema/2011}'
 WORKSPACE_FILES = ['workspace.js', 'roleControls.js', 'workspace/start.py', 'workspace/tools.py', 'workspace/starter_menu.py', 'workspaceRuntime.js',
                    'workspace/board_viewer/live.py',
+                   'themeColors.js', 'projectArtHost.js', 'appearance.js', 'themeFiles.js', 'themeStudio.js', 'themeSurfaces.js',
+                   'resources/workspace/projectArt.js', 'resources/studio/index.html', 'resources/studio/client.js',
+                   'resources/studio/studio.css',
                    'projectPicker.js', 'resources/project/index.html', 'resources/project/client.js', 'resources/project/starter.css',
                    'workspace/connectors.py', 'workspace/connection_plan.py', 'connections.js',
                    'workspace/sinter_capacity.py', 'workspace/sinter_capacity_read.py',
@@ -82,11 +85,15 @@ def test_the_vsix_holds_the_extension_under_extension(tmp_path):
         'extension/asks.js', 'extension/atomic.js', 'extension/reopen.js', 'extension/route.js', 'extension/seen.js',
         'extension/resources/necks-dark.svg',
         'extension/resources/necks-light.svg', 'extension/resources/necks-mono.svg', 'extension/resources/necks.png',
-        *('extension/' + name for name in [*THEME_FILES, *WORKSPACE_FILES, *install.starter_inputs()])])
+        *('extension/' + name for name in [*THEME_FILES, *WORKSPACE_FILES, *install.starter_inputs(), *install.palette_inputs()])])
     with zipfile.ZipFile(vsix) as archive:
         assert archive.read('extension/package.json') == (BOARD / 'package.json').read_bytes()
         for name in WORKSPACE_FILES:
             assert archive.read('extension/' + name) == (BOARD / name).read_bytes()
+        colours = install.palette_inputs()
+        assert set(colours) == {'resources/studio/palette.json', 'resources/studio/theme-template.json'}
+        for name, path in colours.items():
+            assert archive.read('extension/' + name) == (BOARD.parent / 'build' / path.name).read_bytes()
         files = install.starter_inputs()
         assert len(files) == 14
         assert {Path(f).stem for f in files if '/stacks/stacks/' in f} == {
@@ -402,7 +409,7 @@ def test_the_package_is_sinter_sinter_with_the_board_and_the_themes():
         {'id': 'sinter.sessions', 'name': 'Sinter · Chats and roles', 'when': enabled}]
     assert contributes['menus']['commandPalette'] == [
         *({'command': 'sinter.workspace.' + command, 'when': enabled}
-          for command in ('open', 'new', 'resume', 'find', 'board', 'gallery', 'connections', 'machine', 'refresh')),
+          for command in ('open', 'new', 'resume', 'find', 'board', 'gallery', 'connections', 'machine', 'studio', 'refresh')),
         {'command': 'sinter.workspace.project', 'when': 'isWindows && isWorkspaceTrusted && !remoteName && workspaceFolderCount <= 1 && !virtualWorkspace'},
         *({'command': 'sinter.workspace.' + command, 'when': 'false'} for command in ('end', 'rename')),
         {'command': 'claudeBoard.openInBrowser', 'when': '!sinter.boardElsewhere'},

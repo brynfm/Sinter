@@ -18,15 +18,15 @@ test('workspace loads only local host assets with the host nonce', () => {
 })
 
 // A small DOM surface for the host contract. No terminal or VS Code activation.
-function client() {
+function client(SinterProjectArt) {
   let now = Date.parse('2026-12-10T14:30:30Z')
   let tick
   class Node {
     children = []
     value = ''
     classList = { toggle() {}, remove() {}, add() {} }
-    setAttribute() {}
-    removeAttribute() {}
+    setAttribute(key, value) { if (key === 'src') this.src = value }
+    removeAttribute(key) { if (key === 'src') delete this.src }
     scrollIntoView() {}
     focus() {}
     prepend() {}
@@ -38,9 +38,11 @@ function client() {
   }
   const ids = new Map([...html.matchAll(/ id="([^"]+)"/g)].map(m => [m[1], new Node()]))
   const get = id => ids.get(id)
+  get('art-tools').hidden = html.includes('id="art-tools" hidden')
   const messages = []
   let receive
   vm.runInNewContext(source, {
+    SinterProjectArt, setTimeout() { return 1 }, clearTimeout() {},
     Date: class extends Date { static now() { return now } },
     setInterval(fn) { tick = fn },
     acquireVsCodeApi: () => ({ postMessage: m => messages.push(structuredClone(m)) }),
@@ -50,6 +52,53 @@ function client() {
   })
   return { get, messages, send: data => receive({ data }), advance(minutes) { now += minutes * 60000; tick() } }
 }
+
+test('the project mark stays through light updates, accepts a thumbnail, and clears when detached', async () => {
+  const { get, send, messages } = client({
+    badge: root => 'generated-' + root,
+    thumbnail: async () => 'data:image/png;base64,QUJD',
+  })
+  const art = { revision: '1'.repeat(48), image: null }
+  send({ ...saved(), art })
+  assert.equal(get('studio').hidden, false)
+  assert.equal(get('project-art').src, 'generated-Coast')
+  get('studio').onclick()
+  assert.deepEqual(messages.at(-1), { kind: 'studio', revision: 1 })
+  get('project-mark').onclick()
+  assert.equal(get('art-tools').hidden, false)
+  const target = { value: 'chosen', files: [{}] }
+  await get('image-input').onchange({ target })
+  assert.equal(target.value, '')
+  const image = 'data:image/png;base64,QUJD'
+  assert.deepEqual(messages.at(-1), { kind: 'image', revision: art.revision, image })
+  const savedArt = { revision: '2'.repeat(48), image }
+  send({ ...saved(), art: savedArt })
+  assert.equal(get('project-art').src, image)
+  assert.equal(get('image-reset').disabled, false)
+  send({ ...saved(), revision: 3 })
+  assert.equal(get('project-art').src, image)
+  get('image-reset').onclick()
+  assert.deepEqual(messages.at(-1), { kind: 'image', revision: savedArt.revision, image: null })
+  send({ ...saved(), revision: 4, art: null })
+  assert.equal(get('studio').hidden, true)
+  assert.equal(get('art-tools').hidden, true)
+  assert.equal(get('project-art').src, undefined)
+})
+
+test('decoding an old image cannot submit it to a newly selected project', async () => {
+  let finish
+  const { get, send, messages } = client({
+    badge: root => 'generated-' + root, thumbnail: () => new Promise(resolve => { finish = resolve }),
+  })
+  const art = { revision: '1'.repeat(48), image: null }
+  send({ ...saved(), art })
+  const decoding = get('image-input').onchange({ target: { files: [{}] } })
+  send({ ...saved(), revision: 2, art: { ...art, revision: '2'.repeat(48) } })
+  finish('data:image/png;base64,QUJD')
+  await decoding
+  assert.equal(messages.some(m => m.kind === 'image'), false)
+  assert.match(get('art-status').textContent, /project changed/i)
+})
 
 function saved() {
   const role = (key, title) => ({ key, title, ref: '', source: 'Pi', state: 'Idle', detail: '' })

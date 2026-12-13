@@ -78,4 +78,4 @@ type TokensView = { headline: string; detail: string; compactions: string | null
 
 declare const module: { exports: unknown } | undefined // Node's, when a test loads this file
 declare const acquireVsCodeApi: undefined | (() => VsCodeApi) // the webview's, in the VS Code side bar only
-interface Window { __BOARD__?: unknown; __THEME__?: string } // set by board-data.js; theme.js, VS Code's choice (the side bar's extension)
+interface Window { __BOARD__?: unknown; __THEME__?: string; __SINTER_COLORS__?: unknown } // board-data.js and theme.js

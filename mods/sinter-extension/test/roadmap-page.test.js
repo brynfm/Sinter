@@ -52,20 +52,26 @@ class FakeElement {
 // `wide`: what the page's width query answers; left out, the browser has no such query (an old one, this harness).
 // `silent`: its width query answers but cannot tell of a change (an old Safari: no addEventListener on it).
 // `light`: what the device's colour-scheme query answers (left out: dark, or no query at all).
-const draw = (data, theme, wide, silent = false, light) => {
+const draw = (data, theme, wide, silent = false, light, options = {}) => {
   const ids = {}
+  const values = {}
   const media = silent ? { matches: wide } : { matches: wide, addEventListener(kind, listener) { media.changed = listener } }
   const document = {
     getElementById: id => (ids[id] ??= new FakeElement('div')),
     createElement: tag => new FakeElement(tag),
     createElementNS: (_, tag) => new FakeElement(tag),
     title: '',
-    documentElement: { dataset: {} },
+    documentElement: { dataset: {}, values, style: {
+      setProperty(key, value) { values[key] = value }, removeProperty(key) { delete values[key] },
+    } },
   }
   const matchMedia = query => query.includes('prefers-color-scheme') ? { matches: light === true }
     : query.includes('max-width') ? { matches: !wide } : media
   const window = { __ROADMAP__: data, __THEME__: theme, ...(wide === undefined && light === undefined ? {} : { matchMedia }) }
-  vm.runInNewContext(SOURCE, { window, document })
+  const context = vm.createContext({ window, document, localStorage: options.storage })
+  // Match a classic theme.js object in the same realm as the page.
+  if (options.colors) window.__SINTER_COLORS__ = vm.runInContext('JSON.parse(input)', Object.assign(context, { input: JSON.stringify(options.colors) }))
+  vm.runInContext(SOURCE, context)
   Object.defineProperty(ids, 'root', { value: document.documentElement })
   Object.defineProperty(ids, 'media', { value: media })
   Object.defineProperty(ids, 'document', { value: document })
@@ -445,6 +451,38 @@ test('the theme switch starts on Sinter; a choice sets the page theme and marks 
     assert.equal(ids.root.dataset.theme, key)
     assert.deepEqual(buttons.map(button => button.getAttribute('aria-pressed')), themes.map((_, j) => String(i === j)))
     assert.equal(projects(ids)[0], before)
+  }
+})
+
+test('Custom preserves the base layout, scopes choices and clears all overrides on built-in selection', () => {
+  const palette = require('../../build/palette.json')
+  const colors = Object.fromEntries(Object.keys(palette.page).map((key, i) => [key, i % 2 ? '#11aAbb' : '#12345680']))
+  let saved = 'light orbit'
+  const storage = { getItem: key => key === 'sinter-theme' ? saved : null,
+    setItem(key, value) { if (key === 'sinter-theme') saved = value } }
+  const show = map => draw(page(), 'orbit', undefined, false, undefined, { colors: map, storage })
+  const ids = show(colors)
+  const buttons = ids.generated.next.children
+  const custom = buttons.at(-1)
+  assert.equal(custom.textContent, 'Custom')
+  assert.equal(custom.getAttribute('aria-pressed'), 'true')
+  assert.equal(ids.root.dataset.theme, 'orbit')
+  assert.deepEqual(ids.root.values, colors)
+  for (const [i, key] of Object.keys(palette.themes).entries()) {
+    buttons[i].listeners.click()
+    assert.equal(ids.root.dataset.theme, key)
+    assert.deepEqual(ids.root.values, {})
+    assert.equal(custom.getAttribute('aria-pressed'), 'false')
+    assert.equal(show(colors).root.dataset.theme, key)
+    assert.deepEqual(show(colors).root.values, {})
+    custom.listeners.click()
+    assert.deepEqual(ids.root.values, colors)
+  }
+  for (const bad of [null, {}, { ...colors, '--plot': 'url(x)' }, { ...colors, extra: '#123456' }]) {
+    const reset = show(bad)
+    assert.deepEqual(reset.root.values, {})
+    assert.equal(reset.root.dataset.theme, 'orbit')
+    assert.equal(reset.generated.next.children.length, Object.keys(palette.themes).length)
   }
 })
 

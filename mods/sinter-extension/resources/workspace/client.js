@@ -32,6 +32,7 @@
   // Only these fixed paths are used. Display text never enters markup or commands.
   const paths = {
     starter: 'M3 6h7l2 2h9v12H3z M9 14h6m-3-3v6',
+    studio: 'M12 3a9 9 0 1 0 0 18c2 0 2-2 1-3.5S13 14 15 14h2c7 0 4-11-5-11z M6 11h1 M9 7h1 M14 7h1 M17 10h1',
     gallery: 'M3 4h18v16H3z M3 17l5-5 4 4 4-6 5 7 M8 8h1',
     connections: 'M9 3v5m6-5v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4',
     machine: 'M2 4h20v14H2z M8 21h8 M12 18v3 M5 12h3l2-5 4 8 2-4h3',
@@ -58,10 +59,85 @@
     return svg
   }
   input.before(icon('search'))
-  for (const kind of ['new', 'resume', 'refresh', 'terminal', 'board', 'gallery', 'connections', 'machine', 'starter']) {
+  for (const kind of ['new', 'resume', 'refresh', 'terminal', 'board', 'gallery', 'connections', 'machine', 'starter', 'studio']) {
     $(kind).prepend(icon(kind))
     $(kind).onclick = () => {
       if (revision && !$(kind).disabled) host.postMessage({ kind, revision })
+    }
+  }
+
+  const art = globalThis.SinterProjectArt
+  let visualKey, savedImage, submitted, wait
+  function imageStatus(text) {
+    $('art-status').textContent = text
+    $('art-status').hidden = !text
+  }
+  function toggleImages(show) {
+    $('art-tools').hidden = !show
+    $('project-mark').setAttribute('aria-expanded', String(show))
+    if (show) $('image-add').focus()
+    else $('project-mark').focus()
+  }
+  function saving(disabled) {
+    $('image-add').disabled = disabled
+    $('image-reset').disabled = disabled || !savedImage
+  }
+  function showImage(state) {
+    const ok = !!art && typeof state?.revision === 'string' && /^[a-f0-9]{48}$/.test(state.revision)
+    $('project-mark').hidden = $('studio').hidden = !ok
+    if (!ok) {
+      if (wait !== undefined) clearTimeout(wait)
+      if (submitted !== undefined) imageStatus('The project changed. Try choosing the image again.')
+      visualKey = savedImage = submitted = undefined
+      $('art-tools').hidden = true
+      $('project-art').removeAttribute?.('src')
+      return
+    }
+    if (visualKey === state.revision) return
+    visualKey = state.revision
+    savedImage = typeof state.image === 'string' && state.image.length <= 218554 &&
+      /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(state.image) ? state.image : null
+    $('project-art').setAttribute('src', savedImage || art.badge(folder, state.accent))
+    if (submitted !== undefined) {
+      clearTimeout(wait)
+      const ok = submitted === savedImage
+      imageStatus(ok ? (savedImage ? 'Project image saved here.' : 'Using the generated icon.') :
+        'The project changed. Try choosing the image again.')
+      submitted = undefined
+    }
+    saving(false)
+  }
+  function sendImage(key, image) {
+    if (key !== visualKey || !key || submitted !== undefined) {
+      saving(false)
+      return imageStatus('The project changed. Try choosing the image again.')
+    }
+    saving(true)
+    submitted = image
+    host.postMessage({ kind: 'image', revision: key, image })
+    wait = setTimeout(() => {
+      if (key === visualKey && submitted !== undefined) {
+        submitted = undefined
+        saving(false)
+        imageStatus('Could not confirm the change. Refresh to check the image.')
+      }
+    }, 5000)
+  }
+  $('project-mark').onclick = () => toggleImages($('art-tools').hidden)
+  $('image-close').onclick = () => toggleImages(false)
+  $('image-add').onclick = () => $('image-input').click()
+  $('image-reset').onclick = () => sendImage(visualKey, null)
+  $('image-input').onchange = async event => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    const key = visualKey
+    if (!file || !key || submitted !== undefined) return
+    saving(true)
+    imageStatus('Preparing a small square image…')
+    try { sendImage(key, await art.thumbnail(file)) }
+    catch {
+      saving(false)
+      imageStatus('Choose a still PNG or JPEG up to 4 MiB, 8192 pixels per side and 16 megapixels.')
     }
   }
 
@@ -481,6 +557,7 @@
       'Roles can span chats and tools. Matching names stay separate.'
     age()
     $('project').textContent = folder || board?.name || 'Workspace'
+    if (Object.hasOwn(data, 'art')) showImage(data.art)
     $('error').hidden = !data.error
     $('error').textContent = data.error || ''
     terminals(data)

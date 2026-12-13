@@ -2,18 +2,23 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{cspSource}}; script-src 'nonce-{{nonce}}'; img-src {{cspSource}}; font-src {{cspSource}}; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{cspSource}}; script-src 'nonce-{{nonce}}'; img-src {{cspSource}} data:; font-src {{cspSource}}; base-uri 'none'; form-action 'none'">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sinter Workspace</title>
   <link rel="stylesheet" href="{{styleUri}}">
+  <script nonce="{{nonce}}" src="{{artUri}}" defer></script>
   <script nonce="{{nonce}}" src="{{scriptUri}}" defer></script>
 </head>
 <body>
   <main>
     <header>
       <div class="project">
-        <span class="caption">Sinter workspace</span>
-        <h1 id="project">Workspace</h1>
+        <button type="button" id="project-mark" aria-label="Change project image" title="Change project image" hidden>
+          <img alt="" id="project-art" width="46" height="46">
+        </button>
+        <div><span class="caption">Sinter workspace</span>
+          <h1 id="project">Workspace</h1>
+        </div>
       </div>
       <div class="actions" role="group" aria-label="Workspace actions">
         <button id="gallery" aria-label="Images" title="View or compare images from this project" disabled><span>Images</span></button>
@@ -24,6 +29,16 @@
         <button id="refresh" aria-label="Refresh workspace" title="Refresh workspace" disabled></button>
       </div>
     </header>
+    <div id="art-tools" hidden>
+      <p>Choose a PNG or JPEG up to 4 MiB. A small square copy stays in this VS Code workspace.</p>
+      <div class="actions">
+        <button id="image-add">Choose image</button>
+        <input id="image-input" type="file" accept="image/png,image/jpeg" hidden>
+        <button id="image-reset">Use generated icon</button>
+        <button id="image-close">Close</button>
+      </div>
+    </div>
+    <p id="art-status" role="status" hidden></p>
     <p id="error" role="alert" hidden></p>
     <section aria-labelledby="open-title window-scope" class="open">
       <div class="line">
@@ -73,6 +88,7 @@
       </div>
     </section>
     <div class="actions project-actions" role="group" aria-label="Workspace tools">
+      <button id="studio" hidden>Theme Studio</button>
       <button id="starter" title="Start a separate project from a template" disabled>New project</button>
     </div>
   </main>

@@ -12,6 +12,8 @@ import type { OpenRequestsApi } from './openrequests'
 import type { Ready, Waiting, WaitingApi } from './waiting'
 import type { AsksApi, Listener } from './asks'
 import type { AtomicApi } from './atomic'
+import type { AppearanceApi, Appearance } from './appearance'
+import type { PageThemeApi } from './themeFiles'
 import type { ReopenApi } from './reopen'
 import type { RouteApi } from './route'
 import type { SeenApi } from './seen'
@@ -34,6 +36,8 @@ const {
   LOOK_AGAIN_MS, POLL_MS, FOCUS_ASK, Notices, TerminalAsks, ReopenAsks, CloseAsks, FocusAsks,
 }: AsksApi = require('./asks.js')
 const { writeAtomic }: AtomicApi = require('./atomic.js')
+const { appearance }: AppearanceApi = require('./appearance.js')
+const { publishTheme, selection, themeRoots }: PageThemeApi = require('./themeFiles.js')
 const { STATE_TIMEOUT_MS, Reopener }: ReopenApi = require('./reopen.js')
 const { SESSION_ID, OPEN_COMMAND, claudeTabs }: RouteApi = require('./route.js')
 const { SeenStamp }: SeenApi = require('./seen.js')
@@ -89,8 +93,15 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
   declare readyAfter: number // no new ask for lastReady's project before this time (ms): the answer keeps being the same
   declare readyGap: number // the wait that set readyAfter (0: none)
 
-  constructor(stopAbove: string) {
+  declare preferences: Appearance
+  declare painted: boolean
+  declare publicationRoots: () => string[]
+
+  constructor(stopAbove: string, preferences: Appearance, roots: () => string[]) {
     super()
+    this.preferences = preferences
+    this.publicationRoots = roots
+    this.painted = false
     this.stopAbove = stopAbove
     this.readyAsk = 0
     this.lastReady = null
@@ -154,7 +165,10 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
     // The page asks for the data once it has loaded, including after the view was hidden and shown again.
     view.webview.onDidReceiveMessage((received: unknown) => {
       const message = received as PageMessage | null | undefined // webview content: each handler checks what it uses
-      if (message && message.type === 'ready') this.send(true)
+      if (message && message.type === 'ready') {
+        this.send(true)
+        this.paintSidebar()
+      }
       if (message && message.type === 'open') this.openClicked(message.id, message.name)
       if (message && message.type === 'request') this.request(message)
       if (message && message.type === 'terminal') this.terminal(message.id)
@@ -611,21 +625,26 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
     vscode.window.setStatusBarMessage(`Opening ${name} in its window (${path.basename(target)}).`, 5000)
   }
 
-  // VS Code's theme, for the pages a browser opens: beside the board and any roadmap. A failed write: that tab keeps its own.
-  // Only a window holding the board (j348 F6): one that found it above its folder writes nothing there.
+  // Project themes override the sidebar only in the window holding this exact dashboard.
+  // A browser receives the same fixed colour values. Never send the saved theme or project art.
+  paintSidebar(): void {
+    const folder = this.folder
+    const choice = folder && vscode.workspace.isTrusted && this.locateHeld() === folder &&
+      selection(folder, this.preferences.current())
+    if (choice) this.post(choice)
+    else if (this.painted) this.post({ type: 'sinterColors', base: 'sinter', colors: null })
+    this.painted = !!choice
+  }
+
   writeTheme(): void {
+    this.paintSidebar()
+    const roots = this.publicationRoots()
+    if (!roots.length) return
     const folder = this.locateHeld()
     if (!folder) return
     const kind = vscode.window.activeColorTheme?.kind
-    const text = themeScript(vscode.workspace.getConfiguration().get('workbench.colorTheme'), kind === 1 || kind === 4) // Light, HighContrastLight
-    for (const target of [folder, path.join(folder, '..', 'roadmap')]) {
-      try {
-        if (fs.existsSync(target) && (!fs.existsSync(path.join(target, 'theme.js')) || fs.readFileSync(path.join(target, 'theme.js'), 'utf8') !== text))
-          fs.writeFileSync(path.join(target, 'theme.js'), text)
-      } catch {
-        // Read-only or gone: nothing to show it in.
-      }
-    }
+    const text = themeScript(vscode.workspace.getConfiguration().get('workbench.colorTheme'), kind === 1 || kind === 4)
+    publishTheme(roots, folder, text, this.preferences.current())
   }
 
   openInBrowser(): void {
@@ -686,7 +705,8 @@ function followClaudeCode(context: vs.ExtensionContext, route: OpenRoute): void 
 
 // `stopAbove`: VS Code passes none (home); a test passes its own temp folder.
 function activate(context: vs.ExtensionContext, stopAbove: string = os.homedir()): void {
-  const board = new BoardView(stopAbove)
+  const preferences = appearance(vscode, context)
+  const board = new BoardView(stopAbove, preferences, () => themeRoots(vscode, context))
   followClaudeCode(context, board.route)
   const notices = new Notices(() => board.locateHeld())
   const asks = new TerminalAsks(() => board.locateHeld(), board)
@@ -714,6 +734,7 @@ function activate(context: vs.ExtensionContext, stopAbove: string = os.homedir()
   opens.start(POLL_MS)
   board.writeTheme()
   context.subscriptions.push(
+    preferences.subscribe(() => board.writeTheme()),
     vscode.window.registerWebviewViewProvider('claudeBoard.view', board),
     vscode.commands.registerCommand('claudeBoard.openInBrowser', () => board.openInBrowser()),
     vscode.commands.registerCommand('claudeBoard.openRoadmap', () => board.openRoadmap()),
@@ -722,6 +743,7 @@ function activate(context: vs.ExtensionContext, stopAbove: string = os.homedir()
       if (e.affectsConfiguration('workbench.colorTheme')) board.writeTheme()
       if (!e.affectsConfiguration('claudeBoard')) return
       board.show()
+      board.writeTheme()
       notices.start()
       asks.start()
       reopens.start()
@@ -732,6 +754,7 @@ function activate(context: vs.ExtensionContext, stopAbove: string = os.homedir()
     vscode.workspace.onDidChangeWorkspaceFolders(event => {
       board.automaticFolder(event?.removed)
       board.show()
+      board.writeTheme()
       notices.start()
       asks.start()
       reopens.start()

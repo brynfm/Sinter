@@ -3,6 +3,7 @@
 import type { BoardAsk, DashboardData } from '../coordinator/hooks/board'
 
 export type ExtensionMessage =
+  | { type: 'sinterColors'; base: string; colors: Record<string, string> | null }
   | { type: 'board'; data: DashboardData }
   | { type: 'pending'; count: number } // request files waiting for the coordinator mod
   | { type: 'openAll'; done: number; total: number } // open all's progress

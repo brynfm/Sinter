@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{cspSource}}; script-src 'nonce-{{nonce}}'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="sinter-palette" content="{{registry}}">
+  <title>Sinter · Theme Studio</title>
+  <link rel="stylesheet" href="{{styleUri}}">
+  <script nonce="{{nonce}}" src="{{scriptUri}}" defer></script>
+</head>
+<body>
+<main>
+  <header class="line">
+    <div class="brand"><svg aria-hidden="true" viewBox="0 0 64 64" width="64" height="64"><path d="M20.51 25.18 A12 12 0 1 1 43.49 25.18 A5 5 0 0 0 47.16 31.50 A12 12 0 1 1 35.68 51.33 A5 5 0 0 0 28.32 51.33 A12 12 0 1 1 16.84 31.50 A5 5 0 0 0 20.51 25.18Z M39 36A7 7 0 1 0 25 36A7 7 0 1 0 39 36Z" fill-rule="evenodd" fill="currentColor"/></svg><div><small>Sinter</small><h1>Theme Studio</h1></div></div>
+    <div class="tools"><button id="import">Import</button><button id="export" disabled>Export</button></div>
+  </header>
+  <div class="project-mode">
+    <strong id="active" role="status" tabindex="-1">Loading project theme…</strong>
+    <button id="follow" disabled>Follow editor</button>
+    <p id="mode">Themes stay local to this project’s VS Code workspace. Editor settings stay unchanged. Export a palette to use it elsewhere.</p>
+  </div>
+  <div class="library" role="group" aria-label="Built-in themes" id="library"></div>
+  <div class="line shelf">
+    <label for="copies">My themes</label><select id="copies"></select>
+    <button id="blank">Blank canvas</button><button id="copy">Make a copy</button>
+    <button id="use" class="primary" disabled>Use for project</button>
+    <button id="save" class="primary" hidden disabled>Save and use</button>
+  </div>
+  <div id="notice" role="status"></div>
+  <div class="studio">
+    <section id="editor" aria-labelledby="edit-title">
+      <div class="line"><h2 id="edit-title" tabindex="-1">Palette</h2><span id="base"></span><button class="jump" id="show-preview">See preview</button></div>
+      <div id="rename" hidden>
+        <label for="name">Theme name</label>
+        <input id="name" maxlength="40" autocomplete="off" spellcheck="false" aria-describedby="name-note">
+        <p id="name-note"></p>
+        <div class="tools"><button id="reset">Reset edits</button><button id="remove" hidden>Delete copy</button></div>
+        <button id="fix" hidden>Review contrast</button>
+      </div>
+      <p id="locked">Make a copy to edit these colours.</p>
+      <span class="sr" id="color-help">Enter # and six hexadecimal digits.</span>
+      <fieldset id="groups" aria-label="Palette colours"></fieldset>
+    </section>
+    <div class="right">
+      <section aria-label="Live preview">
+        <div class="line preview-line">
+          <h2 tabindex="-1" id="preview-title">Preview</h2>
+          <button class="jump" id="show-palette">See palette</button>
+          <div class="tools" role="group" aria-label="Preview surface" id="views">
+            <button aria-controls="board" aria-pressed="true">Board</button>
+            <button aria-controls="roadmap" aria-pressed="false">Roadmap</button>
+            <button aria-controls="workspace" aria-pressed="false">Workspace</button>
+          </div>
+        </div>
+        <div id="preview" aria-label="Fictional project" role="group">
+          <article id="board">
+            <div class="project line"><h3>Summit Trail</h3><span>Session board</span></div>
+            <div class="board-body">
+              <aside>
+                <h4>Needs you <span>1</span></h4>
+                <div class="ask"><b>Design</b><p>Show the summit height in metres and feet?</p><span>j24 · Waiting for you</span></div>
+              </aside>
+              <div class="sessions">
+                <h4>Sessions</h4>
+                <div class="session"><div class="line"><b>Cartography</b><em>Busy</em></div><p>Drawing the north ridge path.</p></div>
+                <div class="session"><div class="line"><b>Field notes</b><em>Busy</em></div><p>Checking the route notes.</p></div>
+                <div class="session"><div class="line"><b>Print</b><span>Idle</span></div><p>Proof ready for review.</p></div>
+              </div>
+            </div>
+          </article>
+          <article id="roadmap" hidden>
+            <div class="project line"><h3>Summit Trail</h3><span>Roadmap</span></div>
+            <div class="map-body">
+              <svg viewBox="-104 -104 208 208" role="img" aria-label="Four complete tasks, two in progress and two queued">
+                <g class="rings"><circle r="92"/><circle r="66"/><circle r="38"/></g>
+                <g class="done"><circle cy="-38" r="7"/><circle cy="38" r="7"/><circle cx="-38" r="7"/><circle cx="38" r="7"/></g>
+                <g class="now"><circle cy="-66" r="9"/><circle cx="47" cy="47" r="9"/></g>
+                <g class="next"><circle cx="-92" r="8"/><circle cx="80" cy="-45" r="8"/></g>
+                <text text-anchor="middle" y="7">4</text>
+              </svg>
+              <div><h4>Trail profile</h4><p class="done">✓ Complete · 4</p><p class="now">● In progress · 2</p><p class="next">○ Queued · 2</p><div class="inspect"><span>j24 · Design</span><p>Label the summit</p></div></div>
+            </div>
+          </article>
+          <article id="workspace" hidden>
+            <div class="project line"><h3>Summit Trail</h3><span>Workspace</span></div>
+            <div class="line chats"><b>Open terminals</b><strong>New chat</strong></div>
+            <div class="tabs"><span>Trail profile · Claude Code</span><span>Map key · Pi</span></div>
+            <div class="work"><div><b>Roles</b><p class="selected">Design</p><p>Print</p></div>
+              <div><em>Claude Code · Waiting for you</em><h4>Design</h4><p>Placing the summit height on the trail profile.</p></div>
+            </div>
+          </article>
+        </div>
+      </section>
+      <section class="checks" aria-labelledby="read-title">
+        <div class="line"><h2 id="read-title">Readability</h2><span id="result" role="status"></span></div>
+        <div id="checks"></div>
+        <p id="limits">Minimum contrast is 4.5 to 1 for text and 3 to 1 for task marks.</p>
+      </section>
+    </div>
+  </div>
+  <dialog aria-labelledby="dialog-title" id="transfer">
+    <div class="line"><h2 id="dialog-title">Import theme</h2><button id="close">Close</button></div>
+    <p id="file-help">Paste a Sinter palette as JSON. Imports always create a new copy.</p>
+    <textarea id="json" rows="9" spellcheck="false" aria-label="Theme JSON" maxlength="4096"></textarea>
+    <p id="file-error" role="alert"></p>
+    <div class="tools"><button id="load" class="primary">Import copy</button></div>
+  </dialog>
+</main>
+</body>
+</html>

@@ -102,6 +102,53 @@ test('browserTheme: VS Code\'s choice; a pick stands until that choice changes; 
   assert.equal(page.browserTheme('odd', 'old-name'), 'sinter')
 })
 
+test('Custom uses exactly the page palette and refuses malformed values without invoking getters', () => {
+  const keys = Object.keys(require('../../build/palette.json').page)
+  const colors = Object.fromEntries(keys.map((key, i) => [key, i % 2 ? '#abcDEF' : '#1122AA00']))
+  const missing = { ...colors }
+  delete missing['--plot']
+  const accessor = Object.defineProperty({ ...colors }, '--text', { get() { assert.fail('read accessor') } })
+  const valid = page.pageColors('sw', colors)
+  assert.equal(valid.length, keys.length)
+  assert.equal(page.pageColors('invalid', colors), null)
+  for (const value of [null, [], missing, accessor, Object.create(colors), { ...colors, '--other': '#aabbcc' },
+    ...['red', '#abc', '#1234567', '#123456789', '#abcdef\n', 'var(--text)', 'url(x)', 123, ['#abcdef']].map(v => ({ ...colors, '--text': v }))]) {
+    assert.equal(page.pageColors('sw', value), null)
+  }
+  assert.equal(page.browserTheme('sw', 'dark sw', false, true), 'custom')
+  assert.equal(page.browserTheme('sw', 'dark custom:sw', false, true), 'dark')
+  assert.equal(page.browserTheme('sw', 'dark custom:orbit', false, true), 'custom')
+  assert.equal(page.browserTheme('sw', 'custom custom:sw', false, false), 'sw')
+})
+
+test('sidebar custom colours survive editor changes until reset, then follow the current editor', () => {
+  const colors = Object.fromEntries(Object.keys(require('../../build/palette.json').page).map((key, i) =>
+    [key, '#' + i.toString(16).padStart(6, '0')]))
+  const values = { '--unrelated': 'keep' }
+  const root = { dataset: {}, style: {
+    setProperty(key, value) { values[key] = value }, removeProperty(key) { delete values[key] },
+  } }
+  let editor = 'light'
+  const { follow, receive } = page.sidebarTheme(() => editor, page.pagePainter(root))
+  follow()
+  assert.equal(root.dataset.theme, editor)
+  const msg = { type: 'sinterColors', base: 'orbit', colors }
+  receive(msg)
+  editor = 'dark'
+  follow()
+  receive({ ...msg, base: 'invalid', colors: null })
+  receive({ ...msg, type: 'board', colors: null })
+  receive({ ...msg, base: 'light', colors: { ...colors, '--ring': 'bad' } })
+  assert.equal(root.dataset.theme, 'orbit')
+  assert.deepEqual(values, { '--unrelated': 'keep', ...colors })
+  receive({ ...msg, colors: null })
+  assert.equal(root.dataset.theme, 'dark')
+  assert.deepEqual(values, { '--unrelated': 'keep' })
+  editor = 'sw'
+  follow()
+  assert.equal(root.dataset.theme, 'sw')
+})
+
 test('browserTheme with no VS Code choice and no pick follows the device: light on a light device, else Sinter', () => {
   assert.equal(page.browserTheme(undefined, undefined, true), 'light')
   assert.equal(page.browserTheme(undefined, undefined, false), 'sinter')

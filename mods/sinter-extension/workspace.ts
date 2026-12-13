@@ -9,6 +9,9 @@ import type { GalleryApi } from './gallery'
 import type { ConnectionsApi } from './connections'
 import type { MachineApi } from './machine'
 import type { ProjectApi } from './projectPicker'
+import type { AppearanceApi } from './appearance'
+import type { StudioApi } from './themeStudio'
+import type { SurfacesApi } from './themeSurfaces'
 const fs: typeof import('node:fs') = require('node:fs')
 const path: typeof import('node:path') = require('node:path')
 const crypto: typeof import('node:crypto') = require('node:crypto')
@@ -17,6 +20,9 @@ const { gallery }: GalleryApi = require('./gallery.js')
 const { connections }: ConnectionsApi = require('./connections.js')
 const { machine }: MachineApi = require('./machine.js')
 const { projectPicker }: ProjectApi = require('./projectPicker.js')
+const { appearance }: AppearanceApi = require('./appearance.js')
+const { studio }: StudioApi = require('./themeStudio.js')
+const { surfaces }: SurfacesApi = require('./themeSurfaces.js')
 
 type Host = typeof vs
 type RoleScope = { folder: Folder; project: string; board: Snapshot; panel: vs.WebviewPanel; revision: number }
@@ -111,10 +117,10 @@ function markup(v: Host, web: vs.Webview, assets: vs.Uri, style = 'workspace.css
   const url = (name: string) => web.asWebviewUri(v.Uri.joinPath(assets, name)).toString()
   const tokens: Record<string, string> = {
     nonce: crypto.randomBytes(24).toString('hex'), styleUri: url(style),
-    scriptUri: url('client.js'), cspSource: web.cspSource,
+    scriptUri: url('client.js'), artUri: style === 'workspace.css' ? url('projectArt.js') : '', cspSource: web.cspSource,
   }
   const html = fs.readFileSync(v.Uri.joinPath(assets, 'index.html').fsPath, 'utf8')
-  return html.replace(/\{\{(nonce|styleUri|scriptUri|cspSource)\}\}/g, (_, key: string) => tokens[key])
+  return html.replace(/\{\{(nonce|styleUri|scriptUri|artUri|cspSource)\}\}/g, (_, key: string) => tokens[key])
 }
 
 function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleService?: RoleService): void {
@@ -134,10 +140,19 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
   const unavailable = () => !!status?.linked && !status.local
   const current = (bound: Folder | undefined): bound is Folder =>
     !closed && bound !== undefined && folder === bound && client.current(bound)
-  const comparison = gallery(v, context, current, markup)
-  const setup = connections(v, context, client, current, markup)
-  const monitor = machine(v, context, client, current, markup)
-  const starter = projectPicker(v, context, markup)
+  const preferences = appearance(v, context)
+  const theme = surfaces(preferences, markup)
+  const settings = studio(v, context, preferences, theme.paint)
+  const comparison = gallery(v, context, current, theme.paint)
+  const setup = connections(v, context, client, current, theme.paint)
+  const monitor = machine(v, context, client, current, theme.paint)
+  const starter = projectPicker(v, context, theme.paint)
+  const forProject = () => {
+    const state = preferences.current()
+    if (state && current(folder) && state.folder.folder === folder.folder && state.folder.stamp === folder.stamp &&
+        state.folder.root === folder.root) return state
+    return undefined
+  }
   const roles = new RoleHost(v.window, roleService, () => {
     if (!editor || !panelReady || pending || timer || !current(folder) || !status?.board ||
         isLocal() || unavailable() || token !== status.project) return
@@ -187,6 +202,8 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
   }
   const view = v.window.createTreeView('sinter.sessions', { treeDataProvider: provider, showCollapseAll: true })
 
+  // A 192px image can outweigh the board. Send it once per webview and appearance revision.
+  let sentArt: string | undefined
   function send(roleError = ''): void {
     if (!editor || !panelReady || !current(folder)) return
     const snapshot = status ? {
@@ -196,12 +213,18 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     const active = v.window.activeTerminal
     const panel = editor, at = revision
     const roleControls = roles.view()
+    const choice = forProject()?.view
+    const art = choice && { revision: choice.revision, image: choice.image,
+      accent: choice.editor?.['--vscode-textLink-foreground'] }
     if (roleService && (editor !== panel || revision !== at || !current(folder))) return
     void editor.webview.postMessage({
       kind: 'state', revision, folder: path.basename(folder.root), status: snapshot, error: failure || roleError, select: selected,
       ...(roleControls ? { roleControls } : {}),
+      ...(art && art.revision === sentArt ? {} : { art: art ?? null }),
       terminals: live.filter(present).map(t => ({ id: t.id, label: t.label, name: t.name, active: t.terminal === active })),
-    }).then(undefined, () => undefined)
+    }).then(sent => {
+      if (sent && editor === panel) sentArt = art?.revision
+    }, () => undefined)
     selected = undefined
   }
 
@@ -222,6 +245,8 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     setup.dispose()
     monitor.dispose()
     starter.dispose()
+    settings.dispose()
+    theme.clear()
     preferSaved = false
     panelReady = false
     read?.abort()
@@ -432,6 +457,14 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
   function receive(panel: vs.WebviewPanel, input: unknown): void {
     if (editor !== panel || !current(folder) || !input || typeof input !== 'object' || Array.isArray(input)) return
     const msg = input as Record<string, unknown>
+    if (msg.kind === 'image') {
+      const state = forProject()
+      if (!state || !panelReady) return
+      void preferences.change(state, msg).catch(() => {
+        if (editor === panel) send('The image could not be saved. Check this project and try again.')
+      })
+      return
+    }
     if (msg.kind === 'roleHandoff' || msg.kind === 'rolePolicy') {
       void roles.review(input).then(ok => {
         if (!editor || !panelReady || !current(folder)) return
@@ -442,6 +475,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
       return
     }
     if (msg.kind === 'ready') {
+      sentArt = undefined
       if (panelReady && roleService) { roles.reset(); revision++ }
       panelReady = true
       return send()
@@ -454,6 +488,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
       case 'terminal': void terminalBoard().catch(problem); break
       case 'gallery': void compare().catch(problem); break
       case 'starter': if (Object.keys(msg).length === 2) starter.show(); break
+      case 'studio': if (panelReady && forProject() && Object.keys(msg).length === 2) settings.show(); break
       case 'machine': if (Object.keys(msg).length === 2) void showMachine().catch(problem); break
       case 'connections': void showConnections().catch(problem); break
       case 'switch':
@@ -498,7 +533,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
         }
       })
       try {
-        panel.webview.html = markup(v, panel.webview, assets)
+        panel.webview.html = theme.paint(v, panel.webview, assets)
       } catch (e) {
         panel.dispose()
         throw e
@@ -523,6 +558,8 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
   register('resume', () => choose(true))
   register('refresh', () => refresh())
   register('project', starter.show)
+  register('studio', settings.show)
+  subscriptions.push(preferences.subscribe(() => { theme.refresh(); send() }))
   register('board', terminalBoard)
   register('gallery', compare)
   register('connections', showConnections)

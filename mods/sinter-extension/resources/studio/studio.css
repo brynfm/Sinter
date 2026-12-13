@@ -1,0 +1,194 @@
+/* Studio controls always follow the host. Only the example surfaces see draft colours. */
+:root {
+  color-scheme: dark;
+  --ink:var(--vscode-editor-foreground,#d7dbe0); --soft:var(--vscode-descriptionForeground,#adb5be);
+  --back:var(--vscode-editor-background,#151a1f); --panel:var(--vscode-sideBar-background,#1d2228);
+  --edge:var(--vscode-contrastBorder,var(--vscode-widget-border,#414950));
+  --link:var(--vscode-textLink-foreground,#8dc5f1); --focus:var(--vscode-focusBorder,var(--link));
+  --warn:var(--vscode-errorForeground,#ff948a); --over:var(--vscode-list-hoverBackground,#2c323a);
+  font:var(--vscode-font-size,14px)/1.45 var(--vscode-font-family,"Segoe UI",sans-serif);
+  color:var(--ink); background:var(--back); overflow-wrap:anywhere;
+}
+body.vscode-light,body.vscode-high-contrast-light {color-scheme:light}
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+body,h1,h2,h3,h4,p,fieldset {margin:0}
+fieldset {min-width:0;padding:0;border:0}
+main {max-width:1160px;padding:20px clamp(12px,3vw,32px) 36px;margin:auto}
+h1,h2,h3,h4,b,strong,summary {font-weight:600}
+h1 {font-size:1.62em;letter-spacing:-.035em;line-height:1.2}
+h2 {font-size:1.16em;letter-spacing:-.015em}
+small,#mode,#limits,#locked,#name-note,#base,#notice,#file-help,#file-error {color:var(--soft);font-size:max(12px,.93em)}
+button,select,input,textarea {font:inherit;color:inherit;background:transparent;min-width:0;max-width:100%}
+input,textarea {padding:6px;border:none;border-bottom:1px solid var(--edge)}
+select,textarea,option {background:var(--panel)}
+button,select {padding:5px 10px;border-radius:3px;border:1px solid var(--edge);min-height:32px;cursor:pointer}
+button:enabled:hover,summary:hover {background:var(--over)}
+button:disabled {cursor:default;color:var(--soft)}
+button[aria-pressed=true] {border-color:var(--link);color:var(--link)}
+.primary:enabled {background:var(--vscode-button-background,var(--link));color:var(--vscode-button-foreground,var(--back));border-color:var(--edge);font-weight:600}
+.primary:enabled:hover {background:var(--vscode-button-hoverBackground,var(--link))}
+:focus-visible {outline:2px solid var(--focus);outline-offset:2px}
+.line,.tools,.brand,.swatch,.ratio {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.line,.ratio {justify-content:space-between}
+.brand {gap:12px}
+.brand svg {width:38px;height:38px;color:var(--link)}
+.project-mode {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 12px;margin:12px 0}
+#active {font-weight:600}
+#mode {grid-column:1/-1}
+#follow[aria-pressed=true] {color:var(--ink);border-color:var(--edge)}
+#remove:enabled:hover {color:var(--warn)}
+.library {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:12px 0}
+.library button {display:flex;align-items:center;gap:10px;padding:6px;text-align:left;font-weight:600}
+.sample {display:flex;align-items:center;min-width:0;flex:1 1 auto;height:32px;padding:6px;gap:3px;border-radius:2px}
+.sample i {height:100%;width:20%;border-radius:1px}
+.shelf {justify-content:flex-start;gap:8px 12px}
+.shelf label {font-weight:600}
+.jump {display:none}
+#fix {color:var(--warn)}
+#editor,#preview-title {scroll-margin-top:12px}
+#copies {width:0;flex:1 1 148px;max-width:360px;margin-right:auto;text-overflow:ellipsis}
+#notice:not(:empty),#locked,#limits {margin-top:8px}
+.studio {display:grid;grid-template-columns:minmax(295px,34%) minmax(0,1fr);gap:clamp(16px,3vw,32px);margin-top:16px;border-top:1px solid var(--edge);padding-top:18px}
+.right {align-self:start;min-width:0}
+@media(min-width:821px) and (min-height:685px) { .right {position:sticky;top:12px} }
+#editor {min-width:0}
+#editor > .line,.preview-line {min-height:34px}
+#rename {margin-top:8px}
+#rename label {color:var(--soft)}
+#name {width:100%;padding-left:0;font-weight:600}
+#rename .tools {margin:10px 0}
+#name-note,#file-error,.warning,input[aria-invalid=true] {color:var(--warn)}
+input[aria-invalid=true] {border-color:var(--warn)}
+#groups {margin-top:12px}
+details {border-top:1px solid var(--edge)}
+summary {cursor:pointer;padding:9px 2px}
+details[open] {padding-bottom:8px}
+.swatch {padding:4px 2px;flex-wrap:nowrap;gap:10px}
+.swatch label {flex:1;min-width:0}
+.swatch input[type=color] {cursor:pointer;padding:0;border:1px solid var(--edge);width:36px;height:28px;flex:none;border-radius:3px}
+.swatch input[type=color]::-webkit-color-swatch-wrapper {padding:2px}
+.swatch input[type=color]::-webkit-color-swatch {border:0;border-radius:2px}
+.swatch input:not([type]) {width:9ch;text-align:center;font:13px Consolas,monospace;padding:4px}
+.swatch :disabled {cursor:default;opacity:1;color:var(--soft);-webkit-text-fill-color:currentColor;border-color:transparent}
+#views {gap:4px}
+#views button {padding:4px 9px}
+#preview {margin:12px 0 20px;overflow:hidden;border:1px solid var(--edge);border-radius:3px;font:14px/1.45 var(--font);background:var(--scrim);color:var(--text-dim)}
+#preview :is(b,strong,h3,h4) {font-weight:var(--bold)}
+#preview h3 {font-size:1.35em;letter-spacing:-.03em}
+#preview h4 {font-size:1.1em}
+#preview .project {padding:16px 20px;border-bottom:1px solid var(--line);color:var(--text)}
+#preview .project span,.session span,.ask span,.inspect span {font-size:13px;color:var(--text-muted)}
+.board-body,.map-body,.work {display:grid;grid-template-columns:40% minmax(0,1fr)}
+.board-body aside,.sessions,.work>div {padding:16px 20px}
+.board-body aside {background:var(--tint-amber);border-left:3px solid var(--amber)}
+.board-body aside h4 {color:var(--amber)}
+.ask {margin-top:20px}
+.ask p,.session p,.work p {margin:4px 0 8px}
+.sessions {background:var(--on-fill)}
+.session {margin-top:12px}
+.session+.session {border-top:1px solid var(--line);padding-top:10px}
+.session em {font-style:normal;color:var(--accent)}
+.session p {font-size:13px}
+.map-body {grid-template-columns:52% minmax(0,1fr);align-items:center;padding:20px;gap:12px}
+.map-body svg {display:block;width:100%;max-width:244px;margin:auto;background:var(--plot);border-radius:50%}
+.rings,.map-body svg .next {stroke:var(--ring);fill:none}
+.map-body svg .next {stroke:var(--mark-queued);stroke-width:2}
+.map-body svg .done {fill:var(--mark-complete)}
+.map-body svg .now {fill:var(--mark-active)}
+.map-body text {fill:var(--text);font-size:22px;font-weight:var(--bold)}
+.map-body p {margin-top:8px}
+.map-body p.done {color:var(--success)}
+.map-body p.now {color:var(--accent)}
+.map-body p.next {color:var(--amber)}
+.inspect {margin-top:16px;border-top:1px solid var(--outline);padding-top:12px}
+#workspace {background:var(--vscode-editor-background);color:var(--vscode-editor-foreground);font:14px/1.45 "Segoe UI",sans-serif}
+#workspace .project {color:inherit}
+#workspace .project span {color:var(--vscode-descriptionForeground)}
+.chats {padding:12px 20px 0}
+.chats strong {background:var(--vscode-button-background);color:var(--vscode-button-foreground);border-radius:3px;padding:4px 10px}
+.tabs {display:flex;gap:8px;padding:12px 20px;flex-wrap:wrap}
+.tabs span {padding:5px 8px;border:1px solid var(--vscode-widget-border);border-radius:3px;font-size:13px}
+.tabs span:first-child {border-color:var(--vscode-focusBorder)}
+.work {margin:0 20px 20px;border:1px solid var(--vscode-widget-border)}
+.work>div:first-child {background:var(--vscode-sideBar-background)}
+.work p.selected {padding:5px 10px;margin-inline:-10px;color:var(--vscode-list-activeSelectionForeground);background:var(--vscode-list-activeSelectionBackground)}
+.work em {font-style:normal;color:var(--vscode-textLink-foreground);font-size:13px}
+.work h4 {margin:8px 0}
+#preview:is([data-theme=orbit],[data-theme=sw]) .sessions {background:var(--scrim)}
+#preview:is([data-theme=orbit],[data-theme=sw]) .session {padding:8px 12px;border:1px solid var(--line);border-left:4px solid var(--mark-active);background:var(--raised)}
+#preview:is([data-theme=orbit],[data-theme=sw]) .session:last-child {border-left-color:var(--mark-queued)}
+#preview:is([data-theme=orbit],[data-theme=sw]) aside {border-left:6px solid var(--mark-urgent)}
+#preview[data-theme=orbit] :is(.session,.ask) {border-radius:16px 4px 16px 4px}
+#preview[data-theme=orbit] aside {margin:12px 0 12px 12px;border-radius:20px 4px 20px 4px}
+#preview[data-theme=sw] .session {border-top-color:var(--ring)}
+#preview[data-theme=sw] .project {border-bottom-color:var(--ring)}
+#preview:is([data-theme=orbit],[data-theme=sw]) h4 {text-transform:uppercase;font-size:.94em;letter-spacing:.065em}
+#preview[data-theme=sw] .map-body svg {outline:1px solid var(--ring)}
+.checks .line {margin-bottom:8px}
+.pass {color:var(--link)}
+.ratio {padding:5px 0;gap:10px;flex-wrap:nowrap}
+.ratio>:first-child {display:inline-grid;place-items:center;min-width:34px;height:27px;border:1px solid var(--edge);border-radius:2px}
+.ratio>:nth-child(2) {margin-right:auto}
+.ratio button {text-align:start;padding:3px 4px;color:var(--link)}
+.ratio b {font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
+dialog {width:min(480px,94vw);background:var(--back);color:var(--ink);border:1px solid var(--edge);padding:20px}
+dialog::backdrop {background:color-mix(in srgb,var(--back) 68%,transparent)}
+dialog p,dialog textarea {margin:10px 0}
+dialog textarea {width:100%;font:13px/1.45 Consolas,monospace}
+.sr {position:absolute;clip-path:inset(50%);overflow:hidden;width:1px;height:1px}
+@media(max-width:960px) {
+  .library {gap:6px}
+  .library button {flex-direction:column;align-items:stretch;gap:4px;text-align:center}
+  .sample {height:25px;padding:4px}
+  .board-body aside,.sessions,.work>div {padding:12px}
+}
+@media(max-width:820px) {
+  #copies {flex:1 1 65%;max-width:none}
+  .shelf button {flex:auto}
+  .jump {display:inline-block}
+  #views {margin-left:auto}
+  .studio {grid-template-columns:1fr}
+  .right {grid-row:1}
+  .ratio {font-size:.94em}
+  #preview {margin-bottom:12px}
+  .sample {gap:2px}
+}
+@media(max-width:560px) {
+  .brand svg {width:26px;height:26px}
+  .brand {gap:6px}
+  h1 {font-size:1.24em}
+  main {padding-top:12px}
+  .library {gap:4px;margin:12px 0}
+  .library button {padding:3px;font-size:12px}
+  .sample {height:18px;padding:2px;gap:1px}
+  #copies {flex-basis:58%}
+  .shelf {gap:6px}
+  #save,#use {flex-basis:100%}
+  .project-mode {margin-top:8px;gap:6px}
+  #mode {font-size:12px}
+  #views {flex:1 1 100%}
+  #views button {flex:auto;font-size:13px;padding-inline:4px}
+  .board-body {grid-template-columns:1fr}
+  #preview .project,.board-body aside,.sessions,.chats,.tabs,.work>div {padding:10px 12px}
+  .session:last-child {display:none}
+  .session+.session {padding-top:6px}
+  .session p,.ask p,.session,.ask {margin:4px 0}
+  #preview[data-theme=orbit] aside {margin:8px 8px 0}
+  .map-body {padding:10px;grid-template-columns:42% minmax(0,1fr)}
+  .work {margin:0 8px 8px;grid-template-columns:34% minmax(0,1fr)}
+  #preview,#workspace {font-size:13px}
+  .tools {gap:4px}
+  .tools button {padding:5px 7px}
+  #limits {font-size:12px}
+}
+@media(max-width:380px) {
+  .brand svg {width:22px;height:22px}
+  .tools button {padding-inline:5px}
+  #editor > .line {gap:4px;font-size:13px}
+  .jump {font-size:12px;padding-inline:6px}
+}
+@media(forced-colors:active) {
+  button[aria-pressed=true] {outline:1px solid Highlight}
+  .sample,.ratio>:first-child,.swatch input[type=color] {forced-color-adjust:none}
+}

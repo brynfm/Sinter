@@ -120,6 +120,18 @@ def starter_inputs():
     return {'workspace/' + name: checked(source) for name, source in STARTERS.items()}
 
 
+def palette_inputs():
+    """Ship the same colour data as the editor and page builders without vendoring a second copy."""
+    inputs = {}
+    for name in ('palette.json', 'theme-template.json'):
+        source = HERE.parent / 'build' / name
+        if (not source.is_file() or source.resolve(strict=True) != source or source.stat().st_nlink != 1
+                or not 0 < source.stat().st_size <= 1024 * 1024):
+            raise ValueError('Expected a regular palette input.')
+        inputs['resources/studio/' + name] = source
+    return inputs
+
+
 def build_vsix(folder, out):
     folder = Path(folder)
     package = json.loads((folder / 'package.json').read_text(encoding='utf-8'))
@@ -127,10 +139,10 @@ def build_vsix(folder, out):
         archive.writestr('[Content_Types].xml', CONTENT_TYPES)
         archive.writestr('extension.vsixmanifest', manifest(package))
         files = {name: folder / name for name in packed_files(folder)}
-        starters = starter_inputs()
-        if files.keys() & starters.keys():
-            raise ValueError('Unexpected copy in the bundled starter directory.')
-        files.update(starters)
+        packaged = {**starter_inputs(), **palette_inputs()}
+        if files.keys() & packaged.keys():
+            raise ValueError('Unexpected copy of a bundled starter or theme file.')
+        files.update(packaged)
         for name, path in sorted(files.items()):
             archive.write(path, f'extension/{name}')
 

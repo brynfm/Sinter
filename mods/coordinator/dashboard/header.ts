@@ -8,14 +8,63 @@ const THEMES = [["sinter", "Sinter", "Sinter"], ["light", "Light", "Sinter Light
 const themeForVsCode = (name: string | undefined, light: boolean): string =>
   THEMES.find(([, , editor]) => editor === name)?.[0] ?? (light ? 'light' : 'sinter')
 
-// j33: a browser tab's theme. VS Code's choice, unless this browser picked another while that choice stood (`saved`:
-// `<picked> <VS Code's theme then>`). No VS Code here: the pick stands. Neither: the device (j308 P5), light on a light
-// one (`deviceLight`), else Sinter.
-const browserTheme = (follow: string | undefined, saved: string | undefined, deviceLight = false): string => {
-  const known = (name: string | undefined): boolean => THEMES.some(([key]) => key === name)
+// The two standalone pages share the fixed page keys in build/palette.json. Never pass a payload key to CSS.
+const PAGE_COLORS = [
+  '--mark-active', '--mark-complete', '--mark-queued', '--mark-urgent', '--scrim', '--raised', '--track', '--hover',
+  '--line', '--outline', '--text', '--text-dim', '--text-muted', '--ghost', '--accent', '--success', '--amber', '--red',
+  '--tint-accent', '--tint-amber', '--tint-ghost', '--tint-shine', '--on-fill', '--glow-tint', '--tint-success', '--plot', '--ring',
+]
+const knownTheme = (value: unknown): value is string => THEMES.some(([key]) => key === value)
+const pageColors = (base: unknown, input: unknown): string[] | null => {
+  if (!knownTheme(base) || !input || typeof input !== 'object' || Array.isArray(input)) return null
+  const proto = Object.getPrototypeOf(input)
+  if ((proto !== Object.prototype && proto !== null) || Reflect.ownKeys(input).length !== PAGE_COLORS.length) return null
+  const colors: string[] = []
+  for (const key of PAGE_COLORS) {
+    const value: unknown = Object.getOwnPropertyDescriptor(input, key)?.value
+    if (typeof value !== 'string' || !/^#[\da-f]{6}(?:[\da-f]{2})?$/i.test(value)) return null
+    colors.push(value)
+  }
+  return colors
+}
+const pagePainter = (root: HTMLElement) => {
+  let applied = false
+  return (base: string, colors: string[] | null): void => {
+    root.dataset.theme = base // keep the base layout, type and motion
+    if (colors) PAGE_COLORS.forEach((key, i) => root.style.setProperty(key, colors[i]))
+    else if (applied) PAGE_COLORS.forEach(key => root.style.removeProperty(key))
+    applied = !!colors
+  }
+}
+// Scope a local choice to the publication's base and whether it has a palette. No colours in storage.
+const themeScope = (base: string | undefined, custom: boolean): string =>
+  knownTheme(base) ? (custom ? `custom:${base}` : base) : ''
+
+// A local pick lasts while the published choice stands. No publication or pick follows the device.
+const browserTheme = (follow: string | undefined, saved: string | undefined, deviceLight = false, custom = false): string => {
   const [picked, when = ''] = (saved ?? '').split(' ')
-  if (known(picked) && when === (follow ?? '')) return picked
-  return known(follow) ? follow as string : deviceLight ? 'light' : 'sinter'
+  if (knownTheme(picked) && when === themeScope(follow, custom)) return picked
+  if (custom && knownTheme(follow)) return 'custom'
+  return knownTheme(follow) ? follow : deviceLight ? 'light' : 'sinter'
+}
+
+// Only the sidebar listens for this message. Re-read the current editor theme on reset.
+const sidebarTheme = (editor: () => string, paint: (base: string, colors: string[] | null) => void) => {
+  let custom = false
+  const follow = (): void => { if (!custom) paint(editor(), null) }
+  const receive = (message: { type?: unknown; base?: unknown; colors?: unknown } | null): void => {
+    if (message?.type !== 'sinterColors' || !knownTheme(message.base)) return
+    if (message.colors === null) {
+      custom = false
+      follow()
+      return
+    }
+    const colors = pageColors(message.base, message.colors)
+    if (!colors) return
+    custom = true
+    paint(message.base, colors)
+  }
+  return { follow, receive }
 }
 
 // j308 P8: the Motion switch. The user's stored choice stands; none stored, the device's reduced-motion ask decides.
