@@ -25,9 +25,9 @@ only on request). Never `always-on`.
 
 ## Needs
 
-- Node.js within `engines.node` of the skill's `package.json` (>=18 on 3.2.0, 2026-10-29). Check: `node --version`.
+- Node.js 18 or newer for v3.3.5. Check with `node --version`.
 - Chrome, Edge or Chromium for the browser check (it looks for each; Windows always has Edge).
-- curl (Windows PowerShell: `curl.exe`) and Python (every Sinter machine has it), to fetch and unpack the release.
+- curl (`curl.exe` in Windows PowerShell) and Python 3 (`python3` where `python` is absent).
 
 ## Cost and trust
 
@@ -44,9 +44,17 @@ only on request). Never `always-on`.
 
 ## Setup
 
-Node present. From the project root, on the user's yes (an existing `.claude/skills/archify/`: see Update):
-- `curl -fL -o archify.zip https://github.com/tt-a1i/archify/releases/latest/download/archify.zip`
-- `python -m zipfile -e archify.zip .claude/skills/` (writes `.claude/skills/archify/`), then delete `archify.zip`
+With Node present and the user's yes, use a fresh empty scratch folder outside the project. For an existing copy,
+see Update.
+- Fetch the [v3.3.5 release](https://github.com/tt-a1i/archify/releases/tag/v3.3.5) asset `archify.zip` there
+  with the command below. If the sandbox blocks GitHub, the user can put that same asset there manually.
+  Skip GitHub's source archives.
+  `curl -q -fL --proto "=https" -o archify.zip https://github.com/tt-a1i/archify/releases/download/v3.3.5/archify.zip`
+- For either route, verify the [published SHA-256](https://github.com/tt-a1i/archify/releases/expanded_assets/v3.3.5)
+  and unpack those same bytes in the scratch folder. On any error, stop and leave the project untouched.
+  `python -I -S -c "import hashlib, io, pathlib, sys, zipfile; data = pathlib.Path('archify.zip').read_bytes(); hashlib.sha256(data).hexdigest() == '9bd02384334090925b39bd08475b08853969c123bd8d120e85eefcc11c903277' or sys.exit('Archify SHA-256 mismatch'); zipfile.ZipFile(io.BytesIO(data)).extractall()"`
+- Check for `archify/SKILL.md` and `archify/bin/archify.mjs` before copying `archify/` to the project's
+  `.claude/skills/archify/`. Return to the project root.
 - write `.claude/rules/archify.md` (no frontmatter: every session loads it) holding these two lines:
   `[archify explainer: on-demand] Make Archify explainer pages only when I ask for one.`
   `Every Archify diagram sets meta.feedback_links: false (Mermaid input: @meta feedback_links=false).`
@@ -58,8 +66,7 @@ Node present. From the project root, on the user's yes (an existing `.claude/ski
 - the user does not want the daily update check: `"env": {"ARCHIFY_UPDATE_CHECK_DISABLED": "1"}` in
   `.claude/settings.local.json`
 
-No Node: it cannot run; give the user the Node install for their own terminal. A sandbox that blocks github.com: the
-user downloads `archify.zip` from the release page and puts it in the project root; unpack as above.
+If Node is missing, give the user the Node install for their own terminal.
 
 ## Check
 
@@ -69,9 +76,9 @@ user downloads `archify.zip` from the release page and puts it in the project ro
 
 ## Update
 
-The installed version: `.claude/skills/archify/skill-release.json`. A delivery's notice, or the releases page, says a
-newer one exists. Read its release notes, delete `.claude/skills/archify/`, run Setup's download and unpack again,
-then restart the session.
+Check `.claude/skills/archify/skill-release.json`. Use a newer version only after Sinter reviews its release notes
+and updates the tag and SHA-256 together. On the user's yes, follow Setup through verification and unpacking.
+Check the staged files, then replace the old skill folder, restart the session and run Check.
 
 ## Remove
 
