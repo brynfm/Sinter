@@ -1,4 +1,4 @@
-"""Synthetic schema-20 fixtures only. No installed Sinter or session code."""
+"""Synthetic schema-20 and schema-21 fixtures only. No installed Sinter or session code."""
 from contextlib import closing
 import json
 import os
@@ -21,7 +21,7 @@ SCHEMA = """
 PRAGMA user_version=20;
 CREATE TABLE sessions(id INTEGER PRIMARY KEY, conversation_id TEXT UNIQUE, name TEXT, cwd TEXT, has_file INTEGER);
 CREATE TABLE jobs(id INTEGER PRIMARY KEY, owner INTEGER, title TEXT, text TEXT, stage TEXT, current INTEGER,
-                  set_aside TEXT, closed_at TEXT, origin TEXT, cleared_at TEXT,
+                  set_aside TEXT, closed_at TEXT, origin TEXT, cleared_at TEXT, cleared_by TEXT,
                   plan_file TEXT, plan_done INTEGER, plan_total INTEGER);
 CREATE TABLE job_after(job INTEGER, after INTEGER, PRIMARY KEY(job, after));
 CREATE TABLE asks(session INTEGER, id INTEGER, run TEXT, why TEXT, turn INTEGER, at_pc INTEGER,
@@ -29,15 +29,32 @@ CREATE TABLE asks(session INTEGER, id INTEGER, run TEXT, why TEXT, turn INTEGER,
 CREATE TABLE ask_answers(session INTEGER, id INTEGER, text TEXT, PRIMARY KEY(session,id));
 CREATE TABLE relayed_answers(id INTEGER PRIMARY KEY);
 INSERT INTO jobs VALUES
- (3,1,'Draft review','PRIVATE job body','build',1,NULL,NULL,'queued',NULL,'PRIVATE/path',2,7),
- (4,2,'PRIVATE closed','','review',0,NULL,'done','request',NULL,NULL,NULL,NULL),
- (5,2,'PRIVATE external','','review',0,NULL,NULL,'external',NULL,NULL,NULL,NULL);
+ (3,1,'Draft review','PRIVATE job body','build',1,NULL,NULL,'queued',NULL,NULL,'PRIVATE/path',2,7),
+ (4,2,'PRIVATE closed','','review',0,NULL,'done','request',NULL,NULL,NULL,NULL,NULL),
+ (5,2,'PRIVATE external','','review',0,NULL,NULL,'external',NULL,NULL,NULL,NULL,NULL);
 INSERT INTO job_after VALUES (3,4);
 INSERT INTO asks VALUES
  (1,6,'','Which draft?',0,0,1,3,'PRIVATE choices'),
  (2,6,'PRIVATE command','PRIVATE reason',0,0,0,NULL,''),
  (2,7,'','PRIVATE answered',0,0,0,NULL,'');
 INSERT INTO ask_answers VALUES (2,7,'PRIVATE answer');
+"""
+
+QUEUE = """
+PRAGMA user_version=21;
+CREATE TABLE notes(id INTEGER PRIMARY KEY, owner INTEGER, job INTEGER, origin TEXT, origin_from INTEGER,
+                   origin_name TEXT, title TEXT, text TEXT, reason TEXT, created_at TEXT,
+                   read_at TEXT, read_by INTEGER, promoted INTEGER);
+CREATE TABLE job_links(job INTEGER, other INTEGER, kind TEXT, at TEXT, by INTEGER);
+CREATE TABLE refused(id INTEGER PRIMARY KEY, target INTEGER, sender INTEGER, sender_name TEXT,
+                     title TEXT, text TEXT, at TEXT, resent INTEGER, resent_kind TEXT);
+INSERT INTO notes(owner,job,origin,title,text,read_at) VALUES
+ (1,NULL,'handover','PRIVATE subject','PRIVATE body',NULL),
+ (1,3,'queued','PRIVATE title','PRIVATE details',NULL),
+ (2,NULL,'notice','PRIVATE read','PRIVATE read body','2026-01-01'),
+ (2,NULL,'notice','PRIVATE notice','PRIVATE notice body',NULL);
+INSERT INTO refused(target,title,text) VALUES (1,'PRIVATE refusal','PRIVATE reason');
+INSERT INTO job_links VALUES (3,4,'possible_repeat','2026-01-01',1);
 """
 
 
@@ -68,6 +85,50 @@ class Live(unittest.TestCase):
         with self.assertRaises(snapshot.Unavailable) as result:
             self.read()
         self.assertNotIn(str(self.base), str(result.exception))
+
+    def test_upgrade_keeps_owner_keys_and_exposes_only_unread_counts(self):
+        old = self.read()
+        self.change(QUEUE)
+        before = self.db.read_bytes(), self.db.stat().st_mtime_ns
+        current = self.read()
+        self.assertEqual(before, (self.db.read_bytes(), self.db.stat().st_mtime_ns))
+        self.assertEqual(list(self.db.parent.iterdir()), [self.db])
+        self.assertEqual([row["detail"] for row in current["sessions"]], ["2 unread notes", "1 unread note"])
+        self.assertNotIn("PRIVATE", json.dumps(current))
+        for row in current["sessions"]:
+            row["detail"] = ""
+        self.assertEqual(dict(current, at=old["at"]), old)
+
+        self.change("""UPDATE sessions SET name='Review' WHERE id=2;
+                       UPDATE notes SET read_at='2026-01-02' WHERE owner=1;
+                       INSERT INTO sessions VALUES (3,'PRIVATE-id-3',NULL,'',0);
+                       INSERT INTO notes(owner,origin) VALUES (3,'queued');""")
+        fresh = self.read(False)
+        self.assertEqual([row["detail"] for row in fresh["sessions"]], ["", "1 unread note"])
+        self.assertEqual(fresh["open"], 2)
+
+    def test_queue_version_and_shape_must_agree(self):
+        for version in (21, 22):
+            self.change(f"PRAGMA user_version={version}")
+            self.refused()
+        self.change(QUEUE + "PRAGMA user_version=20;")
+        self.refused()
+        self.change("PRAGMA user_version=21; ALTER TABLE notes RENAME COLUMN read_at TO unseen;")
+        self.refused()
+        self.change("ALTER TABLE notes RENAME COLUMN unseen TO read_at; DROP TABLE job_links;")
+        self.refused()
+        self.change("""CREATE TABLE job_links(job INTEGER, other INTEGER, kind TEXT, at TEXT, by INTEGER);
+                       ALTER TABLE refused RENAME TO hidden; CREATE VIEW refused AS SELECT * FROM hidden;""")
+        self.refused()
+
+    def test_queue_rejects_invalid_owners_and_retains_binding(self):
+        self.change(QUEUE)
+        self.assertEqual(self.read()["open"], 2)
+        with self.assertRaises(snapshot.Unavailable):
+            live.read(self.root, expected="0" * 64)
+        for value in ("NULL", "77", "'invalid'"):
+            self.change(f"UPDATE notes SET owner={value} WHERE id=1")
+            self.refused()
 
     def test_only_live_rows_and_no_disk_changes(self):
         saved = self.db.parent / "dashboard/board-data.js"
@@ -166,9 +227,22 @@ class Live(unittest.TestCase):
                 start.live_reader(self.root, token, "all")()
             self.assertEqual(path.read_text(encoding="ascii"), self.pin + "\nextra")
 
+    def test_incomplete_external_clearance_and_unknown_origin(self):
+        for version in (20, 21):
+            if version == 21:
+                self.change(QUEUE)
+            for value in ("origin='unknown'", "origin='external',cleared_at=''",
+                          "origin='external',cleared_at='0000-01-01T00:00:00Z',cleared_by='coordinator'",
+                          "origin='external',cleared_at='2026-01-01T00:00:00Z',cleared_by=NULL"):
+                with self.subTest(version=version, value=value):
+                    self.change(f"UPDATE jobs SET {value} WHERE id=5")
+                    result = live.read(self.root, expected=self.pin, titles=True)
+                    self.assertEqual([job["ref"] for job in result["jobs"]], ["j3"])
+
     def test_uncleared_and_placeholder_owner(self):
         self.change("""INSERT INTO sessions VALUES (3,'PRIVATE-id-3',NULL,'',0);
-                       UPDATE jobs SET owner=3, cleared_at='published', set_aside='PRIVATE reason' WHERE id=5""")
+                       UPDATE jobs SET owner=3, cleared_at='2026-01-01T00:00:00Z',
+                           cleared_by='coordinator', set_aside='PRIVATE reason' WHERE id=5""")
         result = self.read()
         self.assertEqual(len(result["sessions"]), 2)
         self.assertEqual(result["jobs"][1]["state"], "Set aside")

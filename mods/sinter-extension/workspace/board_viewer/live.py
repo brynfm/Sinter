@@ -1,7 +1,7 @@
-"""Read the local schema-20 queue. Never combine it with published board rows.
+"""Read the local schema-20 or schema-21 queue. Never combine it with published board rows.
 
 The caller must keep an independently approved binding outside the checkout.
-Schema 20 has no authenticated project identity. A cwd is only a consistency
+Neither schema has authenticated project identity. A cwd is only a consistency
 check, and taking a fresh binding on every read would accept replacement.
 """
 from contextlib import closing
@@ -25,6 +25,14 @@ _LIMIT = 2048
 _SECONDS = 1.0
 _FAILURE = "Cannot verify this project's local session data."
 _TABLES = {"sessions", "jobs", "job_after", "asks", "ask_answers", "relayed_answers"}
+# Schema 21 adds these three ordinary tables together (sessions_notes_store.NOTES_DDL).
+_QUEUE = {
+    "notes": ("id INTEGER, owner INTEGER, job INTEGER, origin TEXT, origin_from INTEGER, origin_name TEXT, "
+              "title TEXT, text TEXT, reason TEXT, created_at TEXT, read_at TEXT, read_by INTEGER, promoted INTEGER"),
+    "job_links": "job INTEGER, other INTEGER, kind TEXT, at TEXT, by INTEGER",
+    "refused": ("id INTEGER, target INTEGER, sender INTEGER, sender_name TEXT, title TEXT, text TEXT, at TEXT, "
+                "resent INTEGER, resent_kind TEXT"),
+}
 # Names, like titles and questions, are arbitrary text in the store. Emit
 # only recognized role labels. A label confers no authority or connection.
 _LABELS = ("Coordinator", "Project Manager", "PM", "Tests", "Security", "Backup",
@@ -88,7 +96,22 @@ def _flag(value):
     return bool(value)
 
 
-def _project(db, root, pin, links, titles):
+def _schema(db):
+    version, = db.execute("PRAGMA user_version").fetchone()
+    _require(version in (20, 21))
+    tables = {name: kind for schema, name, kind, *_ in db.execute("PRAGMA table_list") if schema == "main"}
+    if version == 20:
+        _require(not any(name.lower() in _QUEUE for name in tables))
+    for table in _TABLES.union(_QUEUE if version == 21 else ()):
+        _require(tables.get(table) == "table")
+        columns = db.execute(f"PRAGMA table_xinfo({table})").fetchall()
+        _require(columns and all(row[6] == 0 for row in columns))
+        if table in _QUEUE:
+            _require([row[1:3] for row in columns] == [tuple(c.split()) for c in _QUEUE[table].split(", ")])
+    return version
+
+
+def _project(db, root, pin, links, titles, version):
     # sessions_store.read_sessions excludes has_file=0 placeholders. Keep them
     # as job owners only, with no jump to a nonexistent session.
     sessions = {}
@@ -107,8 +130,15 @@ def _project(db, root, pin, links, titles):
                     "Session")
         sessions[key] = dict(id=f"{pin}:{key}", name=name, asks=[], unverified=True, present=_flag(present))
     _require(matched)
-    # The same visibility and open-dependency predicates as sessions_store
-    # and sessions_projects. No job bodies, plan paths or ledger reads.
+    if version == 21:
+        # sessions_notes_store.unread_count, grouped by the durable session key.
+        # Unread notes are neither work nor requests. Triage needs live coordinator state.
+        for owner, count in _rows(db, """
+                SELECT owner, COUNT(*) FROM notes WHERE read_at IS NULL GROUP BY owner LIMIT ?"""):
+            _require(type(owner) is int and owner in sessions)
+            sessions[owner]["status"] = {"doing": f"{count} unread note" + ("s" if count != 1 else "")}
+    # The store writes both clearance fields together. Project only recognised
+    # origins and complete external clearances, even on a partial schema.
     jobs = []
     for number, owner, stage, current, aside, held, plan, done, total, title in _rows(db, """
             SELECT id,owner,stage,current,set_aside IS NOT NULL,
@@ -116,7 +146,13 @@ def _project(db, root, pin, links, titles):
                            WHERE e.job=jobs.id AND t.closed_at IS NULL),
                    plan_file IS NOT NULL AND plan_file <> '',plan_done,plan_total,
                    CASE WHEN typeof(title)='text' AND length(CAST(title AS BLOB))<=2048 THEN title END
-            FROM jobs WHERE closed_at IS NULL AND (origin <> 'external' OR cleared_at IS NOT NULL)
+            FROM jobs WHERE closed_at IS NULL AND typeof(origin)='text' AND (
+                (origin COLLATE BINARY IN ('handover','queued','request','log','next')
+                 AND cleared_at IS NULL AND cleared_by IS NULL)
+                OR (origin COLLATE BINARY='external' AND cleared_by COLLATE BINARY='coordinator'
+                    AND typeof(cleared_at)='text' AND length(cleared_at)=20
+                    AND cleared_at NOT GLOB '0000-*'
+                    AND cleared_at COLLATE BINARY=strftime('%Y-%m-%dT%H:%M:%SZ',cleared_at,'+0 seconds')))
             ORDER BY id LIMIT ?"""):
         _require(type(owner) is int and stage in (*projection._STAGES, "done"))
         row = sessions[owner]
@@ -143,7 +179,7 @@ def _project(db, root, pin, links, titles):
                  sessions=[s for s in sessions.values() if s["present"]], jobs=jobs, askSummary={"open": len(asks)})
     data = projection.project(board, links=links)
     for row in data["sessions"]:
-        row["source"] = "Recorded session"  # schema 20 does not guarantee a harness
+        row["source"] = "Recorded session"  # neither schema guarantees a harness
     return data
 
 
@@ -161,13 +197,7 @@ def read(root: Path, *, links=False, expected=None, titles=False) -> dict:
             db.execute("PRAGMA trusted_schema=OFF")
             db.execute("PRAGMA temp_store=MEMORY")
             db.execute("PRAGMA query_only=ON")
-            _require(db.execute("PRAGMA user_version").fetchone() == (20,))
-            tables = {name for schema, name, kind, *_ in db.execute("PRAGMA table_list")
-                      if schema == "main" and kind == "table"}
-            _require(_TABLES <= tables)
-            for table in _TABLES:
-                _require(all(row[6] == 0 for row in db.execute(f"PRAGMA table_xinfo({table})")))
-            result = _project(db, root, pin, links, titles is True)
+            result = _project(db, root, pin, links, titles is True, _schema(db))
         _require(_inspect(root) == before and monotonic() < deadline)
         return result
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, OverflowError, sqlite3.Error, AttributeError):

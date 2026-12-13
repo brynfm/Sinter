@@ -40,6 +40,8 @@ const services = ['github', 'drive', 'custom']
 
 
 
+
+
 function expect(ok         )             {
   if (!ok) throw new Error('Workspace unavailable')
 }
@@ -129,6 +131,24 @@ const args = (request        , status        )           => {
   return [...head, '--bound', status.project]
 }
 
+function machineArgs(project        ) {
+  expect(/^[a-f0-9]{64}$/.test(project))
+  return ['machine', '--bound', project]
+}
+
+function parseReading(raw        )          {
+  const row          = JSON.parse(raw)
+  expect(object(row) && Object.keys(row).length === 4)
+  const { t, cpu, freeMiB, totalMiB } = row
+  const integer = (n         , min        , max        )              =>
+    typeof n === 'number' && Number.isSafeInteger(n) && n >= min && n <= max
+  expect(integer(t, 1, 253402300799))
+  expect(cpu === null || (typeof cpu === 'number' && cpu >= 0 && cpu <= 100))
+  expect((totalMiB === null && freeMiB === null) ||
+    (integer(totalMiB, 1, 2 ** 30) && integer(freeMiB, 0, totalMiB)))
+  return { t, cpu, freeMiB, totalMiB }
+}
+
 function connectionArgs(project        , service         , change         )           {
   expect(/^[a-f0-9]{64}$/.test(project) && services.includes(service))
   const request = ['connections', '--bound', project, '--json', '--service', service]
@@ -191,6 +211,9 @@ function runtime(v           , extension        )          {
   }
   return {
     bind: () => bind(v), current,
+    async machine(binding, signal, project) {
+      return parseReading(await invoke(binding, signal, machineArgs(project), 512))
+    },
     async connections(binding, signal, project, service, change) {
       const raw = await invoke(binding, signal, connectionArgs(project, service, change), 65536)
       return parseConnections(raw, project, service)
@@ -216,4 +239,4 @@ function runtime(v           , extension        )          {
 
 
 
-module.exports = { names, tools, runtime, parse, args, bind, services, connectionArgs, parseConnections }
+module.exports = { names, tools, runtime, parse, args, bind, services, connectionArgs, parseConnections, machineArgs, parseReading }

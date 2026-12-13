@@ -27,6 +27,7 @@ sys.path.insert(0, str(HERE))
 import tools  # noqa: E402
 import connection_plan  # noqa: E402
 import connectors  # noqa: E402
+import machine  # noqa: E402
 from board_viewer import cli, live, snapshot  # noqa: E402
 
 
@@ -210,7 +211,7 @@ def menu(root, token):
             note = "" if found[tool] else "  (unavailable)"
             hint = "    R%d  Resume" % number if tool in pickers else ""
             print(f"  {number}  {LABELS[tool]:<17}{note}{hint}")
-        print("\n  C  Connections       Q  Exit\n")
+        print("\n  C  Connections       M  Machine       Q  Exit\n")
         print("Starts a native chat in this folder. Joining a Sinter role is separate.")
         choice = input("Choose  ").strip().lower()
         if choice == "q":
@@ -218,6 +219,8 @@ def menu(root, token):
         match(root, token)
         if choice == "c":
             show_connections(root, token)
+        elif choice == "m":
+            machine.menu(lambda: match(root, token))
         elif choice in ("s", "j", "a"):
             view = {"s": "sessions", "j": "jobs", "a": "needs"}[choice]
             if view != "sessions" and shown != linked_pin(root, token):
@@ -249,7 +252,7 @@ def options(argv):
     parser = Parser(prog="sinter-workspace", allow_abbrev=False,
                     description="Open local sessions or a native agent in this project.")
     commands = parser.add_subparsers(dest="action")
-    for action in ("status", "board", "launch", "menu", "doctor", "binding", "database-binding", "connections"):
+    for action in ("status", "board", "launch", "menu", "doctor", "binding", "database-binding", "connections", "machine"):
         p = commands.add_parser(action, allow_abbrev=False)
         p.add_argument("--bound", help=argparse.SUPPRESS)
         if action == "database-binding":
@@ -285,6 +288,12 @@ def main(argv=None):
         live.read(root, expected=pin)
         match(root, token)
         print(pin)
+        return 0
+    if args.action == "machine":
+        require(args.bound)
+        row = machine.sample()
+        match(root, token)
+        print(json.dumps(row, allow_nan=False, separators=(",", ":")))
         return 0
     if args.action == "connections":
         change = None

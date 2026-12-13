@@ -70,9 +70,7 @@
     title.id = 'tool-' + id
     article.setAttribute('aria-labelledby', title.id)
     tool.append(title, node('span', 'muted', entry.installed ? 'CLI detected' : 'Not detected'))
-    const support = node('div', 'support')
-    support.append(node('span', '', entry.supported ? 'MCP available' : 'Check support'),
-      node('span', 'muted', entry.scope.trim() || 'Scope unknown'))
+    const support = node('div', 'support', entry.supported ? 'MCP supported' : 'Check support')
     const status = node('div', 'status ' + entry.access)
     status.append(node('span', 'field', 'Access'), node('span', '', access[entry.access]))
     const toggle = action(wanted ? 'On list' : 'Add to list', 'want-' + id, () => {
@@ -91,7 +89,7 @@
     panel.id = 'steps-' + id
     panel.setAttribute('role', 'region')
     panel.setAttribute('aria-label', 'Setup steps for ' + name)
-    const button = action('Steps', 'expand-' + id, () => {
+    const button = action('Scope & steps', 'expand-' + id, () => {
       if (current !== snapshot) return
       if (expanded.has(id)) expanded.delete(id)
       else expanded.add(id)
@@ -99,7 +97,7 @@
     })
     button.className = 'disclose'
     button.setAttribute('aria-controls', panel.id)
-    button.setAttribute('aria-label', 'Steps for ' + name)
+    button.setAttribute('aria-label', 'Scope & steps for ' + name)
     function disclose() {
       panel.hidden = !expanded.has(id)
       button.setAttribute('aria-expanded', String(!panel.hidden))
@@ -108,6 +106,9 @@
     row.append(tool, support, status, toggle, button)
 
     if (entry.notes.trim()) panel.append(node('p', '', entry.notes))
+    const scope = node('p', 'scope')
+    scope.append(node('strong', '', 'Scope'), node('span', '', entry.scope.trim() || 'Unknown'))
+    panel.append(scope)
     const list = node('ol')
     for (const step of entry.steps) if (step.trim()) list.append(node('li', '', step))
     if (list.childElementCount) panel.append(list)

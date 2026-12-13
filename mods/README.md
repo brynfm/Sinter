@@ -87,10 +87,15 @@ in a browser. Claude Code on the web has none. That page is the board; Sinter ha
    register a role. Only the terminals created here appear under **Open in this window**.
 
 **Images** opens one or two PNG or JPEG images from this project. **Connections** shows CLI detection,
-native setup instructions and a local list for GitHub, Google Drive and custom MCP. Click **Steps** to see
+native setup instructions and a local list for GitHub, Google Drive and custom MCP. Click **Scope & steps** to see
 the route and open an official guide. **Add to list** saves a preference for this project on this machine.
 It does not sign in, grant permissions, contact the provider or give a worker access. Refresh after changing
 the list from another window.
+
+**Machine** takes a local reading when opened. Use **Refresh** for another. Choose CPU or available physical
+memory and use the arrow keys to compare readings. The panel keeps up to 60 samples in memory until you close
+it. The chart shows the readings in sequence. The intervals depend on when you refresh. This needs no service,
+network connection or process inventory. It never starts or ends a chat.
 
 ### Zed and terminals
 
@@ -109,7 +114,8 @@ machine-specific `.zed/tasks.json` out of Git. It refuses to replace custom task
 installation or replaced linked database requires another review.
 
 In [Zed tasks](https://zed.dev/docs/tasks) use **task: spawn** and pick **Sinter: Workspace**. Press
-**S** for the saved board, **J** for jobs, **A** for requests, **C** for connections or **Q** to return.
+**S** for the saved board, **J** for jobs, **A** for requests, **C** for connections, **M** for Machine or **Q** to return.
+Machine shows the last six readings while open. Press **R** to refresh or **Q** to return.
 In Connections, use **G**, **D** or **M** to choose a service. Use **1**–**4** to read the steps and **T1**–**T4**
 to change the setup list. Use the same runtime in an ordinary terminal from the project root with
 `python -I -B -S "<workspace runtime path printed above>" menu`.

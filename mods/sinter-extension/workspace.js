@@ -8,12 +8,14 @@
 
 
 
+
 const fs                           = require('node:fs')
 const path                             = require('node:path')
 const crypto                               = require('node:crypto')
 const { names, tools, runtime }             = require('./workspaceRuntime.js')
 const { gallery }             = require('./gallery.js')
 const { connections }                 = require('./connections.js')
+const { machine }             = require('./machine.js')
 
 
 
@@ -122,6 +124,11 @@ function mount(v      , context                     , client         )       {
     !closed && bound !== undefined && folder === bound && client.current(bound)
   const comparison = gallery(v, context, current, markup)
   const setup = connections(v, context, client, current, markup)
+  const monitor = machine(v, context, client, current, markup)
+  async function showMachine()                {
+    const bound = folder
+    if (await ready() && current(bound) && status) monitor.show(bound, status.project)
+  }
   async function showConnections()                {
     const bound = folder
     if (await ready() && current(bound) && status) setup.show(bound, status.project)
@@ -190,6 +197,7 @@ function mount(v      , context                     , client         )       {
     readNumber++
     comparison.dispose()
     setup.dispose()
+    monitor.dispose()
     preferSaved = false
     panelReady = false
     read?.abort()
@@ -408,6 +416,7 @@ function mount(v      , context                     , client         )       {
       case 'board': side(); break
       case 'terminal': void terminalBoard().catch(problem); break
       case 'gallery': void compare().catch(problem); break
+      case 'machine': if (Object.keys(msg).length === 2) void showMachine().catch(problem); break
       case 'connections': void showConnections().catch(problem); break
       case 'switch':
         if (status?.local && status.board) {
@@ -477,6 +486,7 @@ function mount(v      , context                     , client         )       {
   register('board', terminalBoard)
   register('gallery', compare)
   register('connections', showConnections)
+  register('machine', showMachine)
   register('find', find)
   register('select', select)
   register('end', entry => change(entry, true))

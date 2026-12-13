@@ -7,12 +7,14 @@ import type * as vs from 'vscode'
 import type { Runtime, RuntimeApi, Folder, Status, Snapshot, Row, Launch, Tool } from './workspaceRuntime'
 import type { GalleryApi } from './gallery'
 import type { ConnectionsApi } from './connections'
+import type { MachineApi } from './machine'
 const fs: typeof import('node:fs') = require('node:fs')
 const path: typeof import('node:path') = require('node:path')
 const crypto: typeof import('node:crypto') = require('node:crypto')
 const { names, tools, runtime }: RuntimeApi = require('./workspaceRuntime.js')
 const { gallery }: GalleryApi = require('./gallery.js')
 const { connections }: ConnectionsApi = require('./connections.js')
+const { machine }: MachineApi = require('./machine.js')
 
 type Host = typeof vs
 type Live = { id: number; label: string; name: string; original: string; terminal: vs.Terminal; board?: 'saved' | 'live' }
@@ -121,6 +123,11 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime): void {
     !closed && bound !== undefined && folder === bound && client.current(bound)
   const comparison = gallery(v, context, current, markup)
   const setup = connections(v, context, client, current, markup)
+  const monitor = machine(v, context, client, current, markup)
+  async function showMachine(): Promise<void> {
+    const bound = folder
+    if (await ready() && current(bound) && status) monitor.show(bound, status.project)
+  }
   async function showConnections(): Promise<void> {
     const bound = folder
     if (await ready() && current(bound) && status) setup.show(bound, status.project)
@@ -189,6 +196,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime): void {
     readNumber++
     comparison.dispose()
     setup.dispose()
+    monitor.dispose()
     preferSaved = false
     panelReady = false
     read?.abort()
@@ -407,6 +415,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime): void {
       case 'board': side(); break
       case 'terminal': void terminalBoard().catch(problem); break
       case 'gallery': void compare().catch(problem); break
+      case 'machine': if (Object.keys(msg).length === 2) void showMachine().catch(problem); break
       case 'connections': void showConnections().catch(problem); break
       case 'switch':
         if (status?.local && status.board) {
@@ -476,6 +485,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime): void {
   register('board', terminalBoard)
   register('gallery', compare)
   register('connections', showConnections)
+  register('machine', showMachine)
   register('find', find)
   register('select', select)
   register('end', entry => change(entry, true))

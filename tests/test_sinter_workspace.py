@@ -110,6 +110,19 @@ class Installer(unittest.TestCase):
         self.assertNotEqual(prior, current)
         self.assertEqual(current, self.run_setup("verify"))
 
+    def test_upgrades_a_verified_connections_runtime_and_keeps_its_recovery_data(self):
+        with patch.object(setup, "FILES", setup.WITH_CONNECTIONS):
+            prior = self.run_setup("apply")
+        before = self.tasks.read_bytes()
+        self.assertFalse((prior.parent / "machine.py").exists())
+        current = setup.configure(self.project, self.install, self.shell, "apply", upgrade=True)
+        self.assertNotEqual(prior, current)
+        self.assertTrue((current.parent / "machine.py").is_file())
+        self.assertEqual(current, self.run_setup("verify"))
+        self.assertTrue(prior.is_file())
+        backups = list((self.install / "sinter/workspace/recovery").glob("*.json"))
+        self.assertEqual([p.read_bytes() for p in backups], [before])
+
     def test_edited_previous_runtime_cannot_authorize_an_upgrade(self):
         with patch.object(setup, "FILES", setup.LEGACY):
             prior = self.run_setup("apply")

@@ -29,6 +29,8 @@ VSIX = '{http://schemas.microsoft.com/developer/vsx-schema/2011}'
 WORKSPACE_FILES = ['workspace.js', 'workspace/start.py', 'workspace/tools.py', 'workspaceRuntime.js',
                    'workspace/board_viewer/live.py',
                    'workspace/connectors.py', 'workspace/connection_plan.py', 'connections.js',
+                   'workspace/machine.py', 'machine.js', 'resources/machine/index.html',
+                   'resources/machine/client.js', 'resources/machine/machine.css',
                    'resources/connections/index.html', 'resources/connections/client.js', 'resources/connections/connections.css',
                    'gallery.js', 'resources/gallery/index.html', 'resources/gallery/client.js', 'resources/gallery/gallery.css',
                    'resources/workspace/index.html', 'resources/workspace/client.js', 'resources/workspace/workspace.css',
@@ -391,7 +393,7 @@ def test_the_package_is_sinter_sinter_with_the_board_and_the_themes():
         {'id': 'sinter.sessions', 'name': 'Sinter · Chats and roles', 'when': enabled}]
     assert contributes['menus']['commandPalette'] == [
         *({'command': 'sinter.workspace.' + command, 'when': enabled}
-          for command in ('open', 'new', 'resume', 'find', 'board', 'gallery', 'connections', 'refresh')),
+          for command in ('open', 'new', 'resume', 'find', 'board', 'gallery', 'connections', 'machine', 'refresh')),
         *({'command': 'sinter.workspace.' + command, 'when': 'false'} for command in ('end', 'rename')),
         {'command': 'claudeBoard.openInBrowser', 'when': '!sinter.boardElsewhere'},
         {'command': 'claudeBoard.openRoadmap', 'when': '!sinter.boardElsewhere'},

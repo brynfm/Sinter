@@ -1,0 +1,69 @@
+:root {
+  --fg: var(--vscode-editor-foreground, var(--vscode-foreground));
+  --muted: var(--vscode-descriptionForeground, var(--fg));
+  --accent: var(--vscode-textLink-foreground, var(--vscode-focusBorder));
+  --line: var(--vscode-contrastBorder, var(--vscode-widget-border, var(--vscode-panel-border, currentColor)));
+  --surface: var(--vscode-sideBar-background, var(--vscode-editor-background));
+  --hover: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground));
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body, p, h1, h2 { margin: 0 }
+body {
+  padding: 0; background: var(--vscode-editor-background); color: var(--fg); overflow-wrap: anywhere;
+  font: var(--vscode-font-weight, 400) var(--vscode-font-size, 13px)/1.45 var(--vscode-font-family, system-ui);
+  font-variant-numeric: tabular-nums;
+}
+main { max-width: 980px; padding: 18px clamp(14px, 3vw, 32px); margin: auto }
+header, .line, #reading, #refresh { display: flex; align-items: center; gap: 6px 12px }
+header, .line { justify-content: space-between; flex-wrap: wrap }
+.caption { color: var(--muted); font-size: .87em; font-weight: 600; letter-spacing: .08em; text-transform: uppercase }
+h1 { font-size: 1.85em; letter-spacing: -.035em; font-weight: 600; line-height: 1.25; margin-top: 2px }
+h2 { font-size: 1.14em; font-weight: 600 }
+button { padding: 6px 12px; font: inherit; font-weight: 500; border-radius: 5px; border: 1px solid var(--line); color: inherit; background: transparent; cursor: pointer }
+button:enabled:hover { background: var(--hover) }
+button:disabled { cursor: default; color: var(--vscode-disabledForeground, var(--muted)) }
+:focus-visible { outline: 2px solid var(--vscode-focusBorder, currentColor); outline-offset: 2px }
+#refresh { gap: 6px }
+#refresh svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.7; fill: none; stroke-linecap: round; stroke-linejoin: round }
+.muted, #stamp, #hint, footer, time { color: var(--muted); font-size: .94em; font-weight: 400 }
+#stamp { margin: 7px 0 15px }
+#metrics { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0,1fr)) }
+#metrics button { background: var(--surface); text-align: left; padding: 15px 18px; display: grid; grid-template-rows: auto 1fr auto; gap: 2px }
+#metrics button:hover { background: var(--hover) }
+#metrics button[aria-pressed=true] { border-color: var(--vscode-focusBorder, currentColor); box-shadow: inset 0 3px var(--vscode-focusBorder) }
+strong { display: block; align-self: center; font-size: clamp(1.6em, 3.5vw, 2.15em); font-weight: 600; line-height: 1.28; letter-spacing: -.03em }
+[aria-pressed=true] strong { color: var(--accent) }
+strong.note { font-size: 1.14em; letter-spacing: 0 }
+#history { margin: 20px 0 12px }
+#hint { margin: 4px 0 12px }
+.graph { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 12px; align-items: stretch }
+.axis { color: var(--muted); display: flex; flex-direction: column; justify-content: space-between; font-size: .88em; text-align: right }
+.track { position: relative; min-width: 0; height: clamp(104px, 25vh, 210px) }
+#bars { display: block; width: 100%; height: 100%; color: var(--accent) }
+.grid { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke }
+.sample { fill: currentColor; opacity: .78 }
+.sample.selected { opacity: 1 }
+.marker { fill: var(--fg) }
+.missing { fill: var(--muted) }
+#cursor { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; cursor: crosshair; opacity: 0 }
+.track:focus-within { outline: 2px solid var(--vscode-focusBorder, currentColor); outline-offset: 3px }
+#reading { margin-top: 12px; padding-block: 10px; border-block: 1px solid var(--line); flex-wrap: wrap }
+time { margin-right: auto }
+footer { margin-top: 13px }
+@media (max-width: 520px) {
+  main { padding: 14px 12px }
+  h1 { font-size: 1.45em }
+  #refresh { padding-inline: 7px }
+  #metrics { gap: 8px }
+  #metrics button { padding: 10px }
+  #reading time { width: 100% }
+  #reading { gap: 4px 12px }
+  .track { height: 135px }
+}
+@media (forced-colors: active) {
+  button[aria-pressed=true] { border-color: Highlight; text-decoration: underline }
+  .sample, .missing { fill: CanvasText; opacity: 1 }
+  .marker, .sample.selected { fill: Highlight }
+  .track:focus-within { outline-color: Highlight }
+}

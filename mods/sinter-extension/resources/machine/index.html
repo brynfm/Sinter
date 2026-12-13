@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{cspSource}}; script-src 'nonce-{{nonce}}'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sinter Machine</title>
+  <link rel="stylesheet" href="{{styleUri}}">
+  <script nonce="{{nonce}}" src="{{scriptUri}}" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <span class="caption">Sinter · Machine</span>
+        <h1>This computer</h1>
+      </div>
+      <button id="refresh" disabled>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7 M20 4v6h-6"/></svg>
+        Refresh
+      </button>
+    </header>
+    <p id="stamp" role="status">Waiting for a reading…</p>
+    <div id="metrics" role="group" aria-label="Latest reading. Select a metric to inspect its history." hidden>
+      <button id="cpu" aria-controls="history">
+        <span>CPU use</span>
+        <strong id="cpu-value"></strong>
+        <span id="cpu-note" class="muted"></span>
+      </button>
+      <button id="ram" aria-controls="history">
+        <span>Available RAM</span>
+        <strong id="ram-value"></strong>
+        <span id="ram-note" class="muted"></span>
+      </button>
+    </div>
+    <section id="history" aria-labelledby="title" hidden>
+      <div class="line"><h2 id="title"></h2><span class="muted" id="count"></span></div>
+      <p id="hint"></p>
+      <div id="plot" hidden>
+        <div class="graph">
+          <div class="axis" aria-hidden="true"><span id="high"></span><span id="low"></span></div>
+          <div class="track">
+            <svg id="bars" viewBox="0 0 1000 200" preserveAspectRatio="none" aria-hidden="true"></svg>
+            <input type="range" min="0" step="1" id="cursor" aria-label="Inspect a reading" aria-describedby="hint">
+          </div>
+        </div>
+        <div id="reading"><time id="when"></time><span id="load"></span><span id="available"></span></div>
+      </div>
+    </section>
+    <footer>Local readings only. Refresh takes a new reading.</footer>
+  </main>
+</body>
+</html>

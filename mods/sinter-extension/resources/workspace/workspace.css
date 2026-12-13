@@ -146,13 +146,19 @@ h4 { margin: 21px 0 3px; padding-bottom: 6px; border-bottom: 1px solid var(--lin
   .actions, #sections { gap: 3px }
   #new, #resume { padding-inline: 9px }
 }
-@media (max-width: 520px) {
+@media (max-width: 810px) {
   header .actions button:not(#refresh) svg { display: none }
+  header .actions button { padding-inline: 5px }
 }
-@media (max-width: 410px) {
+@media (max-width: 500px) {
   header .actions { gap: 2px; justify-content: space-between; width: 100% }
   header .actions button { padding-inline: 2px; font-size: .94em }
   #refresh { padding-inline: 4px }
+}
+@media (max-width: 410px) {
+  header .actions button span { display: none }
+  header .actions button:is(#gallery, #board, #terminal) svg { display: block }
+  header .actions button { padding-inline: 6px; font-size: 1em }
   .caption { display: none }
   .project { flex-basis: 100% }
   .line h2 { font-size: 1em }

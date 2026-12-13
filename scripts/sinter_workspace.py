@@ -27,7 +27,8 @@ LEGACY = ("start.py", "tools.py", *(f"board_viewer/{name}.py" for name in (
     "__init__", "cli", "demo", "display_text", "keyboard", "projection", "snapshot", "timestamps", "view"
 )))
 WITH_DATABASE = (*LEGACY, "board_viewer/live.py")
-FILES = (*WITH_DATABASE, "connectors.py", "connection_plan.py")
+WITH_CONNECTIONS = (*WITH_DATABASE, "connectors.py", "connection_plan.py")
+FILES = (*WITH_CONNECTIONS, "machine.py")
 
 
 def require(condition):
@@ -117,7 +118,9 @@ def previous_runtime(base, task_bytes, exe, token, shell):
     ordinary(directory)
     names = LEGACY
     if os.path.lexists(directory / "board_viewer/live.py"):
-        names = FILES if os.path.lexists(directory / "connectors.py") else WITH_DATABASE
+        names = WITH_DATABASE
+        if os.path.lexists(directory / "connectors.py"):
+            names = FILES if os.path.lexists(directory / "machine.py") else WITH_CONNECTIONS
     payload = {}
     for name in names:
         f = ordinary(directory / name, file=True)

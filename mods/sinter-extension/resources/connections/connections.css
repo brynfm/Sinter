@@ -6,7 +6,7 @@
   --line: var(--vscode-contrastBorder, var(--vscode-widget-border, var(--vscode-panel-border, currentColor)));
   --panel: var(--vscode-sideBar-background, var(--vscode-editor-background));
   --hover: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground));
-  --columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(7.5em, 1fr) 7.8em 6.4em;
+  --columns: minmax(0, 1.25fr) minmax(7.8em, 1fr) minmax(7.5em, 1fr) 7.8em 9em;
   --pad: clamp(12px, 2vw, 22px);
 }
 * { box-sizing: border-box }
@@ -69,6 +69,8 @@ article:has(.disclose[aria-expanded=true]) { box-shadow: inset 3px 0 var(--vscod
 .disclose[aria-expanded=true]::after { transform: translateY(1px) rotate(225deg) }
 .details { padding: 0 var(--pad) 14px; line-height: 1.55 }
 .details p, .details li { max-width: 78ch; white-space: pre-wrap }
+.scope { margin-top: 8px }
+.scope strong { font-weight: 600; color: var(--accent); margin-right: 8px }
 ol { margin: 8px 0 0; padding-left: 1.6em }
 li + li { margin-top: 4px }
 .guide { color: var(--accent); padding-inline: 6px; margin: 6px 0 0 -6px }
@@ -86,8 +88,6 @@ li + li { margin-top: 4px }
   .want { grid-area: 1 / 2; min-width: 7.25em }
   .disclose { grid-area: 1 / 3 }
   .support { grid-area: 2 / 1 / 3 / -1 }
-  .support .muted { display: inline }
-  .support .muted::before { content: ' · ' }
   .status { grid-area: 3 / 1 / 4 / -1 }
   .field { position: static; width: auto; height: auto; clip-path: none; color: var(--muted); font-weight: 400 }
   .status.verified::before { display: none }
@@ -103,7 +103,6 @@ li + li { margin-top: 4px }
   .disclose { grid-area: 3 / 2; justify-self: end }
   .status { grid-area: 3 / 1; flex-wrap: wrap; gap: 2px 5px }
   .support { font-size: .96em }
-  .support .muted { font-size: inherit }
 }
 @media (forced-colors: active) {
   button[aria-pressed=true] { border-color: Highlight; text-decoration: underline }

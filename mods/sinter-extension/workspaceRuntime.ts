@@ -13,6 +13,7 @@ type Tool = keyof typeof names
 const tools = Object.keys(names) as Tool[]
 const services = ['github', 'drive', 'custom'] as const
 type Service = typeof services[number]
+type Reading = { t: number; cpu: number | null; freeMiB: number | null; totalMiB: number | null }
 type Change = { tool: Tool; etag: string }
 type Connection = {
   id: Tool; name: string; installed: boolean; supported: boolean; scope: string
@@ -35,6 +36,7 @@ type Runtime = {
   bind(): Folder | undefined
   current(binding: Folder): boolean
   read(binding: Folder, signal: AbortSignal, expected?: string): Promise<Status>
+  machine(binding: Folder, signal: AbortSignal, project: string): Promise<Reading>
   connections(binding: Folder, signal: AbortSignal, project: string, service: Service, change?: Change): Promise<Connections>
   terminal(binding: Folder, snapshot: Status, request: Launch, title: string): vs.TerminalOptions
 }
@@ -128,6 +130,24 @@ const args = (request: Launch, status: Status): string[] => {
   return [...head, '--bound', status.project]
 }
 
+function machineArgs(project: string) {
+  expect(/^[a-f0-9]{64}$/.test(project))
+  return ['machine', '--bound', project]
+}
+
+function parseReading(raw: string): Reading {
+  const row: unknown = JSON.parse(raw)
+  expect(object(row) && Object.keys(row).length === 4)
+  const { t, cpu, freeMiB, totalMiB } = row
+  const integer = (n: unknown, min: number, max: number): n is number =>
+    typeof n === 'number' && Number.isSafeInteger(n) && n >= min && n <= max
+  expect(integer(t, 1, 253402300799))
+  expect(cpu === null || (typeof cpu === 'number' && cpu >= 0 && cpu <= 100))
+  expect((totalMiB === null && freeMiB === null) ||
+    (integer(totalMiB, 1, 2 ** 30) && integer(freeMiB, 0, totalMiB)))
+  return { t, cpu, freeMiB, totalMiB }
+}
+
 function connectionArgs(project: string, service: Service, change?: Change): string[] {
   expect(/^[a-f0-9]{64}$/.test(project) && services.includes(service))
   const request = ['connections', '--bound', project, '--json', '--service', service]
@@ -190,6 +210,9 @@ function runtime(v: typeof vs, extension: string): Runtime {
   }
   return {
     bind: () => bind(v), current,
+    async machine(binding, signal, project) {
+      return parseReading(await invoke(binding, signal, machineArgs(project), 512))
+    },
     async connections(binding, signal, project, service, change) {
       const raw = await invoke(binding, signal, connectionArgs(project, service, change), 65536)
       return parseConnections(raw, project, service)
@@ -213,6 +236,6 @@ function runtime(v: typeof vs, extension: string): Runtime {
   }
 }
 
-export type { Tool, Row, Snapshot, Status, Folder, Runtime, Launch, Service, Connections, Change }
+export type { Tool, Row, Snapshot, Status, Folder, Runtime, Launch, Service, Connections, Change, Reading }
 export type RuntimeApi = { runtime: typeof runtime; tools: typeof tools; names: typeof names; services: typeof services }
-module.exports = { names, tools, runtime, parse, args, bind, services, connectionArgs, parseConnections }
+module.exports = { names, tools, runtime, parse, args, bind, services, connectionArgs, parseConnections, machineArgs, parseReading }

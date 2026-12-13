@@ -31,6 +31,7 @@
   const paths = {
     gallery: 'M3 4h18v16H3z M3 17l5-5 4 4 4-6 5 7 M8 8h1',
     connections: 'M9 3v5m6-5v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4',
+    machine: 'M2 4h20v14H2z M8 21h8 M12 18v3 M5 12h3l2-5 4 8 2-4h3',
     board: 'M3 4h18v16H3z M14 4v16',
     terminal: 'M3 4h18v16H3z M6 9l3 3-3 3 M12 15h5',
     refresh: 'M20 10a8 8 0 1 0-1 7 M20 4v6h-6',
@@ -54,7 +55,7 @@
     return svg
   }
   input.before(icon('search'))
-  for (const kind of ['new', 'resume', 'refresh', 'terminal', 'board', 'gallery', 'connections']) {
+  for (const kind of ['new', 'resume', 'refresh', 'terminal', 'board', 'gallery', 'connections', 'machine']) {
     $(kind).prepend(icon(kind))
     $(kind).onclick = () => {
       if (revision && !$(kind).disabled) host.postMessage({ kind, revision })
@@ -86,6 +87,7 @@
     $('resume').disabled = !names.some(k => status.resume.includes(k))
     $('board').disabled = status?.published === false
     $('gallery').disabled = false
+    $('machine').disabled = false
     $('connections').disabled = !status
     $('refresh').disabled = false
     $('terminal').disabled = !board

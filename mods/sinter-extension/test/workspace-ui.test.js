@@ -123,6 +123,19 @@ test('publication age updates in place, retains UTC and clears on loss of the sa
   assert.equal(get('published').textContent, 'Unavailable')
 })
 
+test('Machine is explicit and sends only the latest revision, even without a saved board', () => {
+  const { get, send, messages } = client()
+  const state = saved()
+  get('machine').onclick()
+  send(state)
+  send({ ...state, revision: 8, status: { ...state.status, board: null } })
+  send({ ...state, revision: 3 })
+  assert.deepEqual(messages, [{ kind: 'ready' }])
+  assert.equal(get('machine').disabled, false)
+  get('machine').onclick()
+  assert.deepEqual(messages.slice(1), [{ kind: 'machine', revision: 8 }])
+})
+
 test('session choices stay native without a board and stale terminals cannot focus', () => {
   const { get, messages, send } = client()
   assert.deepEqual(messages, [{ kind: 'ready' }])
