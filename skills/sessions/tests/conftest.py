@@ -13,6 +13,7 @@ import outside_hook_high_water  # noqa: E402
 import outside_hook_honour  # noqa: E402
 import outside_hook_privacy  # noqa: E402
 import outside_hook_store  # noqa: E402
+import privacy_managed  # noqa: E402
 import privacy_scan  # noqa: E402
 import sessions  # noqa: E402
 import sessions_busy  # noqa: E402
@@ -220,6 +221,8 @@ def no_managed_folders(monkeypatch):
     """No test reads the machine's managed settings folders (j151): a policy there would change `check`'s answer. A test
     that needs one sets its own."""
     monkeypatch.setattr(sessions_setup, 'managed_folders', lambda: [])
+    monkeypatch.setattr(privacy_managed, 'read_policy', lambda scope: None)  # j456: no host registry or MDM
+    monkeypatch.setattr(privacy_managed, '_native_linux', lambda: True)  # simulate native Linux even under WSL
 
 
 @pytest.fixture(autouse=True)

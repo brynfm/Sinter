@@ -15,9 +15,9 @@ from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
 import outside_hook_privacy as privacy
+import privacy_managed
 import privacy_sandbox
 import sessions_pi_local
-import sessions_setup
 from outside_hook_privacy import TRUSTS, DestinationFields, Level, Mark, StoreView, Trust
 from privacy_schema import ERROR_CLASSES, HEADERS_FILE, STAND_IN_FILE, _shown_name
 from sessions_base import AGREEMENT, Refusal, config_root
@@ -46,8 +46,7 @@ GLOB_CHARS = '*?['
 
 NO_DENY = ("private runs wait for the run-folder deny {line} in {settings}: install this machine's Sinter settings "
            'first')
-MANAGED_ONLY = 'allowManagedPermissionRulesOnly'  # Claude Code then ignores user and project permission rules
-SOURCES_KEY, MERGE = 'managedSourcesBehavior', 'merge'  # Claude Code: default first-wins; `merge` unites the sources
+MANAGED_ONLY = privacy_managed.MANAGED_ONLY
 NO_MANAGED_DENY = ('private runs wait for the run-folder deny {line} in the managed settings ({settings}): one sets '
                    f'{MANAGED_ONLY} or cannot be read, so the deny in your own settings does not count; your '
                    "administrator's managed settings must hold it (Sinter's admin kit lists it)")
@@ -139,14 +138,10 @@ def deny_line(state: Path) -> str:
 def run_folder_denied(settings: Path, state: Path) -> bool:
     """`permissions.deny` of `settings` holds a `Read(<D>/**)` with D = {pi_state}/private or an ancestor, in either
     rule form (win32: case-folded). Missing, unreadable or not JSON -> False (the gate refuses)."""
-    try:
-        data = json.loads(Path(settings).read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        return False
-    permissions = data.get('permissions') if isinstance(data, dict) else None
-    deny = permissions.get('deny') if isinstance(permissions, dict) else None
-    if not isinstance(deny, list):
-        return False
+    return _covers_run_folder(privacy_managed.user_rules(settings), state)
+
+
+def _covers_run_folder(deny: tuple[str, ...], state: Path) -> bool:
     fold = (lambda text: text.casefold()) if sys.platform == 'win32' else (lambda text: text)
     targets = [fold(form + '/' + PRIVATE_FOLDER) for form in rule_forms(state)]
     for entry in deny:
@@ -225,65 +220,23 @@ def _local_only(name: str, provider: str, model_id: str,
     return fields, provider_object
 
 
-def _managed_only(path: Path) -> bool:
-    """MANAGED_ONLY true in a managed file; present but unreadable, not JSON or not an object counts (fail closed)."""
-    if not os.path.lexists(path):
-        return False
-    try:
-        data = json.loads(path.read_bytes().decode('utf-8'))
-    except (OSError, ValueError):
-        return True
-    return not isinstance(data, dict) or data.get(MANAGED_ONLY) is True
-
-
-def _managed_data(path: Path) -> dict[str, Any] | None:
-    """A present managed file's object; None when unreadable, not JSON or not an object."""
-    try:
-        data = json.loads(path.read_bytes().decode('utf-8'))
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
-
-
-def _winning_source(files: list[Path], remote: Path) -> list[Path]:
-    """E1 N3: the managed files Claude Code applies (its managed-settings docs, read 2026-12-11): first-wins by
-    default, the highest source delivering a key wins alone: the server-managed cache `remote`, then the file tier
-    (`files`, merged); `managedSourcesBehavior: merge` in any file -> every source. A file that cannot be read
-    delivers (it may hold anything: fail closed). MDM and registry policy (between the two) are not read (j456)."""
-    present = [path for path in (remote, *files) if os.path.lexists(path)]
-    data = {path: _managed_data(path) for path in present}
-    if any(value is not None and value.get(SOURCES_KEY) == MERGE for value in data.values()):
-        return present
-    for source in ([remote], files):
-        held = [path for path in source if path in data]
-        if any(data[path] is None or data[path] for path in held):
-            return held
-    return []
-
-
-def managed_deny_files(settings: Path) -> list[Path] | None:
-    """T18 review I1: None when the user's `settings` deny counts; else the managed files whose deny counts (policy
-    on in the managed source Claude Code applies, E1 N3). A drop-in folder that cannot be listed counts as policy on:
-    its folder is returned, and run_folder_denied finds no deny there."""
-    try:
-        *files, remote = privacy_sandbox.managed_scope_files(settings.parent)  # the server-managed cache last
-    except OSError:
-        return [folder / privacy_sandbox.DROP_INS for folder in sessions_setup.managed_folders()]
-    winner = _winning_source(files, remote)
-    if not any(_managed_only(path) for path in winner):
-        return None
-    return winner
-
-
 def check_run_folder_denied(settings: Path, state: Path) -> None:
-    """The gate's first check: the deny in the settings Claude Code applies (managed only under MANAGED_ONLY)."""
-    managed = managed_deny_files(settings)
-    if managed is None:
-        if not run_folder_denied(settings, state):
-            raise PrivateRefused('refused-no-deny', NO_DENY.format(line=deny_line(state), settings=settings))
-    elif not any(run_folder_denied(path, state) for path in managed):
-        raise PrivateRefused('refused-no-deny', NO_MANAGED_DENY.format(
-            line=deny_line(state), settings=', '.join(str(path) for path in managed)))
+    """D23: every possible effective source must establish its own covering deny."""
+    local: bool | None = None
+    try:
+        for managed in privacy_managed.selections(settings):
+            if any(item.locked for item in managed):
+                if not any(_covers_run_folder(item.deny, state) for item in managed):
+                    raise PrivateRefused('refused-no-deny', NO_MANAGED_DENY.format(
+                        line=deny_line(state), settings=', '.join(item.source for item in managed)))
+            else:
+                if local is None:
+                    local = run_folder_denied(settings, state)
+                if not local:
+                    raise PrivateRefused('refused-no-deny', NO_DENY.format(line=deny_line(state), settings=settings))
+    except privacy_managed.Uncertain:
+        raise PrivateRefused('refused-no-deny', 'Private runs need verified managed settings. '
+                             'A policy source is unavailable or ambiguous.') from None
 
 
 def gate(path: Path, model: str, state: Path, store: StoreView, settings: Path) -> Gate:

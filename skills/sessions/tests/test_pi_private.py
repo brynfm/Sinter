@@ -203,8 +203,7 @@ def test_the_policy_in_server_managed_settings_counts(tmp_path, monkeypatch, den
 
 def test_server_managed_source_wins_alone_over_the_file_tier(tmp_path, monkeypatch, deny_settings):
     """E1 N3 (Claude Code docs, managed-settings: first-wins by default): the server-managed cache holds the policy and
-    delivers a key, so the file tier is ignored: its deny does not count; `managedSourcesBehavior: merge` unites
-    them."""
+    delivers a key. The lower tier cannot opt into the server's policy. The higher tier can select a merge."""
     local_setup()
     deny = {'permissions': {'deny': [private.deny_line(state())]}}
     folder = managed_policy(tmp_path, monkeypatch, {'managed-settings.json': POLICY,
@@ -215,17 +214,18 @@ def test_server_managed_source_wins_alone_over_the_file_tier(tmp_path, monkeypat
     assert str(remote) in text and str(folder / 'managed-settings.json') not in text
     merged = {**deny, 'managedSourcesBehavior': 'merge'}
     (folder / 'managed-settings.d' / '20-sinter.json').write_text(json.dumps(merged), encoding='utf-8')
+    refused('refused-no-deny', gate_on, outside_file(tmp_path), 'qwen', ABSENT, deny_settings)
+    remote.write_text(json.dumps({**POLICY, 'managedSourcesBehavior': 'merge'}), encoding='utf-8')
     assert gate_on(outside_file(tmp_path), 'qwen', ABSENT, deny_settings).trust == 'machine'
 
 
-def test_policy_in_an_ignored_file_tier_leaves_the_user_deny_deciding(tmp_path, monkeypatch, deny_settings):
-    """E1 N3: the server-managed cache delivers a key without the policy: Claude Code ignores the file tier, policy
-    included, so the user's deny counts. An empty cache delivers nothing: the file tier wins."""
+def test_server_cache_cannot_hide_a_local_lock(tmp_path, monkeypatch, deny_settings):
+    """The cached and uncached policy must each protect the private folder. The cache can expire."""
     local_setup()
     managed_policy(tmp_path, monkeypatch, {'managed-settings.json': POLICY})
     remote = deny_settings.parent / sessions_setup.REMOTE_SETTINGS
     remote.write_text(json.dumps({'cleanupPeriodDays': 30}), encoding='utf-8')
-    assert gate_on(outside_file(tmp_path), 'qwen', ABSENT, deny_settings).trust == 'machine'
+    refused('refused-no-deny', gate_on, outside_file(tmp_path), 'qwen', ABSENT, deny_settings)
     remote.write_text('{}', encoding='utf-8')
     refused('refused-no-deny', gate_on, outside_file(tmp_path), 'qwen', ABSENT, deny_settings)
     remote.write_text('{not json', encoding='utf-8')  # cannot be read: it may hold anything (fail closed)
