@@ -45,7 +45,8 @@ from sessions_project_commands import (
 from sessions_external import _one_line, BOARD_MORE, board_line, BOARD_SHOWN, frame_external
 from sessions_work import _job_line, _job_progress, _job_sender, _job_title, _job_waiting
 from sessions_stale import _reached_finish, stale_jobs
-from sessions_jobs import _same_plan, fact_tags
+from sessions_jobs import fact_tags
+from sessions_progress import PlanProgress
 from sessions_setup import read_settings
 from sessions_mode import ATTENDED, read_day_start, read_mode
 from sessions_claude_md import mode_label
@@ -900,55 +901,6 @@ def _wait_data(file: SessionFile | None, directory: Directory) -> dict | None:
             'cold': row is not None and row.warmth.cold and not row.coordinator}
 
 
-LEDGER_TASK = re.compile(r'^\s*(?:[-*]\s+)?Task (\d+): complete\b', re.MULTILINE)
-LEDGER_HEAD = '# SDD ledger — plan: '
-
-
-def _ledger_markers(project: Path) -> list[tuple[Path, str]]:
-    """Every SDD workspace's `plan-path` marker (superpowers `sdd-workspace`), read once per board (T1-M4), in folder
-    order: (workspace, plan named). An unreadable marker is skipped; an unreadable folder: none."""
-    base = project / '.superpowers' / 'sdd'
-    markers = []
-    try:
-        for place in sorted(base.iterdir()) if base.is_dir() else ():
-            marker = place / 'plan-path'
-            try:
-                if marker.is_file():
-                    markers.append((place, marker.read_text(encoding='utf-8').strip()))
-            except (OSError, ValueError):
-                pass
-    except OSError:
-        return []
-    return markers
-
-
-def _ledger_workspace(project: Path, plan: str, markers: list[tuple[Path, str]]) -> Path | None:
-    """The SDD workspace of `plan`: the first whose marker names it, else `<plan stem>/` when it has no marker."""
-    for place, named in markers:
-        if _same_plan(named, plan):
-            return place
-    legacy = project / '.superpowers' / 'sdd' / Path(plan).stem
-    return legacy if legacy.is_dir() and not (legacy / 'plan-path').exists() else None
-
-
-def _plan_done(project: Path, plan: str, field: int | None, total: int | None, closed: bool,
-               markers: list[tuple[Path, str]]) -> int:
-    """j775 D3: tasks done = the larger of the job's field and the plan's SDD ledger (distinct Task N: complete),
-    never past the total. The field moves only on task-brief/task-done, so out-of-order briefs read wrong (j752).
-    Open jobs only; a ledger whose first line names another plan, or any error: the field."""
-    done = field or 0
-    if not closed:
-        try:
-            place = _ledger_workspace(project, plan, markers)
-            text = (place / 'progress.md').read_text(encoding='utf-8') if place is not None else ''
-            head, _, rest = text.partition('\n')
-            if head.startswith(LEDGER_HEAD) and _same_plan(head[len(LEDGER_HEAD):].strip(), plan):
-                done = max(done, len(set(LEDGER_TASK.findall(rest))))
-        except (OSError, ValueError):
-            pass
-    return min(done, total) if total is not None else done
-
-
 def _board_jobs(root: Path, project: Path, directory: Directory, files: Mapping[str, SessionFile],
                 now: datetime) -> tuple[list[dict], list[dict]]:
     """board --json's jobs (stage 3): open, closed today, the newest BOARD_CLOSED_MAX closed; and its projects: open,
@@ -972,7 +924,7 @@ def _board_jobs(root: Path, project: Path, directory: Directory, files: Mapping[
     for edge in edges:
         after.setdefault(edge['job'], []).append({'handle': f"j{edge['after']}", 'open': edge['after_closed_at'] is None,
                                                   'owner': named(edge['after_owner_id'])[1]})
-    markers = _ledger_markers(project) if any(row['plan_file'] and not row['closed_at'] for row in rows) else []
+    progress = PlanProgress(project)
     out = []
     for row in rows:
         owner, owner_name = named(row['owner_id'])
@@ -987,9 +939,8 @@ def _board_jobs(root: Path, project: Path, directory: Directory, files: Mapping[
             'owner': {'id': owner, 'name': owner_name}, 'stage': row['stage'],
             'stageAt': row['stage_at'] or row['created_at'], 'createdAt': row['created_at'],
             'plan': None if not row['plan_file'] else {'file': row['plan_file'], 'task': row['plan_task'],
-                                                      'done': _plan_done(project, row['plan_file'], row['plan_done'],
-                                                                         row['plan_total'], bool(row['closed_at']),
-                                                                         markers),
+                                                      'done': progress.done(row['plan_file'], row['plan_done'],
+                                                                            row['plan_total'], bool(row['closed_at'])),
                                                       'total': row['plan_total']},
             'origin': row['origin'],
             'clearedAt': row['cleared_at'],  # j58: when the coordinator cleared outside work; null for any other job

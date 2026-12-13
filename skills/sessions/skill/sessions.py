@@ -129,6 +129,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_merge_proof        merge's proof: counts add up, no orphans; the board's orphan count (j219)
     sessions_merge_suggest      merge --suggest: candidates, pairs trading handovers and idle sessions; reads only (j235)
     sessions_board_outside      the board's Pi sessions block and piSessions[] items
+    sessions_progress           plan progress from project ledgers for the board and roadmap (j775)
     sessions_board              board, here, state, close-ask (j169)
     sessions_nesting            board: opened sessions under their parent; parent, opened, did not start (j404)
     sessions_reach              reach: may a model's message go now; a merged source answers with its target (j219)
@@ -286,6 +287,7 @@ import sessions_seen
 import sessions_merge_proof
 import sessions_merge_suggest
 import sessions_board_outside
+import sessions_progress
 import sessions_board
 import sessions_reach
 import sessions_publish
@@ -1271,7 +1273,8 @@ _PARTS = (outside_hook_process, sessions_base, sessions_process_chain, sessions_
           sessions_claude_md, sessions_autonomous, sessions_routes, sessions_restore, sessions_park, sessions_workload, sessions_reopen, sessions_state_dir, sessions_setup,
           sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_outside, sessions_ag, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy, sessions_closed,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
-          sessions_merge_proof, sessions_merge_suggest, sessions_board_outside, sessions_board, sessions_reach, sessions_publish, sessions_decline, sessions_ready, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_check, sessions_worktrees,
+          sessions_merge_proof, sessions_merge_suggest, sessions_board_outside, sessions_progress,
+          sessions_board, sessions_reach, sessions_publish, sessions_decline, sessions_ready, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_check, sessions_worktrees,
           sessions_rename, sessions_rename_names, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,
           sessions_merge, sessions_merge_fold, sessions_merge_check, sessions_merge_text, sessions_merge_apply,
           sessions_pi_state, sessions_pi_identity, sessions_pi_models, sessions_pi_job, sessions_pi_runner, sessions_pi_clone, sessions_room, sessions_outside_takeover, sessions_pi_session, sessions_pi_land, sessions_land_branch, sessions_pi_tree, sessions_pi_board, sessions_pi, sessions_worktrees_pi,

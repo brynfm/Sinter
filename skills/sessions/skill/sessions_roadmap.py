@@ -20,6 +20,7 @@ from sessions_pi_board import pi_snapshot
 from sessions_coordination import Coordinator, project_coordinator
 from sessions_directory import build_directory, Directory, find_caller
 from sessions_files import data_script, _reading, _replace_with_retries, write_atomic
+from sessions_progress import PlanProgress
 from sessions_project_commands import _project_view
 
 PAGE_FILES = ('index.html', 'style.css', 'app.js')
@@ -134,14 +135,14 @@ def _groups(conn: store.Connection, jobs: list, now: datetime) -> tuple[list[dic
     return groups, len(older)
 
 
-def roadmap_data(conn: store.Connection | None, overview: str | None, name: str, directory: Directory,
-                 now: datetime, coordinator: Coordinator | None = None) -> dict:
+def _snapshot(conn: store.Connection | None, overview: str | None, name: str, directory: Directory,
+              now: datetime, coordinator: Coordinator | None) -> tuple[dict, dict[int, str]]:
     """The page's data, `window.__ROADMAP__`. No database yet (None): nothing to draw but the name and overview.
     `needsYou` counts the board's Needs you items of running sessions: open asks, and stuck work past twice its age."""
     data: dict = {'name': name, 'generatedAt': _stamp(now), 'overview': overview, 'sessionCount': 0, 'agentsTotal': 0,
                   'stuckTotal': 0, 'sessions': [], 'needsYou': 0, 'waits': 0, 'days': {}, 'groups': [], 'olderProjects': 0}
     if conn is None:
-        return data
+        return data, {}
     data['sessions'], data['sessionCount'], data['agentsTotal'], data['stuckTotal'] = _sessions(conn, directory)
     data['waits'] = store.waits_count(conn)
     rows = store.jobs_not_dropped(conn)
@@ -151,7 +152,25 @@ def roadmap_data(conn: store.Connection | None, overview: str | None, name: str,
     days = Counter(_local_date(row['closed_at']) for row in rows if row['closed_how'] == 'done' and row['closed_at'])
     data['days'] = dict(sorted(days.items()))
     data['groups'], data['olderProjects'] = _groups(conn, rows, now)
+    # Plan paths stay separate from the page, even while the snapshot is in memory.
+    return data, {row['id']: row['plan_file'] for row in rows if row['plan_file'] and not row['closed_at']}
+
+
+def _with_progress(data: dict, plans: dict[int, str], root: Path) -> dict:
+    progress = PlanProgress(root)
+    for group in data['groups']:
+        for job in group['jobs']:
+            plan = plans.get(job['id'])
+            if plan:
+                job['planDone'] = progress.done(plan, job['planDone'], job['planTotal'], closed=False)
     return data
+
+
+def roadmap_data(conn: store.Connection | None, overview: str | None, name: str, directory: Directory,
+                 now: datetime, coordinator: Coordinator | None = None) -> dict:
+    """Build the page data using a caller-owned connection."""
+    data, plans = _snapshot(conn, overview, name, directory, now, coordinator)
+    return _with_progress(data, plans, directory.root)
 
 
 def _read_overview(project: Path) -> str | None:
@@ -207,8 +226,10 @@ def run_roadmap(root: Path, env: Mapping[str, str], now: datetime, source: Path 
     directory = build_directory(root, env, now, caller=caller)
     overview = _read_overview(caller.root)
     with _reading(caller.root) as conn:
-        data = roadmap_data(conn, overview, caller.root.name or str(caller.root), directory, now,
-                            project_coordinator(caller.root))
+        data, plans = _snapshot(conn, overview, caller.root.name or str(caller.root), directory, now,
+                                project_coordinator(caller.root))
+    # Release the SQLite read transaction before consulting any SDD workspace.
+    data = _with_progress(data, plans, directory.root)
     target = caller.root / ROADMAP_FOLDER
     _copy_page(folder, names, target)
     write_atomic(target / DATA_FILE, data_script('__ROADMAP__', data))

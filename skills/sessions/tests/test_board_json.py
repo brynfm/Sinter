@@ -8,6 +8,7 @@ from pathlib import Path
 
 import sessions
 import sessions_board
+import sessions_progress
 import sessions_store as store
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, cli, coordinated, coordinator_file, crew, jsonl, me,
                      project, put_file, request, title, wait_on, with_spaces, write_record, write_transcript)
@@ -495,17 +496,119 @@ def test_the_ledger_markers_are_read_once_per_board_not_once_per_job(tmp_path, m
     _ledger(tmp_path, 'q-plans', '# SDD ledger — plan: docs/plans/q.md\nTask 1: complete\nTask 2: complete\n',
             marker='docs/plans/q.md')
     reads = []
-    read_text = Path.read_text
+    original_open = Path.open
 
     def counted(self, *args, **kwargs):
         if self.name == 'plan-path':
             reads.append(self.parent.name)
-        return read_text(self, *args, **kwargs)
+        return original_open(self, *args, **kwargs)
 
-    monkeypatch.setattr(Path, 'read_text', counted)
+    monkeypatch.setattr(Path, 'open', counted)
     done = {job['id']: job['plan']['done'] for job in board_json(tmp_path)['jobs']}
     assert done == {1: 1, 2: 2}
     assert sorted(reads) == ['p-plans', 'q-plans']
+
+
+@pytest.mark.parametrize('component', ['.superpowers', 'sdd', 'p'])
+def test_ledger_never_enters_a_linked_directory(tmp_path, component):
+    _planned_job(tmp_path, done=0)
+    place = project(tmp_path)
+    for part in ('.superpowers', 'sdd', 'p'):
+        place = place / part
+        if part == component:
+            target = tmp_path / 'elsewhere'
+            target.mkdir()
+            if os.name == 'nt':
+                import _winapi
+                _winapi.CreateJunction(str(target), str(place))
+            else:
+                place.symlink_to(target, target_is_directory=True)
+            place = target
+        else:
+            place.mkdir()
+    (place / 'progress.md').write_text('# SDD ledger — plan: docs/plans/p.md\nTask 1: complete\n', encoding='utf-8')
+    assert board_json(tmp_path)['jobs'][0]['plan']['done'] == 0
+
+
+@pytest.mark.parametrize('name', ['plan-path', 'progress.md'])
+@pytest.mark.parametrize('kind', ['linked', 'oversize', 'directory'])
+def test_ledger_rejects_unsafe_files_before_open_and_never_falls_back(tmp_path, monkeypatch, name, kind):
+    _planned_job(tmp_path, done=0)
+    place = project(tmp_path) / '.superpowers' / 'sdd' / 'p'
+    place.mkdir(parents=True)
+    unsafe = place / name
+    for path, text in [(place / 'plan-path', 'docs/plans/p.md'),
+                       (place / 'progress.md', '# SDD ledger — plan: docs/plans/p.md\nTask 1: complete\n')]:
+        if path != unsafe:
+            path.write_text(text, encoding='utf-8')
+        elif kind == 'linked':
+            target = tmp_path / 'elsewhere'
+            target.write_text(text, encoding='utf-8')
+            path.hardlink_to(target)
+        elif kind == 'directory':
+            path.mkdir()
+        else:
+            path.write_text(text + ' ' * (16384 if name == 'plan-path' else 1048576), encoding='utf-8')
+    original_open = Path.open
+
+    def guarded(path, *args, **kwargs):
+        assert path != unsafe
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'open', guarded)
+    assert board_json(tmp_path)['jobs'][0]['plan']['done'] == 0
+
+
+def test_unmarked_ledger_lookup_never_treats_a_parent_as_a_workspace(tmp_path):
+    _planned_job(tmp_path, done=0, plan='..')
+    base = project(tmp_path) / '.superpowers' / 'sdd'
+    base.mkdir(parents=True)
+    (base.parent / 'progress.md').write_text('# SDD ledger — plan: ..\nTask 1: complete\n', encoding='utf-8')
+    assert board_json(tmp_path)['jobs'][0]['plan']['done'] == 0
+
+
+def test_ledger_header_plan_limit_in_utf8_bytes_caches_a_miss_without_fallback(tmp_path):
+    plan = 'é' * 8189 + 'x/p.md'
+    assert len(plan.encode('utf-8')) == sessions_progress.MARKER_BYTES
+    valid = f'# SDD ledger — plan: {plan}\nTask 1: complete\n'
+    _ledger(tmp_path, 'p', valid)
+    root = project(tmp_path)
+    assert sessions_progress.PlanProgress(root).done(plan, 0, 7, False) == 1
+
+    matching = valid.replace(plan, 'docs/p.md')
+    _ledger(tmp_path, 'marked', valid.replace(plan, plan + 'x'), marker='docs/p.md')
+    _ledger(tmp_path, 'p', matching)
+    progress = sessions_progress.PlanProgress(root)
+    assert progress.done('docs/p.md', 0, 7, False) == 0
+    assert progress.counts == {root / '.superpowers' / 'sdd' / 'marked': None}
+    _ledger(tmp_path, 'marked', matching)
+    assert progress.done('docs/p.md', 0, 7, False) == 0
+
+
+def test_ledger_growth_after_metadata_check_discards_even_a_valid_prefix(tmp_path, monkeypatch):
+    _planned_job(tmp_path, done=0)
+    _ledger(tmp_path, 'p', '# SDD ledger — plan: docs/plans/p.md\nTask 1: complete\n')
+    ledger = project(tmp_path) / '.superpowers' / 'sdd' / 'p' / 'progress.md'
+    monkeypatch.setattr(sessions_progress, 'LEDGER_BYTES', ledger.stat().st_size)
+    original_open = Path.open
+
+    def growing(path, *args, **kwargs):
+        if path == ledger:
+            with original_open(path, 'ab') as handle:
+                handle.write(b' ')
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'open', growing)
+    assert board_json(tmp_path)['jobs'][0]['plan']['done'] == 0
+
+
+def test_ledger_scan_counts_all_directory_entries_and_never_uses_a_partial_index(tmp_path, monkeypatch):
+    _planned_job(tmp_path, done=0)
+    monkeypatch.setattr(sessions_progress, 'LEDGER_ENTRIES', 1)
+    _ledger(tmp_path, 'one', '# SDD ledger — plan: docs/plans/p.md\nTask 1: complete\n', marker='docs/plans/p.md')
+    assert board_json(tmp_path)['jobs'][0]['plan']['done'] == 1
+    (project(tmp_path) / '.superpowers' / 'sdd' / 'note.txt').touch()
+    assert board_json(tmp_path)['jobs'][0]['plan']['done'] == 0
 
 
 def test_a_handover_job_carries_its_text_and_sender_and_the_sessions_open_list_never_the_text(tmp_path):

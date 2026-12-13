@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import sessions
+import sessions_board
 import sessions_projects
 import sessions_roadmap as roadmap
 import sessions_store as store
@@ -120,6 +121,165 @@ def test_job_fields(tmp_path):
     [only] = data(tmp_path)['groups'][0]['jobs']
     assert only == {'id': number, 'title': 'with plan', 'stage': 'intake', 'closed': None, 'planDone': 2,
                     'planTotal': 7, 'model': None, 'effort': None, 'waitsOn': []}
+
+
+@pytest.mark.parametrize('ledger, stored, total, expected', [
+    ('marked', 1, 7, 3), ('legacy', None, None, 3), ('marked', 4, 7, 4), ('marked', 1, 2, 2),
+    ('wrong header', 1, 7, 1), ('wrong marker', 1, 7, 1), ('unreadable', 1, 7, 1), ('missing', 1, 7, 1),
+])
+def test_open_plan_progress_matches_board_without_updating_the_job(tmp_path, ledger, stored, total, expected):
+    root = seeded(tmp_path)
+    plan = 'docs/path.md'
+    with sessions._writing(root) as conn:
+        store.set_fields(conn, job(conn), plan_file=plan, plan_done=stored, plan_total=total)
+    place = root / '.superpowers' / 'sdd' / ('path-2' if ledger == 'marked' else 'path')
+    place.mkdir(parents=True)
+    if ledger in ('marked', 'wrong marker'):
+        (place / 'plan-path').write_text(plan if ledger == 'marked' else 'old/path.md', encoding='utf-8')
+    if ledger == 'unreadable':
+        (place / 'progress.md').mkdir()
+    elif ledger != 'missing':
+        header = 'old/path.md' if ledger == 'wrong header' else plan
+        text = (f'# SDD ledger — plan: {header}\nTask 4: complete\n- Task 2: complete\n'
+                'Task 4: complete\n* Task 7: complete\nTask 1: in progress\n')
+        (place / 'progress.md').write_text(text, encoding='utf-8')
+    before = db(tmp_path).read_bytes()
+    [board], _ = sessions_board._board_jobs(tmp_path, root, directory(tmp_path), {}, NOW)
+    [item] = data(tmp_path)['groups'][0]['jobs']
+    assert board['plan']['done'] == expected
+    assert (item['planDone'], item['planTotal']) == (board['plan']['done'], total)
+    assert db(tmp_path).read_bytes() == before
+
+
+def test_plan_markers_once_per_render_only_for_visible_open_plans(tmp_path, monkeypatch):
+    root = seeded(tmp_path)
+    base = root / '.superpowers' / 'sdd'
+    for name in ('first', 'loose', 'closed'):
+        place = base / name
+        place.mkdir(parents=True)
+        (place / 'plan-path').write_text(f'{name}.md', encoding='utf-8')
+        (place / 'progress.md').write_text(f'# SDD ledger — plan: {name}.md\nTask 2: complete\n', encoding='utf-8')
+    with sessions._writing(root) as conn:
+        first = new_project(conn, 'first')
+        old = new_project(conn, 'old', closed_at=sessions._stamp(NOW - timedelta(days=31)))
+        store.set_fields(conn, job(conn, project_id=old, closed='done'), plan_file='first.md')
+        store.set_fields(conn, job(conn, closed='done'), plan_file='closed.md', plan_done=None, plan_total=4)
+        job(conn, 'no plan')
+        hidden = job(conn)
+        store.set_fields(conn, hidden, plan_file='first.md')
+        conn.execute("UPDATE jobs SET origin = 'external', cleared_at = NULL WHERE id = ?", (hidden,))
+    reads = []
+    original_open = Path.open
+
+    def counted(path, *args, **kwargs):
+        if path.name in ('plan-path', 'progress.md'):
+            reads.append(path)
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, 'open', counted)
+    found = data(tmp_path)
+    assert reads == []
+    assert found['olderProjects'] == 1
+    assert [(j['planDone'], j['planTotal']) for j in group(found, None)['jobs']] == [(None, 4), (None, None)]
+    with sessions._writing(root) as conn:
+        store.set_fields(conn, job(conn, project_id=first), plan_file='first.md', plan_done=0)
+        store.set_fields(conn, job(conn), plan_file='loose.md', plan_done=0)
+    listed = directory(tmp_path)
+    monkeypatch.chdir(tmp_path)  # the project comes from Directory.root, independent of the working directory
+    with sessions._reading(root) as conn:
+        found = roadmap.roadmap_data(conn, None, 'Acme', listed, NOW)
+    assert sorted(reads) == sorted([base / name / 'plan-path' for name in ('first', 'loose', 'closed')] +
+                                   [base / name / 'progress.md' for name in ('first', 'loose')])
+    assert [j['planDone'] for g in found['groups'] for j in g['jobs']] == [1, None, None, 1]
+
+
+@pytest.mark.parametrize('view', ['roadmap', 'board'])
+@pytest.mark.parametrize('miss', [False, True])
+def test_shared_ledger_evidence_once_per_render_with_each_jobs_own_limits(tmp_path, monkeypatch, view, miss):
+    root = seeded(tmp_path)
+    plan = 'docs/shared.md'
+    with sessions._writing(root) as conn:
+        linked = new_project(conn, 'linked')
+        for index, (floor, total) in enumerate([(0, 12), (0, 12), (9, 12), (0, 4)]):
+            number = job(conn, project_id=linked if index == 0 else None)
+            spelling = 'DOCS\\SHARED.MD' if os.name == 'nt' and index == 1 else plan
+            store.set_fields(conn, number, plan_file=spelling, plan_done=floor, plan_total=total)
+    place = root / '.superpowers' / 'sdd' / 'shared-2'
+    place.mkdir(parents=True)
+    (place / 'plan-path').write_text(plan, encoding='utf-8')
+    ledger = place / 'progress.md'
+    ledger.write_text(f'# SDD ledger — plan: {plan}\n' + ''.join(f'Task {n}: complete\n' for n in range(1, 7)),
+                      encoding='utf-8')
+    original_open = Path.open
+    reads = 0
+
+    def changing(path, *args, **kwargs):
+        nonlocal reads
+        if path == ledger:
+            reads += 1
+            if reads == 1 and miss:
+                raise PermissionError(path)
+            if reads == 2:
+                with original_open(path, 'a', encoding='utf-8') as handle:
+                    handle.write('Task 7: complete\n')
+        return original_open(path, *args, **kwargs)
+
+    def counts():
+        if view == 'board':
+            rows, _ = sessions_board._board_jobs(tmp_path, root, directory(tmp_path), {}, NOW)
+            return [row['plan']['done'] for row in sorted(rows, key=lambda r: r['id'])]
+        return [row['planDone'] for g in data(tmp_path)['groups'] for row in g['jobs']]
+
+    monkeypatch.setattr(Path, 'open', changing)
+    assert counts() == ([0, 0, 9, 0] if miss else [6, 6, 9, 4])
+    assert reads == 1
+    assert counts() == [7, 7, 9, 4]
+    assert reads == 2
+
+
+def test_shared_legacy_workspace_still_requires_each_plans_exact_header(tmp_path):
+    root = seeded(tmp_path)
+    with sessions._writing(root) as conn:
+        for plan in ('old/path.md', 'docs/path.md', 'other/path.md'):
+            store.set_fields(conn, job(conn), plan_file=plan, plan_done=0)
+    place = root / '.superpowers' / 'sdd' / 'path'
+    place.mkdir(parents=True)
+    (place / 'progress.md').write_text('# SDD ledger — plan: docs/path.md\nTask 1: complete\n', encoding='utf-8')
+    assert [j['planDone'] for j in group(data(tmp_path), None)['jobs']] == [0, 1, 0]
+
+
+def test_roadmap_releases_database_before_reading_plan_files(tmp_path, monkeypatch):
+    root = seeded(tmp_path)
+    plan = 'docs/local-plan.md'
+    with sessions._writing(root) as conn:
+        store.set_fields(conn, job(conn), plan_file=plan, plan_done=0, plan_total=7)
+    place = root / '.superpowers' / 'sdd' / 'marked'
+    place.mkdir(parents=True)
+    (place / 'plan-path').write_text(plan, encoding='utf-8')
+    (place / 'progress.md').write_text(f'# SDD ledger — plan: {plan}\nTask 2: complete\n', encoding='utf-8')
+    direct = data(tmp_path)
+    assert plan not in json.dumps(direct)
+    reads = []
+    original_open = Path.open
+    probe = store.connect(db(tmp_path))
+
+    def checked(path, *args, **kwargs):
+        if path.parent == place:
+            probe.execute('BEGIN EXCLUSIVE')
+            probe.rollback()
+            reads.append(path.name)
+        return original_open(path, *args, **kwargs)
+
+    try:
+        probe.execute('PRAGMA busy_timeout = 0')
+        monkeypatch.setattr(Path, 'open', checked)
+        assert run(tmp_path, page_files(tmp_path)) == 0
+    finally:
+        probe.close()
+    assert reads == ['plan-path', 'progress.md']
+    assert written(tmp_path)['groups'] == direct['groups']
+    assert group(direct, None)['jobs'][0]['planDone'] == 1
+    assert plan not in json.dumps(written(tmp_path))
 
 
 def test_waits_on_lists_open_targets_only(tmp_path):
