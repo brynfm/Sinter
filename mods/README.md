@@ -131,6 +131,18 @@ python scripts/sinter_theme.py C:\Themes\Harbor.json --out C:\Themes\Harbor --ap
 `theme.zed.json` goes in [Zed's themes directory](https://zed.dev/docs/themes) if you choose to install it.
 The exporter leaves editor installation, team deployment and theme selection to you.
 
+To export every built-in colour scheme for Zed in one file, choose a new directory in a trusted local
+folder. The first command checks the themes and shows the plan. The second creates the directory.
+
+```
+python -I -B -S scripts/sinter_theme.py --zed-builtins --out C:\Themes\Sinter
+python -I -B -S scripts/sinter_theme.py --zed-builtins --out C:\Themes\Sinter --apply
+```
+
+Copy `sinter.zed.json` into [Zed’s themes directory](https://zed.dev/docs/themes) under your user
+profile. Restart Zed, open the theme selector and search for **Sinter**. On Windows you can press
+**Ctrl+K** then **Ctrl+T**.
+
 **Images** opens one or two PNG or JPEG images from this project. **Connections** shows CLI detection,
 native setup instructions and a local list for GitHub, Google Drive and custom MCP. Click **Scope & steps** to see
 the route and open an official guide. **Add to list** saves a preference for this project on this machine.
@@ -398,7 +410,8 @@ a lowercase key to `themes` with its button `label` and `kind` (light or dark). 
 adds “Sinter ” to the button label. Leave `styled` unset for the standard layout. Orbit, SW, Light Side
 and Dark Side use `styled: true` and share `build/skins/{dashboard,roadmap}.css` with refinements
 under their own key. The generator checks the two bundled panoramas by digest before embedding them
-in the page styles. Theme copies contain colours only.
+in the page styles. The roadmap tests require each exact image once, inside its own theme,
+and the four local font paths. They reject all other resource links. Theme copies contain colours only.
 
 Raise `design-system.version` when the generated design tokens or fonts change. From `mods/`, run
 `python build/make_themes.py`, then `node build/build.mts`. The generator writes the package themes,

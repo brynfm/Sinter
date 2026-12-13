@@ -1,6 +1,7 @@
-"""Export a single reviewed Studio palette. No profile, editor, installer or network access.
+"""Export a reviewed Studio palette or the built-in Zed theme family. No profile, editor, installer or network access.
 
 python -I -B -S scripts/sinter_theme.py INPUT.json --out NEW_DIRECTORY [--apply]
+python -I -B -S scripts/sinter_theme.py --zed-builtins --out NEW_DIRECTORY [--apply]
 Use a trusted private local parent. A failed export leaves any partial files for inspection.
 """
 from __future__ import annotations
@@ -66,8 +67,12 @@ def _record(raw: bytes) -> tuple[dict, str]:
     reserved = {entry['label'].lower() for entry in bases.values()}
     if ' '.join(theme['name'].lower().split()) in reserved | {'sinter ' + s for s in reserved if s != 'sinter'}:
         raise ValueError('Choose a name distinct from the built-in themes.')
-    colors = theme['colors']
-    if (not isinstance(colors, dict) or colors.keys() != registry['roles'].keys()
+    _check_colors(theme['colors'], registry['roles'])
+    return theme, bases[theme['base']]['kind']
+
+
+def _check_colors(colors: dict, roles: dict) -> None:
+    if (not isinstance(colors, dict) or colors.keys() != roles.keys()
             or any(not isinstance(v, str) or not re.fullmatch('#[A-Fa-f0-9]{6}', v) for v in colors.values())):
         raise ValueError('Expected every palette role exactly once with a six-digit RGB value.')
     light = {role: _light(value) for role, value in colors.items()}
@@ -75,7 +80,6 @@ def _record(raw: bytes) -> tuple[dict, str]:
         a, b = light[fg], light[bg]
         if max(a, b) / min(a, b) < limit:
             raise ValueError(f'Insufficient contrast between {fg} and {bg}. Minimum {limit}:1.')
-    return theme, bases[theme['base']]['kind']
 
 
 def validate(raw: bytes) -> dict:
@@ -131,8 +135,8 @@ def _vsix(key: str, editor: dict) -> bytes:
     return result.getvalue()
 
 
-def _zed(theme: dict, editor: dict) -> bytes:
-    """Zed ThemeFamilyContent v0.2.0. Author is required, so leave it empty."""
+def _zed_entry(theme: dict, editor: dict) -> dict:
+    """Build the editable colour roles shared by personal and bundled Zed themes."""
     roles = theme['colors']
     style = {key: roles[role] for role, keys in {
         'ground': 'background editor.background editor.gutter.background terminal.background tab.active_background',
@@ -152,15 +156,44 @@ def _zed(theme: dict, editor: dict) -> bytes:
     style['syntax'] = {key: {'color': roles[role]} for key, role in {
         'keyword': 'accent', 'comment': 'muted', 'type': 'teal', 'function': 'strong', 'number': 'violet',
         'string': 'green', 'variable': 'text', 'constant': 'violet', 'operator': 'muted'}.items()}
-    entry = dict(name=theme['name'], appearance=editor['type'], style=style)
-    return _json({'$schema': 'https://zed.dev/schema/themes/v0.2.0.json', 'name': theme['name'],
-                  'author': '', 'themes': [entry]})
+    return dict(name=theme['name'], appearance=editor['type'], style=style)
+
+
+def _family(name: str, author: str, themes: list[dict]) -> bytes:
+    return _json({'$schema': 'https://zed.dev/schema/themes/v0.2.0.json', 'name': name,
+                  'author': author, 'themes': themes})
+
+
+def zed_builtins() -> bytes:
+    """One static Zed family in registry order. Read only the shipped palette and editor template."""
+    try:
+        registry = json.loads((BUILD / 'palette.json').read_bytes(), object_pairs_hook=_object)
+        themes, roles = registry['themes'], registry['roles']
+        if not isinstance(themes, dict) or next(iter(themes), None) != 'sinter' or not isinstance(roles, dict):
+            raise ValueError('Invalid built-in theme registry.')
+        names = set()
+        family = []
+        for key, spec in themes.items():
+            label, kind = spec['label'], spec['kind']
+            if (not re.fullmatch('[a-z][a-z0-9-]*', key) or kind not in ('dark', 'light')
+                    or not re.fullmatch('[A-Za-z][A-Za-z0-9]*(?: [A-Za-z0-9]+)*', label)
+                    or label.casefold() in names):
+                raise ValueError('Invalid or duplicate built-in theme.')
+            names.add(label.casefold())
+            colors = {role: values[key] for role, values in roles.items()}
+            _check_colors(colors, roles)
+            record = {'name': 'Sinter' if key == 'sinter' else 'Sinter ' + label, 'colors': colors}
+            family.append(_zed_entry(record, _editor(record, kind)))
+    except (KeyError, TypeError, RecursionError):
+        raise ValueError('Incomplete built-in theme registry.') from None
+    return _family('Sinter', 'Sinter', family)
 
 
 def render(raw: bytes) -> dict[str, bytes]:
     theme, kind = _record(raw)
     editor = _editor(theme, kind)
-    return {'theme.vsix': _vsix(theme['id'], editor), 'theme.zed.json': _zed(theme, editor), 'theme.sinter.json': raw}
+    return {'theme.vsix': _vsix(theme['id'], editor), 'theme.zed.json': _family(theme['name'], '', [_zed_entry(theme, editor)]),
+            'theme.sinter.json': raw}
 
 
 def _components(path: Path):
@@ -270,16 +303,24 @@ def _save(out: Path, parent: int | None, files: dict[str, bytes]) -> None:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description='Inspect one Studio theme or export three local files.',
+    parser = argparse.ArgumentParser(description='Export a Studio palette or all built-in Zed colours.',
                                      allow_abbrev=False)
-    parser.add_argument('input', type=Path)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('input', type=Path, nargs='?', help='reviewed Studio theme JSON')
+    source.add_argument('--zed-builtins', action='store_true', help='export the bundled Zed theme family')
     parser.add_argument('--out', type=Path, required=True, help='new directory in an existing local folder')
     parser.add_argument('--apply', action='store_true', help='write the files once')
     args = parser.parse_args(argv)
     created = False
     try:
-        src, out = _path(args.input), _path(args.out)
-        files = render(_read(src))
+        out = _path(args.out)
+        if args.zed_builtins:
+            family = zed_builtins()
+            files = {'sinter.zed.json': family}
+            label = f"{len(json.loads(family)['themes'])} built-in Zed themes"
+        else:
+            files = render(_read(_path(args.input)))
+            label = json.loads(files['theme.sinter.json'])['name']
         with ExitStack() as stack:
             parent = _parent(stack, out)
             try:
@@ -288,8 +329,7 @@ def main(argv=None) -> int:
                 pass
             else:
                 raise ValueError('Destination exists.')
-            label = json.loads(files['theme.sinter.json'])['name']
-            print(f'{label} passed {len(PAIRS)} contrast checks.')
+            print(f'{label} passed {len(PAIRS)} contrast checks per theme.')
             print(f'New directory {out}')
             for name, body in files.items():
                 print(f'  {name}  {len(body)} bytes')

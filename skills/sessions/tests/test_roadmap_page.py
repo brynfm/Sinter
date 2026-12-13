@@ -1,4 +1,6 @@
 """The roadmap page's real files: untrusted text stays text, nothing external, and the install list matches the generator."""
+import base64
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -18,11 +20,44 @@ URL = re.compile(r'''[a-z][a-z0-9+.-]*://[^\s"'`)]*|["'(]//[^\s"'`)]*|\bdata:(?:
 HEX = re.compile(r'#[0-9a-fA-F]{3,8}(?![0-9a-zA-Z_])')  # a colour; not `#${id}` in a template text
 
 
+# These two packaged illustrations are the only embedded resources. Keep the expected
+# digests independent of the generator. A new image needs review in both places.
+ART = {
+    'lightside': '9d5d1fefe39cec939b070f40c1a028f1eaf875666f22109f39b72c00bd3496a6',
+    'darkside': '446dd7535ff92fcb0fb01c977d90a397d6d4df9c542e65c4de75218722995c0d',
+}
+FACES = ('JetBrainsMono-Regular.ttf', 'JetBrainsMono-Bold.ttf', 'Inter-Regular.ttf', 'Inter-SemiBold.ttf')
+
+
+def _page_resources(css):
+    """Require exact resources and locations in the generated sheet, then scan the rest as before."""
+    for theme, digest in ART.items():
+        image = SINTER / 'mods/sinter-extension/resources/workspace' / (theme + '.svg')
+        raw = image.read_bytes().replace(b'\r\n', b'\n')
+        assert hashlib.sha256(raw).hexdigest() == digest
+        uri = 'data:image/svg+xml;base64,' + base64.b64encode(raw).decode('ascii')
+        scope = f':root[data-theme="{theme}"] {{\n'
+        declaration = f'  --panorama: url("{uri}");\n'
+        assert css.count(scope + declaration) == 1, theme
+        css = css.replace(scope + declaration, scope, 1)
+    # Do not grant an exemption to a type, a directory, or the rest of a skin.
+    for font in FACES:
+        assert (FONTS / font).is_file()
+        value = f'url("{roadmap.FONTS_DIR}/{font}")'
+        assert re.search(r'^@font-face \{[^{}]*' + re.escape(value) + r';[^{}]*\}$', css, re.M), font
+        css = css.replace(value, '', 1)
+    assert not re.search(r'--panorama\s*:|data\s*:|@import|(?:url|image-set)\s*\(', css, re.I)
+    assert not URL.search(css)
+
+
 @pytest.mark.parametrize('name', SOURCES)
 def test_no_innerhtml_or_external_url(name):
     text = (PAGE / name).read_text(encoding='utf-8')
     assert not re.search(r'innerHTML|outerHTML|insertAdjacentHTML|document\.write|@import', text)
-    assert set(URL.findall(text)) <= {SVG_NAMESPACE}
+    if name == 'style.css':
+        _page_resources(text)
+    else:
+        assert set(URL.findall(text)) <= {SVG_NAMESPACE}
 
 
 @pytest.mark.parametrize('line', ['url(data:font/woff2;base64,AAAA)', 'src="data:,x"', "'DATA:image/png;base64,AA'",
@@ -39,9 +74,29 @@ def test_page_loads_only_its_own_files():
     html = (PAGE / 'index.html').read_text(encoding='utf-8')
     assert set(re.findall(r'(?:src|href)="([^"]+)"', html)) == {'style.css', roadmap.DATA_FILE, 'theme.js', 'app.js'}
     css = (PAGE / 'style.css').read_text(encoding='utf-8')
-    fonts = re.findall(r'''url\(["']?([^"')]+)''', css)
-    assert fonts and all(font.startswith(roadmap.FONTS_DIR + '/') for font in fonts)
-    assert all((FONTS / Path(font).name).is_file() for font in fonts)
+    _page_resources(css)
+
+
+@pytest.mark.parametrize('extra', [
+    'url(data:font/woff2;base64,AAAA)', 'URL("DATA:image/svg+xml;base64,AA")',
+    'url(extra.svg)', 'UrL("https://example.org/a")', 'image-set("remote.png" 1x)',
+    'url("fonts/../Inter-Regular.ttf")', 'url("fonts/Inter-Regular.ttf")',
+    '@import "print.css"', '--panorama: none',
+])
+def test_reject_unlisted_page_resources(extra):
+    css = (PAGE / 'style.css').read_text(encoding='utf-8')
+    with pytest.raises(AssertionError):
+        _page_resources(css + '\n.test { background: ' + extra + '; }')
+
+
+def test_art_must_be_unchanged_and_only_in_its_own_scope():
+    css = (PAGE / 'style.css').read_text(encoding='utf-8')
+    first, second = re.findall(r'^  --panorama: [^\n]+\n', css, re.M)
+    for replacement in ('', first.replace('base64,', 'base64,A'), second, first + first):
+        with pytest.raises(AssertionError):
+            _page_resources(css.replace(first, replacement, 1))
+    with pytest.raises(AssertionError):
+        _page_resources(css.replace(first, '', 1) + '\n.different {\n' + first + '}\n')
 
 
 def test_the_page_draws_in_theme_tokens_alone():

@@ -74,6 +74,52 @@ class PackTests(unittest.TestCase):
                     expected = ROOT / 'mods/sinter-extension/themes' / (built + '-color-theme.json')
                     self.assertEqual(editor, dict(json.loads(expected.read_bytes()), name=item['name']))
 
+    def test_zed_family_uses_every_built_in_in_editor_order(self):
+        data = theme.zed_builtins()
+        self.assertEqual(data, theme.zed_builtins())
+        family = json.loads(data)
+        self.assertEqual(family['name'], 'Sinter')
+        self.assertEqual(family['author'], 'Sinter')
+        self.assertEqual(family['$schema'], 'https://zed.dev/schema/themes/v0.2.0.json')
+        self.assertEqual(set(family), {'name', 'author', '$schema', 'themes'})
+        manifest = json.loads((ROOT / 'mods/sinter-extension/package.json').read_bytes())
+        names = [t['label'] for t in manifest['contributes']['themes']]
+        self.assertEqual([t['name'] for t in family['themes']], names)
+        for base, item in zip(PALETTE['themes'], family['themes'], strict=True):
+            with self.subTest(base=base):
+                [one] = json.loads(theme.render(raw(sample(base)))['theme.zed.json'])['themes']
+                self.assertEqual(item, dict(one, name=item['name']))
+        self.assertNotIn(b'custom-', data)
+        self.assertNotIn(b'command', data)
+        self.assertNotIn(b'<svg', data)
+
+    def test_zed_family_rejects_bad_or_ambiguous_built_ins(self):
+        def dark_again(p):
+            p['themes']['dark']['label'] = 'LIGHT'
+
+        def missing_role(p):
+            del p['roles']['ground']['sinter']
+
+        def bad_kind(p):
+            p['themes']['light']['kind'] = 'other'
+
+        def unreadable(p):
+            p['roles']['text']['sinter'] = p['roles']['ground']['sinter']
+
+        def unsafe_name(p):
+            p['themes']['light']['label'] = 'New\nTheme'
+
+        with tempfile.TemporaryDirectory() as name, patch.object(theme, 'BUILD', Path(name)):
+            source = ROOT / 'mods/build/theme-template.json'
+            (theme.BUILD / 'theme-template.json').write_bytes(source.read_bytes())
+            for change in (dark_again, missing_role, bad_kind, unreadable, unsafe_name):
+                with self.subTest(change=change.__name__):
+                    broken = json.loads(raw(PALETTE))
+                    change(broken)
+                    (theme.BUILD / 'palette.json').write_bytes(raw(broken))
+                    with self.assertRaises(ValueError):
+                        theme.zed_builtins()
+
     def test_custom_values_are_used_verbatim(self):
         item = sample()
         item['colors']['accent'] = '#193b72'
@@ -138,6 +184,29 @@ class DiskTests(unittest.TestCase):
             result = theme.main([str(self.src), '--out', str(self.out), *args])
         self.assertNotIn('PRIVATE', log.getvalue())
         return result
+
+    def test_zed_builtins_preview_writes_once_to_an_empty_new_destination(self):
+        args = ['--zed-builtins', '--out', str(self.out)]
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            with patch.object(theme, '_read', side_effect=AssertionError('read user input')):
+                self.assertEqual(theme.main(args), 0)
+                self.assertFalse(self.out.exists())
+                self.assertEqual(theme.main([*args, '--apply']), 0)
+                self.assertNotEqual(theme.main([*args, '--apply']), 0)
+        entries = {f.name: f.read_bytes() for f in self.out.iterdir()}
+        self.assertEqual(entries, {'sinter.zed.json': theme.zed_builtins()})
+
+    def test_zed_builtins_reject_mixed_input_and_profile_paths(self):
+        args = ['--out', str(self.out), '--apply']
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            for sources in ([], ['--zed-builtins', str(self.src)], ['--zed-built']):
+                with self.assertRaises(SystemExit):
+                    theme.main([*sources, *args])
+                self.assertFalse(self.out.exists())
+            profile = self.root / 'AppData'
+            profile.mkdir()
+            self.assertNotEqual(theme.main(['--zed-builtins', '--out', str(profile / 'pack'), '--apply']), 0)
+            self.assertEqual(list(profile.iterdir()), [])
 
     def test_dry_run_and_apply_once(self):
         self.assertEqual(self.run_cli(), 0)
