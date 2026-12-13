@@ -64,6 +64,22 @@ def test_screenshot_reviews_run_on_opus_in_the_full_tier():
     assert len(fable_rows) == 1 and fable_rows[0].startswith('| Final whole-branch review'), fable_rows
 
 
+def test_lean_worker_owns_its_scratch_and_commit_message():
+    text = ' '.join(read('agents/lean-worker.md').split())
+    for rule in ('fresh, unique folder', 'exclusive creation', 'never overwrite or delete',
+                 'fresh message file for each commit attempt', 'Refuse a stale or unowned `-F` file',
+                 'If staging fails', 'check the staged paths'):
+        assert rule in text
+
+
+def test_lean_worker_checks_generated_outputs_and_shared_builds():
+    text = ' '.join(read('agents/lean-worker.md').split())
+    for rule in ('shared compiled tree', 'compile and fail at run time', 'outside the build',
+                 'regenerate dependent files', 'committed generator', 'map audit for the affected targets',
+                 'report any unchecked outputs'):
+        assert rule in text
+
+
 def test_carriers_point_at_the_tiers():
     assert 'targeted' in read('agents/lean-worker.md')
     assert 'path of the file holding the details' in ' '.join(read('agents/lean-worker.md').split())

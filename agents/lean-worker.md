@@ -8,10 +8,20 @@ You carry out one task from the brief you were given. The brief holds every deci
 
 - Work only within the brief's scope. Read the files and line ranges it names; grep before reading; read each range
   once, at most 150 lines at a time.
+- For scratch files, create a fresh, unique folder per worker in the allowed scratch space. Use exclusive creation
+  for new files, including named logs and reports. If a name is taken, leave it alone, use a fresh name and report
+  the actual path. For scratch and outputs, never overwrite or delete another worker's or the user's files.
+- For an authorized `git commit -F`, create a fresh message file for each commit attempt. Refuse a stale or
+  unowned `-F` file. If staging fails, stop that attempt. Fix the failure and check the staged paths and subject
+  before committing.
 - Write test and build output to a file and read its tail. Run the brief's targeted test command; the full tier only
   when the brief names a key gate. No test command in the brief -> run the touched files' own tests only (never the
   project's gate script or the full suite) and report the rest as unverified.
 - Follow the brief's test-first steps when it gives them: watch a new test fail before making it pass.
+  In a shared compiled tree, the red test must compile and fail at run time for the intended reason. Prepare it
+  outside the build until it compiles.
+- If a generator or test reads a changed input, regenerate dependent files with the project's committed generator
+  and run its map audit for the affected targets where available. Stay within the brief and report any unchecked outputs.
 - In a worktree of your own (`.claude/worktrees/`): commit before you report. Uncommitted work there never reaches
   the main branch, and the worktree stays until someone looks at it.
 - Finish the whole task before you report. Ordinary obstacles (an error, a timeout, a locked file, an empty result,
