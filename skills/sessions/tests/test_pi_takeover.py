@@ -10,6 +10,7 @@ import os
 import sys
 import threading
 import types
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -18,13 +19,14 @@ import outside_hook_core as core
 import outside_hook_process
 import sessions
 import sessions_coordination
+import sessions_day
 import sessions_files
 import sessions_outside_rows as outside_rows
 import sessions_outside_takeover as takeover
 import sessions_pi_session
 from helpers import NOW, SID_A, SID_C, START, coordinated, coordinator_file, crew, project, read_coordinator, store, \
     use_home
-from outside_cases import fake_tree, pi_env
+from outside_cases import fake_tree, go_env, pi_env
 from outside_hook_process import State
 
 ROLE = 'mapper'
@@ -78,7 +80,7 @@ def opened(tmp_path, grants=None):
 def pi(tmp_path, *argv, chat=NEW):
     env = {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), 'SINTER_AG_STATE': str(tmp_path / 'ag-state'),
            'PI_CODING_AGENT_DIR': str(tmp_path / 'pi-agent'), **pi_env(chat)}
-    return sessions.main(['pi', 'session', *argv], env, NOW)
+    return sessions.main(['pi', 'session', *argv], go_env(env, NOW) if argv[0] == 'go' else env, NOW)
 
 
 def row(chat):
@@ -264,6 +266,7 @@ def test_takeover_moves_grant_starts_current_job(board, tmp_path, capsys, proces
         started = store.new_job(conn, key, 'Map the hull', 'intake', STAMP, 'command', False)
         waiting = store.new_job(conn, key, 'Map the deck', 'intake', STAMP, 'command', False)
     opened(tmp_path, grants={row(OLD): GRANT})
+    processes.script[os.getpid()] = State.RUNNING  # go_env's synthetic extension is live until freed() below
     assert pi(tmp_path, 'go', '--entry', f'j{started}', chat=OLD) == 0
     yesterday = {'day': '2026-10-05T09:00:00Z', 'task': 'Old work', 'at': '2026-10-05T10:00:00Z', 'by': 'grant',
                  'grant': '2026-10-05T09:30:00Z'}  # another grant's, gone at the roll
@@ -286,6 +289,9 @@ def test_takeover_moves_grant_starts_current_job(board, tmp_path, capsys, proces
     assert [(each.task, each.by, each.grant, each.day) for each in files[row(NEW)].starts] == [
         ('Map the keel', 'grant', GRANTED, '2026-10-05T09:00:00Z'), ('Map the hull', 'grant', GRANTED, DAY['id'])]
     assert payload(board, OLD)['starts'] == [yesterday]
+    assert payload(board, NEW)['starts'][1]['piJob'] == started
+    assert files[row(NEW)].starts[1].pi_job == started
+    assert sessions_files._payload(files[row(NEW)], row(NEW))['starts'][1]['piJob'] == started
     assert sessions_coordination.clearance(grant, files[row(NEW)].starts) == before
     with sessions._reading(board) as conn:
         new_key, old_key = store.key_of(conn, row(NEW)), store.key_of(conn, row(OLD))
@@ -296,6 +302,112 @@ def test_takeover_moves_grant_starts_current_job(board, tmp_path, capsys, proces
     assert pi(tmp_path, 'go', '--entry', f'j{started}') == 0  # the new session goes on: no second start
     assert capsys.readouterr().out == 'Go (already started: Map the hull).\n'
     assert len(payload(board, NEW)['starts']) == 2
+
+
+@pytest.mark.parametrize('handover', [False, True])
+@pytest.mark.parametrize('same_job', [False, True])
+def test_pi_carried_grant_keeps_both_charges(board, tmp_path, capsys, handover, same_job):
+    with sessions._writing(board) as conn:
+        owner = store.key_of(conn, row(OLD))
+        first, second, third = [store.new_job(conn, owner, title, 'intake', STAMP, 'command', False)
+                                for title in ('First', 'Second', 'Third')]
+    previous = {**DAY, 'id': '2026-10-05T09:00:00Z'}
+    grants = {row(OLD): {**GRANT, 'count': 2}}
+    coordinator_file(tmp_path, SID_C, 102, START + 102, day=previous, grants=grants)
+    env = {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), **pi_env(OLD)}
+    then = NOW - timedelta(days=1)
+    assert sessions.main(['pi', 'session', 'go', '--entry', f'j{first}'], go_env(env, then), then) == 0
+    opened(tmp_path, grants=sessions_day._carried_grants(board, grants))
+    if handover:
+        mark()
+        assert pi(tmp_path, 'join', '--role', ROLE) == 0
+    chat, current = (NEW if handover else OLD), (first if same_job else second)
+    capsys.readouterr()
+    assert pi(tmp_path, 'go', '--entry', f'j{current}', chat=chat) == 0
+    assert 'last one cleared' in capsys.readouterr().out
+    assert pi(tmp_path, 'go', '--entry', f'j{third}', chat=chat) == sessions.STOP
+    starts = sessions_files.load_session_files(board)[row(chat)].starts
+    assert [(s.day, s.pi_job) for s in starts] == [(previous['id'], first), (DAY['id'], current)]
+    grant = sessions_coordination.grant_for(sessions.load_coordinator(board), row(chat), None)
+    assert sessions_coordination.clearance(grant, starts) == 0
+    assert pi(tmp_path, 'go', '--entry', f'j{current}', chat=chat) == 0
+    assert 'already started' in capsys.readouterr().out and len(payload(board, chat)['starts']) == 2
+    if handover:
+        mark(NEW, OLD)
+        assert pi(tmp_path, 'join', '--role', ROLE, chat=OLD) == 0
+        restored = sessions_files.load_session_files(board)[row(OLD)].starts
+        assert restored == starts and all(s.grant == GRANTED for s in restored)
+        assert pi(tmp_path, 'go', '--entry', f'j{current}', chat=OLD) == 0
+        assert pi(tmp_path, 'go', '--entry', f'j{third}', chat=OLD) == sessions.STOP
+        assert sessions_files.load_session_files(board)[row(OLD)].starts == restored
+
+
+@pytest.mark.parametrize('when, count', [('before', 2), ('after', 2), ('after', 1), ('rename', 1)])
+def test_pi_handover_pins_legacy_start(board, tmp_path, capsys, when, count):
+    def add(chat):
+        with sessions._writing(board) as conn:
+            if store.key_of(conn, row(chat)) is None:
+                store.write_session(conn, {'sessionId': row(chat)}, STAMP)
+            return store.new_job(conn, store.key_of(conn, row(chat)), 'Same', 'intake', STAMP, 'command', False)
+
+    first = add(OLD)
+    opened(tmp_path, grants={row(OLD): {**GRANT, 'count': count}})
+    assert pi(tmp_path, 'go', '--entry', f'j{first}', chat=OLD) == 0
+    old = payload(board, OLD)
+    assert old['starts'][0].pop('piJob') == first
+    with sessions._writing(board) as conn:
+        store.write_session(conn, old, STAMP)
+    sibling = add(NEW) if when == 'before' else None
+    mark()
+    assert pi(tmp_path, 'join', '--role', ROLE) == 0
+    if when == 'after':
+        sibling = add(NEW)
+    if when == 'rename':
+        with sessions._writing(board) as conn:
+            conn.execute("UPDATE jobs SET title = 'Renamed' WHERE id = ?", (first,))
+    else:
+        assert sibling is not None
+        assert pi(tmp_path, 'done', f'j{sibling}') == 2
+        with sessions._reading(board) as conn:
+            binding = core.binding_in(conn, row(NEW), core.PI_HARNESS)
+            assert (f'job:{sibling}', 'new') in core.pending_in(conn, binding, row(NEW), NOW)
+    capsys.readouterr()
+    assert pi(tmp_path, 'go', '--entry', f'j{first}') == 0
+    starts = sessions_files.load_session_files(board)[row(NEW)].starts
+    grant = sessions_coordination.grant_for(sessions.load_coordinator(board), row(NEW), None)
+    assert sessions_coordination.clearance(grant, starts) == count - 1
+    assert payload(board, NEW)['starts'] == [{**old['starts'][0], 'piJob': first}]
+    title = 'Renamed' if when == 'rename' else 'Same'
+    assert f'already started: {title}' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('duplicate', [True, False])
+def test_pi_legacy_start_before_transfer(board, tmp_path, capsys, duplicate):
+    with sessions._writing(board) as conn:
+        owner = store.key_of(conn, row(OLD))
+        first = store.new_job(conn, owner, 'Same', 'intake', STAMP, 'command', False)
+        sibling = store.new_job(conn, owner, 'Same' if duplicate else 'Other', 'intake', STAMP, 'command', False)
+    opened(tmp_path, grants={row(OLD): GRANT})
+    assert pi(tmp_path, 'go', '--entry', f'j{first}', chat=OLD) == 0
+    old = payload(board, OLD)
+    old['starts'][0].pop('piJob')
+    with sessions._writing(board) as conn:
+        store.write_session(conn, old, STAMP)
+    if duplicate:
+        assert pi(tmp_path, 'done', f'j{first}', chat=OLD) == 0
+    assert pi(tmp_path, 'done', f'j{sibling}', chat=OLD) == 2
+    mark()
+    assert pi(tmp_path, 'join', '--role', ROLE) == 0
+    assert payload(board, NEW)['starts'][0]['piJob'] == (0 if duplicate else first)
+    assert pi(tmp_path, 'done', f'j{sibling}') == 2
+    with sessions._reading(board) as conn:
+        binding = core.binding_in(conn, row(NEW), core.PI_HARNESS)
+        assert (f'job:{sibling}', 'new') in core.pending_in(conn, binding, row(NEW), NOW)
+    if not duplicate:
+        capsys.readouterr()
+        assert pi(tmp_path, 'go', '--entry', f'j{first}') == 0
+        assert 'already started' in capsys.readouterr().out
+    assert len(payload(board, NEW)['starts']) == 1
 
 
 def test_takeover_rewrites_bound_and_deletes_wake(board, tmp_path):

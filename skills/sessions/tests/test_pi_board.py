@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 import outside_hook_core as core
+import outside_hook_cost as cost
 import sessions
 import sessions_gpu as gpu
 import sessions_pi_board as pi_board
@@ -68,11 +69,106 @@ def test_board_line_and_json_key(tmp_path, state):
     fill(state)
     summary = pi_board.pi_summary(state, NOW)
     assert summary == {'running': [{'run': 'j7-1', 'model': 'haiku', 'job': 'j7'}], 'doneToday': 1, 'failedToday': 1,
+                       'plan': [],
                        'spend': [{'provider': 'anthropic', 'usd': 1.75, 'budget': 20.0, 'workersUsd': 1.75,
                                   'sessionsUsd': 0.0, 'level': 'ok'}]}
     assert pi_board.pi_line(summary) == 'pi: 1 running (j7-1 haiku), 1 done, 1 failed today; anthropic $1.75 of $20.00'
     assert 'pi: 1 running (j7-1 haiku), 1 done, 1 failed today; anthropic $1.75 of $20.00' in text_board(tmp_path)
     assert board_json(tmp_path)['pi'] == summary
+
+
+def test_legacy_local_board(state, monkeypatch):
+    from test_pi_models import LEGACY_LIMITS, LEGACY_WARNING, legacy_local_models
+    state.mkdir(parents=True, exist_ok=True)
+    path = state / pi_state.MODELS_FILE
+    path.write_text(json.dumps(legacy_local_models()), encoding='utf-8')
+    before = path.read_bytes()
+    record(state, 'j7-1', 'running', live=True, cost=1.25)
+    record(state, 'j8-1', 'done', ended=MINUTE_AGO)
+    record(state, 'j9-1', 'failed', ended=MINUTE_AGO)
+    record(state, 'j10-1', 'done', ended=TWO_DAYS_AGO)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail('no totals, advisory writes, ledger or server details in a diagnostic')
+
+    for name in ('read_ledger', 'display_usage', 'refresh_levels'):
+        monkeypatch.setattr(pi_board, name, forbidden)
+    snapshot = pi_board.PiSnapshot(state)
+    monkeypatch.setattr(snapshot, 'machine_lines', forbidden)
+    summary = snapshot.summary(NOW)
+    assert summary == {'running': [{'run': 'j7-1', 'model': 'haiku', 'job': 'j7'}],
+                       'doneToday': 1, 'failedToday': 1, 'spend': [],
+                       'diagnostic': {'warning': LEGACY_WARNING, 'budgets': LEGACY_LIMITS}}
+    line = pi_board.pi_line(summary)
+    assert '1 running' in line and '1 done, 1 failed today' in line
+    assert LEGACY_WARNING in line and all(text in line for text in LEGACY_LIMITS)
+    assert snapshot.board_lines(SID_A, NOW) == [line]
+    assert path.read_bytes() == before and not (state / core.SPEND_LEVEL_FILE).exists()
+
+
+def test_legacy_local_empty_limits(state, capsys):
+    from test_pi_models import LEGACY_WARNING, legacy_local_models, pi
+    data = legacy_local_models()
+    del data['budgets']
+    state.mkdir(parents=True, exist_ok=True)
+    (state / pi_state.MODELS_FILE).write_text(json.dumps(data), encoding='utf-8')
+    record(state, 'j7-1', 'running', live=True, model='hidden/path', job='hidden-job')
+    assert pi() == 2
+    assert capsys.readouterr().out.splitlines() == [LEGACY_WARNING]
+    summary = pi_board.pi_summary(state, NOW)
+    assert summary == {'running': [{'run': 'j7-1', 'model': None, 'job': 'j7'}],
+                       'doneToday': 0, 'failedToday': 0, 'spend': [],
+                       'diagnostic': {'warning': LEGACY_WARNING, 'budgets': []}}
+    assert pi_board.pi_line(summary) == 'pi: 1 running, 0 done, 0 failed today. ' + LEGACY_WARNING
+
+
+@pytest.mark.parametrize('bad', ['mode', 'flag', 'key-clash', 'other-local', 'billing-key', 'billing-plan',
+                                 'billing-null', 'duplicate', 'entry', 'other-entry', 'local-cap', 'other-cap',
+                                 'local-count', 'duplicate-json', 'nonlocal', 'other-billing',
+                                 'local-billing', 'budget-billing', 'missing-checksum', 'empty-key'])
+def test_legacy_local_malformed(state, capsys, bad):
+    from test_pi_models import COLLISION, LEGACY_LIMITS, LEGACY_WARNING, legacy_local_models, pi
+    data = legacy_local_models()
+    local = data['local'][COLLISION]
+    if bad == 'mode':
+        local['mode'] = 'invalid'
+    elif bad == 'flag':
+        local['privateOk'] = 1
+    elif bad in ('key-clash', 'other-local'):
+        data['local']['openai_codex' if bad == 'key-clash' else 'google'] = local
+    elif bad.startswith('billing-'):
+        data['entries'][0]['billing'] = None if bad == 'billing-null' else bad.split('-')[1]
+    elif bad == 'duplicate':
+        data['entries'][1]['name'] = 'old'
+    elif bad in ('entry', 'other-entry'):
+        data['entries'][int(bad == 'other-entry')]['atOnce'] = False
+    elif bad == 'local-cap':
+        data['budgets'][COLLISION]['monthlyUsd'] = 10
+    elif bad == 'local-count':
+        del data['budgets'][COLLISION]['maxTurns']
+    elif bad == 'other-cap':
+        data['budgets']['anthropic']['monthlyUsd'] = -1
+    elif bad == 'other-billing':
+        data['entries'][1]['billing'] = 'plan'
+    elif bad == 'local-billing':
+        local['billing'] = 'key'
+    elif bad == 'budget-billing':
+        data['budgets'][COLLISION]['billing'] = 'key'
+    elif bad == 'missing-checksum':
+        del local['checksum']
+    elif bad == 'empty-key':
+        local['keyFile'] = ''
+    elif bad == 'nonlocal':
+        del data['local']
+    text = json.dumps(data)
+    if bad == 'duplicate-json':
+        text = text.replace('"monthlyUsd": 25', '"monthlyUsd": 10, "monthlyUsd": 25')
+    state.mkdir(parents=True, exist_ok=True)
+    (state / 'models.json').write_text(text, encoding='utf-8')
+    assert pi() == 2
+    out = capsys.readouterr().out
+    assert 'cannot be read' in out and LEGACY_WARNING not in out and not any(line in out for line in LEGACY_LIMITS)
+    assert pi_board.pi_summary(state, NOW) is None
 
 
 def test_board_absent_without_models(tmp_path, state):
@@ -242,7 +338,7 @@ def test_an_unreadable_runs_folder_leaves_the_board_standing(tmp_path, monkeypat
     monkeypatch.setattr(pi_state, 'runs', denied)
     text = text_board(tmp_path)
     assert 'Traceback' not in text and 'guns' in text
-    assert board_json(tmp_path)['pi'] == {'running': [], 'doneToday': 0, 'failedToday': 0,
+    assert board_json(tmp_path)['pi'] == {'running': [], 'doneToday': 0, 'failedToday': 0, 'plan': [],
                                           'spend': [{'provider': 'anthropic', 'usd': 0.0, 'budget': 20.0,
                                                      'workersUsd': 0.0, 'sessionsUsd': 0.0, 'level': 'ok'}]}
 
@@ -421,6 +517,87 @@ def _session_spend(state, row, spent):
     path.parent.mkdir(parents=True, exist_ok=True)
     month = NOW.astimezone().strftime(core.COST_MONTH_FORMAT)
     path.write_text(json.dumps({core.KEY_COST: {core.COST_BY_MONTH_PROVIDER: {month: spent}}}), encoding='utf-8')
+
+
+def _plan_state(state):
+    entry = ModelEntry('p', 'openai/a', 'off', (), 1, (), '', 'plan')
+    save_models(state, Models({'p': entry}, {'openai': Budget(None, None, 20, 10, 3, 1)}))
+    path = core.state_file(state, 'pi-abc')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    bucket = {'input': 1200, 'output': 30, 'cacheWrite': 4, 'cacheRead': 5600, 'cost': 8.0}
+    path.write_text(json.dumps({'cost': {'planByProvider': {'openai': {'2026-10-06T20': bucket}}}}), encoding='utf-8')
+    for kind in ('start', 'end'):
+        append_ledger(state, {'kind': kind, 'run': 'j1-1', 'provider': 'openai', 'billing': 'plan',
+                              'costUsd': 5, 'at': MINUTE_AGO})
+
+
+def test_summary_plan_list_shape(state):
+    _plan_state(state)
+    assert cost.mark_plan_out(state, 'openai', None, NOW)
+    summary = pi_board.pi_summary(state, NOW)
+    assert summary['plan'] == [{'provider': 'openai', 'tokens5h': 1234, 'tokens7d': 1234,
+                                'cacheRead5h': 5600, 'cacheRead7d': 5600, 'workerRuns7d': 1,
+                                'out': {'since': '2026-10-06T20:00:00Z', 'until': None}}]
+    assert summary['spend'] == []
+
+
+def test_summary_plan_without_worker_models(state):
+    path = core.state_file(state, 'pi-abc')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({'cost': {'planByProvider': {
+        'openai': {'2026-10-06T20': {'cacheRead': 1000}}}}}), encoding='utf-8')
+    assert cost.mark_plan_out(state, 'openai-codex', None, NOW)
+    summary = pi_board.pi_summary(state, NOW)
+    assert [item['provider'] for item in summary['plan']] == ['openai', 'openai-codex']
+    assert summary['plan'][0]['cacheRead5h'] == 1000
+    assert summary['plan'][1]['out']['until'] is None
+    assert summary['spend'] == [] and not (state / core.SPEND_LEVEL_FILE).exists()
+
+
+def test_summary_plan_unknown_does_not_create_uncapped_key_row(state):
+    _plan_state(state)
+    _session_spend(state, 'pi-key', {'unknown': 2.5})
+    summary = pi_board.pi_summary(state, NOW)
+    assert [(row['provider'], row['usd']) for row in summary['spend']] == [('unknown', 2.5)]
+    saved = pi_state.load_models(state)
+    save_models(state, Models(saved.entries, {'openai': Budget(10, None, 20, 10, 3, 1)}))
+    summary = pi_board.pi_summary(state, NOW)
+    assert [(row['provider'], row['usd']) for row in summary['spend']] == [('openai', 2.5), ('unknown', 2.5)]
+    assert summary['plan'][0]['workerRuns7d'] == 1
+
+
+def test_summary_plan_historical_key_spend(state):
+    """A plan run can outlast its model list. Keep the provider's real key dollars visible once."""
+    append_ledger(state, {'kind': 'start', 'provider': 'openai', 'run': 'j1-1', 'billing': 'plan', 'at': MINUTE_AGO})
+    append_ledger(state, {'kind': 'end', 'provider': 'openai', 'run': 'j1-1', 'billing': 'plan',
+                          'costUsd': 5, 'at': MINUTE_AGO})
+    for _ in range(2):
+        append_ledger(state, {'kind': 'end', 'provider': 'openai', 'run': 'j2-1', 'costUsd': 2, 'at': MINUTE_AGO})
+    append_ledger(state, {'kind': 'end', 'provider': 'unknown-vendor', 'run': 'j3-1', 'costUsd': 8, 'at': MINUTE_AGO})
+    summary = pi_board.pi_summary(state, NOW)
+    assert summary['spend'] == [{'provider': 'openai', 'usd': 2, 'workersUsd': 2, 'sessionsUsd': 0,
+                                 'budget': None, 'level': 'none'}]
+    assert summary['plan'][0]['workerRuns7d'] == 1
+    assert 'openai $2.00' in pi_board.pi_line(summary)
+
+
+def test_summary_no_plan_dollar_row(state):
+    _plan_state(state)
+    _session_spend(state, 'pi-key', {'openai': 1.25, 'unknown': 0.25})
+    append_ledger(state, {'kind': 'end', 'run': 'j2-1', 'provider': 'openai', 'costUsd': 2, 'at': MINUTE_AGO})
+    summary = pi_board.pi_summary(state, NOW)
+    assert [item['provider'] for item in summary['spend']] == ['openai', 'unknown']
+    assert summary['spend'][0]['usd'] == 3.5
+    assert summary['plan'][0]['tokens7d'] == 1234
+
+
+def test_pi_line_plan_part(state):
+    _plan_state(state)
+    assert cost.mark_plan_out(state, 'openai', NOW + timedelta(hours=2), NOW)
+    text = pi_board.pi_line(pi_board.pi_summary(state, NOW))
+    assert text.endswith('ChatGPT plan (openai): 1,234 tokens 5 h, 1,234 7 d (+ 5,600 / 5,600 cache reads), '
+                         '1 runs 7 d, out until 2026-10-06 22:00:00 UTC')
+    assert '$' not in text and 'USD' not in text
 
 
 def test_board_summary_spend_fields(state):

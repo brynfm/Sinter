@@ -10,6 +10,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -152,11 +153,17 @@ for (const step of script.steps) {
     const event = step.event;
     let result;
     try {
-      result = await instances[step.instance ?? 0][step.name](event, context(step.ctx));
+      if (step.parallel) {
+        const invoke = () => instances[0][step.name](structuredClone(event), context(step.ctx));
+        await Promise.all([invoke(), invoke()]);
+      } else {
+        result = await instances[step.instance ?? 0][step.name](event, context(step.ctx));
+      }
     } catch (error) {
       result = { threw: String(error) };
     }
     const entry = { result: result ?? null, input: event?.input ?? null };
+    if (script.live) entry.revision = process.env.SINTER_PI_SELECTION ?? null;
     if (step.rewrite !== undefined) {
       // a later extension's handler: rewrites the judged command in place (strict mode: a read-only one throws)
       try {
@@ -198,6 +205,11 @@ for (const step of script.steps) {
   }
 }
 process.stdout.write(JSON.stringify({ results, sent, tools, notices, confirms, selects, commands: commandSets.map((set) => Object.keys(set)), descriptions: commandSets.map((set) => Object.fromEntries(Object.entries(set).map(([name, options]) => [name, options?.description ?? null]))), watches, unlinks, mark: process.env.SINTER_PI_MARK ?? null, pid: process.pid }));
+if (script.live) {
+  process.stdout.write("\\n");
+  setTimeout(() => process.exit(2), 30_000);
+  await new Promise((resolve) => process.stdin.once("data", resolve));
+}
 process.exit(0);
 '''
 
@@ -236,21 +248,26 @@ class FakePi:
         answer = {'bound': bound, 'rowId': ROW, 'wakePath': str(self.wake), 'pending': pending, 'lines': list(lines)}
         return {'stdout': json.dumps(answer) + NEWLINE}
 
-    def run(self, steps: list[dict], scenario: dict, *, instances: int = 1, has_ui: bool = True,
-            env: dict | None = None, model: str | None = None, tty: tuple[bool, bool] = (False, False),
-            missing_on_add: bool = False) -> dict:
+    def prepare(self, steps: list[dict], scenario: dict, *, instances: int = 1, has_ui: bool = True,
+                model: str | None = None, tty: tuple[bool, bool] = (False, False), missing_on_add: bool = False,
+                live: bool = False) -> list[str]:
         scenario_file = self.ext / 'scenario.json'
         scenario_file.write_text(json.dumps(scenario), encoding='utf-8')
-        script = {'steps': steps, 'instances': instances, 'scenario': str(scenario_file),
+        script = {'steps': steps, 'instances': instances, 'scenario': str(scenario_file), 'live': live,
                   'ctx': {'hasUI': has_ui, 'cwd': self.cwd, 'sessionId': SID, 'sessionFile': self.session_file,
                           'model': {'provider': model} if model else None},
                   'stdinTTY': tty[0], 'stdoutTTY': tty[1], 'missingOnAdd': missing_on_add}
         (self.root / 'script.json').write_text(json.dumps(script), encoding='utf-8')
         (self.root / 'driver.mjs').write_text(DRIVER, encoding='utf-8')
         assert NODE is not None
-        done = subprocess.run([NODE, str(self.root / 'driver.mjs'), str(self.ext / 'index.ts'),
-                               str(self.root / 'script.json')], capture_output=True, text=True, encoding='utf-8',
-                              timeout=120, env=env)
+        return [NODE, str(self.root / 'driver.mjs'), str(self.ext / 'index.ts'), str(self.root / 'script.json')]
+
+    def run(self, steps: list[dict], scenario: dict, *, instances: int = 1, has_ui: bool = True,
+            env: dict | None = None, model: str | None = None, tty: tuple[bool, bool] = (False, False),
+            missing_on_add: bool = False) -> dict:
+        command = self.prepare(steps, scenario, instances=instances, has_ui=has_ui, model=model,
+                               tty=tty, missing_on_add=missing_on_add)
+        done = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', timeout=120, env=env)
         if 'ERR_UNKNOWN_FILE_EXTENSION' in done.stderr:
             pytest.skip('this node cannot strip TypeScript types')
         assert done.returncode == 0, done.stderr
@@ -1220,16 +1237,32 @@ from pathlib import Path
 here = Path(__file__).resolve().parent
 args = sys.orig_argv
 provider = args[args.index('--provider') + 1] if '--provider' in args else ''
+verb = 'billing' if 'billing' in args else 'lease'  # each verb answers from its own file
 env = {name: os.environ.get(name) for name in ('PI_CODING_AGENT', 'PI_SESSION_ID', 'PI_SESSION_FILE')}
 
 
 def log(event):
-    with open(here / 'lease-calls.jsonl', 'a', encoding='utf-8') as out:
-        print(json.dumps({'event': event, 'provider': provider, 'orig': args, 'cwd': os.getcwd(), 'env': env}), file=out)
+    # lease and billing stubs run at once: one appender at a time (Windows appends interleave), bounded wait
+    lock = here / 'lease-calls.lock'
+    held = None
+    for _ in range(1000):
+        try:
+            held = os.open(lock, os.O_CREAT | os.O_EXCL)
+            break
+        except FileExistsError:
+            time.sleep(0.005)
+    try:
+        with open(here / 'lease-calls.jsonl', 'a', encoding='utf-8') as out:
+            print(json.dumps({'event': event, 'verb': verb, 'provider': provider, 'orig': args, 'cwd': os.getcwd(), 'env': env}), file=out)
+    finally:
+        if held is not None:
+            os.close(held)
+            os.unlink(lock)
 
 
 log('start')
-answers = json.loads((here / 'lease-answers.json').read_text(encoding='utf-8'))
+answers_file = here / f'{verb}-answers.json'
+answers = json.loads(answers_file.read_text(encoding='utf-8')) if answers_file.exists() else {}
 answer = answers.get(provider, answers.get('*', {}))
 time.sleep(answer.get('sleep', 0))
 sys.stdout.buffer.write(answer.get('stdout', '').encode('utf-8'))
@@ -1249,7 +1282,8 @@ def lease_reply(local: bool = True, *, pending: bool = False, line: str | None =
 
 
 class LeasePi(JoinPi):
-    """A JoinPi whose stub logs a start and an end line per call and answers per provider (`*` = any other)."""
+    """A JoinPi whose stub logs a start and an end line per call and answers per provider (`*` = any other). The
+    billing verb's spawns share the stub (no billing answers file: an empty answer): every count here is the lease's."""
 
     STUB = LEASE_STUB
 
@@ -1259,9 +1293,10 @@ class LeasePi(JoinPi):
         self.answers_file.write_text(json.dumps(answers or {'*': lease_reply()}), encoding='utf-8')
         self.log_file = self.stub.parent / 'lease-calls.jsonl'
 
-    def events(self) -> list[dict]:
-        return [json.loads(line) for line in self.log_file.read_text(encoding='utf-8').splitlines()] \
+    def events(self, verb: str = 'lease') -> list[dict]:
+        events = [json.loads(line) for line in self.log_file.read_text(encoding='utf-8').splitlines()] \
             if self.log_file.exists() else []
+        return [event for event in events if event['verb'] == verb]
 
     def starts(self) -> list[dict]:
         return [event for event in self.events() if event['event'] == 'start']
@@ -1269,19 +1304,20 @@ class LeasePi(JoinPi):
     def providers(self) -> list[str]:
         return [event['provider'] for event in self.starts()]
 
-    def ended(self, count: int) -> dict:
-        """Until `count` calls ended (a bound for a loaded machine), then a beat: the extension reads the answer when
-        the process closes, a moment after the stub's last line."""
-        return {'do': 'untilText', 'path': str(self.log_file), 'text': '"end"', 'count': count, 'ms': 20_000,
-                'settle': 300}
+    def ended(self, count: int, verb: str = 'lease') -> dict:
+        """Until `count` calls of `verb` ended (a bound for a loaded machine), then a beat: the extension reads the
+        answer when the process closes, a moment after the stub's last line."""
+        return {'do': 'untilText', 'path': str(self.log_file), 'text': f'"end", "verb": "{verb}"', 'count': count,
+                'ms': 20_000, 'settle': 300}
 
     def answer_with(self, answers: dict) -> dict:
         return {'do': 'plant', 'path': str(self.answers_file), 'text': json.dumps(answers)}
 
 
-def select(provider: str, **extra) -> dict:
+def select(provider: str, previous: str | None = None, **extra) -> dict:
+    previous_model = {'provider': previous, 'id': 'm'} if previous is not None else None
     return emit('model_select', {'type': 'model_select', 'model': {'provider': provider, 'id': 'm'},
-                                 'previousModel': None, 'source': 'set'}, **extra)
+                                 'previousModel': previous_model, 'source': 'set'}, **extra)
 
 
 @needs_node
@@ -1720,3 +1756,192 @@ def test_join_add_constants_are_pythons():
     part = NAME_PATTERN.pattern.strip('^$').split(':')[0]
     assert f'const ROLE_SHAPE = /^{part}$/;' in text
     assert f'const RUN_SHAPED = /^{RUN_SHAPED.pattern}$/;' in text
+
+
+# --- j484 T6: billing probes (spec D4, rulings R1, I1) ---
+
+def billing_reply(kind: str = 'plan', provider: str = 'openai', *, line: str | None = None, key: str | None = None,
+                  **extra) -> dict:
+    """The billing verb's one JSON line (plus a scripted exit, stderr or sleep)."""
+    answer = {'provider': provider, 'kind': kind, 'recorded': True, 'line': line,
+              'key': key or f'billing:{provider}:{kind}'}
+    return {'stdout': json.dumps(answer) + NEWLINE, **extra}
+
+
+class BillingPi(LeasePi):
+    """A LeasePi whose stub also answers the billing verb per provider (`*` = any other); lease answers stay quick."""
+
+    def __init__(self, root: Path, billing: dict | None = None, **options) -> None:
+        super().__init__(root, **options)
+        self.billing_file = self.stub.parent / 'billing-answers.json'
+        self.billing_file.write_text(json.dumps(billing or {'*': billing_reply()}), encoding='utf-8')
+
+    def billing_starts(self) -> list[dict]:
+        return [event for event in self.events('billing') if event['event'] == 'start']
+
+    def billing_providers(self) -> list[str]:
+        return [event['provider'] for event in self.billing_starts()]
+
+    def billing_ended(self, count: int) -> dict:
+        return self.ended(count, 'billing')
+
+    def billing_started(self, count: int) -> dict:
+        return {'do': 'untilText', 'path': str(self.log_file), 'text': '"start", "verb": "billing"', 'count': count,
+                'ms': 20_000}
+
+
+@needs_node
+def test_extension_billing_calls_argv(tmp_path):
+    """D4: the probe is `python -B sessions.py pi session billing --provider P`, Pi's env and the session's cwd, no UI
+    needed; a plain answer tells the person nothing."""
+    pi = BillingPi(tmp_path)
+    out = pi.run([start(), pi.billing_ended(1)], {}, has_ui=False, model='openai')
+    assert [(event['orig'], event['cwd'], event['env']) for event in pi.billing_starts()] == [(
+        [sys.executable, '-B', str(pi.stub), 'pi', 'session', 'billing', '--provider', 'openai'], str(Path(pi.cwd)),
+        {'PI_CODING_AGENT': '1', 'PI_SESSION_ID': SID, 'PI_SESSION_FILE': pi.session_file})]
+    assert out['notices'] == [] and out['sent'] == []
+
+
+@needs_node
+@pytest.mark.parametrize('switch, expected', [(False, 3), (True, 4)], ids=['run', 'run-then-select'])
+def test_extension_billing_plan_provider_each_run(tmp_path, switch, expected):
+    """D4: a plan provider is probed at start, each run start and each settle (3); a model switch probes again (4)."""
+    pi = BillingPi(tmp_path)
+    steps = [start(), pi.billing_ended(1), turn(), pi.billing_ended(2), settle(), pi.billing_ended(3)]
+    if switch:
+        steps += [select('openai', ctx={'model': {'provider': 'openai'}}), pi.billing_ended(4)]
+    pi.run(steps + [pause(700)], {'*': pi.reply()}, model='openai')
+    assert pi.billing_providers() == ['openai'] * expected
+
+
+@needs_node
+@pytest.mark.parametrize('switch, expected', [(False, 1), (True, 2)], ids=['run', 'run-then-select'])
+def test_extension_billing_other_provider_start_and_switch_only(tmp_path, switch, expected):
+    """D4: any other provider is probed at start and at a model switch only, never per run."""
+    pi = BillingPi(tmp_path, {'*': billing_reply('key', 'anthropic')})
+    steps = [start(), pi.billing_ended(1), turn(), settle(), pause(700)]
+    if switch:
+        steps += [select('anthropic', ctx={'model': {'provider': 'anthropic'}}), pi.billing_ended(2)]
+    pi.run(steps + [pause(300)], {'*': pi.reply()}, model='anthropic')
+    assert pi.billing_providers() == ['anthropic'] * expected
+
+
+BILLING_RUNNER = '''import fs from "node:fs";
+import { pathToFileURL } from "node:url";
+const [boardPath, configPath, logPath, cwd, heartbeat] = process.argv.slice(2);
+const board = await import(pathToFileURL(boardPath).href);
+const handlers = {};
+const pi = { on: (name, handler) => { (handlers[name] ??= []).push(handler); }, sendMessage: () => {} };
+const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+board.registerBilling(pi, config, { ask: () => undefined, forget: () => {}, customType: "sinter" }, 60000, Number(heartbeat));
+const ctx = { cwd, model: { provider: "openai" }, sessionManager: { getSessionId: () => "s1", getSessionFile: () => "" } };
+const ended = () => (fs.existsSync(logPath) ? fs.readFileSync(logPath, "utf8").split('"end", "verb": "billing"').length - 1 : 0);
+const until = async (count) => { for (let waited = 0; ended() < count && waited < 20000; waited += 20) await new Promise((done) => setTimeout(done, 20)); };
+const emit = async (name) => { for (const handler of handlers[name] ?? []) await handler({ type: name }, ctx); };
+await emit("session_start");
+await until(1);
+await emit("turn_end");
+await until(2);
+await emit("turn_end");
+await until(3);
+await new Promise((done) => setTimeout(done, 300));
+process.stdout.write(JSON.stringify({ ended: ended() }), () => process.exit(0));
+'''
+
+
+@needs_node
+def test_extension_billing_turn_end_probe_after_heartbeat(tmp_path):
+    """R1: heartbeatMs 0 -> each turn_end probes a plan provider; the shipped spacing (default) -> no turn_end probe
+    within 60 s of the last probe, one at 60 s (Date.now injected)."""
+    pi = BillingPi(tmp_path)
+    (tmp_path / 'billing-runner.mjs').write_text(BILLING_RUNNER, encoding='utf-8')
+    config = tmp_path / 'billing-config.json'
+    config.write_text(json.dumps({'python': sys.executable, 'prefix': PREFIX, 'sessions': str(pi.stub)}),
+                      encoding='utf-8')
+    done = subprocess.run([NODE, str(tmp_path / 'billing-runner.mjs'), str(pi.ext / 'board.ts'), str(config),
+                           str(pi.log_file), pi.cwd, '0'], capture_output=True, text=True, encoding='utf-8', timeout=90)
+    if 'ERR_UNKNOWN_FILE_EXTENSION' in done.stderr:
+        pytest.skip('this node cannot strip TypeScript types')
+    assert done.returncode == 0, done.stderr
+    assert pi.billing_providers() == ['openai'] * 3
+
+    pi = BillingPi(tmp_path / 'default')
+    pi.run([start(), pi.billing_ended(1), turn_end(), turn_end(), {'do': 'clock', 'add': 59_999}, turn_end(),
+            pause(700), {'do': 'clock', 'add': 1}, turn_end(), pi.billing_ended(2), pause(300)], {'*': pi.reply()},
+           model='openai')
+    assert pi.billing_providers() == ['openai'] * 2
+
+
+@needs_node
+def test_extension_billing_never_blocks_turn(tmp_path):
+    """D4: a probe that takes 5 s holds no handler: the turn and the settle finish while it still runs."""
+    pi = BillingPi(tmp_path, {'*': billing_reply(sleep=5.0)})
+    out = pi.run([start(), pi.billing_started(1), turn(), settle()], {'*': pi.reply()}, model='openai')
+    events = pi.events('billing')
+    assert [event['event'] for event in events] == ['start'], events
+    assert len(out['results']) == 3
+    # the stub outlives the driver by its sleep, then dies writing to the closed pipe (no end line): wait it out
+    # before tmp_path goes
+    time.sleep(6)
+
+
+@needs_node
+def test_extension_billing_queue_per_provider(tmp_path):
+    """I1: a slow openai probe runs, a settle probe queues behind it; a switch to anthropic queues openai's closing
+    probe (one queued per provider: it stands for both) and probes anthropic at once, never behind openai's queue."""
+    pi = BillingPi(tmp_path, {'openai': billing_reply(sleep=1.5), 'anthropic': billing_reply('key', 'anthropic')})
+    pi.run([start(), pi.billing_started(1), settle(), select('anthropic', ctx={'model': {'provider': 'anthropic'}}),
+            pi.billing_ended(3), pause(700)], {'*': pi.reply()}, model='openai')
+    pairs = [(event['event'], event['provider']) for event in pi.events('billing')]
+    assert pi.billing_providers() == ['openai', 'anthropic', 'openai'], pairs
+    assert pairs.index(('start', 'anthropic')) < pairs.index(('end', 'openai')), pairs
+
+
+@needs_node
+def test_extension_billing_switch_away_probes_the_plan_provider(tmp_path):
+    """I1: openai's start probe ended, nothing queued; a switch to anthropic probes openai once more (closing bracket)
+    beside the anthropic probe."""
+    pi = BillingPi(tmp_path, {'openai': billing_reply(), 'anthropic': billing_reply('key', 'anthropic')})
+    pi.run([start(), pi.billing_ended(1), select('anthropic', ctx={'model': {'provider': 'anthropic'}}),
+            pi.billing_ended(3), pause(500)], {'*': pi.reply()}, model='openai')
+    assert sorted(pi.billing_providers()) == ['anthropic', 'openai', 'openai']
+
+
+@needs_node
+def test_extension_billing_switch_reads_the_previous_model(tmp_path):
+    """I1: the closing probe follows the event's previousModel: started on anthropic, a switch whose previousModel is
+    openai probes openai (the last provider seen, anthropic, would close nothing)."""
+    pi = BillingPi(tmp_path, {'openai': billing_reply(), 'anthropic': billing_reply('key', 'anthropic')})
+    pi.run([start(), pi.billing_ended(1), select('anthropic', 'openai', ctx={'model': {'provider': 'anthropic'}}),
+            pi.billing_ended(3), pause(500)], {'*': pi.reply()}, model='anthropic')
+    assert sorted(pi.billing_providers()) == ['anthropic', 'anthropic', 'openai']
+
+def test_billing_heartbeat_pinned():
+    """BILLING_HEARTBEAT_MS (board.ts) = HEARTBEAT_MS (index.ts): board.ts cannot import index.ts."""
+    board = (SOURCE.parent / 'board.ts').read_text(encoding='utf-8')
+    index = SOURCE.read_text(encoding='utf-8')
+    board_value = re.search('export const BILLING_HEARTBEAT_MS = ([0-9_]+);', board)
+    index_value = re.search('const HEARTBEAT_MS = ([0-9_]+);', index)
+    assert board_value and index_value and board_value.group(1) == index_value.group(1)
+
+
+@needs_node
+def test_extension_billing_line_once_per_key(tmp_path):
+    """D4: the anthropic policy line goes out once per key (nextTurn), however many answers carry it."""
+    line = 'Sinter: the Claude policy line'
+    pi = BillingPi(tmp_path, {'*': billing_reply('key', 'anthropic', line=line, key='billing:anthropic:oauth')})
+    out = pi.run([start(), pi.billing_ended(1), select('anthropic', ctx={'model': {'provider': 'anthropic'}}),
+                  pi.billing_ended(2), pause(300)], {'*': pi.reply()}, model='anthropic')
+    assert pi.billing_providers() == ['anthropic'] * 2
+    assert [(one['message'], one['options']) for one in out['sent']] == [
+        ({'customType': 'sinter', 'content': line, 'display': True}, {'deliverAs': 'nextTurn'})]
+
+
+def test_plan_providers_pinned():
+    """board.ts PLAN_PROVIDERS = sessions_pi_state.PLAN_PROVIDERS (the extension's copy of the plan list)."""
+    import sessions_pi_state
+    head = 'export const PLAN_PROVIDERS = '
+    text = (SOURCE.parent / 'board.ts').read_text(encoding='utf-8')
+    lines = [one for one in text.splitlines() if one.startswith(head)]
+    assert len(lines) == 1
+    assert tuple(json.loads(lines[0].removeprefix(head).removesuffix(';'))) == sessions_pi_state.PLAN_PROVIDERS

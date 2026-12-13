@@ -225,10 +225,15 @@ def test_join_tree_room_refuses(pi_board, tmp_path, capsys, monkeypatch):
 
 
 def test_join_writes_bound(pi_board, tmp_path):
+    pi_env(CHAT_A)
+    before = state()
+    assert set(before) == {'project', 'extensionSeenAt', 'extensionMark', 'selectionOwner'}
+    assert before['selectionOwner'] == {'mark': before['extensionMark'], 'generation': 'ef' * 16}
     assert pi(tmp_path, 'join', '--role', ROLE) == 0
     data = state()
     assert data['bound']['name'] == 'pi:mapper' and Path(data['bound']['tree']).resolve() == tree_of(pi_board).resolve()
-    assert data['extensionSeenAt'] == '2026-10-06T19:00:00Z' and set(data) == {'project', 'extensionSeenAt', 'extensionMark', 'bound'}
+    assert data['extensionSeenAt'] == '2026-10-06T19:00:00Z'
+    assert data == {**before, 'bound': data['bound']}
 
 
 def test_join_failure_removes_new_tree_and_branch(pi_board, tmp_path, capsys, monkeypatch):
@@ -245,6 +250,9 @@ def test_join_failure_removes_new_tree_and_branch(pi_board, tmp_path, capsys, mo
 
 
 def test_leave_clears_bound(pi_board, tmp_path, capsys, monkeypatch):
+    pi_env(CHAT_A)
+    before = state()
+    assert set(before) == {'project', 'extensionSeenAt', 'extensionMark', 'selectionOwner'}
     assert pi(tmp_path, 'join', '--role', ROLE) == 0
     lock = core.lock_file(state_path())
     lock.write_text('', encoding='utf-8')
@@ -253,7 +261,7 @@ def test_leave_clears_bound(pi_board, tmp_path, capsys, monkeypatch):
     assert 'stays locked' in capsys.readouterr().out and named(pi_board) == NAME and 'bound' in state()
     lock.unlink()
     assert pi(tmp_path, 'leave') == 0
-    assert named(pi_board) is None and set(state()) == {'project', 'extensionSeenAt', 'extensionMark'}
+    assert named(pi_board) is None and state() == before
     assert tree_of(pi_board).is_dir()  # leave keeps the tree and its work
 
 

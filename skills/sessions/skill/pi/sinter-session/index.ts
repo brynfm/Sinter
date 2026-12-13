@@ -25,8 +25,10 @@
 // Parser limits it shares: `builtin cd`, aliases, CDPATH, GIT_DIR/GIT_WORK_TREE env, git `-c core.worktree=...` and
 // `-c alias.x='!...'`, `pwsh -wd`, junctions and links.
 import { spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { unlinkSync, watch, type FSWatcher } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import {
+  closeSync, fstatSync, ftruncateSync, lstatSync, openSync, readFileSync, unlinkSync, watch, writeSync, type FSWatcher,
+} from "node:fs";
 import { access, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
@@ -43,6 +45,7 @@ const UNAVAILABLE = "Sinter session hook unavailable";
 // sessions_pi_caller PI_MARK_ENV (a test pins it): set at load, so Pi's shells and the hook inherit it; `start`
 // records its sha256, and sessions.py refuses a bound Pi caller without the matching mark (a Pi run with -ne)
 const MARK_ENV = "SINTER_PI_MARK";
+const SELECTION_ENV = "SINTER_PI_SELECTION"; // opaque revision only, never a model or billing decision
 const MARK_BYTES = 32;
 const INSTALL_HINT = "run sinter.py install --apply"; // what mends a hook that cannot run (A-I2)
 const NO_CONFIG = `no usable session-command.json beside it: ${INSTALL_HINT}`;
@@ -298,6 +301,7 @@ function parsePlace(stdout: string): Place | "unbound" | undefined {
 }
 
 export default async function (pi: ExtensionAPI): Promise<void> {
+  delete process.env[SELECTION_ENV];
   process.env[MARK_ENV] = randomBytes(MARK_BYTES).toString("hex"); // each load: a reload's session_start records it
   await setPiEnv(); // SINTER_PI_PID and SINTER_PI_VERSION: Pi awaits the factory; before any hook call
   const config = readConfig(); // read once at load, as sinter-guard.ts
@@ -371,6 +375,83 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     }
   }
 
+  // The transcript describes past work. Only a fresh shell call observes the model for the next job.
+  // Keep a handle to our own receipt so a failed unlink cannot leave old shells authorised. Never truncate
+  // a path by name after another instance might have replaced it.
+  let observed: { id: string; model: string; fd: number; at: number; revision: string } | undefined;
+  let generation = 0;
+
+  function receipt(path: string, row: string, selected: string, token: string): number | undefined {
+    const file = lstatSync(path, { bigint: true });
+    if (!file.isFile() || file.nlink !== 1n || file.size > 16_384n) return undefined;
+    const fd = openSync(path, "r+");
+    let keep = false;
+    try {
+      const opened = fstatSync(fd, { bigint: true });
+      if (!opened.isFile() || opened.nlink !== 1n || opened.size !== file.size ||
+          opened.dev !== file.dev || opened.ino !== file.ino) return undefined;
+      const entry = JSON.parse(readFileSync(fd, "utf8"));
+      if (entry.row !== row || entry.model !== selected || typeof entry.generation !== "string" ||
+          !/^[0-9a-f]{32}$/.test(entry.generation)) return undefined;
+      const digest = createHash("sha256").update(token + ":" + selected + ":" + entry.generation).digest("hex");
+      if (entry.revision !== digest) return undefined;
+      keep = true;
+      return fd;
+    } finally {
+      if (!keep) closeSync(fd);
+    }
+  }
+
+  function discard(): void {
+    delete process.env[SELECTION_ENV];
+    const previous = observed;
+    observed = undefined;
+    if (!previous) return;
+    try {
+      ftruncateSync(previous.fd, 0);
+    } catch {
+      // A file system can refuse shrinking but still accept an in-place write. Invalidate the JSON header.
+      try { writeSync(previous.fd, "!", 0, "utf8"); } catch { /* unavailable disk, receipt expires independently */ }
+    } finally {
+      try { closeSync(previous.fd); } catch { /* no further use */ }
+    }
+  }
+
+  function invalidate(): void {
+    generation++; // a lifecycle or model change, never a cache refresh within one generation
+    discard();
+  }
+
+  function observe(ctx: unknown, before: number): void {
+    if (before !== generation) return; // a late shell check must not clear a newer selection
+    try {
+      const session = sessionOf(ctx);
+      const model = (ctx as { model?: { provider?: unknown; id?: unknown } } | undefined)?.model;
+      const provider = model?.provider, id = model?.id;
+      if (ended || !config || !session || commandBinding !== "bound" ||
+          !lastRow || session.id !== lastRow.sessionId || typeof provider !== "string" || typeof id !== "string" ||
+          !/^[a-z0-9][a-z0-9._-]*$/.test(provider) || id.length === 0 || provider.length + id.length >= 80) {
+        return discard();
+      }
+      const selected = provider + "/" + id;
+      const now = Date.now();
+      if (observed && observed.id === session.id && observed.model === selected &&
+          now >= observed.at && now - observed.at < 15_000 && process.env[SELECTION_ENV] === observed.revision) return;
+      discard();
+      const result = callHook(config, "selection", session, selected);
+      const revision = result.stdout?.trim();
+      if (result.error || result.status !== 0 || !revision || !/^[0-9a-f]{32}$/.test(revision)) return;
+      const path = join(dirname(lastRow.wakePath), lastRow.rowId + ".selection");
+      const fd = receipt(path, lastRow.rowId, selected, revision);
+      if (fd === undefined) return;
+      observed = { id: session.id, model: selected, fd, at: now, revision };
+      process.env[SELECTION_ENV] = revision;
+    } catch {
+      discard(); // missing evidence holds only new jobs, never inbox, accounting, status or completion
+    }
+  }
+
+  pi.on("model_select", invalidate);
   registerBoard(pi, config, { ask, forget, joined, customType: CUSTOM_TYPE, lastRow: () => lastRow });
 
   function commandBound(bound: boolean): void {
@@ -708,6 +789,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   }
 
   pi.on("session_start", (_event, ctx) => {
+    invalidate();
     woken = false; // D4: a new session starts unwoken
     wakeQueued = false;
     try {
@@ -731,6 +813,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   });
 
   pi.on("before_agent_start", (event, ctx) => {
+    invalidate();
     try {
       // D4: a run a Sinter wake started is woken, set before any hook call so a failing hook cannot skip it
       const started = event as { messageType?: unknown; message?: { customType?: unknown } } | undefined;
@@ -766,6 +849,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   });
 
   pi.on("agent_settled", (event, ctx) => {
+    invalidate();
     running = false;
     if (!wakeQueued) woken = false; // D4: the run is over; a wake queued for the next run keeps it
     try {
@@ -782,6 +866,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   });
 
   pi.on("session_shutdown", (event, ctx) => {
+    invalidate();
     try {
       close();
       const target = (event as { targetSessionFile?: unknown } | undefined)?.targetSessionFile;
@@ -812,7 +897,12 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     }
     if (!FILE_ONLY_TOOLS.has(name)) forget();
     const shell = SHELL_TOOLS.get(name);
-    if (shell !== undefined) return checkShell(name, shell, call?.input, ctx);
+    if (shell !== undefined) {
+      const before = generation;
+      const blocked = await checkShell(name, shell, call?.input, ctx);
+      if (!blocked) observe(ctx, before);
+      return blocked;
+    }
     if (WALK_TOOLS.has(name)) return checkWalk(name, call?.input, ctx);
     return undefined;
   });

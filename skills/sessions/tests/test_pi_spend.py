@@ -170,14 +170,79 @@ def test_texts_exact():
     assert cost.warn_text('anthropic', 80.5, 100.0) == \
         "Sinter: Pi paid spend 80% of anthropic's cap this month (workers + sessions)."
     assert cost.warn_text('anthropic', 0.0, 0.0) == "Pi paid spend has reached anthropic's cap: " + STOP  # T1-m3
-    tail = (': no new paid work. The user raises the cap (`pi models budget`; the board once it has the control) '
-            'or it resets on ')
+    tail = ': no new paid work. The cap resets on '
+    action = '. Only the user can raise it with sessions.py pi models budget {provider} --monthly-usd N.'
     assert spend.refusal_text('anthropic', Spend(60.0, 30.5, 90.5), 100.0, NOW) == (
         'anthropic paid spend 90.50 of 100.00 USD this month (workers 60.00, Pi sessions 30.50; 90%)' + tail
-        + '2027-01-01.')
+        + '2027-01-01' + action.format(provider='anthropic'))
     november = datetime(2026, 11, 20, 12, tzinfo=timezone.utc)
     assert spend.refusal_text('openai', Spend(0.0, 0.0, 0.0), 0.0, november) == (
-        'openai paid spend 0.00 of 0.00 USD this month (workers 0.00, Pi sessions 0.00)' + tail + '2026-12-01.')
+        'openai paid spend 0.00 of 0.00 USD this month (workers 0.00, Pi sessions 0.00)' + tail
+        + '2026-12-01' + action.format(provider='openai'))
+
+
+def test_plan_windows_5h_7d(state):
+    now = NOW + timedelta(minutes=55)
+    hours = {(now - timedelta(hours=age)).strftime(core.PLAN_HOUR_FORMAT):
+             {'input': n, 'output': 2, 'cacheWrite': 3, 'cacheRead': n * 10, 'cost': 12}
+             for age, n in [(0, 1), (4, 2), (5, 4), (100, 8), (167, 16), (168, 32), (-1, 64)]}
+    path = _session(state, 'pi-a', {})
+    path.write_text(json.dumps({'cost': {'planByProvider': {'openai': hours}}}), encoding='utf-8')
+    other = _session(state, 'pi-b', {})
+    other.write_text(json.dumps({'cost': {'planByProvider': {
+        'openai': {'2026-12-15T12': {'input': 100, 'cost': 0}},
+        'openai-codex': {'2026-12-15T09': {'cacheRead': 99}}}}}), encoding='utf-8')
+    assert cost.plan_windows(path.parent, now.astimezone(timezone(timedelta(hours=-7)))) == {
+        'openai': {'tokens5h': 113, 'tokens7d': 156, 'cacheRead5h': 30, 'cacheRead7d': 310},
+        'openai-codex': {'tokens5h': 0, 'tokens7d': 0, 'cacheRead5h': 99, 'cacheRead7d': 99}}
+
+
+def test_plan_windows_damage_is_local(state):
+    path = _session(state, 'pi-a', {})
+    hour = NOW.strftime(core.PLAN_HOUR_FORMAT)
+    bucket = {'input': 7, 'output': -1, 'cacheWrite': True, 'cacheRead': float('inf')}
+    plan = {'openai': {hour: bucket, hour + ':00': bucket, '2026-12-14T25': bucket, '2026-12-15T11': []},
+            'anthropic': {hour: bucket}, 'openai-codex': [bucket]}
+    text = json.dumps({'cost': {'planByProvider': plan}})
+    path.write_text(text, encoding='utf-8')
+    for name, value in [('ag-b', text), ('pi-b.bak', text), ('pi-c', '{'), ('pi-d', '[' * 1500),
+                        ('pi-e', '{"cost":{"planByProvider":[]}}')]:
+        (path.parent / (name + '.json')).write_text(value, encoding='utf-8')
+    assert cost.plan_windows(path.parent, NOW) == {
+        'openai': {'tokens5h': 7, 'tokens7d': 7, 'cacheRead5h': 0, 'cacheRead7d': 0}}
+    assert cost.plan_windows(state / 'missing', NOW) == {}
+
+
+def test_plan_usage_worker_runs_7d(state):
+    start = {'kind': 'start', 'provider': 'openai', 'billing': 'plan', 'run': 'j1-1',
+             'at': (NOW - timedelta(days=1)).isoformat()}
+    lines = [start, dict(start), dict(start, run='j2-1', at=(NOW - timedelta(days=8)).isoformat()),
+             dict(start, billing='key', run='j3-1'), dict(start, kind='end', costUsd=5),
+             dict(start, run='j4-1', at='bad'), dict(start, run='j5-1', at='2026-12-15T12:00:01Z'),
+             dict(start, run='j6-1', provider='anthropic'), dict(start, run='j7-1', at='2026-12-14'),
+             dict(start, run='j8-1', provider='openai-codex', at='2026-12-08T13:00:00+01:00')]
+    assert spend.plan_usage(state, NOW, Models({}, {}), lines) == [
+        {'provider': p, 'tokens5h': 0, 'tokens7d': 0, 'cacheRead5h': 0, 'cacheRead7d': 0,
+         'workerRuns7d': 1, 'out': None} for p in ('openai', 'openai-codex')]
+
+
+def test_plan_usage_only_valid_run_ids(state):
+    lines = [{'kind': 'start', 'provider': 'openai', 'billing': 'plan', 'at': NOW.isoformat(), 'run': run}
+             for run in ('j12-3', 'j12-3', 'j0-1', 'j12-0', 'j12-3 extra', '', None, 7)]
+    usage = spend.plan_usage(state, NOW, Models({}, {}), lines)
+    assert [(item['provider'], item['workerRuns7d']) for item in usage] == [('openai', 1)]
+    assert spend.plan_usage(state, NOW, Models({}, {}), lines[2:]) == []
+
+
+def test_plan_usage_includes_only_active_marks_and_configured_plans(state):
+    entry = pi_state.ModelEntry('p', 'openai-codex/model', 'off', (), 1, (), '', 'plan')
+    models = Models({'p': entry}, {})
+    assert cost.mark_plan_out(state, 'openai', NOW + timedelta(seconds=1), NOW)
+    usage = spend.plan_usage(state, NOW, models, [])
+    assert [item['provider'] for item in usage] == ['openai', 'openai-codex']
+    assert usage[0]['out'] == {'since': '2026-12-15T12:00:00Z', 'until': '2026-12-15T12:00:01Z'}
+    assert spend.plan_usage(state, NOW + timedelta(seconds=1), models, []) == usage[1:]
+    assert spend.plan_usage(state, NOW + timedelta(seconds=1), Models({}, {}), []) == []
 
 
 def test_sessions_month_sanitises(tmp_path):

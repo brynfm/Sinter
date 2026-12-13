@@ -15,9 +15,9 @@ from pathlib import Path
 from typing import Any
 
 from sessions_gpu import BOARD_UNREACHABLE, freed_lines, gpu_lines
-from sessions_pi_spend import level, month_spend, refresh_levels, sessions_by_provider
-from sessions_pi_state import (ENDED_STATES, MODELS_FILE, RUN, RUNS_FOLDER, STATE_ENV, RunView, _run_order,
-                               load_models, read_ledger, read_run, state_dir)
+from sessions_pi_spend import display_usage, level, plan_line, refresh_levels
+from sessions_pi_state import (ENDED_STATES, MODELS_FILE, NAME, RUN, RUNS_FOLDER, STATE_ENV, RunView, _run_order,
+                               read_ledger, read_run, state_dir)
 
 MONEY = '${usd:.2f}'
 SHOWN_LEVELS = ('warn', 'wind-down', 'spent')  # the board names a level only from warn up
@@ -100,48 +100,58 @@ class PiSnapshot:
                 and not view.record.get('cleaned') and view.record.get('dispatcher') == session_id
                 and view.run not in judged]
 
+    def _run_counts(self, now: datetime) -> dict[str, Any]:
+        ended = [view for view in self.views if not view.live and view.record.get('state') in ENDED_STATES
+                 and _today(view.record.get('ended'), now)]
+        return {'running': [{'run': view.run, 'model': view.record.get('model'), 'job': view.record.get('job')}
+                            for view in self.views if view.live],
+                'doneToday': sum(1 for view in ended if view.record.get('state') == 'done'),
+                'failedToday': sum(1 for view in ended if view.record.get('state') != 'done')}
+
     def summary(self, now: datetime) -> dict[str, Any] | None:
-        """The board's Pi facts (`pi` of the board JSON); None without a models.json, or when it cannot be read."""
+        """Pi facts or a read-only legacy name diagnostic. Other configuration errors hide the summary."""
+        from sessions_pi_models import ModelDiagnostic, models_for_display
+
         state = self.state
         if state is None:
             return None
         try:
-            if not (state / MODELS_FILE).is_file():
-                return None
-            models = load_models(state)
+            configured = (state / MODELS_FILE).is_file()
+            models = models_for_display(state)
+            if isinstance(models, ModelDiagnostic):
+                counts = self._run_counts(now)
+                for item in counts['running']:
+                    item['job'] = item['run'].split('-', 1)[0]
+                    if not isinstance(item['model'], str) or not NAME.fullmatch(item['model']):
+                        item['model'] = None
+                return {**counts, 'spend': [], 'diagnostic': {'warning': models.warning,
+                                                             'budgets': list(models.budgets)}}
             lines = self.ledger()
             if lines is None:
                 return None
-            sessions = sessions_by_provider(state, now)  # one read of every session file for all providers
-            providers = sorted({*models.budgets, *(entry.provider for entry in models.entries.values()), *sessions})
-            spends = {}
-            for provider in providers:
-                budget = models.budgets.get(provider)
-                spends[provider] = (month_spend(state, provider, now, self.views, lines, sessions),
-                                    budget.monthly_usd if budget is not None else None)
+            spends, plan = display_usage(state, now, models, lines, self.views)
+            if not configured and not plan:
+                return None
             spend = [{'provider': provider, 'usd': round(found.total, 6), 'budget': cap,
                       'workersUsd': round(found.workers, 6), 'sessionsUsd': round(found.sessions, 6),
                       'level': level(found.total, cap)} for provider, (found, cap) in spends.items()]
         except Exception:  # the board always answers
             return None
         try:  # the Pi hook's level file follows what the board shows (spends hold every capped provider)
-            refresh_levels(state, now, spends)
+            if configured:
+                refresh_levels(state, now, spends)
         except Exception:  # advisory: the summary stands without it
             pass
-        ended = [view for view in self.views if not view.live and view.record.get('state') in ENDED_STATES
-                 and _today(view.record.get('ended'), now)]
-        return {'running': [{'run': view.run, 'model': view.record.get('model'), 'job': view.record.get('job')}
-                            for view in self.views if view.live],
-                'doneToday': sum(1 for view in ended if view.record.get('state') == 'done'),
-                'failedToday': sum(1 for view in ended if view.record.get('state') != 'done'),
-                'spend': spend}
+        return {**self._run_counts(now), 'spend': spend, 'plan': plan}
 
     def board_lines(self, session_id: str, now: datetime, root: str | os.PathLike[str] | None = None) -> list[str]:
-        """The board's Pi lines: the summary line, and the caller's unreviewed runs. Empty without models.json.
+        """The board's Pi lines: the summary line, and the caller's unreviewed runs. Empty without models or plan use.
         `root` = the board's project: freed GPU waiters show for it (no root: none shown)."""
         summary = self.summary(now)
         if summary is None:
             return []
+        if 'diagnostic' in summary:
+            return [pi_line(summary)]
         waiting = self.unreviewed(session_id) if session_id else []
         return [pi_line(summary), *self.machine_lines(now, root)] + (
             [UNREVIEWED.format(runs=', '.join(waiting))] if waiting else [])
@@ -181,13 +191,19 @@ def pi_line(summary: Mapping[str, Any]) -> str:
     """`pi: 1 running (j7-1 haiku), 2 done, 0 failed today; anthropic $1.20 of $20.00`; a provider at warn or worse
     adds its level: `anthropic $185.00 of $200.00 (wind-down)`."""
     running = summary['running']
+    if 'diagnostic' in summary:
+        diagnostic = summary['diagnostic']
+        counts = f"pi: {len(running)} running, {summary['doneToday']} done, {summary['failedToday']} failed today."
+        return ' '.join([counts, diagnostic['warning'], *diagnostic['budgets']])
     names = ', '.join(f"{item['run']} {item['model'] or '?'}" for item in running)
     money = '; '.join(f"{item['provider']} " + MONEY.format(usd=item['usd'])
                       + (' of ' + MONEY.format(usd=item['budget']) if item['budget'] is not None else '')
                       + (f" ({item['level']})" if item.get('level') in SHOWN_LEVELS else '')
                       for item in summary['spend'])
+    plans = ''.join('; ' + plan_line(item) for item in summary.get('plan', []))
     return (f"pi: {len(running)} running" + (f' ({names})' if names else '')
-            + f", {summary['doneToday']} done, {summary['failedToday']} failed today" + (f'; {money}' if money else ''))
+            + f", {summary['doneToday']} done, {summary['failedToday']} failed today"
+            + (f'; {money}' if money else '') + plans)
 
 
 def pi_summary(state: Path, now: datetime) -> dict[str, Any] | None:

@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
 
+import outside_hook_cost as cost
 import sessions_pi_runner
 import sessions_pi_session_install
 import sessions_pi_spend
@@ -34,7 +35,8 @@ from sessions_pi_identity import alias_program
 from sessions_pi_job import KILL_SECONDS, kill_tree
 from sessions_pi_land import VERDICTS, caller_ids, run_clean, run_diff, run_land, run_verdict, stopper_ids
 from sessions_pi_session import add_session_parser, run_session
-from sessions_pi_models import add_models_parser, auth_check, run_models
+from sessions_pi_models import (PLAN_ROUTE_UNVERIFIED, add_models_parser, auth_check, native_plan_route,
+                                plan_caps_refusal, run_models)
 from sessions_pi_private import REFUSED_VERBS, WANTS, prepare_private, refuse_verb, status_lines
 from sessions_pi_state import (ENDED_STATES, RUNNER_GONE, RUNS_FOLDER, TIERS, RunView, claim_run, end_run_forced,
                                load_models, read_run, reconcile, runs, start_lock, state_dir,
@@ -250,13 +252,27 @@ def _refusals(state: Path, now: datetime, args: argparse.Namespace, job: str, re
     budget = models.budgets.get(entry.provider)
     if budget is None:
         raise Refusal(NO_BUDGET.format(provider=entry.provider))
-    _spend_refusal(state, now, entry.provider, budget, local is not None)
+    if entry.billing == 'plan':  # j484 D3: no dollars, so no spend gate; counts required; levels refreshed still (M4)
+        sessions_pi_spend.refresh_levels(state, now)
+        plan_caps_refusal(entry, budget)
+        _plan_refusal(state, entry.provider, now)
+    else:
+        _spend_refusal(state, now, entry.provider, budget, local is not None)
     problems = _agent_dir_problems(Path.home() / '.pi' / 'agent')
     if problems:
         raise Refusal(PI_SETTINGS.format(found='; '.join(problems)))
-    auth_check(entry.provider, local)  # last: one Pi start (N8)
+    auth_check(entry.provider, local, billing=entry.billing, name=entry.name)  # last: one Pi start (N8)
     return {'model': entry.name, 'piModel': entry.model, 'provider': entry.provider, 'thinking': entry.thinking,
+            **({'billing': 'plan'} if entry.billing == 'plan' else {}),  # R9: snapshot, only when plan
             **(run_local.record_fields(local) if local is not None else {})}
+
+
+def _plan_refusal(state: Path, provider: str, now: datetime) -> None:
+    if not native_plan_route(provider):
+        raise Refusal(PLAN_ROUTE_UNVERIFIED)
+    notice = cost.plan_notice(state, provider, now)
+    if notice is not None:
+        raise Refusal(notice[1])
 
 
 def _spend_refusal(state: Path, now: datetime, provider: str, budget: sessions_pi_state.Budget, local: bool) -> None:
@@ -273,14 +289,22 @@ def _spend_refusal(state: Path, now: datetime, provider: str, budget: sessions_p
         raise Refusal(sessions_pi_spend.refusal_text(provider, spend, cap, now, max_run=budget.max_run_usd))
 
 
-def _resumed(state: Path, job: str, raw: str) -> dict[str, Any]:
+def _resumed(state: Path, job: str, raw: str, project: Path, repo: Path) -> dict[str, Any]:
     """The run `--resume` names: ended, of this job, its clone there, fewer than RESUME_LIMIT_COUNT resumes on it."""
     view = read_run(state, raw)
     if view is None:
         raise Refusal(NO_SUCH_RUN.format(run=raw))
     record = view.record
-    if record.get('job') != job:
-        raise Refusal(RESUME_UNUSABLE.format(run=raw, why=f'it is a run of {record.get("job")}, not {job}'))
+    original = raw.partition('-')[0]  # read_run accepts only a valid jN-run number
+    if record.get('job') != original:
+        raise Refusal(RESUME_UNUSABLE.format(run=raw, why='its saved job does not match its run ID'))
+    if original != job:
+        raise Refusal(RESUME_UNUSABLE.format(run=raw, why=f'it is a run of {original}, not {job}'))
+    # Job numbers are project-local. Compare both original roots before using the old clone or session.
+    for field, expected in (('project', project), ('repo', repo)):
+        saved = record.get(field)
+        if not isinstance(saved, str) or not Path(saved).is_absolute() or Path(saved) != expected:
+            raise Refusal(RESUME_UNUSABLE.format(run=raw, why='its project or repository does not match'))
     clone = record.get('clone')
     if not isinstance(clone, str) or not Path(clone).is_dir():
         raise Refusal(RESUME_UNUSABLE.format(run=raw, why='its clone is gone'))
@@ -411,7 +435,7 @@ def _run(root: Path, env: Mapping[str, str], now: datetime, state: Path, args: a
         run_local.settle(caller.root, env, now, state=state)
         with start_lock(state, now):
             _refusals(state, now, args, job, repo, env)
-            resumed = _resumed(state, job, args.resume) if args.resume else None
+            resumed = _resumed(state, job, args.resume, caller.root, repo) if args.resume else None
             prep.check(state, resumed)
         lease = run_local.run_lease(caller.root, dispatcher, job, args.keep_up)
         code = run_local.bring_up(env, now, local, lease)
@@ -424,12 +448,14 @@ def _run(root: Path, env: Mapping[str, str], now: datetime, state: Path, args: a
         with start_lock(state, now):  # the claim: refusals again (an on-demand run's lease held since bring_up)
             fields = _refusals(state, now, args, job, repo, env)
             run_local.same_local(fields, local)  # M7: the lease taken matches the record
-            resumed = _resumed(state, job, args.resume) if args.resume else None
+            resumed = _resumed(state, job, args.resume, caller.root, repo) if args.resume else None
             prep.check(state, resumed)
             record = {**fields, 'title': title, 'project': str(caller.root), 'dispatcher': dispatcher,
                       'dispatcherName': (mine.name if mine is not None else None)
                       or (caller.own.address if caller.own else None) or '',
                       'tier': args.tier, **prep.fields()}
+            if fields.get('billing') == 'plan':  # the limit may have arrived during the login or workspace check
+                _plan_refusal(state, fields['provider'], now)
             run = claim_run(state, job, record)
             brief_copy = Path(os.path.abspath(state)) / RUNS_FOLDER / f'{run}.brief.md'
             failure = None
@@ -439,6 +465,8 @@ def _run(root: Path, env: Mapping[str, str], now: datetime, state: Path, args: a
                 claimed = read_run(state, run)
                 write_record(state, run, {**(claimed.record if claimed else record), **where,
                                           'brief': str(brief_copy), 'launchedAt': time.time()})
+                if fields.get('billing') == 'plan':
+                    _plan_refusal(state, fields['provider'], datetime.now(timezone.utc))
                 sessions_pi_runner.launch(state, run)
             except (OSError, subprocess.SubprocessError, Refusal) as error:  # launch: TimeoutExpired (LAUNCH_SECONDS)
                 failure = _one_line(error)
@@ -482,6 +510,16 @@ def _one_line(value: object) -> str:
     return ' '.join(sanitize(str(value)).split())[:TEXT_MAX]
 
 
+def _cost_text(record: Mapping[str, Any]) -> str:
+    """A run's cost as status prints it: USD; a plan run (j484 M6) its token count, never dollars."""
+    if record.get('billing') != 'plan':
+        return f'${float(record.get("costUsd") or 0):.4f}'
+    tokens = record.get('tokens')
+    counts = tokens.values() if isinstance(tokens, dict) else ()
+    total = sum(count for count in counts if isinstance(count, int) and not isinstance(count, bool))
+    return f'plan (no dollars): {total} tokens'
+
+
 def summary(view: RunView) -> str:
     """A run as the waiter and `pi status RUN` print it: status, cost, rounds, tests, branch, commit, report; a private
     run's hand-over fields."""
@@ -491,7 +529,7 @@ def summary(view: RunView) -> str:
         status = ('running' if 'runnerPid' in record else 'starting') if view.live else RUNNER_GONE
     reason = record.get('reason')
     lines = [f'Pi run {view.run}: {status}' + (f' ({_one_line(reason)})' if reason else '') + '.',
-             f'Cost ${float(record.get("costUsd") or 0):.4f} ({record.get("model")}, {record.get("provider")}, '
+             f'Cost {_cost_text(record)} ({record.get("model")}, {record.get("provider")}, '
              f'{record.get("tier")}); rounds {record.get("rounds", 0)}; turns {record.get("turns", 0)}.']
     if 'testExit' in record:
         lines.append(f'Tests: exit {record["testExit"]}, output {record.get("testOutput")}.')
@@ -542,7 +580,7 @@ def _status(root: Path, env: Mapping[str, str], state: Path, now: datetime, run:
         print('No Pi runs on this machine yet.')
     for view in views:
         print(summary(view).split('\n', 1)[0] + f' Job {view.record.get("job")}, {view.record.get("model")}, '
-              f'${float(view.record.get("costUsd") or 0):.4f}, {view.record.get("project")}.')
+              f'{_cost_text(view.record)}, {view.record.get("project")}.')
     return 0
 
 

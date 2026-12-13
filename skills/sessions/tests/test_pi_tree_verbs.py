@@ -18,7 +18,7 @@ import sessions_pi_session
 import sessions_pi_tree as pi_tree
 from helpers import NOW, SID_C, START, coordinated, coordinator_file, crew, project, store, use_home
 from land_helpers import git_ok
-from outside_cases import pi_env
+from outside_cases import go_env, pi_env
 
 ROLE = 'mapper'
 NAME = 'pi:mapper'
@@ -69,7 +69,7 @@ def board(tmp_path, monkeypatch):
 def pi(tmp_path, *argv):
     env = {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), 'SINTER_AG_STATE': str(tmp_path / 'ag-state'),
            'PI_CODING_AGENT_DIR': str(tmp_path / 'pi-agent'), **pi_env(CHAT)}
-    return sessions.main(['pi', 'session', *argv], env, NOW)
+    return sessions.main(['pi', 'session', *argv], go_env(env, NOW) if argv[0] == 'go' else env, NOW)
 
 
 def committed(folder, name, message):

@@ -373,6 +373,18 @@ export type PiSummary = {
   doneToday: number
   failedToday: number
   spend: { provider: string; usd: number; budget: number | null; workersUsd: number; sessionsUsd: number; level: string }[]
+  plan?: PiPlanRow[]
+  diagnostic?: { warning: string; budgets: string[] }
+}
+
+export type PiPlanRow = {
+  provider: string
+  tokens5h: number
+  tokens7d: number
+  cacheRead5h: number
+  cacheRead7d: number
+  workerRuns7d: number
+  out: { since: string; until: string | null } | null
 }
 
 // testing.py's status.json for one project, camelCase. Minutes = seconds / 60 to 0.1; `overBudget` holds 'full' for

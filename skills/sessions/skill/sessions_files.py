@@ -97,6 +97,7 @@ class Start:
     by: str  # 'grant': it spent clearance; 'wait': it unblocked a session waiting on this one; 'adopted': another
     # session's start today, taken over by `adopt` (counts for the day, never against a grant: S19)
     grant: str  # for 'grant', the stamp of the grant it spent; '' otherwise
+    pi_job: int | None = None  # typed Pi start; None for title-only history and other harnesses
 
 
 DIALOG_MARK = 'dialog open: answer at the PC'  # j152: a dialog ask's mark on the phone list and board; a relay is no use
@@ -288,7 +289,8 @@ def _start(item: object) -> Start | None:
     if not isinstance(item, dict) or item.get('by') not in ('grant', 'wait', 'adopted'):
         return None
     return Start(day=_text(item.get('day')), task=_text(item.get('task'))[:LINE_MAX], at=_text(item.get('at')),
-                 by=item['by'], grant=_text(item.get('grant')) if item['by'] == 'grant' else '')
+                 by=item['by'], grant=_text(item.get('grant')) if item['by'] == 'grant' else '',
+                 pi_job=(_number(item['piJob']) or 0) if 'piJob' in item else None)
 
 
 def _unprintable(run: str) -> str | None:
@@ -863,7 +865,8 @@ def _payload(file: SessionFile | None, session_id: str) -> dict:
             **({'stuckJob': file.status.stuck_job} if file.status.stuck and file.status.stuck_job is not None
                else {}), 'at': file.status.at},
         'starts': [{'day': s.day, 'task': s.task, 'at': s.at, 'by': s.by,
-                    **({'grant': s.grant} if s.by == 'grant' else {})} for s in file.starts],
+                    **({'grant': s.grant} if s.by == 'grant' else {}),
+                    **({'piJob': s.pi_job} if s.pi_job is not None else {})} for s in file.starts],
         'formerIds': _former_ids(file, session_id),
         'queueDone': list(file.queue_done),
         'asks': [ask_data(item) for item in file.asks],

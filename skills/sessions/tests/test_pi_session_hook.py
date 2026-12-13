@@ -15,7 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -31,6 +31,7 @@ import sessions_go
 import sessions_outside
 import sessions_outside_rows
 import sessions_outside_takeover
+import sessions_pi_billing as pi_billing
 import sessions_pi_caller
 import sessions_pi_state
 import sessions_pi_runner
@@ -767,6 +768,32 @@ def test_heartbeat_keeps_busy(harness, joined, hook, tmp_path):
     assert state(tmp_path)[core.KEY_BUSY] is False
 
 
+BILLING = {'openai': [['2026-10-06T19:59:00.000+00:00', 'plan']]}  # what `pi session billing` writes (j484 D4)
+
+
+@PI_ONLY
+def test_hook_keeps_billing_of_unowned_file(harness, board, hook, tmp_path):
+    """j484 D4: the billing verb may write the state file before the hook's first `start` (no `project` key yet):
+    the hook's rewrite of a file it does not own keeps `billing`, as it keeps `bound`."""
+    path = core.state_file(tmp_path / 'pi-state', core.row_id(CHAT_A, core.PI_PREFIX))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({core.KEY_BILLING: BILLING}), encoding='utf-8')
+    call(hook, harness, tmp_path, 'start')
+    data = state(tmp_path)
+    assert core.KEY_PROJECT in data and data[core.KEY_BILLING] == BILLING
+
+
+@PI_ONLY
+def test_hook_keeps_billing_on_idle(harness, board, hook, tmp_path):
+    """j484 D4: an owned file's `billing` survives the hook's later events."""
+    call(hook, harness, tmp_path, 'start')
+    path = core.state_file(tmp_path / 'pi-state', core.row_id(CHAT_A, core.PI_PREFIX))
+    path.write_text(json.dumps({**state(tmp_path), core.KEY_BILLING: BILLING}), encoding='utf-8')
+    call(hook, harness, tmp_path, 'turn', now=NOW + timedelta(seconds=5))
+    call(hook, harness, tmp_path, 'idle', now=NOW + timedelta(seconds=10))
+    assert state(tmp_path)[core.KEY_BILLING] == BILLING
+
+
 def test_copied_values_equal_their_source(hook):
     """M4 (values from their source): what the stdlib-only hook copies from sessions.py stays equal to it."""
     assert hook.AGREEMENT == sessions_base.AGREEMENT
@@ -1219,6 +1246,1232 @@ def test_idle_writes_cost_and_a_shaped_model(harness, joined, hook, tmp_path):
     assert cost.model_text('anthropic', 'x' * cost.MODEL_MAX) is None and cost.model_text('a', 'b c') is None
 
 
+# -- j484 D5: plan entries booked as tokens apart from dollars --------------------------------------------------------
+
+PLAN_START = '2026-12-01T09:00:00.000Z'  # the session file's header
+PLAN_AT = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)  # 0 seconds: entries and probes are placed from here
+PLAN_HOUR = '2026-12-01T10'
+
+
+def at(seconds: float) -> datetime:
+    return PLAN_AT + timedelta(seconds=seconds)
+
+
+def iso(moment) -> str:  # a probe stamp, heldCallAt (R5: UTC, milliseconds)
+    return moment.astimezone(timezone.utc).isoformat(timespec='milliseconds')
+
+
+def zulu(seconds: float) -> str:  # a session entry's append time, as Pi writes it (toISOString)
+    return iso(at(seconds)).replace('+00:00', 'Z')
+
+
+def billed(seconds: float, kind: str) -> list:
+    return [iso(at(seconds)), kind]
+
+
+def usage(tokens=(100, 20, 300, 4), usd=0.5, total=True) -> dict:
+    counts = dict(zip(('input', 'output', 'cacheRead', 'cacheWrite'), tokens))
+    return {**counts, 'cost': {'total': usd} if total else usd}  # a subagent's cost: a plain number
+
+
+def bucket(times=1, tokens=(100, 20, 300, 4), usd=0.5) -> dict:
+    return {**dict(zip(('input', 'output', 'cacheRead', 'cacheWrite'), (times * each for each in tokens))),
+            'cost': times * usd}
+
+
+def chat(seconds: float, started: float | None = None, provider='openai', **spent) -> dict:
+    """An assistant entry appended `seconds` after PLAN_AT; its request started `started` seconds after (R15)."""
+    moment = at(seconds if started is None else started)
+    message = {'role': 'assistant', 'provider': provider, 'model': 'gpt-5', 'usage': usage(**spent),
+               'timestamp': int(moment.timestamp() * 1000)}
+    return {'type': 'message', 'timestamp': zulu(seconds), 'message': message}
+
+
+def subagent(providers, usd=0.125) -> dict:
+    """A subagent result (Pi's subagent example): its messages, each assistant one naming its provider (None: none)."""
+    messages = [{'role': 'assistant', 'model': 'm', **({'provider': name} if name else {})} for name in providers]
+    return {'messages': messages + [{'role': 'toolResult'}], 'usage': usage((7, 3, 0, 0), usd, total=False)}
+
+
+def tool(seconds: float, results: list) -> dict:
+    return {'type': 'message', 'timestamp': zulu(seconds),
+            'message': {'role': 'toolResult', 'details': {'results': results}}}
+
+
+def plan_file(tmp_path, entries, name='s.jsonl') -> Path:
+    return session_jsonl(tmp_path / name, PLAN_START, entries)
+
+
+def update(file, state=None, *, billing, now: float, **given) -> dict:
+    return cost.cost_update(state, file, zone=given.pop('zone', timezone.utc), billing=billing, now=at(now), **given)
+
+
+def line_starts(file: Path) -> list[int]:
+    """Each line's byte offset."""
+    starts, where = [], 0
+    for line in file.read_bytes().splitlines(keepends=True):
+        starts.append(where)
+        where += len(line)
+    return starts
+
+
+@pytest.mark.parametrize('opening, closing, usd', [
+    (['plan'], ['plan'], 0), (['plan', 'plan'], ['plan', 'plan'], 0),
+    (['key'], ['plan'], 0.5), (['plan'], ['key'], 0.5),
+    (['plan', 'key'], ['plan'], 0.5), (['key', 'plan'], ['plan'], 0.5),
+    (['plan'], ['plan', 'unknown'], 0.5), (['plan'], ['unknown', 'plan'], 0.5),
+])
+def test_cost_plan_conflicting_bracket(tmp_path, opening, closing, usd):
+    probes = [billed(-60, kind) for kind in opening] + [billed(60, kind) for kind in closing]
+    result = update(plan_file(tmp_path, [chat(0)]), billing={'openai': probes}, now=120)
+    assert result[core.COST_BY_MONTH_PROVIDER].get('2026-12', {}).get('openai', 0) == usd
+    assert result[core.COST_BY_DAY].get('2026-12-01', 0) == usd
+    assert bool(result.get(core.COST_PLAN_BY_PROVIDER)) == (usd == 0)
+
+
+def test_cost_plan_entry_books_tokens_not_usd(tmp_path):
+    """An entry bracketed by plan probes books its tokens and their cost per provider per UTC hour, never USD:
+    byDay, byMonthProvider and sessions_month see only the key entry beside it."""
+    file = plan_file(tmp_path, [chat(0), entry(0.25, zulu(5))])
+    got = update(file, billing={'openai': [billed(-60, 'plan'), billed(60, 'plan')]}, now=120)
+    assert got == {core.COST_OFFSET: file.stat().st_size, core.COST_BY_DAY: {'2026-12-01': 0.25},
+                   core.COST_BY_MONTH_PROVIDER: {'2026-12': {'anthropic': 0.25}},
+                   core.COST_PLAN_BY_PROVIDER: {'openai': {PLAN_HOUR: bucket()}}}
+    folder = tmp_path / 'sessions'
+    folder.mkdir()
+    (folder / f'{core.PI_PREFIX}plan.json').write_text(json.dumps({core.KEY_COST: got}), encoding='utf-8')
+    assert cost.sessions_month(folder, '2026-12') == {'anthropic': 0.25}
+    unbilled = cost.cost_update(None, file, zone=timezone.utc)  # old callers: no billing, every entry key
+    assert unbilled[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'anthropic': 0.25, 'openai': 0.5}}
+    assert core.COST_PLAN_BY_PROVIDER not in unbilled
+
+
+def test_cost_zero_plan_entry_books_tokens(tmp_path):
+    """D5: token booking does not wait on a cost: a plan entry at cost 0 still books its tokens."""
+    file = plan_file(tmp_path, [chat(0, tokens=(10, 5, 0, 0), usd=0)])
+    got = update(file, billing={'openai': [billed(-60, 'plan'), billed(60, 'plan')]}, now=120)
+    assert got[core.COST_PLAN_BY_PROVIDER] == {'openai': {PLAN_HOUR: bucket(tokens=(10, 5, 0, 0), usd=0.0)}}
+    assert got[core.COST_BY_DAY] == {} and got[core.COST_BY_MONTH_PROVIDER] == {}
+
+
+def test_cost_switch_between_write_and_parse(tmp_path):
+    """Entries written on a key login, parsed only after a switch to plan was probed: key (the probe before each
+    entry decides, not the login at parse time)."""
+    file = plan_file(tmp_path, [chat(0), chat(10)])
+    got = update(file, billing={'openai': [billed(-60, 'key'), billed(30, 'plan'), billed(90, 'plan')]}, now=120)
+    assert got == {core.COST_OFFSET: file.stat().st_size, core.COST_BY_DAY: {'2026-12-01': 1.0},
+                   core.COST_BY_MONTH_PROVIDER: {'2026-12': {'openai': 1.0}}}
+
+
+def test_cost_login_switch_without_model_switch_books_key(tmp_path):
+    """Review focus: the login moved plan -> key mid-session, no model switch: entries after the last plan probe
+    book key dollars; only the one bracketed by two plan probes books plan."""
+    file = plan_file(tmp_path, [chat(0), chat(60), chat(120)])
+    got = update(file, billing={'openai': [billed(-60, 'plan'), billed(30, 'plan'), billed(90, 'key')]}, now=180)
+    assert got == {core.COST_OFFSET: file.stat().st_size, core.COST_BY_DAY: {'2026-12-01': 1.0},
+                   core.COST_BY_MONTH_PROVIDER: {'2026-12': {'openai': 1.0}},
+                   core.COST_PLAN_BY_PROVIDER: {'openai': {PLAN_HOUR: bucket()}}}
+
+
+@pytest.mark.parametrize('history, pending', [
+    ([(0, 'key')], 15), ([(0, 'unknown')], 15), ([(0, 'plan'), (5, 'key')], 15),
+    ([(0, 'plan'), (5, 'key')], 6), ([(0, 'key')], 0), ([(0, 'plan'), (14, 'key')], 14),
+])
+def test_cost_probe_definite_key(tmp_path, history, pending):
+    file = plan_file(tmp_path, [chat(10, started=1)])
+    billing = {'openai': [billed(*item) for item in history], '@openai': {'a' * 32: iso(at(pending))}}
+    booked = update(file, billing=billing, now=16)
+    assert booked[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 0.5}}
+    assert core.COST_HELD not in booked
+    assert update(file, booked, billing=billing, now=17) == booked
+
+
+@pytest.mark.parametrize('history, pending', [
+    ([(0, 'key'), (20, 'plan')], 0.5), ([(0, 'plan'), (20, 'key')], 15),
+])
+@pytest.mark.parametrize('result', ['key', 'plan'])
+def test_cost_probe_decisive_boundary(tmp_path, history, pending, result):
+    file = plan_file(tmp_path, [chat(10, started=1)])
+    probes = [billed(*item) for item in history]
+    billing = {'openai': probes, '@openai': {'a' * 32: iso(at(pending))}}
+    held = update(file, billing=billing, now=21)
+    assert held[core.COST_HELD] and not held[core.COST_BY_DAY]
+    billed_row = {'openai': sorted([*probes, billed(pending, result)])}
+    booked = update(file, held, billing=billed_row, now=22)
+    assert booked[core.COST_BY_MONTH_PROVIDER] == ({} if result == 'plan' else {'2026-12': {'openai': 0.5}})
+    assert (core.COST_PLAN_BY_PROVIDER in booked) == (result == 'plan')
+    assert core.COST_HELD not in booked
+
+
+def idle_cost(tmp_path, hook, entries, now=12):
+    file = plan_file(tmp_path, entries)
+    path = core.state_file(tmp_path, core.row_id('s', core.PI_PREFIX))
+    row = pi_billing._save(path, 'openai', iso(at(0)), 'plan')
+    row[core.KEY_MODEL] = 'openai/gpt-5'
+    hook._count_cost(row, str(file), at(now), final=False)
+    assert row[core.KEY_COST][core.COST_HELD]
+    assert core.write_atomic(path, row)
+    return path, file, row
+
+
+def switched_probe(path, stamp=14):
+    token = pi_billing._reserve(path, 'openai', iso(at(stamp)))
+    assert token
+    row = json.loads(path.read_text(encoding='utf-8'))
+    row[core.KEY_MODEL] = 'openai/other'
+    assert core.write_atomic(path, row)
+    return token
+
+
+def finish_switched_probe(path, token, stamp=14):
+    expected = ('openai/gpt-5', at(stamp))
+    assert pi_billing._save(path, 'openai', iso(at(stamp)), 'plan', expected, token) is None
+    return json.loads(path.read_text(encoding='utf-8'))
+
+
+@pytest.mark.parametrize('negative', ['key', 'unknown'])
+@pytest.mark.parametrize('order', ['alone', 'plan-first', 'negative-first'])
+def test_cost_probe_switch_before_first_completion(tmp_path, hook, negative, order):
+    pending = subagent(['openai'], 15)
+    pending['usage']['input'] = 10
+    path, file, initial = idle_cost(tmp_path, hook, [tool(10, [subagent(['anthropic'], 5), pending])], now=11)
+    go = switched_probe(path)
+    if order != 'alone':
+        later = pi_billing._reserve(path, 'openai', iso(at(18)))
+        assert later
+        if order == 'negative-first':
+            assert pi_billing._save(path, 'openai', iso(at(18)), negative, token=later)
+    row = finish_switched_probe(path, go)
+    assert row[core.KEY_MODEL] == 'openai/other'
+    assert billed(14, 'plan') not in row[core.KEY_BILLING]['openai']
+    assert cost.plan_provider(row, at(61)) is None  # the original confirmation has expired
+    if order == 'plan-first':
+        row = pi_billing._save(path, 'openai', iso(at(18)), negative, token=later)
+    elif order == 'alone' and negative == 'key':
+        # The next registration can also occur entirely after the rejected confirmation.
+        late = pi_billing._reserve(path, 'openai', iso(at(18)))
+        assert late
+        row = pi_billing._save(path, 'openai', iso(at(18)), negative, token=late)
+    if order != 'alone':
+        row = pi_billing._save(path, 'openai', iso(at(21)), 'plan')
+    for replay in (22, 23):
+        hook._count_cost(row, str(file), at(replay), final=False)
+        booked = row[core.KEY_COST]
+        assert booked[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'unknown': 5}}
+        assert booked[core.COST_PLAN_BY_PROVIDER] == {'openai': {PLAN_HOUR: bucket(tokens=(10, 3, 0, 0), usd=15)}}
+        assert booked[core.COST_OFFSET] == initial[core.KEY_COST][core.COST_OFFSET]
+        assert core.COST_HELD not in booked and core.COST_HELD_EVIDENCE not in booked
+
+
+def append_second_request(file):
+    item = chat(12.5, started=12, usd=3, tokens=(5, 0, 0, 0))
+    item['message']['model'] = 'other'
+    with file.open('ab') as stream:
+        stream.write((json.dumps(item) + '\n').encode())
+
+
+@pytest.mark.parametrize('plan_first', [True, False])
+@pytest.mark.parametrize('negative', ['key', 'unknown'])
+def test_cost_probe_cursor_at_registration(tmp_path, hook, plan_first, negative):
+    item = chat(10, started=1, tokens=(40, 0, 0, 0))
+    path, file, initial = idle_cost(tmp_path, hook, [item])
+    append_second_request(file)
+    go = switched_probe(path, 15)
+    session = pi_billing._reserve(path, 'openai', iso(at(20)))
+    assert session
+    for first in (True, False):
+        if plan_first == first:
+            row = finish_switched_probe(path, go, 15)
+        else:
+            row = pi_billing._save(path, 'openai', iso(at(20)), negative, token=session)
+        if first:
+            hook._count_cost(row, str(file), at(21), final=False)
+            assert row[core.KEY_COST][core.COST_OFFSET] > initial[core.KEY_COST][core.COST_OFFSET]
+            assert core.write_atomic(path, row)
+    assert billed(15, 'plan') not in row[core.KEY_BILLING]['openai']
+    row = pi_billing._save(path, 'openai', iso(at(23)), 'plan')
+    for replay in (24, 25):
+        hook._count_cost(row, str(file), at(replay), final=False)
+        booked = row[core.KEY_COST]
+        assert booked[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 3}}
+        assert booked[core.COST_PLAN_BY_PROVIDER] == {'openai': {PLAN_HOUR: bucket(tokens=(40, 0, 0, 0))}}
+        assert core.COST_HELD not in booked and core.COST_HELD_EVIDENCE not in booked
+
+
+@pytest.mark.parametrize('older_first', [True, False])
+def test_cost_probe_cursor_separate_tied_reservations(tmp_path, hook, older_first):
+    path, file, _ = idle_cost(tmp_path, hook, [chat(10, started=1)])
+    old = switched_probe(path, 15)
+    append_second_request(file)
+    row = json.loads(path.read_text(encoding='utf-8'))
+    hook._count_cost(row, str(file), at(15), final=False)
+    assert len(row[core.KEY_COST][core.COST_HELD]) == 2
+    assert core.write_atomic(path, row)
+    new = switched_probe(path, 15)
+    for token in ((old, new) if older_first else (new, old)):
+        row = finish_switched_probe(path, token, 15)
+    assert cost.held_evidence(row[core.KEY_COST])['openai'][-1] == [iso(at(15)), 'plan', file.stat().st_size]
+    row = pi_billing._save(path, 'openai', iso(at(20)), 'key')
+    hook._count_cost(row, str(file), at(21), final=False)
+    assert row[core.KEY_COST][core.COST_BY_DAY] == {}
+    assert row[core.KEY_COST][core.COST_PLAN_BY_PROVIDER]['openai'][PLAN_HOUR]['input'] == 105
+
+
+@pytest.mark.parametrize('case', ['overlap', 'negative', 'gap', 'later'])
+def test_cost_probe_cursor_complete_live_window(tmp_path, hook, case):
+    path, file, _ = idle_cost(tmp_path, hook, [chat(10, started=1, tokens=(40, 0, 0, 0))])
+    for i in range(1, 16):
+        assert pi_billing._save(path, 'openai', iso(at(i / 10)), 'plan')
+    first = pi_billing._reserve(path, 'openai', iso(at(14)))
+    second = switched_probe(path)
+    assert first and second
+    finish_switched_probe(path, first)
+    for i in range(1, 16):
+        row = pi_billing._save(path, 'openai', iso(at(14 + i / 12)), 'plan')
+    if case == 'later':
+        for i in range(40):
+            row = pi_billing._save(path, 'openai', iso(at(15.3 + i / 100)), 'key' if i == 3 else 'plan')
+    start, end = (15.7, 15.8) if case == 'later' else (15.4, 15.6)
+    if case == 'gap':
+        start, end = 15.2, 15.8
+    item = chat(end, started=start, usd=3, tokens=(50, 0, 0, 0))
+    item['message']['model'] = 'other'
+    with file.open('ab') as stream:
+        stream.write((json.dumps(item) + '\n').encode())
+    hook._count_cost(row, str(file), at(16), final=False)
+    assert len(row[core.KEY_COST][core.COST_HELD]) == 2 and core.write_atomic(path, row)
+    if case == 'gap':
+        for i in range(40):
+            row = pi_billing._save(path, 'openai', iso(at(15.3 + i / 100)), 'key' if i == 3 else 'plan')
+    if case == 'negative':
+        assert pi_billing._save(path, 'openai', iso(at(15.5)), 'key')
+    row = pi_billing._save(path, 'openai', iso(at(16.1)), 'plan')
+    assert len(row[core.KEY_BILLING]['openai']) == 16
+    hook._count_cost(row, str(file), at(17), final=False)
+    assert core.write_atomic(path, row)
+    row = finish_switched_probe(path, second)
+    for replay in (18, 19):
+        hook._count_cost(row, str(file), at(replay), final=False)
+        booked = row[core.KEY_COST]
+        paid = case in ('gap', 'negative')
+        assert booked[core.COST_BY_MONTH_PROVIDER] == ({'2026-12': {'openai': 3}} if paid else {})
+        assert booked[core.COST_PLAN_BY_PROVIDER]['openai'][PLAN_HOUR]['input'] == (40 if paid else 90)
+
+
+@pytest.mark.parametrize('scoped', [True, False])
+@pytest.mark.parametrize('case', ['continuous', 'unknown', 'key-tie', 'unknown-tie', 'late-key', 'late-unknown', 'gap'])
+def test_cost_probe_cursor_continuous_overlap(tmp_path, hook, scoped, case):
+    item = chat(10, started=1, tokens=(40, 0, 0, 0))
+    path, file, _ = idle_cost(tmp_path, hook, [item])
+    for i in range(1, 15 if scoped else 16):
+        assert pi_billing._save(path, 'openai', iso(at(i / 10)), 'plan')
+    pending = pi_billing._reserve(path, 'openai', iso(at(14)))
+    assert pending
+    if scoped:
+        finish_switched_probe(path, switched_probe(path))
+    for i in range(1, 16):
+        row = pi_billing._save(path, 'openai', iso(at(14 + i / 10)), 'plan')
+    item = chat(15.6, started=14.15, usd=3, tokens=(50, 0, 0, 0))
+    item['message']['model'] = 'other'
+    with file.open('ab') as stream:
+        stream.write((json.dumps(item) + '\n').encode())
+    hook._count_cost(row, str(file), at(15.7), final=False)
+    assert len(row[core.KEY_COST][core.COST_HELD]) == 2 and core.write_atomic(path, row)
+    assert pi_billing._save(path, 'openai', iso(at(15.8)), 'unknown' if case == 'unknown' else 'plan')
+    if case.endswith('-tie'):
+        assert pi_billing._save(path, 'openai', iso(at(15.8)), case.split('-')[0])
+    row = pi_billing._save(path, 'openai', iso(at(15.9)), 'plan')
+    if case.startswith('late-'):
+        row = pi_billing._save(path, 'openai', iso(at(15.8)), case.split('-')[1])
+    boundary = cost.held_evidence(row[core.KEY_COST])['openai'][-1]
+    if case in ('continuous', 'gap'):
+        assert boundary == [iso(at(15.8)), 'unknown', 0]
+    else:
+        assert boundary == billed(15.8, 'key' if 'key' in case else 'unknown')
+    if case == 'gap':
+        for i in range(16):
+            row = pi_billing._save(path, 'openai', iso(at(16 + i / 10)), 'plan')
+    assert len(row[core.KEY_BILLING]['openai']) == 16
+    assert len(cost.held_evidence(row[core.KEY_COST])['openai']) == 32
+    hook._count_cost(row, str(file), at(18), final=False)
+    assert core.write_atomic(path, row)
+    row = pi_billing._save(path, 'openai', iso(at(14)), 'plan', token=pending)
+    for replay in (19, 20):
+        hook._count_cost(row, str(file), at(replay), final=False)
+        booked = row[core.KEY_COST]
+        assert booked[core.COST_BY_MONTH_PROVIDER] == ({} if case == 'continuous' else {'2026-12': {'openai': 3}})
+        assert booked[core.COST_PLAN_BY_PROVIDER]['openai'][PLAN_HOUR]['input'] == (90 if case == 'continuous' else 40)
+        assert core.COST_HELD not in booked and core.COST_HELD_EVIDENCE not in booked
+
+
+@pytest.mark.parametrize('negative', ['key', 'unknown'])
+@pytest.mark.parametrize('plan_first', [True, False])
+def test_cost_probe_cutoff_second_request(tmp_path, hook, negative, plan_first):
+    item = chat(10, started=1, tokens=(40, 0, 0, 0))
+    path, file, _ = idle_cost(tmp_path, hook, [item])
+    for i in range(1, 15):
+        assert pi_billing._save(path, 'openai', iso(at(i / 10)), 'plan')
+    pending = pi_billing._reserve(path, 'openai', iso(at(14)))
+    assert pending
+    finish_switched_probe(path, switched_probe(path))
+    for i in range(1, 16):
+        row = pi_billing._save(path, 'openai', iso(at(14 + i / 10)), 'plan')
+    with file.open('ab') as stream:
+        item = chat(15.6, started=14.15, usd=3, tokens=(50, 0, 0, 0))
+        stream.write((json.dumps(item) + '\n').encode())
+    hook._count_cost(row, str(file), at(15.7), final=False)
+    assert len(row[core.KEY_COST][core.COST_HELD]) == 2 and core.write_atomic(path, row)
+    assert pi_billing._save(path, 'openai', iso(at(14)), 'plan', token=pending)
+    go = switched_probe(path, 15.8)
+    session = pi_billing._reserve(path, 'openai', iso(at(15.9)))
+    assert session
+    for first in (True, False):
+        if first == plan_first:
+            row = finish_switched_probe(path, go, 15.8)
+        else:
+            row = pi_billing._save(path, 'openai', iso(at(15.9)), negative, token=session)
+        if first:
+            hook._count_cost(row, str(file), at(16), final=False)
+            assert core.write_atomic(path, row)
+    assert row[core.KEY_BILLING]['openai'][-1] == billed(15.9, negative)
+    assert billed(15.8, 'plan') not in row[core.KEY_BILLING]['openai']
+    assert cost.plan_provider(row, at(17)) is None
+    for replay in (17, 18):
+        hook._count_cost(row, str(file), at(replay), final=False)
+        booked = row[core.KEY_COST]
+        assert booked[core.COST_BY_DAY] == {}
+        assert booked[core.COST_PLAN_BY_PROVIDER]['openai'][PLAN_HOUR]['input'] == 90
+        assert core.COST_HELD not in booked and core.COST_HELD_EVIDENCE not in booked
+
+
+@pytest.mark.parametrize('case', ['before', 'after', 'tie-key', 'tie-unknown', 'gap-after'])
+def test_cost_probe_cutoff_only_closure(tmp_path, hook, case):
+    file = plan_file(tmp_path, [chat(10, started=1, tokens=(10, 0, 0, 0))])
+    path = core.state_file(tmp_path, core.row_id('s', core.PI_PREFIX))
+    for i in range(16):
+        assert pi_billing._save(path, 'openai', iso(at(i / 20)), 'plan')
+    slots = [(2 + i / 10, pi_billing._reserve(path, 'openai', iso(at(2 + i / 10)))) for i in range(15)]
+    assert all(token for _, token in slots)
+    row = json.loads(path.read_text(encoding='utf-8'))
+    hook._count_cost(row, str(file), at(12), final=False)
+    assert row[core.KEY_COST][core.COST_HELD] and core.write_atomic(path, row)
+    for second, token in slots:
+        assert pi_billing._save(path, 'openai', iso(at(second)), 'plan', token=token)
+    row = finish_switched_probe(path, switched_probe(path))
+    assert len(cost.held_evidence(row[core.KEY_COST])['openai']) == 32
+    if case == 'before':
+        hook._count_cost(row, str(file), at(16), final=False)
+        assert core.write_atomic(path, row)
+    row = pi_billing._save(path, 'openai', iso(at(18)), 'key')
+    if case.startswith('tie-'):
+        row = pi_billing._save(path, 'openai', iso(at(14)), case.split('-')[1])
+    if case == 'gap-after':
+        for i in range(16):
+            row = pi_billing._save(path, 'openai', iso(at(19 + i)), 'plan')
+    assert len(row[core.KEY_BILLING]['openai']) == 16
+    for replay in (35, 36):
+        hook._count_cost(row, str(file), at(replay), final=False)
+        booked = row[core.KEY_COST]
+        paid = case.startswith('tie-')
+        assert booked[core.COST_BY_MONTH_PROVIDER] == ({'2026-12': {'openai': 0.5}} if paid else {})
+        if not paid:
+            assert booked[core.COST_PLAN_BY_PROVIDER]['openai'][PLAN_HOUR]['input'] == 10
+        assert core.COST_HELD not in booked and core.COST_HELD_EVIDENCE not in booked
+
+
+def test_cost_probe_cutoff_scope_and_gap():
+    archive = [billed(0, 'plan'), [iso(at(14)), 'plan', 100, 0]]
+    live = [billed(17, 'plan'), billed(20, 'plan')]
+
+    def classify(offset, end):
+        window = cost._replay_window(live, cost._applicable(archive, offset), at(1), at(end))
+        return cost.entry_kind(window, at(end), at(1))
+
+    assert classify(99, 10) == 'plan'
+    assert classify(100, 10) == 'key'
+    assert classify(99, 14) == classify(99, 15) == 'key'
+    assert cost._applicable(archive, 100)[-1] == [iso(at(14)), 'unknown', 0]
+    # Pruning older scopes may free a slot after the marker. Continuous coverage preserves its closure.
+    later = [*archive, [iso(at(17)), 'plan', 100]]
+    overlap = [billed(13, 'plan'), billed(20, 'key')]
+    window = cost._replay_window(overlap, later, at(1), at(16))
+    assert cost.entry_kind(window, at(16), at(1)) == 'plan'
+    for invalid in ([iso(at(14)), 'plan', 100, False], [iso(at(14)), 'plan', 100, 1],
+                    [iso(at(14)), 'unknown', 100, 0], [iso(at(14)), 'plan', 101, 0]):
+        state = {core.COST_OFFSET: 100}
+        evidence = {'openai': [invalid]}
+        state[core.COST_HELD_EVIDENCE] = [cost.evidence_digest(state, evidence), evidence]
+        assert cost.held_evidence(state) is None
+
+
+@pytest.mark.parametrize('case', ['legacy', 'changed', 'oversize', 'missing-hold'])
+def test_cost_probe_cursor_unverified_registration(tmp_path, hook, case):
+    path, file, initial = idle_cost(tmp_path, hook, [chat(10, started=1)])
+    if case == 'missing-hold':
+        assert core.write_atomic(path, {k: v for k, v in initial.items() if k != core.KEY_COST})
+    go = switched_probe(path, 15)
+    row = json.loads(path.read_text(encoding='utf-8'))
+    slots = row[core.KEY_BILLING]['@openai']
+    if case == 'missing-hold':
+        row[core.KEY_COST] = initial[core.KEY_COST]
+    elif case == 'legacy':
+        slots[go] = iso(at(15))
+    else:
+        slots[go] = [iso(at(15)), 2 ** 64 if case == 'oversize' else initial[core.KEY_COST][core.COST_OFFSET] - 1,
+                     '0' * 64]
+    assert core.write_atomic(path, row)
+    row = finish_switched_probe(path, go, 15)
+    assert row[core.KEY_BILLING]['openai'] == [billed(0, 'plan')]
+    hook._count_cost(row, str(file), at(80), final=False)
+    assert row[core.KEY_COST][core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 0.5}}
+
+
+def test_cost_probe_scoped_closure_excludes_later_offset(tmp_path, hook):
+    path, file, original = idle_cost(tmp_path, hook, [chat(10, started=1)])
+    blocker = pi_billing._reserve(path, 'openai', iso(at(5)))
+    assert blocker
+    row = finish_switched_probe(path, switched_probe(path))
+    # Earlier observation still in flight. A second line arrives after the cost-only confirmation.
+    with file.open('ab') as stream:
+        stream.write((json.dumps(chat(12, started=1, usd=3)) + '\n').encode())
+    hook._count_cost(row, str(file), at(16), final=False)
+    holds = row[core.KEY_COST][core.COST_HELD]
+    assert len(holds) == 2 and holds[1][0] == original[core.KEY_COST][core.COST_OFFSET]
+    assert core.write_atomic(path, row)
+    row = pi_billing._save(path, 'openai', iso(at(5)), 'plan', token=blocker)
+    assert row
+    hook._count_cost(row, str(file), at(17), final=False)
+    state = row[core.KEY_COST]
+    assert len(state[core.COST_HELD]) == 1 and state[core.COST_HELD][0][0] == holds[1][0]
+    assert cost.held_evidence(state)['openai'] == [billed(0, 'plan'), billed(5, 'plan')]
+    assert core.write_atomic(path, row)
+    row = pi_billing._save(path, 'openai', iso(at(18)), 'key')
+    hook._count_cost(row, str(file), at(19), final=False)
+    assert row[core.KEY_COST][core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 3}}
+    assert row[core.KEY_COST][core.COST_PLAN_BY_PROVIDER] == {'openai': {PLAN_HOUR: bucket()}}
+
+
+@pytest.mark.parametrize('tie', [None, 'key', 'unknown'])
+def test_cost_probe_scoped_rollover(tmp_path, hook, tie):
+    path, file, original = idle_cost(tmp_path, hook, [chat(10, started=1)])
+    # Start with the original two-field evidence format, then fill both history bounds.
+    assert pi_billing._save(path, 'openai', iso(at(3)), 'plan')
+    row = finish_switched_probe(path, switched_probe(path))
+    for step in range(40):
+        row = pi_billing._save(path, 'openai', iso(at(18 + step)), 'key' if not step else 'plan')
+    if tie:
+        row = pi_billing._save(path, 'openai', iso(at(14)), tie)
+    assert len(row[core.KEY_BILLING]['openai']) == 16
+    prefix = cost.held_evidence(row[core.KEY_COST])['openai']
+    assert len(prefix) == 32 and prefix[-1][1] == 'unknown'
+    expected = [iso(at(14)), tie] if tie else [iso(at(14)), 'plan', original[core.KEY_COST][core.COST_OFFSET]]
+    assert expected in prefix
+    hook._count_cost(row, str(file), at(80), final=False)
+    assert row[core.KEY_COST][core.COST_BY_MONTH_PROVIDER] == ({'2026-12': {'openai': 0.5}} if tie else {})
+    assert (core.COST_PLAN_BY_PROVIDER in row[core.KEY_COST]) == (tie is None)
+
+
+@pytest.mark.parametrize('kind', ['key', 'unknown'])
+def test_cost_probe_scoped_negative_at_cutoff(tmp_path, hook, kind):
+    path, file, _ = idle_cost(tmp_path, hook, [chat(10, started=1)])
+    for i in range(1, 31):
+        assert pi_billing._save(path, 'openai', iso(at(i / 10)), 'plan')
+    row = finish_switched_probe(path, switched_probe(path))
+    assert len(cost.held_evidence(row[core.KEY_COST])['openai']) == 32
+    assert pi_billing._save(path, 'openai', iso(at(14)), kind)
+    for _ in range(17):
+        row = pi_billing._save(path, 'openai', iso(at(14)), 'plan')
+    assert cost.held_evidence(row[core.KEY_COST])['openai'][-1] == billed(14, kind)
+    assert cost.plan_provider(row, at(15)) is None
+    row = pi_billing._save(path, 'openai', iso(at(18)), 'plan')
+    assert cost.plan_provider(row, at(19)) == 'openai'
+    hook._count_cost(row, str(file), at(19), final=False)
+    assert row[core.KEY_COST][core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 0.5}}
+
+
+@pytest.mark.parametrize('damage', ['digest', 'bool', 'past', 'zero', 'negative', 'oversize'])
+def test_cost_probe_scoped_damage(tmp_path, hook, damage):
+    path, file, _ = idle_cost(tmp_path, hook, [chat(10, started=1)])
+    row = finish_switched_probe(path, switched_probe(path))
+    state = row[core.KEY_COST]
+    evidence = cost.held_evidence(state)
+    scoped = evidence['openai'][-1]
+    assert scoped == [iso(at(14)), 'plan', state[core.COST_OFFSET]]
+    if damage == 'digest':
+        scoped.pop()
+    else:
+        if damage == 'oversize':
+            evidence['openai'] = [scoped] * 33
+        elif damage == 'negative':
+            scoped[1] = 'key'
+        else:
+            scoped[2] = {'bool': True, 'past': state[core.COST_OFFSET] + 1, 'zero': 0}[damage]
+        state[core.COST_HELD_EVIDENCE] = [cost.evidence_digest(state, evidence), evidence]
+    assert cost.held_evidence(state) is None
+    row[core.KEY_BILLING]['openai'].append(billed(20, 'plan'))
+    hook._count_cost(row, str(file), at(21), final=False)
+    assert row[core.KEY_COST][core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 0.5}}
+    assert core.COST_HELD_EVIDENCE not in row[core.KEY_COST]
+
+
+@pytest.mark.parametrize('negative', ['key', 'unknown'])
+def test_cost_probe_switched_model_with_newer_plan(tmp_path, hook, negative):
+    item = chat(10, started=1, tokens=(40, 0, 0, 0), usd=4)
+    path, file, initial = idle_cost(tmp_path, hook, [item], now=11)
+    tokens = {t: pi_billing._reserve(path, 'openai', iso(at(t))) for t in (14, 18, 21)}
+    assert all(tokens.values())
+    for replay, (second, kind) in enumerate([(18, negative), (21, 'plan')], start=22):
+        row = pi_billing._save(path, 'openai', iso(at(second)), kind, token=tokens[second])
+        row[core.KEY_MODEL] = 'openai/other'
+        hook._count_cost(row, str(file), at(replay), final=False)
+        assert row[core.KEY_COST][core.COST_HELD] == initial[core.KEY_COST][core.COST_HELD]
+        assert cost.plan_provider(row, at(replay)) is None
+        assert core.write_atomic(path, row)
+    expected = ('openai/gpt-5', at(14))
+    assert pi_billing._save(path, 'openai', iso(at(14)), 'plan', expected, tokens[14]) is None
+    saved = json.loads(path.read_text(encoding='utf-8'))
+    assert saved[core.KEY_MODEL] == 'openai/other'
+    assert saved[core.KEY_BILLING]['openai'][-1] == billed(21, 'plan')
+    for replay in (24, 25):
+        hook._count_cost(saved, str(file), at(replay), final=False)
+        booked = saved[core.KEY_COST]
+        assert booked[core.COST_BY_DAY] == {} and core.COST_HELD not in booked
+        assert booked[core.COST_PLAN_BY_PROVIDER] == {'openai': {PLAN_HOUR: bucket(tokens=(40, 0, 0, 0), usd=4)}}
+        assert booked[core.COST_OFFSET] == initial[core.KEY_COST][core.COST_OFFSET]
+
+
+@pytest.mark.parametrize('go_first', [True, False])
+@pytest.mark.parametrize('negative', ['key', 'unknown'])
+def test_cost_probe_switch_model_between_completions(tmp_path, hook, go_first, negative):
+    pending = subagent(['openai'], 15)
+    pending['usage']['input'] = 10
+    path, file, row = idle_cost(tmp_path, hook, [tool(10, [subagent(['anthropic'], 5), pending])])
+    paid = {'2026-12': {'unknown': 5}}
+    assert row[core.KEY_COST][core.COST_BY_MONTH_PROVIDER] == paid
+    go = pi_billing._reserve(path, 'openai', iso(at(15)))
+    session = pi_billing._reserve(path, 'openai', iso(at(20)))
+    assert go and session
+    writes = [(15, 'plan', ('openai/gpt-5', at(15)), go), (20, negative, None, session)]
+    for index, (second, kind, expected, token) in enumerate(writes if go_first else reversed(writes)):
+        result = pi_billing._save(path, 'openai', iso(at(second)), kind, expected, token)
+        if expected:
+            assert result is None
+        if index == 0:
+            switched = json.loads(path.read_text(encoding='utf-8'))
+            switched[core.KEY_MODEL] = 'openai/other'
+            assert core.write_atomic(path, switched)
+    saved = json.loads(path.read_text(encoding='utf-8'))
+    assert saved[core.KEY_MODEL] == 'openai/other' and cost.plan_provider(saved, at(21)) is None
+    hook._count_cost(saved, str(file), at(21), final=False)
+    booked = saved[core.KEY_COST]
+    assert booked[core.COST_BY_MONTH_PROVIDER] == paid
+    assert booked[core.COST_PLAN_BY_PROVIDER] == {'openai': {PLAN_HOUR: bucket(tokens=(10, 3, 0, 0), usd=15)}}
+    assert booked[core.COST_OFFSET] == row[core.KEY_COST][core.COST_OFFSET] and core.COST_HELD not in booked
+    hook._count_cost(saved, str(file), at(22), final=False)
+    assert saved[core.KEY_COST] == booked
+
+
+@pytest.mark.parametrize('closing', ['plan', 'key', 'unknown'])
+def test_cost_probe_idle_replay_after_rollover(tmp_path, hook, closing):
+    item = chat(10, started=1, tokens=(30, 10, 7, 0), usd=2)
+    item['message']['content'] = 'unrelated message text'
+    path, file, row = idle_cost(tmp_path, hook, [item])
+    cursor = row[core.KEY_COST][core.COST_OFFSET]
+    for step in range(40):
+        row = pi_billing._save(path, 'openai', iso(at(13 + step)), closing if not step else 'plan')
+        held = row[core.KEY_COST]
+        assert held[core.COST_OFFSET] == cursor and held[core.COST_HELD]
+        assert held[core.COST_BY_DAY] == {} and core.COST_PLAN_BY_PROVIDER not in held
+        assert 'heldUsage' not in held and 'unrelated message text' not in str(row) and str(tmp_path) not in str(row)
+    assert len(row[core.KEY_BILLING]['openai']) == pi_billing.BILLING_KEPT
+    hook._count_cost(row, str(file), at(80), final=False)
+    booked = row[core.KEY_COST]
+    assert booked[core.COST_OFFSET] == cursor and core.COST_HELD not in booked
+    assert 'heldEvidence' not in booked
+    if closing == 'plan':
+        assert booked[core.COST_PLAN_BY_PROVIDER] == {'openai': {PLAN_HOUR: bucket(tokens=(30, 10, 7, 0), usd=2)}}
+        assert booked[core.COST_BY_MONTH_PROVIDER] == {}
+    else:
+        assert booked[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 2}}
+        assert core.COST_PLAN_BY_PROVIDER not in booked
+    hook._count_cost(row, str(file), at(90), final=True)
+    assert row[core.KEY_COST] == booked
+
+
+@pytest.mark.parametrize('closing', ['plan', 'key'])
+def test_cost_probe_mixed_tool_and_unseen_tail(tmp_path, hook, closing):
+    mixed = tool(10, [subagent(['anthropic']), subagent(['openai'])])
+    mixed['message']['usage'] = usage(usd=0)
+    path, file, row = idle_cost(tmp_path, hook, [mixed])
+    cursor = row[core.KEY_COST][core.COST_OFFSET]
+    with file.open('ab') as stream:
+        stream.write((json.dumps(chat(15, provider='anthropic')) + '\n').encode())
+    other = pi_billing._save(path, 'openai-codex', iso(at(18)), 'key')
+    assert other[core.KEY_COST] == row[core.KEY_COST]
+    saved = pi_billing._save(path, 'openai', iso(at(20)), closing)
+    assert saved[core.KEY_COST][core.COST_OFFSET] == cursor and saved[core.KEY_COST][core.COST_HELD]
+    hook._count_cost(saved, str(file), at(25), final=False)
+    booked = saved[core.KEY_COST]
+    dollars = 0.125 if closing == 'plan' else 0.25
+    assert booked[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'unknown': dollars, 'anthropic': 0.5}}
+    if closing == 'plan':
+        assert booked[core.COST_PLAN_BY_PROVIDER] == {'openai': {PLAN_HOUR: bucket(tokens=(107, 23, 300, 4), usd=0.125)}}
+    hook._count_cost(saved, str(file), at(30), final=True)
+    assert saved[core.KEY_COST] == booked
+
+
+@pytest.mark.parametrize('case', ['expired', 'inside', 'tie', 'damaged', 'missing'])
+def test_cost_probe_no_unverified_plan(tmp_path, hook, case):
+    path, file, row = idle_cost(tmp_path, hook, [chat(10, started=1)])
+    history = row[core.KEY_BILLING]['openai']
+    if case == 'missing':
+        history.clear()
+    elif case == 'damaged':
+        history.append(['bad'])
+    elif case in ('inside', 'tie'):
+        history.append(billed(5 if case == 'inside' else 20, 'key'))
+    assert core.write_atomic(path, row)
+    saved = pi_billing._save(path, 'openai', iso(at(72 if case == 'expired' else 20)), 'plan')
+    hook._count_cost(saved, str(file), at(80), final=True)
+    booked = saved[core.KEY_COST]
+    assert booked[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 0.5}}
+    assert core.COST_PLAN_BY_PROVIDER not in booked
+    hook._count_cost(saved, str(file), at(81), final=False)
+    assert saved[core.KEY_COST] == booked
+
+
+@pytest.mark.parametrize('case', ['legacy', 'evidence', 'offset', 'provider', 'one', 'all'])
+def test_cost_probe_unverified_evidence_replays(tmp_path, hook, case):
+    path, file, row = idle_cost(tmp_path, hook, [chat(5), chat(10)])
+    saved = pi_billing._save(path, 'openai', iso(at(15)), 'key')
+    held = saved[core.KEY_COST]
+    if case == 'legacy':
+        held.pop('heldEvidence', None)
+    elif case == 'evidence':
+        held['heldEvidence'] = ['broken']
+    elif case == 'offset':
+        held[core.COST_HELD][0][0] += 1
+    elif case == 'provider':
+        held[core.COST_HELD][0][1] = 'openai-codex'
+    elif case == 'one':
+        held[core.COST_HELD].pop()
+    else:
+        del held[core.COST_HELD], held[core.COST_HELD_CALL_AT]
+    hook._count_cost(saved, str(file), at(18), final=False)
+    assert saved[core.KEY_COST][core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 1.0}}
+    assert core.COST_HELD not in saved[core.KEY_COST]
+
+
+@pytest.mark.parametrize('conflict', [(5, 'key'), (5, 'unknown'), (15, 'key'), (20, 'key'), (20, 'unknown')])
+@pytest.mark.parametrize('plan_first', [False, True])
+def test_cost_probe_completion_order(tmp_path, hook, conflict, plan_first):
+    path, file, row = idle_cost(tmp_path, hook, [chat(10, started=1)])
+    cursor = row[core.KEY_COST][core.COST_OFFSET]
+    events = [(20, 'plan'), conflict]
+    for second, kind in events if plan_first else reversed(events):
+        saved = pi_billing._save(path, 'openai', iso(at(second)), kind)
+        assert saved[core.KEY_COST][core.COST_OFFSET] == cursor
+    history = saved[core.KEY_BILLING]
+    assert cost.entry_kind(history['openai'], at(10), at(1)) == 'key'
+    replay = update(file, billing=history, now=21, zone=None)
+    assert replay[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 0.5}}
+    hook._count_cost(saved, str(file), at(22), final=True)
+    assert saved[core.KEY_COST] == replay
+
+
+@pytest.mark.parametrize('plan_first', [False, True])
+def test_cost_probe_distinct_tool_starts(tmp_path, hook, plan_first):
+    old, new = subagent(['openai'], 9), subagent(['openai'], 6)
+    old['messages'][0]['timestamp'] = int(at(1).timestamp() * 1000)
+    new['messages'][0]['timestamp'] = int(at(8).timestamp() * 1000)
+    new['usage']['input'] = 8
+    file = plan_file(tmp_path, [tool(10, [old, new])])
+    path = core.state_file(tmp_path, core.row_id('s', core.PI_PREFIX))
+    assert pi_billing._save(path, 'openai', iso(at(0)), 'plan') is not None
+    row = pi_billing._save(path, 'openai', iso(at(7)), 'plan')
+    row[core.KEY_MODEL] = 'openai/gpt-5'
+    hook._count_cost(row, str(file), at(12), final=False)
+    assert row[core.KEY_COST][core.COST_HELD][0][-1] == [0, 1]
+    assert core.write_atomic(path, row)
+    events = [(20, 'plan'), (5, 'key')]
+    for second, kind in events if plan_first else reversed(events):
+        saved = pi_billing._save(path, 'openai', iso(at(second)), kind)
+    replay = update(file, billing=saved[core.KEY_BILLING], now=21, current='openai', zone=None)
+    assert replay[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'unknown': 9}}
+    assert replay[core.COST_PLAN_BY_PROVIDER] == {'openai': {PLAN_HOUR: bucket(tokens=(8, 3, 0, 0), usd=6)}}
+    assert saved[core.KEY_COST][core.COST_OFFSET] == row[core.KEY_COST][core.COST_OFFSET]
+    hook._count_cost(saved, str(file), at(22), final=False)
+    assert saved[core.KEY_COST] == replay
+
+
+@pytest.mark.parametrize('elapsed', [59.999, 60, 60.001])
+def test_cost_probe_hold_deadline_parity(tmp_path, hook, elapsed):
+    path, file, row = idle_cost(tmp_path, hook, [chat(10, started=1)])
+    saved = pi_billing._save(path, 'openai', iso(at(12 + elapsed)), 'plan')
+    row[core.KEY_BILLING] = saved[core.KEY_BILLING]
+    for candidate in (row, saved):
+        hook._count_cost(candidate, str(file), at(73), final=False)
+        expected = {} if elapsed < cost.HOLD_MIN_S else {'2026-12': {'openai': 0.5}}
+        assert candidate[core.KEY_COST][core.COST_BY_MONTH_PROVIDER] == expected
+    assert row[core.KEY_COST] == saved[core.KEY_COST]
+
+
+@pytest.mark.parametrize('case', ['oversize', 'bad-slot', 'bad-archive', 'late-key'])
+def test_cost_probe_uncertain_evidence_is_key(tmp_path, hook, case):
+    path, file, row = idle_cost(tmp_path, hook, [chat(10, started=1)])
+    for step in range(40 if case == 'late-key' else 1):
+        row = pi_billing._save(path, 'openai', iso(at(13 + step)), 'plan')
+    if case == 'oversize':
+        row[core.KEY_BILLING]['openai'] += [billed(13, 'plan')] * pi_billing.BILLING_KEPT
+    elif case == 'bad-slot':
+        row[core.KEY_BILLING]['@openai'] = {'invalid': iso(at(5))}
+    elif case == 'bad-archive':
+        row[core.KEY_COST]['heldEvidence'][0] = 'detached'
+    else:
+        row = pi_billing._save(path, 'openai', iso(at(5)), 'key')
+    if case in ('oversize', 'bad-slot'):
+        assert cost.plan_provider(row, at(55)) is None
+    hook._count_cost(row, str(file), at(55), final=False)
+    assert row[core.KEY_COST][core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 0.5}}
+    assert core.COST_PLAN_BY_PROVIDER not in row[core.KEY_COST]
+
+
+def test_cost_probe_needs_first_of_seventeen_probes(tmp_path, hook, monkeypatch):
+    path, file, row = idle_cost(tmp_path, hook, [chat(10, started=1)])
+    with monkeypatch.context() as patch:
+        patch.setattr(cost, 'open', lambda *args: pytest.fail('billing opened a transcript'), raising=False)
+        for step in range(1, pi_billing.BILLING_KEPT):
+            row = pi_billing._save(path, 'openai', iso(at(2 + step / 10)), 'plan')
+            assert row[core.KEY_COST][core.COST_HELD]
+        saved = pi_billing._save(path, 'openai', iso(at(15)), 'plan')
+    hook._count_cost(saved, str(file), at(17), final=False)
+    assert saved[core.KEY_COST][core.COST_PLAN_BY_PROVIDER] == {'openai': {PLAN_HOUR: bucket()}}
+    assert 'heldEvidence' not in saved[core.KEY_COST]
+
+
+def test_cost_probe_original_local_day_and_utc_hour(tmp_path):
+    file = plan_file(tmp_path, [chat(1), chat(10)])
+    path = core.state_file(tmp_path, core.row_id('s', core.PI_PREFIX))
+    row = pi_billing._save(path, 'openai', iso(at(0)), 'plan')
+    zone = timezone(timedelta(hours=-11))
+    row[core.KEY_COST] = update(file, billing=row[core.KEY_BILLING], now=12, zone=zone)
+    assert core.write_atomic(path, row)
+    first = pi_billing._save(path, 'openai', iso(at(5)), 'plan')
+    first[core.KEY_COST] = update(file, first[core.KEY_COST], billing=first[core.KEY_BILLING], now=13, zone=zone)
+    assert first[core.KEY_COST][core.COST_PLAN_BY_PROVIDER] == {'openai': {PLAN_HOUR: bucket()}}
+    assert len(first[core.KEY_COST][core.COST_HELD]) == 1
+    assert core.write_atomic(path, first)
+    saved = pi_billing._save(path, 'openai', iso(at(20)), 'key')
+    booked = update(file, saved[core.KEY_COST], billing=saved[core.KEY_BILLING], now=22, zone=zone)
+    assert booked[core.COST_BY_DAY] == {'2026-11-30': 0.5}
+    assert booked[core.COST_BY_MONTH_PROVIDER] == {'2026-11': {'openai': 0.5}}
+
+
+def test_cost_probe_atomic_retry(tmp_path, hook, monkeypatch):
+    path, file, row = idle_cost(tmp_path, hook, [chat(10)])
+    before = path.read_bytes()
+    with monkeypatch.context() as patch:
+        patch.setattr(core, 'write_atomic', lambda *args: False)
+        assert pi_billing._save(path, 'openai', iso(at(15)), 'key') is None
+    assert path.read_bytes() == before
+    saved = pi_billing._save(path, 'openai', iso(at(16)), 'key')
+    hook._count_cost(saved, str(file), at(20), final=False)
+    assert saved[core.KEY_COST][core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 0.5}}
+    assert saved[core.KEY_MODEL] == row[core.KEY_MODEL]
+
+
+def test_cost_plan_entries_held_then_bracketed(tmp_path):
+    """R2: lines whose bracket is open are set aside (their offsets held, `offset` past them, nothing booked); once a
+    plan probe closes the bracket each books plan exactly once."""
+    file = plan_file(tmp_path, [chat(0), chat(10), chat(20)])
+    billing = {'openai': [billed(-60, 'plan')]}
+    first = update(file, billing=billing, now=25)
+    assert first == {core.COST_OFFSET: file.stat().st_size, core.COST_BY_DAY: {}, core.COST_BY_MONTH_PROVIDER: {},
+                     core.COST_HELD: [[start, 'openai'] for start in line_starts(file)[1:]],
+                     core.COST_HELD_CALL_AT: iso(at(25))}
+    billing['openai'].append(billed(40, 'plan'))
+    second = update(file, first, billing=billing, now=45)
+    assert second == {core.COST_OFFSET: file.stat().st_size, core.COST_BY_DAY: {}, core.COST_BY_MONTH_PROVIDER: {},
+                      core.COST_PLAN_BY_PROVIDER: {'openai': {PLAN_HOUR: bucket(3)}}}
+    assert update(file, second, billing=billing, now=50) == second
+
+
+def test_cost_held_backlog_released_in_one_pass(tmp_path):
+    """C1: lines held behind an open bracket never delay the key spend after them (booked at once, the model follows
+    the newest line); HOLD_MIN_S after the holding call, no closing probe, the whole backlog books key in one call."""
+    file = plan_file(tmp_path, [chat(0), chat(10), chat(20), entry(0.25, zulu(30)), entry(0.25, zulu(40))])
+    billing = {'openai': [billed(-60, 'plan')]}
+    models: list = []
+    first = update(file, billing=billing, now=45, seen=lambda each: models.append(cost.entry_model(each)))
+    assert first[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'anthropic': 0.5}} and len(first[core.COST_HELD]) == 3
+    assert cost.model_text(*[found for found in models if found][-1]) == 'anthropic/claude-sonnet-4-5'
+    assert update(file, first, billing=billing, now=45 + cost.HOLD_MIN_S - 1) == first
+    released = update(file, first, billing=billing, now=45 + cost.HOLD_MIN_S)
+    assert released == {core.COST_OFFSET: file.stat().st_size, core.COST_BY_DAY: {'2026-12-01': 2.0},
+                        core.COST_BY_MONTH_PROVIDER: {'2026-12': {'anthropic': 0.5, 'openai': 1.5}}}
+
+
+def test_cost_heartbeat_then_idle_releases_nothing(tmp_path):
+    """A heartbeat holds the open tail; an idle seconds later (under HOLD_MIN_S), no probe since: nothing released,
+    `held` and `heldCallAt` as they were."""
+    file = plan_file(tmp_path, [chat(0), chat(10)])
+    billing = {'openai': [billed(-60, 'plan')]}
+    beat = update(file, billing=billing, now=15)
+    assert len(beat[core.COST_HELD]) == 2 and beat[core.COST_HELD_CALL_AT] == iso(at(15))
+    assert update(file, beat, billing=billing, now=20) == beat
+
+
+@pytest.mark.parametrize('missing', [True, False], ids=['missing', 'empty'])
+@pytest.mark.parametrize('closing', ['plan', 'key', 'end'])
+def test_cost_orphan_hold_stamp_rebuilds_usage(tmp_path, missing, closing):
+    file = plan_file(tmp_path, [chat(0)])
+    billing = {'openai': [billed(-1, 'plan')]}
+    damaged = update(file, billing=billing, now=1)
+    assert damaged.pop(core.COST_HELD) and core.COST_HELD_CALL_AT in damaged
+    if not missing:
+        damaged[core.COST_HELD] = []
+    if closing != 'end':
+        billing['openai'].append(billed(2, closing))
+    got = update(file, damaged, billing=billing, now=3, final=closing == 'end')
+    if closing == 'plan':
+        assert got[core.COST_PLAN_BY_PROVIDER] == {'openai': {PLAN_HOUR: bucket()}}
+        assert got[core.COST_BY_MONTH_PROVIDER] == {}
+    else:
+        assert got[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 0.5}}
+        assert core.COST_PLAN_BY_PROVIDER not in got
+    assert update(file, got, billing=billing, now=4) == got
+
+
+@pytest.mark.parametrize('case', ['short', 'fresh', 'resume', 'held'])
+def test_cost_shutdown_byte_limit_includes_header(tmp_path, monkeypatch, case):
+    file = plan_file(tmp_path, [chat(0), chat(1), chat(2)])
+    header, second = line_starts(file)[1:3]
+    billing = {'openai': [billed(-1, 'plan')]} if case == 'held' else {}
+    state = update(file, billing=billing, now=3) if case == 'held' else None
+    if case == 'resume':
+        state = update(file, billing=billing, now=3, read_max=header)
+    budget = {'short': header - 1, 'fresh': second, 'resume': second, 'held': second + 1}[case]
+    reads = []
+
+    class CountReads(io.BufferedReader):
+        def read(self, size=-1):
+            data = super().read(size)
+            reads.append(len(data))
+            return data
+
+        def readline(self, size=-1):
+            data = super().readline(size)
+            reads.append(len(data))
+            return data
+
+    monkeypatch.setattr(cost, 'open', lambda path, mode: CountReads(io.FileIO(path, mode)), raising=False)
+    result = update(file, state, billing=billing, now=4, final=True, read_max=budget)
+    assert sum(reads) <= budget
+    if case == 'short':
+        assert result[core.COST_OFFSET] == 0
+    else:
+        assert result[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 0.5}}
+    resumed = update(file, result, billing={}, now=5)
+    assert resumed[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 1.5}}
+
+
+@pytest.mark.parametrize('bad', ['9999-12-31T23:59:59-05:00', '9999-12-31T23:59:59Z'])
+def test_cost_extreme_timestamp_does_not_block_later_charges(tmp_path, bad):
+    file = plan_file(tmp_path, [entry(1, bad), chat(1)])
+    got = update(file, billing={}, now=2, final=True, zone=timezone(timedelta(hours=1)))
+    assert got[core.COST_OFFSET] == file.stat().st_size
+    assert got[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 0.5}}
+    assert update(file, got, billing={}, now=3) == got
+
+
+def test_cost_end_budget_includes_held_and_stops_before_partial_lines(tmp_path):
+    file = plan_file(tmp_path, [chat(0), chat(1)])
+    billing = {'openai': [billed(-1, 'plan')]}
+    held = update(file, billing=billing, now=3)
+    second = line_starts(file)[2]
+    with file.open('ab') as stream:
+        stream.write((json.dumps(chat(2, provider='anthropic')) + '\n').encode())
+    budget = second + 1  # header, one held line and its preceding newline
+    ended = update(file, held, billing=billing, now=4, final=True, read_max=budget)
+    assert ended[core.COST_HELD] == [[second, 'openai']]
+    assert ended[core.COST_OFFSET] == held[core.COST_OFFSET]
+    assert ended[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 0.5}}
+    again = update(file, ended, billing=billing, now=5, final=True, read_max=budget)
+    assert core.COST_HELD not in again and again[core.COST_OFFSET] == held[core.COST_OFFSET]
+    assert again[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 1.0}}
+    resumed = update(file, again, billing=billing, now=6)
+    assert resumed[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 1.0, 'anthropic': 0.5}}
+
+
+def test_cost_held_tool_keeps_original_provider_across_switch_and_overflow(tmp_path, monkeypatch):
+    monkeypatch.setattr(cost, 'HELD_MOST', 1)
+    file = plan_file(tmp_path, [chat(0), tool(1, [subagent(['openai']), subagent(['anthropic'])]),
+                                chat(2, provider='anthropic')])
+    billing = {'openai': [billed(-1, 'plan')]}
+    first = update(file, billing=billing, now=3)
+    assert first[core.COST_HELD] == [[line_starts(file)[2], 'openai', iso(at(3)), [0]]]
+    assert first[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 0.5, 'anthropic': 0.5, 'unknown': 0.125}}
+    billing['openai'].append(billed(4, 'plan'))
+    booked = update(file, first, billing=billing, now=5, current='anthropic')
+    assert booked[core.COST_PLAN_BY_PROVIDER] == {'openai': {PLAN_HOUR: bucket(tokens=(7, 3, 0, 0), usd=0.125)}}
+    assert booked[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 0.5, 'anthropic': 0.5, 'unknown': 0.125}}
+    assert update(file, booked, billing=billing, now=6) == booked
+
+
+def test_cost_subagent_request_before_switch_is_key_even_with_plan_result(tmp_path):
+    old, new = subagent(['openai', 'openai']), subagent(['openai'])
+    old['messages'][0]['timestamp'] = int(at(0).timestamp() * 1000)
+    old['messages'][1]['timestamp'] = new['messages'][0]['timestamp'] = int(at(7).timestamp() * 1000)
+    file = plan_file(tmp_path, [tool(10, [old, new])])
+    billing = {'openai': [billed(-5, 'key'), billed(5, 'plan'), billed(20, 'plan')]}
+    got = update(file, billing=billing, now=21, current='openai')
+    assert got[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'unknown': 0.125}}
+    assert got[core.COST_PLAN_BY_PROVIDER] == {'openai': {PLAN_HOUR: bucket(tokens=(7, 3, 0, 0), usd=0.125)}}
+
+
+def test_cost_holds_age_from_each_call_even_when_append_is_later(tmp_path):
+    file = plan_file(tmp_path, [chat(0.01)])
+    billing = {'openai': [billed(-1, 'plan')]}
+    first = update(file, billing=billing, now=0)
+    with file.open('ab') as stream:
+        stream.write((json.dumps(chat(30)) + '\n').encode())
+    second = update(file, first, billing=billing, now=30)
+    assert len(second[core.COST_HELD]) == 2
+    third = update(file, second, billing=billing, now=60)
+    assert third[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 0.5}}
+    assert len(third[core.COST_HELD]) == 1 and third[core.COST_HELD_CALL_AT] == iso(at(30))
+    assert update(file, third, billing=billing, now=89) == third
+    last = update(file, third, billing=billing, now=90)
+    assert last[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 1.0}}
+    assert core.COST_HELD not in last
+
+
+@pytest.mark.parametrize('shift', [0, 1])
+def test_cost_inconsistent_replay_rebuilds_from_transcript(tmp_path, shift):
+    file = plan_file(tmp_path, [chat(0, provider='anthropic'), chat(1, provider='anthropic')])
+    first, second = line_starts(file)[1:]
+    broken = {core.COST_OFFSET: file.stat().st_size, core.COST_BY_DAY: {}, core.COST_BY_MONTH_PROVIDER: {},
+              core.COST_HELD: [[first + shift, 'openai'], [second, 'openai']], core.COST_HELD_CALL_AT: iso(at(2))}
+    billing = {'openai': [billed(-1, 'plan'), billed(3, 'plan')]}
+    got = update(file, broken, billing=billing, now=4)
+    assert got == update(file, billing=billing, now=4)
+    assert got[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'anthropic': 1.0}}
+
+
+@pytest.mark.parametrize('closing', ['plan', 'key', 'timeout', 'overflow'])
+def test_cost_mixed_held_tool_charges_key_once_immediately(tmp_path, closing, monkeypatch):
+    file = plan_file(tmp_path, [tool(1, [subagent(['anthropic']), subagent(['openai'])])])
+    billing = {'openai': [billed(-1, 'plan')]}
+    first = update(file, billing=billing, now=2, current='openai')
+    assert first[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'unknown': 0.125}}
+    assert update(file, first, billing=billing, now=3, current='anthropic') == first
+    if closing == 'overflow':
+        monkeypatch.setattr(cost, 'HELD_MOST', 1)
+        with file.open('ab') as stream:
+            stream.write((json.dumps(chat(4)) + '\n').encode())
+    elif closing != 'timeout':
+        billing['openai'].append(billed(4, closing))
+    result = update(file, first, billing=billing, now=62 if closing == 'timeout' else 5)
+    total = 0.125 if closing == 'plan' else 0.25
+    assert result[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'unknown': total}}
+    assert result[core.COST_BY_DAY] == {'2026-12-01': total}
+    assert (core.COST_PLAN_BY_PROVIDER in result) == (closing == 'plan')
+
+
+def test_cost_overflow_seek_failure_loses_no_charge(tmp_path, monkeypatch):
+    monkeypatch.setattr(cost, 'HELD_MOST', 1)
+    file = plan_file(tmp_path, [chat(0), chat(1)])
+    first = line_starts(file)[1]
+
+    class FailSeek(io.BufferedReader):
+        def seek(self, offset, whence=0):
+            if offset == first:
+                raise OSError('injected overflow failure')
+            return super().seek(offset, whence)
+
+    billing = {'openai': [billed(-1, 'plan')]}
+    with monkeypatch.context() as patch:
+        patch.setattr(cost, 'open', lambda path, mode: FailSeek(io.FileIO(path, mode)), raising=False)
+        interrupted = update(file, billing=billing, now=2)
+    finished = update(file, interrupted, billing=billing, now=65, final=True)
+    assert finished[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 1.0}}
+    assert update(file, finished, billing=billing, now=70) == finished
+
+
+@PI_ONLY
+@pytest.mark.parametrize('damage', ['timestamp', 'tokens', 'deep', 'exception'])
+def test_end_event_persists_despite_bad_cost(harness, joined, hook, tmp_path, monkeypatch, damage):
+    call(hook, harness, tmp_path, 'turn')
+    moment = (NOW - PLAN_AT).total_seconds()
+    broken = chat(moment)
+    if damage == 'timestamp':
+        broken['message']['timestamp'] = 10 ** 400
+    if damage == 'tokens':
+        broken['message']['usage']['input'] = 10 ** 400
+    if damage == 'exception':
+        def fail(*args, **kwargs):
+            raise RuntimeError('accounting failed')
+        monkeypatch.setattr(hook.cost, 'cost_update', fail)
+    raw = '[' * 20000 + '0' + ']' * 20000 if damage == 'deep' else json.dumps(broken)
+    with session_path(tmp_path, CHAT_A).open('ab') as stream:
+        stream.write((raw + '\n' + json.dumps(chat(moment + 1, provider='anthropic')) + '\n').encode())
+    write_billing(tmp_path, {'openai': [billed(moment - 1, 'plan'), billed(moment + 2, 'plan')]})
+    ended = NOW + timedelta(seconds=3)
+    call(hook, harness, tmp_path, 'end', value=str(session_path(tmp_path, OTHER_CHAT)), now=ended)
+    data = state(tmp_path)
+    assert data[core.KEY_ENDED_AT] == stamp(ended) and data[core.KEY_SUCCESSOR] == harness.row(OTHER_CHAT)
+    assert data[core.KEY_BUSY] is False
+    if damage != 'exception':
+        assert data[core.KEY_COST][core.COST_BY_MONTH_PROVIDER]['2026-10']['anthropic'] == 0.5
+
+
+def test_cost_damaged_plan_state_rebuilds_totals(tmp_path):
+    file = plan_file(tmp_path, [chat(0), chat(1, provider='anthropic')])
+    billing = {'openai': [billed(-1, 'plan'), billed(2, 'plan')]}
+    fresh = update(file, billing=billing, now=3)
+    for bad in ({core.COST_PLAN_BY_PROVIDER: {'openai': {PLAN_HOUR: {'input': 1}}}},
+                {core.COST_PLAN_BY_PROVIDER: {'openai': {'2026-13-01T00': bucket()}}},
+                {core.COST_HELD: [[1, 'openai']], core.COST_HELD_CALL_AT: 'bad'},
+                {core.COST_HELD: [[1, 'openai'], [1, 'openai']], core.COST_HELD_CALL_AT: iso(at(2))}):
+        damaged = {**fresh, core.COST_BY_MONTH_PROVIDER: {}, **bad}
+        assert update(file, damaged, billing=billing, now=3) == fresh
+
+
+def test_cost_only_allowed_providers_can_book_plan(tmp_path):
+    file = plan_file(tmp_path, [chat(0, provider='openai-codex'), chat(1, provider='anthropic')])
+    billing = dict.fromkeys(('openai-codex', 'anthropic'), [billed(-1, 'plan'), billed(2, 'plan')])
+    got = update(file, billing=billing, now=3)
+    assert got[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'anthropic': 0.5}}
+    assert got[core.COST_PLAN_BY_PROVIDER] == {'openai-codex': {PLAN_HOUR: bucket()}}
+    assert cost.latest_kind(billing, 'anthropic') == 'none'
+    assert cost.PLAN_PROVIDERS == sessions_pi_state.PLAN_PROVIDERS
+
+
+def test_cost_damaged_history_all_key(tmp_path):
+    """M9: one damaged item in a provider's history -> the whole history absent: every entry key, nothing held."""
+    file = plan_file(tmp_path, [chat(0), chat(10)])
+    keyed = {core.COST_OFFSET: file.stat().st_size, core.COST_BY_DAY: {'2026-12-01': 1.0},
+             core.COST_BY_MONTH_PROVIDER: {'2026-12': {'openai': 1.0}}}
+    for bad in (['not a stamp', 'plan'], [iso(at(5)), 'maybe'], [iso(at(5))], [iso(at(5)), 'plan', 'x'], 'x', None,
+                [1, 'plan']):
+        assert update(file, billing={'openai': [billed(-60, 'plan'), bad, billed(60, 'plan')]}, now=120) == keyed, bad
+    for billing in ('x', {'openai': 'x'}, {'openai': {'plan': 1}}):
+        assert update(file, billing=billing, now=120) == keyed, billing
+
+
+def test_cost_key_request_finishing_after_switch_books_key(tmp_path):
+    """M1, R15: a request started on a key login and appended after the plan probe of a login switch books key: the
+    bracket opens at the request's start (message.timestamp), and every probe up to its append must be plan."""
+    switched = {'openai': [billed(-60, 'key'), billed(5, 'plan'), billed(60, 'plan')]}
+    got = update(plan_file(tmp_path, [chat(10, started=0)]), billing=switched, now=120)
+    assert got[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 0.5}} and core.COST_PLAN_BY_PROVIDER not in got
+    after = update(plan_file(tmp_path, [chat(10, started=6)], 'after.jsonl'), billing=switched, now=120)
+    assert after[core.COST_PLAN_BY_PROVIDER] == {'openai': {PLAN_HOUR: bucket()}}  # started after the switch
+    between = {'openai': [billed(-60, 'plan'), billed(5, 'unknown'), billed(8, 'plan'), billed(60, 'plan')]}
+    got = update(plan_file(tmp_path, [chat(10, started=0)], 'between.jsonl'), billing=between, now=120)
+    assert got[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {'openai': 0.5}} and core.COST_PLAN_BY_PROVIDER not in got
+
+
+def test_cost_plan_buckets_utc_pruned_past_8_days(tmp_path):
+    """Buckets keyed by the UTC hour (not the zone's day), pruned once older than PLAN_KEEP_HOURS before now's hour."""
+    file = plan_file(tmp_path, [chat(0), chat(3600)])
+    billing = {'openai': [billed(-60, 'plan'), billed(7200, 'plan')]}
+    east = timezone(timedelta(hours=2))
+    first = update(file, billing=billing, now=7200, zone=east)
+    assert first[core.COST_PLAN_BY_PROVIDER] == {'openai': {PLAN_HOUR: bucket(), '2026-12-01T11': bucket()}}
+    hours = core.PLAN_KEEP_HOURS
+    kept = update(file, first, billing=billing, now=3600 * (hours + 1) + 1800, zone=east)  # 11:30, 8 days on
+    assert kept[core.COST_PLAN_BY_PROVIDER] == {'openai': {'2026-12-01T11': bucket()}}
+    gone = update(file, kept, billing=billing, now=3600 * (hours + 2), zone=east)
+    assert core.COST_PLAN_BY_PROVIDER not in gone and gone[core.COST_OFFSET] == file.stat().st_size
+    assert core.PLAN_HOUR_FORMAT == '%Y-%m-%dT%H' and hours == 8 * 24
+
+
+def test_cost_subagent_usage_in_plan_span_books_plan(tmp_path):
+    """R13: a tool result's subagent usage books plan when every assistant message of that subagent names the span's
+    plan provider (the tool result's: the session's current provider, from the entries before or `current`)."""
+    file = plan_file(tmp_path, [chat(0), tool(5, [subagent(['openai', 'openai'])])])
+    billing = {'openai': [billed(-60, 'plan'), billed(60, 'plan')]}
+    got = update(file, billing=billing, now=120)
+    assert got[core.COST_PLAN_BY_PROVIDER] == {'openai': {PLAN_HOUR: {'input': 107, 'output': 23, 'cacheRead': 300,
+                                                                      'cacheWrite': 4, 'cost': 0.625}}}
+    assert got[core.COST_BY_DAY] == {} and got[core.COST_BY_MONTH_PROVIDER] == {}
+    alone = plan_file(tmp_path, [tool(5, [subagent(['openai'])])], 'alone.jsonl')  # the provider from `current`
+    assert update(alone, billing=billing, now=120, current='openai')[core.COST_PLAN_BY_PROVIDER] == {
+        'openai': {PLAN_HOUR: bucket(tokens=(7, 3, 0, 0), usd=0.125)}}
+    assert update(alone, billing=billing, now=120)[core.COST_BY_MONTH_PROVIDER] == {
+        '2026-12': {cost.UNKNOWN_PROVIDER: 0.125}}  # no provider known: key, as today
+
+
+def test_cost_subagent_other_provider_stays_unknown(tmp_path):
+    """I2, R13: in the same plan span, a subagent naming another provider, none, a mix, or no assistant message books
+    `unknown` USD as today; only the openai-only subagent and the assistant entry book plan tokens."""
+    results = [subagent(['anthropic']), subagent([None]), subagent(['openai', 'anthropic']), subagent([]),
+               subagent(['openai'])]
+    file = plan_file(tmp_path, [chat(0), tool(5, results)])
+    got = update(file, billing={'openai': [billed(-60, 'plan'), billed(60, 'plan')]}, now=120)
+    assert got[core.COST_PLAN_BY_PROVIDER] == {'openai': {PLAN_HOUR: {'input': 107, 'output': 23, 'cacheRead': 300,
+                                                                      'cacheWrite': 4, 'cost': 0.625}}}
+    assert got[core.COST_BY_MONTH_PROVIDER] == {'2026-12': {cost.UNKNOWN_PROVIDER: 0.5}}
+    assert got[core.COST_BY_DAY] == {'2026-12-01': 0.5}
+
+
+def write_billing(tmp_path, billing: dict) -> None:
+    """`pi session billing`'s write (j484 D4): the row's state file with `billing` set, the rest kept."""
+    path = core.state_file(tmp_path / 'pi-state', core.row_id(CHAT_A, core.PI_PREFIX))
+    path.write_text(json.dumps({**state(tmp_path), core.KEY_BILLING: billing}), encoding='utf-8')
+
+
+@PI_ONLY
+def test_end_event_books_held_entries(harness, joined, hook, tmp_path):
+    """R3: lines held at idle (open bracket) book at `end`: one whose bracket a probe closed since -> plan, the
+    still-open rest -> key."""
+    file = session_path(tmp_path, CHAT_A)
+    first, second = NOW - timedelta(minutes=10), NOW - timedelta(minutes=9)
+    lines = [chat((moment - PLAN_AT).total_seconds()) for moment in (first, second)]
+    with open(file, 'ab') as stream:
+        stream.write(''.join(json.dumps(line) + '\n' for line in lines).encode('utf-8'))
+    write_billing(tmp_path, {'openai': [[iso(first - timedelta(minutes=1)), 'plan']]})
+    call(hook, harness, tmp_path, 'idle')
+    held = state(tmp_path)[core.KEY_COST]
+    assert len(held[core.COST_HELD]) == 2 and held[core.COST_BY_DAY] == {}
+    assert state(tmp_path)[core.KEY_MODEL] == 'openai/gpt-5'
+    write_billing(tmp_path, {'openai': [[iso(first - timedelta(minutes=1)), 'plan'],
+                                        [iso(first + timedelta(seconds=30)), 'plan']]})
+    ended = NOW + timedelta(seconds=5)  # well under HOLD_MIN_S: `end` books what is held
+    call(hook, harness, tmp_path, 'end', now=ended)
+    data = state(tmp_path)
+    booked = data[core.KEY_COST]
+    assert booked[core.COST_PLAN_BY_PROVIDER] == {'openai': {first.strftime(core.PLAN_HOUR_FORMAT): bucket()}}
+    assert booked[core.COST_BY_MONTH_PROVIDER] == {'2026-10': {'openai': 0.5}}
+    assert core.COST_HELD not in booked and core.COST_HELD_CALL_AT not in booked
+    assert data[core.KEY_ENDED_AT] == stamp(ended)
+
+
+@PI_ONLY
+def test_end_pass_capped_writes_ended_at(harness, joined, hook, tmp_path, monkeypatch):
+    """I4, R3: `end`'s cost pass reads COST_READ_MAX // 8 bytes at most (read at call time): endedAt written, the
+    rest of a long backlog left for the session's next start."""
+    file = session_path(tmp_path, CHAT_A)
+    call(hook, harness, tmp_path, 'idle')  # the header parsed: the offset past it
+    lines = [json.dumps(entry(0.25, f'2026-10-06T19:3{number}:00.000Z')) + '\n' for number in range(5)]
+    assert len({len(line) for line in lines}) == 1
+    with open(file, 'ab') as stream:
+        stream.write(''.join(lines).encode('utf-8'))
+    real = cost.COST_READ_MAX
+    budget = line_starts(file)[1] + 2 * len(lines[0])  # header plus two lines
+    monkeypatch.setattr(cost, 'COST_READ_MAX', 8 * budget)
+    ended = NOW + timedelta(seconds=30)
+    call(hook, harness, tmp_path, 'end', now=ended)
+    data = state(tmp_path)
+    assert data[core.KEY_ENDED_AT] == stamp(ended) and sum(data[core.KEY_COST][core.COST_BY_DAY].values()) == 0.5
+    assert data[core.KEY_COST][core.COST_OFFSET] == file.stat().st_size - 3 * len(lines[0])
+    monkeypatch.setattr(cost, 'COST_READ_MAX', real)
+    call(hook, harness, tmp_path, 'start', now=ended + timedelta(minutes=1))  # resumed: the rest booked
+    call(hook, harness, tmp_path, 'idle', now=ended + timedelta(minutes=2))
+    assert sum(state(tmp_path)[core.KEY_COST][core.COST_BY_DAY].values()) == 1.25
+
+
 # -- spec D4: the hook lists Pi's process (pid, start) in the row's state ---------------------------------------------
 
 PID, OTHER_PID = 4242, 5151
@@ -1653,6 +2906,81 @@ def spend_entry(tmp_path, usd, chat=CHAT_A, provider='anthropic', model='claude-
 
 def spend_lines(answer) -> list[str]:
     return [line for line in answer['lines'] if 'paid spend' in line]
+
+
+@PI_ONLY
+def test_hook_plan_row_no_wind_down_line(harness, joined, hook, tmp_path):
+    spend_levels(tmp_path, openai=(95.0, 100.0))
+    spend_entry(tmp_path, 0.0, provider='openai', model='gpt-x')
+    call(hook, harness, tmp_path, 'idle')
+    write_billing(tmp_path, {'openai': [[iso(NOW), 'plan']]})
+    for event in ('start', 'turn', 'heartbeat', 'compact'):
+        assert not spend_lines(call(hook, harness, tmp_path, event)), event
+    for kind in ('unknown', 'key', 'broken'):
+        write_billing(tmp_path, {'openai': [[iso(NOW), 'plan'], [iso(NOW), kind]]})
+        assert spend_lines(call(hook, harness, tmp_path, 'turn')) == ["Pi paid spend at 95% of openai's cap: " + STOP]
+
+
+@PI_ONLY
+def test_hook_plan_billing_freshness_and_ties(harness, joined, hook, tmp_path):
+    spend_levels(tmp_path, openai=(95.0, 100.0))
+    spend_entry(tmp_path, 0.0, provider='openai')
+    call(hook, harness, tmp_path, 'idle')
+    for age in (61, -1):
+        write_billing(tmp_path, {'openai': [[iso(NOW - timedelta(seconds=age)), 'plan']]})
+        assert spend_lines(call(hook, harness, tmp_path, 'turn')), age
+    write_billing(tmp_path, {'openai': [[iso(NOW), 'key'], [iso(NOW), 'plan']]})
+    assert spend_lines(call(hook, harness, tmp_path, 'turn'))
+    write_billing(tmp_path, {'openai': [[iso(NOW), 'plan']]})
+    assert not spend_lines(call(hook, harness, tmp_path, 'turn'))
+
+
+@PI_ONLY
+def test_hook_plan_idle_keeps_limit_and_warns_on_dollars(harness, joined, hook, tmp_path):
+    spend_levels(tmp_path, openai=(95.0, 100.0))
+    spend_entry(tmp_path, 0.0, provider='openai')
+    call(hook, harness, tmp_path, 'idle')
+    write_billing(tmp_path, {'openai': [[iso(NOW - timedelta(hours=2)), 'plan']]})
+    assert cost.mark_plan_out(tmp_path / 'pi-state', 'openai', None, NOW)
+    answer = call(hook, harness, tmp_path, 'turn')
+    assert spend_lines(answer) and any('plan-clear' in line for line in answer['lines'])
+
+
+@pytest.mark.parametrize('damaged', [False, True])
+def test_plan_notice_names_sinter_command(tmp_path, damaged):
+    path = tmp_path / core.PLAN_STATE_FILE
+    if damaged:
+        path.write_text('{', encoding='utf-8')
+    else:
+        assert cost.mark_plan_out(tmp_path, 'openai-codex', None, NOW)
+    before = path.read_bytes()
+    _, text = cost.plan_notice(tmp_path, 'openai-codex', NOW)
+    assert '`sessions.py pi models plan-clear openai-codex`' in text
+    assert 'after access returns' in text.lower() and 'your terminal' in text
+    assert path.read_bytes() == before
+
+
+@PI_ONLY
+def test_hook_plan_out_line_once(harness, joined, hook, tmp_path):
+    root = tmp_path / 'pi-state'
+    spend_entry(tmp_path, 0.0, provider='openai')
+    call(hook, harness, tmp_path, 'idle')
+    write_billing(tmp_path, {'openai': [[iso(NOW), 'plan']]})
+    assert cost.mark_plan_out(root, 'openai', NOW + timedelta(minutes=1), NOW)
+    lines = call(hook, harness, tmp_path, 'start')['lines']
+    warnings = [line for line in lines if 'sessions.py pi models plan-clear openai' in line]
+    assert len(warnings) == 1 and 'UTC' in warnings[0] and '20:01:00' in warnings[0]
+    mark = cost.plan_out(root, 'openai', NOW)
+    assert 'plan-out:openai:' + mark['since'] in state(tmp_path)[core.KEY_NOTIFIED]
+    for event in ('turn', 'start', 'heartbeat', 'compact'):
+        assert warnings[0] not in call(hook, harness, tmp_path, event)['lines']
+    later = NOW + timedelta(minutes=2)
+    assert cost.mark_plan_out(root, 'openai', None, later)
+    write_billing(tmp_path, {'openai': [[iso(later), 'unknown']]})
+    assert not any('plan-clear' in line for line in call(hook, harness, tmp_path, 'turn', now=later)['lines'])
+    write_billing(tmp_path, {'openai': [[iso(later), 'plan']]})
+    assert any('until cleared' in line for line in call(hook, harness, tmp_path, 'turn', now=later)['lines'])
+    assert not any('plan-clear' in line for line in call(hook, harness, tmp_path, 'turn', now=later)['lines'])
 
 
 @PI_ONLY

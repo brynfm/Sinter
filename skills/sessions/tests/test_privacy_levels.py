@@ -321,6 +321,29 @@ def _models(provider_entry):
     return {'providers': {'lab': provider_entry}}
 
 
+def test_destination_fields_differ_by_billing():
+    key = privacy.DestinationFields('pi', 'openai', 'https://example.org', 'api', (), 'same-account')
+    plan = key._replace(billing='plan')
+    assert key.billing == 'key' and key != plan
+    assert key.account == plan.account == 'same-account'
+
+
+def test_stored_trust_without_billing_never_plan():
+    assert privacy.billing_applies(None, 'key') is True
+    assert privacy.billing_applies(None, 'plan') is False
+    for stored in ('key', 'plan'):
+        for billing in ('key', 'plan'):
+            assert privacy.billing_applies(stored, billing) is (stored == billing)
+
+
+@pytest.mark.parametrize('bad', ['unknown', 'other', '', 'KEY', 'plan ', False, 1, [], {}])
+def test_invalid_billing_never_matches(bad):
+    for other in (bad, None, 'key', 'plan'):
+        assert privacy.billing_applies(bad, other) is False
+        assert privacy.billing_applies(other, bad) is False
+    assert privacy.billing_applies('key', None) is False
+
+
 def test_resolve_fields_model_override_wins():
     models = _models({'baseUrl': 'http://127.0.0.1:8080/v1', 'api': 'openai-completions', 'apiKey': 'K',
                       'models': [{'id': 'm1', 'baseUrl': 'https://far.example.com/v1', 'api': 'other', 'name': 'M'},

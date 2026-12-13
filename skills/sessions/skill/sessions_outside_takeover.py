@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import outside_hook_core as core
 import outside_hook_process as process
 import sessions_outside_rows as outside_rows
 import sessions_store as store
@@ -100,8 +101,11 @@ def take_over(conn: Connection, folder: Path, project: Path, holder: dict, own: 
              or (isinstance(granted, str) and start.get('by') == 'grant' and start.get('grant') == granted)]
     store.write_session(conn, {**holder, 'name': None, 'starts': [start for start in starts if start not in moved],
                                'status': None, 'updatedAt': stamp}, stamp)
+    # A closed sibling stays with the old owner. Never let its departure make a title-only start unique.
+    moved = _resolved_starts(conn, old_row, moved)
+    prior = _resolved_starts(conn, new_row, own.get('starts') or [])
     store.write_session(conn, {**own, 'name': name, 'pid': None, 'procStart': None, 'cwd': str(project),
-                               'starts': [*(own.get('starts') or []), *moved],
+                               'starts': [*prior, *moved],
                                'status': holder.get('status') or own.get('status'), 'updatedAt': stamp}, stamp)
     if data is not None:
         _write_coordinator(conn, data, old_row, new_row, name, stamp)
@@ -116,6 +120,18 @@ def take_over(conn: Connection, folder: Path, project: Path, holder: dict, own: 
     if not outside_rows.write_bound(folder, old_row, project, None, check=lambda state: may_take(state, new_row)):
         raise NameBound(bound_text)
     return cleared
+
+
+def _resolved_starts(conn: Connection, row: str, starts: list[dict]) -> list[dict]:
+    """Pin each start under its original owner before the two job lists merge. Unverified starts stay at 0."""
+    if not starts:
+        return []
+    key = store.key_of(conn, row)
+    if key is None:
+        return [{**s, 'piJob': 0} for s in starts]
+    with store.classified(conn.path):
+        ids = core.pi_start_ids(conn, key, [(' '.join(s['task'].split()), s.get('piJob')) for s in starts])
+    return [{**s, 'piJob': job} for s, job in zip(starts, ids)]
 
 
 def _repoint_waits(conn: Connection, old_id: str, new_id: str) -> None:

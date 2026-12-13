@@ -15,6 +15,7 @@ import sessions  # noqa: E402
 import sessions_busy  # noqa: E402
 import sessions_coordination  # noqa: E402
 import sessions_directory  # noqa: E402
+import sessions_pi_billing  # noqa: E402
 import sessions_pi_identity  # noqa: E402
 import sessions_pi_models  # noqa: E402
 import sessions_pi_server  # noqa: E402
@@ -74,6 +75,7 @@ def pi_state_in_the_temp_folder(tmp_path, monkeypatch):
     monkeypatch.setattr(sessions_pi_identity, '_job_member_pids', lambda: [])
     monkeypatch.setattr(sessions_pi_identity, '_runner_mark_at', lambda pid: False)
     monkeypatch.setattr(sessions_pi_models, 'PI_PROBE', _pi_probe)
+    monkeypatch.setattr(sessions_pi_billing, 'BILLING_PROBE', _billing_probe)
 
 
 def _pi_probe(argv):
@@ -82,6 +84,12 @@ def _pi_probe(argv):
     if argv[:2] == ['auth', 'check']:
         return 0, '{"status": "ready", "authType": "api_key"}'
     return 1, 'no real Pi in tests'
+
+
+def _billing_probe(argv):
+    """Never real Pi (j484 I3): `pi session billing`'s probe answers not ready, so the verb records unknown. A test
+    that needs other answers sets its own."""
+    return 0, '{"status": "missing"}'
 
 
 def pytest_configure(config):

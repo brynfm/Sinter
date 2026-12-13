@@ -13,6 +13,13 @@ export const JOIN_TIMEOUT_MS = 630_000;
 // seconds, not a join's time; this is the backstop, so a stuck run never holds the one slot
 export const LEASE_TIMEOUT_MS = 60_000;
 const LEASE_SHOWN_ENV = "SINTER_PI_LEASE_SHOWN"; // comma-joined keys of the lease lines shown: survives a reload, as MARK_ENV
+// the same for the billing verb's lines. "Once" = once per Pi process tree: a child Pi (nested session, worker run from
+// the agent's shell) inherits the env and never shows a line shown here; `/new` in this process shows none again
+const BILLING_SHOWN_ENV = "SINTER_PI_BILLING_SHOWN";
+// sessions_pi_state.PLAN_PROVIDERS: providers whose login can bill to a plan (a test pins the copy)
+export const PLAN_PROVIDERS = ["openai", "openai-codex"];
+// index.ts HEARTBEAT_MS (a test pins it; board.ts cannot import index.ts): a plan provider's turn_end probe spacing (R1)
+export const BILLING_HEARTBEAT_MS = 60_000;
 const OUTPUT_CAP = 262_144; // bytes kept of each stream: a briefing is a few KB
 const KILL_GRACE_MS = 2_000;
 const NOT_SET_UP = "Sinter: /sinter-join is not set up here: run `python sinter.py install --apply`, then restart Pi.";
@@ -344,6 +351,20 @@ function parseLease(result: SpawnResult): LeaseAnswer | undefined {
   }
 }
 
+// A verb's line, once per key: `envName` holds the keys shown (comma-joined; survives a reload, as MARK_ENV). A failed
+// send marks nothing: the next answer with that key tries again.
+function showOnce(pi: ExtensionAPI, link: BoardLink, envName: string, line: string | null, key: string | null): void {
+  if (line === null || key === null) return;
+  const shown = (process.env[envName] ?? "").split(",").filter((one) => one !== "");
+  if (shown.includes(key)) return;
+  try {
+    pi.sendMessage({ customType: link.customType, content: line, display: true }, { deliverAs: "nextTurn" });
+    process.env[envName] = [...shown, key].join(",");
+  } catch {
+    // not sent, not marked
+  }
+}
+
 // D6 plumbing: `pi session lease --provider P` keeps a local model server up while this session uses it. Async (never
 // holds a turn), one run at a time with one queued (latest wins), every failure silent: only the verb's `line` is shown,
 // once per key, only for the provider in use. Works without a UI (print and RPC sessions use local servers too). Every
@@ -354,18 +375,7 @@ export function registerLease(pi: ExtensionAPI, config: Config, link: BoardLink,
   let running = false;
   let queued: { ctx: CommandContext; provider: string } | undefined;
   let current: string | undefined; // the provider the session named last: an answer for another one shows nothing
-
-  const show = (answer: LeaseAnswer): void => {
-    if (answer.line === null || answer.key === null) return;
-    const shown = (process.env[LEASE_SHOWN_ENV] ?? "").split(",").filter((key) => key !== "");
-    if (shown.includes(answer.key)) return;
-    try {
-      pi.sendMessage({ customType: link.customType, content: answer.line, display: true }, { deliverAs: "nextTurn" });
-      process.env[LEASE_SHOWN_ENV] = [...shown, answer.key].join(",");
-    } catch {
-      // not sent, not marked: the next answer tries again
-    }
-  };
+  const show = (answer: LeaseAnswer): void => showOnce(pi, link, LEASE_SHOWN_ENV, answer.line, answer.key);
 
   const run = async (ctx: CommandContext, provider: string): Promise<void> => {
     running = true;
@@ -416,11 +426,129 @@ export function registerLease(pi: ExtensionAPI, config: Config, link: BoardLink,
   });
 }
 
+// D4: what the billing verb said that the extension uses; the verb itself records the kind in the state file
+type BillingAnswer = { line: string | null; key: string | null };
+
+// Exit 0 and one JSON line (the last non-empty) with a string `kind`; anything else = no answer (silent)
+function parseBilling(result: SpawnResult): BillingAnswer | undefined {
+  if (result.status !== 0 || result.error !== undefined) return undefined;
+  const text = linesOf(result.stdout).pop();
+  if (text === undefined) return undefined;
+  try {
+    const value: unknown = JSON.parse(text);
+    if (typeof value !== "object" || value === null) return undefined;
+    const answer = value as Record<string, unknown>;
+    if (typeof answer.kind !== "string") return undefined;
+    return {
+      line: typeof answer.line === "string" && answer.line !== "" ? answer.line : null,
+      key: typeof answer.key === "string" && answer.key !== "" ? answer.key : null,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+// model_select's previousModel, read defensively as providerIn
+function previousProviderIn(event: unknown): string | undefined {
+  try {
+    const model = typeof event === "object" && event !== null ? (event as { previousModel?: unknown }).previousModel : undefined;
+    return providerOf(model);
+  } catch {
+    return undefined;
+  }
+}
+
+function isPlanProvider(provider: string | undefined): provider is string {
+  return provider !== undefined && PLAN_PROVIDERS.includes(provider);
+}
+
+// D4 plumbing (R1, I1): `pi session billing --provider P` records how P bills now in the session's state file. Every
+// provider: session start and each model switch. A plan provider also: each run start and settle; turn_end once
+// `heartbeatMs` passed since its last probe (a long run); once more when the session switches away from it (closing
+// bracket). Async (never holds a turn); per provider one running and one queued (latest wins within that provider: one
+// provider's probe never waits behind another's); every failure silent: only the verb's `line` shows, once per key.
+// Timeout = the lease's (spec D4). `timeoutMs`, `heartbeatMs`: a test passes short ones.
+export function registerBilling(
+  pi: ExtensionAPI,
+  config: Config,
+  link: BoardLink,
+  timeoutMs = LEASE_TIMEOUT_MS,
+  heartbeatMs = BILLING_HEARTBEAT_MS,
+): void {
+  if (config.sessions === null) return;
+  const running = new Set<string>();
+  const queued = new Map<string, CommandContext>(); // provider -> the ctx of its one queued probe
+  const lastProbe = new Map<string, number>(); // provider -> Date.now() at its last probe's launch, a failed one too
+  let current: string | undefined; // the provider the session named last
+
+  const run = async (ctx: CommandContext, provider: string): Promise<void> => {
+    running.add(provider);
+    lastProbe.set(provider, Date.now());
+    try {
+      const result = await spawnSessions(config, ctx, ["pi", "session", "billing", "--provider", provider], timeoutMs);
+      const answer = parseBilling(result);
+      if (answer !== undefined) showOnce(pi, link, BILLING_SHOWN_ENV, answer.line, answer.key);
+    } catch {
+      // silent: the next probe tries again
+    } finally {
+      running.delete(provider);
+      const next = queued.get(provider);
+      queued.delete(provider);
+      if (next !== undefined) void run(next, provider);
+    }
+  };
+
+  const probe = (ctx: unknown, provider: string | undefined): void => {
+    if (provider === undefined || typeof ctx !== "object" || ctx === null) return; // no context: no session to probe for
+    const context = ctx as CommandContext;
+    if (running.has(provider)) queued.set(provider, context);
+    else void run(context, provider);
+  };
+
+  const name = (provider: string | undefined): void => {
+    if (provider !== undefined) current = provider;
+  };
+
+  pi.on("session_start", (_event, ctx) => {
+    const provider = providerIn(ctx);
+    name(provider);
+    probe(ctx, provider);
+  });
+
+  pi.on("model_select", (event, ctx) => {
+    const provider = providerIn(event) ?? providerIn(ctx);
+    const previous = previousProviderIn(event) ?? current;
+    name(provider);
+    if (isPlanProvider(previous) && previous !== provider) probe(ctx, previous); // closes the old provider's plan span
+    probe(ctx, provider);
+  });
+
+  pi.on("before_agent_start", (_event, ctx) => {
+    const provider = providerIn(ctx);
+    name(provider);
+    if (isPlanProvider(provider)) probe(ctx, provider);
+    return undefined;
+  });
+
+  pi.on("agent_settled", (_event, ctx) => {
+    const provider = providerIn(ctx) ?? current;
+    if (isPlanProvider(provider)) probe(ctx, provider);
+  });
+
+  pi.on("turn_end", (_event, ctx) => {
+    const provider = providerIn(ctx) ?? current;
+    if (!isPlanProvider(provider)) return;
+    const last = lastProbe.get(provider);
+    if (last === undefined || Date.now() - last >= heartbeatMs) probe(ctx, provider);
+  });
+}
+
 // config undefined: the hook cannot run, index.ts says so at session start; only the join command (which says so) is registered
 export function registerBoard(pi: ExtensionAPI, config: Config | undefined, link: BoardLink): void {
   registerJoin(pi, config, link);
   if (config === undefined) return;
   registerLease(pi, config, link);
+  registerBilling(pi, config, link);
   let running = false; // a run is in progress: a message steers it, else it waits for the next turn
 
   pi.on("before_agent_start", () => {

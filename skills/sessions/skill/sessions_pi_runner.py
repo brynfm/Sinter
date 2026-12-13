@@ -1,11 +1,8 @@
-"""Pi runner (j240 spec D2 spawn + run loop, D3 flags): a detached process that drives headless Pi rounds in a run's
-clone, counts cost live from Pi's JSON events, stops at the caps, runs the run's tests, commits on a pass, resumes Pi
-on a failure, and ends by ending its own Job Object. No model, no sessions.py verb.
+"""Pi runner (j240 D2/D3). `pi run` calls launch (--launch STATE RUN), which starts --run STATE RUN detached and
+exits. The runner holds the worker mark (sessions_pi_identity) and a kill-on-close Job Object (sessions_pi_job).
+Pi, its tools and tests inherit both. Each round checks plan limits before authentication and Pi launch, counts
+cost from JSON events, stops at caps, runs tests and commits on a pass or resumes Pi on failure.
 
-Start: `pi run` calls `launch` -> `python sessions_pi_runner.py --launch STATE RUN` (no window) starts `--run STATE RUN`
-detached and exits, so no Claude, Bash or sessions.py waiter is in the runner's chain. The runner holds the worker
-mark (sessions_pi_identity), then assigns itself to a kill-on-close Job Object (sessions_pi_job): Pi, its tools and the
-test command inherit both.
 Record keys it reads (pi run writes them before launch): `job`, `project`, `title` (job title), `model` (model-list
 name), `piModel` (Pi's provider/id), `provider`, `thinking`, `tier`, `clone`, `brief` (copy outside the clone),
 `test` (command), `readOnly`; optional `session` (Pi session id, else `sinter-<run>`), `sessionDir` (else
@@ -89,10 +86,14 @@ PI_ABORTED = 'Pi aborted the round (agent_settled.aborted)'
 PI_STOP_REASON = 'Pi ended the round with stopReason {reason}'
 PI_UNSETTLED = "Pi's event stream ended without agent_settled"
 NO_BUDGET = 'models.json has no budget for {provider}'
+SPEND_UNVERIFIED = ('Cannot verify monthly spend before starting a paid Pi round. '
+                    'Check spend with sessions.py pi models and retry.')
 TESTS_FAILED = 'tests failed after {rounds} round(s) (exit {code}): {path}'
 NO_CHANGES = 'tests passed; nothing changed to commit'
 GIT_FAILED = 'git {verb} failed: {detail}'
 RUNNER_ERROR = 'runner error: {detail}'
+LOGIN_CHANGED = 'login-changed: {detail}'  # R12: Pi's login now bills another way than the run's entry
+LOGIN_CHECK_FAILED = 'login-check-failed: {detail}'  # R12/M5: no ready answer: fail closed
 FIX_PROMPT = '''The runner ran the tests after your last round: they failed (exit {code}). Their last {lines} lines:
 
 ```text
@@ -281,9 +282,15 @@ def round_status(tally: Tally) -> tuple[str, str]:
     return 'ok', ''
 
 
-def api_billed(provider: str, models: Models) -> bool:
-    """An API provider bills per token (D1): a zero cost with tokens = catalog miss. A local one never spends (D5)."""
-    return provider not in models.local
+def api_billed(provider: str, models: Models, billing: str = 'key') -> bool:
+    """An API provider bills per token (D1): a zero cost with tokens = catalog miss. A local one never spends (D5), nor
+    a plan login (j484 D3)."""
+    return billing != 'plan' and provider not in models.local
+
+
+def run_budget(budget: Budget, billing: str) -> Budget:
+    """The caps a run applies: a plan run bills no dollars (j484 D3), so its count caps alone."""
+    return dataclasses.replace(budget, monthly_usd=None, max_run_usd=None) if billing == 'plan' else budget
 
 
 def cap_hit(tally: Tally, budget: Budget, provider_other: float, started: float, now: float,
@@ -379,10 +386,10 @@ class _Runner:
         self.record: dict[str, Any] = {}
         self.tally = Tally()
         self.budget: Budget | None = None
-        self.billed = True  # api_billed of the run's provider, set by loop()
+        self.billed, self.local, self.billing = True, False, 'key'  # the run's provider and billing, set by loop()
         self.provider_other = 0.0
         self.started = time.monotonic()
-        self.session_base = 0.0
+        self.session_base: float | None = None
         self.report_text = ''
         self.env = worker_env(os.environ, run, state)
         self.preexec = die_with_runner()
@@ -427,14 +434,23 @@ class _Runner:
         return {'session': f'sinter-{self.run}', 'sessionDir': str(self.state / 'sessions')}
 
     def ledger_fields(self) -> dict[str, Any]:
-        return {key: self.record.get(key) for key in ('job', 'project', 'model', 'provider', 'tier')}
+        fields = {key: self.record.get(key) for key in ('job', 'project', 'model', 'provider', 'tier')}
+        return {**fields, 'billing': 'plan'} if self.record.get('billing') == 'plan' else fields  # R9
 
     def budget_start(self) -> tuple[str, str] | None:
         """Before the first round: the provider's budget (none -> its failure), the clock, spend and caps."""
         provider, models = str(self.record.get('provider')), load_models(self.state)
-        self.budget, self.billed = models.budgets.get(provider), api_billed(provider, models)
-        if self.budget is None:
+        self.billing = str(self.record.get('billing') or 'key')  # the record's snapshot, never models.json
+        self.billed, self.local = api_billed(provider, models, self.billing), provider in models.local
+        budget = models.budgets.get(provider)
+        if budget is None:
             return 'failed', NO_BUDGET.format(provider=provider)
+        if self.billing == 'plan':
+            try:
+                sessions_pi_models.require_plan_caps(str(self.record.get('model')), provider, budget)
+            except Refusal as error:
+                return 'failed', str(error)
+        self.budget = run_budget(budget, self.billing)
         self.started = time.monotonic()
         self.session_base = self.session_cost()
         self.refresh_spend()
@@ -462,15 +478,18 @@ class _Runner:
 
     # -- caps and the stop file
 
+    def other_spend(self, now: datetime) -> float:
+        """Exclude this run's saved cost. The cap check adds its in-memory tally once."""
+        others = [view for view in runs(self.state) if view.run != self.run]
+        return sessions_pi_spend.month_spend(self.state, str(self.record.get('provider')), now, views=others).total
+
     def refresh_spend(self) -> None:
         """The provider's month spend without this run (its record left out as read: M5.5) plus Pi sessions' (j402 D3);
         then the level file. A read that fails (another run's record locked past the retries: N4) keeps the last
         value."""
         now = datetime.now(timezone.utc)
         try:
-            others = [view for view in runs(self.state) if view.run != self.run]
-            self.provider_other = sessions_pi_spend.month_spend(self.state, str(self.record.get('provider')), now,
-                                                                views=others).total
+            self.provider_other = self.other_spend(now)
         except OSError:
             pass
         try:
@@ -518,30 +537,71 @@ class _Runner:
         """Pi's stderr: appended to `<run>.pi.txt`."""
         return open(self.file('pi.txt'), 'ab')
 
+    def auth_probe(self, argv: list[str]) -> tuple[int, str]:
+        """`pi <argv>` in Pi's own env: (exit code, stdout, else stderr). A hang or start failure = no answer."""
+        try:
+            done = subprocess.run([*_pi_entry(), *argv], env=self.pi_env(), stdin=subprocess.DEVNULL, capture_output=True,
+                                  text=True, encoding='utf-8', errors='replace',
+                                  timeout=sessions_pi_models.PROBE_SECONDS, creationflags=_NO_WINDOW)
+        except (OSError, subprocess.SubprocessError) as error:
+            return 127, str(error)
+        return done.returncode, done.stdout or done.stderr
+
+    def login_check(self) -> None:
+        """R11: Pi's login still bills as the run's entry says, at every round start; else _Ended (R12)."""
+        try:
+            sessions_pi_models.auth_check(str(self.record.get('provider')), None, self.billing,
+                                          str(self.record.get('model')), probe=self.auth_probe)
+        except sessions_pi_models.LoginMismatch as error:
+            raise _Ended('stopped', LOGIN_CHANGED.format(detail=_cut(str(error)))) from None
+        except sessions_pi_models.LoginNotReady as error:
+            raise _Ended('stopped', LOGIN_CHECK_FAILED.format(detail=_cut(str(error)))) from None
+
+    def check_plan_limit(self, env: dict[str, str] | None = None) -> None:
+        if self.billing == 'plan':
+            provider = str(self.record.get('provider'))
+            if not sessions_pi_models.native_plan_route(provider, self.env if env is None else env):
+                raise _Ended('stopped', sessions_pi_models.PLAN_ROUTE_UNVERIFIED)
+            notice = cost.plan_notice(self.state, provider, datetime.now(timezone.utc))
+            if notice is not None:
+                raise _Ended('stopped', notice[1])
+
     def pi_round(self, resume: bool, prompt: Path) -> None:
         self.guard_private()
         missing = [str(path) for path in self.pi_files() if not path.is_file()]
         if missing:
             raise _Ended('failed', PI_FILES_MISSING.format(paths=', '.join(missing)))
+        if not self.local:
+            self.check_plan_limit()
+            self.login_check()
         cwd = self.pi_cwd()
         write_guard_config(self.state, self.run, sys.executable, cwd, Path(self.record['brief']),
                            self.guard_private_file())
-        self.record['rounds'] = int(self.record.get('rounds') or 0) + 1
-        self.write_live()
         tally = self.tally
         tally.settled, tally.aborted, tally.stop_reason, tally.guard_failures_in_row = False, False, None, 0
         tally.last_event_at = time.monotonic()
         argv = [*_pi_entry(), *pi_argv(self.record, resume, prompt)]
         with self.error_sink() as errors:
-            process = subprocess.Popen(argv, cwd=cwd, env=self.pi_env(), stdin=subprocess.DEVNULL,
+            env = self.pi_env()
+            self.check_plan_limit(env)
+            if self.billed and self.budget is not None and self.budget.monthly_usd is not None:
+                # A new paid round needs a successful read after login and setup, even on resume.
+                try:
+                    self.provider_other = self.other_spend(datetime.now(timezone.utc))
+                except OSError:
+                    raise _Ended('stopped', SPEND_UNVERIFIED) from None
+            self.check(time.monotonic(), idle=False)  # the refresh can also consume the last seconds
+            process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
                                        stdout=subprocess.PIPE, stderr=errors, creationflags=_NO_WINDOW, preexec_fn=self.preexec)
-        try:
-            self.read_events(process)
-        except BaseException:
-            _kill(process)
-            raise
-        finally:
-            self.save_report()
+            try:
+                self.record['rounds'] = int(self.record.get('rounds') or 0) + 1
+                self.write_live()
+                self.read_events(process)
+            except BaseException:
+                _kill(process)
+                raise
+            finally:
+                self.save_report()
         self.record['piExit'] = process.returncode
         status, reason = round_status(tally)
         if status != 'ok':
@@ -635,10 +695,10 @@ class _Runner:
         ended, and reconcile writes that line."""
         with contextlib.suppress(Exception):
             self.save_report()
-        try:
-            session = max(0.0, self.session_cost() - self.session_base)
-        except OSError:
-            session = 0.0
+        session = 0.0  # before a successful baseline, a resumed session's entire history may be older work
+        if self.session_base is not None:
+            with contextlib.suppress(OSError):
+                session = max(0.0, self.session_cost() - self.session_base)
         cost = max(self.tally.cost, session)
         self.record.update({'state': status, 'reason': reason, 'ended': _stamp(), 'turns': self.tally.turns,
                             'tokens': dict(self.tally.tokens), 'costUsd': cost,

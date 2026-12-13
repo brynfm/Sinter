@@ -991,6 +991,8 @@ def write_session(conn: Connection, payload: Mapping, stamp: str, previous_id: s
             if theirs is not None and theirs != key:
                 _merge(conn, theirs, key, stamp, carried_asks)
         extra = {name: value for name, value in payload.items() if name not in _PAYLOAD_KEYS}
+        if conversation_id.startswith('pi-') and any('piJob' in s for s in payload.get('starts') or []):
+            extra['piStartJobs'] = [s.get('piJob') for s in payload['starts']]
         done = _queue_ids(payload.get('queueDone') or [])
         conn.execute('UPDATE sessions SET has_file = 1, note = ?, name = ?, pid = ?, proc_start = ?, cwd = ?, '
                      'updated_at = ?, ask_last = ?, queue_done = ?, extra = ? WHERE id = ?',
@@ -1117,6 +1119,12 @@ def read_sessions(conn: Connection) -> list[dict]:
             'askLast': row['ask_last'],
             **(json.loads(row['extra']) if row['extra'] else {}),
         })
+        if row['conversation_id'].startswith('pi-') and 'piStartJobs' in payloads[-1]:
+            import outside_hook_core as core
+            payloads[-1].pop('piStartJobs')
+            items = payloads[-1]['starts']
+            ids = core.pi_start_jobs(row['extra'], [s['day'] for s in items])
+            payloads[-1]['starts'] = [s if job is None else {**s, 'piJob': job} for s, job in zip(items, ids)]
     return payloads
 
 

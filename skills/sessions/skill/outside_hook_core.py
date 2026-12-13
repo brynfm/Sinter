@@ -36,7 +36,7 @@ KEY_PROJECT = 'project'  # project root the row is on the board of; a file namin
 KEY_SEEN_AT = 'seenAt'  # STAMP_FORMAT: the hook's last call
 KEY_BUSY = 'busy'
 KEY_MODEL = 'model'  # Pi's provider/id
-KEY_COST = 'cost'  # {COST_OFFSET, COST_BY_DAY, COST_BY_MONTH_PROVIDER} (D8)
+KEY_COST = 'cost'  # {COST_OFFSET, COST_BY_DAY, COST_BY_MONTH_PROVIDER} (D8) + j484 D5's plan and held keys
 KEY_NOTIFIED = 'notified'  # notify keys already shown: kept_keys trims them
 KEY_SUCCESSOR = 'successor'  # row id of the session file that took this one over (D3)
 KEY_ENDED_AT = 'endedAt'  # STAMP_FORMAT: the session shut down (D3)
@@ -48,8 +48,11 @@ KEY_EXTENSION_MARK = 'extensionMark'
 KEY_NO_EXTENSION_AT = 'noExtensionAt'  # STAMP_FORMAT: sessions.py refused a caller without the matching mark
 # [{PROCESS_PID, PROCESS_START, PROCESS_VIEW}]: the Pi processes on the row, the hook only (spec D4)
 KEY_PROCESSES = 'processes'
+KEY_BILLING = 'billing'  # provider -> [[stamp, kind], ...], @provider -> {pending id: stamp} while probing (D4)
+KEY_SELECTION_OWNER = 'selectionOwner'  # Pi start only. A heartbeat may repair extensionMark, never this generation.
 STATE_KEYS = (KEY_PROJECT, KEY_SEEN_AT, KEY_BUSY, KEY_MODEL, KEY_COST, KEY_NOTIFIED, KEY_SUCCESSOR, KEY_ENDED_AT,
-              KEY_BOUND, KEY_WAKES, KEY_EXTENSION_SEEN_AT, KEY_EXTENSION_MARK, KEY_NO_EXTENSION_AT, KEY_PROCESSES)
+              KEY_BOUND, KEY_WAKES, KEY_EXTENSION_SEEN_AT, KEY_EXTENSION_MARK, KEY_NO_EXTENSION_AT, KEY_PROCESSES,
+              KEY_BILLING, KEY_SELECTION_OWNER)
 PI_MARK_ENV = 'SINTER_PI_MARK'  # sinter-session index.ts sets it at load (random hex): Pi's shells and the hook inherit it
 PI_PID_ENV = 'SINTER_PI_PID'  # sinter-session index.ts sets it at load: Pi's own pid, for the hook and Pi's shells
 
@@ -69,8 +72,15 @@ COST_BY_DAY = 'byDay'  # {date: usd}
 COST_BY_MONTH_PROVIDER = 'byMonthProvider'  # {month: {provider: usd}}
 COST_DAY_FORMAT = '%Y-%m-%d'  # COST_BY_DAY keys: local calendar day
 COST_MONTH_FORMAT = '%Y-%m'  # COST_BY_MONTH_PROVIDER keys: local calendar month
+COST_PLAN_BY_PROVIDER = 'planByProvider'  # {provider: {hour: {input, output, cacheRead, cacheWrite, cost}}}: no USD
+PLAN_HOUR_FORMAT = '%Y-%m-%dT%H'  # COST_PLAN_BY_PROVIDER keys: UTC hour (j484 D5)
+PLAN_KEEP_HOURS = 192  # 8 days: older plan buckets pruned
+COST_HELD = 'held'  # [offset, provider, optional hold stamp, optional unpaid tool indexes] per line (R2)
+COST_HELD_CALL_AT = 'heldCallAt'  # UTC ISO ms: `now` of the call holding the oldest held line (R2)
+COST_HELD_EVIDENCE = 'heldEvidence'  # bounded probe history for unresolved held offsets only (D4/D5)
 STAMP_FORMAT = '%Y-%m-%dT%H:%M:%SZ'  # sessions_base.STAMP_FORMAT
 SESSIONS_FOLDER = 'sessions'
+PLAN_STATE_FILE = 'plan-state.json'  # j484: per-provider plan limit marks under one lock in the Pi state root
 SPEND_LEVEL_FILE = 'spend-level.json'  # in the pi state root: sessions_pi_spend writes, the Pi hook reads (j402 D2)
 WAKE_SUFFIX = '.wake'  # <pi state>/sessions/<row id>.wake, empty: the row's wake (spec D4; ruling T4c-a)
 SCRATCH_FOLDER = 'sinter-pi'  # under the OS temp folder: a bound Pi row's second write root (Pi spec D6)
@@ -444,11 +454,52 @@ def binding_in(conn: sqlite3.Connection, row: str, harness: str) -> Binding | No
     return Binding(found[1], found[0])
 
 
+def pi_start_jobs(extra: str | None, days: list[str]) -> list[int | None]:
+    """Ids by start position. None is historical, 0 unverified. One grant start per job per day."""
+    invalid: list[int | None] = [0] * len(days)
+    try:
+        data = json.loads(extra or '{}', object_pairs_hook=lambda pairs: dict(pairs)
+                          if len(dict(pairs)) == len(pairs) else None)
+    except (TypeError, ValueError, RecursionError):
+        return invalid
+    if not isinstance(data, dict):
+        return invalid
+    if 'piStartJobs' not in data:
+        return [None] * len(days)
+    ids = data['piStartJobs']
+    if not isinstance(ids, list) or len(ids) != len(days):
+        return invalid
+    seen: set[tuple[str, int]] = set()
+    for day, job in zip(days, ids):
+        if job is None or (type(job) is int and job == 0):
+            continue
+        if type(job) is not int or job < 1 or (day, job) in seen:
+            return invalid
+        seen.add((day, job))
+    return ids
+
+
+def pi_start_ids(conn: sqlite3.Connection, owner: int, starts: list[tuple[str, int | None]]) -> list[int]:
+    """Typed starts match by id alone. A historical title/handle must be unique even among closed siblings."""
+    candidates: dict[str, set[int]] = {task: set() for task, job in starts if job is None}
+    if not starts:
+        return []
+    active = set()
+    for number, title, current, aside in conn.execute('SELECT id, title, current, set_aside FROM jobs WHERE owner = ?',
+                                                       (owner,)):
+        if current or aside is not None:
+            active.add(number)
+        for name in (f'j{number}', ' '.join(title.split())):
+            if name in candidates:
+                candidates[name].add(number)
+    legacy = {task: next(iter(ids)) for task, ids in candidates.items() if len(ids) == 1}
+    resolved = (job if job is not None else legacy.get(task, 0) for task, job in starts)
+    return [job if job in active else 0 for job in resolved]
+
+
 def pending_in(conn: sqlite3.Connection, bound: Binding, row: str, now: datetime) -> list[tuple[str, str]]:
-    """Notify keys and kinds: `briefing:<name>` (briefing); `message:<outbox id>` per unread message and `job:<id>` per
-    open unstarted job (new); at most one `grant:<stamp>:j<id>` (work): the row's grant with clearance left on an open
-    day not paused, for the first open unstarted job it clears (its named jobs in order, else the row's oldest).
-    Started = a start today under the job's line, as go judges it, or the row's current job."""
+    """Notify keys for the briefing, unread messages, open unstarted jobs and the first job the grant clears
+    (named order, else oldest). Skip the current job and today's starts by Pi job id or Antigravity title."""
     keys = [(f'briefing:{bound.name}', 'briefing')]
     keys += [(f'message:{found[0]}', 'new') for found in conn.execute(
         'SELECT id FROM outbox WHERE to_name = ? AND read_at IS NULL ORDER BY id', (bound.name,))]
@@ -456,12 +507,20 @@ def pending_in(conn: sqlite3.Connection, bound: Binding, row: str, now: datetime
     found_day = data.get('day')
     day: dict[str, Any] = found_day if isinstance(found_day, dict) else {}
     day_id = day.get('id') if parse_stamp(day.get('id')) is not None else None
-    started = {found[0] for found in conn.execute('SELECT task FROM starts WHERE session = ? AND day = ?',
-                                                  (bound.row, day_id or ''))}
     jobs = {found[0]: (found[1] or f'j{found[0]}', found[2]) for found in conn.execute(
         f'SELECT id, title, current FROM jobs WHERE owner = ? AND closed_at IS NULL AND {_VISIBLE_JOB} ORDER BY id',
         (bound.row,))}
-    unstarted = [number for number, (line, current) in jobs.items() if not current and line not in started]
+    if row.startswith(PI_PREFIX):
+        extra = conn.execute('SELECT extra FROM sessions WHERE id = ?', (bound.row,)).fetchone()[0]
+        starts = conn.execute('SELECT day, task FROM starts WHERE session = ? ORDER BY position', (bound.row,)).fetchall()
+        typed = pi_start_jobs(extra, [day for day, _ in starts])
+        ids = set(pi_start_ids(conn, bound.row, [(' '.join(task.split()), job) for (date, task), job in zip(starts, typed)
+                                                 if date == (day_id or '')]))
+        unstarted = [number for number, (_, current) in jobs.items() if not current and number not in ids]
+    else:
+        started = {s[0] for s in conn.execute('SELECT task FROM starts WHERE session = ? AND day = ?',
+                                             (bound.row, day_id or ''))}
+        unstarted = [number for number, (line, current) in jobs.items() if not current and line not in started]
     keys += [(f'job:{number}', 'new') for number in unstarted]
     if day_id is None or _text(day.get('closed')) or paused(day, now):
         return keys

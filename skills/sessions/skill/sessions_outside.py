@@ -102,7 +102,8 @@ class Harness:
     # coordinator checks; None: cwd's project root
     own_tree: bool = False  # Pi spec D3 [I5]: join makes the row's worktree and writes state `bound` (R5)
     branch: str = ''  # an own-tree row's branch, {role} filled: the briefing's {branch}
-    paid_spend: Callable[[OutsideCaller, datetime], str | None] | None = None  # j402 D4: go's wind-down stop text
+    paid_spend: Callable[[OutsideCaller, datetime, Mapping[str, str] | None],
+                         tuple[str | None, Callable[[contextlib.ExitStack], str | None]]] | None = None
 
     @property
     def busy_stale_s(self) -> int:
@@ -328,7 +329,8 @@ def added_text(name: str, harness: Harness) -> str:
 def run_verb(env: Mapping[str, str], now: datetime, args: argparse.Namespace, harness: Harness) -> int:
     """One verb (args.verb: join, leave, status, inbox, go, done, send) for the caller the env names. An own-tree
     harness's bound row: the extension's mark first (Pi spec D5), every verb."""
-    caller = outside_caller(env, harness, claim=not (harness.own_tree and args.verb == 'join'))
+    defer = harness.own_tree and (args.verb == 'join' or (args.verb == 'go' and harness.paid_spend is not None))
+    caller = outside_caller(env, harness, claim=not defer)
     if harness.own_tree:
         require_extension(caller.mark, _state_of(caller), caller.row_id, now, database_bound=caller.name is not None)
     if args.verb == 'join':
@@ -340,7 +342,7 @@ def run_verb(env: Mapping[str, str], now: datetime, args: argparse.Namespace, ha
     if args.verb == 'inbox':
         return run_inbox(caller, now, args.peek, harness)
     if args.verb == 'go':
-        return run_go(caller, now, args.entry, harness)
+        return run_go(caller, now, args.entry, harness, env)
     if args.verb == 'send':
         return run_send(caller, env, now, args.to, args.text_file, harness)
     return run_done(caller, now, args.job, args.note_file, harness)
@@ -456,8 +458,9 @@ def _facts(conn: Connection, pacing: _Pacing, number: int, key: int | None) -> s
         owner = store.key_of(conn, conversation)
         return owner_name(conn, pacing.project, owner) if owner is not None else conversation[:8]
 
+    pi = pacing.file is not None and outside_rows.harness_of(pacing.file.session_id) == outside_rows.PI
     return sessions_go.go_facts(conn, pacing.coordinator, pacing.starts, pacing.grant, number, key,
-                                pacing.share_spent, pacing.park, name_of)
+                                pacing.share_spent, pacing.park, name_of, pi=pi)
 
 
 def owner_name(conn: Connection, project: Path, owner_id: int) -> str:
@@ -578,36 +581,42 @@ def _job_state(decision: sessions_go.GoDecision, number: int, prefix: str, harne
     return harness.texts.not_now.format(prefix=prefix, id=number) if decision.kind in ('dropped', 'held') else WAITS
 
 
-def run_go(caller: OutsideCaller, now: datetime, entry: str, harness: Harness) -> int:
-    """`go --entry j<id>`: may this session start its job now? Claude go's rules (sessions_go.go_decision) on the
-    database's facts; the record-only ones (a waiting sender, the coordinator's process) never apply. A Go (0) makes
-    the job current; a new start under the grant is written with the job's title as its task. A STOP writes nothing."""
-    name = _joined(caller, harness)
-    number, prefix, pacing = _job_number(entry, harness), _prefix(harness), _pacing(caller, now)
+def run_go(caller: OutsideCaller, now: datetime, entry: str, harness: Harness,
+           env: Mapping[str, str] | None = None) -> int:
+    """A Go makes the job current. Pi records its id alongside the title. A STOP spends no grant."""
+    name, number, prefix = _joined(caller, harness), _job_number(entry, harness), _prefix(harness)
+    stop, recheck = None, None
+    if harness.paid_spend is not None:
+        # A Pi billing check may wait on a subprocess. Validate first, then claim and recheck after it.
+        with _reading(caller.project) as conn:
+            if conn is None:
+                raise Refusal(harness.texts.not_joined)
+            _own_job(conn, store.key_of(conn, caller.row_id), number, name, harness)
+        stop, recheck = harness.paid_spend(caller, now, env)
+        _claim(caller.project)
+    pacing = _pacing(caller, now)
     with _reading(caller.project) as conn:
-        if conn is None:
+        if conn is None or (harness.paid_spend is not None and (pacing.file is None or pacing.file.name != name)):
             raise Refusal(harness.texts.not_joined)
         key = store.key_of(conn, caller.row_id)
         line = _own_job(conn, key, number, name, harness)['title'] or f'j{number}'
-        facts = _facts(conn, pacing, number, key)
-    if harness.paid_spend is not None:
-        try:
-            stop = harness.paid_spend(caller, now)
-        except Exception:  # noqa: BLE001 -- fail closed: an unchecked spend starts no new paid work
-            stop = 'Pi paid spend could not be checked: no new paid work until it can (run sessions.py pi models).'
-        facts = dataclasses.replace(facts, paid_spend=stop)
+        facts = dataclasses.replace(_facts(conn, pacing, number, key), paid_spend=stop)
     decision = sessions_go.go_decision(facts, line, now)
     if decision.code != 0:
         print(_stop_text(decision, facts, prefix, harness, now))
         return decision.code
     stamp = _stamp(now)
     day = facts.coordinator.day if facts.coordinator is not None else None
-    with _writing(caller.project) as conn:
+    with contextlib.ExitStack() as locks, _writing(caller.project) as conn:
         own = _own_payload(store.read_sessions(conn), caller.row_id) or _payload(None, caller.row_id)
         status = own.get('status') or {'doing': '', 'next': [], 'stuck': '', 'at': ''}
+        if recheck is not None and decision.kind != 'started' and (reason := recheck(locks)):
+            print(reason)
+            return sessions_go.STOP
         if decision.kind == 'cleared' and facts.grant is not None and day is not None:
-            start = {'day': day.id, 'task': line, 'at': stamp, 'by': 'grant', 'grant': facts.grant.granted}
-            starts = [kept for kept in own.get('starts') or [] if kept.get('day') == day.id] + [start]
+            start = {'day': day.id, 'task': line, 'at': stamp, 'by': 'grant', 'grant': facts.grant.granted,
+                     **({'piJob': number} if harness.key == outside_rows.PI else {})}
+            starts = sessions_go.retained_starts(own.get('starts') or [], start)
             store.write_session(conn, {**own, 'starts': starts, 'status': {**_unstuck(status), 'doing': line,
                                                                           'at': stamp}, 'updatedAt': stamp}, stamp)
         elif status.get('stuck'):  # resumed: no longer stuck
@@ -690,10 +699,9 @@ def run_done(caller: OutsideCaller, now: datetime, job: str, note_file: str | No
     with _writing(caller.project) as conn:
         key = store.key_of(conn, caller.row_id)
         found = _own_job(conn, key, number, name, harness)
-        tasks = {start.task.strip().casefold() for start in pacing.starts}
         title = (found['title'] or '').strip()
-        if not (title and title.casefold() in tasks) and f'j{number}' not in tasks and not found['current'] \
-                and found['set_aside'] is None:  # a cleared go keeps its day's starts only: on this row only
+        if not found['current'] and found['set_aside'] is None and not sessions_go.outside_started(
+                conn, found['owner'], pacing.starts, number, title, harness.key == outside_rows.PI):
             raise Refusal(harness.texts.not_started.format(id=number, prefix=prefix))  # go sets a job current or aside
         lines = [CLOSED.format(id=number, title=_one_line(title) or f'j{number}')]
         if note is not None:

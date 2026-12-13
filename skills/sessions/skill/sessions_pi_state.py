@@ -92,6 +92,9 @@ def state_dir(env: Mapping[str, str], platform: str = sys.platform) -> Path:
 
 # -- models.json ------------------------------------------------------------------------------------
 
+PLAN_PROVIDERS: tuple[str, ...] = ('openai', 'openai-codex')  # j484 D1: providers whose terms allow a plan login
+BILLINGS = ('key', 'plan')
+
 
 @dataclass(frozen=True)
 class ModelEntry:
@@ -102,6 +105,7 @@ class ModelEntry:
     at_once: int
     projects: tuple[str, ...]
     notes: str
+    billing: str = 'key'  # j484 D1: 'plan' = a ChatGPT plan login; last, so positional constructors keep working
 
     @property
     def provider(self) -> str:
@@ -148,8 +152,8 @@ def _strings(value: object, what: str) -> tuple[str, ...]:
     return tuple(value)
 
 
-def entry_from(data: object) -> ModelEntry:
-    """One models.json entry; ValueError names the first bad field. Tiers come back in TIERS order."""
+def entry_fields(data: object) -> tuple[str, str, str, tuple[str, ...], int, tuple[str, ...], str]:
+    """Validate the original fields without constructing a dispatchable entry."""
     if not isinstance(data, dict):
         raise ValueError('an entry is not an object')
     name = data.get('name')
@@ -169,12 +173,29 @@ def entry_from(data: object) -> ModelEntry:
     notes = data.get('notes', '')
     if not isinstance(notes, str):
         raise ValueError(f'{name}: notes: text')
-    return ModelEntry(name, model, thinking, tuple(tier for tier in TIERS if tier in tiers), at_once, projects, notes)
+    return name, model, thinking, tuple(tier for tier in TIERS if tier in tiers), at_once, projects, notes
+
+
+def entry_from(data: object) -> ModelEntry:
+    """Only a validated billing choice can form a model entry."""
+    fields = entry_fields(data)
+    name, model = fields[:2]
+    assert isinstance(data, dict)
+    billing = data.get('billing', 'key')
+    provider = model.split('/', 1)[0]
+    if billing not in BILLINGS:
+        raise ValueError(f'{name}: billing {billing!r}: one of {", ".join(BILLINGS)}')
+    if billing == 'plan' and provider not in PLAN_PROVIDERS:
+        raise ValueError(f'{name}: billing plan: only for {", ".join(PLAN_PROVIDERS)}: --billing key')
+    if provider == 'openai-codex' and billing != 'plan':
+        raise ValueError(f'{name}: openai-codex signs in with a ChatGPT plan only: --billing plan')
+    return ModelEntry(*fields, billing)
 
 
 def entry_data(entry: ModelEntry) -> dict[str, Any]:
-    return {'name': entry.name, 'model': entry.model, 'thinking': entry.thinking, 'tiers': list(entry.tiers),
+    data = {'name': entry.name, 'model': entry.model, 'thinking': entry.thinking, 'tiers': list(entry.tiers),
             'atOnce': entry.at_once, 'projects': list(entry.projects), 'notes': entry.notes}
+    return {**data, 'billing': 'plan'} if entry.billing == 'plan' else data  # key: unwritten, old files unchanged
 
 
 def budget_from(provider: object, data: object, local: bool = False) -> Budget:
@@ -222,23 +243,31 @@ def models_from(data: object) -> Models:
         entry = entry_from(item)
         if entry.name in entries:
             raise ValueError(f'{entry.name}: listed twice')
+        if entry.billing == 'plan' and entry.provider in local:
+            raise ValueError(f'{entry.name}: {entry.provider} is a local provider: no billing plan, --billing key')
         entries[entry.name] = entry
     return Models(entries, {provider: budget_from(provider, value, provider in local)
                             for provider, value in budgets.items()}, local)
 
 
-def load_models(state: Path) -> Models:
-    """models.json; none yet -> an empty list. Unreadable or wrong in any field -> Refusal(MODELS_DAMAGED): a
-    budget never silently drops to none."""
-    path = state / MODELS_FILE
+def read_models_text(state: Path) -> str:
+    """A single snapshot for strict loading and any subsequent display-only diagnosis."""
     try:
-        text = path.read_text(encoding='utf-8')
+        return (state / MODELS_FILE).read_text(encoding='utf-8')
     except FileNotFoundError:
-        return Models({}, {})
+        return '{}'
+
+
+def parse_models(state: Path, text: str) -> Models:
     try:
         return models_from(json.loads(text))
     except ValueError as error:  # JSON's too
-        raise Refusal(MODELS_DAMAGED.format(path=path, detail=error)) from None
+        raise Refusal(MODELS_DAMAGED.format(path=state / MODELS_FILE, detail=error)) from None
+
+
+def load_models(state: Path) -> Models:
+    """Strict operational loader. A damaged budget must never silently drop to none."""
+    return parse_models(state, read_models_text(state))
 
 
 def models_text(state: Path, models: Models) -> str:
@@ -603,6 +632,17 @@ def _live(record: dict[str, Any]) -> bool:
 def read_run(state: Path, run: str) -> RunView | None:
     """One run's record and liveness; None when there is none. A record still empty or broken counts live while
     young (a claimer writing it), then as an ended run with state `unreadable`."""
+    result = _run_data(state, run)
+    if result is None:
+        return None
+    record, modified = result
+    if record is None:
+        return RunView(run, {'run': run, 'state': 'unreadable'}, time.time() - modified <= LOCK_EMPTY_SECONDS)
+    return RunView(run, record, _live(record))
+
+
+def _run_data(state: Path, run: str) -> tuple[dict[str, Any] | None, float] | None:
+    """Read the local record only. Dollar accounting needs no process lookup under a project claim."""
     try:
         path = _record_path(state, run)
     except ValueError:
@@ -621,9 +661,7 @@ def read_run(state: Path, run: str) -> RunView | None:
         record = json.loads(raw.decode('utf-8'))
     except ValueError:
         record = None
-    if not isinstance(record, dict):
-        return RunView(run, {'run': run, 'state': 'unreadable'}, time.time() - modified <= LOCK_EMPTY_SECONDS)
-    return RunView(run, record, _live(record))
+    return (record if isinstance(record, dict) else None), modified
 
 
 def _run_order(run: str) -> tuple[int, int]:
@@ -631,10 +669,14 @@ def _run_order(run: str) -> tuple[int, int]:
     return (int(found.group(1)[1:]), int(found.group(2))) if found else (0, 0)
 
 
+def _run_names(state: Path) -> list[str]:
+    names = [path.stem for path in (state / RUNS_FOLDER).glob('*.json') if RUN.fullmatch(path.stem)]
+    return sorted(names, key=_run_order)
+
+
 def runs(state: Path) -> list[RunView]:
     """Every run record, by job number then run number."""
-    names = [path.stem for path in (state / RUNS_FOLDER).glob('*.json') if RUN.fullmatch(path.stem)]
-    views = (read_run(state, run) for run in sorted(names, key=_run_order))
+    views = (read_run(state, run) for run in _run_names(state))
     return [view for view in views if view is not None]
 
 
@@ -689,13 +731,17 @@ def provider_spend(state: Path, provider: str, now: datetime, views: list[RunVie
     still counts, and a run spanning the month books at its end. `views` and `lines` (runs(state), read_ledger(state)):
     a caller totalling many providers reads them once."""
     lines = read_ledger(state) if lines is None else lines
-    views = runs(state) if views is None else views
     month = _month(now)
     total = sum(_cost(line) for line in _first_ends(lines) if line.get('provider') == provider
-                and _month_of(line.get('at')) == month)
+                and line.get('billing') != 'plan' and _month_of(line.get('at')) == month)  # j484: plan = no USD
     ended = _ended(lines)
-    return total + sum(_cost(view.record) for view in views
-                       if view.run not in ended and view.record.get('provider') == provider)
+    if views is None:
+        records = ((run, result[0]) for run in _run_names(state) if run not in ended
+                   and (result := _run_data(state, run)) is not None and result[0] is not None)
+    else:
+        records = ((view.run, view.record) for view in views)
+    return total + sum(_cost(record) for run, record in records if run not in ended
+                       and record.get('provider') == provider and record.get('billing') != 'plan')
 
 
 def ended_reason(record: Mapping[str, Any], reason: str, stop: bool = False) -> str:
@@ -729,7 +775,8 @@ def reconcile(state: Path, now: datetime) -> list[str]:
             append_ledger(state, {'kind': 'end', 'run': view.run, 'job': record.get('job'),
                                   'project': record.get('project'), 'model': record.get('model'),
                                   'provider': record.get('provider'), 'tier': record.get('tier'),
-                                  'costUsd': _cost(record), 'status': status, 'reason': reason, 'at': at})
+                                  'costUsd': _cost(record), 'status': status, 'reason': reason, 'at': at,
+                                  **({'billing': 'plan'} if record.get('billing') == 'plan' else {})})
             if not finished and record.get('state') != 'unreadable':
                 write_record(state, view.run, {**record, 'state': status, 'reason': reason, 'ended': _stamp(now)})
             done.append(view.run)

@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import outside_hook_core as core
+import outside_hook_process as process
 import sessions
 import sessions_coordination
 import sessions_external as external
@@ -21,7 +22,7 @@ from helpers import (NOW, SID_A, SID_B, SID_C, START, alive, cli, coordinated, c
                      patch_all, project, request, store, triaged, use_home)
 from sessions_base import LINE_MAX, TEXT_MAX
 from sessions_mode import AUTONOMOUS
-from outside_cases import AG_CASE, harness  # noqa: F401 -- the fixture
+from outside_cases import AG_CASE, go_env, harness  # noqa: F401 -- the fixture
 
 STAMP = '2026-10-06T20:00:00Z'
 ROLE = 'orchestrator'
@@ -70,7 +71,8 @@ def ag_env(harness, tmp_path):
 
 
 def ag(harness, tmp_path, *argv):
-    return sessions.main(harness.argv(*argv), ag_env(harness, tmp_path), NOW)
+    env = ag_env(harness, tmp_path)
+    return sessions.main(harness.argv(*argv), go_env(env, NOW) if argv[0] == 'go' else env, NOW)
 
 
 def coordinator_env(tmp_path):
@@ -295,6 +297,19 @@ def _no_records(*args, **kwargs):
     raise AssertionError('an ag verb read Claude records')
 
 
+def _guard_claude_records(monkeypatch, env):
+    """Leave only Pi's own PID probe available. No Claude reader, directory or other PID is permitted."""
+    state = process.process_state
+    for name in ('find_caller', 'load_records', 'process_state', 'build_directory'):
+        patch_all(monkeypatch, name, _no_records)
+    if env.get(core.PI_PID_ENV) == str(os.getpid()):
+        def own_pid(pid, start):
+            assert pid == os.getpid() and start is None
+            return state(pid, start)
+
+        monkeypatch.setattr(process, 'process_state', own_pid)
+
+
 def test_go_records_start_and_current(harness, joined, tmp_path, capsys):
     number = ag_job(harness, joined, 'Map the hull')
     opened(tmp_path, grants={harness.row(CHAT_A): ag_grant(harness, 2)})
@@ -302,6 +317,7 @@ def test_go_records_start_and_current(harness, joined, tmp_path, capsys):
     assert capsys.readouterr().out.startswith('Go: 1 more cleared after this one')
     [start] = payload(harness, joined)['starts']
     assert (start['task'], start['by'], start['grant'], start['day']) == ('Map the hull', 'grant', GRANTED, DAY['id'])
+    assert start.get('piJob') == (number if harness.harness.key == 'pi' else None)
     assert payload(harness, joined)['status']['doing'] == 'Map the hull'
     coordinator = sessions.load_coordinator(joined)
     grant = sessions_coordination.grant_for(coordinator, harness.row(CHAT_A), None)
@@ -332,8 +348,7 @@ def test_go_line_names_next(harness, joined, tmp_path, capsys):
 def test_go_needs_no_claude_records(harness, joined, tmp_path, capsys, monkeypatch):
     number = ag_job(harness, joined, 'Map the hull')
     opened(tmp_path, grants={harness.row(CHAT_A): ag_grant(harness, 1)})
-    for name in ('find_caller', 'load_records', 'process_state', 'build_directory'):
-        patch_all(monkeypatch, name, _no_records)
+    _guard_claude_records(monkeypatch, ag_env(harness, tmp_path))
     assert not (tmp_path / 'config' / 'sessions').exists()
     assert ag(harness, tmp_path, 'go', '--entry', f'j{number}') == 0
     assert capsys.readouterr().out.startswith('Go: this is the last one cleared.')
@@ -455,12 +470,13 @@ def test_status_to_done_touch_only_the_project(harness, joined, tmp_path, monkey
     note = note_file(tmp_path, 'Hull mapped.')
     monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path / 'config'))
     monkeypatch.setenv('SINTER_AG_STATE', str(tmp_path / 'ag-state'))
-    for name in ('find_caller', 'load_records', 'process_state', 'build_directory'):
-        patch_all(monkeypatch, name, _no_records)
+    # The extension prepares a shell before the command. Count every subsequent write by the verbs themselves.
+    env = go_env(ag_env(harness, tmp_path), NOW)
+    _guard_claude_records(monkeypatch, env)
     before = snapshot(tmp_path)
     for argv in (['status', '--doing', 'mapping'], ['inbox'], ['go', '--entry', f'j{number}'],
                  ['done', f'j{number}', '--note-file', note]):
-        assert ag(harness, tmp_path, *argv) == 0, capsys.readouterr().out
+        assert sessions.main(harness.argv(*argv), env, NOW) == 0, capsys.readouterr().out
     after = snapshot(tmp_path)
     roles = joined / '.claude' / 'session-roles'
     changed = sorted(str(path) for path in before.keys() | after.keys()
@@ -483,8 +499,10 @@ def test_done_a_job_started_on_an_earlier_day(harness, joined, tmp_path, capsys)
     assert ag(harness, tmp_path, 'go', '--entry', f'j{first}') == 0
     opened(tmp_path, day=DAY_TWO,
            grants={harness.row(CHAT_A): {**ag_grant(harness, 1), 'granted': '2026-10-07T09:30:00Z'}})
-    assert sessions.main(harness.argv('go', '--entry', f'j{second}'), ag_env(harness, tmp_path), DAY_TWO_NOW) == 0
+    env = go_env(ag_env(harness, tmp_path), DAY_TWO_NOW)
+    assert sessions.main(harness.argv('go', '--entry', f'j{second}'), env, DAY_TWO_NOW) == 0
     assert [start['task'] for start in payload(harness, joined)['starts']] == ['Test the hull']
+    assert payload(harness, joined)['status']['doing'] == 'Test the hull'
     capsys.readouterr()
     assert sessions.main(harness.argv('done', f'j{first}'), ag_env(harness, tmp_path), DAY_TWO_NOW) == 0
     assert capsys.readouterr().out.startswith(f'Closed j{first}: Map the hull.')

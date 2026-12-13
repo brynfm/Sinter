@@ -186,6 +186,16 @@ class DestinationFields(NamedTuple):
     api: str
     headers: tuple[tuple[str, str], ...]  # routing headers only, never a credential (P14)
     account: str | None = None
+    billing: str = 'key'
+
+
+def billing_applies(stored: object, billing: str) -> bool:
+    """D7: a legacy trust without billing covers key use only. Unknown values never establish trust."""
+    if type(billing) is not str or billing not in ('key', 'plan'):
+        return False
+    if stored is None:
+        return billing == 'key'
+    return type(stored) is str and stored == billing
 
 
 class StoreView(Protocol):

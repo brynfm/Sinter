@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 import outside_hook_core
+import outside_hook_process
 import sessions_ag
 import sessions_directory
 import sessions_external
@@ -58,12 +59,45 @@ def pi_env(chat: str, cwd: Path | None = None, extension_seen: bool = True) -> d
     state = outside_hook_core.state_file(state_root, ROW_ID(chat, 'pi-'))
     if not state.exists():
         state.parent.mkdir(parents=True, exist_ok=True)
-        data = {'project': started, **({'extensionSeenAt': EXTENSION_SEEN,
-                                        'extensionMark': outside_hook_core.mark_digest(PI_MARK)}
-                                       if extension_seen else {})}
+        data = {'project': started}
+        if extension_seen:
+            mark = outside_hook_core.mark_digest(PI_MARK)
+            data.update(extensionSeenAt=EXTENSION_SEEN, extensionMark=mark,
+                        selectionOwner={'mark': mark, 'generation': 'ef' * 16})
         state.write_text(json.dumps(data), encoding='utf-8')
     return {'PI_CODING_AGENT': 'true', 'PI_SESSION_ID': chat, 'PI_SESSION_FILE': str(file),
-            outside_hook_core.PI_MARK_ENV: PI_MARK}
+            outside_hook_core.PI_MARK_ENV: PI_MARK, outside_hook_core.PI_PID_ENV: str(os.getpid())}
+
+
+def live_pi_owner(path):
+    """Pacing tests run the extension and its shell in this test process. No unrelated PID is inspected."""
+    data = json.loads(path.read_text(encoding='utf-8'))
+    if 'processes' not in data and data.get('selectionOwner', {}).get('generation') == 'ef' * 16:
+        pid = os.getpid()
+        data['processes'] = [{'pid': pid, 'start': outside_hook_process.process_creation_time(pid),
+                              'view': outside_hook_process.pid_view()}]
+        assert outside_hook_core.write_atomic(path, data)
+
+
+def go_env(env, now):
+    """Model a new Pi shell on a joined fixture. AG callers and unbound sessions have no Pi observation."""
+    chat = env.get('PI_SESSION_ID')
+    if not chat:
+        return env
+    path = outside_hook_core.state_file(Path(os.environ['SINTER_PI_STATE']), ROW_ID(chat, 'pi-'))
+    data = json.loads(path.read_text(encoding='utf-8'))
+    if not data.get('bound'):
+        return env
+    # Older pacing fixtures have no transcript. Their fake shell uses an ordinary uncapped model.
+    from pi import pi_session_hook
+    live_pi_owner(path)
+    revision = pi_session_hook._selection(chat, env['PI_SESSION_FILE'], data.get('model', 'anthropic/example'),
+                                         {**env, 'SINTER_PI_STATE': os.environ['SINTER_PI_STATE']}, now)
+    if 'endedAt' in data or 'successor' in data:
+        assert not revision  # a previously retired instance can still ask about a job it already started
+        return env
+    assert revision
+    return {**env, 'SINTER_PI_SELECTION': revision}
 
 
 def fake_tree(project: Path, role: str, made: list[str] | None = None) -> Path:

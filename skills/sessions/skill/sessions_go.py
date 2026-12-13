@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 
+import outside_hook_core as core
 import sessions_fold  # beside this script: a job's folded jobs listed at pickup (j478)
 import sessions_gpu as gpu  # beside this script: the machine-wide GPU record (j272, spec D5b)
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
@@ -145,6 +146,7 @@ class GoFacts:
     gpu_holder: str | None = None  # the stop text naming the other kind's holder (blocked_text); Claude go only
     gpu_kind: str | None = None  # the task's GPU need: engine or local
     gpu_stuck: str | None = None  # the stuck line a GPU stop writes; None: the caller's own engine step
+    pi_job_started: bool | None = None  # Pi only: this job id is current or set aside on the caller's row
     paid_spend: str | None = None  # j402 D4: a Pi session's wind-down stop text; None: no stop (Claude, AG)
     triage_due: bool = False  # j478 T: the caller's own triage is due (Claude go only)
 
@@ -174,8 +176,12 @@ def go_decision(facts: GoFacts, line: str, now: datetime) -> GoDecision:
     if facts.gpu_holder is not None:
         return GoDecision('gpu_held', STOP)
     coordinator = facts.coordinator
+    if facts.pi_job_started is None:
+        matches = [start for start in facts.starts if start.task == line]
+    else:
+        matches = [start for start in facts.starts if facts.pi_job_started and start.pi_job == number]
     if facts.paid_spend is not None and not (coordinator is not None and coordinator.day is not None and any(
-            start.task == line and start.day == coordinator.day.id for start in facts.starts)):
+            start.day == coordinator.day.id for start in matches)):
         return GoDecision('paid_spend', STOP)  # j402 D4: wind-down stops new work; today's started task goes on
     if coordinator is None:
         return GoDecision('no_coordinator', 0)
@@ -183,7 +189,7 @@ def go_decision(facts: GoFacts, line: str, now: datetime) -> GoDecision:
         return GoDecision('coordinator', 0)
     day = coordinator.day
     day_id = day.id if day is not None else ''
-    if any(start.task == line and start.day == day_id and _resumable(start, facts) for start in facts.starts):
+    if any(start.day == day_id and _resumable(start, facts) for start in matches):
         return GoDecision('started', 0)
     if facts.park is not None:
         return GoDecision('parked', STOP)
@@ -209,9 +215,12 @@ def go_decision(facts: GoFacts, line: str, now: datetime) -> GoDecision:
         return GoDecision('day_not_open', STOP)
     if grant is not None:
         current = facts.current  # a job named, not a --task line: a --task run keeps its first job current
-        if number is not None and current is not None and current[1] != line and any(
-                start.task == current[1] and start.day == day_id for start in facts.starts):
-            return GoDecision('used_up_current', STOP)
+        if number is not None and current is not None:
+            pi = facts.pi_job_started is not None
+            different = current[0] != number if pi else current[1] != line
+            if different and any(s.day == day_id and (s.pi_job == current[0] if pi else s.task == current[1])
+                                 for s in facts.starts):
+                return GoDecision('used_up_current', STOP)
         return GoDecision('used_up', STOP)
     return GoDecision('no_grant', STOP)
 
@@ -227,15 +236,41 @@ def _following(facts: GoFacts, named: tuple[int, ...], day_id: str) -> int | Non
     started today (a start under its title); None for a grant naming no job or a job it does not name."""
     if facts.number is None or facts.number not in named:
         return None
-    started = {start.task for start in facts.starts if start.day == day_id}
-    return next((job for job in named[named.index(facts.number) + 1:]
-                 if job in facts.open_titles and facts.open_titles[job] not in started), None)
+    pi = facts.pi_job_started is not None
+    started = {s.pi_job if pi else s.task for s in facts.starts if s.day == day_id}
+    for job in named[named.index(facts.number) + 1:]:
+        if job in facts.open_titles and (job if pi else facts.open_titles[job]) not in started:
+            return job
+    return None
+
+
+def retained_starts(prior: list[dict], start: dict) -> list[dict]:
+    """Pi rolls an active grant with its original stamp. Its charges survive even when their day is over."""
+    def keep(item: dict) -> bool:
+        return item.get('day') == start['day'] or ('piJob' in start and item.get('by') == 'grant'
+                                                    and item.get('grant') == start['grant'])
+    return [item for item in prior if keep(item)] + [start]
+
+
+def pi_starts(conn: Connection, key: int, starts: tuple[Start, ...]) -> tuple[Start, ...]:
+    """Resolve old titles once for this decision. Keep every grant charge, including ambiguous records."""
+    with store.classified(conn.path):
+        ids = core.pi_start_ids(conn, key, [(s.task, s.pi_job) for s in starts])
+    return tuple(dataclasses.replace(s, pi_job=job) for s, job in zip(starts, ids))
+
+
+def outside_started(conn: Connection, key: int, starts: tuple[Start, ...], number: int, title: str, pi: bool) -> bool:
+    """Completion uses the same Pi identity as go. Antigravity accepts its title or handle as before."""
+    if pi:
+        return any(s.pi_job == number for s in pi_starts(conn, key, starts))
+    tasks = {start.task.strip().casefold() for start in starts}
+    return bool(title and title.casefold() in tasks) or f'j{number}' in tasks
 
 
 def go_facts(conn: Connection | None, coordinator: Coordinator | None, starts: tuple[Start, ...],
              grant: Grant | None, number: int | None, key: int | None, share_spent: int | None, park: Park | None,
              owner_of: Callable[[str], str], is_coordinator: bool = False,
-             coordinator_running: bool = True) -> GoFacts:
+             coordinator_running: bool = True, pi: bool = False) -> GoFacts:
     """The database facts both callers read alike; `key`, the row's own (its current job); `owner_of` names a hold's
     owner by conversation id, called only for a job held and not dropped (Claude go builds its directory then)."""
     found = store.job(conn, number) if conn is not None and number is not None else None
@@ -250,11 +285,17 @@ def go_facts(conn: Connection | None, coordinator: Coordinator | None, starts: t
     named = _granted_jobs(grant) if grant is not None else []
     jobs = [store.job(conn, job) for job in named] if conn is not None else []
     current = store.current_job(conn, key) if conn is not None and key is not None else None
+    pi_started = None
+    if pi:
+        if starts and conn is not None and key is not None:
+            starts = pi_starts(conn, key, starts)
+        pi_started = found is not None and found['owner'] == key and (
+            bool(found['current']) or found['set_aside'] is not None)
     return GoFacts(coordinator, starts, grant, number, project['id'] if project is not None else None,
                    project['closed_how'] if project is not None else None, holds, share_spent, park,
                    {job['id']: job['title'] for job in jobs if job is not None and job['closed_at'] is None},
                    (current['id'], current['title']) if current is not None else None,
-                   is_coordinator=is_coordinator, coordinator_running=coordinator_running)
+                   is_coordinator=is_coordinator, coordinator_running=coordinator_running, pi_job_started=pi_started)
 
 
 def _claude_facts(root: Path, env: Mapping[str, str], now: datetime, caller: Caller, mine: SessionFile | None,

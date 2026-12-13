@@ -429,3 +429,70 @@ def test_reconcile_unreadable_record(state):
     assert reconcile(state, NOW) == ['j1-1'] and reconcile(state, NOW) == []
     [end] = [line for line in read_ledger(state) if line.get('kind') == 'end']
     assert (end['status'], end['costUsd']) == ('stopped', 0.0) and path.read_text(encoding='utf-8') == '{'
+
+
+def _entry_data(model, **more):
+    return {'name': 'a', 'model': model, 'thinking': 'low', 'tiers': [], 'atOnce': 1, 'projects': [], 'notes': '',
+            **more}
+
+
+def test_entry_billing_round_trip():
+    """j484 D1: billing kind on an entry; missing = key; written only when plan (old files byte-identical)."""
+    assert pi_state.entry_from(_entry_data('openai/m', billing='plan')).billing == 'plan'
+    key = pi_state.entry_from(_entry_data('openai/m'))
+    assert key.billing == 'key' and 'billing' not in pi_state.entry_data(key)
+    assert pi_state.entry_data(pi_state.entry_from(_entry_data('openai/m', billing='plan')))['billing'] == 'plan'
+
+
+def test_models_file_without_billing_byte_identical(state):
+    text = json.dumps({'entries': [_entry_data('anthropic/claude-haiku-4-5')],
+                       'budgets': {'anthropic': {'monthlyUsd': 5.0, 'maxRunUsd': None, 'maxTurns': None,
+                                                 'maxMinutes': None, 'idleMinutes': None, 'fixRounds': 1}}},
+                      indent=2) + '\n'
+    state.mkdir(parents=True, exist_ok=True)
+    (state / 'models.json').write_text(text, encoding='utf-8')
+    save_models(state, load_models(state))
+    assert (state / 'models.json').read_bytes() == text.encode('utf-8')
+
+
+def test_entry_billing_rules(monkeypatch):
+    """j484 D1: plan only on PLAN_PROVIDERS; openai-codex only plan; a kind outside BILLINGS refused; a local
+    provider takes no plan."""
+    for model in ('anthropic/x', 'google/x'):
+        with pytest.raises(ValueError, match='openai, openai-codex'):
+            pi_state.entry_from(_entry_data(model, billing='plan'))
+    for more in ({'billing': 'key'}, {}):
+        with pytest.raises(ValueError, match='--billing plan'):
+            pi_state.entry_from(_entry_data('openai-codex/x', **more))
+    with pytest.raises(ValueError, match='billing'):
+        pi_state.entry_from(_entry_data('openai/x', billing='other'))
+    from sessions_pi_local import LocalProvider, local_data, provider_checksum
+    local = LocalProvider('sinter-local', 'on-demand', 'http://127.0.0.1:9931/v1', 'model-a', 'k', ('llama-server',),
+                          120, 10, None, None, False, False, '')
+    local = LocalProvider(**{**local.__dict__, 'checksum': provider_checksum(local)})
+    monkeypatch.setattr(pi_state, 'PLAN_PROVIDERS', (*pi_state.PLAN_PROVIDERS, 'sinter-local'))  # reach the local rule
+    with pytest.raises(ValueError, match='local provider'):
+        pi_state.models_from({'entries': [_entry_data('sinter-local/model-a', billing='plan')], 'budgets': {},
+                              'local': local_data({'sinter-local': local})})
+
+
+def test_provider_spend_skips_plan(state):
+    """j484 D3: a plan run's end line and its live record are no dollars; an old line without billing counts."""
+    pid, start = _me()
+    append_ledger(state, {**_end_line('j1-1', 'openai', 3.0), 'billing': 'plan'})
+    append_ledger(state, _end_line('j2-1', 'openai', 2.0))
+    write_record(state, 'j3-1', {'provider': 'openai', 'costUsd': 4.0, 'state': 'running', 'billing': 'plan',
+                                 'runnerPid': pid, 'runnerStart': start})
+    assert provider_spend(state, 'openai', NOW) == pytest.approx(2.0)
+
+
+def test_reconcile_end_line_carries_plan_billing(state):
+    """j484 R9: reconcile's end line of a plan record says billing plan; a key record's line has no billing key."""
+    dead_pid, dead_start = _dead()
+    write_record(state, 'j1-1', {'provider': 'openai', 'costUsd': 0.0, 'state': 'running', 'billing': 'plan',
+                                 'runnerPid': dead_pid, 'runnerStart': dead_start})
+    write_record(state, 'j2-1', {'provider': 'anthropic', 'costUsd': 0.5, 'state': 'running',
+                                 'runnerPid': dead_pid, 'runnerStart': dead_start})
+    assert sorted(reconcile(state, NOW)) == ['j1-1', 'j2-1']
+    ends = {line['run']: line for line in read_ledger(state) if line.get('kind') == 'end'}
+    assert ends['j1-1']['billing'] == 'plan' and 'billing' not in ends['j2-1']

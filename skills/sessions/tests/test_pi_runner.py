@@ -10,6 +10,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -213,6 +214,213 @@ def test_caps_left_out_cap_nothing():
     assert runner.cap_hit(tally_of(cost=1e6, turns=10 ** 6), open_budget, 1e9, 0.0, 1e9, True) is None
 
 
+def test_cap_hit_plan_budget_ignores_usd():
+    """j484 D3: a plan run bills no dollars: no USD caps, no catalog miss; the count caps still stop it."""
+    models = Models({}, {})
+    plan_budget = runner.run_budget(Budget(1.0, 0.5, 5, 60, 10, 1), 'plan')
+    assert (plan_budget.monthly_usd, plan_budget.max_run_usd) == (None, None)
+    assert (plan_budget.max_turns, plan_budget.max_minutes, plan_budget.idle_minutes) == (5, 60, 10)
+    assert runner.run_budget(BUDGET, 'key') == BUDGET
+    assert runner.api_billed('openai', models, 'plan') is False and runner.api_billed('openai', models) is True
+    tokens = {'input': 10, 'output': 5, 'cacheRead': 0, 'cacheWrite': 0}
+    billed = runner.api_billed('openai', models, 'plan')
+    assert runner.cap_hit(runner.Tally(cost=50, tokens=dict(tokens), turns=1), plan_budget, 0, 0, 1, billed) is None
+    assert runner.cap_hit(runner.Tally(cost=0, tokens=dict(tokens), turns=1), plan_budget, 0, 0, 1, billed) is None
+    assert runner.cap_hit(runner.Tally(cost=50, tokens=dict(tokens), turns=5), plan_budget, 0, 0, 1,
+                          billed) == 'max-turns'
+
+
+@pytest.fixture
+def d3_worker(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner, 'worker_env', lambda *args: {})
+    monkeypatch.setattr(runner, 'PI_COMMAND', ['synthetic-pi'])
+    monkeypatch.setattr(runner.subprocess, 'Popen', lambda *args, **kwargs: pytest.fail('unexpected launch'))
+    worker = runner._Runner(tmp_path, RUN)
+    worker.record = {'run': RUN, 'provider': 'openai', 'model': 'demo', 'piModel': 'openai/demo',
+                     'thinking': 'off', 'brief': str(tmp_path / 'brief.md'), 'clone': str(tmp_path),
+                     **worker.session_defaults()}
+    monkeypatch.setattr(worker, 'refresh_spend', lambda: None)
+    monkeypatch.setattr(worker, 'pi_env', lambda: {})
+    monkeypatch.setattr(worker, 'pi_files', lambda: ())
+    monkeypatch.setattr(runner, 'write_guard_config', lambda *args: None)
+    return worker
+
+
+@pytest.mark.parametrize('missing', ['maxTurns', 'maxMinutes', 'idleMinutes', 'all'])
+def test_d3_plan_caps_rechecked_at_start(d3_worker, missing):
+    worker = d3_worker
+    worker.record['billing'] = 'plan'
+    caps = pi_state.budget_data(BUDGET)
+    for name, _ in pi_state.COUNT_KEYS:
+        if missing in (name, 'all'):
+            caps.pop(name)
+    budget = pi_state.budget_from('openai', caps)
+    entry = ModelEntry('demo', 'openai/demo', 'off', (), 1, (), '')  # now key, unlike the dispatched run
+    pi_state.save_models(worker.state, Models({'demo': entry}, {'openai': budget}))
+    failure = worker.budget_start()
+    assert failure and failure[0] == 'failed' and 'count cap' in failure[1]
+    assert (missing if missing != 'all' else 'maxTurns, maxMinutes, idleMinutes') in failure[1]
+    del worker.record['billing']
+    assert worker.budget_start() is None and worker.budget == budget
+
+
+@pytest.mark.parametrize('phase', ['fresh', 'resume', 'fix', 'setup', 'read-error', 'plan', 'local', 'no-monthly-cap'])
+def test_d3_monthly_spend_at_launch(d3_worker, monkeypatch, phase):
+    """Other usage can land after preflight, even during authentication or the final round setup."""
+    worker = d3_worker
+    if phase in ('plan', 'local', 'no-monthly-cap'):
+        _check_launch_exemption(worker, monkeypatch, phase)
+        return
+    rounds = int(phase == 'fix')
+    worker.record.update(provider='anthropic', piModel='anthropic/demo', rounds=rounds, resume=phase == 'resume')
+    worker.tally.cost = 0.5 if rounds else 0.0
+    worker.write_live()
+    budget = Budget(10.0, 2.0, 5, 30, 5, 1)
+    monkeypatch.setattr(runner, 'load_models', lambda _: Models({}, {'anthropic': budget}))
+    monkeypatch.delattr(worker, 'refresh_spend')  # use the actual reader on the temporary session row
+    monkeypatch.setattr(spend, 'refresh_levels', lambda *args: None)
+    _session_spend(worker.state, 8.0)
+    assert worker.budget_start() is None and worker.provider_other == 8.0
+
+    def unavailable(*args, **kwargs):
+        raise PermissionError('synthetic locked record')
+
+    def probe(argv):
+        if phase == 'read-error':
+            monkeypatch.setattr(spend, 'month_spend', unavailable)
+        elif phase != 'setup':
+            _session_spend(worker.state, 10.0 - worker.tally.cost)
+        return 0, json.dumps({'status': 'ready', 'provider': 'anthropic', 'authType': 'api_key'})
+
+    def setup():
+        if phase == 'setup':
+            _session_spend(worker.state, 10.0)
+        return {}
+
+    monkeypatch.setattr(worker, 'auth_probe', probe)
+    monkeypatch.setattr(worker, 'pi_env', setup)
+    prompt = worker.file('fix-1.md') if rounds else Path(worker.record['brief'])
+    with pytest.raises(runner._Ended) as ended:
+        worker.pi_round(phase in ('resume', 'fix'), prompt)
+    if phase == 'read-error':
+        assert ended.value.status == 'stopped' and 'spend' in ended.value.reason.lower()
+        assert 'Check spend with sessions.py pi models and retry.' in ended.value.reason
+        worker.refresh_spend()  # N4: the normal event path still tolerates the same read failure
+        assert worker.provider_other == 8.0
+    else:
+        assert (ended.value.status, ended.value.reason) == ('over-budget', 'monthly-usd')
+        assert worker.provider_other + worker.tally.cost == 10.0
+    assert worker.record['rounds'] == pi_state.read_run(worker.state, RUN).record['rounds'] == rounds
+
+
+def _check_launch_exemption(worker, monkeypatch, mode):
+    worker.record.update(rounds=0, billing='plan' if mode == 'plan' else 'key')
+    worker.local, worker.billed = mode == 'local', mode == 'no-monthly-cap'
+    worker.billing = worker.record['billing']
+    worker.budget = runner.run_budget(Budget(10.0 if mode == 'plan' else None, None, 5, 30, 5, 1), worker.billing)
+    worker.write_live()
+    monkeypatch.setattr(spend, 'month_spend', lambda *a, **kw: pytest.fail('unexpected dollar check'))
+    monkeypatch.setattr(worker, 'login_check', lambda: None)
+    child = SimpleNamespace(returncode=0)
+    monkeypatch.setattr(runner.subprocess, 'Popen', lambda *a, **kw: child)
+    monkeypatch.setattr(worker, 'read_events', lambda process: setattr(worker.tally, 'settled', True))
+    worker.pi_round(False, Path(worker.record['brief']))
+    assert worker.record['rounds'] == 1
+
+
+def test_d3_fix_deadline_during_login(d3_worker, monkeypatch):
+    worker = d3_worker
+    worker.record.update(billing='plan', rounds=1)
+    worker.write_live()
+    clock = SimpleNamespace(now=0.0)
+    monkeypatch.setattr(runner, 'time', SimpleNamespace(monotonic=lambda: clock.now))
+    pi_state.save_models(worker.state, Models({}, {'openai': Budget(0, 0, 5, 1, 1, 1)}))
+    assert worker.budget_start() is None
+    clock.now = 59.0
+
+    def probe(argv):
+        clock.now += 5.0
+        return 0, json.dumps({'status': 'ready', 'provider': 'openai', 'authType': 'oauth'})
+
+    monkeypatch.setattr(worker, 'auth_probe', probe)
+    with pytest.raises(runner._Ended, match='max-minutes') as stopped:
+        worker.pi_round(True, worker.file('fix-1.md'))
+    assert stopped.value.status == 'over-budget' and clock.now == 64.0
+    assert worker.record['rounds'] == pi_state.read_run(worker.state, RUN).record['rounds'] == 1
+
+
+@pytest.mark.parametrize('outcome', ['spawn-error', 'write-error', 'success'])
+def test_d3_rounds_count_only_started_processes(d3_worker, monkeypatch, outcome):
+    worker = d3_worker
+    worker.budget = BUDGET
+    worker.record['rounds'] = 0
+    worker.write_live()
+    child, killed = SimpleNamespace(returncode=0), []
+    monkeypatch.setattr(worker, 'login_check', lambda: None)
+    monkeypatch.setattr(runner, '_kill', killed.append)
+
+    def spawn(*args, **kwargs):
+        if outcome == 'spawn-error':
+            raise OSError('spawn-error')
+        return child
+
+    def read(process):
+        assert process is child
+        assert pi_state.read_run(worker.state, RUN).record['rounds'] == worker.record['rounds']
+        worker.tally.settled = True
+
+    def failed_write():
+        raise OSError('write-error')
+
+    monkeypatch.setattr(runner.subprocess, 'Popen', spawn)
+    monkeypatch.setattr(worker, 'read_events', read)
+    if outcome == 'success':
+        for count in (1, 2):
+            worker.pi_round(count == 2, worker.file('brief.md'))
+            assert worker.record['rounds'] == count and not killed
+    else:
+        if outcome == 'write-error':
+            monkeypatch.setattr(worker, 'write_live', failed_write)
+        with pytest.raises(OSError, match=outcome):
+            worker.pi_round(False, worker.file('brief.md'))
+        if outcome == 'spawn-error':
+            assert worker.record['rounds'] == pi_state.read_run(worker.state, RUN).record['rounds'] == 0
+            assert not killed
+        else:
+            assert worker.record['rounds'] == 1 and killed == [child]
+
+
+@pytest.mark.parametrize('observed', [0.0, 0.125])
+def test_d3_failed_key_resume_without_baseline(d3_worker, observed):
+    worker = d3_worker
+    worker.record.update(resume=True, session='sinter-j7-0')
+    folder = Path(worker.record['sessionDir'])
+    folder.mkdir()
+    (folder / 'earlier_sinter-j7-0.jsonl').write_text(json.dumps(session_entry(8.0)), encoding='utf-8')
+    failure = worker.budget_start()  # no budget: before capturing the previous run's session total
+    assert failure and failure[0] == 'failed'
+    if observed:
+        runner.feed(worker.tally, assistant(cost=observed), 0.0)
+    worker.finish(*failure)
+    assert worker.record['costCheck'] == {'events': observed, 'session': 0.0}
+    assert worker.record['costUsd'] == pi_state.read_ledger(worker.state)[0]['costUsd'] == observed
+
+
+@pytest.mark.parametrize('prior', [0.0, 8.0])
+def test_d3_resume_with_baseline_charges_delta(d3_worker, prior):
+    worker = d3_worker
+    worker.record.update(resume=True, session='sinter-j7-0')
+    path = Path(worker.record['sessionDir']) / 'earlier_sinter-j7-0.jsonl'
+    path.parent.mkdir()
+    path.write_text(json.dumps(session_entry(prior)) + '\n', encoding='utf-8')
+    pi_state.save_models(worker.state, Models({}, {'openai': BUDGET}))
+    assert worker.budget_start() is None
+    with path.open('a', encoding='utf-8') as stream:
+        stream.write(json.dumps(session_entry(0.25)) + '\n')
+    worker.finish('done', '')
+    assert worker.record['costUsd'] == pi_state.read_ledger(worker.state)[0]['costUsd'] == 0.25
+
+
 def test_session_total(tmp_path):
     path = tmp_path / 'session.jsonl'
     lines = [json.dumps(entry) for entry in (
@@ -285,12 +493,15 @@ class Rig:
     """A claimed run: models.json, a clone on branch pi/j7-1 with one base commit, the brief outside it, the fake
     Pi's script and the driver the runner process starts from."""
 
-    def __init__(self, tmp_path, rounds, fix_rounds=1, want='good', **budget):
+    def __init__(self, tmp_path, rounds, fix_rounds=1, want='good', plan=False, auth=None, **budget):
+        """`plan`: an openai entry billed to a plan (record `billing: plan`); `auth`: fake Pi's authType per probe."""
         self.tmp, self.state = tmp_path, Path(os.environ['SINTER_PI_STATE'])
         caps = {'monthly_usd': 10.0, 'max_run_usd': 5.0, 'max_turns': 50, 'max_minutes': 10, 'idle_minutes': 5}
+        name, model, provider = ('gpt', 'openai/gpt-5', 'openai') if plan else (
+            'haiku', 'anthropic/claude-haiku-5-5', 'anthropic')
         pi_state.save_models(self.state, Models(
-            {'haiku': ModelEntry('haiku', 'anthropic/claude-haiku-5-5', 'off', ('mechanical',), 1, (), '')},
-            {'anthropic': Budget(**{**caps, **budget}, fix_rounds=fix_rounds)}))
+            {name: ModelEntry(name, model, 'off', ('mechanical',), 1, (), '', 'plan' if plan else 'key')},
+            {provider: Budget(**{**caps, **budget}, fix_rounds=fix_rounds)}))
         self.clone = self.state / 'work' / RUN
         self.clone.mkdir(parents=True)
         git(self.clone, 'init', '-q')
@@ -303,10 +514,11 @@ class Rig:
         self.base = git(self.clone, 'rev-parse', 'HEAD')
         check = tmp_path / 'check.py'
         check.write_text(CHECK, encoding='utf-8')
-        record = {'project': str(tmp_path / 'project'), 'title': 'Fix the parser', 'model': 'haiku',
-                  'piModel': 'anthropic/claude-haiku-5-5', 'provider': 'anthropic', 'thinking': 'off',
+        record = {'project': str(tmp_path / 'project'), 'title': 'Fix the parser', 'model': name,
+                  'piModel': model, 'provider': provider, 'thinking': 'off',
                   'tier': 'mechanical', 'clone': str(self.clone), 'branch': f'pi/{RUN}',
-                  'test': f'"{sys.executable}" "{check}" {want}', 'readOnly': False}
+                  'test': f'"{sys.executable}" "{check}" {want}', 'readOnly': False,
+                  **({'billing': 'plan'} if plan else {})}
         assert pi_state.claim_run(self.state, 'j7', record) == RUN
         self.brief = self.state / 'runs' / f'{RUN}.brief.md'
         self.brief.write_text('Make app.txt say good.\n', encoding='utf-8')
@@ -314,7 +526,8 @@ class Rig:
         pi_state.write_record(self.state, RUN, {**claimed, 'brief': str(self.brief)})
         self.script = tmp_path / 'fake' / 'script.json'
         self.script.parent.mkdir()
-        self.script.write_text(json.dumps({'rounds': rounds}), encoding='utf-8')
+        self.script.write_text(json.dumps({'rounds': rounds, **({'auth': auth} if auth is not None else {})}),
+                               encoding='utf-8')
         self.driver = tmp_path / 'drive' / 'sessions_pi_runner_drive.py'
         self.driver.parent.mkdir()
         self.driver.write_text(DRIVER, encoding='utf-8')
@@ -341,6 +554,10 @@ class Rig:
 
     def calls(self):
         path = self.script.with_name('script.json.calls.jsonl')
+        return [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()] if path.exists() else []
+
+    def auths(self):
+        path = self.script.with_name('script.json.auth.jsonl')
         return [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()] if path.exists() else []
 
     def commits(self):
@@ -455,6 +672,94 @@ def test_ledger_start_end_lines(tmp_path):
     assert start == {'kind': 'start', **shared, 'at': start['at']}
     assert end == {'kind': 'end', **shared, 'costUsd': pytest.approx(SAMPLE_COST), 'status': 'done', 'reason': '',
                    'at': end['at']}
+
+
+PLAN_ROUND = [{'events': [assistant(cost=0.0), settled()]}, {'exit': 0}]  # a plan answer: tokens, no dollars
+
+
+def test_plan_limit_before_runner_skips_probe_and_provider(tmp_path):
+    rig = Rig(tmp_path, [[edit('good'), *PLAN_ROUND]], plan=True, auth=['oauth'])
+    assert runner.cost.mark_plan_out(rig.state, 'openai', None, datetime.now(timezone.utc))
+    record = rig.run()
+    assert record['state'] == 'stopped' and 'pi models plan-clear openai' in record['reason']
+    assert not rig.calls() and not rig.auths() and not rig.commits()
+    assert [line['status'] for line in rig.ended()] == ['stopped']
+
+
+@pytest.mark.parametrize('code, provider', [(0, 'openai-codex'), (1, 'openai')])
+def test_plan_runner_contradictory_answer(tmp_path, monkeypatch, code, provider):
+    worker = runner._Runner(tmp_path, RUN)
+    worker.record = {'provider': 'openai', 'model': 'plan', 'brief': str(tmp_path / 'brief.md')}
+    worker.billing = 'plan'
+    answer = json.dumps({'status': 'ready', 'provider': provider, 'authType': 'oauth'})
+    monkeypatch.setattr(worker, 'pi_files', lambda: ())
+    monkeypatch.setattr(worker, 'auth_probe', lambda argv: (code, answer))
+    monkeypatch.setattr(worker, 'pi_cwd', lambda: pytest.fail('continued after contradictory evidence'))
+    with pytest.raises(runner._Ended, match='login-check-failed') as stopped:
+        worker.pi_round(False, tmp_path / 'brief.md')
+    assert stopped.value.status == 'stopped'
+
+
+def test_plan_limit_after_runner_auth_stops_provider(tmp_path, monkeypatch):
+    rig = Rig(tmp_path, [[edit('good'), *PLAN_ROUND]], plan=True, auth=['oauth'])
+    worker = runner._Runner(rig.state, RUN)
+    worker.record = {**rig.record(), **worker.session_defaults()}
+    worker.billing = 'plan'
+    monkeypatch.setattr(worker, 'login_check', lambda: runner.cost.mark_plan_out(
+        rig.state, 'openai', None, datetime.now(timezone.utc)))
+    monkeypatch.setattr(runner, 'PI_COMMAND', ['synthetic-pi'])
+    monkeypatch.setattr(runner.subprocess, 'Popen', lambda *args, **kwargs: pytest.fail('launched after probe'))
+    with pytest.raises(runner._Ended, match='pi models plan-clear openai'):
+        worker.pi_round(False, rig.brief)
+
+
+def test_plan_run_cost_zero_with_tokens_not_stopped(tmp_path):
+    rig = Rig(tmp_path, [[edit('good'), *PLAN_ROUND]], plan=True, auth=['oauth'])
+    record = rig.run()
+    assert (record['state'], record['reason']) == ('done', '') and record['billing'] == 'plan'
+    assert record['costUsd'] == 0.0 and record['tokens']['input'] == 10
+    assert rig.commits() == ['pi j7-1: Fix the parser']
+
+
+@pytest.mark.parametrize('plan', [True, False])
+def test_plan_run_ledger_lines_carry_billing(tmp_path, plan):
+    """R9: start and end lines say `billing: plan` only for a plan run; a key run's lines have no billing key."""
+    rig = Rig(tmp_path, [[edit('good'), *PLAN_ROUND]] if plan else [[edit('good'), {'sample': True}]], plan=plan,
+              auth=['oauth'] if plan else None)
+    assert rig.run()['state'] == 'done'
+    start, end = pi_state.read_ledger(rig.state)
+    assert (start['kind'], end['kind']) == ('start', 'end')
+    if plan:
+        assert start['billing'] == end['billing'] == 'plan'
+    else:
+        assert 'billing' not in start and 'billing' not in end
+
+
+def test_login_changed_mid_run_ends_run(tmp_path):
+    """R12: the login moved from the plan to a key between rounds: stopped before Pi starts again."""
+    rig = Rig(tmp_path, [[edit('bad'), *PLAN_ROUND], [edit('good'), *PLAN_ROUND]], plan=True,
+              auth=['oauth', 'api_key'])
+    record = rig.run()
+    assert record['state'] == 'stopped' and record['reason'].startswith('login-changed')
+    assert len(rig.calls()) == 1 and len(rig.auths()) == 2 and rig.commits() == []
+
+
+def test_login_probe_failure_ends_run_check_failed(tmp_path):
+    """M5: a check with no ready answer fails closed."""
+    rig = Rig(tmp_path, [[edit('bad'), *PLAN_ROUND], [edit('good'), *PLAN_ROUND]], plan=True, auth=['oauth', None])
+    record = rig.run()
+    assert record['state'] == 'stopped' and record['reason'].startswith('login-check-failed')
+    assert len(rig.calls()) == 1 and rig.commits() == []
+
+
+def test_round_start_probes_login(tmp_path):
+    """R11: every round start probes, first included; `--no-refresh` so a check never rewrites Pi's tokens."""
+    rig = Rig(tmp_path, [[edit('bad'), {'sample': True}], [edit('good'), {'sample': True}]])
+    assert rig.run()['state'] == 'done'
+    probes = rig.auths()
+    assert len(probes) == len(rig.calls()) == 2
+    assert all(probe['argv'] == ['auth', 'check', '--provider', 'anthropic', '--json', '--no-refresh']
+               for probe in probes)
 
 
 def test_report_written_capped(tmp_path):

@@ -17,7 +17,7 @@ import sessions_outside
 import sessions_outside_rows as outside_rows
 from helpers import (NOW, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, me, project, store,
                      use_home)
-from outside_cases import harness  # noqa: F401 -- the fixture
+from outside_cases import go_env, harness  # noqa: F401 -- the fixture
 from sessions_base import Refusal
 
 STAMP = '2026-10-06T19:10:00Z'
@@ -58,7 +58,7 @@ def opened(tmp_path, grants=None):
 def outside(harness, tmp_path, *argv, chat=CHAT_A):
     env = {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'), 'SINTER_AG_STATE': str(tmp_path / 'ag-state'),
            **harness.env(chat)}
-    return sessions.main(harness.argv(*argv), env, NOW)
+    return sessions.main(harness.argv(*argv), go_env(env, NOW) if argv[0] == 'go' else env, NOW)
 
 
 def claude_env(tmp_path, sid, pid):

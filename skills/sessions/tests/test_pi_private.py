@@ -306,6 +306,56 @@ def test_store_present_refuses_even_local(tmp_path, monkeypatch, deny_settings):
 # -- the gate: a trusted store (j325 shape) -------------------------------------------------------------------------
 
 
+def billing_setup(billing):
+    entry = ModelEntry('demo', f'openai/{MODEL_ID}', 'off', (), 1, (), '', billing)
+    pi_state.save_models(state(), Models({'demo': entry}, {}))
+    pi_models({'openai': {'baseUrl': REMOTE, 'api': 'openai-completions', 'models': [{'id': MODEL_ID}]}})
+
+
+@pytest.mark.parametrize('billing', ['key', 'plan'])
+def test_gate_fields_carry_entry_billing(tmp_path, deny_settings, monkeypatch, billing):
+    billing_setup(billing)
+    store, seen = TrustedStore(), []
+    monkeypatch.setattr(store, 'trust_for_fields', lambda fields: seen.append(fields) or 'machine')
+    passed = gate_on(outside_file(tmp_path), 'demo', store, deny_settings)
+    assert seen == [passed.fields] and seen[0].billing == billing
+
+
+def test_local_gate_uses_entry_billing_and_keeps_account(tmp_path, deny_settings, monkeypatch):
+    local_setup()
+    original = private._local_only
+
+    def local(*args):
+        fields, obj = original(*args)
+        return fields._replace(account='local-account', billing='unknown'), obj
+
+    monkeypatch.setattr(private, '_local_only', local)
+    passed = gate_on(outside_file(tmp_path), 'qwen', ABSENT, deny_settings)
+    assert (passed.fields.billing, passed.fields.account) == ('key', 'local-account')
+
+
+@pytest.mark.parametrize('billing', ['unknown', 'other', None, []])
+def test_bad_entry_billing_refused_before_trust(tmp_path, deny_settings, monkeypatch, billing):
+    entry = ModelEntry('demo', f'openai/{MODEL_ID}', 'off', (), 1, (), '', billing)
+    monkeypatch.setattr(private, 'load_models', lambda _: Models({'demo': entry}, {}))
+    store = TrustedStore()
+    monkeypatch.setattr(store, 'trust_for_fields', lambda _: pytest.fail('invalid billing reached trust lookup'))
+    billing_setup('key')
+    refused('model-changed', gate_on, outside_file(tmp_path), 'demo', store, deny_settings)
+
+
+@pytest.mark.parametrize('before, after', [('key', 'plan'), ('plan', 'key')])
+def test_billing_swapped_before_claim_refused(tmp_path, deny_settings, monkeypatch, before, after):
+    source = outside_file(tmp_path)
+    billing_setup(before)
+    passed = gate_on(source, 'demo', TrustedStore('machine'), deny_settings)
+    prep = private.PrivateRunPrep(passed, argparse.Namespace(private=source, out=None, model='demo'))
+    monkeypatch.setattr(private, 'CONTEXT_FILES', ())  # no walk outside the fixture
+    prep.check(state(), None)
+    billing_setup(after)
+    refused('model-changed', prep.check, state(), None)
+
+
 def test_folder_own_with_restricted_below_org_model_refused(tmp_path, deny_settings):
     local_setup()
     root = marked(tmp_path, ('/data/', 'own'), ('/data/sub/', 'restricted'))

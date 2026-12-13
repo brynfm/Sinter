@@ -23,6 +23,7 @@ CLI: `pi_session_hook.py <event> <session id> <cwd> <session file> [-- <value>]`
   nothing printed (the path left as Pi has it). Bound: exit 0 + the resolved absolute path (UTF-8), or exit 2 + the
   reason. Fails closed by design: damaged state, malformed `bound`, no tree, a deny root that cannot be found, any
   error -> exit 2.
+- selection (value provider/model): before shell dispatch, a revision only after durable observation. Exit 2 on failure.
 - tree (value empty; j363 D4: a run's start, for the command check): binding from the state file only, as `path`.
   Bound: exit 0 + one JSON line {tree, scratch} (absolute). Unbound: exit 0, nothing printed. Anything else (damaged
   state, malformed `bound`, no tree, a bad argv, any error): exit 2 + the reason; never read as unbound."""
@@ -33,6 +34,7 @@ import json
 import math
 import os
 import re
+import secrets
 import sqlite3
 import sys
 import time
@@ -257,6 +259,42 @@ def tree_answer(session_id: str, env: Mapping[str, str]) -> tuple[int, str]:
     return 0, json.dumps({'tree': os.path.abspath(tree), 'scratch': str(core.scratch_dir(row))})
 
 
+def _selection(session_id: str, session_file: str, model: str, env: Mapping[str, str], now: datetime) -> str | None:
+    """A new-job observation, separate from the model at the transcript cursor. A lost write issues no revision."""
+    provider, _, name = model.partition('/')
+    mark = env.get(core.PI_MARK_ENV)
+    if not mark or not re.fullmatch('[a-z0-9][a-z0-9._-]*', provider) or not cost.model_text(provider, name):
+        return None
+    header = header_of(session_file)
+    if not header or header.get('id') != session_id:
+        return None
+    project = project_of(header.get('cwd'), _home())
+    if project is None:
+        return None
+    row = core.row_id(session_id, core.PI_PREFIX)
+    path = core.state_file(core.pi_state_dir(env), row)
+    digest = core.mark_digest(mark)
+    with core.locked(core.lock_file(path)):
+        data = read_state(path)
+        bound = bound_of(data)
+        if (not data or not bound or placeholder(data) or core.KEY_ENDED_AT in data or core.KEY_SUCCESSOR in data
+                or data.get(core.KEY_EXTENSION_MARK) != digest or not isinstance(data.get(core.KEY_PROJECT), str)
+                or Path(data[core.KEY_PROJECT]) != project):
+            return None
+        generation = cost.selection_generation(data)
+        if generation is None:
+            return None
+        owner = data[core.KEY_PROCESSES][0]
+        if (not _checkable(owner, process.pid_view()) or owner[core.PROCESS_START] is None
+                or owner[core.PROCESS_PID] != process.pid_from_text(env.get(core.PI_PID_ENV))):
+            return None
+        token = secrets.token_hex(16)
+        observation = dict(row=row, project=data[core.KEY_PROJECT], bound=bound, mark=digest, model=model, process=owner,
+                           generation=generation, revision=cost.selection_revision(token, model, generation),
+                           tick=cost.selection_tick(), at=now.astimezone(timezone.utc).isoformat(timespec='milliseconds'))
+        return token if core.write_atomic(path.with_suffix('.selection'), observation) else None
+
+
 def reply(event: str, session_id: str, cwd: str, session_file: str, value: str | None, env: Mapping[str, str],
           now: datetime, *, prefix_files: Iterable[Path] = PREFIX_FILES,
           emit: Callable[[dict], None] | None = None) -> dict:
@@ -300,7 +338,8 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
     kept = read if read is not None else {}
     ours = isinstance(kept.get(core.KEY_PROJECT), str) \
         and os.path.normcase(kept[core.KEY_PROJECT]) == os.path.normcase(str(project))
-    data = dict(kept) if ours else {key: kept[key] for key in (core.KEY_BOUND,) if key in kept}  # R5: never dropped
+    # R5, j484 D4: sessions.py's keys never dropped (the billing verb may write before the first start)
+    data = dict(kept) if ours else {key: kept[key] for key in (core.KEY_BOUND, core.KEY_BILLING) if key in kept}
     row, stamp = answer['rowId'], now.astimezone(timezone.utc).strftime(core.STAMP_FORMAT)
     found = _database(project, row, now) if event != 'end' or unknown else Snapshot([], None, [], False)
     keys, name = (found.keys, found.name) if found is not None else ([], None)
@@ -335,7 +374,16 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
                        if key not in notified]
             notified += [key for key, _ in notices]
             answer['lines'] = [line for _, line in notices] + _start_scan(folder, row, project, prefix) + answer['lines']
-        spend = _spend(folder, data, now)  # every served row, bound or not, prefix or not (j402 D4)
+        plan_key = None
+        provider = cost.plan_provider(data, now, include_idle=True)
+        if provider is not None:
+            notice = cost.plan_notice(folder, provider, now)
+            if notice is not None:
+                plan_key, line = notice
+                if plan_key not in notified:
+                    answer['lines'].append(line)
+                    notified.append(plan_key)
+        spend = _spend(folder, data, now)  # every row, bound or not (j402 D4)
         spend_key = f'spend:{spend.month}:{spend.provider}:warn' if spend is not None else None
         run_key = RUN_KEY.format(month=spend.month, provider=spend.provider) if spend is not None else None
         notified = [key for key in notified if not _run_key(key)]  # a new run: told afresh
@@ -345,7 +393,8 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
         elif spend is not None and spend.level == 'warn' and spend_key not in notified:
             answer['lines'].append(spend.line)
             notified.append(spend_key)
-        notified = core.kept_keys(notified, {key for key, _ in keys} | {key for key in (spend_key, run_key) if key})
+        live_keys = {key for key in (spend_key, run_key, plan_key) if key}
+        notified = core.kept_keys(notified, {key for key, _ in keys} | live_keys)
     if event == 'heartbeat':  # final review I1: a run crossing wind-down is told once, mid-run (the extension steers)
         spend = _spend(folder, data, now)  # this heartbeat's cost is counted after the answer: one heartbeat late
         run_key = RUN_KEY.format(month=spend.month, provider=spend.provider) if spend is not None else None
@@ -362,24 +411,19 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
         data.pop(core.KEY_SUCCESSOR, None)
         data.pop(core.KEY_ENDED_AT, None)
         data.pop(core.KEY_EXTENSION_MARK, None)  # an extension without the mark (an old copy): none kept
+        data.pop(core.KEY_SELECTION_OWNER, None)
+        if mark:
+            data[core.KEY_SELECTION_OWNER] = {'mark': core.mark_digest(mark), 'generation': secrets.token_hex(16)}
     if mark and data.get(core.KEY_EXTENSION_MARK) != core.mark_digest(mark):
         # any event: only the extension runs the hook, so a start lost to a held lock or a lost state heals here
         data[core.KEY_EXTENSION_MARK] = core.mark_digest(mark)
         data[core.KEY_EXTENSION_SEEN_AT] = stamp
     if event in ('heartbeat', 'idle'):  # heartbeat too: a long turn's cost reaches the cap check (j402 D1)
-        models: list[tuple[object, object]] = []
-
-        def seen(entry: object) -> None:
-            found = cost.entry_model(entry)
-            if found is not None:
-                models.append(found)
-
-        data[core.KEY_COST] = cost.cost_update(data.get(core.KEY_COST), session_file, seen=seen)
-        model = cost.model_text(*models[-1]) if models else data.get(core.KEY_MODEL)
-        data.pop(core.KEY_MODEL, None)
-        if isinstance(model, str) and model:
-            data[core.KEY_MODEL] = model
+        _count_cost(data, session_file, now, final=False)
     elif event == 'end':
+        # Shutdown and takeover must persist even if accounting fails. A resume retries from the saved offset.
+        with contextlib.suppress(Exception):
+            _count_cost(data, session_file, now, final=True)
         successor = session_id_of(value or '')
         data[core.KEY_ENDED_AT] = stamp  # seenAt's second: the takeover rule `endedAt not earlier than seenAt`
         if successor is not None:
@@ -398,6 +442,28 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
     return answer
 
 
+def _count_cost(data: dict, session_file: str, now: datetime, final: bool) -> None:
+    """`cost` and `model` from the session file's new entries (D8). j484 D5: billing splits plan from key, a tool
+    result's provider = the state model's; `final` (end): held lines booked, COST_READ_MAX // 8 bytes at most (R3:
+    inside the end budget), read at call time."""
+    models: list[tuple[object, object]] = []
+
+    def seen(entry: object) -> None:
+        found = cost.entry_model(entry)
+        if found is not None:
+            models.append(found)
+
+    kept_model = data.get(core.KEY_MODEL)
+    current = kept_model.split('/', 1)[0] if isinstance(kept_model, str) and '/' in kept_model else None
+    data[core.KEY_COST] = cost.cost_update(data.get(core.KEY_COST), session_file, seen=seen,
+                                           billing=data.get(core.KEY_BILLING), current=current, now=now, final=final,
+                                           read_max=cost.COST_READ_MAX // 8 if final else None)
+    model = cost.model_text(*models[-1]) if models else kept_model
+    data.pop(core.KEY_MODEL, None)
+    if isinstance(model, str) and model:
+        data[core.KEY_MODEL] = model
+
+
 def _run_key(key: str) -> bool:
     """A RUN_KEY of any month and provider."""
     return key.startswith('spend:') and key.endswith(':wind-down:run')
@@ -412,6 +478,8 @@ def _spend(folder: Path, data: Mapping[str, Any], now: datetime) -> Spend | None
     try:
         model = data.get(core.KEY_MODEL)
         if not isinstance(model, str) or '/' not in model:
+            return None
+        if cost.plan_provider(data, now) is not None:
             return None
         provider = model.split('/', 1)[0]
         month = now.astimezone().strftime(core.COST_MONTH_FORMAT)
@@ -642,12 +710,23 @@ def _write(out: TextIO, text: str) -> None:
 
 def main(argv: list[str], env: Mapping[str, str] | None = None, out: TextIO | None = None,
          clock: Callable[[], datetime] | None = None) -> int:
-    """The CLI (module docstring). `path`: exit 2 on any failure (fail closed); the others: exit 0, no line on
+    """The CLI (module docstring). `path` and `selection`: exit 2 on any failure (fail closed); the others: exit 0, no line on
     failure."""
     env = os.environ if env is None else env
     out = sys.stdout if out is None else out
     event = argv[0] if argv else ''
     shaped = len(argv) == 4 or (len(argv) == 6 and argv[4] == '--')
+    if event == 'selection':
+        if shaped and len(argv) == 6:
+            try:
+                now = clock() if clock is not None else datetime.now(timezone.utc)
+                revision = _selection(argv[1], argv[3], argv[5], env, now)
+                if revision:
+                    _write(out, revision + '\n')
+                    return 0
+            except (OSError, ValueError, RecursionError):
+                pass
+        return 2
     if event == PATH_EVENT:
         try:
             code, text = path_answer(argv[1], argv[2], argv[5], env) if len(argv) == 6 and shaped else (

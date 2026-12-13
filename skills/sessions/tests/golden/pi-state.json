@@ -14,7 +14,29 @@
     "anthropic": 0.6,
     "openai": 0.13
    }
-  }
+  },
+  "planByProvider": {
+   "openai": {
+    "2026-12-06T09": {
+     "input": 1200,
+     "output": 300,
+     "cacheRead": 5000,
+     "cacheWrite": 0,
+     "cost": 0.02
+    }
+   }
+  },
+  "held": [
+   [
+    3900,
+    "openai"
+   ],
+   [
+    4000,
+    "openai"
+   ]
+  ],
+  "heldCallAt": "2026-12-06T10:15:00.000+00:00"
  },
  "notified": [
   "briefing:pi:builder",
@@ -46,5 +68,27 @@
    "start": null,
    "view": "pid:[4026531836]"
   }
- ]
+ ],
+ "billing": {
+  "openai": [
+   [
+    "2026-12-06T09:00:00.125+00:00",
+    "plan"
+   ],
+   [
+    "2026-12-06T10:00:00.500+00:00",
+    "key"
+   ]
+  ],
+  "anthropic": [
+   [
+    "2026-12-06T09:00:01.000+00:00",
+    "unknown"
+   ]
+  ]
+ },
+ "selectionOwner": {
+  "mark": "271a413bd339c5709fdceaec41f14f11e9fbfb5042d72d331c65f32b284cd09a",
+  "generation": "efefefefefefefefefefefefefefefef"
+ }
 }

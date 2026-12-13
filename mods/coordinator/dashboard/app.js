@@ -1092,10 +1092,11 @@ const staleness = (mod                             , now        )               
   return { stale: now - written > after, minutes: Math.floor((now - written) / MIN) }
 }
 
-// Board page part: Pi's paid spend this month per provider (board `pi.spend`, j402), and on a capped provider's row
+// Board page part: Pi plan use (j484), paid spend this month (board `pi.spend`, j402), and on a capped provider's row
 // the side bar's Set cap (j417): a `setCap` message; the extension types `pi models budget` into a terminal, unrun
 // (j438): only the user's Enter applies it. No request file, so nothing waits and `asked` is never set.
 // Parts share one scope: the build joins them, in tsconfig.json `files` order, into app.js (one classic script).
+
 
 
 
@@ -1125,7 +1126,10 @@ const piCapControl = (provider        , cap        )                     => {
     oninput: () => { piCapEditing.add(box); piCapDrafts.set(provider, box.value) },
     onblur: () => {
       if (!piCapEditing.delete(box) || box.value === '') return
-      const current = piSpendBoard?.pi?.spend?.find(row => row.provider === provider)
+      // Removing a focused editor during recovery can fire blur with stale spend in the new board.
+      const pi = piSpendBoard?.pi
+      if (!pi || Object.prototype.hasOwnProperty.call(pi, 'diagnostic')) return
+      const current = pi.spend?.find(row => row.provider === provider)
       if (Number(box.value) === current?.budget) piCapDrafts.delete(provider)
     } })
   const save = ()       => {
@@ -1151,10 +1155,53 @@ const piCapRefused = (provider        )       => {
 // Save and refusal can move controls when the acknowledgement wraps.
 const redrawPiSpend = ()       => keepVisibleFocus(document, () => renderPiSpend(piSpendBoard))
 
+// Span both gauge columns so a plan name never widens the provider column beside a cap box.
+const piPlanCount = new Intl.NumberFormat('en-US')
+const piPlanWindow = (period        , tokens        , reads        )              =>
+  h('div', {}, `${period} · ${piPlanCount.format(tokens)} tokens, `,
+    h('span', { style: { display: 'inline-block', maxWidth: '100%' } }, `${piPlanCount.format(reads)} cache reads`))
+
+const piPlanDetails = (row           )              => {
+  const { out, workerRuns7d: runs } = row
+  const warning = !out ? null : out.until === null
+    ? h('div', {}, 'out until cleared · After access returns, run this Sinter command ',
+      h('code', {}, `sessions.py pi models plan-clear ${row.provider}`))
+    : h('div', {}, 'out until ', h('time', { datetime: out.until }, out.until.replace('T', ' ').replace(/Z$/, ' UTC')))
+  return h(`dd.usage${out ? '.warn' : ''}`, { style: { overflowWrap: 'anywhere' } },
+    h('div', { style: { minWidth: '0' } },
+      piPlanWindow('5 h', row.tokens5h, row.cacheRead5h),
+      piPlanWindow('7 d', row.tokens7d, row.cacheRead7d),
+      h('div', {}, `${piPlanCount.format(runs)} worker run${runs === 1 ? '' : 's'} in 7 d`),
+      warning))
+}
+
 const renderPiSpend = (board                          )       => {
   piSpendBoard = board
   const el = document.getElementById('pi-spend') // an older index.html has none
   if (!el) return
+  const title = document.getElementById('pi-title')
+  if (board?.pi && Object.prototype.hasOwnProperty.call(board.pi, 'diagnostic')) {
+    // A stale spend row must never acknowledge a draft or offer a cap change during recovery.
+    const detail = (text        , warn = false)              =>
+      h(warn ? 'dd.usage.warn' : 'dd.usage', { style: { overflowWrap: 'anywhere' } },
+        h('span', { style: { minWidth: '0' } }, text))
+    el.hidden = false
+    if (title) {
+      title.hidden = false
+      fill(title, 'Pi configuration')
+    }
+    const diagnostic = board.pi.diagnostic
+    const hasText = (value         )          => typeof value === 'string' && value.trim().length > 0
+    if (!diagnostic || typeof diagnostic !== 'object' || Array.isArray(diagnostic) || !hasText(diagnostic.warning)
+      || !Array.isArray(diagnostic.budgets) || !diagnostic.budgets.every(hasText)) {
+      fill(el, h('dt.wide', {}, 'Configuration unavailable'), detail('Unreadable Pi diagnostic.', true))
+      return
+    }
+    const { warning, budgets } = diagnostic
+    fill(el, h('dt.wide', {}, 'Provider name conflict'), detail(warning, true),
+      budgets.length ? h('dt.wide', {}, 'Configured limits') : null, budgets.map(text => detail(text)))
+    return
+  }
   const rows               = (board && board.pi && board.pi.spend) || []
   // A number input's value cannot represent a partial sign, decimal or selection.
   // Leave its entire control group connected while updating the figures and neighbouring rows.
@@ -1186,9 +1233,17 @@ const renderPiSpend = (board                          )       => {
     cell.className = warn ? 'warn' : ''
     out.push(h('dt', {}, row.provider), cell)
   }
+  const plans = board?.pi?.plan ?? []
+  for (const plan of plans) {
+    out.push(h('dt.wide', { title: 'Estimated session use on this machine. Worker runs counted separately.',
+      style: { overflowWrap: 'anywhere' } }, `ChatGPT plan (${plan.provider})`), piPlanDetails(plan))
+  }
   el.hidden = out.length === 0
-  const title = document.getElementById('pi-title')
-  if (title) title.hidden = el.hidden
+  if (title) {
+    title.hidden = el.hidden
+    const label = !plans.length ? 'Pi spend this month' : rows.length ? 'Pi plan use and monthly API spend' : 'Pi plan use'
+    if (title.textContent !== label) fill(title, label)
+  }
   if (!unique) return fill(el, out)
   if (!held) return keepFocus(document, () => el, () => fill(el, out))
   for (const child of [...el.children]) if (child !== held) el.removeChild(child)

@@ -8,11 +8,13 @@ import os
 import subprocess
 import sys
 import time
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
 
 import outside_hook_core as core
+import outside_hook_cost as cost
 import sessions
 import sessions_pi
 import sessions_pi_clone as pi_clone
@@ -165,6 +167,7 @@ def chain(pi, count):
     clone.mkdir(parents=True)
     for number in range(1, count + 1):
         pi_state.write_record(pi.state, f'j7-{number}', {'job': 'j7', 'state': 'failed', 'clone': str(clone),
+                                                         'project': str(pi.project), 'repo': str(pi.project),
                                                          **({'resumeOf': f'j7-{number - 1}'} if number > 1 else {})})
 
 
@@ -241,7 +244,8 @@ def test_run_refusals_each(pi, monkeypatch, capsys, case):
         (pi.state / 'work' / 'j6-1').mkdir(parents=True)
         pi_state.write_record(pi.state, 'j6-1', {'job': 'j6', 'state': 'failed', 'clone': str(pi.state / 'work' / 'j6-1')})
     elif case == 'resume-clone-gone':
-        pi_state.write_record(pi.state, 'j7-1', {'job': 'j7', 'state': 'failed', 'clone': str(pi.state / 'work' / 'j7-1')})
+        pi_state.write_record(pi.state, 'j7-1', {'job': 'j7', 'state': 'failed', 'project': str(pi.project),
+                                                 'repo': str(pi.project), 'clone': str(pi.state / 'work' / 'j7-1')})
     elif case == 'resume-limit':
         chain(pi, 3)
     elif case == 'context-above':
@@ -482,6 +486,49 @@ def test_clone_constants_match_hook(pi):
     git(pi.project, 'add', '-A')
     assert hook.has_lfs_paths(root) is pi_clone.has_lfs_paths(root) is True
     assert hook.is_workspace_root(root) is pi_clone.is_workspace_root(root) is False
+
+
+@pytest.mark.parametrize('field', ['project', 'repo'])
+@pytest.mark.parametrize('change', ['other', 'missing', 'relative', 'malformed'])
+def test_d3_resume_rejects_unverified_owner(tmp_path, field, change):
+    project = tmp_path / 'project'
+    repo = project / 'checkout'
+    repo.mkdir(parents=True)
+    clone = tmp_path / 'work' / 'j7-1'
+    clone.mkdir(parents=True)
+    record = {'job': 'j7', 'state': 'failed', 'project': str(project), 'repo': str(repo), 'clone': str(clone)}
+    other = tmp_path / 'unrelated' if field == 'project' else project / 'other-checkout'
+    other.mkdir()
+    if change == 'missing':
+        del record[field]
+    else:
+        record[field] = {'other': str(other), 'relative': '.', 'malformed': [record[field]]}[change]
+    pi_state.write_record(tmp_path, 'j7-1', record)
+    with pytest.raises(sessions_pi.Refusal, match='cannot be resumed') as error:
+        sessions_pi._resumed(tmp_path, 'j7', 'j7-1', project, repo)
+    assert str(tmp_path) not in str(error.value)
+
+
+@pytest.mark.parametrize('run', ['j6-1', 'j7-1'])
+def test_d3_resume_inconsistent_job_id(tmp_path, run):
+    job = 'j7' if run == 'j6-1' else str(tmp_path)
+    pi_state.write_record(tmp_path, run, {'job': job, 'state': 'failed', 'project': str(tmp_path),
+                                          'repo': str(tmp_path), 'clone': str(tmp_path)})
+    with pytest.raises(sessions_pi.Refusal, match='cannot be resumed') as error:
+        sessions_pi._resumed(tmp_path, 'j7', run, tmp_path, tmp_path)
+    assert str(tmp_path) not in str(error.value)
+
+
+def test_d3_resume_same_project_and_checkout(tmp_path):
+    project = tmp_path / 'project'
+    repo = project / 'checkout'
+    repo.mkdir(parents=True)
+    clone = tmp_path / 'work' / 'j7-1'
+    clone.mkdir(parents=True)
+    pi_state.write_record(tmp_path, 'j7-1', {'job': 'j7', 'state': 'failed', 'project': str(project),
+                                            'repo': str(repo), 'clone': str(clone), 'session': 'sinter-j7-1'})
+    resumed = sessions_pi._resumed(tmp_path, 'j7', 'j7-1', project, repo)
+    assert (resumed['clone'], resumed['session']) == (str(clone), 'sinter-j7-1')
 
 
 def test_resume_same_clone_same_session(tmp_path, monkeypatch):
@@ -726,3 +773,143 @@ def test_waiter_without_reconcile_says_runner_gone(pi, monkeypatch, capsys):
     capsys.readouterr()
     assert sessions_pi.wait_run(pi.state, 'j7-1', 0.01) == 1
     assert capsys.readouterr().out.startswith('Pi run j7-1: runner gone.')
+
+
+def _plan_entry(pi, counts=True):
+    """j484 D3: entry `plan` (openai, ChatGPT plan billing); openai capped 10 USD a month, count caps unless not
+    `counts` (then no maxMinutes)."""
+    models = pi_state.load_models(pi.state)
+    plan = ModelEntry('plan', 'openai/gpt-x', 'off', ('mechanical',), 1, (str(pi.project),), '', 'plan')
+    budget = Budget(monthly_usd=10.0, max_run_usd=5.0, max_turns=50, max_minutes=10 if counts else None,
+                    idle_minutes=5, fix_rounds=1)
+    pi_state.save_models(pi.state, dataclasses.replace(models, entries={**models.entries, 'plan': plan},
+                                                       budgets={**models.budgets, 'openai': budget}))
+
+
+def _plan_login(monkeypatch):
+    """Pi signed in to openai with a plan (oauth); every other provider by an API key."""
+    def probe(argv):
+        provider = argv[argv.index('--provider') + 1]
+        return 0, json.dumps({'status': 'ready', 'provider': provider,
+                              'authType': 'oauth' if provider == 'openai' else 'api_key'})
+    monkeypatch.setattr(sessions_pi_models, 'PI_PROBE', probe)
+
+
+@pytest.mark.parametrize('code, provider', [(0, 'openai-codex'), (1, 'openai')])
+def test_pi_run_plan_contradictory_answer(pi, monkeypatch, capsys, code, provider):
+    _plan_entry(pi)
+    answer = json.dumps({'status': 'ready', 'provider': provider, 'authType': 'oauth'})
+    monkeypatch.setattr(sessions_pi_models, 'PI_PROBE', lambda argv: (code, answer))
+    monkeypatch.setattr(runner, 'launch', lambda *args: pytest.fail('launched on contradictory evidence'))
+    assert '/login openai' in _refused(pi, capsys, model='plan')
+    assert not (pi.state / 'runs' / 'j7-1.json').exists()
+
+
+def test_pi_run_plan_entry_refused_while_out(pi, monkeypatch, capsys):
+    _plan_entry(pi)
+    monkeypatch.setattr(runner, 'launch', lambda *args: pytest.fail('launched while out'))
+    assert cost.mark_plan_out(pi.state, 'openai', None, NOW)
+    with monkeypatch.context() as patch:
+        patch.setattr(sessions_pi_models, 'PI_PROBE', lambda argv: pytest.fail('probed while out'))
+        out = _refused(pi, capsys, model='plan')
+        assert 'pi models plan-clear openai' in out and 'until cleared' in out
+        assert not (pi.state / 'runs' / 'j7-1.json').exists()
+    monkeypatch.setattr(runner, 'launch', stand_in)
+    assert pi.run(model='gpt') == 0  # same provider on a key
+
+
+def test_pi_run_plan_mark_arriving_during_check_stops_claim(pi, monkeypatch, capsys):
+    _plan_entry(pi)
+    monkeypatch.setattr(runner, 'launch', lambda *args: pytest.fail('launched after concurrent mark'))
+
+    def during_check(argv):
+        assert cost.mark_plan_out(pi.state, 'openai', None, NOW)
+        return 0, json.dumps({'status': 'ready', 'authType': 'oauth'})
+
+    monkeypatch.setattr(sessions_pi_models, 'PI_PROBE', during_check)
+    assert 'pi models plan-clear openai' in _refused(pi, capsys, model='plan')
+    assert not (pi.state / 'runs' / 'j7-1.json').exists()
+
+
+@pytest.mark.parametrize('stage', ['claim', 'prepare', 'record'])
+def test_pi_run_plan_out_before_launch_closes_unstarted(pi, monkeypatch, capsys, stage):
+    _plan_entry(pi)
+    _plan_login(monkeypatch)
+    monkeypatch.setattr(runner, 'launch', lambda *args: pytest.fail('launched after a late plan limit'))
+    owner, name = ((sessions_pi.CloneRunPrep, 'prepare') if stage == 'prepare'
+                   else (sessions_pi, 'claim_run' if stage == 'claim' else 'write_record'))
+    original = getattr(owner, name)
+
+    def marked(*args, **kwargs):
+        result = original(*args, **kwargs)
+        assert cost.mark_plan_out(pi.state, 'openai', None, NOW)
+        return result
+
+    monkeypatch.setattr(owner, name, marked)
+    assert pi.run(model='plan') == 1
+    assert 'pi models plan-clear openai' in capsys.readouterr().out
+    assert pi.record()['state'] == 'failed' and 'runnerPid' not in pi.record()
+    assert [line['status'] for line in pi.ends()] == ['failed']
+    assert not pi_state.read_run(pi.state, 'j7-1').live and not (pi.state / 'start.lock').exists()
+
+
+def test_pi_run_plan_expired_limit_allows_start(pi, monkeypatch):
+    _plan_entry(pi)
+    _plan_login(monkeypatch)
+    monkeypatch.setattr(runner, 'launch', stand_in)
+    assert cost.mark_plan_out(pi.state, 'openai', NOW, NOW - timedelta(seconds=60))
+    assert pi.run(model='plan') == 0
+
+
+def test_pi_run_record_snapshots_plan_billing(pi, monkeypatch):
+    monkeypatch.setattr(runner, 'launch', stand_in)
+    _plan_entry(pi)
+    _plan_login(monkeypatch)
+    assert pi.run(model='plan') == 0 and pi.record()['billing'] == 'plan'
+    assert pi.run(job='j6') == 0 and 'billing' not in pi.record('j6-1')  # key entry: no billing key (R9)
+
+
+def test_pi_run_plan_skips_spend_refusal(pi, monkeypatch, capsys):
+    monkeypatch.setattr(runner, 'launch', stand_in)
+    _plan_entry(pi)
+    _plan_login(monkeypatch)
+    pi_state.append_ledger(pi.state, {'kind': 'end', 'run': 'j1-1', 'provider': 'openai', 'costUsd': 10.0,
+                                      'at': NOW.isoformat()})  # the key spend at its cap: wind-down
+    assert 'openai paid spend 10.00 of 10.00 USD this month' in _refused(pi, capsys, model='gpt')
+    assert pi.run(model='plan') == 0 and pi_state.read_run(pi.state, 'j7-1').live
+
+
+def test_pi_run_plan_needs_count_caps(pi, monkeypatch, capsys):
+    monkeypatch.setattr(runner, 'launch', lambda state, run: pytest.fail('launched'))
+    _plan_entry(pi, counts=False)
+    _plan_login(monkeypatch)
+    out = _refused(pi, capsys, model='plan')
+    assert 'pi models budget openai --max-turns N --max-minutes N --idle-minutes N' in out, out
+    assert 'maxMinutes' in out and not (pi.state / 'runs' / 'j7-1.json').exists()
+
+
+def test_pi_run_plan_still_refreshes_levels(pi, monkeypatch):
+    """M4: a plan run skips the dollar refusal, never the level file refresh."""
+    monkeypatch.setattr(runner, 'launch', stand_in)
+    _plan_entry(pi)
+    _plan_login(monkeypatch)
+    calls = []
+    real = sessions_pi.sessions_pi_spend.refresh_levels
+    monkeypatch.setattr(sessions_pi.sessions_pi_spend, 'refresh_levels',
+                        lambda state, now: calls.append(state) or real(state, now))
+    assert pi.run(model='plan') == 0 and calls
+
+
+def test_status_plan_run_shows_tokens_not_dollars(pi, capsys):
+    """M6: a plan run's cost is its token count, never dollars, in the summary and the `pi status` line."""
+    pi_state.write_record(pi.state, 'j7-1', {
+        'job': 'j7', 'model': 'plan', 'provider': 'openai', 'tier': 'mechanical', 'state': 'done', 'reason': '',
+        'billing': 'plan', 'costUsd': 0.0, 'tokens': {'input': 1000, 'output': 500, 'cacheRead': 20, 'cacheWrite': 0},
+        'ended': NOW.isoformat()})
+    view = pi_state.read_run(pi.state, 'j7-1')
+    first = sessions_pi.summary(view).split('\n')[1]
+    assert first.startswith('Cost plan (no dollars): 1520 tokens (plan, openai, mechanical)') and '$' not in first
+    capsys.readouterr()
+    assert cli(pi.root, 'pi', 'status', **ME) == 0
+    [line] = [text for text in capsys.readouterr().out.splitlines() if text.startswith('Pi run j7-1')]
+    assert 'plan (no dollars): 1520 tokens' in line and '$' not in line, line

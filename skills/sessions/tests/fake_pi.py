@@ -15,6 +15,9 @@ argv, cwd, the env keys it got, the text of `<--agent-dir>/models.json` (None wi
   {"crash": code}              exit at once with code (stream cut)
   {"stderr": text}             write text to stderr
   {"exit": code}               exit with code (end of steps: 0)
+argv starting `auth check` (the runner's login probe, j484 R11): answers `{"status": "ready", "provider": P,
+"authType": T}`, T = the next of SCRIPT's "auth" list (counter `SCRIPT.auth-index`; past its end the last; no list ->
+"api_key"); a null T answers `{"status": "missing"}`. Logged to `SCRIPT.auth.jsonl`; takes no round, no calls.jsonl line.
 Never imports the skill: a separate process, as Pi is."""
 import json
 import os
@@ -41,9 +44,25 @@ def write_now(path: Path, text: str) -> None:
     os.replace(temp, path)
 
 
+def auth_check(script: Path, data: dict, argv: list[str]) -> int:
+    counter = script.with_name(script.name + '.auth-index')
+    probe = int(counter.read_text()) if counter.exists() else 0
+    counter.write_text(str(probe + 1))
+    kinds = data.get('auth') or ['api_key']
+    kind = kinds[min(probe, len(kinds) - 1)]
+    answer = {'status': 'missing'} if kind is None else {
+        'status': 'ready', 'provider': flag(argv, '--provider'), 'authType': kind}
+    with open(script.with_name(script.name + '.auth.jsonl'), 'a', encoding='utf-8') as log:
+        log.write(json.dumps({'probe': probe, 'argv': argv, 'answer': answer}) + '\n')
+    emit(json.dumps(answer))
+    return 0
+
+
 def main() -> int:
     script, argv = Path(sys.argv[1]), sys.argv[2:]
     data = json.loads(script.read_text(encoding='utf-8'))
+    if argv[:2] == ['auth', 'check']:
+        return auth_check(script, data, argv)
     index_file = script.with_name(script.name + '.index')
     index = int(index_file.read_text()) if index_file.exists() else 0
     index_file.write_text(str(index + 1))

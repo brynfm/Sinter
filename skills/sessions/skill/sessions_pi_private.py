@@ -25,7 +25,7 @@ from sessions_claude_md import CLAUDE_MD
 from sessions_files import project_root
 from sessions_pi_clone import CONTEXT_ABOVE, CONTEXT_FILES
 from sessions_pi_local import PI_MODELS_FILE, PROVIDER_CHANGED, _is_private, check_unchanged_data, is_loopback
-from sessions_pi_state import RUN, RUNS_FOLDER, load_models, read_run
+from sessions_pi_state import BILLINGS, RUN, RUNS_FOLDER, load_models, read_run
 from sessions_privacy_paths import SETTINGS
 
 Reason = Literal['done', 'refused-level', 'refused-local-only', 'refused-store', 'refused-out', 'schema-refused',
@@ -267,21 +267,23 @@ def gate(path: Path, model: str, state: Path, store: StoreView, settings: Path) 
     """D23: the run-folder deny first; a store present but unjudged refuses (P1); no trusted store -> S4 (P12, trust
     `machine`); trusted -> the store's trust for the resolved fields, refused below its rule for the path's level."""
     check_run_folder_denied(settings, state)
-    if not store.trusted and store.reason not in ('absent', 'untrusted'):
+    trusted = store.trusted
+    if not trusted and store.reason not in ('absent', 'untrusted'):
         raise PrivateRefused('refused-store', STORE_UNJUDGED)
     level: Level = privacy.level_of(path, store) or 'restricted'  # S3: under no mark
     models = load_models(state)
     entry = models.entries.get(model)
     if entry is None:
         raise Refusal(UNKNOWN_MODEL.format(name=model))
+    if type(entry.billing) is not str or entry.billing not in BILLINGS:
+        raise PrivateRefused('model-changed', RESOLVE_REFUSED.format(name=model, detail='unsupported billing'))
     provider, model_id = entry.provider, entry.model.split('/', 1)[-1]
-    trust: Trust
-    if store.trusted:
+    if trusted:
         fields, provider_object = _resolved(model, provider, model_id, _pi_models(provider))
-        trust = store.trust_for_fields(fields)
     else:
         fields, provider_object = _local_only(model, provider, model_id, models.local.get(provider))
-        trust = 'machine'
+    fields = fields._replace(billing=entry.billing)
+    trust: Trust = store.trust_for_fields(fields) if trusted else 'machine'
     rule = store.rule_for(level)
     if _RANK.get(trust, -1) < _RANK.get(rule, len(TRUSTS)):
         raise PrivateRefused('refused-level', BELOW_RULE.format(level=level, rule=rule, model=model, trust=trust))
@@ -412,7 +414,9 @@ class PrivateRunPrep:
         if resumed is not None:
             raise Refusal(PRIVATE_RESUME)
         entry = load_models(state).entries.get(self.args.model)
-        if entry is None or (entry.provider, entry.model) != (self.gate.fields.provider, self.gate.pi_model):
+        judged = self.gate.fields
+        if entry is None or (entry.provider, entry.model, entry.billing) != (
+                judged.provider, self.gate.pi_model, judged.billing):
             raise PrivateRefused('model-changed', MODEL_SWAPPED.format(name=self.args.model))
         folder = Path(os.path.abspath(state)) / PRIVATE_FOLDER
         for above in (folder, *folder.parents):

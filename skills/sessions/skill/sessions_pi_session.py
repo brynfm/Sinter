@@ -63,7 +63,7 @@ class NotListed(Refusal):
 
 def harness() -> outside.Harness:
     """PI's Harness with this module's PREFIX_FILE, read now: a test's replacement reaches every verb."""
-    return dataclasses.replace(outside.PI, prefix_file=PREFIX_FILE, paid_spend=sessions_pi_spend.go_gate)
+    return dataclasses.replace(outside.PI, prefix_file=PREFIX_FILE, paid_spend=sessions_pi_spend.prepare_go)
 
 
 def added_text(name: str) -> str:
@@ -71,10 +71,13 @@ def added_text(name: str) -> str:
 
 
 def run_session(env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:
-    """`pi session <verb>`; `lease` (stage 2 D6) needs no join or coordinator: its own module."""
+    """`pi session <verb>`; `lease` (stage 2 D6) and `billing` (j484 D4) need no join or coordinator: own modules."""
     if args.verb == 'lease':
         import sessions_pi_lease as lease  # call time: it sits above this part
         return lease.run_lease(env, now, args.provider)
+    if args.verb == 'billing':
+        import sessions_pi_billing as billing  # call time: it sits above this part
+        return billing.run_billing(env, now, args.provider)
     if args.verb == 'join' and args.add:
         args.nonce = join_intent.read_nonce(sys.stdin)  # review I1, I7: first, before the caller and any lock
     return outside.run_verb(env, now, args, harness())
@@ -377,3 +380,5 @@ def add_session_parser(verbs: argparse._SubParsersAction) -> None:
     leasing = words.add_parser('lease', help="Sinter's extension: keep the on-demand local model server this Pi "
                                              'process uses up while it runs')
     leasing.add_argument('--provider', required=True, help="the provider of Pi's model now")
+    billing = words.add_parser('billing', help="Sinter's extension: record how this Pi session's provider bills")
+    billing.add_argument('--provider', required=True, help="the provider of Pi's model now")

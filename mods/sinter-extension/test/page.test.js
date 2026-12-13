@@ -3058,6 +3058,245 @@ test('renderPiSpend: a row per provider, its total, cap and level; a browser pag
   })
 })
 
+const piPlan = over => ({ provider: 'openai', tokens5h: 1234, tokens7d: 1234567, cacheRead5h: 5600,
+  cacheRead7d: 8901234, workerRuns7d: 2, out: null, ...over })
+
+test('renderPiSpend: diagnostic replaces stale spend, plans and actions with wrapping plain text', () => {
+  const { side, posted } = sideBarPage()
+  const dom = fakeDom(PI_IDS)
+  withDom(dom, () => {
+    const title = dom.byId['pi-title']
+    const list = dom.byId['pi-spend']
+    const draw = pi => side.renderPiSpend({ ...board([]), pi })
+    const box = () => nodesIn(list, n => n.tag === 'input')[0]
+    draw(PI)
+    box().value = '31'
+    box().listeners.input()
+    const warning = 'Resolve <b>openai-codex</b> & retry before dispatch.'
+    const budgets = ['anthropic: monthly 25.00 USD, turns 40', 'long'.repeat(30) + ': <em>0</em> fix rounds']
+    draw({ ...PI, spend: [{ ...PI.spend[0], budget: 31 }], plan: [piPlan()], diagnostic: { warning, budgets } })
+    assert.equal(title.textContent, 'Pi configuration')
+    assert.ok(!title.hidden && !list.hidden)
+    const details = list.children.filter(n => n.tag === 'dd')
+    assert.deepEqual(details.map(n => n.textContent), [warning, ...budgets])
+    assert.ok(details[0].className.includes('warn'))
+    for (const detail of details) {
+      assert.ok(detail.className.split(' ').includes('usage'))
+      assert.equal(detail.style.overflowWrap, 'anywhere')
+    }
+    assert.ok(list.children.filter(n => n.tag === 'dt').every(n => n.className === 'wide'))
+    assert.deepEqual(nodesIn(list, n => ['button', 'input', 'meter', 'a', 'b', 'em'].includes(n.tag)), [])
+    assert.doesNotMatch(list.textContent, /\$|wind-down|Set cap|ChatGPT|tokens|typed into/)
+    draw(PI)
+    assert.equal(title.textContent, 'Pi spend this month')
+    assert.equal(box().attributes.value, '31')
+    assert.ok(!list.textContent.includes(warning) && list.textContent.includes('$18.50 of $20.00'))
+    assert.deepEqual(posted, [])
+  })
+})
+
+test('renderPiSpend: diagnostic without other limits survives refusal and clears on a missing summary', () => {
+  const { side, posted } = sideBarPage()
+  const dom = fakeDom(PI_IDS)
+  withDom(dom, () => {
+    const title = dom.byId['pi-title']
+    const list = dom.byId['pi-spend']
+    const draw = pi => side.renderPiSpend({ ...board([]), pi })
+    draw(PI)
+    const [box] = nodesIn(list, n => n.tag === 'input')
+    box.value = '24'
+    box.listeners.input()
+    nodesIn(list, n => n.tag === 'button')[0].listeners.click()
+    const warning = 'Resolve the reserved local name before dispatch.'
+    const diagnostic = { ...PI, spend: [], diagnostic: { warning, budgets: [] } }
+    draw(diagnostic)
+    side.piCapRefused('anthropic')
+    assert.ok(!list.hidden && !title.hidden && list.textContent.includes(warning))
+    assert.doesNotMatch(list.textContent, /USD|\$|Set cap|typed into|Configured limits/)
+    assert.deepEqual(nodesIn(list, n => ['button', 'input'].includes(n.tag)), [])
+    draw(PI)
+    assert.equal(nodesIn(list, n => n.tag === 'input')[0].attributes.value, '24')
+    assert.doesNotMatch(list.textContent, /typed into/)
+    draw(diagnostic)
+    draw(null)
+    assert.ok(list.hidden && title.hidden)
+    assert.equal(list.textContent, '')
+    assert.deepEqual(posted, [{ type: 'setCap', provider: 'anthropic', usd: 24 }])
+  })
+})
+
+for (const [kind, diagnostic] of Object.entries({
+  empty: {}, array: [], number: 7, null: null, undefined: undefined, string: 'hidden',
+  missingWarning: { budgets: ['hidden'] }, blankWarning: { warning: '  ', budgets: ['hidden'] },
+  wrongWarning: { warning: 4, budgets: [] }, missingLimits: { warning: 'hidden' },
+  wrongLimits: { warning: 'hidden', budgets: 'not a list' },
+  blankLimit: { warning: 'hidden', budgets: ['hidden', '\t'] },
+  wrongLimit: { warning: 'hidden', budgets: ['hidden', { value: 'hidden' }] },
+})) {
+  test(`renderPiSpend: damaged diagnostic (${kind}) hides stale actions until a normal publication`, () => {
+    const { side, posted } = sideBarPage()
+    const dom = fakeDom(PI_IDS)
+    withDom(dom, () => {
+      const list = dom.byId['pi-spend']
+      const title = dom.byId['pi-title']
+      const draw = pi => side.renderPiSpend({ ...board([]), pi })
+      draw(PI)
+      const [box] = nodesIn(list, n => n.tag === 'input')
+      box.value = '31'
+      box.listeners.input()
+      const stale = { ...PI, spend: [{ ...PI.spend[0], budget: 31 }], plan: [piPlan()], diagnostic }
+      assert.doesNotThrow(() => draw(stale))
+      assert.ok(!title.hidden && !list.hidden)
+      assert.equal(title.textContent, 'Pi configuration')
+      assert.deepEqual(list.children.map(n => n.textContent), ['Configuration unavailable', 'Unreadable Pi diagnostic.'])
+      assert.deepEqual(nodesIn(list, n => ['button', 'input', 'meter', 'a'].includes(n.tag)), [])
+      draw(PI)
+      assert.equal(title.textContent, 'Pi spend this month')
+      assert.ok(list.textContent.includes('$18.50 of $20.00'))
+      assert.equal(nodesIn(list, n => n.tag === 'input')[0].attributes.value, '31')
+      assert.deepEqual(posted, [])
+    })
+  })
+}
+
+test('renderPiSpend: plan-only rows pair each window with cache reads, no money, meter or controls', () => {
+  const { side, posted } = sideBarPage()
+  const dom = fakeDom(PI_IDS)
+  withDom(dom, () => {
+    const plan = [piPlan(), piPlan({ provider: 'openai-codex', tokens5h: 0, cacheRead5h: 0, workerRuns7d: 1 })]
+    side.renderPiSpend({ ...board([]), pi: { ...PI, spend: [], plan } })
+    const list = dom.byId['pi-spend']
+    assert.equal(list.hidden, false)
+    assert.equal(dom.byId['pi-title'].hidden, false)
+    assert.equal(dom.byId['pi-title'].textContent, 'Pi plan use')
+    assert.deepEqual(list.children.map(n => n.tag), ['dt', 'dd', 'dt', 'dd'])
+    const [first, firstUse, second, secondUse] = list.children
+    assert.equal(first.textContent, 'ChatGPT plan (openai)')
+    assert.equal(second.textContent, 'ChatGPT plan (openai-codex)')
+    assert.ok(firstUse.textContent.includes('5 h · 1,234 tokens, 5,600 cache reads'))
+    assert.ok(firstUse.textContent.includes('7 d · 1,234,567 tokens, 8,901,234 cache reads'))
+    assert.ok(firstUse.textContent.includes('2 worker runs in 7 d'))
+    assert.ok(secondUse.textContent.includes('5 h · 0 tokens, 0 cache reads'))
+    assert.ok(secondUse.textContent.includes('1 worker run in 7 d'))
+    assert.doesNotMatch(list.textContent, /[$%]|USD|quota|remaining|cap|monthly|out until/i)
+    assert.deepEqual(nodesIn(list, n => ['button', 'input', 'meter'].includes(n.tag) || /meter|warn/.test(n.className)), [])
+    assert.deepEqual(posted, [])
+  })
+})
+
+test('renderPiSpend: plan limit warnings use the reported UTC reset or the provider-specific manual clear', () => {
+  const dom = fakeDom(PI_IDS)
+  withDom(dom, () => {
+    const since = '2026-12-12T21:00:00Z'
+    const plan = [piPlan({ out: { since, until: '2026-12-13T02:30:00Z' } }),
+      piPlan({ provider: 'openai-codex', out: { since, until: null } })]
+    page.renderPiSpend({ ...board([]), pi: { ...PI, spend: [], plan } })
+    const warned = nodesIn(dom.byId['pi-spend'], n => n.tag === 'dd' && n.className.split(' ').includes('warn'))
+    assert.equal(warned.length, 2)
+    assert.match(warned[0].textContent, /out until 2026-12-13 02:30:00 UTC/)
+    assert.doesNotMatch(warned[0].textContent, /plan-clear/)
+    assert.match(warned[1].textContent, /out until cleared/)
+    assert.match(warned[1].textContent, /After access returns, run this Sinter command/)
+    assert.deepEqual(nodesIn(warned[1], n => n.tag === 'code').map(n => n.textContent),
+      ['sessions.py pi models plan-clear openai-codex'])
+    assert.doesNotMatch(warned[0].textContent, /after access returns|sessions\.py/i)
+    assert.doesNotMatch(warned[1].textContent, /UTC/)
+  })
+})
+
+test('renderPiSpend: long plan labels and numbers span both grid columns beside a working API cap', () => {
+  const { side, posted } = sideBarPage()
+  const dom = fakeDom(PI_IDS)
+  withDom(dom, () => {
+    const plan = [piPlan({ provider: 'openai-codex', tokens7d: 987654321012345, workerRuns7d: 1000 })]
+    side.renderPiSpend({ ...board([]), pi: { ...PI, plan } })
+    const list = dom.byId['pi-spend']
+    const [label, usage] = list.children.slice(-2)
+    assert.equal(label.textContent, 'ChatGPT plan (openai-codex)')
+    assert.equal(label.className, 'wide')
+    assert.equal(usage.className, 'usage')
+    const css = dashFile('style.css')
+    for (const selector of ['.gauges dt.wide', '.gauges .usage'])
+      assert.match(ruleOf(css, selector), /grid-column: 1 \/ -1/)
+    assert.equal(usage.style.overflowWrap, 'anywhere')
+    assert.ok(usage.textContent.includes('987,654,321,012,345 tokens'))
+    assert.ok(usage.textContent.includes('1,000 worker runs in 7 d'))
+    assert.doesNotMatch(usage.textContent, /[$%]|USD|cap/i)
+    assert.equal(nodesIn(list, n => n.tag === 'button').length, 1)
+    const [input] = nodesIn(list, n => n.tag === 'input')
+    assert.equal(input.attributes['data-focus'], 'pi-cap:anthropic')
+    input.value = '23.5'
+    input.listeners.input()
+    nodesIn(list, n => n.tag === 'button')[0].listeners.click()
+    assert.deepEqual(posted, [{ type: 'setCap', provider: 'anthropic', usd: 23.5 }])
+    assert.ok(list.textContent.includes('ChatGPT plan (openai-codex)'))
+  })
+})
+
+test('renderPiSpend: no plan key restores the old heading, API layout and cap draft after a mixed board', () => {
+  const { side } = sideBarPage()
+  const dom = fakeDom(PI_IDS)
+  withDom(dom, () => {
+    const draw = pi => side.renderPiSpend({ ...board([]), pi })
+    const title = dom.byId['pi-title']
+    const list = dom.byId['pi-spend']
+    draw({ ...PI, plan: [piPlan()] })
+    assert.equal(title.textContent, 'Pi plan use and monthly API spend')
+    const input = () => nodesIn(list, n => n.tag === 'input')[0]
+    input().value = '31'
+    input().listeners.input()
+    for (const legacy of [PI, { ...PI, plan: [] }]) {
+      draw(legacy)
+      assert.equal(title.textContent, 'Pi spend this month')
+      assert.deepEqual(list.children.map(n => [n.tag, n.className]), [['dt', ''], ['dd', 'warn'], ['dt', ''], ['dd', '']])
+      assert.ok(list.textContent.includes('$18.50 of $20.00'))
+      assert.equal(input().attributes.value, '31')
+    }
+    draw({ ...PI, spend: [], plan: [] })
+    assert.ok(list.hidden && title.hidden)
+  })
+})
+
+test('renderPiSpend: a diagnostic cannot acknowledge the focused draft on blur', () => {
+  const { side, posted } = sideBarPage()
+  const dom = fakeDom(PI_IDS)
+  withDom(dom, () => {
+    const draw = pi => side.renderPiSpend({ ...board([]), pi })
+    const input = () => nodesIn(dom.byId['pi-spend'], n => n.tag === 'input')[0]
+    draw(PI)
+    const box = input()
+    box.focus()
+    box.value = '31'
+    box.listeners.input()
+    draw({ ...PI, spend: [{ ...PI.spend[0], budget: 31 }], diagnostic: null })
+    box.listeners.blur()
+    assert.equal(input(), undefined)
+    draw(PI)
+    assert.equal(input().attributes.value, '31')
+    assert.deepEqual(posted, [])
+  })
+})
+
+test('renderPiSpend: changing plan rows preserves an active API cap editor', () => {
+  const { side, posted } = sideBarPage()
+  const dom = fakeDom(PI_IDS)
+  withDom(dom, () => {
+    const input = () => nodesIn(dom.byId['pi-spend'], n => n.tag === 'input')[0]
+    side.renderPiSpend({ ...board([]), pi: PI })
+    const box = input()
+    box.focus()
+    box.value = ''
+    box.listeners.input()
+    for (const plan of [[piPlan()], [piPlan(), piPlan({ provider: 'openai-codex' })], []]) {
+      side.renderPiSpend({ ...board([]), pi: { ...PI, plan, spend: [...PI.spend].reverse() } })
+      assert.equal(input(), box)
+      assert.equal(dom.document.activeElement, box)
+      assert.equal(box.value, '')
+    }
+    assert.deepEqual(posted, [])
+  })
+})
+
 test('renderPiSpend: an older page without #pi-spend draws nothing and throws nothing', () => {
   withDom(fakeDom([]), () => assert.doesNotThrow(() => page.renderPiSpend({ ...board([]), pi: PI })))
 })
