@@ -431,7 +431,8 @@
                   "mods/sinter-extension/test/workspace-ui.test.js", "mods/sinter-extension/test/gallery.test.js",
                   "mods/sinter-extension/test/gallery-ui.test.js", "mods/sinter-extension/test/connections.test.js",
                   "mods/sinter-extension/test/connections-ui.test.js",
-                  "mods/sinter-extension/test/machine.test.js", "mods/sinter-extension/test/machine-ui.test.js"],
+                  "mods/sinter-extension/test/machine.test.js", "mods/sinter-extension/test/machine-ui.test.js",
+                  "mods/sinter-extension/test/projectPicker.test.js"],
       "one": ["{node}", "--test", "{test}"]
     },
     {
@@ -446,6 +447,7 @@
       "name": "workspace-launch",
       "budget_seconds": 20,
       "paths": ["mods/sinter-extension/workspace/**", "mods/sinter-extension/test/workspace*_test.py"],
+      "inputs": ["skills/stacks/skill/**", "skills/new-project/skill/project_folder.py", "skills/new-project/skill/project_templates.py"],
       "command": ["{python}", "-I", "-B", "-S", "-m", "unittest", "discover", "-s", "mods/sinter-extension/test", "-p", "workspace*_test.py"],
       "one": ["{python}", "-I", "-B", "-S", "{test}"]
     },
@@ -460,7 +462,8 @@
       "name": "sinter-extension-install",
       "budget_seconds": 10,
       "paths": ["mods/sinter-extension/**"],
-      "inputs": ["mods/coordinator/dashboard/style.css"],
+      "inputs": ["mods/coordinator/dashboard/style.css", "scripts/sinter_starter_files.py", "skills/stacks/skill/**",
+                 "skills/new-project/skill/project_folder.py", "skills/new-project/skill/project_templates.py"],
       "command": ["{python}", "-m", "pytest", "mods/sinter-extension/test/test_install.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
       "junit": true,

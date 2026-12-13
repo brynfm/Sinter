@@ -8,6 +8,7 @@ import type { Runtime, RuntimeApi, Folder, Status, Snapshot, Row, Launch, Tool }
 import type { GalleryApi } from './gallery'
 import type { ConnectionsApi } from './connections'
 import type { MachineApi } from './machine'
+import type { ProjectApi } from './projectPicker'
 const fs: typeof import('node:fs') = require('node:fs')
 const path: typeof import('node:path') = require('node:path')
 const crypto: typeof import('node:crypto') = require('node:crypto')
@@ -15,6 +16,7 @@ const { names, tools, runtime }: RuntimeApi = require('./workspaceRuntime.js')
 const { gallery }: GalleryApi = require('./gallery.js')
 const { connections }: ConnectionsApi = require('./connections.js')
 const { machine }: MachineApi = require('./machine.js')
+const { projectPicker }: ProjectApi = require('./projectPicker.js')
 
 type Host = typeof vs
 type RoleScope = { folder: Folder; project: string; board: Snapshot; panel: vs.WebviewPanel; revision: number }
@@ -135,6 +137,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
   const comparison = gallery(v, context, current, markup)
   const setup = connections(v, context, client, current, markup)
   const monitor = machine(v, context, client, current, markup)
+  const starter = projectPicker(v, context, markup)
   const roles = new RoleHost(v.window, roleService, () => {
     if (!editor || !panelReady || pending || timer || !current(folder) || !status?.board ||
         isLocal() || unavailable() || token !== status.project) return
@@ -218,6 +221,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     comparison.dispose()
     setup.dispose()
     monitor.dispose()
+    starter.dispose()
     preferSaved = false
     panelReady = false
     read?.abort()
@@ -449,6 +453,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
       case 'board': side(); break
       case 'terminal': void terminalBoard().catch(problem); break
       case 'gallery': void compare().catch(problem); break
+      case 'starter': if (Object.keys(msg).length === 2) starter.show(); break
       case 'machine': if (Object.keys(msg).length === 2) void showMachine().catch(problem); break
       case 'connections': void showConnections().catch(problem); break
       case 'switch':
@@ -517,6 +522,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
   register('new', () => choose(false))
   register('resume', () => choose(true))
   register('refresh', () => refresh())
+  register('project', starter.show)
   register('board', terminalBoard)
   register('gallery', compare)
   register('connections', showConnections)

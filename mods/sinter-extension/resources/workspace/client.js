@@ -31,6 +31,7 @@
 
   // Only these fixed paths are used. Display text never enters markup or commands.
   const paths = {
+    starter: 'M3 6h7l2 2h9v12H3z M9 14h6m-3-3v6',
     gallery: 'M3 4h18v16H3z M3 17l5-5 4 4 4-6 5 7 M8 8h1',
     connections: 'M9 3v5m6-5v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4',
     machine: 'M2 4h20v14H2z M8 21h8 M12 18v3 M5 12h3l2-5 4 8 2-4h3',
@@ -57,7 +58,7 @@
     return svg
   }
   input.before(icon('search'))
-  for (const kind of ['new', 'resume', 'refresh', 'terminal', 'board', 'gallery', 'connections', 'machine']) {
+  for (const kind of ['new', 'resume', 'refresh', 'terminal', 'board', 'gallery', 'connections', 'machine', 'starter']) {
     $(kind).prepend(icon(kind))
     $(kind).onclick = () => {
       if (revision && !$(kind).disabled) host.postMessage({ kind, revision })
@@ -89,6 +90,7 @@
     $('resume').disabled = !names.some(k => status.resume.includes(k))
     $('board').disabled = status?.published === false
     $('gallery').disabled = false
+    $('starter').disabled = false
     $('machine').disabled = false
     $('connections').disabled = !status
     $('refresh').disabled = false

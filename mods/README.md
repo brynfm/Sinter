@@ -86,6 +86,14 @@ in a browser. Claude Code on the web has none. That page is the board; Sinter ha
    after confirmation. Closing a terminal leaves recorded roles and jobs intact. Opening a chat does not
    register a role. Only the terminals created here appear under **Open in this window**.
 
+Choose **Sinter: New Project** in an empty window or a trusted local folder. You can also select
+**New project** in the workspace. Pick a template and a Coordinator preference. Select an existing
+parent outside the current project and Git. Check the new folder name and choose **Read Starter Note**
+to see the handoff before you decide. **Create Project** writes one file in a fresh folder.
+**Open in New Window** is a separate choice. Start one Coordinator chat there with the suggested
+opening message. Security, Backup and Tests can stay on the plan until needed. See
+[Project templates](../skills/new-project/skill/project-templates.md) for the timetable and checks.
+
 **Images** opens one or two PNG or JPEG images from this project. **Connections** shows CLI detection,
 native setup instructions and a local list for GitHub, Google Drive and custom MCP. Click **Scope & steps** to see
 the route and open an official guide. **Add to list** saves a preference for this project on this machine.
@@ -128,6 +136,9 @@ installation or replaced linked database requires another review.
 
 In [Zed tasks](https://zed.dev/docs/tasks) use **task: spawn** and pick **Sinter: Workspace**. Press
 **S** for the saved board, **J** for jobs, **A** for requests, **C** for connections, **M** for Machine or **Q** to return.
+Press **N** for a new project. Pick a template and a Coordinator preference, enter a short code name,
+then the absolute parent folder. Press Enter at an empty prompt to cancel. To confirm, type the exact
+phrase shown. The new folder contains only the starter note. Start its first chat separately.
 Machine shows the last six readings. Press **R** to refresh or **W** to watch for up to ten minutes
 in an interactive Windows terminal. A reading appears about every 15 seconds. Press any key to stop watching.
 **H** shows up to 60 readings. **C** inside Machine checks hardware once. **Q** clears the readings

@@ -20,6 +20,7 @@ SOURCE = HERE.parent / "mods/sinter-extension/workspace"
 sys.path.insert(0, str(HERE))
 try:
     from sinter_zed import render
+    from sinter_starter_files import STARTERS
 finally:
     sys.path.pop(0)
 
@@ -29,7 +30,13 @@ LEGACY = ("start.py", "tools.py", *(f"board_viewer/{name}.py" for name in (
 WITH_DATABASE = (*LEGACY, "board_viewer/live.py")
 WITH_CONNECTIONS = (*WITH_DATABASE, "connectors.py", "connection_plan.py")
 WITH_MACHINE = (*WITH_CONNECTIONS, "machine.py")
-FILES = (*WITH_MACHINE, "sinter_capacity.py", "sinter_capacity_read.py", "sinter_capacity_report.py", "apu-families.json")
+WITH_CAPACITY = (*WITH_MACHINE, "sinter_capacity.py", "sinter_capacity_read.py",
+                 "sinter_capacity_report.py", "apu-families.json")
+FILES = (*WITH_CAPACITY, "starter_menu.py", *STARTERS)
+
+
+def source_for(name):
+    return STARTERS.get(name, SOURCE / name)
 
 
 def require(condition):
@@ -84,11 +91,16 @@ def ensure(directory):
 
 def verify_tree(directory, files):
     ordinary(directory)
-    ordinary(directory / "board_viewer")
-    expected = set(files) | {"board_viewer"}
-    found = {p.relative_to(directory).as_posix()
-             for folder in (directory, directory / "board_viewer") for p in folder.iterdir()}
-    require(found == expected)
+    # Walk expected directories only. Reject links and unexpected children before descending.
+    expected = {Path("."): set()}
+    for name in files:
+        child = Path(name)
+        for parent in child.parents:
+            expected.setdefault(parent, set()).add(child.name)
+            child = parent
+    for relative in sorted(expected, key=lambda p: len(p.parts)):
+        folder = ordinary(directory / relative)
+        require({p.name for p in folder.iterdir()} == expected[relative])
     for name, content in files.items():
         require(ordinary(directory / name, file=True).read_bytes() == content)
 
@@ -123,7 +135,9 @@ def previous_runtime(base, task_bytes, exe, token, shell):
         if os.path.lexists(directory / "connectors.py"):
             names = WITH_CONNECTIONS
             if os.path.lexists(directory / "machine.py"):
-                names = FILES if os.path.lexists(directory / "sinter_capacity.py") else WITH_MACHINE
+                names = WITH_MACHINE
+                if os.path.lexists(directory / "sinter_capacity.py"):
+                    names = FILES if os.path.lexists(directory / "starter_menu.py") else WITH_CAPACITY
     payload = {}
     for name in names:
         f = ordinary(directory / name, file=True)
@@ -154,7 +168,7 @@ def configure(project, local, shell, mode, *, upgrade=False, link=False):
     exe = ordinary(Path(sys.executable), file=True)
     ordinary(shell, file=True)
     require(not exe.is_relative_to(project) and not shell.is_relative_to(project))
-    payload = {name: ordinary(SOURCE / name, file=True).read_bytes() for name in FILES}
+    payload = {name: ordinary(source_for(name), file=True).read_bytes() for name in FILES}
     # Tasks point to a verified installation, never a mutable project entry point.
     base = local / "sinter" / "workspace"
     directory = base / identifier(payload) / "workspace"
@@ -205,8 +219,8 @@ def configure(project, local, shell, mode, *, upgrade=False, link=False):
             with TemporaryDirectory(dir=base, prefix="stage-") as scratch:
                 stage = ordinary(Path(scratch)) / "payload"
                 work = stage / "workspace"
-                (work / "board_viewer").mkdir(parents=True)
                 for name, body in payload.items():
+                    (work / name).parent.mkdir(parents=True, exist_ok=True)
                     with (work / name).open("xb") as f:
                         f.write(body)
                 verify_tree(work, payload)

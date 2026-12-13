@@ -53,6 +53,7 @@ CONTENT_TYPES = """<?xml version="1.0" encoding="utf-8"?>
 <Default Extension=".json" ContentType="application/json"/>
 <Default Extension=".js" ContentType="application/javascript"/>
 <Default Extension=".py" ContentType="text/x-python"/>
+<Default Extension=".md" ContentType="text/markdown"/>
 <Default Extension=".css" ContentType="text/css"/>
 <Default Extension=".html" ContentType="text/html"/>
 <Default Extension=".png" ContentType="image/png"/>
@@ -109,14 +110,29 @@ def manifest(package):
 """
 
 
+def starter_inputs():
+    """Include the canonical project planner and shipped stack data in this self-contained release."""
+    sys.path.insert(0, str(HERE.parents[1] / 'scripts'))
+    try:
+        from sinter_starter_files import STARTERS, checked
+    finally:
+        sys.path.pop(0)
+    return {'workspace/' + name: checked(source) for name, source in STARTERS.items()}
+
+
 def build_vsix(folder, out):
     folder = Path(folder)
     package = json.loads((folder / 'package.json').read_text(encoding='utf-8'))
     with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as archive:
         archive.writestr('[Content_Types].xml', CONTENT_TYPES)
         archive.writestr('extension.vsixmanifest', manifest(package))
-        for name in packed_files(folder):
-            archive.write(folder / name, f'extension/{name}')
+        files = {name: folder / name for name in packed_files(folder)}
+        starters = starter_inputs()
+        if files.keys() & starters.keys():
+            raise ValueError('Unexpected copy in the bundled starter directory.')
+        files.update(starters)
+        for name, path in sorted(files.items()):
+            archive.write(path, f'extension/{name}')
 
 
 def outside_start(found, env):

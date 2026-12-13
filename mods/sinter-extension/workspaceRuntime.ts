@@ -289,5 +289,5 @@ function runtime(v: typeof vs, extension: string): Runtime {
 }
 
 export type { Tool, Row, Snapshot, Status, Folder, Runtime, Launch, Service, Connections, Change, Reading, Capacity }
-export type RuntimeApi = { runtime: typeof runtime; tools: typeof tools; names: typeof names; services: typeof services }
-module.exports = { names, tools, runtime, parse, args, bind, services, connectionArgs, parseConnections, machineArgs, parseReading, capacityArgs, parseCapacity }
+export type RuntimeApi = { bind: typeof bind; stamp: typeof stamp; runtime: typeof runtime; tools: typeof tools; names: typeof names; services: typeof services }
+module.exports = { names, tools, runtime, parse, args, bind, stamp, services, connectionArgs, parseConnections, machineArgs, parseReading, capacityArgs, parseCapacity }

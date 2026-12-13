@@ -9,6 +9,7 @@
 
 
 
+
 const fs                           = require('node:fs')
 const path                             = require('node:path')
 const crypto                               = require('node:crypto')
@@ -16,6 +17,7 @@ const { names, tools, runtime }             = require('./workspaceRuntime.js')
 const { gallery }             = require('./gallery.js')
 const { connections }                 = require('./connections.js')
 const { machine }             = require('./machine.js')
+const { projectPicker }             = require('./projectPicker.js')
 
 
 
@@ -136,6 +138,7 @@ function mount(v      , context                     , client         , roleServi
   const comparison = gallery(v, context, current, markup)
   const setup = connections(v, context, client, current, markup)
   const monitor = machine(v, context, client, current, markup)
+  const starter = projectPicker(v, context, markup)
   const roles = new RoleHost(v.window, roleService, () => {
     if (!editor || !panelReady || pending || timer || !current(folder) || !status?.board ||
         isLocal() || unavailable() || token !== status.project) return
@@ -219,6 +222,7 @@ function mount(v      , context                     , client         , roleServi
     comparison.dispose()
     setup.dispose()
     monitor.dispose()
+    starter.dispose()
     preferSaved = false
     panelReady = false
     read?.abort()
@@ -450,6 +454,7 @@ function mount(v      , context                     , client         , roleServi
       case 'board': side(); break
       case 'terminal': void terminalBoard().catch(problem); break
       case 'gallery': void compare().catch(problem); break
+      case 'starter': if (Object.keys(msg).length === 2) starter.show(); break
       case 'machine': if (Object.keys(msg).length === 2) void showMachine().catch(problem); break
       case 'connections': void showConnections().catch(problem); break
       case 'switch':
@@ -518,6 +523,7 @@ function mount(v      , context                     , client         , roleServi
   register('new', () => choose(false))
   register('resume', () => choose(true))
   register('refresh', () => refresh())
+  register('project', starter.show)
   register('board', terminalBoard)
   register('gallery', compare)
   register('connections', showConnections)

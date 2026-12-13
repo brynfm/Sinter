@@ -291,4 +291,4 @@ function runtime(v           , extension        )          {
 
 
 
-module.exports = { names, tools, runtime, parse, args, bind, services, connectionArgs, parseConnections, machineArgs, parseReading, capacityArgs, parseCapacity }
+module.exports = { names, tools, runtime, parse, args, bind, stamp, services, connectionArgs, parseConnections, machineArgs, parseReading, capacityArgs, parseCapacity }

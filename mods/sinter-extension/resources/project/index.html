@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{cspSource}}; script-src 'nonce-{{nonce}}'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sinter · New project</title>
+  <link rel="stylesheet" href="{{styleUri}}">
+  <script nonce="{{nonce}}" src="{{scriptUri}}" defer></script>
+</head>
+<body>
+<main>
+  <header>
+    <svg aria-hidden="true" viewBox="0 0 64 64" width="64" height="64"><path d="M20.51 25.18 A12 12 0 1 1 43.49 25.18 A5 5 0 0 0 47.16 31.50 A12 12 0 1 1 35.68 51.33 A5 5 0 0 0 28.32 51.33 A12 12 0 1 1 16.84 31.50 A5 5 0 0 0 20.51 25.18Z M39 36A7 7 0 1 0 25 36A7 7 0 1 0 39 36Z" fill-rule="evenodd" fill="currentColor"/></svg>
+    <div><small>Sinter</small><h1>New project</h1></div>
+  </header>
+  <p id="warning" role="status"></p>
+  <p id="notice" role="alert" tabindex="-1"></p>
+  <p id="progress" role="status">Loading templates…</p>
+  <div id="picker" hidden>
+    <section id="chooser" aria-label="Choose a template">
+      <div class="search">
+        <label for="search">Templates <span id="count" role="status"></span></label>
+        <input type="search" id="search" placeholder="Find a template…" autocomplete="off" aria-controls="choices">
+      </div>
+      <div id="choices" role="group" aria-label="Project templates" aria-description="Use the up and down arrow keys to browse. Press Enter to choose."></div>
+      <p id="empty" hidden></p>
+    </section>
+    <section id="plan" aria-labelledby="title" hidden>
+      <button id="back">← Templates</button>
+      <div class="identity">
+        <div id="icon" aria-hidden="true"></div>
+        <div><small id="group"></small><h2 id="title" tabindex="-1"></h2></div>
+      </div>
+      <p id="focus"></p>
+      <section class="result">
+        <h3>First milestone review</h3>
+        <p id="first"></p>
+      </section>
+      <section id="team" aria-labelledby="teamTitle">
+        <h3 id="teamTitle">Roles on standby</h3>
+        <p>Security and Backup are always planned. Review roles at the milestone, or sooner for a risk or request.</p>
+        <dl id="review"></dl>
+        <details id="skillList">
+          <summary>Skills</summary>
+          <dl>
+            <dt>Core skills</dt><dd id="skills"></dd>
+            <dt>Skills as needed</dt><dd id="extras"></dd>
+          </dl>
+        </details>
+      </section>
+      <div class="setup">
+        <h3>Start with one Coordinator chat</h3>
+        <small>You open it after setup. No tools or models start automatically.</small>
+        <div class="fields">
+          <label>Code name <span>Optional</span>
+            <input type="text" id="name" placeholder="e.g. summit" spellcheck="false" autocomplete="off" autocapitalize="none" aria-describedby="nameHint">
+          </label>
+          <label>Coordinator tool
+            <select id="tool">
+              <option value="choose">Choose later</option>
+              <option value="codex">Codex</option>
+              <option value="claude">Claude Code</option>
+              <option value="pi">Pi</option>
+              <option value="agy">Antigravity</option>
+            </select>
+          </label>
+        </div>
+        <p id="nameHint" role="status"></p>
+        <div class="actions">
+          <button class="primary" id="next" disabled>Choose folder…</button>
+          <small>Review the plan before creating files.</small>
+        </div>
+      </div>
+    </section>
+  </div>
+  <section id="done" hidden>
+    <small>Project created</small>
+    <h2 id="project" tabindex="-1"></h2>
+    <p id="instruction"></p>
+    <label for="prompt">First message</label>
+    <textarea id="prompt" rows="8" readonly spellcheck="false"></textarea>
+    <div class="actions"><button class="primary" id="select">Select message</button><small>Copy the selection and paste it into the chat.</small></div>
+  </section>
+</main>
+</body>
+</html>

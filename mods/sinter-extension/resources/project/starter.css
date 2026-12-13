@@ -1,0 +1,111 @@
+:root {
+  color-scheme:dark;
+  --ink:var(--vscode-editor-foreground,#d7dbe0);
+  --soft:var(--vscode-descriptionForeground,#adb5be);
+  --back:var(--vscode-editor-background,#151a1f);
+  --panel:var(--vscode-sideBar-background,#1d2228);
+  --edge:var(--vscode-contrastBorder,var(--vscode-widget-border,#414950));
+  --line:var(--vscode-contrastBorder,var(--vscode-input-border,var(--edge)));
+  --link:var(--vscode-textLink-foreground,#8dc5f1);
+  --focus:var(--vscode-focusBorder,var(--link));
+  --error:var(--vscode-errorForeground,#ff948a);
+  --over:var(--vscode-list-hoverBackground,#2c323a);
+  --selected:var(--vscode-list-activeSelectionBackground,#334759);
+  --active:var(--vscode-list-activeSelectionForeground,#f2f4f5);
+  --fill:var(--vscode-button-background,var(--link));
+  --on-fill:var(--vscode-button-foreground,#060709);
+  font:var(--vscode-font-size,14px)/1.45 var(--vscode-font-family,"Segoe UI",sans-serif);
+  color:var(--ink);background:var(--back);overflow-wrap:anywhere
+}
+body.vscode-light,body.vscode-high-contrast-light {color-scheme:light}
+* {box-sizing:border-box}
+[hidden],p:empty {display:none!important}
+body,h1,h2,h3,p,dl,dd {margin:0}
+main {max-width:1100px;padding:20px clamp(12px,3vw,32px) 28px;margin:auto}
+header,.identity,.actions {display:flex;align-items:center;gap:12px}
+header {padding-bottom:20px}
+header svg {width:38px;height:38px}
+h1,h2,h3,label,.primary {font-weight:600}
+h1,h2 {font-size:1.6em;letter-spacing:-.025em;line-height:1.22}
+h3 {font-size:1.05em}
+small,label span,dt,#empty,#progress {color:var(--soft);font-size:max(12px,.94em);font-weight:400}
+button,input,select,textarea {font:inherit;color:inherit;background:transparent;min-width:0;max-width:100%}
+button {cursor:pointer;border:1px solid var(--edge);border-radius:3px;padding:7px 12px;overflow-wrap:anywhere}
+button:enabled:hover {background:var(--over)}
+button:disabled {cursor:default;color:var(--soft);opacity:.5}
+.primary:enabled {background:var(--fill);color:var(--on-fill);border-color:var(--vscode-contrastBorder,transparent)}
+.primary:enabled:hover {background:var(--vscode-button-hoverBackground,var(--fill))}
+:focus-visible {outline:2px solid var(--focus);outline-offset:2px}
+input,select,textarea {display:block;width:100%;padding:8px 4px;font-weight:400;border:0;border-bottom:1px solid var(--line);border-radius:0}
+input::placeholder {color:var(--soft);opacity:1}
+input:focus,select:focus {border-color:var(--focus)}
+option {background:var(--back);color:var(--ink)}
+input[aria-invalid=true] {border-color:var(--error)}
+#notice,#nameHint {color:var(--error)}
+#warning,#notice,#progress {margin-bottom:16px}
+#warning {padding:8px 12px;border-left:3px solid var(--vscode-inputValidation-warningBorder,var(--soft));background:var(--panel)}
+#picker {display:grid;grid-template-columns:minmax(230px,32%) minmax(0,1fr);align-items:start;gap:clamp(20px,3.5vw,44px)}
+#chooser {position:sticky;top:12px;display:flex;flex-direction:column;max-height:calc(100dvh - 116px);border-right:1px solid var(--edge);padding-right:16px}
+.search {padding:4px 4px 12px}
+.search label {display:flex;justify-content:space-between}
+#choices {overflow:auto;padding:4px;scrollbar-width:thin;scrollbar-color:var(--soft) transparent}
+#choices button {display:flex;width:100%;align-items:center;gap:12px;padding:10px 12px;text-align:left;border:1px solid transparent;scroll-margin:5px}
+#choices button[aria-pressed=true] {background:var(--selected);color:var(--active);border-color:var(--vscode-contrastActiveBorder,transparent);font-weight:600}
+#choices button[aria-pressed=true]::after {content:"";width:6px;height:6px;border:solid currentColor;border-width:2px 2px 0 0;transform:rotate(45deg);margin-left:auto;flex:none}
+.symbol {display:grid;place-items:center;flex:none;width:1.5em;font-size:1em;font-weight:600}
+.symbol svg {width:100%;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+#icon {background:var(--panel);padding:12px}
+#icon .symbol {width:2em}
+#back {display:none}
+#plan {min-width:0}
+#focus,#instruction {margin:12px 0 16px;font-size:1.06em}
+.result {padding:12px 16px;background:var(--panel)}
+.result h3 {margin-bottom:4px}
+#team {margin:16px 0}
+#team p {margin-top:4px;color:var(--soft)}
+dl {display:grid;grid-template-columns: minmax(0, 11.5em) minmax(0, 1fr);align-items:baseline;gap:5px 12px;margin-top:10px}
+#review dt {font-size:1em;color:var(--ink);font-weight:500}
+#review dt small {font-size:max(12px,.86em);padding-left:4px}
+summary {color:var(--link);cursor:pointer;padding:4px 0;width:fit-content}
+details {margin-top:6px}
+details dl {margin-top:4px}
+.setup {border-top:1px solid var(--edge);padding-top:16px;margin-top:16px}
+.fields {display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px}
+.fields label {display:flex;flex-wrap:wrap;align-items:end;align-content:space-between;gap:4px 8px;min-width:0}
+.fields select,.fields input {height:2.7em}
+#nameHint {margin-top:8px}
+.actions {margin-top:20px;flex-wrap:wrap}
+#done {max-width:690px;margin:16px auto}
+textarea {margin-top:8px;resize:vertical;padding:12px;background:var(--panel)}
+@media(max-width:720px) {
+  main {padding-top:12px}
+  header {padding-bottom:16px}
+  header svg {width:32px;height:32px}
+  #picker {display:block}
+  #chooser {position:static;max-height:none;border:0;padding:0}
+  #choices {overflow:visible}
+  #picker.detail #chooser,#picker:not(.detail) #plan {display:none}
+  #back {display:block;margin:4px 0 16px}
+  #choices button {min-height:44px}
+}
+@media(max-width:450px) {
+  .fields {grid-template-columns:1fr}
+  dl {grid-template-columns:minmax(0,36%) minmax(0,1fr);gap:8px 12px}
+  #review dt small {display:block;padding:0}
+  .fields {gap:12px}
+  .primary {width:100%;min-height:42px}
+  #icon {padding:8px}
+  h1,h2 {font-size:1.4em}
+}
+@media(max-width:310px) {
+  dl {grid-template-columns:1fr;gap:2px}
+  dt:not(:first-child) {margin-top:6px}
+  #review dt small {display:inline;padding-left:4px}
+}
+@media(max-height:400px) {
+  #chooser {position:static;max-height:none}
+}
+@media(forced-colors:active) {
+  #choices button[aria-pressed=true] {border-color:Highlight}
+  :focus-visible {outline-color:Highlight}
+}

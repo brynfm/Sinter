@@ -137,6 +137,25 @@ class Installer(unittest.TestCase):
         backups = list((self.install / "sinter/workspace/recovery").glob("*.json"))
         self.assertEqual([p.read_bytes() for p in backups], [before])
 
+    def test_upgrades_the_hardware_runtime_with_one_copy_of_the_starter_catalog(self):
+        with patch.object(setup, "FILES", setup.WITH_CAPACITY):
+            prior = self.run_setup("apply")
+        before = self.tasks.read_bytes()
+        entry = setup.configure(self.project, self.install, self.shell, "apply", upgrade=True)
+        self.assertEqual(self.run_setup("verify"), entry)
+        self.assertNotEqual(entry, prior)
+        self.assertNotEqual(before, self.tasks.read_bytes())
+        self.assertEqual(len(json.loads(self.tasks.read_bytes())), 12)
+        self.assertFalse((prior.parent / "starters").exists())
+        for name, source in setup.STARTERS.items():
+            self.assertEqual((entry.parent / name).read_bytes(), source.read_bytes())
+        self.assertTrue((entry.parent / "starter_menu.py").is_file())
+        unexpected = entry.parent / "starters/stacks/extra.py"
+        unexpected.write_bytes(b"example")
+        with self.assertRaises((ValueError, OSError)):
+            self.run_setup("verify")
+        self.assertEqual(unexpected.read_bytes(), b"example")
+
     def test_edited_previous_runtime_cannot_authorize_an_upgrade(self):
         with patch.object(setup, "FILES", setup.LEGACY):
             prior = self.run_setup("apply")

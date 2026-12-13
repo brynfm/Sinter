@@ -213,12 +213,16 @@ def menu(root, token):
             hint = "    R%d  Resume" % number if tool in pickers else ""
             print(f"  {number}  {LABELS[tool]:<17}{note}{hint}")
         print("\n  C  Connections       M  Machine       Q  Exit\n")
+        print("  N  New project (choose a template)\n")
         print("Starts a native chat in this folder. Joining a Sinter role is separate.")
         choice = input("Choose  ").strip().lower()
         if choice == "q":
             return 0
         match(root, token)
-        if choice == "c":
+        if choice == "n":
+            import starter_menu
+            starter_menu.menu(lambda: match(root, token))
+        elif choice == "c":
             show_connections(root, token)
         elif choice == "m":
             machine.menu(lambda: match(root, token))
