@@ -1,6 +1,10 @@
 # adopt: give a project its map
 
-Goal: `.claude/tests.json` committed, `check-map` clean, the full run measured, CLAUDE.md naming the tiers.
+Goal: `.claude/tests.json` committed, `check-map` clean, the full run measured, the project guide naming the tiers.
+
+The project guide defaults to CLAUDE.md. Use AGENTS.md only for an intact, owner-approved new-project pair.
+Verify the original setup. An import alone grants nothing. If unclear, pause guide edits. Keep the Claude
+import and managed sections intact. Guide edits require owner approval. The testing rule still governs gate exceptions.
 
 1. Read the stack's layout, not the code: packages, crates, plugins, modules, each test folder, the gate scripts.
 2. Targets: one per package/crate/plugin/module with tests. `command` = argv list, run from the project root, no
@@ -51,8 +55,8 @@ Goal: `.claude/tests.json` committed, `check-map` clean, the full run measured, 
    A check every change needs (secret scan, licence header) takes `"always": true`: any changed path it reads
    (`paths`, default all, plus `inputs`) selects it; it never counts as mapping a path, so check-map still lists
    unmapped files. Never `paths: ["**"]` for this.
-9. CLAUDE.md "Done"/gates lines: targeted per task (`testing.py run --since <BASE>`), full at key gates
+9. Project guide (`Done means` and `How work is checked`): targeted per task (`testing.py run --since <BASE>`), full at key gates
    (`testing.py run --full`), the record replaces re-runs.
 10. A project with its own router (a gate script that picks gates from the change) keeps it: the map names its gate
-    scripts as targets, or this role records in CLAUDE.md why not.
+    scripts as targets, or this role records the reason in the same guide.
 11. Commit the map by pathspec. A CANNOT RUN target here (no node, no tool) stays in the map: say so in the report.

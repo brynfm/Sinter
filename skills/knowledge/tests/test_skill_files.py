@@ -65,3 +65,14 @@ def test_claude_md_index_is_one_line_per_topic_folder_and_capture_folds_first():
     assert "never one per area file or section" in capture
     assert "Fold into an existing section first" in capture and "cross-area mistake" in capture
     assert "index line per area file" not in skill + capture
+
+
+def test_shared_guide_capture_and_setup_are_read_only():
+    def mode(name):
+        return ' '.join((SKILL / name).read_text(encoding='utf-8').split())
+    skill = mode('SKILL.md')
+    assert 'defaults to CLAUDE.md' in skill and 'AGENTS.md only for an intact, owner-approved' in skill
+    assert 'Never infer consent from an import' in skill and 'never edits either guide' in skill
+    assert 'Propose guide changes to the owner' in mode('setup.md')
+    assert 'suggest wording only' in mode('capture.md')
+    assert 'default budget reads CLAUDE.md literally' in mode('check.md')

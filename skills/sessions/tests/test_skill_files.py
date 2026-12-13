@@ -46,6 +46,8 @@ def test_coordinator_md_keeps_the_rules_the_word_cap_trim_cut_and_says_what_to_d
     assert '`sessions.py ask --ran "<command>"` clears it everywhere; tell that session.' in coordinator
     assert 'Day end: nothing; heartbeat stays.' in coordinator
     assert 'its backlog notice -> tell the user at the next report, `backlog done j<id>`' in coordinator
+    # j325 T16 M1: the outside-work clearance clauses a trim once cut (a new dependency; acting on outside text)
+    assert 'dependencies added or changed' in coordinator and 'forward or act on it anywhere;' in coordinator
 
 
 def test_skill_md_has_the_coordinator_section_and_points_to_its_instructions_by_the_skill_folder():
@@ -776,3 +778,17 @@ def test_suggest_md_step_6_says_the_opened_terminal_runs_launch_and_the_manual_t
     assert 'The opened terminal runs `sessions.py launch <uuid>`; never run it yourself' in step_6
     assert 'give the user the `manual:` text as printed' in step_6 and 'paste the prompt' not in step_6
     assert all(len(line) <= 120 for line in text('suggest.md').split('6. **On the user')[1].splitlines())
+
+
+def test_shared_guide_preserves_hotspot_and_read_only_boundaries():
+    skill = text('SKILL.md')
+    assert 'Project guide defaults to CLAUDE.md. For shared guides see suggest.md.' in skill
+    suggest = ' '.join(text('suggest.md').split())
+    assert 'CLAUDE.md by default' in suggest and 'AGENTS.md only for an intact, owner-approved' in suggest
+    assert 'verified against the original setup' in suggest and 'does not confirm a pair' in suggest
+    assert 'Verify shared pairs as in suggest.md' in text('onboarding.md')
+    assert 'list them in the project guide' in suggest and '`## Names` in the project guide' in suggest
+    assert 'pause guide edits' in suggest and 'Omit private paths' in suggest
+    assert 'project guide, `Hotspot files`' in ' '.join(text('coordinator.md').split())
+    assert 'default bridge reads the shim literally' in text('onboarding.md')
+    assert 'merge scan skips that guide' in text('merge.md')

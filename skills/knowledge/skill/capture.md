@@ -4,8 +4,8 @@ Route by who needs it, and when:
 
 | What | Store |
 |---|---|
-| A mistake any session could make, whatever it works on | `CLAUDE.md` (sparingly: it loads every session) |
-| A mistake made while working in one area | `.claude/rules/areas/<area>.md`; CLAUDE.md index = one line per topic folder, never one per area file or section |
+| A mistake any session could make, whatever it works on | propose a brief project guide entry to the owner (see SKILL.md) |
+| A mistake made while working in one area | `.claude/rules/areas/<area>.md`; project guide index = one line per topic folder, never one per area file or section |
 | Researched fact, best practice, chosen practice, analysis finding | library note `docs/knowledge/<topic>.md` |
 | An owner decision on lasting direction or a rule (what to build or not, names, money, privacy, how sessions work; "not building X"); never a document approval, design-phase answer, pacing or order | decision note: `knowledge.py decide` -> `docs/knowledge/decisions/<date>-<slug>.md` |
 | A project word a session could misread | `docs/knowledge/glossary.md` |
@@ -24,7 +24,8 @@ Steps:
    addition that leaves the old one current. Archived notes: `docs/knowledge/archive/`, searches skip it.
 3. Grade the evidence: one measurement = a measurement (number, conditions, date); a rule needs its mechanism;
    cause unknown -> say so.
-4. Write it in the store's shape (below). A mistake (CLAUDE.md or area rule) ends with its guard: look for the
+4. Follow the store's format below. For either guide, suggest wording only. A lesson in the guide or an
+   area rule ends with its guard. Look for the
    test or hook that would have caught it, add one when cheap, then end the entry with
    `Guard: <test or hook: path, name>`, or `Guard: none: <why no test or hook can>`. A lesson only a reader's memory
    keeps happens again.

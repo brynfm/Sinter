@@ -144,3 +144,14 @@ def test_skill_names_the_node_order():
     order = [text.index('SINTER_NODE'), text.index('`node` on PATH'), text.index('VS Code')]
     assert order == sorted(order)
     assert 'ELECTRON_RUN_AS_NODE=1' in text and 'SINTER_TESTS_NOW' in text
+
+
+def test_shared_guide_keeps_gate_scope_and_test_map():
+    adopt = ' '.join(read('adopt.md').split())
+    check = ' '.join(read('check.md').split())
+    for mode in (adopt, check):
+        assert 'CLAUDE.md' in mode and 'AGENTS.md only for an intact, owner-approved new-project pair' in mode
+        assert 'original setup' in mode and 'pause guide edits' in mode
+    assert '`Done means` and `How work is checked`' in adopt and 'reason in the same guide' in adopt
+    assert 'Guide edits require owner approval' in adopt and '`.claude/tests.json`' in adopt
+    assert 'testing rule still governs gate exceptions' in adopt

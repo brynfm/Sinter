@@ -10,6 +10,7 @@ Several harness sessions can support a project role, one active at a time. Check
 - Run it with the `sessions` tool (`args`: words after `sessions.py`) or Bash: `python "${CLAUDE_SKILL_DIR}/sessions.py"` (`python3` off Windows). Below, `sessions.py` means either.
 - Pi sessions on the board: `${CLAUDE_SKILL_DIR}/pi-sessions.md`.
 - Projects (a delivery date, tasks across sessions, a handover's `Project:` line): `${CLAUDE_SKILL_DIR}/projects.md`.
+- Project guide defaults to CLAUDE.md. For shared guides see suggest.md.
 - The project's agreement, "Working with the other sessions" in `.claude/rules/sessions.md`, is the user's permission for all of this, and its limits. Not in context: read that file now.
 - Never run `register`, `backlog`, `wait`, `park` (bare: fine), `adopt`, `ask`, `space`, `status`, `go` or `job` from a subagent: it acts as you.
 - `pi run|status|stop|report|diff|verdict|land|clean|models`, `pi local`, `gpu`: Pi workers, local models, GPU: `${CLAUDE_SKILL_DIR}/pi-workers.md`; inside one only `busy` runs.

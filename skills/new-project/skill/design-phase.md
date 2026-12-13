@@ -6,6 +6,9 @@ Do not invoke the brainstorming skill: its gate ends in a plan and its spec path
 
 Place: the survey settled the code name; step 1 made the scaffold and copied any brought document; the knowledge core ran; then this phase.
 
+Use `shared-guide.md` only for an explicitly approved pair. Here "project guide" means AGENTS.md
+for that pair and CLAUDE.md otherwise. Keep managed sections in CLAUDE.md. Verify the choice on resume.
+
 ## Inputs
 
 One mechanism for every input: the user's idea in their words, a brought document, or notes and a brief.
@@ -86,9 +89,9 @@ Every new project has a code name and a product name, two separate words, both s
 - Code name: neutral (says nothing of the product's name, genre or features); short; lowercase ASCII letters and digits, starting with a letter. The same word, in the stack's case convention (PascalCase for modules, upper case for the env var prefix), is the folder, repo, package, module, env var prefix and session name.
 - Offer a few unrelated candidates; the user's own scheme (numbering, a theme) wins. Checked against the stack's registry at step 3 and re-asked only on a clash. A code-name change is a planned job; a folder rename goes through the sessions skill's rename-project.
 - Product name: what people see. A working title is allowed, marked so; it changes freely. When the user confirms the final name, remove the working-title marker from Names and the title.
-- Where each is used: the code name in the project folder, repo, packages, modules, namespaces, executables, file names, env vars, config keys, data, cache and log folders, session names and board label, CLAUDE.md title and Names, doc file names. The product name in one source (the document's Names until step 8, then one source in the code: the stack's display-name setting, else one constant or string resource) read by the UI, window title, installer display name and about box; plus the README title and first line, the document title, `docs/project-overview.md` first line, site, store pages and release notes.
+- Where each is used: the code name in the project folder, repo, packages, modules, namespaces, executables, file names, env vars, config keys, data, cache and log folders, session names and board label, project guide title and Names, doc file names. The product name in one source (the document's Names until step 8, then one source in the code: the stack's display-name setting, else one constant or string resource) read by the UI, window title, installer display name and about box; plus the README title and first line, the document title, `docs/project-overview.md` first line, site, store pages and release notes.
 - Never: the product name in a file, folder, module, identifier, env var or config key name, or typed in code outside its source. The design document's file name is fixed: `docs/design/design.md`.
-- CLAUDE.md `## Names` holds the code name and a pointer to the product name's source; never a copy of the product name.
+- The project guide's `## Names` holds the code name and a pointer to the product name's source; never a copy of the product name.
 - Product rename: change the code source, the README, the design document's Names and title, the `docs/project-overview.md` first line and people pages (site, store); grep living people docs for the old name; one `knowledge.py decide` note. No file, folder, module, env var, session or repo is renamed.
 - Adopt: code name = the name the code uses now; product name = what users see now; one word today is fine. Nothing renamed.
 
@@ -103,7 +106,9 @@ Every new project has a code name and a product name, two separate words, both s
 
 ## Confidential
 
-When step 1's source is gitignored, or the user calls the idea confidential:
+If a pair needs confidential or local-only material, stop for owner review before writing paths or content.
+The Claude import file has no confidential-paths line.
+For the ordinary layout, when step 1's source is gitignored, or the user calls the idea confidential:
 - `design.md` (and the companion, and `design.html` once rendered) are gitignored beside the source by default, before any commit; their paths recorded in CLAUDE.md's confidential-paths line.
 - Starter prompts (step 6), the coordinator's project part and every note cite section names and paths, never the document's content.
 - Backup (step 7) names the local-only files, including `design.html` if rendered. Git does not hold them.
@@ -119,7 +124,7 @@ When step 1's source is gitignored, or the user calls the idea confidential:
    Review brief: "Review the project design document `<path>` (a companion: it and the source sections it cites). Report, never rewrite. Find: contradictions across sections; sections setup reads (Who builds it, Features by area, Look and feel, Scope: first build, How) vague, open or unasked; anything the first build needs that is missing; detail the user never gave. Each finding: section, the problem, why it matters for the first build, one question for the user. Ranked by build impact."
 3. Playback on one screen: each heading with one line. Wait for the user's yes. Then the status line reads `Status: v1 agreed <date>`.
 4. `knowledge.py decide`: one note, decision = the document at v1 at its path. Answers given inside the phase live in the document, not in notes. Later changes: a note each. Chat: no note (no knowledge store); the status line records the yes.
-5. CLAUDE.md "What it is" and `## Names`, README title, one line and `## Licence`: written from the document (confidential: shown first, Confidential). `## Licence` as the template says:
+5. Project guide (AGENTS.md for a pair, otherwise CLAUDE.md) "What it is" and `## Names`, README title, one line and `## Licence`: written from the document (confidential: shown first, Confidential). `## Licence` as the template says:
    - One id: `Licence: <SPDX id> (LICENSE)`; Apache-2.0, GPL, AGPL, MPL, CC BY and CC BY-SA add `Copyright <year> <holder>.`; MIT, PolyForm-Noncommercial-1.0.0 and CC0-1.0 add nothing (the file carries it, or none applies).
    - Code and assets: `Code: <id>. Assets: <id>.` (texts in `LICENSES/`), plus the copyright line when either id takes one; assets none: `Assets: all rights reserved.`
    - none: `All rights reserved.` (any visibility: no probing).
@@ -132,10 +137,10 @@ When step 1's source is gitignored, or the user calls the idea confidential:
      - PolyForm-Noncommercial-1.0.0: nothing in the text to fill; its Notices clause carries lines beginning `Required Notice:`. `LICENSE` = `Required Notice: Copyright <year> <holder>`, a blank line, then the shipped text appended by shell, unchanged.
      - Fills and the notice by bash (`sed -i`; `printf` for the notice lines, then `cat` the text onto them): LF, no BOM. Never PowerShell `>`, `Out-File`, `Set-Content` or `Add-Content`: they change the encoding or line endings.
      - Every other id: `LICENSE` stays byte for byte. GPL and AGPL: the shipped ids are or-later (`-or-later`); a `-only` id has no shipped text (the no-shipped-text rule below).
-   - `code: <id>; assets: <id or none>`: REUSE layout: `LICENSES/<id>.txt` per id, verbatim shell copies (MIT placeholder kept), no root `LICENSE`. Per-file marking: SPDX headers in files that take comments (step 8's skeleton, kept by the CLAUDE.md rule) and a `<file>.license` sidecar for each licensed asset that cannot (images, audio, binaries), written when the asset is added; both hold the two SPDX lines (Setup reads the document, step 8's licence). Assets none: no sidecar, the README says so; on a public repo recommend keeping the assets out of it.
+   - `code: <id>; assets: <id or none>`: REUSE layout: `LICENSES/<id>.txt` per id, verbatim shell copies (MIT placeholder kept), no root `LICENSE`. Per-file marking: SPDX headers in files that take comments (step 8's skeleton, kept by the project guide rule) and a `<file>.license` sidecar for each licensed asset that cannot (images, audio, binaries), written when the asset is added; both hold the two SPDX lines (Setup reads the document, step 8's licence). Assets none: no sidecar, the README says so; on a public repo recommend keeping the assets out of it.
    - No shipped text for the id. No holder named (no `holder:` in the line, or the one-page placeholder left unfilled). A Licence line holding a gap (a companion whose source is silent). Each: no licence file; one Open questions line naming what is missing; the user decides.
    - none (all rights reserved): no licence file.
-7. Commit by pathspec, each path named: `docs/design/` (minus gitignored files), `docs/knowledge/` (core and the v1 note), `.claude/rules/knowledge.md`, CLAUDE.md, README.md, `.gitignore`, `.gitattributes`, `LICENSE`, `LICENSES/` (when written). Give the user a markdown link to the document.
+7. Commit by pathspec, each path named: `docs/design/` (minus gitignored files), `docs/knowledge/` (core and the v1 note), `.claude/rules/knowledge.md`, `CLAUDE.md`, `AGENTS.md` (approved pair only), README.md, `.gitignore`, `.gitattributes`, `LICENSE`, `LICENSES/` (when written). For a pair, show both guides first. Stage each reviewed path explicitly before the commit. In all other layouts leave AGENTS.md alone. Give the user a markdown link to the document.
 
 ## Resume
 
@@ -143,7 +148,7 @@ When step 1's source is gitignored, or the user calls the idea confidential:
 - `.claude/rules/sessions.md` absent, or without a project part (`## This project` absent, or only a `Declined roles:` line; SKILL.md step 1 writes it without one): an unfinished setup (the SKILL.md survey offers it); code older than the document = an adopt that stopped: `adopt.md` beside this file, at its Design phase (`draft`) or Apply (`v1 agreed`). Present with a project part (an existing Sinter repo offered the phase): a `draft` line = the phase stopped: resume the document only.
 - A resume in a new session: `sessions.py register --note "<what it handles>" --coordinator` first (it takes over when the old holder is not running).
 - `Status: draft (...)`: read `<depth>` and `<k>` from the line, re-read this file and the document, say the size left (Size and pace), and continue at the first open section (Depth). Do not re-ask what the document answers.
-- `Status: v1 agreed`: End of phase items 4-7 first (the v1 note, the CLAUDE.md and README lines, licence files, the commit), each checked and finished where missing; then setup from step 3 (an adopt: Apply, whose one diff holds items 5-6). Each step checks its own output first and skips what is done.
+- `Status: v1 agreed`: End of phase items 4-7 first (the v1 note, project guide and README lines, licence files, the commit including both paths for a pair), each checked and finished where missing; then setup from step 3 (an adopt: Apply, whose one diff holds items 5-6). Each step checks its own output first and skips what is done.
 - Done steps are checked, not redone: never overwrite an existing `docs/design/design.md`, nor any other file that exists.
 
 ## Setup reads the document
@@ -170,6 +175,6 @@ Step 8's licence, from the Licence line:
   - Cargo.toml `license`; none: no field, `publish = false`.
   - Gradle: use the existing publication's licence metadata if configured and the licence is settled. With no publication, keep the licence files alone. Never add publishing just to carry a licence or invent a build field.
   - No manifest: nothing.
-- Licensed: files that take comments open with `SPDX-License-Identifier: <id>` (the file's own licence id: code or assets) and `SPDX-FileCopyrightText: <year> <holder>`; a licensed file that cannot (images, audio, binaries) gets a `.license` sidecar with the same two lines. A rule written into the project's CLAUDE.md Architecture rules keeps them on new files.
+- Licensed: files that take comments open with `SPDX-License-Identifier: <id>` (the file's own licence id: code or assets) and `SPDX-FileCopyrightText: <year> <holder>`; a licensed file that cannot (images, audio, binaries) gets a `.license` sidecar with the same two lines. Keep this rule under AGENTS.md Architecture rules for a pair, otherwise CLAUDE.md Architecture rules.
 
 The setup session writes the document until step 10 (picks from steps 3 and 4 written back, committed again); then the project manager.

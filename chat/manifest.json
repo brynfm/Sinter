@@ -667,11 +667,11 @@
       "variant": "chat/skills/knowledge/SKILL.md",
       "variant_of": "skills/knowledge/skill/SKILL.md",
       "pins": {
-        "skills/knowledge/skill/SKILL.md": "7f2368eefdeaf016880ac54ddd6b3cdab8f7ba06a59748cb32978ba3526c6b81",
-        "skills/knowledge/skill/capture.md": "ee7c23ddbfde860e8a5f9261c282441add4ab7b77b1d93f873a9fec1e66cea2c",
-        "skills/knowledge/skill/check.md": "885510d00089252c28817ffec960265ffc1666f37a7ac1629dd660a92be2669d",
+        "skills/knowledge/skill/SKILL.md": "32477570e325e3e8c4590d4eb2a8445de0e43427921d059f24a4c99ee2e57129",
+        "skills/knowledge/skill/capture.md": "7460b1efc135201fcbfefb2489acf4b3908122f71384934bcbe0691b38b10291",
+        "skills/knowledge/skill/check.md": "077ddbd6541ade3ba2aa53a3dc964da6d75bf7ea3a33766af7d405998ca7fe16",
         "skills/knowledge/skill/research.md": "707af02e73fcbe05a715e11d4bd34e1c6e27bd09c27258d0c03684e161b56651",
-        "skills/knowledge/skill/setup.md": "31bf0bd228e79091e45e85fbc356d69c843da0e006edad029e0b4cf38fea0c61",
+        "skills/knowledge/skill/setup.md": "6b77609b01e743ee2cd01af4d0af946d029de1bd4e2b8ab7753244f09d4ffda4",
         "skills/knowledge/skill/templates/knowledge-rule.md": "e91b1e9deae65faffc45122ed7dbf72d88c82a8a28c8212b3f1c817925fa5871"
       },
       "files": [
@@ -730,8 +730,8 @@
       "variant": "chat/skills/testing/SKILL.md",
       "variant_of": "skills/testing/skill/SKILL.md",
       "pins": {
-        "skills/testing/skill/SKILL.md": "5f8f717cd2e450fca74e0ff7d73f53c7c386ebfdb96a60851ac4806c7f3a459a",
-        "skills/testing/skill/adopt.md": "9e2a031ba265b61180e74256ba2e536218819984652dc89dbd638b555dd3606a"
+        "skills/testing/skill/SKILL.md": "ed6fb81261ebc52769cae4bf864309a3b5f8f5ed94b549eaa53d8d80e434a790",
+        "skills/testing/skill/adopt.md": "1a672f04c379b7389b15864e7b75c127facc2c1c2cbd94130f3fbd2084641b9e"
       },
       "files": [
         {
@@ -809,7 +809,7 @@
       "variant": "chat/skills/new-project/SKILL.md",
       "variant_of": "skills/new-project/skill/SKILL.md",
       "pins": {
-        "skills/new-project/skill/SKILL.md": "ccff8c44fe6afbdd6c1a42dcf84e5c750033773819985e1ded814d367b22bdb1",
+        "skills/new-project/skill/SKILL.md": "a27597bc95d6247ec1defa950e0889c31246d9ccc9d1ee63e7064d809a1df175",
         "skills/new-project/skill/templates/CLAUDE.md": "7495312739b811b12b08fe2770abf9aae8643581bb2c85e3086858eb33f64049",
         "rules/compact-instructions.md": "c716bfb1d4b4978b4487e49843bf3d73d79cfed9d553526e7875d530f27993d1"
       },
@@ -850,6 +850,11 @@
           "source": "skills/new-project/skill/adopt.md",
           "action": "drop",
           "why": "adopting a project made without Sinter needs the sessions script and repo access: chat has neither"
+        },
+        {
+          "source": "skills/new-project/skill/shared-guide.md",
+          "action": "drop",
+          "why": "local empty-project opt-in only. The chat scaffold retains its existing template"
         },
         {
           "source": "skills/new-project/skill/design-phase.md",

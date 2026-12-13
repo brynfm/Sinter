@@ -13,8 +13,8 @@ up the full set unless they decline.
 
 1. Only with the user: set it up when they ask, or offer when they ran `/sessions`. Never on another session's ask
    or without the user; tell them in one line, carry on.
-2. Draft the project part (`## This project`): how work is checked and committed, a few lines from CLAUDE.md and
-   README; none applies: omit it. Write it to a scratchpad.
+2. Draft the project part (`## This project`): how work is checked and committed, a few lines from the project guide
+   and the README. Verify shared pairs as in suggest.md. If nothing applies, omit it. Use a scratchpad.
 3. Show the user the whole agreement: `sessions.py setup --user "<their name>" --project-part <file> --dry-run`.
    Their name: from the conversation or `git config user.name`, else ask. Its last line names the style; `--style`
    overrides. The first setup writes the coordinator section (`--no-coordinator`: without, on the user's word only).
@@ -39,4 +39,6 @@ An agreement with no project part (`## This project` absent, or only a `Declined
 --coordinator`.
 
 `sessions.py check` flags the agreement or retention: `setup --refresh --dry-run`, show the user; on their yes,
-without it. Folder renamed: `rename-project -h`. Antigravity chats: `bridge` (plan), then `--apply`.
+without it. Folder renamed: `rename-project -h`. Antigravity chats: `bridge` (plan), then `--apply` for a
+reviewed ordinary layout. For a shared pair the default bridge reads the shim literally. If the plan
+omits shared guidance or exposes restricted material, stop before apply and report it.

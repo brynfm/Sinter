@@ -18,8 +18,9 @@ over-budget or slower runs it names). The testing role runs it; fixes what it ow
 5. Dependents re-derived (manifests, `.uplugin`, `cargo metadata`); tests' outside reads re-grepped into `inputs`.
 6. Tests checking nothing (no assert, assert on a fixture) or the same thing twice: name them to the owner.
 7. Whole-system tests (real editor, real server, full app) in the targeted tier: move to the full tier.
-8. Drift: CLAUDE.md test/gate lines vs the gate scripts and the map; CI rules (full suite before merge, never only
-   after).
+8. Compare the project guide's gates with the scripts and map. Use CLAUDE.md by default. Use AGENTS.md
+   only for an intact, owner-approved new-project pair verified against the original setup. If unclear, pause
+   guide edits. Check CI rules too (full suite before merge, never only after).
 9. Line endings: `git ls-files --eol | grep i/crlf` -> any hit: `git add --renormalize .` on those paths, commit by
    pathspec (a CRLF blob in the index hashes differently from the worktree: reuse misses).
 10. Tests' leftovers: the temp folder grows run by run -> the gate's run folder (adopt step 6), the helper to its owner.

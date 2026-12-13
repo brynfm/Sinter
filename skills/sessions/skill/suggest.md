@@ -2,7 +2,9 @@
 
 Read this when the user asks you to suggest roles or sessions (`/sessions suggest`), right after setup (always: the full set is the default), and,
 as the coordinator, when commits, plans or requests land where no session's note covers them. `sessions.py` means
-the script in this folder, as in SKILL.md.
+the script in this folder, as in SKILL.md. Use CLAUDE.md by default. Use AGENTS.md only for an intact, owner-approved
+new-project pair verified against the original setup. A filename or import alone
+does not confirm a pair. If unclear, pause guide edits. Changes to either guide need owner approval. Omit private paths from shared text.
 
 1. **Read:** `sessions.py survey` (every repository here: remotes, busy folders, plans, folders no space covers; a
    `slow git:` line = many loose objects, with the `git gc` command printed, never run: tell the user), the listing's
@@ -10,7 +12,7 @@ the script in this folder, as in SKILL.md.
    says this folder's style: workspace = one board for every repository under it.
 2. **Spaces first.** Propose spaces from GitLab groups or group folders, from what changes together, and from
    systems that span repositories (Keycloak on VMs and on Kubernetes: one space). A space is grouping only.
-3. **The stack's map first.** A project on a catalog stack (its spec or CLAUDE.md names it; the stack's text via
+3. **The stack's map first.** A project on a catalog stack (its spec or project guide names it; the stack's text via
    `python "$HOME/.claude/skills/stacks/stacks.py" show NAME` (`$CLAUDE_CONFIG_DIR/skills/...` when set; `python3`
    where `python` is absent);
    `## Roles`, or `## Sessions` in older stacks). Show the whole map with each role's status. Identify work
@@ -33,7 +35,7 @@ the script in this folder, as in SKILL.md.
    a project with little work has one building role in its space. The folder shares a core team.
    **A part is what changes together:** a folder, or a vertical feature slice (its types, logic, UI and tests) where
    features cut across folders, so one session builds a feature end to end, never handing a few lines to another.
-   Files every slice touches (a shared types file, the app shell): list them in the project's CLAUDE.md as
+   Files every slice touches (a shared types file, the app shell): list them in the project guide as
    `Hotspot files: <paths>: a small edit commits at once by pathspec; a task reworking one starts only when the
    coordinator clears it, or runs in its own worktree and lands by git merge --ff-only.` The coordinator then
    clears one such task at a time.
@@ -48,7 +50,7 @@ the script in this folder, as in SKILL.md.
    (`sessions.py decline backup`) and no `docs/backup.md`: the building session runs the backup skill itself.
    **Testing, every project, outside the sizing rule:** a `tests` session in the space holding the project's
    workflow and tools (else its own), owning `.claude/tests.json`, the test budget, slow and flaky tests, the test
-   rules in the project's CLAUDE.md and the CI test rules (Sinter rule `testing`). It never changes what another
+   rules in the project guide and the CI test rules (Sinter rule `testing`). It never changes what another
    session's feature tests mean; it hands findings to their owners. Starter prompt: the `testing` skill's modes in
    order (adopt if `.claude/tests.json` is missing, then check). A gates-and-perf session already holding this work
    is the role (a `gates & perf` session). Tests declined (`sessions.py decline tests`) and no `.claude/tests.json`:
@@ -92,7 +94,7 @@ the script in this folder, as in SKILL.md.
 4. **Name what no one covers:** the survey's uncovered folders, with their commit counts.
 5. **One space at a time.** For each session: a name, short (Claude's tabs are narrow: one or two words, an area
    prefix allowed, `radar` or `job-radar`; the coordinator is the project's short name, then `coordinator`
-   (the short name = the code name, from the project's CLAUDE.md `## Names`, where it has one), as
+   (the short name = the code name, from `## Names` in the project guide, where it has one), as
    `web coordinator`); its space; what it owns, and what it does not (naming the owners); why now; and a starter
    prompt:
 

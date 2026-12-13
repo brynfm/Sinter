@@ -9,7 +9,7 @@ Runner: `python "${CLAUDE_SKILL_DIR}/testing.py"` (`python3` where `python` is a
 Tiers: the `testing` rule.
 
 **Role:** the `tests` session (else the only one) owns `.claude/tests.json`, budgets, slow and flaky tests,
-the test lines in its CLAUDE.md, CI test rules; feature-test findings go to their owners.
+project guide test lines (see adopt.md), CI test rules; feature-test findings go to their owners.
 
 **Commands:**
 - `testing.py run`: changed paths -> targets -> run or REUSED. Pick one: `--since REF`, `--files P...`, `--full`, `--target NAME...` (exactly these),

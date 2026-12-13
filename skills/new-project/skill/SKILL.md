@@ -16,6 +16,12 @@ step 2 (repo, scaffold, sessions agreement, coordinator, knowledge core, design 
 on the design document. A resume asks neither.
 The run that sends the user to a new code-name folder asks neither; the new run asks both as a fresh run.
 
+Only when the owner explicitly chooses shared instructions for a new, empty project,
+follow `${CLAUDE_SKILL_DIR}/shared-guide.md` before creating anything. Include both files in the survey approval.
+The default remains the existing CLAUDE.md template. A pair below means that approved setup or its
+verified continuation. Check the original choice and both files on return. Never infer it from an import.
+Stop on conflicts. On resume, stop if either file is missing. Never migrate an existing project.
+
 0. **Survey** the folder the session is in, then report it in plain lines:
    - what is there (top level: folders, files, rough size);
    - whether it is a repo (`git rev-parse --show-toplevel`; a parent's repo counts);
@@ -62,7 +68,7 @@ The run that sends the user to a new code-name folder asks neither; the new run 
 
 Then the branch the survey found:
 - **Empty or near-empty** (nothing, or only leftovers, a README, a `.gitignore` or a brief alone): the steps below.
-- **An existing repo**: no scaffold. Read its README and CLAUDE.md, then set up what is missing. By default, not on
+- **An existing repo**: no scaffold. Read its README and CLAUDE.md, plus AGENTS.md for a verified pair, then set up what is missing. By default, not on
   yes: tests: step 8's gates where none exist, then the test map (step 9); backup (step 7); security (the security
   session's audit plan, step 6). Only on yes: look (step 4, a repo with screens).
   Sessions (step 6) always, not on yes: the full set. The user may decline a piece; a decline is recorded (a session:
@@ -100,7 +106,8 @@ design document.
    `gitignore-<kind>.txt` (web, python, desktop, unreal, mobile, game = engine undecided, step 3 adds the
    engine's; combine when the project mixes them; kind unknown at step 1 -> step 3 completes it); `README.md` and
    `CLAUDE.md` from their templates, placeholders left for step 2 (README title = the product name, CLAUDE.md title =
-   the code name). An existing README or CLAUDE.md is never overwritten: show which template sections it lacks, ask.
+   the code name). For a pair, replace only the CLAUDE.md template with both blocks from `shared-guide.md`.
+   Use the code name as the AGENTS.md title. Never overwrite existing guides or README. Show missing sections and ask.
    Privacy, one question after `git init`, default no (`.claude/privacy.json` present: not asked): "Will this project
    hold private data or names that must never leave it (privacy mode)?" No -> today's setup: no hooks, names lists,
    identity change, deny lines or rule text. Yes -> `sessions.py privacy on` (plan), then `--apply --name <public name>` on yes
@@ -115,6 +122,8 @@ design document.
    If needed and the user approved, append only a root-anchored, escaped literal path there. Preserve entries and
    never put the original name in a tracked ignore file. Verify `git check-ignore -v -- <path>` shows an
    effective exclusion, never a negation. If verification fails, stop before staging. Leave external files alone.
+   A pair has no confidential-paths line. If a source or idea needs the confidential or local-only route,
+   stop for owner review before copying it or recording any path. The following exceptions are for ordinary setup.
    Apply the confidential and size exceptions below before copying. Ignore local-only destinations first.
    Never copy a restricted original on permission to use a summary alone.
    A permitted design document, by default: copied after
@@ -173,7 +182,8 @@ design document.
    without UI. `python "$HOME/.claude/skills/design-systems/design_system.py" list`, then `adopt <name>` (plan),
    then `--apply` (`python3` where `python` is absent); `--to` where the stack's app loads assets (Dash under gui/:
    `--to web=gui/assets --to python=gui`); writes the adopted design system back into Look and feel.
-5. **Knowledge:** the knowledge skill's setup mode, then the project
+5. **Knowledge:** for a pair, read AGENTS.md for project prose and the area index. Leave the import alone.
+   Run the knowledge skill's setup mode, then the project
    part: one row `docs/design/` (what, who, scope, names; will NOT answer: current behaviour);
    confidential: the row and notes name paths only, never content.
 6. **Sessions and board:** the agreement and the coordinator exist since step 1. Now the project part, drafted from
@@ -184,6 +194,8 @@ design document.
    role. The user may decline a role, never the coordinator: `sessions.py decline <role>` records it; `ready` shows
    it; never offered again unless the user asks. Asked for one session with agents: say what it loses (the README
    section named next), then set up the full set unless they decline.
+   For a pair, tell the coordinator and tests role in their setup context to use AGENTS.md for the stack,
+   `Hotspot files`, gates and Names, including when following `suggest.md`. Keep the agreement separate.
    Why a team of sessions: Sinter's WHY.md, `## What the session team costs and buys`.
    Building parts come from Features by area in the first build; how many run at once: Who builds it (hours a
    week; full or companion); starter prompts cite sections; confidential (design-phase.md Confidential): the starter prompts,
@@ -208,17 +220,19 @@ design document.
    gate keeps every test off the project's real data: a temp folder as each test's working directory and a
    suite-wide guard (pytest: a conftest fixture) failing any test that deletes or overwrites under the project's
    folders (a red run executes the bug). The temp folder is the run's own and a passing run fails on anything
-   left in it (testing skill, adopt step 6). CLAUDE.md "How work is checked" names each gate's one command; privacy
-   mode on: a row for the privacy gate, `sessions.py privacy scan`. Then
+   left in it (testing skill, adopt step 6). Put each gate command in "How work is checked"
+   (AGENTS.md for a pair, otherwise CLAUDE.md). Privacy mode on: a row for the privacy gate, `sessions.py privacy scan`. Then
    the smallest feature the user can try; the product name moves into one code source (the stack's display-name
-   setting, else one constant or string resource); CLAUDE.md `## Names` then points there.
+   setting, else one constant or string resource); update `## Names` in that same guide to point there.
    The skeleton's manifest carries the Licence line's SPDX id and licensed files their SPDX lines
    (design-phase.md, Setup reads the document: Step 8's licence).
-9. **Test map:** once the first plan's test gate passes, the testing skill's adopt mode: it writes
+9. **Test map:** for a pair, use AGENTS.md for `Done means`, gates and router notes in testing adopt
+   steps 9-10 and check step 8. The testing rule still governs exceptions.
+   Once the first plan's test gate passes, the testing skill's adopt mode writes
    `.claude/tests.json` (targets with their paths, the full command, a budget) and records the first full run. From
    then on: targeted tests while working, the full suite at key gates (Sinter rule `testing`). Privacy mode on: a
    target running `sessions.py privacy scan`, paths `**`.
-10. Commit by pathspec. Then list what was set up, one line each (a brought document: its original stays where it
+10. Commit by pathspec. For a pair, include each changed guide by name. Then list what was set up, one line each (a brought document: its original stays where it
     was, with its tracking unchanged. Identify the neutral copy and whether it is local-only); run `sessions.py roadmap` (the project's roadmap
     page; give the user a markdown link to the path it prints) and `sessions.py ready`. Ready only when `ready`
     passes: coordinator registered and running, each core role registered or declined, the board page present where

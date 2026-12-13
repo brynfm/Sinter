@@ -10,7 +10,7 @@ project's other stores):
 
 | Path | Holds |
 |---|---|
-| `CLAUDE.md` | project rules + one line per topic folder of `.claude/rules/areas/` (this skill never edits it) |
+| Project guide | project prose + one line per topic folder of `.claude/rules/areas/` |
 | `.claude/rules/areas/<area>.md` | lessons for one area; `paths:` -> loads when work touches a match |
 | `docs/knowledge/<topic>.md` | library: researched facts, best practice, chosen practice, analysis findings |
 | `docs/knowledge/glossary.md` | project words, one line each |
@@ -18,6 +18,10 @@ project's other stores):
 | `docs/knowledge/archive/` | archived notes; find, INDEX and check skip them |
 | `docs/knowledge/INDEX.md` | generated; never read whole |
 | `docs/evidence/` | proof behind a rule |
+
+The project guide defaults to CLAUDE.md. Use AGENTS.md only for an intact, owner-approved new-project pair.
+Verify the original setup. Never infer consent from an import. If unclear, ask the owner. This skill never edits either guide.
+Keep private paths, policy and managed sections out of shared prose.
 
 Script: `python "${CLAUDE_SKILL_DIR}/knowledge.py"` (`python3` where `python` is absent), from anywhere in the
 project:

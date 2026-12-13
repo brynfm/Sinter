@@ -22,7 +22,9 @@ script in this folder, run as SKILL.md says. Examples: SFX + VFX -> `effects`.
 
 1. Target window has a record: else `sessions.py register --note "<part>"` first (dry run refuses `this session has
    no record yet`).
-2. Dry run, target's window: `sessions.py merge --from SFX --from VFX --name effects --note "<covers both parts>"`.
+2. For a verified shared pair, flag role references in AGENTS.md for owner review.
+   The merge scan skips that guide. Leave it untouched.
+   Dry run, target's window: `sessions.py merge --from SFX --from VFX --name effects --note "<covers both parts>"`.
    - `--name`: name after merge; needed when target has no title. `--note`: needed when a source has a note; merged
      note gains suffix `(was SFX, VFX)`; length cap = `NOTE_MAX` in `sessions_base.py`.
    - `--space NAME`: space that receives merged session; wins over target's own space. Needed when a space with
