@@ -279,7 +279,7 @@ def _board_job_rows(project: Path, now: datetime, directory: Directory) -> tuple
             return [], []
         today = _stamp(_today_start(now))
         rows, _ = store.board_jobs(conn, today, BOARD_CLOSED_MAX)
-        return rows, pi_tip_lines(conn, directory.pi_sessions, rows, today)
+        return rows, pi_tip_lines(conn, directory.pi_sessions, rows, today, _stamp(_tomorrow(now)))
 
 
 def _stuck_work(coordinator: Coordinator | None, directory: Directory, files: Mapping[str, SessionFile],
@@ -786,6 +786,7 @@ def _board_jobs_lines(root: Path, project: Path, directory: Directory, files: Ma
     """The text board's Jobs block (stage 3): open jobs past intake, furthest stage first, one line each; intake and
     done today as counts. The coordinator reads this board each wake: 40 intake lines would cost every read."""
     today = _stamp(_today_start(now))
+    tomorrow = _stamp(_tomorrow(now))
     with _reading(project) as conn:
         if conn is None:
             return []
@@ -801,7 +802,8 @@ def _board_jobs_lines(root: Path, project: Path, directory: Directory, files: Ma
             lead = _owner_name(root, directory, row['lead_id']) if row['lead_id'] else None
             lines.append('  ' + _project_text_line(row, whole, check, lead))
     open_rows = [row for row in rows if not row['closed_at']]
-    done = sum(1 for row in rows if row['closed_at'] and row['closed_how'] == 'done' and row['closed_at'] >= today)
+    done = sum(1 for row in rows if row['closed_at'] and row['closed_how'] == 'done'
+               and today <= row['closed_at'] < tomorrow)
     if not open_rows and not done:
         return lines
     names: dict[str, str] = {}
@@ -984,9 +986,10 @@ def _board_jobs(root: Path, project: Path, directory: Directory, files: Mapping[
     """board --json's jobs (stage 3): open, closed today, the newest BOARD_CLOSED_MAX closed; and its projects: open,
     closed today, closed with an open task still linked (P5). The owner's name, `closedToday` (local date), a
     project's numbers and state, and whether a job is held are decided here: the page only displays. A job closed
-    before today carries no text (R42). Read after load_session_files: `waiting` may lag `sessions` by one beat
+    outside today carries no text (R42). Read after load_session_files: `waiting` may lag `sessions` by one beat
     (plan review P9)."""
     today = _stamp(_today_start(now))
+    tomorrow = _stamp(_tomorrow(now))
     with _reading(project) as conn:
         if conn is None:
             return None, []  # legacy session files have their own lists and no database job keys
@@ -1011,7 +1014,8 @@ def _board_jobs(root: Path, project: Path, directory: Directory, files: Mapping[
     for row in rows:
         owner, owner_name = named(row['owner_id'])
         joined = projects_by_id.get(row['project']) if row['project'] is not None else None
-        text = '' if row['closed_at'] and row['closed_at'] < today else sender_line(row['title']) or row['text'] or ''
+        closed_today = bool(row['closed_at']) and today <= row['closed_at'] < tomorrow
+        text = '' if row['closed_at'] and not closed_today else sender_line(row['title']) or row['text'] or ''
         if row['origin'] == 'external':  # j58: outside text pre-framed for the dashboard, the pane and here --json
             text = frame_external(row['origin_name'] or '', text) if text else ''
         out.append({
@@ -1028,7 +1032,7 @@ def _board_jobs(root: Path, project: Path, directory: Directory, files: Mapping[
             'clearedAt': row['cleared_at'],  # j58: when the coordinator cleared outside work; null for any other job
             'from': _job_sender(row),
             'current': bool(row['current']), 'setAside': row['set_aside'], 'closedAt': row['closed_at'],
-            'closedHow': row['closed_how'], 'closedToday': bool(row['closed_at']) and row['closed_at'] >= today,
+            'closedHow': row['closed_how'], 'closedToday': closed_today,
             'waiting': None if row['closed_at'] else _job_waiting(row, files),
             'project': None if row['project'] is None else {
                 'handle': f"p{row['project']}", 'name': joined['name'] if joined is not None else '',

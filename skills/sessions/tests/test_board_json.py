@@ -634,6 +634,24 @@ def test_a_sessions_open_requests_are_its_open_handover_jobs(tmp_path):
     assert [entry['job'] for entry in session(data, 'guns')['open']] == handovers == ['fit the craft guns', 'a ridge']
 
 
+def test_next_local_midnight_is_not_done_today_on_either_board(tmp_path):
+    from test_board import board as text_board
+
+    crew(tmp_path)
+    cli(tmp_path, 'job', 'new', 'Open one', **GUNS)
+    end = sessions_board._tomorrow(NOW)
+    with sessions._writing(project(tmp_path)) as conn:
+        owner = store.key_of(conn, SID_A)
+        for title, moment in [('Last second', end - timedelta(seconds=1)), ('Next day', end)]:
+            number = store.new_job(conn, owner, title, 'build', sessions._stamp(NOW), 'session', current=False,
+                                   text='description')
+            store.close_job(conn, number, 'done', sessions._stamp(moment), 'session')
+    jobs = {row['title']: row for row in board_json(tmp_path)['jobs']}
+    assert jobs['Last second']['closedToday'] is True and jobs['Last second']['text'] == 'description'
+    assert jobs['Next day']['closedToday'] is False and jobs['Next day']['text'] == ''
+    assert '1 done today.' in text_board(tmp_path)
+
+
 def test_jobs_hold_the_open_those_closed_today_and_the_last_50_closed(tmp_path):
     crew(tmp_path)
     cli(tmp_path, 'job', 'new', 'Open one', **GUNS)

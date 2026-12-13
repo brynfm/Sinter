@@ -15,14 +15,14 @@ from sessions_outside_rows import ag_item, harness_of, model_quoted, OutsideRow,
 PI_TIPS_SHOWN = 3  # The coordinator reads the brief every wake. Full hashes stay in board --json.
 
 
-def pi_tip_lines(conn: store.Connection, sessions: list[OutsideRow], jobs: Sequence, today: str) -> list[str]:
+def pi_tip_lines(conn: store.Connection, sessions: list[OutsideRow], jobs: Sequence, today: str, tomorrow: str) -> list[str]:
     """G9: commits on jobs finished today by still-bound Pi rows. Never a verdict on landing."""
     names = {r.session_id: r.name for r in sessions if harness_of(r.session_id) == PI
              and valid_name(r.name) and r.name.startswith(PI_HARNESS)}
     if not names:
         return []
     done = [j for j in jobs if j['owner_id'] in names and j['closed_how'] == 'done'
-            and j['closed_at'] and j['closed_at'] >= today]
+            and j['closed_at'] and today <= j['closed_at'] < tomorrow]
     if not done:
         return []
     facts = store.job_facts(conn, [j['id'] for j in done])
