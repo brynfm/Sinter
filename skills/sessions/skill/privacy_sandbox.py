@@ -24,10 +24,20 @@ def managed_scope_files(root: Path) -> list[Path]:
     config root `root`. A drop-in folder present but not listable raises OSError (Path.glob would swallow it)."""
     files: list[Path] = []
     for folder in sessions_setup.managed_folders():
-        if os.path.lexists(folder / DROP_INS):
-            with os.scandir(folder / DROP_INS):
-                pass
-        files += sessions_setup.managed_files(folder)
+        files.append(folder / 'managed-settings.json')
+        drop_ins = folder / DROP_INS
+        try:
+            entries = os.scandir(drop_ins)
+        except FileNotFoundError:
+            # A dangling link is present but unreadable. Only a genuinely missing directory is neutral.
+            try:
+                drop_ins.lstat()
+            except FileNotFoundError:
+                continue
+            raise
+        with entries:
+            files.extend(sorted(Path(entry.path) for entry in entries
+                                if not entry.name.startswith('.') and Path(entry.name).match('*.json')))
     return [*files, root / sessions_setup.REMOTE_SETTINGS]
 
 
@@ -39,19 +49,30 @@ def _scope_files(env: Mapping[str, str], project: Path) -> list[Path]:
             project / '.claude' / 'settings.local.json']
 
 
+def _unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Conflicting keys make the effective sandbox setting ambiguous."""
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError('Duplicate setting')
+    return result
+
+
 def _enabled_in(path: Path) -> bool:
-    """`sandbox.enabled` true in `path`; a file present but unreadable, not UTF-8 JSON or not an object counts as on
-    (fail closed: the session may be sandboxed). Missing -> False."""
-    if not os.path.lexists(path):
-        return False
+    """Missing settings are neutral. Unreadable files or ambiguous sandbox settings count as on."""
     try:
-        data = json.loads(path.read_bytes().decode('utf-8'))
-    except (OSError, ValueError):
+        path.lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    try:
+        data = json.loads(path.read_bytes().decode('utf-8'), object_pairs_hook=_unique_object)
+    except (OSError, ValueError, RecursionError):
         return True
     if not isinstance(data, dict):
         return True
-    sandbox = data.get('sandbox')
-    return isinstance(sandbox, dict) and sandbox.get('enabled') is True
+    sandbox = data.get('sandbox', {})
+    return not isinstance(sandbox, dict) or sandbox.get('enabled', False) is not False
 
 
 def sandbox_on(env: Mapping[str, str], project: Path, platform: str = sys.platform) -> bool:

@@ -74,6 +74,87 @@ def test_unreadable_settings_counts_sandbox_on(tmp_path, monkeypatch):
     assert privacy_sandbox.sandbox_on(env, project, 'linux') is False
 
 
+@pytest.mark.parametrize('value', [None, False, 0, 'off', [], {'enabled': None}, {'enabled': 0},
+                                   {'enabled': 1}, {'enabled': 'false'}, {'enabled': []}, {'enabled': {}}])
+def test_malformed_sandbox_setting_counts_as_uncertain(tmp_path, monkeypatch, value):
+    env, project, files = scopes(tmp_path, monkeypatch)
+    for name, path in files.items():
+        write_json(path, {'sandbox': value})
+        assert privacy_sandbox.sandbox_on(env, project, 'linux') is True, name
+        assert privacy_sandbox.sandbox_on(env, project, 'darwin') is True, name
+        assert privacy_sandbox.sandbox_on(env, project, 'win32') is False, name
+        write_json(path, SANDBOX_OFF)
+    assert privacy_sandbox.sandbox_on(env, project, 'linux') is False
+
+
+def test_ambiguous_or_too_deep_settings_refuse_private_run(tmp_path, monkeypatch):
+    env, project, files = scopes(tmp_path, monkeypatch)
+    monkeypatch.setattr(privacy_sandbox, 'PLATFORM', 'linux')
+    path = write_json(files['user'], {})
+    for text in ('{"sandbox": {"enabled": true}, "sandbox": {}}',
+                 '{"sandbox": {"enabled": true, "enabled": false}}',
+                 '{"sandbox":' + '[' * 4000 + ']' * 4000 + '}'):
+        path.write_text(text, encoding='utf-8')
+        with pytest.raises(Refusal) as error:
+            privacy_sandbox.refuse_sandboxed(env, project)
+        assert str(error.value) == REFUSED
+    for value in ({}, {'sandbox': {}}, {'sandbox': {'other': True}}, SANDBOX_OFF):
+        write_json(path, value)
+        assert privacy_sandbox.sandbox_on(env, project, 'linux') is False
+
+
+def test_inaccessible_scope_is_not_a_missing_file(tmp_path, monkeypatch):
+    path = tmp_path / 'settings.json'
+    assert privacy_sandbox._enabled_in(path) is False
+    original = type(path).lstat
+
+    def observe(p):
+        if p == path:
+            raise PermissionError
+        return original(p)
+
+    monkeypatch.setattr(type(path), 'lstat', observe)
+    assert privacy_sandbox._enabled_in(path) is True
+
+
+def test_managed_drop_ins_are_listed_once_in_order(tmp_path, monkeypatch):
+    _, _, files = scopes(tmp_path, monkeypatch)
+    folder = files['drop-in'].parent
+    root = files['user'].parent
+    for name in ('20-team.json', '.ignored.json', 'draft.txt', '10-team.json'):
+        write_json(folder / name, SANDBOX_OFF)
+    real = os.scandir
+    listed = []
+
+    def once(path):
+        if path == folder:
+            listed.append(path)
+        return real(path)
+
+    monkeypatch.setattr(os, 'scandir', once)
+    assert privacy_sandbox.managed_scope_files(root) == [
+        files['managed'], files['drop-in'], folder / '20-team.json', root / sessions_setup.REMOTE_SETTINGS]
+    assert listed == [folder]
+
+
+def test_drop_in_access_error_cannot_look_like_absence(tmp_path, monkeypatch):
+    env, project, files = scopes(tmp_path, monkeypatch)
+    folder = files['drop-in'].parent
+    real = os.scandir
+    original = os.path.lexists
+
+    def inaccessible(path):
+        if path == folder:
+            raise PermissionError
+        return real(path)
+
+    monkeypatch.setattr(os.path, 'lexists', lambda path: False if path == folder else original(path))
+    monkeypatch.setattr(os, 'scandir', inaccessible)
+    assert privacy_sandbox.sandbox_on(env, project, 'darwin') is True
+    with pytest.raises(PermissionError):
+        privacy_sandbox.managed_scope_files(files['user'].parent)
+
+
 def test_unlistable_drop_in_folder_counts_sandbox_on(tmp_path, monkeypatch):
     env, project, files = scopes(tmp_path, monkeypatch)
     drop_ins = files['drop-in'].parent
