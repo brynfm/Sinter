@@ -5,7 +5,7 @@ from threading import Lock
 from unittest import TestCase
 
 from role_discussion import Job, Project, Unavailable, decide, issue, request, route
-from role_service import Refused, Role, Service, State, member_key, selection
+from role_service import Change, Refused, Role, Service, State, member_key, selection
 from test_role_service import RIDGE, COVE, Fixture, Adapter, member
 
 
@@ -362,6 +362,35 @@ class Tests(TestCase):
         m.grants = ()
         m.grant(m.other)
         self.assertRaises(Unavailable, m.collect, m.peer)
+
+    def test_returning_coordinator_cannot_act_on_an_earlier_peer_request(self):
+        m = self.m
+        original, docs = m.fixture.state.roles[1], m.fixture.state.roles[4]
+        pending = m.ask(m.owner, 71, 3)
+
+        # Only the fixture confirms each stop and approves each exact handover.
+        for incoming, revision in ((m.other, 2), (m.lead, 3)):  # Claude -> Codex -> the same Claude run
+            state = m.fixture.state
+            change = Change(state.roles[1], incoming)
+            state.stopped += (change.before,)
+            state.approvals += (change,)
+            self.assertEqual(m.service(incoming).handover(change), revision)
+
+        self.assertIs(m.fixture.state.roles[1].writer, original.writer)
+        with self.assertRaises(Refused), m.service(m.lead).writer_scope(original):
+            self.fail('The previous writer revision was accepted')
+        with m.service(m.docs).writer_scope(docs):
+            self.assertIs(docs.writer, m.docs)
+
+        # Still pending, same job and same participants. Only the coordinator revision changed.
+        self.assertIs(m.requests.get(pending), pending)
+        self.assertRaises(Unavailable, m.allow, m.lead, pending)
+        self.assertEqual(m.grants, ())
+        self.assertRaises(Unavailable, m.post, m.owner, m.peer)
+        fresh = m.ask(m.owner, 71, 3)
+        self.assertEqual(fresh, replace(pending, coordinator=replace(pending.coordinator, revision=3)))
+        m.allow(m.lead, fresh)
+        self.assertEqual(m.post(m.owner, m.peer), 1)
 
     def test_privacy_on_both_ends(self):
         m = self.m
