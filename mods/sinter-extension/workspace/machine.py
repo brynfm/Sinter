@@ -1,4 +1,4 @@
-"""One foreground Windows reading per request. No process inspection or saved history."""
+"""Foreground Windows readings on request. No process inspection or saved history."""
 import ctypes
 import sys
 import time
@@ -79,6 +79,50 @@ def _line(row):
     return f"{stamp}  CPU {cpu}  RAM {ram}"
 
 
+def _stop_requested():
+    # Consume input only from this foreground Windows console while Watch is selected.
+    if sys.platform != "win32" or not sys.stdin.isatty() or not sys.stdout.isatty():
+        return True
+    import msvcrt
+    if not msvcrt.kbhit():
+        return False
+    if msvcrt.getwch() in ("\x00", "\xe0") and msvcrt.kbhit():
+        msvcrt.getwch()
+    return True
+
+
+def _watch(verify, remember):
+    """Up to ten minutes. Stop on input, loss of trust, or unavailable console."""
+    verify()
+    if sys.platform != "win32" or not sys.stdin.isatty() or not sys.stdout.isatty():
+        print("Watch needs an interactive Windows terminal.")
+        return
+    print("Watching every 15 seconds for up to 10 minutes. Press any key to stop.", flush=True)
+    start = time.monotonic()
+    latest = start
+    for _ in range(40):
+        due = latest + 15
+        while True:
+            if _stop_requested():
+                return
+            now = time.monotonic()
+            if now < latest or now - start >= 600:
+                return
+            if now >= due:
+                break
+            time.sleep(min(0.25, due - now))
+        verify()
+        row = sample()
+        verify()
+        if _stop_requested():
+            return
+        latest = time.monotonic()
+        if latest < now or latest - start >= 600:
+            return
+        remember(row)
+        print(_line(row), flush=True)
+
+
 def menu(check):
     """The workspace check raises on loss of trust. Check again after the sampling delay."""
     def verify():
@@ -86,18 +130,27 @@ def menu(check):
             raise ValueError("Unavailable")
 
     history = []
+
+    def remember(row):
+        history[:] = [row] + [old for old in history if old["t"] < row["t"]][:59]
+
     verify()
+    choice = "r"
     while True:
-        row = sample()
-        verify()
-        history = [row] + [old for old in history if old["t"] < row["t"]][:5]
+        if choice == "w":
+            _watch(verify, remember)
+            verify()
+        elif choice == "r":
+            row = sample()
+            verify()
+            remember(row)
         print("\nMachine  /  newest first  /  RAM available / total")
-        for reading in history:
+        for reading in history if choice == "h" else history[:6]:
             print(_line(reading))
         while True:
-            choice = input("\nR Refresh   Q Back  ").strip().lower()
+            choice = input("\nR Refresh   Q Back   W Watch 10 min   H History  ").strip().lower()
             verify()
             if choice == "q":
                 return
-            if choice == "r":
+            if choice in ("r", "w", "h"):
                 break

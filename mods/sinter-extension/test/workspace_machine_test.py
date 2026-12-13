@@ -125,5 +125,57 @@ class Machine(unittest.TestCase):
                     self.assertEqual(out.getvalue(), "")
 
 
+    def test_history_never_polls_and_bounds_sixty(self):
+        rows = [dict(t=i, cpu=i, freeMiB=2, totalMiB=3) for i in range(1, 73)]
+        with patch.object(machine, "sample", side_effect=rows) as read, \
+             patch("builtins.input", side_effect=["r"] * 71 + ["h", "q"]), \
+             patch("sys.stdout", new_callable=io.StringIO) as out:
+            machine.menu(lambda: None)
+        latest = out.getvalue().rsplit("newest first", 1)[-1]
+        self.assertEqual(latest.count(" UTC"), 60)
+        self.assertEqual(read.call_count, 72)
+
+    def test_bounded_watch_stops_on_deadline_or_key(self):
+        for stop in (True, False):
+            now = [0.0]
+            def advance(seconds):
+                now[0] += seconds
+            def key():
+                return stop and now[0] >= 31
+            with patch.object(sys, "platform", "win32"), \
+                 patch.object(sys, "stdin") as stdin, patch("sys.stdout") as stdout, \
+                 patch.object(machine, "sample", return_value=dict(t=1, cpu=0, freeMiB=1, totalMiB=2)) as read, \
+                 patch.object(machine, "_stop_requested", side_effect=key), \
+                 patch.object(machine.time, "monotonic", side_effect=lambda: now[0]), \
+                 patch.object(machine.time, "sleep", side_effect=advance):
+                stdin.isatty.return_value = stdout.isatty.return_value = True
+                history = []
+                machine._watch(lambda: None, history.append)
+                self.assertEqual(len(history), 2 if stop else 39)
+                self.assertEqual(read.call_count, len(history))
+                self.assertLessEqual(now[0], 600)
+
+    def test_watch_refuses_a_pipe_and_rechecks_before_display(self):
+        with patch.object(sys, "platform", "win32"), \
+             patch.object(sys, "stdin") as stdin, patch("sys.stdout") as stdout, \
+             patch.object(machine, "sample") as read, \
+             patch.object(machine, "_stop_requested", return_value=False), \
+             patch.object(machine.time, "monotonic", side_effect=[0, 15]):
+            stdin.isatty.return_value = False
+            stdout.isatty.return_value = True
+            history = []
+            machine._watch(lambda: None, history.append)
+            read.assert_not_called()
+            stdin.isatty.return_value = True
+            calls = iter([True, True, False])
+            def verify():
+                if not next(calls):
+                    raise ValueError("untrusted")
+            with self.assertRaises(ValueError):
+                machine._watch(verify, history.append)
+            self.assertEqual(history, [])
+            read.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()

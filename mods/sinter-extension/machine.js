@@ -1,5 +1,5 @@
 // Generated from machine.ts by mods/build/build.mts: edit the .ts and rebuild.
-// Explicit foreground readings only. Nothing is kept after the panel closes.
+// One reading by default. An explicit watch stops on hide and never runs after close.
 'use strict'
 
 
@@ -35,10 +35,50 @@ function machine(v           , context                     , client         ,
       return false
     }
     let samples            = [], revision = 0
+    let watch
+    function stop() {
+      if (!watch) return
+      if (watch.timer) clearTimeout(watch.timer)
+      watch = undefined
+      active?.abort()
+      active = undefined
+    }
     const post = () => {
-      if (valid()) void next.webview.postMessage({
-        kind: 'machine', revision: ++revision, warming: false, samples,
-      }).then(undefined, () => undefined)
+      if (!valid()) return
+      const run = watch
+      const lost = () => {
+        if (panel === next && run && watch === run) stop()
+      }
+      // A lost update must not leave a timer running behind a stale view.
+      try {
+        void next.webview.postMessage({
+          kind: 'machine', revision: ++revision, warming: false, samples,
+          ...(run ? { remaining: run.remaining } : {}),
+        }).then(ok => { if (!ok) lost() }, lost)
+      } catch {
+        lost()
+      }
+    }
+    // Serialize readings. Never fill a missed interval or let a delayed timer restart sampling.
+    function schedule() {
+      const run = watch
+      if (!run) return
+      const elapsed = Date.now() - run.start
+      if (!next.visible || elapsed < 0 || elapsed >= 600_000 || !run.remaining) {
+        stop()
+        return
+      }
+      run.timer = setTimeout(() => {
+        if (watch !== run || !valid()) return
+        const age = Date.now() - run.start
+        if (!next.visible || age < elapsed || age >= 600_000 || active) {
+          stop()
+          post()
+          return
+        }
+        run.remaining--
+        void refresh()
+      }, Math.min(15_000, 600_000 - elapsed))
     }
     async function refresh() {
       const guard = new AbortController()
@@ -51,17 +91,31 @@ function machine(v           , context                     , client         ,
       } catch {
         if (active !== guard || !valid()) return
         samples = []
+        stop()
       } finally {
         if (active === guard) active = undefined
       }
+      schedule()
       post()
     }
+    const visibility = next.onDidChangeViewState(() => {
+      if (panel !== next || !watch || next.visible) return
+      stop()
+      post()
+    })
     const handler = next.webview.onDidReceiveMessage((input         ) => {
-      if (!valid() || active || !input || typeof input !== 'object' || Array.isArray(input)) return
+      if (!valid() || !input || typeof input !== 'object' || Array.isArray(input)) return
       const msg = input
       const count = Object.keys(msg).length
+      if (msg.kind === 'stop' && count === 2 && typeof msg.revision === 'number' &&
+          Number.isSafeInteger(msg.revision) && msg.revision > 0 && msg.revision <= revision) {
+        stop()
+        post()
+        return
+      }
+      if (active) return
       if (msg.kind === 'ready' && count === 1) return revision ? post() : void refresh()
-      if (msg.kind !== 'refresh' || count !== 2 || !revision) return
+      if ((msg.kind !== 'refresh' && msg.kind !== 'watch') || count !== 2 || !revision) return
       // VS Code can drop a post to a hidden webview. Redeliver the cached
       // reading on its next click rather than leaving Refresh out of sync.
       if (msg.revision !== revision) {
@@ -69,9 +123,20 @@ function machine(v           , context                     , client         ,
             msg.revision > 0 && msg.revision < revision) post()
         return
       }
+      if (watch) return post()
+      if (msg.kind === 'watch') {
+        if (!next.visible || !samples.length) return
+        watch = { start: Date.now(), remaining: 40 }
+        schedule()
+        post()
+        return
+      }
       void refresh()
     })
     next.onDidDispose(() => {
+      if (panel === next) stop()
+      else if (watch?.timer) clearTimeout(watch.timer)
+      visibility.dispose()
       handler.dispose()
       samples = []
       if (panel === next) {

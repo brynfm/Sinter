@@ -34,7 +34,8 @@ function fixture() {
       assert.equal(col, 1)
       assert(!options.enableForms && !options.enableCommandUris)
       assert.deepEqual(options.localResourceRoots, [path.join('base', 'resources', 'machine')])
-      const p = {revealed: 0, end: false, reveal() {this.revealed++},
+      const p = {revealed: 0, end: false, reveal() {this.revealed++}, visible: true,
+        onDidChangeViewState(fn) { p.view = fn; return {dispose() { p.view = undefined }} },
         webview: {
           postMessage: async msg => {
             if (f.loss === 'reject') throw new Error('gone')
@@ -163,4 +164,122 @@ test('a stale local binding cannot leave a visible panel behind on the next requ
   await f.refresh()
   assert.equal(f.panels.at(-1).end, true)
   assert.equal(f.calls.length, 1)
+})
+
+function clock(t) {
+  t.mock.timers.enable({apis: ['setTimeout', 'Date'], now: 1000})
+  return async ms => { t.mock.timers.tick(ms); await turn() }
+}
+
+test('watch needs an explicit current request and stops within ten minutes without catch-up', async t => {
+  const tick = clock(t)
+  const f = fixture()
+  f.show()
+  await f.ready()
+  const start = {kind: 'watch', revision: 1}
+  for (const bad of [{...start, revision: 0}, {...start, delay: 1}, {...start, revision: '1'}]) await f.send(bad)
+  await tick(600000)
+  assert.equal(f.calls.length, 1)
+  await f.send(start)
+  assert.equal(f.messages.at(-1).remaining, 40)
+  await f.send(start)
+  await f.refresh()
+  assert.equal(f.calls.length, 1)
+  await tick(14999)
+  assert.equal(f.calls.length, 1)
+  f.row = {...sample, t: sample.t+15}
+  await tick(1)
+  assert.equal(f.messages.at(-1).remaining, 39)
+  assert.equal(f.messages.at(-1).samples.length, 2)
+  await tick(610000)
+  assert.equal(f.messages.at(-1).remaining, undefined)
+  assert.equal(f.calls.length, 2)
+  f.close()
+})
+
+test('watch never overlaps, stale stop can cancel an active read, no late reply', async t => {
+  const tick = clock(t)
+  const f = fixture()
+  f.show()
+  await f.ready()
+  await f.send({kind:'watch',revision:1})
+  await tick(15000)
+  let release
+  f.row = new Promise(done => {release=done})
+  await tick(15000)
+  await tick(45000)
+  assert.equal(f.calls.length,3)
+  await f.send({kind:'stop',revision:2})
+  assert(f.calls.at(-1).aborted)
+  assert.equal(f.messages.at(-1).remaining,undefined)
+  const count=f.messages.length
+  release({...sample,t:sample.t+99})
+  await tick(50000)
+  assert.equal(f.messages.length,count)
+  assert.equal(f.calls.length,3)
+  f.close()
+})
+
+test('hide, disposal, sampler error and trust loss cancel a watch permanently', async t => {
+  const tick = clock(t)
+  for (const end of ['hide','close','error','binding','remote']) {
+    const f = fixture()
+    f.show()
+    await f.ready()
+    const p = f.panels[0]
+    await f.send({kind:'watch', revision:1})
+    if(end==='hide'){
+      p.visible = false
+      p.view()
+      await f.send({kind:'watch',revision:f.messages.at(-1).revision})
+      p.visible = true
+      p.view()
+    } else if(end==='close') f.close()
+    else if(end==='error') f.error = true
+    else if(end==='binding') f.valid = false
+    else f.env.remoteName='remote'
+    await tick(15000)
+    await tick(15000)
+    assert.equal(f.calls.length,end==='error'?2:1)
+    if(end==='error'||end==='hide') assert.equal(f.messages.at(-1).remaining,undefined)
+    else assert(p.end)
+    f.close()
+  }
+})
+
+test('lost frames stop watching and a stale Stop button can restore the UI', async t => {
+  const tick = clock(t)
+  for (const mode of ['reject', 'false']) {
+    const f = fixture()
+    f.show()
+    await f.ready()
+    await f.send({kind: 'watch', revision: 1})
+    f.loss = mode
+    await tick(15000)
+    await tick(15000)
+    assert.equal(f.calls.length, 2)
+    assert.equal(f.messages.at(-1).remaining, 40)
+    f.loss = undefined
+    await f.send({kind: 'stop', revision: 2})
+    assert.equal(f.messages.at(-1).remaining, undefined)
+    assert.equal(f.messages.at(-1).revision, 4)
+    assert.equal(f.calls.length, 2)
+    f.close()
+  }
+})
+
+test('normal watch stops on the deadline and retains recent samples for comparison', async t => {
+  const tick = clock(t)
+  const f = fixture()
+  f.show()
+  await f.ready()
+  await f.send({kind:'watch',revision:1})
+  for(let i=1;i<=41;i++){
+    f.row={...sample,t:sample.t+i*15}
+    await tick(15000)
+  }
+  assert.equal(f.calls.length,40)
+  assert.equal(f.messages.at(-1).samples.length,40)
+  assert.equal(f.messages.at(-1).remaining,undefined)
+  f.close()
 })

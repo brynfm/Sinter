@@ -8,10 +8,12 @@
   let samples = []
   let metric = 'cpu'
   let warming = false
+  let watching = false
   let marker, bars
   const int = (x, min, max) => Number.isSafeInteger(x) && x >= min && x <= max
 
   function valid(data) {
+    if (data.remaining !== undefined && !int(data.remaining, 1, 40)) return false
     if (typeof data.warming !== 'boolean' || !Array.isArray(data.samples) || data.samples.length > 60) return false
     let last = 0
     for (const row of data.samples) {
@@ -101,11 +103,18 @@
   function update(data) {
     if (data?.kind !== 'machine' || !Number.isSafeInteger(data.revision) || data.revision <= revision) return
     revision = data.revision
-    $('refresh').disabled = false
     const ok = valid(data)
+    // Preserve an older reading while inspecting it. Follow the latest by default.
+    const selected = Number(cursor.value)
+    const held = selected < samples.length - 1 ? samples[selected]?.t : undefined
     samples = ok ? data.samples : []
     warming = ok && data.warming
     const last = samples.at(-1)
+    watching = !!last && data.remaining !== undefined
+    $('watch').textContent = watching ? 'Stop watching' : 'Watch 10 min'
+    $('watch').setAttribute('aria-pressed', String(watching))
+    $('watch').disabled = !last
+    $('refresh').disabled = watching
     $('metrics').hidden = $('history').hidden = !last
     if (!last) {
       $('stamp').textContent = ok ? 'No readings yet. Refresh to try again.' : 'Reading unavailable. Refresh to try again.'
@@ -115,7 +124,7 @@
       marker = bars = undefined
       return
     }
-    $('stamp').textContent = 'Last reading · ' + time(last.t)
+    $('stamp').textContent = (watching ? 'Watching every 15 seconds · ' : 'Last reading · ') + time(last.t)
     $('cpu-value').textContent = cpu(last)
     $('cpu-value').classList.toggle('note', last.cpu === null)
     $('cpu-note').textContent = warming ? 'Refresh in a moment' : 'System-wide'
@@ -123,7 +132,8 @@
     $('ram-value').classList.toggle('note', last.freeMiB === null)
     $('ram-note').textContent = last.totalMiB === null ? 'Physical memory' : memory(last.totalMiB) + ' total'
     cursor.max = String(samples.length - 1)
-    cursor.value = cursor.max
+    const index = samples.findIndex(row => row.t === held)
+    cursor.value = index < 0 ? cursor.max : String(index)
     chart()
   }
 
@@ -143,7 +153,11 @@
     point(e)
   }
   cursor.onpointermove = e => { if (cursor.hasPointerCapture(e.pointerId)) point(e) }
+  $('watch').onclick = () => {
+    if (revision >= 0 && samples.length) host.postMessage({ kind: watching ? 'stop' : 'watch', revision })
+  }
   $('refresh').onclick = () => {
+    if (watching) return
     if (revision >= 0) host.postMessage({ kind: 'refresh', revision })
     else host.postMessage({ kind: 'ready' })
   }

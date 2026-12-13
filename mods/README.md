@@ -94,8 +94,9 @@ the list from another window.
 
 **Machine** takes a local reading when opened. Use **Refresh** for another. Choose CPU or available physical
 memory and use the arrow keys to compare readings. The panel keeps up to 60 samples in memory until you close
-it. The chart shows the readings in sequence. The intervals depend on when you refresh. This needs no service,
-network connection or process inventory. It never starts or ends a chat.
+it. **Watch 10 min** checks about every 15 seconds while the panel stays visible. Stop early with **Stop
+watching** or switch to a different tab. The chart shows readings in sequence, so the time between columns
+can vary. No service, network connection or process inventory is needed. It never starts or ends a chat.
 
 ### Zed and terminals
 
@@ -115,7 +116,9 @@ installation or replaced linked database requires another review.
 
 In [Zed tasks](https://zed.dev/docs/tasks) use **task: spawn** and pick **Sinter: Workspace**. Press
 **S** for the saved board, **J** for jobs, **A** for requests, **C** for connections, **M** for Machine or **Q** to return.
-Machine shows the last six readings while open. Press **R** to refresh or **Q** to return.
+Machine shows the last six readings. Press **R** to refresh or **W** to watch for up to ten minutes
+in an interactive Windows terminal. A reading appears about every 15 seconds. Press any key to stop watching.
+**H** shows up to 60 readings. **Q** clears the readings and returns to the workspace.
 In Connections, use **G**, **D** or **M** to choose a service. Use **1**–**4** to read the steps and **T1**–**T4**
 to change the setup list. Use the same runtime in an ordinary terminal from the project root with
 `python -I -B -S "<workspace runtime path printed above>" menu`.

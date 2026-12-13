@@ -24,6 +24,8 @@ button { padding: 6px 12px; font: inherit; font-weight: 500; border-radius: 5px;
 button:enabled:hover { background: var(--hover) }
 button:disabled { cursor: default; color: var(--vscode-disabledForeground, var(--muted)) }
 :focus-visible { outline: 2px solid var(--vscode-focusBorder, currentColor); outline-offset: 2px }
+.actions { display: flex; gap: 8px; flex-wrap: wrap }
+#watch[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--surface) }
 #refresh { gap: 6px }
 #refresh svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.7; fill: none; stroke-linecap: round; stroke-linejoin: round }
 .muted, #stamp, #hint, footer, time { color: var(--muted); font-size: .94em; font-weight: 400 }

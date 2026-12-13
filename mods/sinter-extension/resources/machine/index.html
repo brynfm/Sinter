@@ -15,10 +15,13 @@
         <span class="caption">Sinter · Machine</span>
         <h1>This computer</h1>
       </div>
-      <button id="refresh" disabled>
-        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7 M20 4v6h-6"/></svg>
-        Refresh
-      </button>
+      <div class="actions">
+        <button id="watch" aria-pressed="false" aria-describedby="scope" disabled>Watch 10 min</button>
+        <button id="refresh" disabled>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7 M20 4v6h-6"/></svg>
+          Refresh
+        </button>
+      </div>
     </header>
     <p id="stamp" role="status">Waiting for a reading…</p>
     <div id="metrics" role="group" aria-label="Latest reading. Select a metric to inspect its history." hidden>
@@ -47,7 +50,7 @@
         <div id="reading"><time id="when"></time><span id="load"></span><span id="available"></span></div>
       </div>
     </section>
-    <footer>Local readings only. Refresh takes a new reading.</footer>
+    <footer id="scope">Local readings only. Watch checks every 15 seconds for up to 10 minutes. Hiding the panel stops it. Closing clears the chart.</footer>
   </main>
 </body>
 </html>

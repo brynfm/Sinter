@@ -26,8 +26,8 @@ function page() {
     window: { addEventListener(type, cb) { if (type === 'message') handler = cb } },
     acquireVsCodeApi: () => ({ postMessage: m => sent.push(structuredClone(m)) }),
   })
-  return { sent, get, send: (samples, revision = 1, warming = false) =>
-    handler({ data: { kind: 'machine', samples, warming, revision } }) }
+  return { sent, get, send: (samples, revision = 1, warming = false, remaining = undefined) =>
+    handler({ data: { kind: 'machine', samples, warming, revision, remaining } }) }
 }
 const row = { t: 172800, cpu: 35.5, totalMiB: 32768, freeMiB: 10240 }
 
@@ -97,4 +97,28 @@ test('empty and invalid responses clear the chart and reject stale messages', ()
     assert(get('metrics').hidden && get('history').hidden)
     assert.match(get('stamp').textContent, /unavailable/)
   })
+})
+
+test('watch is opt-in, follows the current host state and keeps a selected history point', () => {
+  const {sent,get,send}=page()
+  const second={...row,t:row.t+15}
+  const third={...row,t:row.t+30}
+  send([row])
+  get('watch').onclick()
+  assert.deepEqual(sent[1],{kind:'watch',revision:1})
+  send([row,second],2,false,39)
+  assert.equal(get('watch')['aria-pressed'],'true')
+  assert.equal(get('refresh').disabled,true)
+  get('cursor').value='0'
+  get('cursor').oninput()
+  send([row,second,third],3,false,38)
+  assert.equal(get('cursor').value,'0')
+  get('watch').onclick()
+  assert.deepEqual(sent[2],{kind:'stop',revision:3})
+  send([row,second,third],4)
+  assert.equal(get('watch')['aria-pressed'],'false')
+  assert.equal(get('refresh').disabled,false)
+  send([row],5,false,1000)
+  assert.equal(get('watch').disabled,true)
+  assert.equal(get('metrics').hidden,true)
 })
