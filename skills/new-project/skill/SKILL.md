@@ -10,8 +10,8 @@ The user reviews no code, so a project starts with the checks that prove work do
 Nothing is made, moved, renamed or deleted before the survey and the user's yes.
 
 Empty-folder yes: asked once, at the survey's end, after its questions, as one message combining the go-ahead and the
-depth question (design-phase.md Depth: Claude's recommended depth by kind, from the user's words or brought document;
-kind unclear -> ask what they want to make in the same message). It approves step 1, step 5's knowledge core and
+depth question (design-phase.md Depth: Claude's recommended depth by kind, from the survey). For an untracked original
+inside the project, ask here to exclude its exact local path from Git (step 1). The go-ahead approves step 1, step 5's knowledge core and
 step 2 (repo, scaffold, sessions agreement, coordinator, knowledge core, design document). Steps 3-10 wait for the yes
 on the design document. A resume asks neither.
 The run that sends the user to a new code-name folder asks neither; the new run asks both as a fresh run.
@@ -27,7 +27,7 @@ The run that sends the user to a new code-name folder asks neither; the new run 
      (`.claude/rules/sessions.md`) without a project part (`## This project` absent, or only a `Declined roles:` line)
      beside a design document with the resume
      check's status line, or beside step 1's scaffold with no design document yet, = this setup's own (step 1 wrote it): never offered for removal;
-   - candidate design documents (top two levels: `*.pdf`, `*.docx`, `*.md` with design, GDD, brief or spec in the
+   - candidate design documents (top two levels: `*.pdf`, `*.docx`, `*.md`, `*.txt` with design, GDD, brief or spec in the
      name).
 
    Resume check: `docs/design/design.md` (or `docs/design/companion.md`) with a line starting `Status: draft (` or
@@ -41,20 +41,27 @@ The run that sends the user to a new code-name folder asks neither; the new run 
    when the old holder is not running). Code older than the document (an adopt that stopped):
    `${CLAUDE_SKILL_DIR}/adopt.md` instead, at its Design phase or Apply. A resume skips the two questions below.
 
-   Code name first, empty or near-empty folder: ask "Will people see `<folder>` as the product's name?" No, and the folder
-   name fits `lowercase ASCII letters and digits, starting with a letter`: the folder name is the code name; then ask
-   the product name, one question (a working title is fine; nothing carries over from a run that sent the user here).
-   Yes, or no fit: one plain line why a project has two names (the code name in files and systems, neutral and fixed;
+   Code name first, empty or near-empty folder. If the folder fails the rule
+   `lowercase ASCII letters and digits, starting with a letter`, skip the name question and offer a new folder.
+   Otherwise ask "Will people see `<folder>` as the product's name?" No means keep it as the code name.
+   Yes or invalid folder: one plain line why a project has two names (the code name in files and systems, neutral and fixed;
    the product name people see, free to change), a few neutral candidates, then `the user makes a new empty folder
    named with the chosen code name`, opens a session there and `runs new-project again` (Windows cannot rename a folder
-   a session has open; the old one is theirs to delete). That closing message also says: the new run asks for the
-   idea and the product name again. Nothing more is asked here. Keeping the product-name folder: only as the
+   a session has open; the old one is theirs to delete). Tell them setup starts fresh there.
+   Stop before asking for a brief. Keeping the product-name folder: only as the
    user's explicit choice, recorded by `knowledge.py decide` once the knowledge core exists (before step 2).
 
-   Ask once: "Do you have a design document, brief or notes?" (a path or an attachment). Nothing is copied yet.
+   Ask once: "Do you have a design document, brief or notes?" Skip what was already supplied. If several
+   candidates exist, confirm which to use. Ask "Is any of it confidential?" for each unknown source. Before reading
+   it, settle that answer and whether this session may see it. Without an answer, leave the source alone.
+   Use a safe summary if needed. Nothing is copied yet. This is separate from step 1's project privacy question.
+   For a new project, preview only enough of the permitted brief or summary to identify the kind and reuse its
+   product name (step 2's reading limits apply). Ask only for missing
+   details. If the kind is unclear, ask what they want to make and for whom before recommending depth.
+   Ask for a missing product name once (a working title is fine).
 
 Then the branch the survey found:
-- **Empty or near-empty** (nothing, or only leftovers, a README, a `.gitignore`): the steps below.
+- **Empty or near-empty** (nothing, or only leftovers, a README, a `.gitignore` or a brief alone): the steps below.
 - **An existing repo**: no scaffold. Read its README and CLAUDE.md, then set up what is missing. By default, not on
   yes: tests: step 8's gates where none exist, then the test map (step 9); backup (step 7); security (the security
   session's audit plan, step 6). Only on yes: look (step 4, a repo with screens).
@@ -101,11 +108,20 @@ design document.
    privacy block. User names list missing -> the user fills it (`on` shows its path); project list starts empty;
    Claude writes neither. Mode on: the design document's commit below runs the hooks; a hit -> the confidential route
    or a redacted copy, never `--no-verify`. A private file later -> the private-data skill.
-   A design document the user gave: copied after
+   For each original inside the repo, check before staging. Run `git --literal-pathspecs ls-files -- <path>`
+   from the root so brackets in the name cannot match a sibling. If already tracked or staged, report it and
+   never untrack it. Stop for review if confidential or staged. For an untracked original, keep its name local. Use
+   `git rev-parse --git-path info/exclude` to find the local exclude file. Check existing exclusions first.
+   If needed and the user approved, append only a root-anchored, escaped literal path there. Preserve entries and
+   never put the original name in a tracked ignore file. Verify `git check-ignore -v -- <path>` shows an
+   effective exclusion, never a negation. If verification fails, stop before staging. Leave external files alone.
+   Apply the confidential and size exceptions below before copying. Ignore local-only destinations first.
+   Never copy a restricted original on permission to use a summary alone.
+   A permitted design document, by default: copied after
    `git init` to `docs/design/source/brief.<ext>` and committed (a neutral name, its own extension, `brief-2.<ext>`
    and on for more: the user's file name may hold the product name; the Source map keeps its original title), with
    the `.gitattributes` line `docs/design/source/** -text` (written first, then the copy is added: git keeps it byte-identical on checkout). The original
-   stays where it was, untracked; step 10's list says so. One the user calls confidential, or very large:
+   stays where it was, untracked unless already in Git; step 10's list says so. One the user calls confidential, or very large:
    gitignored, its path recorded in CLAUDE.md's confidential-paths line.
    Confidential (that source, or an idea the user calls confidential):
    `docs/design/design.md` and `docs/design/design.html` gitignored too (and `docs/design/companion.md` when made),
@@ -136,13 +152,14 @@ design document.
 
    Ends with the user's yes on the one-screen playback, then `knowledge.py decide` (the document at v1), commit by
    pathspec, and a markdown link to `docs/design/design.md` for the user.
-3. **Stack:** Steps 3-8 read the document, never the chat. Every outline holds In one line, Features by area, Look
+3. **Stack:** Steps 3-8 read the document, never the chat. Read In one line, Features by area (one page: Must-do features), Look
    and feel and How; the rest per design-phase.md "Setup reads the document" (one page: Must-do features, First
    build; companion: a "see" line -> the source section its Source map names). Reads the document's How and Who
-   builds it (full; else ask once if it would change the pick) and writes the pick back into How, every outline
+   builds it (full or companion; one page: ask once if it would change the pick) and writes the pick back into How, every outline
    (the source never edited; companion -> Changes since lists only what differs from the source).
    The stacks skill: a starter stack for this kind of app, or the document's How says why not.
-   Ships or is hosted (private too): list the main dependencies' licences from the package manager's metadata
+   For confidential data the project reads or keeps, use the private-data skill.
+   Skip the dependency check for local use by the owner alone. If delivered to others or hosted (private too), list the main dependencies' licences from the package manager's metadata
    (unknown stays unknown, never guessed) and flag copyleft against the document's Licence line: GPL or AGPL in a
    permissive, source-available or closed product, AGPL in a hosted service (the stacks skill's licences piece, its
    traps); a clash ->
@@ -169,10 +186,11 @@ design document.
    section named next), then set up the full set unless they decline.
    Why a team of sessions: Sinter's WHY.md, `## What the session team costs and buys`.
    Building parts come from Features by area in the first build; how many run at once: Who builds it (hours a
-   week; full only); starter prompts cite sections; confidential (design-phase.md Confidential): the starter prompts,
+   week; full or companion); starter prompts cite sections; confidential (design-phase.md Confidential): the starter prompts,
    `docs/sessions/` and the coordinator's project part cite section names and paths, never the document's content;
    the project manager's starter prompt names the design document
-   (`docs/design/design.md`, and the companion `docs/design/companion.md` when the document is theirs). Each starter prompt also goes in
+   (`docs/design/design.md`, and the companion `docs/design/companion.md` when the document is theirs). Include the neutral source paths
+   from the Source map when present. Each starter prompt also goes in
    `docs/sessions/<name>.md`: the user pastes it from the file.
    Privacy mode on: the security session's starter prompt (its audit plan) adds what the app stores, logs and sends
    about its users; security declined -> step 10 says it in one line instead.
@@ -184,7 +202,7 @@ design document.
    installed, and gives the user's command when not. Sandboxed: `.cache/` in `.gitignore` (the rules' scratch folder).
 7. **Backup:** the backup skill: machine mode when this machine has no record yet, then project and plan modes
    (`docs/backup.md`), run by the project's session. What it covers: How: data kept; confidential: the local-only
-   (gitignored) design files by path (`docs/design/design.md`, the source, the companion): git does not hold them.
+   (gitignored) design files by path (`docs/design/design.md`, the source, the companion and `docs/design/design.html` when rendered): git does not hold them.
 8. **First plan = walking skeleton + gates:** the thinnest end-to-end path (the target = the document's Scope: first
    build) plus gate scripts (build, test, run check; from How: how we know it works) that exit non-zero on failure, print only failures and a summary naming their log, and pass. The test
    gate keeps every test off the project's real data: a temp folder as each test's working directory and a
@@ -201,7 +219,7 @@ design document.
    then on: targeted tests while working, the full suite at key gates (Sinter rule `testing`). Privacy mode on: a
    target running `sessions.py privacy scan`, paths `**`.
 10. Commit by pathspec. Then list what was set up, one line each (a brought document: its original stays where it
-    was, untracked: the copy in `docs/design/source/` is the one kept); run `sessions.py roadmap` (the project's roadmap
+    was, with its tracking unchanged. Identify the neutral copy and whether it is local-only); run `sessions.py roadmap` (the project's roadmap
     page; give the user a markdown link to the path it prints) and `sessions.py ready`. Ready only when `ready`
     passes: coordinator registered and running, each core role registered or declined, the board page present where
     the surface has a board. A failed item: its fix, then `ready` again. A role's fix runs in that role's own session,

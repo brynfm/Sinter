@@ -7,7 +7,10 @@ Order, whatever the surface:
 1. **Design document:** every new project starts with `docs/design/design.md`, made from `templates/design.md` at a
    depth the user picks; recommend one in one line by kind (full: a game, a product others use, several feature
    areas; one page: a tool, a script, a document or media job); floor one page, no skip. Ask once for a design
-   document, brief or notes (a path or an attachment). Given one: read it (DOCX as text:
+   document, brief or notes unless already supplied. Ask "Is any of it confidential?" before asking for
+   an upload or reading it, unless clear. Use a safe summary for restricted material. If the kind is unclear,
+   ask what they want to make and for whom before recommending depth. Use only an approved input.
+   Given one: read it (DOCX as text:
    `python <skill folder>/docx_text.py <file>`; long: part by part), play it back on one screen (what it is, who it
    is for, core loop or features, scope, platform; what it decides on stack and look), then ask its gaps and
    contradictions one at a time, each with its section, never what it answers; the template's companion outline
@@ -15,15 +18,16 @@ Order, whatever the surface:
    edited.
    - Full depth: one question at a time, each with your recommended answer and its reason in one line and marked
      `section <k> of <n>` (k = sections filled so far, never a position; n = sections in the
-     outline); the user may reply "take your recommendations for this section"; ask a section's open
+     outline). Start at section 0 of n. Count each section once when its entries are settled or deferred.
+     Review and contradiction checks add no sections. The user may reply "take your recommendations for this section"; ask a section's open
      points as one numbered round when the user wants rounds. After each section the status line under the title
      reads `Status: draft (<depth>), section <k> of <n>`.
-   - One page: draft the whole page from the first message, recommended answers marked; the user corrects in one
+   - One page: draft the whole page from the idea, audience and permitted brief, recommended answers marked; the user corrects in one
      reply.
    - Names: a `code name` (lowercase letters and digits; folder, repo, modules, file names) and a `product name`
-     (asked after what and who); never the product name in a file, folder or identifier name.
+     (use the name already supplied or ask after what and who, removing the working-title marker once final); never the product name in a file, folder or identifier name.
    - Licence (How, right after how it reaches people): asked once, only when it will be shared, published or
-     open-sourced. First the repo or brought project: a licence already there, or other authors in its history
+     open-sourced. A public store release counts as publication. First the repo or brought project: a licence already there, or other authors in its history
      (authors other than the user's own identities; ask when unclear): no question; the line names the found
      licence, its file and holder, or, shared with other authors and no licence, reads none yet: relicensing
      needs the other authors' consent, plus an Open questions line. Offer the stacks skill's licences
@@ -43,7 +47,7 @@ Order, whatever the surface:
 2. **Stack:** reads the design document's How (where it runs, stack leaning, data, how it reaches people) and writes
    the pick back into How, in every outline; a companion line reading "see" plus a section -> the source section its
    Source map names. The stacks skill: a starter stack for this kind of app, or the document's How says why not.
-   Ships or is hosted (private too): list the main dependencies' licences from the package manager's metadata
+   Skip this check for owner-only local use. If delivered to others or hosted (private too), list the main dependencies' licences from the package manager's metadata
    (unknown stays unknown, never guessed) and flag copyleft against the document's Licence line: GPL or AGPL in a
    permissive, source-available or closed product, AGPL in a hosted service (the stacks skill's licences piece,
    its traps); a clash ->
@@ -80,7 +84,8 @@ Order, whatever the surface:
    <code id> AND <assets id> (such as MIT AND CC-BY-4.0) when the package ships the assets): package.json
    "license" (none: "UNLICENSED" + "private": true); pyproject.toml license + license-files (PEP 639, when its build
    backend supports it: check the backend's docs; else no field; the licence file alone; none: no field);
-   Cargo.toml license (none: no field, publish = false). No manifest: nothing. Licensed: files that take comments
+   Cargo.toml license (none: no field, publish = false). Gradle uses existing publication metadata for a settled licence.
+   Never add publishing just for this. No manifest: nothing. Licensed: files that take comments
    open with SPDX-License-Identifier: <id> (the file's own licence id: code or assets) and
    SPDX-FileCopyrightText: <year> <holder>; a licensed file that cannot (images, audio, binaries) gets a
    `.license` sidecar with the same two lines; a rule written into the CLAUDE.md Architecture rules keeps them on
@@ -105,7 +110,8 @@ Kind of project (mix where it spans two):
 
 No repository here: build the scaffold in the sandbox and hand it over as one zip in the outputs folder.
 
-- Steps 1 and 2 as above, in the conversation; `docs/design/design.md` goes in the zip.
+- Steps 1 and 2 as above, in the conversation; `docs/design/design.md` goes in the zip for ordinary inputs.
+  Exclude confidential sources and derivatives from every output. Check the archive before handoff.
 - Make the project folder in the sandbox: every template filled (step 3), and for a code project the walking
   skeleton's files with their gate scripts (no code: the checkers its branch names). Run what the sandbox can run (the gate scripts, the tests) and report each result; what it
   cannot run is unverified.
@@ -120,7 +126,12 @@ In a cloud session the folder is a git clone already: no `git init`. A local fol
 
 - Look first: an empty or near-empty repo (a README, a `.gitignore`) takes every step; an existing one gets no
   scaffold: read its README and CLAUDE.md, then propose only the missing parts, each on yes. Either way, a design
-  document still goes in `docs/design/source/brief.<ext>` (step 3's rule).
+  document still goes in `docs/design/source/brief.<ext>` (step 3's rule) unless confidential or very large.
+- Before staging, check each original with `git --literal-pathspecs ls-files -- <path>` from the repo root.
+  Protect untracked originals in the repo. Find the local exclude file with
+  `git rev-parse --git-path info/exclude`. Only if needed and approved by the user, append an escaped
+  root-anchored literal path. Confirm a positive match with `git check-ignore -v -- <path>` and stop on failure.
+  Leave tracked sources alone. Stop for review on staged originals or already tracked confidential sources.
 - After the scaffold: the knowledge skill's setup mode (its `setup` command, then the project part), then one decision
   note: the design document v1 at its path.
 - Once the first plan's test gate passes: the testing skill's adopt mode writes `.claude/tests.json` (targets, the full

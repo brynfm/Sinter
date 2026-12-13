@@ -108,6 +108,51 @@ def test_every_outline_holds_the_sections_setup_reads():
     assert 'Who builds it' in phase  # j322 F11: read by steps 3 and 6
 
 
+def test_brief_sensitivity_precedes_use_and_a_bare_start_gets_context():
+    survey = survey_text()
+    assert survey.index("If the folder fails") < survey.index("Will people see")
+    assert survey.index("Stop before asking for a brief") < survey.index('Ask once:')
+    assert survey.index('Is any of it confidential?') < survey.index('Before reading')
+    for mark in ('already supplied', 'reuse its product name', 'what they want to make and for whom',
+                 'before recommending depth', 'Without an answer, leave the source alone'):
+        assert mark in survey, mark
+    assert 'a brief alone' in flat(skill_text())
+    assert 'in the same message' not in flat(skill_text()).split('0. **Survey**')[0]
+
+
+def test_step_one_requires_a_verified_local_exclusion_before_staging():
+    scaffold = flat(steps(skill_text())[1])
+    for mark in ('already tracked or staged', 'never untrack it', 'git rev-parse --git-path info/exclude',
+                 'git --literal-pathspecs ls-files -- <path>',
+                 'root-anchored, escaped literal', 'git check-ignore -v --', 'before staging',
+                 'never put the original name in a tracked ignore file', 'If verification fails, stop'):
+        assert mark in scaffold, mark
+    assert scaffold.index('git check-ignore') < scaffold.index('Ignore local-only destinations first') < scaffold.index('copied after')
+    assert 'If needed and the user approved' in scaffold
+    assert 'Never copy a restricted original on permission to use a summary alone' in scaffold
+    assert 'when rendered' in flat(steps(skill_text())[7])
+    assert 'neutral source paths' in flat(steps(skill_text())[6])
+
+
+def test_progress_and_finish_are_explicit_in_every_outline():
+    phase = flat((SKILL / 'design-phase.md').read_text(encoding='utf-8'))
+    for mark in ('section 0 of n', 'Count Gap answers and How once each', 'contradiction pass adds no section',
+                 'What it is and Who it is for', '5 survey/setup replies', '3 design replies',
+                 'remove the working-title marker', 'local-only and absent from a fresh clone',
+                 'reads or keeps', 'Gradle', 'no publication', 'public store release'):
+        assert mark in phase, mark
+    assert '3 short questions' not in phase
+    assert 'from the user\'s first message' not in phase
+
+
+def test_chat_variant_checks_the_brief_and_limits_the_zip():
+    chat = flat(CHAT_VARIANT.read_text(encoding='utf-8'))
+    assert chat.index('Is any of it confidential?') < chat.index('Given one: read it')
+    for mark in ('safe summary', 'section 0 of n', 'use the name already supplied',
+                 'Gradle', 'Exclude confidential sources and derivatives', 'info/exclude'):
+        assert mark in chat, mark
+
+
 def test_a_brought_document_is_copied_under_a_neutral_name():
     # j322 F5: the user's file name may hold the product name
     texts = {path.name: path.read_text(encoding='utf-8') for path in (SKILL / 'SKILL.md', SKILL / 'design-phase.md')}
