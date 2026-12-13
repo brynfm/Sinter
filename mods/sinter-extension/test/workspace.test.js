@@ -101,7 +101,7 @@ const deferred = () => {
   const promise = new Promise(r => {resolve=r})
   return {promise,resolve}
 }
-function windowFixture() {
+function windowFixture(service) {
   class Events {
     listeners = new Set()
     event = fn => {
@@ -149,7 +149,7 @@ function windowFixture() {
         assert.equal(column,1)
         assert(!settings.enableCommandUris && !settings.enableForms && settings.localResourceRoots.length===1)
         const panel={
-          title,webview:{
+          title,active:true,visible:true,webview:{
             cspSource:'vscode-resource:',asWebviewUri:u=>'vscode-resource:/'+path.basename(u.fsPath),
             postMessage:async s=>{pushes.push(s);return true},onDidReceiveMessage:on.receive.event,
           },onDidDispose:on.dispose.event,reveal(){},dispose(){on.dispose.fire()}
@@ -174,7 +174,8 @@ function windowFixture() {
       return {cwd:bound.root,name,args:args(request,info)}
     },
   }
-  mount(v,context,client)
+  fake.window=v.window
+  mount(v,context,client,service)
   fake.run=(name,...args)=>commands.get('sinter.workspace.'+name)(...args)
   fake.get=id=>provider.getChildren().find(row=>row.id===id)
   fake.item=row=>provider.getTreeItem(row)
@@ -381,5 +382,273 @@ test('bad or absent board clears old rows without disabling independent new loca
   a.pick=items=>items[1]
   await a.run('new')
   assert.deepEqual(a.tabs[0].options.args,['launch','claude','--bound',stamp])
+  a.done()
+})
+
+// Stable, immutable references until any verified membership or policy fact changes.
+async function roleFixture(configure) {
+  const calls=[], reviews=[]
+  const service={
+    read(folder,project,board) {
+      if (!this.snapshot) {
+        const chat=(tool,slot)=>({kind:'session',project,role:7,tool,slot,generation:1,eligible:true})
+        const active=chat('claude',1)
+        const alternatives=[2,3].map(slot=>({...chat('codex',slot),approved:slot===2,reason:'available'}))
+        const seat={row:board.sessions[0],role:7,revision:9,active,alternatives,policy:'suggest',
+          canHandoff:true,released:true,uncertain:false,canChangePolicy:true,complete:true,suggested:alternatives[1]}
+        configure?.(seat)
+        alternatives.forEach(Object.freeze)
+        Object.freeze(alternatives)
+        Object.freeze(active)
+        this.snapshot=Object.freeze({folder,project,board,seats:Object.freeze([Object.freeze(seat)])})
+      }
+      return this.snapshot
+    },
+    handover(...args) { calls.push(['handover',...args]); return true },
+    reviewPolicy(...args) { calls.push(['policy',...args]); return true },
+  }
+  const a=windowFixture(service)
+  Object.assign(a,{service,calls,reviews})
+  a.state=()=>a.pushes.at(-1)
+  a.controls=()=>a.state().roleControls?.byRow[key]
+  a.intent=(change={})=>({kind:'roleHandoff',version:1,row:key,revision:a.state().revision,
+    target:a.controls()?.alternatives[1].key,...change})
+  a.policy=policy=>({kind:'rolePolicy',version:1,row:key,revision:a.state().revision,policy})
+  a.submit=async msg=>{a.on.receive.fire(msg);await turn()}
+  a.window.showWarningMessage=async (...args)=>{
+    reviews.push(args)
+    return a.decide ? a.decide() : args[2]
+  }
+  await turn()
+  await a.run('open')
+  await a.submit({kind:'ready'})
+  return a
+}
+
+test('role host defaults off, excludes helpers, mismatches and uncertain or incomplete sources', async () => {
+  const raw=windowFixture()
+  await turn()
+  await raw.run('open')
+  raw.on.receive.fire({kind:'ready'})
+  assert.equal(raw.pushes.at(-1).roleControls,undefined)
+  raw.done()
+  for (const alter of [
+    s=>s.active.kind='helper', s=>s.alternatives[0].kind='helper', s=>s.active.eligible=false,
+    s=>s.alternatives[1].eligible=false, s=>s.alternatives[0].project='b'.repeat(64),
+    s=>s.alternatives[0].role=9, s=>s.uncertain=true, s=>s.row={...s.row},
+    s=>s.revision=0, s=>s.active.generation=null, s=>s.alternatives[0].slot=3, s=>s.complete=false,
+    s=>s.suggested={...s.alternatives[1]}, s=>s.alternatives[1].reason='PRIVATE',
+  ]) {
+    const a=await roleFixture(alter)
+    assert.equal(a.state().roleControls,undefined)
+    await a.submit(a.intent({target:'v'+'0'.repeat(32)}))
+    assert.equal(a.calls.length+a.reviews.length,0)
+    a.done()
+  }
+})
+
+test('role host confirms one exact target and expires the revision', async () => {
+  const a=await roleFixture(), c=a.controls(), shot=a.service.snapshot, seat=shot.seats[0]
+  assert.equal(c.suggested,c.alternatives[1].key)
+  assert.match(c.suggested,/^v[a-z0-9]{12,32}$/)
+  assert.equal(c.alternatives[1].approved,false)
+  assert.doesNotMatch(JSON.stringify(c),/generation|revision|project|slot|released|eligible|Ridge|Studio/)
+  assert.equal(a.calls.length,0)
+  const request=a.intent()
+  await a.submit(request)
+  const [title,options]=a.reviews[0]
+  assert.ok(options.modal && title.includes('7') && options.detail.includes(a.scope.root))
+  assert.ok(options.detail.includes(c.active.label) && options.detail.includes(c.alternatives[1].label))
+  assert.equal(a.calls.length,1)
+  assert.equal(a.calls[0][0],'handover')
+  assert.equal(a.calls[0][1],shot)
+  assert.equal(a.calls[0][2],seat)
+  assert.equal(a.calls[0][3],seat.alternatives[1])
+  assert.ok(a.state().revision>request.revision)
+  assert.notEqual(a.controls().suggested,c.suggested)
+  await a.submit(request)
+  assert.equal(a.calls.length,1)
+  assert.equal(a.tabs.length,0)
+  a.done()
+})
+
+test('role host keeps opaque keys inside their own seat even for identical tool labels', async () => {
+  const a=await roleFixture()
+  const base=a.service.snapshot, first=base.seats[0]
+  const otherRun=run=>Object.freeze({...run,role:8})
+  const alternatives=Object.freeze(first.alternatives.map(otherRun))
+  const second=Object.freeze({...first,row:board.sessions[1],role:8,active:otherRun(first.active),
+    policy:'manual',alternatives,suggested:undefined})
+  a.service.snapshot=Object.freeze({...base,seats:Object.freeze([first,second])})
+  await a.run('refresh')
+  await a.submit(a.intent({row:other}))
+  assert.equal(a.reviews.length,0)
+  const target=a.state().roleControls.byRow[other].alternatives[0].key
+  await a.submit(a.intent({row:other,target}))
+  assert.equal(a.calls[0][2],second)
+  assert.equal(a.calls[0][3],alternatives[0])
+  a.done()
+})
+
+test('role host drops a foreign snapshot, stale project, missing adapter and a late forged request', async () => {
+  const a=await roleFixture(), b=await roleFixture()
+  const original=a.service.snapshot
+  for (const snapshot of [b.service.snapshot,Object.freeze({...original,project:'b'.repeat(64)}),
+    Object.freeze({...original,board:{...board}}),Object.freeze({...original,folder:{...a.scope}})]) {
+    a.service.snapshot=snapshot
+    await a.run('refresh')
+    assert.equal(a.controls(),undefined)
+  }
+  a.service.snapshot=original
+  await a.run('refresh')
+  const stale=a.intent()
+  delete a.service.reviewPolicy
+  await a.submit(stale)
+  assert.equal(a.reviews.length,0)
+  assert.equal(a.controls(),undefined)
+  a.done(); b.done()
+})
+
+test('role host reviews Automatic with exactly the approved list and never selects on its own', async () => {
+  const a=await roleFixture(), c=a.controls()
+  await a.submit(a.policy('automatic'))
+  assert.deepEqual(a.calls,[['policy',a.service.snapshot,a.service.snapshot.seats[0],'automatic']])
+  const detail=a.reviews[0][1].detail
+  assert.ok(detail.includes('Automatic') && detail.includes(c.active.label))
+  assert.ok(detail.includes(c.alternatives[0].label) && !detail.includes(c.alternatives[1].label))
+  a.done()
+})
+
+test('role host refuses stale, cross-window or forged fields, and cancels without dispatch', async () => {
+  const a=await roleFixture(), b=await roleFixture(), stale=a.intent()
+  await a.run('refresh')
+  for (const build of [
+    ()=>stale, ()=>a.intent({target:stale.target}), ()=>a.intent({target:b.intent().target}),
+    ()=>a.intent({row:other}), ()=>a.intent({version:2}), ()=>a.intent({project:stamp}),
+    ()=>a.intent({target:a.controls().active.key}), ()=>a.intent({policy:'manual'}),
+    ()=>a.intent({kind:'rolePolicy',policy:'automatic'}), ()=>a.policy('suggest'), ()=>a.policy('unknown'),
+    ()=>b.policy('manual'),
+  ]) {
+    const previous=a.state().revision
+    await a.submit(build())
+    assert.ok(a.state().revision>previous)
+  }
+  assert.equal(a.reviews.length,0)
+  a.decide=()=>undefined
+  const request=a.intent()
+  await a.submit(request)
+  assert.ok(a.state().revision>request.revision)
+  assert.equal(a.calls.length,0)
+  assert.equal(a.reviews.length,1)
+  a.done(); b.done()
+})
+
+test('role host rechecks after a modal, including identical replacements and concurrent intents', async () => {
+  for (const change of [
+    a=>{a.service.snapshot=null}, a=>{a.service.read=()=>undefined}, a=>{a.service.handover=()=>a.calls.push('wrong')},
+    a=>a.run('refresh'), a=>a.on.data.fire(), a=>a.windows[0].dispose(), a=>a.done(),
+    a=>{a.windows[0].active=false}, a=>{a.windows[0].visible=false},
+    a=>{a.scope={...a.scope};a.on.folder.fire()}, a=>{a.scope=undefined},
+    (a,request)=>a.on.receive.fire(request),
+  ]) {
+    const a=await roleFixture(), wait=deferred(), request=a.intent()
+    a.decide=()=>wait.promise
+    await a.submit(request)
+    assert.equal(a.reviews.length,1)
+    await change(a,request)
+    wait.resolve(a.reviews[0][2])
+    await turn()
+    assert.equal(a.calls.length,0)
+    a.done()
+  }
+})
+
+test('role host enforces release, mode, permission and approved-list checks before prompting', async () => {
+  for (const [change,kind] of [
+    [s=>s.released=false], [s=>s.canHandoff=false], [s=>{s.policy='automatic';delete s.suggested}],
+    [s=>s.canChangePolicy=false,'manual'], [s=>s.alternatives[0].approved=false,'automatic'],
+  ]) {
+    const a=await roleFixture(change)
+    assert.ok(a.controls())
+    await a.submit(kind ? a.policy(kind) : a.intent())
+    assert.equal(a.calls.length+a.reviews.length,0)
+    a.done()
+  }
+})
+
+test('policy permissions, list and generation must still be current after review', async () => {
+  for (const change of [s=>s.canChangePolicy=false,s=>s.alternatives[1].approved=true,s=>s.active.generation++]) {
+    let revoke=false
+    const a=await roleFixture(s=>{if (revoke) change(s)})
+    const wait=deferred()
+    a.decide=()=>wait.promise
+    await a.submit(a.policy('automatic'))
+    revoke=true
+    a.service.snapshot=undefined
+    wait.resolve(a.reviews[0][2])
+    await turn()
+    assert.equal(a.calls.length,0)
+    assert.ok(a.state().error)
+    a.done()
+  }
+})
+
+test('role service exceptions are contained, and failed reviews advance the state', async () => {
+  const a=await roleFixture()
+  a.service.reviewPolicy=async ()=>{throw new Error('PRIVATE')}
+  await a.run('refresh')
+  const msg=a.policy('manual')
+  await a.submit(msg)
+  assert.equal(a.reviews.length,1)
+  assert.ok(a.state().error && a.state().revision>msg.revision)
+  assert.doesNotMatch(JSON.stringify(a.pushes),/PRIVATE/)
+  a.service.read=()=>{throw new Error('PRIVATE')}
+  await a.run('refresh')
+  assert.equal(a.controls(),undefined)
+  assert.ok(a.state().status.board)
+  a.done()
+})
+
+test('revoking the project inside a role lookup cannot post the previous board', async () => {
+  const a=await roleFixture()
+  const old=a.service.snapshot
+  a.service.read=()=>{ a.scope=undefined; a.on.folder.fire(); return old }
+  const sent=a.pushes.length
+  await a.run('refresh')
+  assert.equal(a.pushes.length,sent)
+  assert.equal(a.reviews.length,0)
+  a.done()
+})
+
+test('switch to local owner records discards the pending role decision', async () => {
+  const a=await roleFixture()
+  a.snapshot={...data(),local:board,linked:true}
+  await a.run('refresh')
+  assert.equal(a.state().roleControls,undefined)
+  await a.submit({kind:'switch',revision:a.state().revision})
+  const wait=deferred()
+  a.decide=()=>wait.promise
+  await a.submit(a.intent())
+  await a.submit({kind:'switch',revision:a.state().revision})
+  wait.resolve(a.reviews[0][2])
+  await turn()
+  assert.equal(a.calls.length,0)
+  assert.equal(a.state().roleControls,undefined)
+  a.done()
+})
+
+test('reopening during review never delivers the previous decision into the new panel', async () => {
+  const a=await roleFixture(), wait=deferred(), previous=a.intent()
+  a.decide=()=>wait.promise
+  await a.submit(previous)
+  a.windows[0].dispose()
+  await a.run('open')
+  await a.submit({kind:'ready'})
+  assert.equal(a.controls(),undefined)
+  wait.resolve(a.reviews[0][2])
+  await turn()
+  assert.notEqual(a.controls().suggested,previous.target)
+  assert.equal(a.calls.length,0)
+  assert.equal(a.state().error,'')
   a.done()
 })

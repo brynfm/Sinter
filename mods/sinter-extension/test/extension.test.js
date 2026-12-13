@@ -3020,11 +3020,15 @@ const answerBoth = (closeByCoordinator = true) => ({ error: null, stdout: JSON.s
 const settleOpened = async () => { for (let i = 0; i < 12; i++) await tick() } // processIds, the re-check, the map save
 const mapBoth = () => context.workspaceState.update(OPENED_TERMINALS,
   { 5150: { id: LOST, name: WEAPONS_TERMINAL }, 5151: { id: GUNS, name: GUNS_TERMINAL } })
+const restoredLaunch = (name, pid, id) => {
+  const { python, script } = sessionsScript(process.env, process.platform, os.homedir())
+  return Object.assign(terminal(name, pid), { creationOptions: { cwd: root, shellPath: python, shellArgs: [script, 'launch', id] } })
+}
 
 test('closes an opened terminal from close.json', async () => {
   writeBoard({ ...DATA, board: autoBoard() })
-  const opened = terminal(WEAPONS_TERMINAL, 5150)
-  const other = terminal(GUNS_TERMINAL, 5151)
+  const opened = restoredLaunch(WEAPONS_TERMINAL, 5150, LOST)
+  const other = restoredLaunch(GUNS_TERMINAL, 5151, GUNS)
   fake.terminals.push(opened, other)
   await mapBoth()
   fake.answer = answerBoth()
@@ -3049,7 +3053,7 @@ test('closes an opened terminal from close.json', async () => {
 
 test('review I4: a terminal close the fresh board no longer marks auto close closes nothing, as a tab close', async () => {
   writeBoard({ ...DATA, board: autoBoard() })
-  const opened = terminal(WEAPONS_TERMINAL, 5150)
+  const opened = restoredLaunch(WEAPONS_TERMINAL, 5150, LOST)
   fake.terminals.push(opened)
   await mapBoth()
   fake.answer = answerBoth(false)
@@ -3069,7 +3073,7 @@ test('review I4: a terminal close the fresh board no longer marks auto close clo
 
 test('review M3: a stale close ask for an opened terminal is taken and closes nothing', async () => {
   writeBoard({ ...DATA, board: autoBoard() })
-  const opened = terminal(WEAPONS_TERMINAL, 5150)
+  const opened = restoredLaunch(WEAPONS_TERMINAL, 5150, LOST)
   fake.terminals.push(opened)
   await mapBoth()
   fake.answer = answerBoth()

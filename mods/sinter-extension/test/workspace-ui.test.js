@@ -89,11 +89,168 @@ test('saved roles stay distinct from chat commands and repeated Explorer selecti
   assert.equal(title(), 'Design (2 of 2)')
 })
 
+test('role context and job links use the exact saved row, independent of the open terminal', () => {
+  const { get, send, messages } = client()
+  const state = saved()
+  const board = state.status.board
+  const [sender, owner] = board.sessions
+  owner.source = 'Claude Code'
+  state.terminals = [{ id: 7, label: 'Design', name: 'Codex', active: true }]
+  const need = sender.key + ':a8'
+  board.needs = [{ key: need, ref: 'a8', title: 'Which scale?', source: 'Design', state: 'Now', detail: '' }]
+  board.open = 1
+  board.jobs = ['j41', 'j42'].map(key => ({ key, ref: key, title: 'Map', source: 'Design', state: 'Build', detail: '' }))
+  board.jobOwners.j41 = owner.key
+  board.requestJobs[need] = 'j41'
+  const text = node => [node.textContent, ...node.children.map(text)].filter(Boolean).join(' ')
+  const detail = () => text(get('detail'))
+  const follow = label => get('detail').children.find(n => n.className === 'linked' && text(n).includes(label)).onclick()
+  send(state)
+  assert.match(detail(), /Project role Design \(1 of 2\) Saved tool Pi Saved state Idle/)
+  assert.doesNotMatch(detail(), /Codex|Open jobs/)
+  follow('a8')
+  assert.match(detail(), /Requested by Design \(1 of 2\).*Blocks j41 Map.*Owner · Design \(2 of 2\)/)
+  follow('j41')
+  assert.match(detail(), /Owner Design \(2 of 2\).*Requests a8.*From Design \(1 of 2\)/)
+  follow('Design (2 of 2)')
+  assert.match(detail(), /Saved tool Claude Code Saved state Idle.*Open jobs j41/)
+  send({ ...state, revision: 2, select: 'j42' })
+  assert.match(detail(), /No owner link · Design/)
+  assert.doesNotMatch(detail(), /of 2/)
+  assert.equal(get('detail').children.some(n => n.className === 'linked'), false)
+  get('query').value = 'Design (2 of 2)'
+  get('query').oninput()
+  assert.equal(get('results').children.length, 1)
+  assert.match(detail(), /j41 · Build/)
+  assert.deepEqual(messages, [{ kind: 'ready' }])
+  get('terminals').children[0].onclick()
+  assert.deepEqual(messages[1], { kind: 'focus', revision: 2, id: 7 })
+})
+
+function controlled(policy = 'suggest') {
+  const state = saved()
+  const row = state.status.board.sessions[0].key
+  const session = (key, label) => ({ kind: 'session', key, label })
+  const binding = {
+    policy, canChangePolicy: true, canHandoff: true,
+    active: session('vaaaaaaaaaaaa', 'Pi · Map'),
+    alternatives: [
+      { ...session('vbbbbbbbbbbbb', 'Codex · Type'), approved: true, reason: 'Has the label layout.' },
+      { ...session('vcccccccccccc', 'Claude Code · Print'), approved: false, reason: 'Has the print draft.' },
+    ],
+  }
+  if (policy === 'suggest') binding.suggested = binding.alternatives[0].key
+  state.roleControls = { version: 1, byRow: { [row]: binding } }
+  return { state, binding, row }
+}
+
+const tree = node => [node, ...node.children.flatMap(tree)]
+const content = node => tree(node).map(n => n.textContent).filter(Boolean).join(' ')
+const actions = get => tree(get('detail')).filter(n => n.className === 'role-action')
+
+test('only the bound saved row gets controls, without inferring a session from its name or source', () => {
+  const { get, send, messages } = client()
+  const { state } = controlled()
+  send(saved())
+  assert.match(content(get('detail')), /Role control unavailable/)
+  assert.equal(actions(get).length, 0)
+  send({ ...state, revision: 2 })
+  assert.match(content(get('detail')), /Active session Pi · Map/)
+  assert.match(content(get('detail')), /Suggested.*Codex · Type.*Has the label layout/)
+  assert.doesNotMatch(content(get('detail')), /va{12}|vb{12}/)
+  const old = actions(get)
+  assert.equal(old.length, 4)
+  get('results').children[1].onclick()
+  assert.doesNotMatch(content(get('detail')), /Active session|Suggested/)
+  old.forEach(b => b.onclick())
+  send({ ...state, revision: 3, status: { ...state.status, live: true } })
+  get('sessions').onclick()
+  assert.doesNotMatch(content(get('detail')), /Role control|Active session/)
+  assert.deepEqual(messages, [{ kind: 'ready' }])
+})
+
+test('handoff and policy requests are revision-bound review intents, never optimistic changes', () => {
+  for (const policy of ['manual', 'suggest']) {
+    const { get, send, messages } = client()
+    const { state, binding, row } = controlled(policy)
+    send(state)
+    const old = actions(get)
+    send({ ...state, revision: 2 })
+    old.forEach(b => b.onclick())
+    const handoff = actions(get).find(b => b.textContent === 'Review handoff')
+    handoff.onclick()
+    handoff.onclick()
+    assert.deepEqual(messages.slice(1), [{ kind: 'roleHandoff', version: 1, revision: 2, row, target: binding.alternatives[0].key }])
+    assert.match(content(get('detail')), /Active session Pi · Map/)
+    send({ ...state, revision: 3 })
+    actions(get).find(b => b.textContent === 'Review Automatic').onclick()
+    assert.deepEqual(messages.at(-1), { kind: 'rolePolicy', version: 1, revision: 3, row, policy: 'automatic' })
+    assert.equal(messages.length, 3)
+  }
+})
+
+test('automatic shows the approved set and waits for writer handoff, with no automatic client action', () => {
+  const { get, send, messages } = client()
+  const { state, binding } = controlled('automatic')
+  send(state)
+  assert.match(content(get('detail')), /approved.*writer hands off/)
+  assert.match(content(get('detail')), /Approved.*Codex · Type.*Outside list.*Claude Code · Print/)
+  assert.deepEqual(actions(get).map(b => b.textContent), ['Review Manual', 'Review Suggest'])
+  binding.canChangePolicy = false
+  send({ ...state, revision: 2 })
+  assert.equal(actions(get).length, 0)
+  assert.deepEqual(messages, [{ kind: 'ready' }])
+})
+
+test('invalid role controls, helpers and ambiguous alternatives fall back to a plain saved record', () => {
+  for (const mutate of [
+    (b, s) => { s.roleControls.version = 2 },
+    b => { b.policy = 'other' }, b => { b.active = null },
+    b => { b.active.kind = 'helper' }, b => { b.alternatives[0].kind = 'helper' },
+    b => { b.alternatives[0].key = b.active.key }, b => { b.suggested = b.active.key },
+    b => { b.alternatives[1].label = b.active.label.toUpperCase() },
+    b => { b.active.key = 'bad key' }, b => { b.canHandoff = 'yes' },
+    b => { b.alternatives[1].approved = 1 }, b => { b.alternatives = null },
+  ]) {
+    const { get, send } = client()
+    const { state, binding } = controlled()
+    mutate(binding, state)
+    send(state)
+    assert.match(content(get('detail')), /Role control unavailable/)
+    assert.equal(actions(get).length, 0)
+  }
+})
+
+test('no approved list or review capability means no corresponding action', () => {
+  const { get, send } = client()
+  const { state, binding } = controlled('manual')
+  binding.canHandoff = false
+  binding.alternatives[0].approved = false
+  send(state)
+  assert.deepEqual(actions(get).map(b => b.textContent), ['Review Suggest'])
+})
+
+test('removing the binding or its automatic list revokes existing controls', () => {
+  const { get, send, messages } = client()
+  const { state, binding } = controlled('automatic')
+  send(state)
+  const old = actions(get)
+  binding.alternatives[0].approved = false
+  send({ ...state, revision: 2 })
+  assert.match(content(get('detail')), /Role control unavailable/)
+  send({ ...saved(), revision: 3 })
+  old.forEach(b => b.onclick())
+  assert.equal(actions(get).length, 0)
+  assert.deepEqual(messages, [{ kind: 'ready' }])
+})
+
 test('live rows are labelled at read time and fallback never presents a saved publication as live', () => {
   const { get, send, messages } = client()
   const state = saved()
   send({ ...state, status:{...state.status, live:true, toggle:true} })
   assert.equal(get('heading').textContent, 'Local database')
+  get('sessions').onclick()
+  assert.equal(get('detail').children.some(n => n.className === 'role-facts'), false)
   assert.equal(get('switch').hidden, false)
   assert.match(get('published').textContent, /Read /)
   get('switch').onclick()

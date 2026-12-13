@@ -10,6 +10,8 @@
   const results = $('results')
   const detail = $('detail')
   let revision = 0
+  let roleControls, controlView
+  let reviewRevision = 0
   let board, folder, selected
   let local = false
   let revealRevision = 0
@@ -141,13 +143,23 @@
     ]
   }
 
+  // Linked items can belong to a different section. Only use the host's exact links.
+  function attribution(row, inDetail = false) {
+    if (!row.ref) return row.source
+    const job = row.ref.startsWith('j')
+    const target = rows.get(job ? owner(row) : requester(row))
+    if (target && inDetail) return '' // Already shown as a link under Owner or Requested by.
+    if (target) return (job ? 'Owner · ' : 'From ') + nameOf(target)
+    return [job ? 'No owner link' : 'No sender link', row.source].filter(Boolean).join(' · ')
+  }
+
   function item(row, linked) {
     const button = element('button', '', linked ? 'linked' : 'item')
     const line = element('span', '', 'identity')
     if (row.ref) line.append(element('span', row.ref, 'ref'))
     line.append(element('bdi', nameOf(row)))
     if (!linked) button.tabIndex = -1
-    const meta = element('span', [row.source, row.state].filter(Boolean).join(' · '), 'muted')
+    const meta = element('span', [attribution(row), row.state].filter(Boolean).join(' · '), 'muted')
     const text = element('span', '', 'row-text')
     text.append(line, meta)
     button.append(text, icon('arrow'))
@@ -178,7 +190,116 @@
     ;(selection || input).focus()
   }
 
+  const policies = {
+    manual: ['Manual', 'The owner confirms each handoff.'],
+    suggest: ['Suggest', 'Suggestions wait for owner confirmation.'],
+    automatic: ['Automatic', 'Only approved sessions can take over after the current writer hands off.']
+  }
+
+  // The host supplies a separate verified projection for this revision. Never infer a
+  // binding from the saved board, terminal labels, job links or the tool name.
+  function bindingFor(key) {
+    const map = roleControls?.byRow
+    if (roleControls?.version !== 1 || !map || !Object.hasOwn(map, key)) return
+    const b = map[key]
+    if (!b || typeof b.policy !== 'string' || !Object.hasOwn(policies, b.policy) ||
+        typeof b.canChangePolicy !== 'boolean' || typeof b.canHandoff !== 'boolean' ||
+        !Array.isArray(b.alternatives) || b.alternatives.length > 8) return
+    const keys = new Set()
+    const names = new Set()
+    const plain = (s, max) => typeof s === 'string' && s.length <= max && s.trim() && !/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/u.test(s)
+    for (const session of [b.active, ...b.alternatives]) {
+      if (session?.kind !== 'session' || typeof session.key !== 'string' ||
+          !/^v[a-z0-9]{12,32}$/.test(session.key) || !plain(session.label, 80)) return
+      const name = session.label.normalize('NFKC').trim().toLowerCase().replace(/\s+/gu, ' ')
+      if (keys.has(session.key) || names.has(name)) return
+      keys.add(session.key)
+      names.add(name)
+    }
+    if (b.alternatives.some(s => !plain(s.reason, 160) || typeof s.approved !== 'boolean')) return
+    if (b.suggested !== undefined && (b.policy !== 'suggest' || !b.alternatives.some(s => s.key === b.suggested))) return
+    if (b.policy === 'automatic' && !b.alternatives.some(s => s.approved)) return
+    return b
+  }
+
+  function roleControl(row) {
+    const binding = bindingFor(row.key)
+    if (!binding) return element('p', 'Role control unavailable. A saved record alone cannot verify the active session.', 'role-note muted')
+    const view = element('section', '', 'role-control')
+    controlView = view
+    const version = 1
+    const at = revision
+    const buttons = []
+    function review(text, intent, label = text) {
+      const button = element('button', text, 'role-action')
+      button.setAttribute('aria-label', label)
+      button.disabled = reviewRevision === at
+      buttons.push(button)
+      button.onclick = () => {
+        if (view !== controlView || revision !== at || reviewRevision === at) return
+        reviewRevision = at
+        for (const action of buttons) action.disabled = true
+        host.postMessage({ ...intent, version, revision: at, row: row.key })
+      }
+      return button
+    }
+
+    const heading = element('h4', 'Role control')
+    heading.id = 'control-title'
+    view.setAttribute('aria-labelledby', heading.id)
+    const active = element('div', '', 'role-active')
+    active.append(element('span', 'Active session', 'muted'), element('strong', binding.active.label))
+    view.append(heading, active, element('p', 'One session holds the role. Temporary helpers stay separate.', 'muted'))
+
+    const [name, help] = policies[binding.policy]
+    const policy = element(binding.canChangePolicy ? 'details' : 'div', '', 'policy')
+    const summary = element(binding.canChangePolicy ? 'summary' : 'div')
+    summary.append(element('strong', 'Policy · ' + name), element('span', help, 'muted'))
+    policy.append(summary)
+    if (binding.canChangePolicy) {
+      policy.append(element('p', 'The owner confirms policy changes in VS Code.', 'muted'))
+      const approved = binding.alternatives.filter(s => s.approved).map(s => s.label)
+      for (const [key, [title, note]] of Object.entries(policies)) {
+        if (key === binding.policy || (key === 'automatic' && !approved.length)) continue
+        const choice = element('div', '', 'role-choice')
+        const description = element('div', note)
+        if (key === 'automatic') description.append(element('p', 'Approved · ' + approved.join(', '), 'muted'))
+        description.id = 'policy-' + key
+        const action = review('Review ' + title, { kind: 'rolePolicy', policy: key })
+        action.setAttribute('aria-describedby', description.id)
+        choice.append(description, action)
+        policy.append(choice)
+      }
+    }
+    view.append(policy)
+    const alternatives = binding.alternatives
+    const more = element('details', '', 'more-sessions')
+    const fold = binding.suggested ? alternatives.length - 1 : Math.max(0, alternatives.length - 2)
+    more.append(element('summary', 'Other sessions (' + fold + ')'))
+    for (const [index, session] of alternatives.entries()) {
+      const choice = element('div', '', 'role-choice')
+      const info = element('div')
+      const tag = binding.policy === 'automatic' ? (session.approved ? 'Approved' : 'Outside list')
+        : session.key === binding.suggested ? 'Suggested' : 'Alternative'
+      const reason = element('p', session.reason, 'muted')
+      reason.id = 'session-reason-' + index
+      info.append(element('span', tag, 'role-tag'), element('bdi', session.label), reason)
+      choice.append(info)
+      if (binding.policy !== 'automatic' && binding.canHandoff) {
+        const action = review('Review handoff', { kind: 'roleHandoff', target: session.key }, 'Review handoff to ' + session.label)
+        action.setAttribute('aria-describedby', reason.id)
+        choice.append(action)
+      }
+      const show = binding.suggested ? session.key === binding.suggested : index < 2
+      if (show) view.append(choice)
+      else more.append(choice)
+    }
+    if (fold) view.append(more)
+    return view
+  }
+
   function inspect(read) {
+    controlView = undefined
     if (selection) {
       selection.removeAttribute('aria-current')
       selection.tabIndex = -1
@@ -198,12 +319,27 @@
     const button = element('button', trail.length ? 'Back' : 'Results', trail.length ? 'back' : 'back mobile')
     button.prepend(icon('back'))
     button.onclick = back
-    top.append(button, element('span', [row.ref, row.source, row.state].filter(Boolean).join(' · '), 'kicker'))
+    const role = !local && section === 'sessions'
+    const caption = role ? 'Project role' : [row.ref, attribution(row, true), row.state].filter(Boolean).join(' · ')
+    const kicker = element('span', caption, 'kicker')
+    if (role) kicker.prepend(icon('sessions'))
+    top.append(button, kicker)
     const title = element('h3', nameOf(row))
     title.id = 'detail-title'
     detail.setAttribute('aria-labelledby', title.id)
     detail.append(top, title)
+    if (role) {
+      const facts = element('dl', '', 'role-facts')
+      for (const [label, value] of [['Saved tool', row.source], ['Saved state', row.state]]) {
+        if (!value) continue
+        const pair = element('div')
+        pair.append(element('dt', label), element('dd', value))
+        facts.append(pair)
+      }
+      detail.append(facts)
+    }
     if (row.detail) detail.append(element('p', row.detail, 'description'))
+    if (role) detail.append(roleControl(row))
     for (const [label, group] of related(row)) {
       if (!group.length) continue
       detail.append(element('h4', label))
@@ -224,7 +360,7 @@
     }
     input.placeholder = 'Filter ' + sections[section]
     const items = board[section]
-    visible = items.filter(r => !query || [nameOf(r), r.source, r.state, r.ref, r.detail].some(s => s.toLowerCase().includes(query)))
+    visible = items.filter(r => !query || [nameOf(r), r.source, r.state, r.ref, r.detail, attribution(r)].some(s => s.toLowerCase().includes(query)))
     if (!visible.some(r => r.key === selected)) selected = visible[0]?.key
     results.replaceChildren(...visible.map(row => item(row, false)))
     if (!visible.length) results.append(element('p', query ? 'No matches.' : 'No saved items here.', 'empty'))
@@ -324,6 +460,8 @@
     const scroll = results.scrollTop
     const offset = detail.scrollTop
     revision = data.revision
+    controlView = undefined
+    roleControls = data.roleControls
     const changed = folder !== data.folder || local !== !!data.status?.live
     folder = data.folder
     board = data.status?.board
@@ -338,7 +476,7 @@
     $('notice').textContent = !data.status?.unavailable ? '' :
       'Local database unavailable. Refresh to retry. Check the project link if this continues.'
     $('hint').textContent = local ? 'Stored owners can be offline. Requests are counted individually.' :
-      'Different chats can share a role name.'
+      'Roles can span chats and tools. Matching names stay separate.'
     age()
     $('project').textContent = folder || board?.name || 'Workspace'
     $('error').hidden = !data.error

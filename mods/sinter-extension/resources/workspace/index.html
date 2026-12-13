@@ -25,9 +25,12 @@
       </div>
     </header>
     <p id="error" role="alert" hidden></p>
-    <section aria-labelledby="open-title" class="open">
+    <section aria-labelledby="open-title window-scope" class="open">
       <div class="line">
-        <h2 id="open-title">Open terminals</h2>
+        <div class="terminal-heading">
+          <h2 id="open-title">Open terminals</h2>
+          <span id="window-scope" class="muted">This window</span>
+        </div>
         <div class="actions">
           <button id="new" class="primary" title="Choose a tool to start a chat" disabled>New chat</button>
           <button id="resume" title="Choose a tool to resume a chat" disabled>Resume chat</button>
@@ -66,7 +69,7 @@
       <div class="foot">
         <span id="matches" role="status"></span>
         <span class="shortcuts">/ Filter · ↑ ↓ Select · Enter Inspect · Esc Back</span>
-        <span id="hint">Different chats can share a role name.</span>
+        <span id="hint"></span>
       </div>
     </section>
   </main>

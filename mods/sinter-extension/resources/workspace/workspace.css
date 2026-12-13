@@ -41,6 +41,7 @@ h1 { font-size: 1.85em; letter-spacing: -.035em; line-height: 1.25; margin-top: 
 h2 { font-size: 1.14em; font-weight: 600; letter-spacing: -.015em }
 h3 { font-size: 1.42em; font-weight: 600; line-height: 1.3; letter-spacing: -.02em; margin: 8px 0 }
 .actions { gap: 5px; flex-wrap: wrap }
+.terminal-heading { display: flex; flex: 1 1 135px; flex-wrap: wrap; align-items: baseline; gap: 0 8px }
 header .actions button { padding: 5px 8px }
 #refresh { padding: 6px }
 #new, #resume { font-weight: 600; padding-inline: 13px }
@@ -108,7 +109,29 @@ input::placeholder { color: var(--vscode-input-placeholderForeground, var(--mute
 .item[aria-current] :is(.muted, svg, .ref), :is(.item, .linked):hover :is(.muted, svg, .ref) { color: inherit }
 #detail { padding: clamp(14px, 2vw, 24px) }
 .detail-head { flex-wrap: wrap }
-.kicker { font-weight: 500 }
+.kicker { display: inline-flex; align-items: center; gap: 6px; font-weight: 500 }
+.role-facts { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 0 0 12px }
+.role-facts div { display: flex; align-items: baseline; gap: 6px }
+.role-facts dt { color: var(--muted); font-size: .94em }
+.role-facts dd { margin: 0; font-weight: 600 }
+.role-note { margin-top: 12px }
+.role-control h4 { margin-top: 14px }
+.role-active { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; margin-top: 8px }
+.role-control strong, .role-control summary, .role-tag { font-weight: 600 }
+.role-control summary { cursor: pointer; color: var(--accent); width: fit-content; padding: 4px 2px; min-height: 26px }
+.role-control summary .muted { font-weight: 400 }
+.policy strong { margin-inline-end: 10px; white-space: nowrap }
+.more-sessions { margin-top: 4px }
+.policy { margin-top: 6px }
+.policy[open] { background: var(--panel); padding: 4px 10px 8px; margin-bottom: 6px; border-radius: 4px }
+.role-choice {
+  display: flex; align-items: center; gap: 5px 12px; flex-wrap: wrap;
+  margin-top: 8px; border-top: 1px solid var(--line); padding-top: 8px;
+}
+.role-choice > :first-child { flex: 1 1 215px; min-width: 0 }
+.role-tag { margin-inline-end: 8px; color: var(--accent) }
+.role-action { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); font-size: .94em }
+.role-action:hover:enabled { background: var(--vscode-button-secondaryHoverBackground, var(--hover)) }
 .back { padding: 3px 8px; min-height: 26px; border-color: var(--line) }
 .mobile { display: none }
 .description { line-height: 1.6 }

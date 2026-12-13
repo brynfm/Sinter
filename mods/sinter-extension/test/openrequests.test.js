@@ -441,3 +441,129 @@ test('final review I2: a stranger never rebinds and the map stays', async () => 
   host.window.terminals.push(bare)
   assert.equal(await requests.sessionOf(bare), null)
 })
+
+test('a reused pid and name cannot redirect a close to another launch', async () => {
+  const kept = { 4242: { id: UUID, name: NAME } }
+  await host.state.update('sinter.openedTerminals', kept)
+  const stranger = revived(4242, [script(), 'launch', OTHER])
+  let disposed = 0, claims = 0
+  stranger.dispose = () => { disposed++ }
+  host.window.terminals.push(stranger)
+  const requests = new OpenRequests(host)
+  const taken = await requests.closeAsked(closeText(), UUID, folder, () => { claims++; return true })
+  assert.deepEqual({ taken, claims, disposed }, { taken: false, claims: 0, disposed: 0 })
+  assert.equal(await requests.sessionOf(stranger), null)
+  assert.deepEqual(host.state.get('sinter.openedTerminals'), kept)
+  assert.deepEqual(forgotten, [])
+  assert.deepEqual(ran, [])
+})
+
+test('a name, stale pid or launch suffix alone never authorizes close or cleanup', async () => {
+  const kept = { 4242: { id: UUID, name: NAME } }
+  await host.state.update('sinter.openedTerminals', kept)
+  const requests = new OpenRequests(host)
+  const options = { cwd: project, shellPath: 'python', shellArgs: [script(), 'launch', UUID] }
+  for (const creationOptions of [
+    undefined, {}, { ...options, shellArgs: ['-NoLogo'] },
+    { ...options, shellPath: 'other' }, { ...options, cwd: path.dirname(project) },
+    { ...options, shellArgs: [path.join(project, 'sessions.py'), 'launch', UUID] },
+    { ...options, shellArgs: [script(), 'launch', OTHER] },
+    { ...options, shellArgs: [script(), 'launch', UUID].join(' ') },
+  ]) {
+    for (const pid of [4242, 5151]) {
+      const stranger = { ...revived(pid), creationOptions, dispose: assert.fail }
+      host.window.terminals = [stranger]
+      assert.equal(await requests.closeAsked(closeText(), UUID, folder, assert.fail), false)
+      await requests.terminalClosed(stranger)
+      assert.deepEqual(host.state.get('sinter.openedTerminals'), kept)
+    }
+  }
+  assert.deepEqual(ran, [])
+  assert.deepEqual(forgotten, [])
+})
+
+test('a verified launch restored with a new pid can still close', async () => {
+  await host.state.update('sinter.openedTerminals', { 4242: { id: UUID, name: NAME } })
+  const target = revived(5151, [script(), 'launch', UUID])
+  target.creationOptions.cwd = project
+  let disposed = 0
+  target.dispose = () => { disposed++ }
+  host.window.terminals.push(target)
+  assert.equal(await new OpenRequests(host).closeAsked(closeText(), UUID, folder, () => true), true)
+  assert.equal(disposed, 1)
+  assert.deepEqual(host.state.get('sinter.openedTerminals'), {})
+})
+
+test('a reused pid during the board check cannot close a replacement or erase its mapping', async () => {
+  const requests = await openOne()
+  const original = host.window.terminals[0]
+  const kept = { 4242: { id: OTHER, name: NAME } }
+  host.recheck = async () => { await host.state.update('sinter.openedTerminals', kept); return true }
+  assert.equal(await requests.closeAsked(closeText(), UUID, folder, () => true), true)
+  assert.equal(original.disposed, 0)
+  await requests.terminalClosed(original)
+  assert.deepEqual(host.state.get('sinter.openedTerminals'), kept)
+  assert.deepEqual(forgotten, [])
+})
+
+test('a terminal removed, exited, refocused, retargeted or expired during the board check stays open', async () => {
+  host.platform = 'linux'
+  host.hasTmux = () => true
+  const requests = await openOne()
+  const target = host.window.terminals[0]
+  const kept = host.state.get('sinter.openedTerminals')
+  for (const change of [
+    () => { host.window.terminals = [] },
+    () => { target.processId = Promise.resolve(9001) },
+    () => { target.exitStatus = { code: 0 } },
+    () => { host.window.activeTerminal = target; host.window.state.focused = true },
+    () => { target.creationOptions = { shellArgs: tmuxArgs(OTHER) } },
+    () => { host.now = () => NOW + 60_000 },
+    () => host.state.update('sinter.openedTerminals', { 4242: { ...kept[4242], tmux: 'some-other-target' } }),
+  ]) {
+    host.window.terminals = [target]
+    target.processId = Promise.resolve(4242)
+    host.window.activeTerminal = undefined
+    host.now = () => NOW
+    delete target.exitStatus
+    delete target.creationOptions
+    host.recheck = async () => { await change(); return true }
+    assert.equal(await requests.closeAsked(closeText(), UUID, folder, () => true), true)
+    assert.equal(target.disposed, 0)
+    assert.deepEqual(ran, [])
+    assert.deepEqual(forgotten, [])
+  }
+})
+
+test('a mapping replaced while tmux returns is preserved', async () => {
+  host.platform = 'linux'
+  host.hasTmux = () => true
+  const requests = await openOne()
+  const kept = { 4242: { id: OTHER, name: NAME } }
+  host.exec = async () => { await host.state.update('sinter.openedTerminals', kept); return true }
+  assert.equal(await requests.closeAsked(closeText(), UUID, folder, () => true), true)
+  assert.equal(host.window.terminals[0].disposed, 0)
+  assert.deepEqual(host.state.get('sinter.openedTerminals'), kept)
+  assert.deepEqual(forgotten, [])
+})
+
+test('a restored tmux launch needs the matching target, script and workspace', async () => {
+  host.platform = 'linux'
+  const original = { 4242: { id: UUID, name: NAME, tmux: 'acme-weapons-5061669f' } }
+  await host.state.update('sinter.openedTerminals', original)
+  const target = revived(4242, tmuxArgs(UUID))
+  Object.assign(target.creationOptions, { cwd: project, shellPath: 'tmux' })
+  host.window.terminals.push(target)
+  const requests = new OpenRequests(host)
+  for (const [index, word] of [[3, 'some-other-target'], [5, path.dirname(project)], [10, 'foreign.py']]) {
+    const args = tmuxArgs(UUID)
+    args[index] = word
+    target.creationOptions.shellArgs = args
+    assert.equal(await requests.closeAsked(closeText(), UUID, folder, assert.fail), false)
+    assert.deepEqual(host.state.get('sinter.openedTerminals'), original)
+  }
+  target.creationOptions.shellArgs = tmuxArgs(UUID)
+  assert.equal(await requests.closeAsked(closeText(), UUID, folder, () => true), true)
+  assert.deepEqual(ran.map(([file, args]) => [file, args]), [['tmux', ['kill-session', '-t', original[4242].tmux]]])
+  assert.deepEqual(host.state.get('sinter.openedTerminals'), {})
+})

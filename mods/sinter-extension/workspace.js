@@ -23,6 +23,16 @@ const { machine }             = require('./machine.js')
 
 
 
+
+const { RoleHost }
+
+
+  = require('./roleControls.js')
+
+
+
+
+
 const prefix = 'sinter.workspace.'
 const message = 'Open one trusted local project folder on Windows to use Sinter Workspace.'
 const failed = 'Cannot read this workspace. Check the project folder and the local Python 3.13 installation.'
@@ -106,11 +116,12 @@ function markup(v      , web            , assets        , style = 'workspace.css
   return html.replace(/\{\{(nonce|styleUri|scriptUri|cspSource)\}\}/g, (_, key        ) => tokens[key])
 }
 
-function mount(v      , context                     , client         )       {
+function mount(v      , context                     , client         , roleService              )       {
   const subscriptions = context.subscriptions
   const changes = new v.EventEmitter                   ()
   let folder                    , status                    , token
-  let revision = 0, readNumber = 0, next = 0, closed = false, choosing = false
+  // Policy requests have no target key. Separate the revision ranges of different panels.
+  let revision = roleService ? crypto.randomInt(1, 2 ** 47) : 0, readNumber = 0, next = 0, closed = false, choosing = false
   let failure = '', roots          = []
   let live         = []
   let watcher                                  , pending
@@ -125,6 +136,11 @@ function mount(v      , context                     , client         )       {
   const comparison = gallery(v, context, current, markup)
   const setup = connections(v, context, client, current, markup)
   const monitor = machine(v, context, client, current, markup)
+  const roles = new RoleHost(v.window, roleService, () => {
+    if (!editor || !panelReady || pending || timer || !current(folder) || !status?.board ||
+        isLocal() || unavailable() || token !== status.project) return
+    return { folder, project: status.project, board: status.board, panel: editor, revision }
+  })
   async function showMachine()                {
     const bound = folder
     if (await ready() && current(bound) && status) monitor.show(bound, status.project)
@@ -169,15 +185,19 @@ function mount(v      , context                     , client         )       {
   }
   const view = v.window.createTreeView('sinter.sessions', { treeDataProvider: provider, showCollapseAll: true })
 
-  function send()       {
+  function send(roleError = '')       {
     if (!editor || !panelReady || !current(folder)) return
     const snapshot = status ? {
       version: 1, tools: status.tools, resume: status.resume, board: activeBoard(), live: isLocal(),
       toggle: !!status.local && !!status.board, unavailable: unavailable(), published: !!status.board,
     } : null
     const active = v.window.activeTerminal
+    const panel = editor, at = revision
+    const roleControls = roles.view()
+    if (roleService && (editor !== panel || revision !== at || !current(folder))) return
     void editor.webview.postMessage({
-      kind: 'state', revision, folder: path.basename(folder.root), status: snapshot, error: failure, select: selected,
+      kind: 'state', revision, folder: path.basename(folder.root), status: snapshot, error: failure || roleError, select: selected,
+      ...(roleControls ? { roleControls } : {}),
       terminals: live.filter(present).map(t => ({ id: t.id, label: t.label, name: t.name, active: t.terminal === active })),
     }).then(undefined, () => undefined)
     selected = undefined
@@ -194,6 +214,7 @@ function mount(v      , context                     , client         )       {
   }
 
   function detach()       {
+    roles.reset()
     readNumber++
     comparison.dispose()
     setup.dispose()
@@ -203,6 +224,7 @@ function mount(v      , context                     , client         )       {
     read?.abort()
     read = pending = undefined
     clearTimeout(timer)
+    timer = undefined
     watcher?.dispose()
     watcher = undefined
     folder = status = token = selected = undefined
@@ -215,6 +237,7 @@ function mount(v      , context                     , client         )       {
   }
 
   function refresh()                {
+    roles.reset()
     readNumber++
     const bound = folder
     if (!current(bound)) {
@@ -249,8 +272,9 @@ function mount(v      , context                     , client         )       {
   }
 
   function schedule()       {
+    roles.reset()
     clearTimeout(timer)
-    timer = setTimeout(() => { if (!closed) void refresh() }, 350)
+    timer = setTimeout(() => { timer = undefined; if (!closed) void refresh() }, 350)
   }
 
   function connect()       {
@@ -405,7 +429,17 @@ function mount(v      , context                     , client         )       {
   function receive(panel                 , input         )       {
     if (editor !== panel || !current(folder) || !input || typeof input !== 'object' || Array.isArray(input)) return
     const msg = input
+    if (msg.kind === 'roleHandoff' || msg.kind === 'rolePolicy') {
+      void roles.review(input).then(ok => {
+        if (!editor || !panelReady || !current(folder)) return
+        // A different panel may have opened while the old review kept controls unavailable.
+        revision++
+        send(ok || editor !== panel ? '' : 'Role review unavailable. Check the current session and try again.')
+      }).catch(problem)
+      return
+    }
     if (msg.kind === 'ready') {
+      if (panelReady && roleService) { roles.reset(); revision++ }
       panelReady = true
       return send()
     }
@@ -453,6 +487,7 @@ function mount(v      , context                     , client         )       {
       panel.onDidDispose(() => {
         subscription.dispose()
         if (editor === panel) {
+          roles.reset()
           editor = undefined
           selected = undefined
           panelReady = false

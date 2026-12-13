@@ -140,11 +140,13 @@ def _project(db, root, pin, links, titles, version):
     # The store writes both clearance fields together. Project only recognised
     # origins and complete external clearances, even on a partial schema.
     jobs = []
-    for number, owner, stage, current, aside, held, plan, done, total, title in _rows(db, """
+    for (number, owner, stage, current, aside, held, plan, done, total,
+         origin, cleared_at, cleared_by, title) in _rows(db, """
             SELECT id,owner,stage,current,set_aside IS NOT NULL,
                    EXISTS (SELECT 1 FROM job_after e JOIN jobs t ON t.id=e.after
                            WHERE e.job=jobs.id AND t.closed_at IS NULL),
                    plan_file IS NOT NULL AND plan_file <> '',plan_done,plan_total,
+                   origin,cleared_at,cleared_by,
                    CASE WHEN typeof(title)='text' AND length(CAST(title AS BLOB))<=2048 THEN title END
             FROM jobs WHERE closed_at IS NULL AND typeof(origin)='text' AND (
                 (origin COLLATE BINARY IN ('handover','queued','request','log','next')
@@ -160,6 +162,7 @@ def _project(db, root, pin, links, titles, version):
         # published board. Never fall back to raw job text or plan paths.
         label = projection._line(title, 160) if titles and title else ""
         jobs.append(dict(id=number, owner=dict(id=row["id"], name=row["name"]), title=label or "Open job",
+                         origin=origin, clearedAt=cleared_at, clearedBy=cleared_by,
                          stage=stage, current=_flag(current), held=_flag(held), closedAt=None,
                          setAside="yes" if aside else None, plan=dict(done=done, total=total) if plan else None))
 

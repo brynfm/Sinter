@@ -239,6 +239,28 @@ class Live(unittest.TestCase):
                     result = live.read(self.root, expected=self.pin, titles=True)
                     self.assertEqual([job["ref"] for job in result["jobs"]], ["j3"])
 
+    def test_hidden_prerequisite_holds_without_identifying_it_or_spending_an_ask(self):
+        self.change("""INSERT INTO job_after VALUES (3,5);
+                       UPDATE asks SET blocks=5 WHERE session=1;
+                       UPDATE jobs SET cleared_at='2026-02-01T00:00:00Z' WHERE id=5;""")
+        for version in (20, 21):
+            if version == 21:
+                self.change(QUEUE)
+            for by in (None, "coordinator", None):
+                self.change("UPDATE jobs SET cleared_by=" + ("'coordinator'" if by else "NULL") + " WHERE id=5")
+                before = self.db.read_bytes(), self.db.stat().st_mtime_ns
+                for links in (False, True, "all"):
+                    data = live.read(self.root, expected=self.pin, links=links, titles=True)
+                    self.assertEqual(data["open"], 2)
+                    self.assertEqual(data["jobs"][0]["state"], "Held")
+                    self.assertEqual(len(data["jobs"]), 2 if by else 1)
+                    if by:
+                        self.assertIn("Blocks j5.", data["needs"][0]["detail"])
+                    else:
+                        self.assertNotIn("j5", json.dumps(data))
+                        self.assertNotIn("PRIVATE", json.dumps(data))
+                self.assertEqual(before, (self.db.read_bytes(), self.db.stat().st_mtime_ns))
+
     def test_uncleared_and_placeholder_owner(self):
         self.change("""INSERT INTO sessions VALUES (3,'PRIVATE-id-3',NULL,'',0);
                        UPDATE jobs SET owner=3, cleared_at='2026-01-01T00:00:00Z',

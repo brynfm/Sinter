@@ -17,6 +17,16 @@ const { connections }: ConnectionsApi = require('./connections.js')
 const { machine }: MachineApi = require('./machine.js')
 
 type Host = typeof vs
+type RoleScope = { folder: Folder; project: string; board: Snapshot; panel: vs.WebviewPanel; revision: number }
+type RoleService = {
+  read(folder: Folder, project: string, board: Snapshot): object | undefined
+  handover(snapshot: object, seat: object, target: object): boolean | Promise<boolean>
+  reviewPolicy(snapshot: object, seat: object, policy: 'manual' | 'suggest' | 'automatic'): boolean | Promise<boolean>
+}
+const { RoleHost }: {
+  RoleHost: new (window: Host['window'], service: RoleService | undefined, scope: () => RoleScope | undefined) =>
+    { reset(): void; view(): object | undefined; review(input: unknown): Promise<boolean> }
+} = require('./roleControls.js')
 type Live = { id: number; label: string; name: string; original: string; terminal: vs.Terminal; board?: 'saved' | 'live' }
 type Entry = {
   id: string; label: string; description?: string; icon: string; context?: string
@@ -105,11 +115,12 @@ function markup(v: Host, web: vs.Webview, assets: vs.Uri, style = 'workspace.css
   return html.replace(/\{\{(nonce|styleUri|scriptUri|cspSource)\}\}/g, (_, key: string) => tokens[key])
 }
 
-function mount(v: Host, context: vs.ExtensionContext, client: Runtime): void {
+function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleService?: RoleService): void {
   const subscriptions = context.subscriptions
   const changes = new v.EventEmitter<Entry | undefined>()
   let folder: Folder | undefined, status: Status | undefined, token: string | undefined
-  let revision = 0, readNumber = 0, next = 0, closed = false, choosing = false
+  // Policy requests have no target key. Separate the revision ranges of different panels.
+  let revision = roleService ? crypto.randomInt(1, 2 ** 47) : 0, readNumber = 0, next = 0, closed = false, choosing = false
   let failure = '', roots: Entry[] = []
   let live: Live[] = []
   let watcher: vs.FileSystemWatcher | undefined, pending: Promise<void> | undefined
@@ -124,6 +135,11 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime): void {
   const comparison = gallery(v, context, current, markup)
   const setup = connections(v, context, client, current, markup)
   const monitor = machine(v, context, client, current, markup)
+  const roles = new RoleHost(v.window, roleService, () => {
+    if (!editor || !panelReady || pending || timer || !current(folder) || !status?.board ||
+        isLocal() || unavailable() || token !== status.project) return
+    return { folder, project: status.project, board: status.board, panel: editor, revision }
+  })
   async function showMachine(): Promise<void> {
     const bound = folder
     if (await ready() && current(bound) && status) monitor.show(bound, status.project)
@@ -168,15 +184,19 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime): void {
   }
   const view = v.window.createTreeView('sinter.sessions', { treeDataProvider: provider, showCollapseAll: true })
 
-  function send(): void {
+  function send(roleError = ''): void {
     if (!editor || !panelReady || !current(folder)) return
     const snapshot = status ? {
       version: 1, tools: status.tools, resume: status.resume, board: activeBoard(), live: isLocal(),
       toggle: !!status.local && !!status.board, unavailable: unavailable(), published: !!status.board,
     } : null
     const active = v.window.activeTerminal
+    const panel = editor, at = revision
+    const roleControls = roles.view()
+    if (roleService && (editor !== panel || revision !== at || !current(folder))) return
     void editor.webview.postMessage({
-      kind: 'state', revision, folder: path.basename(folder.root), status: snapshot, error: failure, select: selected,
+      kind: 'state', revision, folder: path.basename(folder.root), status: snapshot, error: failure || roleError, select: selected,
+      ...(roleControls ? { roleControls } : {}),
       terminals: live.filter(present).map(t => ({ id: t.id, label: t.label, name: t.name, active: t.terminal === active })),
     }).then(undefined, () => undefined)
     selected = undefined
@@ -193,6 +213,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime): void {
   }
 
   function detach(): void {
+    roles.reset()
     readNumber++
     comparison.dispose()
     setup.dispose()
@@ -202,6 +223,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime): void {
     read?.abort()
     read = pending = undefined
     clearTimeout(timer)
+    timer = undefined
     watcher?.dispose()
     watcher = undefined
     folder = status = token = selected = undefined
@@ -214,6 +236,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime): void {
   }
 
   function refresh(): Promise<void> {
+    roles.reset()
     readNumber++
     const bound = folder
     if (!current(bound)) {
@@ -248,8 +271,9 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime): void {
   }
 
   function schedule(): void {
+    roles.reset()
     clearTimeout(timer)
-    timer = setTimeout(() => { if (!closed) void refresh() }, 350)
+    timer = setTimeout(() => { timer = undefined; if (!closed) void refresh() }, 350)
   }
 
   function connect(): void {
@@ -404,7 +428,17 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime): void {
   function receive(panel: vs.WebviewPanel, input: unknown): void {
     if (editor !== panel || !current(folder) || !input || typeof input !== 'object' || Array.isArray(input)) return
     const msg = input as Record<string, unknown>
+    if (msg.kind === 'roleHandoff' || msg.kind === 'rolePolicy') {
+      void roles.review(input).then(ok => {
+        if (!editor || !panelReady || !current(folder)) return
+        // A different panel may have opened while the old review kept controls unavailable.
+        revision++
+        send(ok || editor !== panel ? '' : 'Role review unavailable. Check the current session and try again.')
+      }).catch(problem)
+      return
+    }
     if (msg.kind === 'ready') {
+      if (panelReady && roleService) { roles.reset(); revision++ }
       panelReady = true
       return send()
     }
@@ -452,6 +486,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime): void {
       panel.onDidDispose(() => {
         subscription.dispose()
         if (editor === panel) {
+          roles.reset()
           editor = undefined
           selected = undefined
           panelReady = false

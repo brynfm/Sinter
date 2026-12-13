@@ -3,8 +3,8 @@
 // unclaimed one by its own rename) and opens a terminal running `sessions.py launch <uuid>`, argv built here, never
 // read from the request. `open-<uuid>.started` (pid) or `.failed` answers Python. The terminal's process id maps to the
 // session and the terminal's name in workspaceState, which a window reload keeps (same process): CloseAsks closes such
-// a terminal, SeenStamp stamps the active one seen. Both must match: an entry whose terminal ended unseen (VS Code
-// quit) never takes a later terminal that got its process id. A terminal VS Code revives after a full quit runs under
+// a terminal, SeenStamp stamps the active one seen. Closing also checks the terminal or its original launch, since a
+// different terminal can have the same name and process id. A terminal VS Code revives after a full quit runs under
 // a new id: rebind moves its entry (final review I2). Kept apart from `vscode` (all injected): plain Node tests.
 // Seen: only while the opened terminal is in front and focused (review I3: activeTerminal alone = last focused).
 'use strict'
@@ -33,7 +33,7 @@ const TMUX_KILL_TIMEOUT_MS = 5_000
 type Env = Record<string, string | undefined>
 export type OpenRequest = { uuid: string; name: string; cwd: string; env: Record<string, string | null> }
 export type LaunchOptions = { name: string; cwd: string; shellPath: string; shellArgs: string[]; env: Record<string, string | null> }
-type Terminal = Pick<vs.Terminal, 'name' | 'processId' | 'dispose' | 'show' | 'creationOptions'>
+type Terminal = Pick<vs.Terminal, 'name' | 'processId' | 'dispose' | 'show' | 'creationOptions' | 'exitStatus'>
 type Opened = { id: string; name: string; tmux?: string } // tmux: its tmux session
 type TabGroup = { readonly viewColumn: number; readonly activeTab: { readonly label: string } | undefined }
 export type OpenHost = {
@@ -151,12 +151,14 @@ const launchedId = (terminal: Terminal): string | null | undefined => {
 
 class OpenRequests {
   declare host: OpenHost
+  declare startedHere: WeakMap<Terminal, Opened>
   declare timer: ReturnType<typeof setInterval> | null
   declare inFront: boolean // a terminal took the focus (terminalFocused) and nothing took it since
   declare frontKey: string | null | undefined // the front tab last seen (frontTabChanged)
 
   constructor(host: OpenHost) {
     this.host = host
+    this.startedHere = new WeakMap()
     this.timer = null
     this.inFront = false
     this.frontKey = undefined
@@ -241,12 +243,12 @@ class OpenRequests {
   // map save (a failed save: no coordinator close or seen stamp from this terminal; it runs).
   async launch(request: OpenRequest, started: (pid: number) => void): Promise<number | undefined> {
     let pid: number | undefined
-    let name = ''
-    let tmux = false
+    let entry: Opened | undefined
     try {
-      tmux = this.host.platform !== 'win32' && this.host.hasTmux()
+      const tmux = this.host.platform !== 'win32' && this.host.hasTmux()
       const terminal = this.host.window.createTerminal(launchOptions(request, this.host.env, this.host.platform, this.host.home, tmux))
-      name = terminal.name
+      entry = { id: request.uuid, name: terminal.name, ...(tmux ? { tmux: tmuxSession(request) } : {}) }
+      this.startedHere.set(terminal, entry)
       try {
         terminal.show(true) // final review I1: a first-run prompt (folder trust) never waits unseen; focus stays put
       } catch {
@@ -256,10 +258,10 @@ class OpenRequests {
     } catch {
       pid = undefined
     }
-    if (typeof pid !== 'number') return undefined
+    if (!entry || typeof pid !== 'number') return undefined
     started(pid)
     try {
-      await this.remember(pid, { id: request.uuid, name, ...(tmux ? { tmux: tmuxSession(request) } : {}) })
+      await this.remember(pid, entry)
     } catch {
       // not saved: see above
     }
@@ -327,7 +329,11 @@ class OpenRequests {
     }
     if (pid === undefined) return null
     const entry = this.opened()[String(pid)]
-    return entry && entry.name === terminal.name ? entry.id : this.rebind(terminal, pid)
+    if (!entry || entry.name !== terminal.name) return this.rebind(terminal, pid)
+    const launched = launchedId(terminal)
+    const original = this.startedHere.get(terminal)
+    if (original && original.id !== entry.id) return null
+    return launched === undefined || launched === entry.id ? entry.id : null
   }
 
   // A terminal VS Code revived after a full quit (final review I2): its entry sits under a process id no live terminal
@@ -368,13 +374,48 @@ class OpenRequests {
   // The session of the opened terminal in front; checked after the process id: a focus change meanwhile counts.
   async activeSession(): Promise<string | null> {
     if (!this.inFront) return null
-    const id = await this.sessionOf(this.host.window.activeTerminal)
-    return this.inFront ? id : null
+    const terminal = this.host.window.activeTerminal
+    const id = await this.sessionOf(terminal)
+    return this.inFront && this.host.window.activeTerminal === terminal ? id : null
   }
 
-  async terminalOf(id: string): Promise<Terminal | null> {
-    for (const terminal of [...this.host.window.terminals]) if (await this.sessionOf(terminal) === id) return terminal
+  async terminalOf(id: string, closing = false): Promise<Terminal | null> {
+    for (const terminal of [...this.host.window.terminals]) {
+      // Do not even move a stale mapping to an unverified terminal while looking for a close target.
+      if (closing && !Object.values(this.opened()).some(e => e.id === id && this.verified(terminal, e))) continue
+      if (await this.sessionOf(terminal) === id) return terminal
+    }
     return null
+  }
+
+  // PID and display name can both be reused. Closing requires the original terminal object or a restored
+  // launch matching the exact command we would build here, including the workspace and any tmux target.
+  verified(terminal: Terminal, entry: Opened): boolean {
+    if (terminal.name !== entry.name) return false
+    const launched = launchedId(terminal)
+    if (launched !== undefined && launched !== entry.id) return false
+    const original = this.startedHere.get(terminal)
+    if (original) return original.id === entry.id && original.name === entry.name && original.tmux === entry.tmux
+    const options = terminal.creationOptions as vs.TerminalOptions | undefined
+    if (!options || !Array.isArray(options.shellArgs) || typeof options.cwd !== 'string') return false
+    const cwd = options.cwd
+    const { env, home, platform } = this.host
+    if (!path.isAbsolute(cwd) || !this.host.roots().some(root => within(root, cwd, platform))) return false
+    const name = /^Claude: (.+) \(opened\)$/.exec(entry.name)?.[1]
+    if (!name) return false
+    const request = { name, uuid: entry.id, cwd, env: acceptedEnv(options.env, env, home, platform) }
+    if (entry.tmux && (platform === 'win32' || entry.tmux !== tmuxSession(request))) return false
+    const expected = launchOptions(request, env, platform, home, !!entry.tmux)
+    const args = options.shellArgs
+    return options.shellPath === expected.shellPath && args.length === expected.shellArgs.length
+      && expected.shellArgs.every((word, i) => args[i] === word)
+  }
+
+  // Re-read the live object and mapping after each wait, immediately before a close action.
+  current(terminal: Terminal, id: string, pid: number): Opened | undefined {
+    if (terminal.exitStatus || !this.host.window.terminals.includes(terminal)) return undefined
+    const entry = this.opened()[String(pid)]
+    return entry?.id === id && this.verified(terminal, entry) ? entry : undefined
   }
 
   // The coordinator's close ask (close.json, `text`) for an opened terminal's session: fresh, its terminal here, claimed
@@ -383,8 +424,15 @@ class OpenRequests {
   // claude running) and the terminal disposed; a failed kill (T6-RR-m4): terminal and entry kept, false. A stale one:
   // claimed, dropped. False: no terminal of it here, nothing claimed (CloseAsks tries its Claude tab; review M2), or the kill failed.
   async closeAsked(text: string, id: string, folder: string, claim: () => boolean): Promise<boolean> {
-    const terminal = await this.terminalOf(id)
+    const terminal = await this.terminalOf(id, true)
     if (!terminal) return false
+    const readPid = async (): Promise<number | undefined> => {
+      try { return await terminal.processId } catch { return undefined }
+    }
+    const pid = await readPid()
+    if (pid === undefined) return false
+    const entry = this.current(terminal, id, pid)
+    if (!entry) return false
     if (terminalAsk(text, this.host.now()) !== id) {
       if (claim()) this.host.status('A close ask came too late: not acted on.')
       return true
@@ -396,15 +444,25 @@ class OpenRequests {
         : `${terminal.name} is no longer marked auto close: not closed.`)
       return true
     }
-    if (this.host.window.activeTerminal === terminal && this.host.window.state.focused) {
-      this.host.status(`${terminal.name} is in use: not closed.`)
+    const ready = (observed: number | undefined): boolean => {
+      const live = this.current(terminal, id, pid)
+      if (observed !== pid || !live || live.tmux !== entry.tmux || terminalAsk(text, this.host.now()) !== id) {
+        this.host.status(`${terminal.name} or the close request changed: not closed.`)
+        return false
+      }
+      if (this.host.window.activeTerminal === terminal && this.host.window.state.focused) {
+        this.host.status(`${terminal.name} is in use: not closed.`)
+        return false
+      }
       return true
     }
-    const pid = await terminal.processId
-    const session = pid === undefined ? undefined : this.opened()[String(pid)]?.tmux
-    if (session && !await this.host.exec('tmux', ['kill-session', '-t', session])) {
-      this.host.status(`Could not stop ${terminal.name}: not closed.`) // claude would run on, detached: keep terminal and entry
-      return false
+    if (!ready(await readPid())) return true
+    if (entry.tmux) {
+      if (!await this.host.exec('tmux', ['kill-session', '-t', entry.tmux])) {
+        this.host.status(`Could not stop ${terminal.name}: not closed.`) // claude would run on, detached: keep terminal and entry
+        return false
+      }
+      if (!ready(await readPid())) return true
     }
     terminal.dispose()
     await this.forget(pid)
@@ -421,7 +479,9 @@ class OpenRequests {
     } catch {
       return
     }
-    await this.forget(pid)
+    if (pid === undefined) return
+    const entry = this.opened()[String(pid)]
+    if (entry && this.verified(terminal, entry)) await this.forget(pid)
   }
 }
 

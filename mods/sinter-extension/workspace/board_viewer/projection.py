@@ -153,7 +153,7 @@ def _outside(row):
     return 'Busy' if busy else 'Idle' if busy is False else 'Unknown'
 
 
-def _asks(holder, session, name, seen, blocks):
+def _asks(holder, session, name, seen, blocks, visible):
     for ask in _rows(holder.get('asks', [])):
         ref = 'a' + str(_number(ask.get('id')))
         key = session + ':' + ref
@@ -175,9 +175,10 @@ def _asks(holder, session, name, seen, blocks):
         info = ['Only available on this machine.'] if at_pc else []
         if ask.get('blocks') is not None:
             target = 'j' + str(_number(ask['blocks']))
-            info.append(f"Blocks {target}.")
-            if blocks is not None:
-                blocks[key] = target
+            if target in visible:
+                info.append(f"Blocks {target}.")
+                if blocks is not None:
+                    blocks[key] = target
         yield _row(key, ref, title, name, state, ' '.join(info))
 
 
@@ -202,6 +203,32 @@ class _JobRow(dict):
             self['detail'] = ' · '.join(filter(None, (self.note, progress)))
 
 
+def _publishable(job):
+    """BoardJob publishes clearedAt, not the store's cleared_by. Older ordinary rows have neither."""
+    if 'cleared_at' in job or 'cleared_by' in job:
+        return False  # Never treat partial storage rows as legacy BoardJobs.
+    if 'origin' not in job:
+        return 'clearedAt' not in job and 'clearedBy' not in job
+    when = job.get('clearedAt')
+    if job['origin'] != 'external':
+        return (job['origin'] in ('handover', 'queued', 'request', 'log', 'next')
+                and when is None and job.get('clearedBy') is None)
+    if job.get('clearedBy', 'coordinator') != 'coordinator' or type(when) is not str or len(when) != 20:
+        return False
+    try:
+        return parse_timestamp(when).isoformat().replace('+00:00', 'Z') == when
+    except ValueError:
+        return False
+
+
+def _doing(status, visible, *, gone=False):
+    current = status.get('currentJob')
+    if current is not None and 'j' + str(_number(current)) not in visible:
+        return ''
+    doing = status.get('doing', '')
+    return '' if gone and doing is None else _line(doing)
+
+
 def _jobs(board, links):
     seen = set()
     for job in _rows(board.get('jobs', [])):
@@ -211,6 +238,8 @@ def _jobs(board, links):
         _check('closedAt' in job)
         if job['closedAt'] is not None:
             _check(_string(job['closedAt']).strip())
+            continue
+        if not _publishable(job):
             continue
         current = _flag(job, 'current', None)
         held = _flag(job, 'held')
@@ -247,6 +276,8 @@ def project(board: dict, *, links=False) -> dict:
     sessions, needs, seen_asks = {}, [], set()
     session_keys = {}
     blocks = {} if links == 'all' else None
+    published = list(_jobs(board, links))
+    visible = {job['ref'] for job, _ in published}
 
     def add(row, source, state, detail='', *, asks=False, coordinator=False):
         key = _key(source, row)
@@ -261,7 +292,7 @@ def project(board: dict, *, links=False) -> dict:
             token = row['id']
             session_keys[token] = key if token not in session_keys else None
         if asks:
-            needs.extend(_asks(row, key, title, seen_asks, blocks))
+            needs.extend(_asks(row, key, title, seen_asks, blocks, visible))
 
     co = board.get('coordinator')
     if co is not None:
@@ -269,7 +300,7 @@ def project(board: dict, *, links=False) -> dict:
         add(co, 'Claude Code', _state(co, co) if running else 'Not running', asks=running, coordinator=True)
     for row in _rows(board.get('sessions')):
         status = {} if row.get('status') is None else _object(row['status'])
-        add(row, 'Claude Code', _state(row, status), _line(status.get('doing', '')), asks=True)
+        add(row, 'Claude Code', _state(row, status), _doing(status, visible), asks=True)
     for field, source in (('antigravity', 'Antigravity'), ('piSessions', 'Pi'), ('codexSessions', 'Codex')):
         for row in _rows(board.get(field, [])):
             status = row.get('status')
@@ -284,13 +315,12 @@ def project(board: dict, *, links=False) -> dict:
             _check(not closed_co and not co['running'])
             closed_co = True
             continue
-        doing = row.get('doing')
-        add(row, 'Claude Code', 'Not running', '' if doing is None else _line(doing), coordinator=coordinator)
+        add(row, 'Claude Code', 'Not running', _doing(row, visible, gone=True), coordinator=coordinator)
     # The number of visible rows is not a reliable proxy for the published count.
     summary = _object(board.get('askSummary'))
     count = _number(summary.get('open'), 0)
     jobs, owners = [], {}
-    for job, token in _jobs(board, links):
+    for job, token in published:
         jobs.append(job)
         key = session_keys.get(token)
         if key is not None:
@@ -301,6 +331,5 @@ def project(board: dict, *, links=False) -> dict:
         data['jobOwners'] = owners
     if blocks is not None:
         # Preserve the full sender-qualified key. Request numbers alone can repeat.
-        visible = {job['ref'] for job in jobs}
-        data['requestJobs'] = {key: ref for key, ref in blocks.items() if ref in visible}
+        data['requestJobs'] = blocks
     return data

@@ -26,7 +26,7 @@ REAL_INSTALL_FONTS = install.install_fonts if hasattr(install, 'install_fonts') 
 THEMES = json.loads((BOARD.parent / 'build' / 'palette.json').read_text(encoding='utf-8'))['themes']
 THEME_FILES = sorted('themes/sinter' + ('' if key == 'sinter' else '-' + key) + '-color-theme.json' for key in THEMES)
 VSIX = '{http://schemas.microsoft.com/developer/vsx-schema/2011}'
-WORKSPACE_FILES = ['workspace.js', 'workspace/start.py', 'workspace/tools.py', 'workspaceRuntime.js',
+WORKSPACE_FILES = ['workspace.js', 'roleControls.js', 'workspace/start.py', 'workspace/tools.py', 'workspaceRuntime.js',
                    'workspace/board_viewer/live.py',
                    'workspace/connectors.py', 'workspace/connection_plan.py', 'connections.js',
                    'workspace/machine.py', 'machine.js', 'resources/machine/index.html',
