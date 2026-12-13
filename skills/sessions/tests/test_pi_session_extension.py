@@ -62,14 +62,24 @@ Object.defineProperty(process.stdout, "isTTY", { value: script.stdoutTTY === tru
 let now = 1_000_000_000_000;
 Date.now = () => now;
 const watches = [];
+// Manual notifications simulate stale callbacks even after close, without racing the platform.
+const callbacks = [];
+const manual = script.steps.some((step) => step.do === "watchEvent");
 const realWatch = fs.watch;
 fs.watch = (...args) => {
-  const watcher = realWatch(...args);
+  callbacks.push(args.at(-1));
+  const watcher = manual ? { close() {}, on() {}, unref() {} } : realWatch(...args);
   const record = { path: String(args[0]), closed: false };
   watches.push(record);
   const close = watcher.close.bind(watcher);
   watcher.close = () => { record.closed = true; close(); };
   return watcher;
+};
+const realLstat = fs.lstatSync;
+let deniedPath;
+fs.lstatSync = (path, ...args) => {
+  if (path === deniedPath) throw Object.assign(new Error("denied"), { code: "EACCES" });
+  return realLstat(path, ...args);
 };
 const unlinkFailures = []; // error codes the next unlinkSync calls throw, in order
 let unlinks = 0;
@@ -176,6 +186,8 @@ for (const step of script.steps) {
     }
     results.push(entry);
   } else if (step.do === "scenario") fs.writeFileSync(script.scenario, JSON.stringify(step.value));
+  else if (step.do === "watchEvent") callbacks.at(step.index)("rename", step.name);
+  else if (step.do === "denyStat") deniedPath = step.path;
   else if (step.do === "plant") fs.writeFileSync(step.path, step.text);
   else if (step.do === "clock") now += step.add;
   else if (step.do === "sleep") await sleep(step.ms);
@@ -1088,6 +1100,107 @@ def test_join_line_steers_a_running_run(tmp_path):
     scripted = {'start': busy.reply(), 'turn': busy.reply(), 'heartbeat': busy.reply(bound=True, lines=('W',))}
     out = busy.run([start(), turn(), command('r')], scripted)
     assert out['sent'] == [BRIEFING, {**line, 'options': {'deliverAs': 'steer'}}]
+
+
+@needs_node
+@pytest.mark.parametrize('running', [False, True], ids=['idle', 'running'])
+def test_rpc_join_closes_watch_and_delivers_line_once(tmp_path, running):
+    """j469: a listed role in RPC arms immediately, without offering role creation or starting a turn."""
+    pi = JoinPi(tmp_path, {'stdout': 'B'}, version='1.9.1')
+    ctx = {'mode': 'rpc', 'hasUI': True}
+    steps = [start(ctx=ctx), emit('input', {'source': 'rpc', 'text': '/sinter-join r'}, ctx=ctx)]
+    if running:
+        steps.append(turn(ctx=ctx))
+    steps += [command('r', ctx=ctx), shutdown()]
+    out = pi.run(steps, {'*': pi.reply(), 'heartbeat': pi.reply(bound=True, lines=('limit',))})
+    assert add_flags(pi) == [False] and out['selects'] == [] and out['confirms'] == []
+    assert out['watches'] == [{'path': str(pi.wake_folder), 'closed': True}]
+    assert [call[0] for call in pi.calls()] == ['start', *(['turn'] if running else []), 'heartbeat', 'end']
+    assert all(env == [str(out['pid']), '1.9.1'] for env in pi.env_log())
+    line = {'instance': 0, 'message': {'customType': 'sinter', 'content': 'limit', 'display': True}}
+    assert out['sent'] == [BRIEFING, {**line, 'options': {'deliverAs': 'steer' if running else 'nextTurn'}}]
+
+
+@needs_node
+@pytest.mark.parametrize('mode', ['rpc', 'tui'])
+@pytest.mark.parametrize('waiting', [False, True], ids=['idle', 'waiting'])
+def test_join_arms_watch_despite_briefing_delivery_failure(tmp_path, mode, waiting):
+    """A failed briefing cannot undo the join or start a paid turn from a waiting wake."""
+    pi = JoinPi(tmp_path, {'stdout': 'fixture briefing'}, version='1.9.1')
+    ctx = {'mode': mode, 'hasUI': True}
+    if waiting:
+        pi.wake.write_text('pending work', encoding='utf-8')
+    out = pi.run([start(ctx=ctx), {'do': 'sendThrows', 'count': 1}, command('r', ctx=ctx), pi.exists()],
+                 {'start': pi.reply(), 'heartbeat': pi.reply(bound=True, pending=waiting)})
+    assert add_flags(pi) == [False] and out['confirms'] == [] and out['selects'] == []
+    assert ([call[0] for call in pi.calls()], out['watches']) == (
+        ['start', 'heartbeat'], [{'path': str(pi.wake_folder), 'closed': False}])
+    assert out['results'][-1] == {'exists': waiting} and out['sent'] == []
+    assert out['notices'] == [{'message': 'Joining pi:r...', 'level': None},
+                              {'message': 'Joined. Pi could not deliver the briefing.', 'level': 'error'}]
+
+
+def watch_event(name=None, index=-1):
+    return {'do': 'watchEvent', 'name': name, 'index': index}
+
+
+@needs_node
+@pytest.mark.parametrize('readable', [False, True], ids=['unreadable', 'same-path'])
+def test_missed_briefing_retires_old_watch(tmp_path, readable):
+    pi = JoinPi(tmp_path, {'stdout': 'B'})
+    bound = pi.reply(bound=True)
+    steps = [start(), pi.plant(), {'do': 'sendThrows', 'count': 1}, command('r'),
+             watch_event(pi.wake.name, 0), pi.exists()]
+    out = pi.run(steps, {'start': bound, 'heartbeat': bound if readable else FAILED})
+    assert out['sent'] == [] and out['results'][-1] == {'exists': True}
+    assert [watch['closed'] for watch in out['watches']] == ([True, False] if readable else [True])
+    assert [call[0] for call in pi.calls()] == ['start', 'heartbeat'] and add_flags(pi) == [False]
+
+
+@needs_node
+@pytest.mark.parametrize('evidence', ['file', 'pending', 'unreadable'])
+def test_missed_briefing_defers_uncertain_wake_to_settle(tmp_path, evidence):
+    pi = JoinPi(tmp_path, {'stdout': 'B'})
+    if evidence == 'file':
+        pi.wake.write_text('waiting', encoding='utf-8')
+    steps = [start(), {'do': 'sendThrows', 'count': 1}]
+    if evidence == 'unreadable':
+        steps.append({'do': 'denyStat', 'path': str(pi.wake)})
+    steps.append(command('r'))
+    if evidence != 'file':
+        steps.append(pi.plant())
+    named = watch_event(pi.wake.name)
+    steps += [watch_event(), pi.exists(), named, pi.exists(), turn(),
+              emit('agent_settled', {'aborted': True}), named, pi.exists(),
+              settle(), pi.exists(), pi.plant(), named, pi.exists()]
+    out = pi.run(steps, {'start': pi.reply(), 'heartbeat': pi.reply(bound=True, pending=evidence == 'pending'),
+                         '*': pi.reply(bound=True, pending=True)})
+    assert [r['exists'] for r in out['results'] if 'exists' in r] == [True, True, True, False, False]
+    assert out['sent'] == [wake_message(), wake_message()] and add_flags(pi) == [False]
+
+
+@needs_node
+@pytest.mark.parametrize('mode', ['rpc', 'tui'])
+def test_missed_briefing_fresh_named_wake_only(tmp_path, mode):
+    pi = JoinPi(tmp_path, {'stdout': 'B'}, version='1.9.1')
+    ctx = {'mode': mode, 'hasUI': True}
+    named = watch_event(pi.wake.name)
+    steps = [start(ctx=ctx), {'do': 'sendThrows', 'count': 1}, command('r', ctx=ctx), pi.plant(),
+             watch_event(), watch_event('other.wake'), pi.exists(), named, named, pi.exists()]
+    out = pi.run(steps, {'start': pi.reply(), 'heartbeat': pi.reply(bound=True)})
+    assert [r['exists'] for r in out['results'] if 'exists' in r] == [True, False]
+    assert out['sent'] == [wake_message()] and add_flags(pi) == [False]
+
+
+@needs_node
+@pytest.mark.parametrize('failed', [False, True], ids=['unbound', 'unreadable'])
+def test_missed_briefing_needs_verified_binding(tmp_path, failed):
+    pi = JoinPi(tmp_path, {'stdout': 'fixture briefing'})
+    pi.wake.write_text('pending work', encoding='utf-8')
+    steps = [start(), {'do': 'sendThrows', 'count': 1}, command('r'), pi.exists()]
+    out = pi.run(steps, {'start': pi.reply(), 'heartbeat': FAILED if failed else pi.reply(pending=True)})
+    assert add_flags(pi) == [False] and [call[0] for call in pi.calls()] == ['start', 'heartbeat']
+    assert out['watches'] == [] and out['sent'] == [] and out['results'][-1] == {'exists': True}
 
 
 @needs_node

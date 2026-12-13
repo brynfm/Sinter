@@ -311,6 +311,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   let hasUI = false;
   let watcher: FSWatcher | undefined;
   let watched: string | undefined;
+  let recovering = false; // a missed briefing leaves existing wakes for a normal start, join or settle
   let fault: string | undefined; // the last ask's hook could not run at all: why, with the fix (A-I2)
   let lastRow: { sessionId: string; rowId: string; wakePath: string } | undefined; // last parsed reply's row (j403 I6)
   // Command check state (D2, D4): its own binding, never made unknown by forget(); undefined = never known (unchecked)
@@ -358,7 +359,11 @@ export default async function (pi: ExtensionAPI): Promise<void> {
 
   // j469 F2: `heartbeat` keeps the board's busy flag as it is (the join may come mid-run); its one line (wind-down,
   // once a run) steers a running run, as turn_end does, else waits for the next turn
-  function joined(ctx: unknown): void {
+  function joined(ctx: unknown, takeWaitingWake: boolean): void {
+    if (!takeWaitingWake) {
+      close(); // retire queued callbacks even if the heartbeat fails or returns the same path
+      recovering = true;
+    }
     try {
       remember(ctx);
       located = false; // the join may have moved the place
@@ -369,7 +374,8 @@ export default async function (pi: ExtensionAPI): Promise<void> {
         const content = reply.lines.join("\n");
         pi.sendMessage({ customType: CUSTOM_TYPE, content, display: true }, { deliverAs: running ? "steer" : "nextTurn" });
       }
-      if (reply?.bound && take(reply.wakePath) && reply.pending) wake();
+      // After a missed briefing, leave any waiting wake alone. Recovery must not start a turn.
+      if (takeWaitingWake) takeWaiting(reply);
     } catch {
       // the next reply arms it
     }
@@ -713,6 +719,23 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     }
   }
 
+  function knownEmpty(reply: Reply): boolean {
+    if (reply.pending) return false;
+    try {
+      lstatSync(reply.wakePath);
+      return false;
+    } catch (error) {
+      return (error as { code?: unknown } | null)?.code === "ENOENT";
+    }
+  }
+
+  function takeWaiting(reply: Reply | undefined): void {
+    if (!reply?.bound) return;
+    const taken = take(reply.wakePath);
+    if (recovering && (taken || knownEmpty(reply))) recovering = false;
+    if (taken && reply.pending) wake();
+  }
+
   function wake(): void {
     const prefix = config?.prefix ?? BARE_PREFIX;
     const content = WAKE_TEXT.replace("{prefix}", () => prefix); // a function: `$` in the prefix stays literal
@@ -744,11 +767,17 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     const wakePath = reply.wakePath;
     const name = basename(wakePath);
     try {
+      let emptyAtArm = false;
       const made = watch(dirname(wakePath), (_type, changed) => {
         try {
           if (watcher !== made || ended) return;
           if (changed !== null && changed !== undefined && !sameName(String(changed), name)) return;
-          if (take(wakePath)) wake();
+          // In recovery only a named event after a verified empty baseline can be fresh.
+          if (recovering && (!emptyAtArm || changed === null || changed === undefined)) return;
+          if (take(wakePath)) {
+            recovering = false;
+            wake();
+          }
         } catch {
           // never thrown into Pi's process (T8-M2)
         }
@@ -759,6 +788,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
       made.unref(); // never keeps Pi's process alive
       watcher = made;
       watched = wakePath;
+      if (recovering) emptyAtArm = knownEmpty(reply); // once after registration, never poll
     } catch {
       close(); // no wake folder yet: armed on a later reply
     }
@@ -806,7 +836,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
       }
       arm(reply);
       // a wake left while no session watched [I1]: consumed; a turn only when work still waits (A-M3, Q3)
-      if (reply?.bound && take(reply.wakePath) && reply.pending) wake();
+      takeWaiting(reply);
     } catch {
       // nothing injected
     }
@@ -859,7 +889,7 @@ export default async function (pi: ExtensionAPI): Promise<void> {
       // the user aborted: no turn started behind their back; the wake waits for the next settle (T8-M1)
       if ((event as { aborted?: unknown } | undefined)?.aborted === true) return;
       // a wake whose watch event was missed: consumed here, a turn only when the reply says work waits [R2-m6]
-      if (reply?.bound && take(reply.wakePath) && reply.pending) wake();
+      takeWaiting(reply);
     } catch {
       // nothing
     }

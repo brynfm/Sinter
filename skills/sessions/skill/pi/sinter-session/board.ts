@@ -185,7 +185,7 @@ export type LastRow = { sessionId: string; rowId: string; wakePath: string };
 export type BoardLink = {
   ask(event: string, ctx: unknown, value?: string): { lines: string[] } | undefined;
   forget(): void;
-  joined(ctx: unknown): void; // after a join: ask the hook, arm the wake watch, take a waiting wake (j469 F2)
+  joined(ctx: unknown, takeWaitingWake: boolean): void; // always ask the hook and arm the verified watch
   customType: string;
   lastRow(): LastRow | undefined; // the last hook reply's row and wake file (j403 review I6)
 };
@@ -295,16 +295,22 @@ function registerJoin(pi: ExtensionAPI, config: Config | undefined, link: BoardL
           if (result === undefined) return;
         }
         if (result.status === 0 && result.error === undefined) {
+          let briefingMissed = false;
           if (result.stdout.trim() !== "") {
-            pi.sendMessage({ customType: link.customType, content: result.stdout, display: true }, { deliverAs: "nextTurn" });
+            try {
+              pi.sendMessage({ customType: link.customType, content: result.stdout, display: true }, { deliverAs: "nextTurn" });
+            } catch {
+              briefingMissed = true;
+            }
           }
-          notify(ctx, `Joined pi:${role}`);
-          link.joined(ctx); // a command: no run settles after it to arm the watch
+          if (briefingMissed) notify(ctx, "Joined. Pi could not deliver the briefing.", "error");
+          else notify(ctx, `Joined pi:${role}`);
+          link.joined(ctx, !briefingMissed); // no run settles after a command to arm the watch
         } else {
           notify(ctx, failureNotice(result, "join"), "error");
         }
       } catch {
-        // a failing message send: the notice above is all there is
+        // No retry: the command may already have joined.
       } finally {
         link.forget(); // the join may have bound this session: ask the hook again at the next reply
       }
