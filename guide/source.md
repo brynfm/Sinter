@@ -61,7 +61,7 @@ The full table, with what each place leaves out: the README, [Where it runs](../
 ## Installing
 
 1. Install Git and Claude Code. Setup tells you if Python is missing.
-1. Clone Sinter, or unpack a zip, into a folder you keep: Claude Code reads parts of it every time.
+1. Clone Sinter into a folder you can keep. Claude Code reads the mods there every time.
 1. Open Claude Code in that folder and say "set up Sinter on this machine".
 1. Answer its questions one at a time, read the plan it shows, and say yes.
 

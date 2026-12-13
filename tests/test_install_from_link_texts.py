@@ -166,6 +166,20 @@ def test_zip_routes_stay():
     assert 'Download ZIP' in readme and 'sinter.py pack' in readme
 
 
+def test_new_installs_use_a_clone_and_archive_advice_is_for_existing_copies():
+    readme = README.read_text(encoding='utf-8')
+    guide = (ROOT / 'guide' / 'source.md').read_text(encoding='utf-8')
+    install = INSTALL.read_text(encoding='utf-8').split('\n## Steps\n')[1]
+    for steps in (readme.split('\n## Install\n')[1].split('\n## ')[0],
+                  guide.split('\n## Installing\n')[1].split('\n## ')[0],
+                  install.split('\n2. ', 1)[1].split('\n3. ', 1)[0]):
+        assert 'clone' in steps.casefold()
+        assert not re.search(r'\bzip\b|sinter\.py pack\b', steps, re.I)
+    updates = readme.split('\n## Updates\n')[1].split('\n## ')[0]
+    assert 'git -C' in updates and 'pull' in updates
+    assert 'UPDATING.md#update-from-a-zip' in updates
+
+
 REHEARSAL_PATH_RE = re.compile(r'(?<![\w-])rehearsal[/\\]')  # the dev-only kit folder; `sinter-rehearsal/` is the seam's
 
 

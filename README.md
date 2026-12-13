@@ -144,14 +144,11 @@ Claude Code on the web has no board.
 ## Install
 
 1. Install Git and Claude Code. The setup tells you if Python 3.10 or later is missing, and how to get it.
-2. Get Sinter in a folder you choose. Clone this repository there (`git clone <url> "<your folder>"`, where `<url>`
-   is this repository's link), or unpack a zip: GitHub's Download ZIP, or one made with `sinter.py pack`. The default
-   is `~/sinter` in your home folder; an AI agent doing this for you asks where first, by the rule in
-   "For an AI agent asked to install Sinter" above. A path with a space works. Keep the folder: Claude Code reads
-   the mods from it every time.
-3. Open Claude Code in the folder that holds `sinter.py`: in a terminal, `cd` into that folder and run `claude`; or open
-   the folder in VS Code and open the Claude panel. A zip can unpack one level down, such as `Sinter-main/Sinter-main/`
-   from GitHub's Download ZIP or `Sinter-<date>-<commit>/Sinter/` from `sinter.py pack`: open the inner folder.
+2. Choose a folder you can keep. The default is `~/sinter` in your home folder. An AI agent asks where first, following
+   "For an AI agent asked to install Sinter" above. Run `git clone <url> "<your folder>"` with this repository's link
+   in place of `<url>`. Keep the quotes around paths with spaces. Claude Code reads the mods here every time.
+3. Open Claude Code in the folder that holds `sinter.py`. In a terminal, `cd` into that folder and run `claude`.
+   In VS Code, open the folder and then the Claude panel.
 4. Say "set up Sinter on this machine". The session checks the machine first and changes nothing until you answer. It
    asks one thing at a time: where your projects live, VS Code, the mods (all recommended), which of Sinter's optional
    rules to keep (keeping all is recommended), and whether to contribute back to Sinter (off until you say yes; see
@@ -170,10 +167,14 @@ The same install step by step, for a machine with no session to run it or an AI 
 
 ## Updates
 
-Update a clone with `git -C "<sinter>" pull`, then `sinter.py install` and `sinter.py install --apply`. To update from
-a zip, rename the old Sinter folder away and unpack the new zip at the same path before you install. Each update backs
-up what it replaces and ends with `Check: pass` or `Check: FAIL`. [UPDATING.md](UPDATING.md) covers reloading changed
-mods, undoing an install, and how a release is proven on one machine before it reaches this repository.
+Update your clone with `git -C "<sinter>" pull`. In that folder, run `python sinter.py install` to review the plan,
+then `python sinter.py install --apply`. Use `python3` where your system requires it. Each update backs up what it
+replaces and ends with `Check: pass` or `Check: FAIL`. [UPDATING.md](UPDATING.md) covers reloading changed mods,
+undoing an install and how a release is proven on one machine before it reaches this repository.
+
+If your current install came from GitHub's Download ZIP or `sinter.py pack`, follow the
+[update steps for an existing archive](UPDATING.md#update-from-a-zip). Keep the folder containing `sinter.py` at
+the same path so Claude Code can still find the mods.
 
 ## Keeping a project private
 

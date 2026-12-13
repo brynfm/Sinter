@@ -31,7 +31,7 @@ Terms used on this page:
      Store alias, and possibly python.org's newer install manager).
    - Ubuntu and macOS have no `python` command (Ubuntu gets one from `python-is-python3`): type `python3` wherever this
      page says `python`.
-2. Clone Sinter or unpack its zip into a folder you choose. The README's rule and default for that folder apply.
+2. Clone Sinter into a folder you can keep. The [README](README.md#install) gives the folder rule and default.
 3. `python "<sinter>/sinter.py" install --machine <kind> --root "<folder>"` shows the plan and writes nothing. `<kind>`
    names one of Sinter's machine lists, and `<folder>` is your projects folder, which must exist. "Machine lists",
    below, also covers writing your own list and machines whose policy sandboxes Bash. Read the plan. The plan also
