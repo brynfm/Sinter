@@ -44,7 +44,7 @@ test('isolated project command has no shell, credential or arbitrary argument ch
     assert.throws(() => args('trusted.py', { ...action, action: 'plan', parent: bad }))
 })
 
-function fixture() {
+function fixture(selected = card) {
   const f = {
     alive: true, files: [file(parent)], input: 'oak', answers: ['Create Project'], calls: [], messages: [],
     requests: [], opened: [], notes: [], afterCreate: undefined, next: plan, result: created, choice: pick,
@@ -64,7 +64,7 @@ function fixture() {
     assert.equal(note, path.win32.join(plan.folder, plan.file))
     assert.equal(brief, plan.brief)
   }
-  f.run = () => prepare(v, () => f.alive, f.folder, f.choice, card, async request => {
+  f.run = () => prepare(v, () => f.alive, f.folder, f.choice, selected, async request => {
     f.requests.push(request)
     if (request.action === 'plan') return f.next
     f.afterCreate?.()
@@ -73,6 +73,73 @@ function fixture() {
   }, msg => f.messages.push(msg), (...args) => f.identity(...args), (...args) => f.verify(...args))
   return f
 }
+
+// Run the packaged client against the actual tool options and the existing stand-in review dialog.
+function pickerClient() {
+  const here = path.join(__dirname, '../resources/project')
+  const html = fs.readFileSync(path.join(here, 'index.html'), 'utf8')
+  const node = () => ({
+    children: [], value: '', previousElementSibling: {}, parentElement: {},
+    setAttribute() {}, focus() {}, querySelector() { return null },
+    append(...items) { this.children.push(...items) }, replaceChildren(...items) { this.children = items },
+    addEventListener(type, handler) { this[type] = handler },
+  })
+  const fields = Object.fromEntries([...html.matchAll(/ id="([^"]+)"/g)].map(m => [m[1], node()]))
+  const select = html.match(/<select id="tool"[^>]*>([\s\S]*?)<\/select>/)[1]
+  const options = [...select.matchAll(/<option([^>]*)>([^<]+)<\/option>/g)].map(([, attrs, textContent]) =>
+    ({ value: attrs.match(/value="([^"]+)"/)[1], selected: /\bselected\b/.test(attrs), textContent }))
+  fields.tool.value = (options.find(o => o.selected) || options[0]).value
+  Object.defineProperty(fields.tool, 'selectedOptions', { get: () => options.filter(o => o.value === fields.tool.value) })
+  const messages = [], window = node()
+  require('node:vm').runInNewContext(fs.readFileSync(path.join(here, 'client.js'), 'utf8'), {
+    document: { getElementById: id => fields[id], createElement: node, createElementNS: node },
+    window, matchMedia: node, acquireVsCodeApi: () => ({ postMessage: m => messages.push(structuredClone(m)) }),
+  })
+  assert.deepEqual(messages.shift(), { kind: 'ready' })
+  return { fields, messages, send: data => window.message({ data }) }
+}
+
+test('Game starts at Choose later and submits the visible choice across template switches', async () => {
+  const game = { ...card, id: 'game', label: 'Game', group: 'Game', stack: '', focus: '', first: '', roles: [], skills: [] }
+  const website = { ...game, ...card, group: 'Web' }
+  const core = ['Coordinator', 'Security', 'Backup', 'Tests']
+  for (const [steps, target, choice] of [
+    [[], game, 'choose'], [[website], website, 'choose'],
+    [['codex', website, game], game, 'codex'], [['codex', website, 'choose', game], game, 'choose'],
+  ]) {
+    const { fields, messages, send } = pickerClient()
+    const templates = [website, game]
+    send({ kind: 'state', revision: 'rev', core, review: core.slice(1).map(role => ({ role, when: 'Later' })),
+      skills: [], warning: '', templates })
+    const select = card => fields.choices.children[templates.indexOf(card)].click()
+    select(game)
+    assert.equal(fields.title.textContent, 'Game')
+    assert.equal(fields.tool.selectedOptions[0].textContent, 'Choose later')
+    assert.equal(fields.tool.value, 'choose')
+    fields.name.value = 'oak'
+    for (const step of steps) {
+      if (typeof step === 'string') {
+        fields.tool.value = step
+        fields.tool.change?.()
+      } else select(step)
+    }
+    assert.equal(fields.title.textContent, target.label)
+    assert.equal(fields.tool.value, choice)
+    assert.equal(fields.next.disabled, false)
+    fields.next.click()
+    assert.deepEqual(messages, [{ ...pick, template: target.id, coordinator: choice }])
+    const f = fixture(target)
+    f.choice = messages[0]
+    f.next = { ...plan, template: target, coordinator: choice }
+    f.result = { ...created, template: target, coordinator: choice }
+    assert.equal(await f.run(), true)
+    assert.deepEqual(f.requests.map(r => [r.action, r.template, r.coordinator]),
+      [['plan', target.id, choice], ['create', target.id, choice]])
+    send(f.messages[0])
+    assert.equal(fields.instruction.textContent, choice === 'choose'
+      ? 'Open one Coordinator chat for this project.' : 'Open one Coordinator chat in Codex for this project.')
+  }
+})
 
 test('review, native confirmation and opening a new window are three distinct decisions', async () => {
   const f = fixture()

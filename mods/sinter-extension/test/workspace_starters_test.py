@@ -160,6 +160,20 @@ class Menu(unittest.TestCase):
         self.assertIn(self.kit.PROMPT, self.run_menu())
         self.assertEqual(self.calls[-1].coordinator, "choose")
 
+    def test_game_requires_a_coordinator_choice_and_enter_cancels(self):
+        cards, _ = self.kit.catalog(os.environ)
+        game = str(next(i for i, card in enumerate(cards, 1) if card.id == "game"))
+        prompts = []
+        self.assertIn("Cancelled.", self.run_menu([game, ""], before=prompts.append))
+        self.assertEqual([p.strip() for p in prompts], ["Template number", "Preference number"])
+        self.assertEqual([a.template for a in self.calls], [None])
+        for choice in ("choose", "codex"):
+            number = str(list(self.kit.HARNESS).index(choice) + 1)
+            self.run_menu([game, number, *self.steps[2:4], ""])
+            self.assertEqual((self.calls[-1].template, self.calls[-1].coordinator), ("game", choice))
+        self.assertFalse(any(a.apply for a in self.calls))
+        self.assertFalse(self.dest.exists())
+
     def test_cancel_at_every_prompt(self):
         for i in range(5):
             for cancel in ("", "Back"):

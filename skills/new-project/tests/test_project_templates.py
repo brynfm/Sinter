@@ -95,6 +95,24 @@ def volume():
         pytest.skip('Preview and creation require a supported local filesystem.')
 
 
+def test_game_cli_omitted_coordinator_stays_choose(fixture, capsys, monkeypatch):
+    volume()
+
+    def cli(*words):
+        assert kit.main([*words, '--json']) == 0
+        return json.loads(capsys.readouterr().out)
+
+    args = ['game', '--name', 'ridge', '--parent', str(fixture)]
+    plan = cli(*args)
+    assert plan['coordinator'] == 'choose'
+    assert 'Coordinator preference `choose`' in plan['brief']
+    assert cli(*args, '--coordinator', 'choose')['token'] == plan['token']
+    assert cli(*args, '--apply', plan['token'])['coordinator'] == 'choose'
+    monkeypatch.chdir(fixture / 'ridge')
+    checked = cli('--inspect')
+    assert (checked['action'], checked['template']['id'], checked['coordinator']) == ('verified', 'game', 'choose')
+
+
 @pytest.mark.parametrize('template', [c.id for c in (kit.EMPTY, *kit.PRESETS)])
 def test_every_template_is_a_single_verifiable_handoff(fixture, template):
     volume()
