@@ -147,6 +147,9 @@ elif key == 'old_apply_remove':
 
 
 def git(cwd: Path, *args: str, env: dict, identity: dict | None = None) -> str:
+    # No inherited hooks or sample files in the checkout and bare repositories copied for every test.
+    if args and args[0] == 'init':
+        args = ('init', '--template=', *args[1:])
     ran = subprocess.run(['git', *args], cwd=cwd, env={**env, **(identity or {})}, capture_output=True, text=True)
     assert ran.returncode == 0, f'git {args}: {ran.stderr}'
     return ran.stdout.strip()

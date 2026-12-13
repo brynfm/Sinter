@@ -83,6 +83,20 @@ def confine(tmp_path, monkeypatch):
     return home
 
 
+def test_fake_init_ignores_ambient_template(tmp_path):
+    template = tmp_path / 'outside template'
+    template.mkdir()
+    (template / 'outside-marker').touch()
+    env = {**os.environ, 'GIT_TEMPLATE_DIR': str(template)}
+
+    git(tmp_path, 'init', '-q', 'checkout', env=env)
+    git(tmp_path, 'init', '-q', '--bare', 'remote.git', env=env)
+
+    for repo in (tmp_path / 'checkout' / '.git', tmp_path / 'remote.git'):
+        assert (repo / 'HEAD').is_file()
+        assert not (repo / 'outside-marker').exists()
+
+
 @pytest.fixture(scope='module')
 def templates(tmp_path_factory):
     """Built once per module (git is slow on Windows); each test copies one. Own env: no user or system git config."""
@@ -369,7 +383,9 @@ def sessions_db(checkout: Path, *names: str | None) -> Path:
     project."""
     path = checkout / '.claude' / 'session-roles' / 'sessions.db'
     path.parent.mkdir(parents=True)
-    with open(checkout / '.git' / 'info' / 'exclude', 'a', encoding='utf-8') as handle:
+    info = checkout / '.git' / 'info'
+    info.mkdir(exist_ok=True)
+    with open(info / 'exclude', 'a', encoding='utf-8') as handle:
         handle.write('/.claude/session-roles/\n')
     db = sqlite3.connect(path)
     db.execute('CREATE TABLE sessions (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)')
