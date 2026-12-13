@@ -78,13 +78,13 @@ class TestWorkspace(unittest.TestCase):
         other = json.loads(self.call("status", cwd=child))
         self.assertNotEqual(other["project"], token)
         self.assertIsNone(other["board"])
-        for op in (["board"], ["status"], ["launch", "pi"], ["menu"]):
+        for op in (["board"], ["status"], ["launch", "pi"], ["menu"], ["capacity"]):
             self.call(*op, "--bound", token, cwd=child, status=2)
         self.call("status", "--bound", "", status=2)
         self.call("status", "--bound", "x" * 64, status=2)
 
     def test_never_takes_session_id_prompt_untrusted_executable_or_redirected_start(self):
-        cases = (["launch", "pi", "forged"], ["launch", "pi", "--prompt", "something"],
+        cases = (["capacity"], ["capacity", "--path", ".."], ["launch", "pi", "forged"], ["launch", "pi", "--prompt", "something"],
                  ["launch", "codex", "--resume", "last"], ["launch", "../agent"], ["launch", "cmd"],
                  ["launch", "pi"], ["menu"], ["launch", "claude", "--res"], ["board", "--project", ".."])
         for args in cases:

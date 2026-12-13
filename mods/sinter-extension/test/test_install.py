@@ -29,6 +29,8 @@ VSIX = '{http://schemas.microsoft.com/developer/vsx-schema/2011}'
 WORKSPACE_FILES = ['workspace.js', 'roleControls.js', 'workspace/start.py', 'workspace/tools.py', 'workspaceRuntime.js',
                    'workspace/board_viewer/live.py',
                    'workspace/connectors.py', 'workspace/connection_plan.py', 'connections.js',
+                   'workspace/sinter_capacity.py', 'workspace/sinter_capacity_read.py',
+                   'workspace/sinter_capacity_report.py', 'workspace/apu-families.json',
                    'workspace/machine.py', 'machine.js', 'resources/machine/index.html',
                    'resources/machine/client.js', 'resources/machine/machine.css',
                    'resources/connections/index.html', 'resources/connections/client.js', 'resources/connections/connections.css',

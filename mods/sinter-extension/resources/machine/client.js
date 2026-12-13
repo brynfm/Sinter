@@ -34,6 +34,68 @@
   const ram = row => row.freeMiB === null ? 'Unavailable' : memory(row.freeMiB)
   const value = row => metric === 'cpu' ? row.cpu : row.freeMiB
 
+  const capacity = $('capacity')
+  const vendors = { nvidia: 'NVIDIA', amd: 'AMD', intel: 'Intel', apple: 'Apple', other: 'Other' }
+  const fields = ['ramMiB', 'freeMiB', 'commitFreeMiB', 'diskMiB', 'diskFreeMiB', 'memory', 'capacityMiB', 'gpus', 'fit']
+  const exact = (x, keys) => x !== null && typeof x === 'object' && !Array.isArray(x) &&
+    Object.keys(x).length === keys.length && keys.every(k => Object.hasOwn(x, k))
+  const pair = (total, free) => (total === null || int(total, 1, 2 ** 40)) &&
+    (free === null || (total !== null && int(free, 0, total)))
+
+  function validCapacity(c) {
+    if (!exact(c, fields) || c.fit !== 'unmeasured' || !pair(c.ramMiB, c.freeMiB) ||
+        !pair(c.diskMiB, c.diskFreeMiB) || !(c.commitFreeMiB === null || int(c.commitFreeMiB, 0, 2 ** 40))) return false
+    if (!['unknown', 'unified', 'dedicated'].includes(c.memory) || !pair(c.capacityMiB, null) ||
+        (c.memory === 'unknown') !== (c.capacityMiB === null) ||
+        (c.memory === 'unified' && c.capacityMiB !== c.ramMiB)) return false
+    if (c.gpus === null) return c.memory !== 'dedicated'
+    if (!Array.isArray(c.gpus) || c.gpus.length > 16) return false
+    for (const card of c.gpus) {
+      if (!exact(card, ['vendor', 'totalMiB', 'freeMiB']) || typeof card.vendor !== 'string' ||
+          !Object.hasOwn(vendors, card.vendor) || !pair(card.totalMiB, card.freeMiB)) return false
+    }
+    if (c.memory === 'dedicated') {
+      const cards = c.gpus.filter(card => card.vendor === 'nvidia')
+      const pool = cards.length ? cards : c.gpus
+      if (!pool.length || pool.some(card => card.totalMiB === null) ||
+          Math.max(...pool.map(card => card.totalMiB)) !== c.capacityMiB) return false
+    }
+    return true
+  }
+
+  const amount = (total, free) => total === null ? 'Unknown' : free === null
+    ? memory(total) + ' total' : memory(free) + ' free of ' + memory(total)
+
+  function fact(group, label, value) {
+    const term = document.createElement('dt')
+    const description = document.createElement('dd')
+    term.textContent = label
+    description.textContent = value
+    $(group).append(term, description)
+  }
+
+  // Keep the one-time snapshot separate from the history and its timestamps.
+  let snapshotStatus = 'Check memory, graphics and system disk space once.'
+  function snapshot(c) {
+    $('system').replaceChildren()
+    $('graphics').replaceChildren()
+    $('capacity-result').hidden = !validCapacity(c)
+    if ($('capacity-result').hidden) {
+      snapshotStatus = 'Hardware snapshot unavailable. Try again.'
+      return
+    }
+    snapshotStatus = 'Model fit is unmeasured. Check again to update these figures.'
+    fact('system', 'Physical RAM', amount(c.ramMiB, c.freeMiB))
+    if (c.commitFreeMiB !== null) fact('system', 'Windows commit', memory(c.commitFreeMiB) + ' available')
+    fact('system', 'System disk', amount(c.diskMiB, c.diskFreeMiB))
+    if (c.memory === 'unified') fact('graphics', 'Unified memory', memory(c.capacityMiB) + ' shared RAM')
+    else if (c.memory === 'dedicated') fact('graphics', 'GPU capacity', memory(c.capacityMiB) + ' dedicated')
+    else fact('graphics', 'Graphics memory', 'Unknown')
+    if (!c.gpus?.length) fact('graphics', 'GPUs', c.gpus === null ? 'Unknown' : 'None reported')
+    else for (const card of c.gpus)
+      fact('graphics', vendors[card.vendor] + ' GPU', amount(card.totalMiB, card.freeMiB))
+  }
+
   function rect(cls, x, y, w, h) {
     const r = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
     for (const [key, n] of Object.entries({ x, y, width: w, height: h })) r.setAttribute(key, String(n))
@@ -111,6 +173,11 @@
     warming = ok && data.warming
     const last = samples.at(-1)
     watching = !!last && data.remaining !== undefined
+    if (data.remaining === undefined && Object.hasOwn(data, 'capacity')) snapshot(data.capacity)
+    capacity.disabled = revision < 1 || data.remaining !== undefined
+    const status = watching ? 'Stop watching to check hardware.' +
+      ($('capacity-result').hidden ? '' : ' The snapshot stays fixed. Model fit is unmeasured.') : snapshotStatus
+    if ($('capacity-status').textContent !== status) $('capacity-status').textContent = status
     $('watch').textContent = watching ? 'Stop watching' : 'Watch 10 min'
     $('watch').setAttribute('aria-pressed', String(watching))
     $('watch').disabled = !last
@@ -154,7 +221,16 @@
   }
   cursor.onpointermove = e => { if (cursor.hasPointerCapture(e.pointerId)) point(e) }
   $('watch').onclick = () => {
-    if (revision >= 0 && samples.length) host.postMessage({ kind: watching ? 'stop' : 'watch', revision })
+    if (revision >= 0 && samples.length) {
+      capacity.disabled = true
+      host.postMessage({ kind: watching ? 'stop' : 'watch', revision })
+    }
+  }
+  capacity.onclick = () => {
+    if (capacity.disabled || watching || revision < 1) return
+    capacity.disabled = true
+    $('capacity-status').textContent = 'Checking hardware…'
+    host.postMessage({ kind: 'capacity', revision })
   }
   $('refresh').onclick = () => {
     if (watching) return

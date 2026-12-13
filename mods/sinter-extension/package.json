@@ -3,7 +3,7 @@
   "displayName": "Sinter",
   "description": "Local Windows sessions for Pi, Claude Code, Codex and Antigravity, a project workspace, the coordinator's session board and Sinter colour themes.",
   "publisher": "sinter",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "private": true,
   "license": "Apache-2.0",
   "icon": "resources/necks.png",

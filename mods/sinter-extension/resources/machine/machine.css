@@ -28,7 +28,7 @@ button:disabled { cursor: default; color: var(--vscode-disabledForeground, var(-
 #watch[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: var(--surface) }
 #refresh { gap: 6px }
 #refresh svg { width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.7; fill: none; stroke-linecap: round; stroke-linejoin: round }
-.muted, #stamp, #hint, footer, time { color: var(--muted); font-size: .94em; font-weight: 400 }
+.muted, #stamp, #hint, time { color: var(--muted); font-size: .94em; font-weight: 400 }
 #stamp { margin: 7px 0 15px }
 #metrics { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0,1fr)) }
 #metrics button { background: var(--surface); text-align: left; padding: 15px 18px; display: grid; grid-template-rows: auto 1fr auto; gap: 2px }
@@ -52,7 +52,17 @@ strong.note { font-size: 1.14em; letter-spacing: 0 }
 .track:focus-within { outline: 2px solid var(--vscode-focusBorder, currentColor); outline-offset: 3px }
 #reading { margin-top: 12px; padding-block: 10px; border-block: 1px solid var(--line); flex-wrap: wrap }
 time { margin-right: auto }
-footer { margin-top: 13px }
+#scope { margin-top: 13px }
+#hardware { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line) }
+#capacity-status { margin-top: 4px }
+#hardware:has(#capacity-result:not([hidden])) #capacity-status { color: var(--fg) }
+#capacity-result { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 26px; margin-top: 12px }
+#hardware dl { margin: 0; display: grid; gap: 6px 12px; grid-template-columns: auto 1fr; align-content: start }
+#hardware dt { color: var(--muted) }
+#hardware dd { margin: 0; font-weight: 500; text-align: end }
+@media (max-width: 800px) {
+  #capacity-result { grid-template-columns: 1fr }
+}
 @media (max-width: 520px) {
   main { padding: 14px 12px }
   h1 { font-size: 1.45em }
@@ -62,6 +72,11 @@ footer { margin-top: 13px }
   #reading time { width: 100% }
   #reading { gap: 4px 12px }
   .track { height: 135px }
+}
+@media (max-width: 375px) {
+  #hardware .line { gap: 8px }
+  #capacity { padding-inline: 7px }
+  #hardware dl { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 8px }
 }
 @media (forced-colors: active) {
   button[aria-pressed=true] { border-color: Highlight; text-decoration: underline }

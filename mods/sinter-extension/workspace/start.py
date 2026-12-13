@@ -28,6 +28,7 @@ import tools  # noqa: E402
 import connection_plan  # noqa: E402
 import connectors  # noqa: E402
 import machine  # noqa: E402
+import sinter_capacity_report  # noqa: E402
 from board_viewer import cli, live, snapshot  # noqa: E402
 
 
@@ -252,7 +253,7 @@ def options(argv):
     parser = Parser(prog="sinter-workspace", allow_abbrev=False,
                     description="Open local sessions or a native agent in this project.")
     commands = parser.add_subparsers(dest="action")
-    for action in ("status", "board", "launch", "menu", "doctor", "binding", "database-binding", "connections", "machine"):
+    for action in ("status", "board", "launch", "menu", "doctor", "binding", "database-binding", "connections", "machine", "capacity"):
         p = commands.add_parser(action, allow_abbrev=False)
         p.add_argument("--bound", help=argparse.SUPPRESS)
         if action == "database-binding":
@@ -289,9 +290,9 @@ def main(argv=None):
         match(root, token)
         print(pin)
         return 0
-    if args.action == "machine":
+    if args.action in ("machine", "capacity"):
         require(args.bound)
-        row = machine.sample()
+        row = machine.sample() if args.action == "machine" else sinter_capacity_report.snapshot()
         match(root, token)
         print(json.dumps(row, allow_nan=False, separators=(",", ":")))
         return 0

@@ -3,7 +3,7 @@
 const {test} = require('node:test')
 const assert = require('node:assert/strict')
 const path = require('node:path')
-const {machineArgs, parseReading} = require('../workspaceRuntime.js')
+const {machineArgs, parseReading, capacityArgs, parseCapacity} = require('../workspaceRuntime.js')
 const {machine} = require('../machine.js')
 const project = 'b'.repeat(64)
 const sample = {t: 1893456000, cpu: 14.5, totalMiB: 8192, freeMiB: 512}
@@ -50,7 +50,14 @@ function fixture() {
       f.panels.push(p)
       return p
     }}}
-  const client = {machine: async (bound, signal, pin) => {
+  f.checks = []
+  const client = {capacity: async (bound, signal, pin) => {
+    assert.equal(bound, folder)
+    assert.equal(pin, project)
+    f.checks.push(signal)
+    if (f.failCheck) throw new Error('private details')
+    return f.checkResult ?? inventory
+  }, machine: async (bound, signal, pin) => {
     assert.equal(bound, folder)
     assert.equal(pin, project)
     f.calls.push(signal)
@@ -282,4 +289,132 @@ test('normal watch stops on the deadline and retains recent samples for comparis
   assert.equal(f.messages.at(-1).samples.length,40)
   assert.equal(f.messages.at(-1).remaining,undefined)
   f.close()
+})
+
+const inventory = {
+  ramMiB: 16384, freeMiB: 4096, commitFreeMiB: 24576, diskMiB: 512000, diskFreeMiB: 452000,
+  memory: 'dedicated', capacityMiB: 8192, gpus: [{vendor: 'nvidia', totalMiB: 8192, freeMiB: null}], fit: 'unmeasured',
+}
+
+test('capacity accepts only the fixed, nonidentifying hardware report', () => {
+  assert.deepEqual(capacityArgs(project), ['capacity', '--bound', project])
+  for (const token of ['', 'x', project + '0', '../other', '--help']) assert.throws(() => capacityArgs(token))
+  const read = delta => parseCapacity(JSON.stringify({...inventory, ...delta}))
+  const gpu = inventory.gpus[0]
+  const empty = {memory: 'unknown', capacityMiB: null}
+  for (const delta of [{}, {gpus: [gpu, gpu]}, {gpus: [], ...empty}, {gpus: null, ...empty},
+    {memory: 'unified', capacityMiB: inventory.ramMiB, gpus: []},
+    {gpus: [gpu, {vendor: 'other', totalMiB: null, freeMiB: null}]},
+    {ramMiB: null, freeMiB: null, diskMiB: null, diskFreeMiB: null, commitFreeMiB: null},
+    {freeMiB: 0, diskFreeMiB: 0, commitFreeMiB: 0, gpus: [{...gpu, freeMiB: 0}]}]) {
+    assert.deepEqual(read(delta), {...inventory, ...delta})
+  }
+  for (const delta of [{name: 'private'}, {freeMiB: 999999}, {ramMiB: -1}, {ramMiB: null},
+    {ramMiB: 2 ** 40 + 1}, {freeMiB: 2.5}, {commitFreeMiB: true}, {diskFreeMiB: 1000000}, {diskMiB: 0},
+    {diskFreeMiB: undefined}, {capacityMiB: 0}, {fit: 'yes'}, {memory: 'unified'}, {memory: 'unknown'},
+    {memory: 'other'}, {gpus: 'unknown'}, {gpus: null}, {gpus: []}, {gpus: [null]}, {gpus: Array(17).fill(gpu)},
+    {gpus: [gpu, gpu], capacityMiB: 16384}, {gpus: [{...gpu, serial: 'id'}]}, {gpus: [{...gpu, vendor: 'host'}]},
+    {gpus: [{...gpu, freeMiB: 99999}]}, {gpus: [{...gpu, freeMiB: -2}]},
+    {gpus: [{vendor: 'other', totalMiB: null, freeMiB: 0}], ...empty}]) {
+    assert.throws(() => read(delta))
+  }
+  for (const raw of ['{}', '[]', 'null', '{', '5', '']) assert.throws(() => parseCapacity(raw))
+})
+
+test('capacity only on an explicit current request, kept apart from readings', async () => {
+  const f = fixture()
+  f.show()
+  const ask = revision => f.send({kind: 'capacity', revision})
+  await ask(0)
+  await f.ready()
+  assert.equal('capacity' in f.messages.at(-1), false)
+  await f.send({kind: 'capacity', revision: 1, args: 'extra'})
+  await ask(99)
+  assert.equal(f.checks.length, 0)
+  await ask(1)
+  assert.deepEqual(f.messages.at(-1).capacity, inventory)
+  assert.equal(f.calls.length, 1)
+  assert.equal(f.messages.at(-1).samples.length, 1)
+  await f.refresh()
+  assert.deepEqual(f.messages.at(-1).capacity, inventory)
+  assert.equal(f.checks.length, 1)
+  await ask(1)
+  assert.equal(f.checks.length, 1)
+  f.failCheck = true
+  await ask(f.messages.at(-1).revision)
+  assert.equal(f.messages.at(-1).capacity, null)
+  assert.equal(f.messages.at(-1).samples.length, 1)
+  assert(!JSON.stringify(f.messages).includes('private'))
+  f.close()
+  f.show()
+  await f.ready()
+  assert.equal('capacity' in f.messages.at(-1), false)
+})
+
+test('watch, hidden panels and suspended bindings cannot trigger capacity checks', async t => {
+  clock(t)
+  const f = fixture()
+  f.show()
+  await f.ready()
+  await f.send({kind: 'watch', revision: 1})
+  await f.send({kind: 'capacity', revision: f.messages.at(-1).revision})
+  await f.send({kind: 'stop', revision: 1})
+  f.panels[0].visible = false
+  f.panels[0].view()
+  await f.send({kind: 'capacity', revision: f.messages.at(-1).revision})
+  f.panels[0].visible = true
+  f.valid = false
+  await f.send({kind: 'capacity', revision: f.messages.at(-1).revision})
+  assert.equal(f.checks.length, 0)
+})
+
+test('late capacity results stay discarded after hide, disposal and project changes', async () => {
+  for (const outcome of ['hide', 'close', 'switch']) {
+    const f = fixture()
+    f.show()
+    await f.ready()
+    f.checkResult = new Promise(resolve => { f.accept = resolve })
+    await f.send({kind: 'capacity', revision: 1})
+    await f.send({kind: 'capacity', revision: 1})
+    assert.equal(f.checks.length, 1)
+    if (outcome === 'hide') {
+      f.panels[0].visible = false
+      f.panels[0].view()
+    } else if (outcome === 'close') f.close()
+    else f.valid = false
+    f.accept(inventory)
+    await turn()
+    if (outcome !== 'switch') assert(f.checks[0].aborted)
+    assert(f.messages.every(row => !('capacity' in row)))
+  }
+})
+
+test('revealing the panel releases a hidden or interrupted request without sampling again', async () => {
+  for (const early of [true, false]) {
+    const f = fixture()
+    f.show()
+    await f.ready()
+    const p = f.panels[0]
+    f.checkResult = new Promise(resolve => { f.accept = resolve })
+    if (early) await f.send({kind: 'capacity', revision: 1})
+    f.loss = 'false'
+    p.visible = false
+    p.view()
+    if (!early) await f.send({kind: 'capacity', revision: 1})
+    assert.equal(f.messages.length, 1)
+    f.loss = undefined
+    p.visible = true
+    p.view()
+    await turn()
+    assert.equal(f.messages.length, 2)
+    assert(f.messages.at(-1).revision > 1)
+    assert.equal(f.checks.length, Number(early))
+    assert.equal(f.calls.length, 1)
+    f.accept(inventory)
+    await turn()
+    assert(!('capacity' in f.messages.at(-1)))
+    await f.send({kind: 'capacity', revision: f.messages.at(-1).revision})
+    assert.deepEqual(f.messages.at(-1).capacity, inventory)
+    f.close()
+  }
 })

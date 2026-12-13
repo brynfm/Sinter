@@ -19,6 +19,7 @@
     python sinter.py packs                      is each third-party/ copy still its source's current text?
     python sinter.py pack [--out DIR]           a zip of Sinter for a colleague (no docs, no tests), with VERSION
     python sinter.py chat-pack [--out DIR]      Sinter's skills for Claude chat: a plugin zip, skill zips, instructions
+    python sinter.py hardware [--json]         read local capacity once, without testing or installing a model
     python sinter.py doctor --json              read-only survey of this machine before any install
     python sinter.py migrate [--apply] [--rehearse DIR]   an old install's state and settings to the new names;
                                               plan first (--rollback, --end, --clean, --verify: its undo and close)
@@ -207,6 +208,8 @@ def build_parser(sinter_dir=HERE) -> argparse.ArgumentParser:
         '--out', help="the zip's folder (default: the Sinter folder's parent)")
     sub.add_parser('chat-pack', help="Sinter's skills for Claude chat (claude.ai web and desktop)").add_argument(
         '--out', help="where its folder goes (default: the Sinter folder's parent)")
+    sub.add_parser('hardware', help='read local hardware capacity once').add_argument(
+        '--json', action='store_true', help='print the readings as one JSON object')
     sub.add_parser('doctor', help='read-only survey of this machine before any install').add_argument(
         '--json', action='store_true', help='the only output: one JSON object')
     window = sub.add_parser('account-window', help='the shortcut line for a second Claude account (INSTALL.md)')
@@ -253,6 +256,19 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     args = build_parser(sinter_dir=sinter_dir).parse_args(argv)
     now = now or datetime.now()
+
+    if args.command == 'hardware':  # local readings only, no machine configuration or project database
+        workspace = HERE / 'mods' / 'sinter-extension' / 'workspace'
+        sys.path.insert(0, str(workspace))
+        try:
+            import sinter_capacity_report
+            print(sinter_capacity_report.render(as_json=args.json))
+        except (ImportError, ValueError, OSError, RuntimeError):
+            print('Hardware check unavailable.', file=sys.stderr)
+            return 1
+        finally:
+            sys.path.pop(0)
+        return 0
 
     if args.command == 'doctor':  # before any install: never _context, never the record's refusals
         try:

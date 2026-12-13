@@ -50,7 +50,18 @@
         <div id="reading"><time id="when"></time><span id="load"></span><span id="available"></span></div>
       </div>
     </section>
-    <footer id="scope">Local readings only. Watch checks every 15 seconds for up to 10 minutes. Hiding the panel stops it. Closing clears the chart.</footer>
+    <p id="scope" class="muted">Local readings only. Watch checks every 15 seconds for up to 10 minutes. Hiding the panel stops it. Closing clears the chart.</p>
+    <section id="hardware" aria-labelledby="hardware-title">
+      <div class="line">
+        <h2 id="hardware-title">Hardware snapshot</h2>
+        <button id="capacity" aria-describedby="capacity-status" aria-controls="capacity-result" disabled>Check hardware</button>
+      </div>
+      <p id="capacity-status" class="muted" role="status">Check memory, graphics and system disk space once.</p>
+      <div id="capacity-result" hidden>
+        <dl id="system"></dl>
+        <dl id="graphics"></dl>
+      </div>
+    </section>
   </main>
 </body>
 </html>

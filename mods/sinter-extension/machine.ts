@@ -2,7 +2,7 @@
 'use strict'
 
 import type * as vs from 'vscode'
-import type { Runtime, Folder, Reading } from './workspaceRuntime'
+import type { Runtime, Folder, Reading, Capacity } from './workspaceRuntime'
 
 type Render = (host: typeof vs, web: vs.Webview, assets: vs.Uri, style: string) => string
 
@@ -34,6 +34,8 @@ function machine(v: typeof vs, context: vs.ExtensionContext, client: Runtime,
       return false
     }
     let samples: Reading[] = [], revision = 0
+    let capacity: Capacity | null | undefined
+    let inspecting = false
     let watch: { start: number; remaining: number; timer?: ReturnType<typeof setTimeout> } | undefined
     function stop() {
       if (!watch) return
@@ -53,6 +55,7 @@ function machine(v: typeof vs, context: vs.ExtensionContext, client: Runtime,
         void next.webview.postMessage({
           kind: 'machine', revision: ++revision, warming: false, samples,
           ...(run ? { remaining: run.remaining } : {}),
+          ...(capacity !== undefined ? { capacity } : {}),
         }).then(ok => { if (!ok) lost() }, lost)
       } catch {
         lost()
@@ -97,8 +100,42 @@ function machine(v: typeof vs, context: vs.ExtensionContext, client: Runtime,
       schedule()
       post()
     }
+    async function inspect() {
+      const guard = new AbortController()
+      active = guard
+      inspecting = true
+      try {
+        const result = await client.capacity(bound, guard.signal, project)
+        if (active !== guard || !valid()) return
+        capacity = result
+      } catch {
+        if (active !== guard || !valid()) return
+        capacity = null
+      } finally {
+        if (active === guard) {
+          active = undefined
+          inspecting = false
+        }
+      }
+      post()
+    }
+    let hidden = !next.visible
     const visibility = next.onDidChangeViewState(() => {
-      if (panel !== next || !watch || next.visible) return
+      if (panel !== next) return
+      if (next.visible) {
+        // A message sent while hidden may be lost. Restore controls without a new reading.
+        const returning = hidden
+        hidden = false
+        if (returning && revision && !active) post()
+        return
+      }
+      hidden = true
+      if (!watch && !inspecting) return
+      if (inspecting) {
+        active?.abort()
+        active = undefined
+        inspecting = false
+      }
       stop()
       post()
     })
@@ -114,7 +151,7 @@ function machine(v: typeof vs, context: vs.ExtensionContext, client: Runtime,
       }
       if (active) return
       if (msg.kind === 'ready' && count === 1) return revision ? post() : void refresh()
-      if ((msg.kind !== 'refresh' && msg.kind !== 'watch') || count !== 2 || !revision) return
+      if ((msg.kind !== 'refresh' && msg.kind !== 'watch' && msg.kind !== 'capacity') || count !== 2 || !revision) return
       // VS Code can drop a post to a hidden webview. Redeliver the cached
       // reading on its next click rather than leaving Refresh out of sync.
       if (msg.revision !== revision) {
@@ -123,6 +160,10 @@ function machine(v: typeof vs, context: vs.ExtensionContext, client: Runtime,
         return
       }
       if (watch) return post()
+      if (msg.kind === 'capacity') {
+        if (next.visible) void inspect()
+        return
+      }
       if (msg.kind === 'watch') {
         if (!next.visible || !samples.length) return
         watch = { start: Date.now(), remaining: 40 }
@@ -138,6 +179,7 @@ function machine(v: typeof vs, context: vs.ExtensionContext, client: Runtime,
       visibility.dispose()
       handler.dispose()
       samples = []
+      capacity = undefined
       if (panel === next) {
         active?.abort()
         panel = active = identity = undefined

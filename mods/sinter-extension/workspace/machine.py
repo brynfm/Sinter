@@ -3,6 +3,8 @@ import ctypes
 import sys
 import time
 
+import sinter_capacity_report
+
 
 class _MemoryStatus(ctypes.Structure):
     # MEMORYSTATUSEX. Only the first two 64-bit fields describe physical RAM.
@@ -144,13 +146,20 @@ def menu(check):
             row = sample()
             verify()
             remember(row)
+        elif choice == "c":
+            try:
+                report = sinter_capacity_report.render()
+            except (OSError, ValueError, RuntimeError):
+                report = "Hardware check unavailable."
+            verify()
+            print("\n" + report)
         print("\nMachine  /  newest first  /  RAM available / total")
         for reading in history if choice == "h" else history[:6]:
             print(_line(reading))
         while True:
-            choice = input("\nR Refresh   Q Back   W Watch 10 min   H History  ").strip().lower()
+            choice = input("\nR Refresh   Q Back   W Watch 10 min   H History   C Capacity  ").strip().lower()
             verify()
             if choice == "q":
                 return
-            if choice in ("r", "w", "h"):
+            if choice in ("r", "w", "h", "c"):
                 break

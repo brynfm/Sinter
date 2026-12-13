@@ -22,12 +22,12 @@ function page() {
   const sent = []
   let handler
   vm.runInNewContext(script, {
-    document: { getElementById: get, createElementNS: () => new Node() },
+    document: { getElementById: get, createElement: () => new Node(), createElementNS: () => new Node() },
     window: { addEventListener(type, cb) { if (type === 'message') handler = cb } },
     acquireVsCodeApi: () => ({ postMessage: m => sent.push(structuredClone(m)) }),
   })
-  return { sent, get, send: (samples, revision = 1, warming = false, remaining = undefined) =>
-    handler({ data: { kind: 'machine', samples, warming, revision, remaining } }) }
+  return { sent, get, send: (samples, revision = 1, warming = false, remaining = undefined, extras = {}) =>
+    handler({ data: { kind: 'machine', samples, warming, revision, remaining, ...extras } }) }
 }
 const row = { t: 172800, cpu: 35.5, totalMiB: 32768, freeMiB: 10240 }
 
@@ -121,4 +121,72 @@ test('watch is opt-in, follows the current host state and keeps a selected histo
   send([row],5,false,1000)
   assert.equal(get('watch').disabled,true)
   assert.equal(get('metrics').hidden,true)
+})
+
+const capacity = {
+  ramMiB: 16384, freeMiB: 1024, commitFreeMiB: 40960, diskMiB: 409600, diskFreeMiB: 102400,
+  gpus: [{vendor: 'nvidia', totalMiB: 8192, freeMiB: null}, {vendor: 'intel', totalMiB: null, freeMiB: null}],
+  memory: 'dedicated', capacityMiB: 8192, fit: 'unmeasured',
+}
+
+test('a snapshot is a separate explicit request and never tracks Watch or Refresh', () => {
+  const {get, sent, send} = page()
+  const button = get('capacity')
+  button.onclick()
+  assert.deepEqual(sent, [{kind: 'ready'}])
+  send([row], 1)
+  button.onclick()
+  button.onclick()
+  assert.deepEqual(sent.slice(1), [{kind: 'capacity', revision: 1}])
+  assert(button.disabled)
+  send([row], 2, false, undefined, {capacity})
+  assert(!button.disabled && !get('capacity-result').hidden)
+  const summary = id => get(id).children.map(n => n.textContent).join(' / ')
+  assert.match(summary('system'), /1 GiB free of 16 GiB.*40 GiB available.*100 GiB free of 400 GiB/)
+  assert.match(summary('graphics'), /8 GiB dedicated.*NVIDIA GPU.*8 GiB total.*Intel GPU.*Unknown/)
+  assert.match(get('capacity-status').textContent, /fit is unmeasured/i)
+  assert.equal(get('ram-value').textContent, '10 GiB')
+  get('watch').onclick()
+  send([row], 3, false, 40, {capacity: null})
+  button.onclick()
+  assert(button.disabled)
+  assert(!get('capacity-result').hidden)
+  get('watch').onclick()
+  send([row], 4, false, undefined, {capacity})
+  get('refresh').onclick()
+  assert.deepEqual(sent.slice(2).map(m => m.kind), ['watch', 'stop', 'refresh'])
+  assert(!button.disabled)
+})
+
+test('capacity shows unified, unknown and absent separately, then clears stale details on failure', () => {
+  const {get, send} = page()
+  const unknown = {...capacity, memory: 'unknown', capacityMiB: null}
+  const summary = () => get('graphics').children.map(n => n.textContent).join(' / ')
+  send([row], 1, false, undefined, {capacity: {...capacity, memory: 'unified', capacityMiB: 16384, gpus: []}})
+  assert.match(summary(), /16 GiB shared RAM/)
+  send([row], 2, false, undefined, {capacity: {...unknown, gpus: []}})
+  assert.match(summary(), /None reported/)
+  send([row], 3, false, undefined, {capacity: {...unknown, gpus: null}})
+  assert.match(summary(), /Unknown/)
+  send([row], 4, false, undefined, {capacity: null})
+  send([row], 3, false, undefined, {capacity})
+  assert(get('capacity-result').hidden)
+  assert.match(get('capacity-status').textContent, /unavailable/)
+  assert.equal(summary(), '')
+  assert(!get('metrics').hidden)
+})
+
+test('malformed capacity never replaces CPU or discloses anything from the payload', () => {
+  const {get, send} = page()
+  const changes = [{name: 'machine'}, {fit: 'yes'}, {ramMiB: -1}, {diskFreeMiB: 999999},
+    {commitFreeMiB: 2 ** 40 + 1}, {capacityMiB: null}, {capacityMiB: 4096}, {memory: 'unified'},
+    {gpus: null}, {gpus: []}, {gpus: [null]}, {gpus: Array(17).fill(capacity.gpus[0])},
+    {gpus: [{...capacity.gpus[0], vendor: 'constructor'}]}, {gpus: [{...capacity.gpus[0], serial: 'identifier'}]}]
+  changes.forEach((delta, i) => {
+    send([row], i + 1, false, undefined, {capacity: {...capacity, ...delta}})
+    assert(get('capacity-result').hidden)
+    assert.equal(get('graphics').children.length, 0)
+    assert.equal(get('system').children.length, 0)
+    assert(!get('metrics').hidden)
+  })
 })

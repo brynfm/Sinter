@@ -98,6 +98,18 @@ it. **Watch 10 min** checks about every 15 seconds while the panel stays visible
 watching** or switch to a different tab. The chart shows readings in sequence, so the time between columns
 can vary. No service, network connection or process inventory is needed. It never starts or ends a chat.
 
+**Check hardware** takes a separate snapshot. On Windows it checks physical RAM, available commit,
+the system volume and graphics adapters that Windows reports as present. Available commit is how much more
+memory Windows can promise this process. It can exceed free physical RAM. GPU sizes are per adapter.
+An unknown reading stays unknown. A dedicated memory estimate uses one GPU, preferring NVIDIA.
+These figures cannot tell you whether a particular model will run. Check again to update the snapshot.
+
+For the same one-time report from the Sinter folder run `python -B sinter.py hardware`. Add `--json`
+for the values in MiB. The installed sessions skill includes the same reader. Run
+`python -I -B -S "<sessions skill>/hardware/sinter_capacity_report.py"` to use that copy.
+On Linux the reader checks physical memory only. Other systems currently report unknown readings.
+The report needs no account or model. It saves no readings and starts no background collection.
+
 ### Zed and terminals
 
 For a local Windows Git project run the following from its root with the path to your trusted Sinter clone.
@@ -118,7 +130,8 @@ In [Zed tasks](https://zed.dev/docs/tasks) use **task: spawn** and pick **Sinter
 **S** for the saved board, **J** for jobs, **A** for requests, **C** for connections, **M** for Machine or **Q** to return.
 Machine shows the last six readings. Press **R** to refresh or **W** to watch for up to ten minutes
 in an interactive Windows terminal. A reading appears about every 15 seconds. Press any key to stop watching.
-**H** shows up to 60 readings. **Q** clears the readings and returns to the workspace.
+**H** shows up to 60 readings. **C** inside Machine checks hardware once. **Q** clears the readings
+and returns to the workspace.
 In Connections, use **G**, **D** or **M** to choose a service. Use **1**–**4** to read the steps and **T1**–**T4**
 to change the setup list. Use the same runtime in an ordinary terminal from the project root with
 `python -I -B -S "<workspace runtime path printed above>" menu`.

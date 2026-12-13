@@ -123,6 +123,20 @@ class Installer(unittest.TestCase):
         backups = list((self.install / "sinter/workspace/recovery").glob("*.json"))
         self.assertEqual([p.read_bytes() for p in backups], [before])
 
+    def test_verified_machine_runtime_upgrades_with_recovery_and_no_extra_tasks(self):
+        with patch.object(setup, "FILES", setup.WITH_MACHINE):
+            prior = self.run_setup("apply")
+        before = self.tasks.read_bytes()
+        current = setup.configure(self.project, self.install, self.shell, "apply", upgrade=True)
+        self.assertNotEqual(prior, current)
+        self.assertEqual(current, self.run_setup("verify"))
+        self.assertEqual(len(json.loads(self.tasks.read_bytes())), 12)
+        self.assertFalse((prior.parent / "sinter_capacity.py").exists())
+        for name in ("sinter_capacity.py", "sinter_capacity_read.py", "sinter_capacity_report.py", "apu-families.json"):
+            self.assertEqual((current.parent / name).read_bytes(), (setup.SOURCE / name).read_bytes())
+        backups = list((self.install / "sinter/workspace/recovery").glob("*.json"))
+        self.assertEqual([p.read_bytes() for p in backups], [before])
+
     def test_edited_previous_runtime_cannot_authorize_an_upgrade(self):
         with patch.object(setup, "FILES", setup.LEGACY):
             prior = self.run_setup("apply")

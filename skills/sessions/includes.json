@@ -1,4 +1,8 @@
 {
+  "hardware/sinter_capacity.py": "mods/sinter-extension/workspace/sinter_capacity.py",
+  "hardware/sinter_capacity_read.py": "mods/sinter-extension/workspace/sinter_capacity_read.py",
+  "hardware/sinter_capacity_report.py": "mods/sinter-extension/workspace/sinter_capacity_report.py",
+  "hardware/apu-families.json": "mods/sinter-extension/workspace/apu-families.json",
   "dashboard/index.html": "mods/coordinator/dashboard/index.html",
   "dashboard/style.css": "mods/coordinator/dashboard/style.css",
   "dashboard/app.js": "mods/coordinator/dashboard/app.js",

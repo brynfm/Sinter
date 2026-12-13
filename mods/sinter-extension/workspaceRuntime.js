@@ -42,6 +42,14 @@ const services = ['github', 'drive', 'custom']
 
 
 
+
+
+
+
+
+
+
+
 function expect(ok         )             {
   if (!ok) throw new Error('Workspace unavailable')
 }
@@ -149,6 +157,47 @@ function parseReading(raw        )          {
   return { t, cpu, freeMiB, totalMiB }
 }
 
+function capacityArgs(project        ) {
+  expect(/^[a-f0-9]{64}$/.test(project))
+  return ['capacity', '--bound', project]
+}
+
+// This is a separate, one-shot call. Neither Watch nor opening Machine requests it.
+function parseCapacity(raw        )           {
+  const data          = JSON.parse(raw)
+  expect(object(data) && Object.keys(data).length === 9)
+  const { ramMiB, freeMiB, commitFreeMiB, diskMiB, diskFreeMiB, memory, capacityMiB, gpus, fit } = data
+  function mib(n         , min        , max = 2 ** 40)                             {
+    expect(n === null || (typeof n === 'number' && Number.isSafeInteger(n) && n >= min && n <= max))
+  }
+  mib(ramMiB, 1)
+  mib(freeMiB, 0, ramMiB ?? -1)
+  mib(commitFreeMiB, 0)
+  mib(diskMiB, 1)
+  mib(diskFreeMiB, 0, diskMiB ?? -1)
+  mib(capacityMiB, 1)
+  expect(memory === 'dedicated' || memory === 'unified' || memory === 'unknown')
+  expect((memory === 'unknown') === (capacityMiB === null))
+  expect(memory !== 'unified' || capacityMiB === ramMiB)
+  expect(fit === 'unmeasured')
+  expect(gpus === null || (Array.isArray(gpus) && gpus.length <= 16))
+  const cards = gpus === null ? null : gpus.map((entry         )          => {
+    expect(object(entry) && Object.keys(entry).length === 3)
+    const { vendor, totalMiB, freeMiB } = entry
+    expect(vendor === 'nvidia' || vendor === 'amd' || vendor === 'intel' || vendor === 'apple' || vendor === 'other')
+    mib(totalMiB, 1)
+    mib(freeMiB, 0, totalMiB ?? -1)
+    return { vendor, totalMiB, freeMiB }
+  })
+  if (memory === 'dedicated') {
+    expect(cards && cards.length > 0)
+    const preferred = cards.filter(card => card.vendor === 'nvidia')
+    const sizes = (preferred.length ? preferred : cards).map(card => card.totalMiB ?? 0)
+    expect(!sizes.includes(0) && capacityMiB === Math.max(...sizes))
+  }
+  return { ramMiB, freeMiB, commitFreeMiB, diskMiB, diskFreeMiB, memory, capacityMiB, gpus: cards, fit }
+}
+
 function connectionArgs(project        , service         , change         )           {
   expect(/^[a-f0-9]{64}$/.test(project) && services.includes(service))
   const request = ['connections', '--bound', project, '--json', '--service', service]
@@ -214,6 +263,9 @@ function runtime(v           , extension        )          {
     async machine(binding, signal, project) {
       return parseReading(await invoke(binding, signal, machineArgs(project), 512))
     },
+    async capacity(binding, signal, project) {
+      return parseCapacity(await invoke(binding, signal, capacityArgs(project), 4096))
+    },
     async connections(binding, signal, project, service, change) {
       const raw = await invoke(binding, signal, connectionArgs(project, service, change), 65536)
       return parseConnections(raw, project, service)
@@ -239,4 +291,4 @@ function runtime(v           , extension        )          {
 
 
 
-module.exports = { names, tools, runtime, parse, args, bind, services, connectionArgs, parseConnections, machineArgs, parseReading }
+module.exports = { names, tools, runtime, parse, args, bind, services, connectionArgs, parseConnections, machineArgs, parseReading, capacityArgs, parseCapacity }

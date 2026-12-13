@@ -14,6 +14,13 @@ const tools = Object.keys(names) as Tool[]
 const services = ['github', 'drive', 'custom'] as const
 type Service = typeof services[number]
 type Reading = { t: number; cpu: number | null; freeMiB: number | null; totalMiB: number | null }
+type Adapter = { vendor: 'nvidia' | 'amd' | 'intel' | 'apple' | 'other'; totalMiB: number | null; freeMiB: number | null }
+type Capacity = {
+  ramMiB: number | null; freeMiB: number | null; commitFreeMiB: number | null
+  diskMiB: number | null; diskFreeMiB: number | null
+  memory: 'dedicated' | 'unified' | 'unknown'; capacityMiB: number | null
+  gpus: Adapter[] | null; fit: 'unmeasured'
+}
 type Change = { tool: Tool; etag: string }
 type Connection = {
   id: Tool; name: string; installed: boolean; supported: boolean; scope: string
@@ -37,6 +44,7 @@ type Runtime = {
   current(binding: Folder): boolean
   read(binding: Folder, signal: AbortSignal, expected?: string): Promise<Status>
   machine(binding: Folder, signal: AbortSignal, project: string): Promise<Reading>
+  capacity(binding: Folder, signal: AbortSignal, project: string): Promise<Capacity>
   connections(binding: Folder, signal: AbortSignal, project: string, service: Service, change?: Change): Promise<Connections>
   terminal(binding: Folder, snapshot: Status, request: Launch, title: string): vs.TerminalOptions
 }
@@ -148,6 +156,47 @@ function parseReading(raw: string): Reading {
   return { t, cpu, freeMiB, totalMiB }
 }
 
+function capacityArgs(project: string) {
+  expect(/^[a-f0-9]{64}$/.test(project))
+  return ['capacity', '--bound', project]
+}
+
+// This is a separate, one-shot call. Neither Watch nor opening Machine requests it.
+function parseCapacity(raw: string): Capacity {
+  const data: unknown = JSON.parse(raw)
+  expect(object(data) && Object.keys(data).length === 9)
+  const { ramMiB, freeMiB, commitFreeMiB, diskMiB, diskFreeMiB, memory, capacityMiB, gpus, fit } = data
+  function mib(n: unknown, min: number, max = 2 ** 40): asserts n is number | null {
+    expect(n === null || (typeof n === 'number' && Number.isSafeInteger(n) && n >= min && n <= max))
+  }
+  mib(ramMiB, 1)
+  mib(freeMiB, 0, ramMiB ?? -1)
+  mib(commitFreeMiB, 0)
+  mib(diskMiB, 1)
+  mib(diskFreeMiB, 0, diskMiB ?? -1)
+  mib(capacityMiB, 1)
+  expect(memory === 'dedicated' || memory === 'unified' || memory === 'unknown')
+  expect((memory === 'unknown') === (capacityMiB === null))
+  expect(memory !== 'unified' || capacityMiB === ramMiB)
+  expect(fit === 'unmeasured')
+  expect(gpus === null || (Array.isArray(gpus) && gpus.length <= 16))
+  const cards = gpus === null ? null : gpus.map((entry: unknown): Adapter => {
+    expect(object(entry) && Object.keys(entry).length === 3)
+    const { vendor, totalMiB, freeMiB } = entry
+    expect(vendor === 'nvidia' || vendor === 'amd' || vendor === 'intel' || vendor === 'apple' || vendor === 'other')
+    mib(totalMiB, 1)
+    mib(freeMiB, 0, totalMiB ?? -1)
+    return { vendor, totalMiB, freeMiB }
+  })
+  if (memory === 'dedicated') {
+    expect(cards && cards.length > 0)
+    const preferred = cards.filter(card => card.vendor === 'nvidia')
+    const sizes = (preferred.length ? preferred : cards).map(card => card.totalMiB ?? 0)
+    expect(!sizes.includes(0) && capacityMiB === Math.max(...sizes))
+  }
+  return { ramMiB, freeMiB, commitFreeMiB, diskMiB, diskFreeMiB, memory, capacityMiB, gpus: cards, fit }
+}
+
 function connectionArgs(project: string, service: Service, change?: Change): string[] {
   expect(/^[a-f0-9]{64}$/.test(project) && services.includes(service))
   const request = ['connections', '--bound', project, '--json', '--service', service]
@@ -213,6 +262,9 @@ function runtime(v: typeof vs, extension: string): Runtime {
     async machine(binding, signal, project) {
       return parseReading(await invoke(binding, signal, machineArgs(project), 512))
     },
+    async capacity(binding, signal, project) {
+      return parseCapacity(await invoke(binding, signal, capacityArgs(project), 4096))
+    },
     async connections(binding, signal, project, service, change) {
       const raw = await invoke(binding, signal, connectionArgs(project, service, change), 65536)
       return parseConnections(raw, project, service)
@@ -236,6 +288,6 @@ function runtime(v: typeof vs, extension: string): Runtime {
   }
 }
 
-export type { Tool, Row, Snapshot, Status, Folder, Runtime, Launch, Service, Connections, Change, Reading }
+export type { Tool, Row, Snapshot, Status, Folder, Runtime, Launch, Service, Connections, Change, Reading, Capacity }
 export type RuntimeApi = { runtime: typeof runtime; tools: typeof tools; names: typeof names; services: typeof services }
-module.exports = { names, tools, runtime, parse, args, bind, services, connectionArgs, parseConnections, machineArgs, parseReading }
+module.exports = { names, tools, runtime, parse, args, bind, services, connectionArgs, parseConnections, machineArgs, parseReading, capacityArgs, parseCapacity }
