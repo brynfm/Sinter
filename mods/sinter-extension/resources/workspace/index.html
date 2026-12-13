@@ -40,20 +40,48 @@
     </div>
     <p id="art-status" role="status" hidden></p>
     <p id="error" role="alert" hidden></p>
-    <section aria-labelledby="open-title window-scope" class="open">
+    <div class="line" id="resume-nav" hidden>
+      <div class="actions" id="destinations" role="group" aria-label="Work area">
+        <button id="show-roles" aria-controls="handoffs">Handoffs</button>
+        <button id="show-work" aria-controls="work-view">Project work</button>
+        <button id="show-terminals" aria-controls="terminal-view">Terminals</button>
+      </div>
+      <div class="actions" role="group" aria-label="Open an installed extension">
+        <button id="go-claude" title="Show Claude Code’s session list in VS Code. Nothing is sent." hidden>Claude sessions ↗</button>
+        <button id="go-codex" title="Show the Codex sidebar in VS Code. Check the project in the chat." hidden>Codex sidebar ↗</button>
+      </div>
+    </div>
+    <p id="brief-notice" role="status" hidden></p>
+    <section id="handoffs" aria-label="Role handoffs" hidden>
+      <aside aria-label="Choose a role">
+        <h2 class="caption" id="brief-count">Roles</h2>
+        <div id="brief-list" role="group" aria-label="Project handoffs"></div>
+      </aside>
+      <section id="brief-sheet" aria-label="Selected handoff" tabindex="-1">
+        <div class="line">
+          <h2 id="brief-title" aria-live="polite">Continue a role</h2>
+          <button id="copy-brief" class="primary" title="Copy a short prompt with the role and the path to its handoff. Nothing is sent." disabled>Copy prompt</button>
+        </div>
+        <p class="muted" id="brief-explain"></p>
+        <div id="brief-jobs" class="actions" role="group" aria-label="Open jobs mentioned in this handoff" hidden></div>
+        <div id="brief-text"></div>
+      </section>
+    </section>
+    <section aria-labelledby="open-title window-scope" class="open" id="terminal-view">
       <div class="line">
         <div class="terminal-heading">
           <h2 id="open-title">Open terminals</h2>
           <span id="window-scope" class="muted">This window</span>
         </div>
         <div class="actions">
-          <button id="new" class="primary" title="Choose a tool to start a chat" disabled>New chat</button>
-          <button id="resume" title="Open a terminal and choose the chat in the tool. Resuming preserves existing role ownership." disabled>Resume in tool…</button>
+          <button id="new" class="primary" title="Start a chat in an editor terminal" disabled>New terminal chat</button>
+          <button id="resume" title="Open a terminal and choose a conversation there. This does not assign a role." disabled>Resume in terminal…</button>
         </div>
       </div>
       <div id="terminals" role="group" aria-label="Focus an open terminal"></div>
       <p id="tools"></p>
     </section>
+    <div id="work-view">
     <div class="publication">
       <div class="actions">
         <h2 id="heading">Saved board</h2>
@@ -88,6 +116,7 @@
         <span id="hint"></span>
       </div>
     </section>
+    </div>
     <div class="actions project-actions" role="group" aria-label="Workspace tools">
       <button id="studio" hidden>Theme Studio</button>
       <button id="starter" title="Start a separate project from a template" disabled>New project</button>

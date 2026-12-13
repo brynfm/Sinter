@@ -263,3 +263,58 @@ h4 { margin: 21px 0 3px; padding-bottom: 6px; border-bottom: 1px solid var(--lin
     .project > div { max-width: none; }
   }
 }
+
+/* The return view and database view share one editor. No hidden controls in the tab order. */
+#work-view { display: contents }
+#resume-nav { padding-block: 12px; gap: 8px }
+#destinations { background: var(--panel); border-radius: 6px; padding: 3px }
+#destinations [aria-pressed=true] { background: var(--vscode-button-background); color: var(--vscode-button-foreground) }
+#go-claude, #go-codex { color: var(--accent); border-color: var(--line) }
+#brief-notice { padding: 8px 12px; border-left: 3px solid var(--accent); margin-bottom: 8px; background: var(--panel) }
+#handoffs { display: grid; grid-template-columns: minmax(165px,25%) minmax(0,1fr); border: 1px solid var(--line);
+  border-radius: 7px; min-height: 280px; flex: 1; overflow: hidden; contain: size }
+#handoffs aside, #brief-sheet { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin }
+#handoffs aside { background: var(--panel); border-right: 1px solid var(--line) }
+#copy-brief { background: var(--vscode-button-background); color: var(--vscode-button-foreground) }
+#copy-brief:hover:enabled { background: var(--vscode-button-hoverBackground, var(--vscode-button-background)) }
+#handoffs .caption { display: block }
+#brief-count { padding: 16px 16px 10px }
+#brief-list button { min-height: 37px; justify-content: space-between; width: 100%; padding: 8px 15px;
+  border-radius: 0; text-align: left }
+#brief-list button[aria-pressed=true] { background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground); box-shadow: inset 3px 0 var(--accent) }
+#brief-list button:focus-visible { outline-offset: -3px }
+#brief-list button svg { width: 14px; height: 14px }
+#brief-sheet { padding: clamp(14px,2.5vw,28px); min-width: 0 }
+#brief-sheet .line { gap: 8px }
+#brief-title { font-size: 1.4em; letter-spacing: -.02em }
+#brief-explain { max-width: 72ch; margin-top: 7px }
+#brief-jobs { margin-top: 14px }
+#brief-jobs button { border: 1px solid var(--line); color: var(--accent); padding: 3px 8px; min-height: 24px }
+#brief-text { border-top: 1px solid var(--line); margin-top: 16px; padding: 4px 0 14px; line-height: 1.55 }
+#brief-text p { margin-top: 10px; max-width: 74ch; white-space: pre-line }
+#brief-text h3 { color: var(--accent); margin-top: 18px; font-size: 1.03em }
+#brief-text .caption { margin-block: 12px 2px }
+#brief-text .step { display: flex; align-items: baseline; gap: 10px; margin-top: 15px }
+.step b { flex: 0 0 25px; border: 1px solid var(--line); border-radius: 50%; text-align: center; line-height: 23px;
+  font-size: .95em; color: var(--accent); background: var(--panel) }
+@media (max-width: 699px) {
+  #resume-nav { padding-block: 9px }
+  #destinations { width: 100% }
+  #destinations button { padding-inline: 5px }
+  #handoffs { display: flex; flex-direction: column; min-height: 375px }
+  #handoffs aside { border: 0; border-bottom: 1px solid var(--line); flex: 0 0 auto; max-height: 116px }
+  #brief-count { padding: 8px 10px 0 }
+  #brief-list { display: flex; flex-wrap: wrap; padding: 6px; gap: 3px }
+  #brief-list button { width: auto; min-height: 29px; padding: 4px 8px; border-radius: 4px }
+  #brief-list button svg { display: none }
+  #brief-sheet { padding: 12px; flex: 1 }
+  #brief-sheet .line button { flex: 0 1 auto }
+}
+@media (max-height: 575px) {
+  #handoffs { contain: none; min-height: 340px; overflow: visible }
+  #brief-sheet { overflow: visible }
+}
+@media (forced-colors: active) {
+  #brief-list button[aria-pressed=true] { outline: 2px solid Highlight; outline-offset: -3px }
+}

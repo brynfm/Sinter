@@ -189,8 +189,8 @@ test('empty owners are recoverable and a new note brings an owner back on refres
 
 test('saved roles stay distinct from chat commands and repeated Explorer selections work', () => {
   assert.match(html, />Roles </)
-  assert.match(html, />New chat</)
-  assert.match(html, />Resume in tool…</)
+  assert.match(html, />New terminal chat</)
+  assert.match(html, />Resume in terminal…</)
   assert.match(html, />Open terminals</)
   const { get, send } = client()
   const state = saved()
@@ -440,4 +440,71 @@ test('session choices stay native without a board and stale terminals cannot foc
     { kind: 'board', revision: 2 }, { kind: 'refresh', revision: 2 },
     { kind: 'new', revision: 3 },
   ])
+})
+
+test('handoffs form a separate first view with native chat buttons and no silent launch',()=>{
+  const {get,send,messages}=client()
+  const state=saved()
+  const handoffs={apps:{claude:true,codex:false},entries:[{slug:'coordinator',label:'Coordinator'},{slug:'dev',label:'Dev'}]}
+  send({...state,handoffs})
+  assert(!get('handoffs').hidden && get('work-view').hidden && get('terminal-view').hidden)
+  assert(get('copy-brief').disabled && !get('go-claude').hidden && get('go-codex').hidden)
+  get('brief-list').children[0].onclick()
+  assert.deepEqual(messages.at(-1),{kind:'readBrief',revision:1,slug:'coordinator'})
+  const note={slug:'coordinator',text:'# Context\n\nCheck j5 and <img src="unknown">.'}
+  send({...state,revision:2,select:'handoffs',handoffs:{...handoffs,active:note}})
+  assert(!get('copy-brief').disabled)
+  assert.match(JSON.stringify(get('brief-text').children),/Check j5/)
+  get('copy-brief').onclick()
+  assert.deepEqual(messages.at(-1),{kind:'copyBrief',slug:'coordinator',revision:2})
+  get('go-claude').onclick()
+  assert.deepEqual(messages.at(-1),{kind:'nativeView',tool:'claude',revision:2})
+  get('show-work').onclick()
+  assert(!get('work-view').hidden && get('handoffs').hidden)
+  get('show-terminals').onclick()
+  assert(!get('terminal-view').hidden && get('handoffs').hidden)
+  get('show-roles').onclick()
+  assert(!get('handoffs').hidden)
+  send({...state,revision:3,select:state.status.board.sessions[0].key,handoffs:{...handoffs,active:note}})
+  assert(!get('work-view').hidden && get('handoffs').hidden)
+  send({...state,folder:'Other',revision:4})
+  assert(get('handoffs').hidden)
+  assert.equal(get('brief-text').children.length,0)
+  assert(get('copy-brief').disabled)
+  assert(!get('work-view').hidden && !get('terminal-view').hidden)
+  assert(!messages.some(m=>m.kind==='resume'||m.kind==='new'))
+})
+
+test('empty handoff command explains how to continue without opening a terminal',()=>{
+  const {get,send,messages}=client()
+  const state=saved()
+  const handoffs={apps:{claude:true,codex:false},entries:[]}
+  send({...state,select:'handoffs',handoffs})
+  assert(!get('brief-notice').hidden && !get('go-claude').hidden)
+  assert.match(get('brief-notice').textContent,/No local role handoffs/)
+  assert(get('copy-brief').disabled && get('handoffs').hidden)
+  send({...state,revision:2,handoffs:{...handoffs,notice:'Handoffs unavailable.'}})
+  assert.equal(get('brief-notice').textContent,'Handoffs unavailable.')
+  assert(!messages.some(m=>m.kind==='resume'||m.kind==='new'))
+})
+
+test('a handoff heading cannot swallow the next line, and only local open jobs appear',()=>{
+  const {get,send}=client()
+  const state=saved()
+  const ref='j47'
+  state.status.board.jobs.push({key:ref,ref,title:'Check the workspace',source:'Dev',state:'Open',detail:'Review changes'})
+  const handoffs={apps:{claude:false,codex:false},entries:[{slug:'dev',label:'Dev'}],
+    active:{slug:'dev',text:'# Dev\nLook at '+ref+' and j9999999.\n## Next\nVerify changes.'}}
+  send({...state,handoffs})
+  const parts=get('brief-text').children
+  assert.deepEqual(parts.map(row=>row.textContent),['Dev','Look at '+ref+' and j9999999.','Next','Verify changes.'])
+  assert(get('brief-jobs').hidden)
+  send({...state,revision:2,status:{...state.status,live:true},handoffs})
+  assert(!get('brief-jobs').hidden)
+  assert.equal(get('brief-jobs').children.length,2)
+  assert.equal(get('brief-jobs').children[1].textContent,ref)
+  get('brief-jobs').children[1].onclick()
+  assert(!get('work-view').hidden && get('handoffs').hidden)
+  send({...state,revision:3,status:{...state.status,live:true},handoffs})
+  assert(!get('work-view').hidden && get('handoffs').hidden)
 })

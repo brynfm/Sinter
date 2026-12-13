@@ -142,6 +142,132 @@
     }
   }
 
+  // A handoff is a reference to work, separate from chat identity and job ownership.
+  const roleList = $('brief-list'), sheet = $('brief-sheet')
+  let surface = '', hasNotes = false, priorText, priorRoles, priorSlug
+  function area(where) {
+    surface = hasNotes ? where : ''
+    $('handoffs').hidden = surface !== 'roles'
+    $('work-view').hidden = !!surface && surface !== 'work'
+    $('terminal-view').hidden = !!surface && surface !== 'terminals'
+    for (const key of ['roles','work','terminals']) {
+      $('show-' + key).setAttribute('aria-pressed', String(key === surface))
+    }
+    if (surface !== 'roles') $('brief-notice').hidden = true
+    else $('brief-notice').hidden = !$('brief-notice').textContent
+  }
+  for (const key of ['roles','work','terminals']) $('show-' + key).onclick = () => area(key)
+  for (const tool of ['claude','codex']) $('go-' + tool).onclick = () => {
+    if (!$('go-' + tool).hidden) host.postMessage({ kind: 'nativeView', tool, revision })
+  }
+  roleList.onkeydown = e => {
+    const items = [...roleList.children], i = items.indexOf(e.target)
+    const target = { ArrowUp: i-1, ArrowDown: i+1, Home: 0, End: items.length - 1 }[e.key]
+    if (i < 0 || !Number.isInteger(target)) return
+    e.preventDefault()
+    items[Math.max(0,Math.min(target,items.length-1))].focus()
+  }
+
+  // Deliberately display plain text. Neither file links nor requests become executable markup.
+  function briefContent(note) {
+    const container = $('brief-text')
+    container.replaceChildren()
+    if (!note) {
+      const steps = [
+        'Choose a role to see its latest handoff and links to open work.',
+        'Copy the short prompt. It points to one local note and leaves ownership alone.',
+        'Open your chat tool, check the project, then paste into the original chat or a new one.'
+      ]
+      steps.forEach((line, i) => {
+        const row = element('p', '', 'step')
+        row.append(element('b', String(i+1)), element('span', line))
+        container.append(row)
+      })
+      return
+    }
+    const paragraphs = note.replace(/^(#{1,4} .*)$/gm, '\n\n$1\n\n')
+    for (const part of paragraphs.split(/\n[ \t]*\n/)) {
+      const block = part.trim()
+      if (!block) continue
+      const section = /^#{1,4} /.test(block)
+      const displayText = block.replace(/^#{1,4} /,'').replace(/^- /gm,'• ')
+      container.append(element(section ? 'h3' : 'p', displayText, block.startsWith('# ') ? 'caption' : ''))
+    }
+  }
+
+  function showHandoffs(data, changedFolder) {
+    const value = data.handoffs
+    const entries = value?.entries || []
+    const selected = entries.find(item => item.slug === value?.active?.slug)
+    const active = selected && value.active
+    const first = !hasNotes || changedFolder
+    hasNotes = !!entries.length
+    $('resume-nav').hidden = !hasNotes && !value?.apps.claude && !value?.apps.codex
+    $('destinations').hidden = !hasNotes
+    $('go-claude').hidden = !value?.apps.claude
+    $('go-codex').hidden = !value?.apps.codex
+    const empty = !hasNotes && data.select === 'handoffs' && value
+    $('brief-notice').textContent = value?.notice || (empty
+      ? 'No local role handoffs in this folder. Use your chat tool to find an existing chat, or refresh after adding notes.'
+      : '')
+    const count = entries.length
+    $('brief-count').textContent = count + (count === 1 ? ' role' : ' roles')
+    $('show-terminals').textContent = 'Terminals' + (data.terminals.length ? ' · ' + data.terminals.length : '')
+    let next = first || !surface ? 'roles' : surface
+    if (data.select === 'handoffs') next = 'roles'
+    else if (data.select) next = 'work'
+    area(next)
+    if (!hasNotes) $('brief-notice').hidden = !$('brief-notice').textContent
+    const signature = JSON.stringify(entries)
+    if (signature !== priorRoles || changedFolder) {
+      priorRoles = signature
+      roleList.replaceChildren(...entries.map(item => {
+        const button = element('button', item.label)
+        button.append(icon('arrow'))
+        button.onclick = () => {
+          if (data.revision <= revision && [...roleList.children].includes(button))
+            host.postMessage({ kind: 'readBrief', slug: item.slug, revision })
+        }
+        return button
+      }))
+    }
+    entries.forEach((row, i) => roleList.children[i].setAttribute('aria-pressed',String(row.slug === active?.slug)))
+    $('brief-title').textContent = selected?.label || 'Continue a role'
+    $('copy-brief').disabled = !active
+    $('copy-brief').hidden = !active
+    $('copy-brief').onclick = () => {
+      if (active && data.revision === revision) host.postMessage({kind:'copyBrief', slug:active.slug, revision})
+    }
+    $('brief-explain').textContent = active
+      ? 'Copy the prompt. Open your chat tool, confirm the project and paste into the right chat.'
+      : 'Bring the last checks, decisions and next step into the chat you choose.'
+    if (active?.text !== priorText || active?.slug !== priorSlug || changedFolder || !hasNotes || first) {
+      priorText = active?.text
+      priorSlug = active?.slug
+      if (hasNotes) briefContent(priorText)
+      else $('brief-text').replaceChildren()
+      sheet.scrollTop = 0
+    }
+    const mentioned = new Set(active?.text.match(/\bj[1-9]\d{0,7}\b/g) || [])
+    const jobs = local && board ? board.jobs.filter(job=>mentioned.has(job.ref)) : []
+    $('brief-jobs').hidden = !jobs.length
+    $('brief-jobs').replaceChildren()
+    if (jobs.length) {
+      $('brief-jobs').append(element('span','Open jobs mentioned','muted'))
+      for (const job of jobs.slice(0,8)) {
+        const item = element('button',job.ref)
+        item.title = job.title
+        item.onclick = () => {
+          if (data.revision !== revision || !local || !board?.jobs.includes(job)) return
+          area('work')
+          resetTrail()
+          selectRow(job)
+        }
+        $('brief-jobs').append(item)
+      }
+    }
+  }
+
   function terminals(data) {
     const { status } = data
     const open = $('terminals')
@@ -528,7 +654,7 @@
     detail.scrollTop = 0
   }
   document.addEventListener('keydown', e => {
-    if (!board || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return
+    if ($('work-view').hidden || !board || e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return
     if (e.key === 'Escape' && (trail.length || detail.contains(e.target) || (narrow.matches && $('snapshot').classList.contains('reading')))) {
       e.preventDefault()
       back()
@@ -572,7 +698,8 @@
     else root.removeAttribute('data-theme')
     controlView = undefined
     roleControls = data.roleControls
-    const changed = folder !== data.folder || local !== !!data.status?.live
+    const changedFolder = folder !== data.folder
+    const changed = changedFolder || local !== !!data.status?.live
     folder = data.folder
     board = data.status?.board
     local = !!data.status?.live
@@ -587,13 +714,14 @@
     $('notice').hidden = !data.status?.unavailable
     $('notice').textContent = !data.status?.unavailable ? '' :
       'Local database unavailable. Refresh to retry. Check the project link if this continues.'
-    $('hint').textContent = local ? 'Owners show recorded work. Resume in tool opens its own chat list.' :
+    $('hint').textContent = local ? 'Owners show recorded work. Handoffs do not reassign jobs.' :
       'Roles can span chats and tools. Matching names stay separate.'
     age()
     $('project').textContent = folder || board?.name || 'Workspace'
     if (Object.hasOwn(data, 'art')) showImage(data.art)
     $('error').hidden = !data.error
     $('error').textContent = data.error || ''
+    showHandoffs(data, changedFolder)
     terminals(data)
     rows.clear()
     labels.clear()

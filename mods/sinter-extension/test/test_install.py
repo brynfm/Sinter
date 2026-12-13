@@ -26,7 +26,7 @@ REAL_INSTALL_FONTS = install.install_fonts if hasattr(install, 'install_fonts') 
 THEMES = json.loads((BOARD.parent / 'build' / 'palette.json').read_text(encoding='utf-8'))['themes']
 THEME_FILES = sorted('themes/sinter' + ('' if key == 'sinter' else '-' + key) + '-color-theme.json' for key in THEMES)
 VSIX = '{http://schemas.microsoft.com/developer/vsx-schema/2011}'
-WORKSPACE_FILES = ['workspace.js', 'roleControls.js', 'workspace/start.py', 'workspace/tools.py', 'workspace/starter_menu.py', 'workspaceRuntime.js',
+WORKSPACE_FILES = ['workspace.js', 'roleBriefs.js', 'roleControls.js', 'workspace/start.py', 'workspace/tools.py', 'workspace/starter_menu.py', 'workspaceRuntime.js',
                    'workspace/board_viewer/live.py',
                    'themeColors.js', 'projectArtHost.js', 'appearance.js', 'themeFiles.js', 'themeStudio.js', 'themeSurfaces.js',
                    'resources/workspace/lightside.svg', 'resources/workspace/darkside.svg',
@@ -431,7 +431,8 @@ def test_the_package_is_sinter_sinter_with_the_board_and_the_themes():
         {'id': 'sinter.sessions', 'name': 'Sinter · Chats and roles', 'when': enabled}]
     assert contributes['menus']['commandPalette'] == [
         *({'command': 'sinter.workspace.' + command, 'when': enabled}
-          for command in ('open', 'new', 'resume', 'find', 'board', 'gallery', 'connections', 'machine', 'studio', 'refresh')),
+          for command in ('open', 'continue', 'claude', 'codex', 'new', 'resume', 'find', 'board', 'gallery',
+                          'connections', 'machine', 'studio', 'refresh')),
         {'command': 'sinter.workspace.project', 'when': 'isWindows && isWorkspaceTrusted && !remoteName && workspaceFolderCount <= 1 && !virtualWorkspace'},
         *({'command': 'sinter.workspace.' + command, 'when': 'false'} for command in ('end', 'rename')),
         {'command': 'claudeBoard.openInBrowser', 'when': '!sinter.boardElsewhere'},

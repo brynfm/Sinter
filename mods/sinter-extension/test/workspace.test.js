@@ -36,12 +36,12 @@ test('the Sinter Activity Bar view and the secondary board have independent entr
     m.group.startsWith('navigation')))
   assert(open.some(m => m.when === 'view == sinter.sessions'))
   assert.equal(p.contributes.views.claudeBoard[0].id, 'claudeBoard.view')
-  assert.equal(p.contributes.commands.find(c=>c.command==='sinter.workspace.resume').title,'Resume in Tool…')
+  assert.equal(p.contributes.commands.find(c=>c.command==='sinter.workspace.resume').title,'Resume in Terminal…')
   const {themes} = require('../../build/palette.json')
   assert.deepEqual(Object.keys(themes), ['sinter','light','dark','orbit','sw','lightside','darkside'])
   assert.deepEqual(p.contributes.themes.map(t=>t.label),
     Object.entries(themes).map(([k,t]) => k === 'sinter' ? t.label : 'Sinter ' + t.label))
-  for (const command of ['new', 'resume', 'board', 'refresh', 'find', 'end', 'rename']) {
+  for (const command of ['new', 'resume', 'continue', 'claude', 'codex', 'board', 'refresh', 'find', 'end', 'rename']) {
     assert(p.contributes.commands.some(row => row.command === 'sinter.workspace.' + command))
   }
 })
@@ -188,6 +188,7 @@ function windowFixture(service) {
     },
   }
   fake.window=v.window
+  fake.host=v
   mount(v,context,client,service)
   fake.run=(name,...args)=>commands.get('sinter.workspace.'+name)(...args)
   fake.get=id=>provider.getChildren().find(row=>row.id===id)
@@ -717,4 +718,87 @@ test('reopening during review never delivers the previous decision into the new 
   assert.equal(a.calls.length,0)
   assert.equal(a.state().error,'')
   a.done()
+})
+
+test('handoffs in one project can be reviewed and copied but cannot transfer a role or start a chat', {skip:process.platform!=='win32'},async t=>{
+  const root=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'continuity-'))
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
+  const d=path.join(root,'temp/sinter-resume')
+  fs.mkdirSync(d,{recursive:true})
+  fs.writeFileSync(path.join(d,'README.md'),'Role index')
+  const file=path.join(d,'coordinator.md')
+  fs.writeFileSync(file,'# Latest handoff\nReview j5. Avoid $(command).')
+  const w=windowFixture(), copied=[], routed=[]
+  t.after(w.done)
+  w.scope.root=root
+  w.scope.folder.uri.fsPath=root
+  w.scope.stamp=require('../workspaceRuntime.js').stamp(root)
+  w.host.extensions={getExtension:id=>id==='anthropic.claude-code'?{id,packageJSON:{contributes:{
+    views:{'claude-sessions-sidebar':[{id:'claudeVSCodeSessionsList'}]}}}}:undefined}
+  w.host.env={clipboard:{writeText:async s=>copied.push(s)}}
+  w.host.commands.executeCommand=async (...args)=>routed.push(args)
+  await w.run('refresh')
+  const group=w.get('handoffs')
+  assert.equal(group.children.length,1)
+  assert.equal(group.children[0].label,'Coordinator')
+  await w.run('open')
+  w.on.receive.fire({kind:'ready'})
+  const before=w.pushes.at(-1)
+  assert(!JSON.stringify(before).includes('Latest handoff'))
+  assert(!JSON.stringify(before).includes(root))
+  assert.equal(before.handoffs.entries[0].slug,'coordinator')
+  assert(!before.handoffs.active)
+  assert(!before.handoffs.apps.codex && before.handoffs.apps.claude)
+  const input=(kind,body={},revision=w.pushes.at(-1).revision)=>w.on.receive.fire({kind,revision,...body})
+  input('copyBrief',{slug:'coordinator'})
+  input('readBrief',{slug:'../unsafe'})
+  input('readBrief',{slug:'coordinator',extra:1})
+  assert(!w.pushes.at(-1).handoffs.active)
+  // A tree click during a normal refresh should still open the same unchanged note.
+  const gate=deferred()
+  w.read=()=>gate.promise
+  const pending=w.run('refresh')
+  const click=w.run('select',group.children[0])
+  assert(!w.pushes.at(-1).handoffs.active)
+  gate.resolve(w.snapshot)
+  await Promise.all([pending,click])
+  w.read=undefined
+  const after=w.pushes.at(-1)
+  assert.match(after.handoffs.active.text,/Latest handoff/)
+  assert.equal(after.select,'handoffs')
+  assert.equal(w.windows.length,1)
+  input('copyBrief',{slug:'coordinator'},before.revision)
+  input('copyBrief',{slug:'coordinator',text:'extra'})
+  input('copyBrief',{slug:'design'})
+  input('nativeView',{tool:'claude',id:'unsafe'})
+  input('nativeView',{tool:'claude'},before.revision)
+  assert.deepEqual([copied.length,routed.length],[0,0])
+  input('copyBrief',{slug:'coordinator'})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(copied.length,1)
+  assert.match(copied[0],/temp\/sinter-resume\/coordinator\.md/)
+  assert(!copied[0].includes('Latest handoff'))
+  assert.deepEqual(routed,[])
+  input('nativeView',{tool:'claude'})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.deepEqual(routed,[['workbench.view.extension.claude-sessions-sidebar']])
+  assert.deepEqual(w.tabs,[])
+  fs.writeFileSync(file,'This is a different note.')
+  input('copyBrief',{slug:'coordinator'})
+  await new Promise(resolve=>setImmediate(resolve))
+  assert.equal(copied.length,1)
+  assert(!w.pushes.at(-1).handoffs.active)
+  await w.run('refresh')
+  await w.run('select',group.children[0])
+  assert(!w.pushes.at(-1).handoffs.active)
+  input('readBrief',{slug:'coordinator'})
+  assert.match(w.pushes.at(-1).handoffs.active.text,/different note/)
+  const revision=w.pushes.at(-1).revision
+  w.scope=undefined
+  w.on.folder.fire()
+  input('nativeView',{tool:'claude'},revision)
+  input('copyBrief',{slug:'coordinator'},revision)
+  assert.equal(copied.length,1)
+  assert.equal(routed.length,1)
+  assert.equal(w.tabs.length,0)
 })

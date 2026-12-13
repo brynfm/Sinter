@@ -12,6 +12,7 @@ import type { ProjectApi } from './projectPicker'
 import type { AppearanceApi } from './appearance'
 import type { StudioApi } from './themeStudio'
 import type { SurfacesApi } from './themeSurfaces'
+import type { Brief, BriefApi } from './roleBriefs'
 const fs: typeof import('node:fs') = require('node:fs')
 const path: typeof import('node:path') = require('node:path')
 const crypto: typeof import('node:crypto') = require('node:crypto')
@@ -23,6 +24,7 @@ const { projectPicker }: ProjectApi = require('./projectPicker.js')
 const { appearance }: AppearanceApi = require('./appearance.js')
 const { studio }: StudioApi = require('./themeStudio.js')
 const { surfaces }: SurfacesApi = require('./themeSurfaces.js')
+const briefs: BriefApi = require('./roleBriefs.js')
 
 type Host = typeof vs
 type RoleScope = { folder: Folder; project: string; board: Snapshot; panel: vs.WebviewPanel; revision: number }
@@ -38,7 +40,7 @@ const { RoleHost }: {
 type Live = { id: number; label: string; name: string; original: string; terminal: vs.Terminal; board?: 'saved' | 'live' }
 type Entry = {
   id: string; label: string; description?: string; icon: string; context?: string
-  children?: Entry[]; live?: Live; row?: Row; action?: string; expanded?: boolean
+  children?: Entry[]; live?: Live; row?: Row; brief?: Brief; action?: string; expanded?: boolean
 }
 const prefix = 'sinter.workspace.'
 const message = 'Open one trusted local project folder on Windows to use Sinter Workspace.'
@@ -105,8 +107,8 @@ function tree(board: Snapshot | null, live: Live[], error: string, owners?: Owne
   const database = !!owners
   const items: Entry[] = [
     { id: 'home', label: 'Open Workspace', icon: 'layout', action: 'open' },
-    { id: 'new', label: 'New chat', icon: 'add', action: 'new' },
-    { id: 'resume', label: 'Resume in tool…', icon: 'history', action: 'resume' },
+    { id: 'new', label: 'New terminal chat', icon: 'add', action: 'new' },
+    { id: 'resume', label: 'Resume in terminal…', icon: 'history', action: 'resume' },
     { id: 'studio', label: 'Theme Studio', icon: 'symbol-color', action: 'studio' },
   ]
   if (live.length) items.push({
@@ -170,6 +172,21 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
   let read: AbortController | undefined, timer: ReturnType<typeof setTimeout> | undefined
   let editor: vs.WebviewPanel | undefined, selected: string | undefined, panelReady = false
   let owners: OwnerInfo | undefined
+  let handoffs: Brief[] = [], note: { item: Brief; text: string } | undefined
+  let briefNotice = ''
+  function loadHandoffs(bound?: Folder): void {
+    handoffs = []
+    briefNotice = ''
+    if (bound?.stamp) {
+      try { handoffs = briefs.catalog(bound) }
+      catch { briefNotice = 'Handoffs unavailable. Check the local folder and refresh.' }
+    }
+    if (!handoffs.some(row => row.slug === note?.item.slug && row.key === note.item.key &&
+        row.relative === note.item.relative && row.root === note.item.root)) {
+      if (bound && note) briefNotice = 'This handoff changed. Choose the role again.'
+      note = undefined
+    }
+  }
   let preferSaved = false
   const isLocal = () => !!status?.local && (!preferSaved || !status.board)
   const activeBoard = () => (isLocal() ? status?.local : status?.board) || null
@@ -258,6 +275,10 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     void editor.webview.postMessage({
       kind: 'state', revision, folder: path.basename(folder.root), status: snapshot, error: failure || roleError, select: selected,
       ...(roleControls ? { roleControls } : {}),
+      ...(status ? { handoffs: {
+        entries: handoffs.map(({ slug, label }) => ({ slug, label })), apps: briefs.providers(v),
+        active: note && { slug: note.item.slug, text: note.text }, notice: briefNotice,
+      } } : {}),
       finish,
       ...(art && art.revision === sentArt ? {} : { art: art ?? null }),
       terminals: live.filter(present).map(t => ({ id: t.id, label: t.label, name: t.name, active: t.terminal === active })),
@@ -272,6 +293,17 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     const board = activeBoard()
     owners = current(folder) && board && isLocal() ? ownerInfo(board) : undefined
     roots = current(folder) ? tree(board, live, failure || (status ? '' : 'Checking tools…'), owners) : []
+    if (roots.length && status) {
+      const apps = briefs.providers(v), links: Entry[] = []
+      if (handoffs.length) links.push({
+        id: 'handoffs', label: 'Continue a role', icon: 'book', description: String(handoffs.length), expanded: true,
+        children: handoffs.map(brief => ({id: 'brief-' + brief.slug, label: brief.label, icon: 'note', brief})),
+      })
+      if (apps.claude) links.push({ id: 'claude', label: 'Claude sessions', icon: 'comment-discussion', action: 'claude' })
+      if (apps.codex) links.push({ id: 'codex', label: 'Codex sidebar', icon: 'comment-discussion', action: 'codex' })
+      roots.splice(1, 0, ...links)
+      if (handoffs.length) for (const root of roots) if (root.id === 'jobs' || root.id === 'sessions') root.expanded = false
+    }
     view.description = current(folder)
       ? path.basename(folder.root) + (isLocal() ? ' · Local jobs' : status?.board ? ' · Saved board' : '') : undefined
     view.message = !roots.length ? message : unavailable() ? 'Local database unavailable. Refresh to retry.' : undefined
@@ -281,6 +313,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
 
   function detach(): void {
     roles.reset()
+    loadHandoffs()
     readNumber++
     comparison.dispose()
     setup.dispose()
@@ -324,12 +357,14 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
       token = data.project
       const wasLocal = isLocal()
       status = data
+      loadHandoffs(bound)
       if (wasLocal !== isLocal()) selected = undefined
       failure = ''
     }).catch(() => {
       if (guard.signal.aborted || read !== guard) return
       status = undefined
       failure = failed
+      loadHandoffs()
       selected = undefined
     }).finally(() => {
       if (read !== guard) return
@@ -407,7 +442,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
         return
       }
       const choice = await v.window.showQuickPick(choices, {
-        title: (resume ? 'Resume in tool' : 'New chat') + ' · ' + display(bound.root),
+        title: (resume ? 'Resume in terminal' : 'New terminal chat') + ' · ' + display(bound.root),
         placeHolder: resume
           ? 'Choose a tool, then select the chat in its terminal. Check the project. Role ownership stays unchanged.'
           : 'Choose a tool to start in this folder. Joining a Sinter role is separate.',
@@ -452,9 +487,10 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     void v.commands.executeCommand('claudeBoard.view.focus')
   }
 
-  function select(entry?: Entry): void {
+  function select(entry?: Entry): void | Promise<void> {
     if (!entry || !knows(entry)) return
     if (entry.live && present(entry.live)) entry.live.terminal.show()
+    if (entry.brief) return viewBrief(entry.brief)
     if (entry.row) open(entry.row.key)
   }
 
@@ -496,6 +532,56 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     }
   }
 
+  async function viewBrief(item: Brief): Promise<void> {
+    const bound = folder, panel = editor
+    if (!current(bound) || !status || !handoffs.includes(item)) return
+    const refreshInProgress = pending
+    if (refreshInProgress) {
+      // A sidebar reveal can trigger a refresh just before the user clicks a role.
+      await refreshInProgress
+      if (!current(bound) || editor !== panel || pending || !status) return
+      const same = handoffs.find(row => row.slug === item.slug && row.root === item.root &&
+        row.relative === item.relative && row.key === item.key)
+      if (!same) {
+        void v.window.showInformationMessage('The handoff changed. Choose the role again.')
+        return
+      }
+      item = same
+    }
+    note = undefined
+    try {
+      note = { item, text: briefs.readBrief(bound, item) }
+      briefNotice = ''
+    } catch { briefNotice = 'This handoff is unavailable or changed. Refresh before continuing.' }
+    open('handoffs')
+  }
+
+  async function copyBrief(slug: unknown): Promise<void> {
+    const bound = folder, reviewed = note
+    if (!current(bound) || !status || pending || !reviewed || reviewed.item.slug !== slug) return
+    try {
+      if (briefs.readBrief(bound, reviewed.item) !== reviewed.text) throw new Error()
+      const prompt = briefs.resumePrompt(bound, reviewed.item)
+      if (!current(bound) || reviewed !== note) return
+      await v.env.clipboard.writeText(prompt)
+      if (!current(bound) || reviewed !== note) return
+      briefNotice = 'Prompt copied. Choose the right project and chat, then paste it. Nothing was sent.'
+    } catch {
+      if (!current(bound) || reviewed !== note) return
+      note = undefined
+      briefNotice = 'Could not copy the prompt. Check the folder and refresh the handoff.'
+    }
+    revision++
+    send()
+  }
+
+  async function nativeView(tool: unknown): Promise<void> {
+    if (!current(folder) || !status || pending || (tool !== 'claude' && tool !== 'codex')) return
+    try { await briefs.openNative(v, tool) } catch {
+      if (!closed) void v.window.showWarningMessage('Cannot show that view. Check the extension in this VS Code profile.')
+    }
+  }
+
   function receive(panel: vs.WebviewPanel, input: unknown): void {
     if (editor !== panel || !current(folder) || !input || typeof input !== 'object' || Array.isArray(input)) return
     const msg = input as Record<string, unknown>
@@ -523,6 +609,20 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
       return send()
     }
     if (msg.revision !== revision) return send()
+    if (msg.kind === 'readBrief' || msg.kind === 'copyBrief' || msg.kind === 'nativeView') {
+      if (!panelReady || !panel.active || !panel.visible || Object.keys(msg).length !== 3) return
+      if (pending && msg.kind !== 'readBrief') {
+        void v.window.showInformationMessage('Sinter is refreshing this project. Try again when it finishes.')
+        return
+      }
+      if (msg.kind === 'nativeView') void nativeView(msg.tool)
+      else if (msg.kind === 'copyBrief') void copyBrief(msg.slug)
+      else {
+        const item = handoffs.find(row => row.slug === msg.slug)
+        if (item) void viewBrief(item).catch(problem)
+      }
+      return
+    }
     switch (msg.kind) {
       case 'new': case 'resume': void choose(msg.kind === 'resume').catch(problem); break
       case 'refresh': void refresh(); break
@@ -598,6 +698,11 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     }))
   }
   register('open', () => open())
+  register('continue', async () => {
+    if (await ready()) open('handoffs')
+  })
+  register('claude', async () => { if (await ready()) await nativeView('claude') })
+  register('codex', async () => { if (await ready()) await nativeView('codex') })
   register('new', () => choose(false))
   register('resume', () => choose(true))
   register('refresh', () => refresh())

@@ -3,15 +3,44 @@
 On Windows, open one trusted local project folder. Select the **Sinter** icon in the Activity Bar,
 then **Open Workspace**. You can also press **Ctrl+Shift+P** and run **Sinter: Open Workspace**.
 
-* **Sinter Workspace** opens in the centre. Choose **New chat** for Pi, Claude Code, Codex or
-  Antigravity CLI. **Resume in tool…** opens a native picker for Pi, Claude Code or Codex.
-  Check the folder before resuming. A tool can list chats from other projects.
-  Opening the picker does not assign or transfer a role. **Other records** includes
+## Continue a role in the editor
+
+1. Choose **Continue a role** in the Sinter sidebar and select **Coordinator** or your
+   specialist. The Command Palette entry is **Sinter: Continue a Role**.
+2. Read the handoff. If it mentions an open job in **Local jobs**, choose the job number
+   to see the recorded work. Choose **Handoffs** to return.
+3. Choose **Copy prompt**, then **Claude sessions** or **Codex sidebar** when available.
+   Check the project before pasting the prompt into the original chat or a fresh one.
+   Some tools show chats from several projects.
+
+The prompt contains the folder name, role and relative path. The note stays on disk.
+Sinter sends nothing to a chat. Opening a list leaves the current writer, approvals,
+jobs and harness history in place. Check with the active writer before taking over.
+
+## Other ways to work
+
+* **Project work** shows recorded owners, jobs and requests. **Other records** includes
   owners with no visible work.
+* **Terminals** is for command-line sessions. **New terminal chat** starts Pi, Claude Code,
+  Codex or Antigravity CLI. **Resume in terminal…** opens the tool's picker for Pi,
+  Claude Code or Codex. The terminal is separate from the editor's chat extensions.
 * **Board** shows the coordinator’s saved board on the right. **Terminal board** opens a keyboard
   view in the editor. **Local jobs** reads the project database when available.
 * **Theme Studio** changes this project’s appearance in Sinter. Choose **Follow editor** to go
   back to the editor colours.
+
+## Local handoff notes
+
+In a project with no handoffs you can still open the installed chat views. To add notes,
+use **one** of `temp/sinter-resume/` or `Saved/SinterResume/` in the project. Keep the
+folder out of version control. Add `README.md` as the index and one short UTF-8 note per role,
+such as `coordinator.md` or `game-design.md`. Use lowercase letters, numbers and single
+hyphens. Include the last checked revision, relevant job numbers, evidence and the next step.
+Keep credentials, private data and transcripts out.
+
+Refresh the workspace after changes. Discovery reads filenames and file information. The
+selected note is shown as text. Sinter accepts up to 48 role notes of 16 KiB each, with
+at most 80 directory entries. Links, ambiguous folders and changed notes can prevent use.
 
 ## Change VS Code itself
 
