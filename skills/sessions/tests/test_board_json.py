@@ -871,6 +871,39 @@ def test_board_tests_status_non_finite_is_skipped(tmp_path):
     assert board_json(tmp_path)['tests'] is None
 
 
+def test_board_tests_status_boolean_is_not_a_duration(tmp_path):
+    """An invalid record must not hide the next valid record for the same project."""
+    _tests_record(tmp_path, key='first', last_full={'time': '2026-10-06T10:50:00Z', 'seconds': True, 'passed': True})
+    _tests_record(tmp_path, key='second')
+    assert sessions_board._tests_status(tmp_path, project(tmp_path))['lastFull']['minutes'] == 4.2
+
+
+def test_board_parts_keep_the_board_facade(tmp_path, monkeypatch):
+    from helpers import patch_all
+
+    for name in ('BOARD_STAGES', '_board_job_rows', '_board_jobs_lines', '_publishable_job', '_board_jobs',
+                 'StuckWork', '_stuck_work', '_board_state', '_here_line', '_tests_view', '_strings'):
+        assert getattr(sessions, name) is getattr(sessions_board, name)
+    _tests_record(tmp_path)
+    patch_all(monkeypatch, '_strings', lambda _: ['sentinel'])
+    flags = sessions_board._tests_status(tmp_path, project(tmp_path))['flags']
+    assert flags['overBudget'] == ['sentinel']
+    monkeypatch.setattr(sessions_board, '_tests_view', lambda _: {'updated': 'stub'})
+    assert sessions._tests_status(tmp_path, project(tmp_path)) == {'updated': 'stub'}
+
+
+def test_board_jobs_keep_direct_call_and_patch_points(tmp_path, monkeypatch):
+    from helpers import patch_all
+    from test_board import board
+
+    crew(tmp_path)
+    cli(tmp_path, 'job', 'new', 'Paint rail', **GUNS)
+    patch_all(monkeypatch, '_publishable_job', lambda row: False)
+    assert board_json(tmp_path)['jobs'] == []
+    monkeypatch.setattr(sessions_board, '_board_jobs_lines', lambda *args: ['Jobs: replacement'])
+    assert 'Jobs: replacement' in board(tmp_path)
+
+
 def test_board_tests_status_matches_a_non_canonical_root(tmp_path):
     """The record's root and the caller's project compare after realpath and normcase: a `sub/..` detour (and, on
     Windows, other letter case) still matches."""

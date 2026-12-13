@@ -26,25 +26,21 @@ from sessions_base import (
     _cut, FRESH_START_SECONDS, HANDOVER_STUCK_HOURS, HERE_PART_MAX, NOT_RUNNING_DAYS, NOT_SET_UP, notebook_line, STUCK_NEEDS_YOU_TIMES, WAIT_STUCK_HOURS,
     _parse_moment, _parse_stamp, _plural, _text, grant_job_ids, LINE_MAX,
     process_state, Queued, Record, RecordsUnavailable, Refusal, ROADMAP_DATA_FILE, ROADMAP_FOLDER, SESSION_ID,
-    SID_SHAPE, STALE_GAP_MINUTES,
-    STALE_MINUTES, _stamp, State, _stuck_kind, WARM_MINUTES)
+    SID_SHAPE, STALE_GAP_MINUTES, STALE_MINUTES, _stamp, State, _stuck_kind, WARM_MINUTES)
 from sessions_files import (agents_running as _agents_running, answered_stuck, Ask, ask_repeats_stuck, asks_on_user, DIALOG_MARK, group_asks, stuck_on_user, load_session_files, _own_key, project_agents, project_gates,
                             project_limits, project_usage, _reading, SessionFile, Status, write_atomic)
 from sessions_agreement import _agreement_owner, project_spaces, space_of
-from sessions_coordination import (
-    _budget, _budget_data, clearance, Coordinator, Grant, grant_for, holder_record, holder_running, plan_items,
-    plan_line, _spent_text, project_coordinator, _queued_of, _today_start, _tomorrow)
+from sessions_coordination import (_budget, _budget_data, clearance, Coordinator, Grant, grant_for, holder_record,
+    holder_running, plan_items, plan_line, _spent_text, project_coordinator, _queued_of, _today_start, _tomorrow)
 from sessions_background import is_working
-from sessions_directory import (
-    build_directory, Caller, _columns, _coordinator_instructions, Directory, Dormant, find_caller,
-    former_names, _holder_name, _mine, outside_stand_ins, _owner_name, Row, _session_caller)
+from sessions_directory import (build_directory, Caller, _columns, _coordinator_instructions, Directory, Dormant,
+    find_caller, former_names, _holder_name, _mine, outside_stand_ins, _owner_name, Row, _session_caller)
 from sessions_resolve import resolve_session
 from sessions_merge_proof import BOARD_ORPHANS, board_orphans
 from sessions_merge_suggest import brief_line as merge_brief_line
 from sessions_ready import candidates_line  # j387 R13: the coordinator's brief
-from sessions_project_commands import (
-    _link_facts, _link_tags, _namer, _project_data, PROJECT_HISTORY_BOARD, _project_order, _project_text_line,
-    _project_view)
+from sessions_project_commands import (_link_facts, _link_tags, _namer, _project_data, PROJECT_HISTORY_BOARD,
+    _project_order, _project_text_line, _project_view)
 from sessions_external import _one_line, BOARD_MORE, board_line, BOARD_SHOWN, frame_external
 from sessions_work import _job_line, _job_progress, _job_sender, _job_title, _job_waiting, sender_line
 from sessions_stale import _reached_finish, stale_jobs
@@ -74,179 +70,19 @@ from sessions_seen import read_seen
 from sessions_workload import (NO_WORK, _ids_of, open_me, open_me_text, ready_text, reopen_failed_text, session_work,
                                top_data, triage_due, triage_stamp, triage_text, Work)
 
-
-def _board_state(row: Row, now: datetime, unseen: bool = False) -> str:
-    """A running session's state as the board shows it, with how long it has stood when it is not busy and has
-    stood ACTIVE_MINUTES or more: a cleared session idle that long stopped without a Done or Stuck line. Then its
-    cache (warm and cold, spec 2026-10-17; j290): cold, or until when a wake stays warm (not busy: a turn keeps it
-    warm; a time past and not cold = a small context, cheap to wake), and its context size."""
-    until = _warm_deadline(row)
-    cache = ', cold' if row.warmth.cold else (f', warm to {_clock(_stamp(until))}' if until is not None and until > now
-                                               else '')
-    size = f', {round(row.warmth.context / 1000)}k context' if row.warmth.context is not None else ''
-    return _board_standing(row, now, unseen) + cache + size
-
-
-def _doing_with_handle(doing: str, job: int) -> str:
-    """A doing line led by its current job's handle; once only (j435: "j435 j435 ..." when the line had it)."""
-    return doing if re.match(rf'j{job}(?!\d)', doing, re.IGNORECASE) else f'j{job} {doing}'
-
-
-def _warm_deadline(row: Row) -> datetime | None:
-    """When a wake of this session starts to cost a cache re-write (j290): its warm_until, past or not; None while its
-    turn runs (that keeps it warm), when not known, or when its context is under CHEAP_CONTEXT (cheap whenever)."""
-    busy = row.record is not None and row.record.status == 'busy'
-    cheap = row.warmth.context is not None and row.warmth.context < CHEAP_CONTEXT
-    return None if busy or cheap else row.warmth.warm_until
-
-
-def _unchecked(row: Row) -> bool:
-    """Its process could not be checked (State.UNVERIFIED): the board shows it unknown, never busy or idle."""
-    return row.status.endswith(', unverified')
-
-
-def _board_standing(row: Row, now: datetime, unseen: bool = False) -> str:
-    if _unchecked(row):  # T2: its process could not be checked; its record's state is a guess, its time too
-        if row.record is not None and row.record.status == 'waiting':  # a prompt it may hold: still the user's
-            return f'unknown (may be waiting: {row.record.waiting_for})' if row.record.waiting_for \
-                else 'unknown (may be waiting)'
-        return 'unknown'
-    changed = row.record.status_updated_at if row.record is not None else None
-    if row.record is None or row.record.status == 'busy' or changed is None:
-        return row.status
-    mark = ', not seen' if unseen else ''  # finished_unseen (j209 U4); `idle for` stays: coordinator.md's cue
-    if now - changed < timedelta(minutes=ACTIVE_MINUTES):
-        return row.status + mark
-    return f'{row.status} for {_age(_stamp(changed), now)}{mark}'
-
-
-def _board_details(file: SessionFile | None, queued: list[Queued] | None = None) -> list[str]:
-    """A session's commands waiting for the user, its open requests (their job lines, never their text), the work
-    queued for it, and its wait, as the board shows them. Stuck work: its own section, never marked here too."""
-    lines = [f'  answered: {item.run or item.why}' if item.answer else f'  run: {item.run}' if item.run
-             else f'  asks you ({DIALOG_MARK}): {item.why}' if item.dialog
-             else f'  asks you: {item.why}' for item in (file.asks if file is not None else ())]  # j142
-    if file is not None and file.backlog:
-        lines.append(f'  open: {len(file.backlog)} ' + '; '.join(
-            f'from {entry.from_name}: {entry.job} ({_clock(entry.received)})' for entry in file.backlog))
-    if file is not None and file.waiting is not None:
-        lines.append(f'  waits on {file.waiting.on_name}: {file.waiting.job}')
-    if queued:
-        lines.append(f'  queued: {len(queued)} (first: {_queued_text(queued[0])})')
-    return lines
-
-
-def _queued_text(item: Queued) -> str:
-    """A queued job's line on the text board, with who filed it when a session did (D3)."""
-    if item.external is not None:  # j58 R21: outside work says so; its title is one cleaned line
-        return f'{item.job}, from outside {item.external}, unverified'
-    return item.job + (f', from {item.sender.name}' if item.sender is not None else '')
-
-
-def _queued_data(item: Queued, directory: Directory) -> dict:
-    """A queued job as board --json carries it; `sender` (the filing session: its id now, its name now) only when a
-    session filed it, so the coordinator's own items read as before."""
-    data: dict = {'id': item.id, 'job': item.job, 'queued': item.queued}
-    if item.sender is not None:
-        current = directory.aliases.get(item.sender.session_id, item.sender.session_id)
-        data['sender'] = {'id': current, 'name': directory.display.get(current) or item.sender.name}
-    if item.external is not None:  # j58 R21, R25: its outside name marks it; its body never rides the board
-        data['from'] = item.external
-    return data
-
-
-def _day_line(coordinator: Coordinator, directory: Directory, holder: Record | None,
-              files: Mapping[str, SessionFile], now: datetime, project: Path,
-              env: Mapping[str, str] | None = None) -> str:
-    """The board's line on the coordinator's day: its mode and how its numbers stand."""
-    day = coordinator.day
-    if day is None:
-        return 'Day: none open.'
-    if not day.open:
-        return f'Day: closed at {_clock(day.closed)}.'
-    holders = [_place_name(coordinator, row, directory, now) for row in _working(coordinator, directory, holder, now)]
-    total = 'tasks unlimited' if day.total is None else f'{_started_today(day, files.values())} of {day.total} started'
-    paused = (f', paused until {when_text(day.paused_until, now)} ({day.pause_reason})' if day.paused_at(now) else '')
-    ledger = _budget(coordinator.data.get('budget'))
-    spent = _spent_text(ledger, now, weighted_used(ledger, load_accounts(accounts_path(env)), now))
-    places, why = places_now(day, coordinator, project, now, env)
-    held = (f'{len(holders)} of {places} places held' + (f' ({", ".join(holders)})' if holders else '')
-            + (f', {why}' if why else ''))
-    return (f'Day: open since {_clock(day.id)}, {"auto" if day.auto else "normal"} day, {held}, '
-            f'{total}{paused}' + (f'; {spent}' if spent else '') + '.')
-
-
-def _stale(row: Row, status: Status | None, now: datetime) -> bool:
-    """A status line the session has worked past (board truth §4): STALE_MINUTES old or more, and the session busy
-    now or its last state change STALE_GAP_MINUTES or more after the line. A change stamped after now counts for
-    nothing, and a session with no record is never stale."""
-    written = _parse_stamp(status.at) if status is not None else None
-    record = row.record
-    if written is None or record is None or now - written < timedelta(minutes=STALE_MINUTES):
-        return False
-    if record.status == 'busy':
-        return True
-    changed = record.status_updated_at
-    return changed is not None and changed <= now and changed - written >= timedelta(minutes=STALE_GAP_MINUTES)
-
-
-def _stuck_on_name(directory: Directory, session_id: str) -> str:
-    """The session a stuck line waits on: its name now when running, its last when closed, else its id's start."""
-    current = directory.aliases.get(session_id, session_id)
-    if current in directory.display:
-        return directory.display[current]
-    closed = [entry for entry in directory.dormant + directory.old if entry.session_id == session_id]
-    return (closed[0].name or closed[0].short_id) if closed else session_id[:8]
-
-
-def _stuck_line(status: Status, owner: str, directory: Directory, asks: Sequence[Ask] = ()) -> str:
-    """`asks`: the session's own; an answered one's question shows answered, never needs the user (j142)."""
-    if answered_stuck(status, asks):
-        return f'  stuck, answered: {status.stuck}'
-    kind = _stuck_kind(status)
-    label = {'user': f'needs {owner}', 'blocked': 'blocked'}.get(kind) or \
-        f'waiting on {_stuck_on_name(directory, status.stuck_on)}'
-    return f'  stuck, {label}: {status.stuck}'
-
-
-def _ask_has_stuck(status: Status, asks: Sequence[Ask]) -> bool:
-    """An answered stuck line whose words are an answered ask's: the board's `answered:` line says it once (j145)."""
-    return answered_stuck(status, asks) and ask_repeats_stuck(status, asks)
-
-
-def _repeats_wait(status: Status, file: SessionFile | None) -> bool:
-    """A stuck line `wait` wrote: the board's `waits on` line already says it."""
-    wait = file.waiting if file is not None else None
-    return wait is not None and status.stuck_on == wait.on_id and status.stuck == wait.job
-
-
-GRANT_HANDLE = re.compile(r'\bj(\d+)\b')
-
-
-@dataclasses.dataclass(frozen=True)
-class StuckWork:
-    """Work nobody picked up past its age (j42 T3): a grant unstarted, a handover unmoved, a wait unanswered.
-    Derived on each read, never stored: the same item every refresh until it moves."""
-    kind: str  # 'cleared', 'handover' or 'wait'
-    session_id: str
-    name: str
-    jobs: tuple[int, ...]
-    what: str  # the grant's tasks, the handover's title, or `<waited on>: <job>`
-    since: datetime  # its last move: the age runs from here
-    hours: int
-    needs_you: bool  # STUCK_NEEDS_YOU_TIMES its age: a Needs you item for the user
-    answered: bool = False  # a wait whose hand-back is in the waiter's backlog: it owes `wait --done`, never a Needs you
-
-    def data(self) -> dict:
-        return {'kind': self.kind, 'session': self.session_id, 'name': self.name, 'jobs': list(self.jobs),
-                'what': self.what, 'since': _stamp(self.since), 'hours': self.hours, 'needsYou': self.needs_you,
-                'answered': self.answered}
-
-
-def _stuck_job_view(row) -> dict:
-    """A job row's fields the stuck sweep reads, keyed as board --json's jobs are."""
-    return {'stageAt': row['stage_at'] or row['created_at'], 'current': bool(row['current']),
-            'closedAt': row['closed_at'], 'origin': row['origin']}
+# Re-export the moved names for existing board callers, including the roadmap and exports.
+import sessions_board_jobs
+from sessions_board_jobs import BOARD_STAGES, _publishable_job
+from sessions_board_activity import (_warm_deadline, _unchecked, _stale, _stuck_on_name, GRANT_HANDLE, StuckWork,
+    _stuck_job_view, _stuck_work, _stuck_on_user, _asks_of, _file_status, _closed_on_board, finished_unseen, CloseFacts,
+    _ms, _whole_ms, close_facts_of, coordinator_opened, used_lately, close_by_coordinator, _minutes_since,
+    _day_done_and_running)
+from sessions_board_views import (_queued_data, _closed_triage, _BoardTitles, _shown_asks, _shown_of, _same_as,
+    _ask_summary, _ask_nudge, _asks_data, _wait_data, AUTO_WINDOW_TOKENS, _context_cap, _tokens_summary, _typed,
+    _strings, _tests_view, _refuse_constant, _roadmap_at, _names_of, _passed_data, _park_data, _here_data)
+from sessions_board_text import (_board_state, _doing_with_handle, _board_standing, _board_details, _queued_text,
+    _day_line, _stuck_line, _ask_has_stuck, _repeats_wait, _outside_lines, _stuck_mark, _stuck_lines, _triage_lines,
+    _with_handles, _old_gone_line, _questions_lines, _here_part, _here_line, _coordinator_here_line)
 
 
 def _sees_outside(caller: Caller, holder: Record | None) -> bool:
@@ -266,123 +102,9 @@ def _outside_waiting(root: Path, project: Path, directory: Directory) -> tuple[l
     return shown, max(0, len(rows) - BOARD_SHOWN)
 
 
-def _outside_lines(shown: Sequence[dict], more: int) -> list[str]:
-    """The text board's clearing lines: BOARD_LINE each, fitted to BOARD_LINE_MAX; then BOARD_MORE."""
-    return [board_line(item['id'], item['name'], item['session'], item['title'], BOARD_LINE_MAX) for item in shown] \
-        + ([BOARD_MORE.format(n=more)] if more else [])
-
-
+# Look up the reader here so callers can supply one transaction for all three job views.
 def _board_job_rows(project: Path, now: datetime, directory: Directory) -> tuple[list, list[str]]:
-    """The text board's jobs and Pi commit lines share the same read."""
-    with _reading(project) as conn:
-        if conn is None:
-            return [], []
-        today = _stamp(_today_start(now))
-        rows, _ = store.board_jobs(conn, today, BOARD_CLOSED_MAX)
-        return rows, pi_tip_lines(conn, directory.pi_sessions, rows, today, _stamp(_tomorrow(now)))
-
-
-def _stuck_work(coordinator: Coordinator | None, directory: Directory, files: Mapping[str, SessionFile],
-                jobs: Mapping[int, Mapping], now: datetime) -> list[StuckWork]:
-    """Each session's stuck work, running sessions then closed ones. A queued job never cleared waits by design: only a
-    grant flags. A grant: clearance left, its session neither busy nor waiting (a prompt, an ask, a stuck line, a
-    wait), no job it names current; its age from the latest of the grant, a start under it, a named job's stage move,
-    the session's last turn (its record's state change). A wait on a flagged handover of the same job: that one item,
-    naming the waiter. A wait whose hand-back came: `answered`, aged from it. A parked session's handovers and an
-    unanswered wait on it: never (j55). A stamp after now (another clock) is passed over; an item with no readable
-    first stamp is skipped, never guessed."""
-    out: list[StuckWork] = []
-
-    def flag(kind: str, session_id: str, name: str, numbers: Sequence[int], what: str, first: datetime | None,
-             later: Sequence[datetime | None], hours: int) -> None:
-        if first is None or first > now:
-            return
-        since = max(moment for moment in (first, *later) if moment is not None and moment <= now)
-        age = now - since
-        if age < timedelta(hours=hours):
-            return
-        out.append(StuckWork(kind, session_id, name, tuple(numbers), what, since, int(age.total_seconds() // 3600),
-                             age >= timedelta(hours=hours * STUCK_NEEDS_YOU_TIMES)))
-
-    shown: list[tuple[str, str, SessionFile | None, Row | None]] = [
-        (row.session_id, row.name or row.short_id, directory.files.get(row.session_id), row)
-        for row in directory.running if not row.empty]
-    shown += [(entry.session_id, entry.name or entry.short_id, files.get(entry.session_id), None)
-              for entry in directory.dormant]
-    current_id = directory.aliases.get
-    handovers: dict[tuple[str, str, str], int] = {}  # (owner, sender, title) -> its item's place in `out`
-    for session_id, name, file, row in shown:
-        record = row.record if row is not None else None
-        grant, left = _clearance_of(coordinator, row, file) if coordinator is not None and row is not None \
-            else (None, 0)
-        # Busy (j291: its background run too), or waiting on the user or another session: its item or wait says so.
-        held = (record is not None and record.status in ('busy', 'waiting')) or bool(row and row.background) or (
-            file is not None and (bool(file.asks) or file.waiting is not None
-                                  or (file.status is not None and bool(file.status.stuck))))
-        if grant is not None and left and not held:
-            numbers = [int(number) for number in GRANT_HANDLE.findall(grant.tasks)]
-            current = file.current_job if file is not None else None
-            if not any(jobs.get(number, {}).get('current') or number == current for number in numbers):
-                starts = [_parse_stamp(start.at) for start in (file.starts if file is not None else ())
-                          if start.by == 'grant' and start.grant == grant.granted]
-                moved = [_parse_stamp(jobs[number]['stageAt']) for number in numbers if number in jobs]
-                turn = record.status_updated_at if record is not None else None
-                flag('cleared', session_id, name, numbers, grant.tasks, _parse_stamp(grant.granted),
-                     [*starts, *moved, turn], CLEARED_STUCK_HOURS)
-        if file is None or park_of(coordinator, session_id, file, now) is not None:
-            continue  # parked (j55): its handovers wait by design; asking about one would wake it
-        for entry in file.backlog:
-            job = jobs.get(entry.id) if entry.id is not None else None
-            if entry.id is not None and job is not None and job['origin'] == 'handover' and not job['current'] \
-                    and not job['closedAt']:
-                if 'title' in job and _text(job['title']) != entry.job:
-                    continue  # the earlier handover and the published job no longer agree
-                flag('handover', session_id, name, [entry.id], entry.job, _parse_stamp(job['stageAt']), [],
-                     HANDOVER_STUCK_HOURS)
-                if out and out[-1].kind == 'handover' and out[-1].jobs == (entry.id,):
-                    handovers[(session_id, current_id(entry.from_id, entry.from_id), entry.job)] = len(out) - 1
-    for session_id, name, file, row in shown:  # after every handover: a wait may name one further down
-        wait = file.waiting if file is not None else None
-        if file is None or wait is None:
-            continue
-        on = current_id(wait.on_id, wait.on_id)
-        place = handovers.get((on, session_id, wait.job))
-        if place is not None:  # one piece of work: the handover's item, naming the waiter
-            out[place] = dataclasses.replace(out[place], what=f'{out[place].what}; {name} waits on it')
-            continue
-        since = _parse_stamp(wait.since)
-        back = [moment for entry in file.backlog if current_id(entry.from_id, entry.from_id) == on
-                and (moment := _parse_stamp(entry.received)) is not None and since is not None and moment > since]
-        if back:  # its hand-back came and `wait --done` was not run: never the user's to chase
-            flag('wait', session_id, name, [], f'{wait.on_name}: {wait.job}', max(back), [], WAIT_STUCK_HOURS)
-            if out and out[-1].kind == 'wait' and out[-1].session_id == session_id:
-                out[-1] = dataclasses.replace(out[-1], needs_you=False, answered=True)
-            continue
-        if park_of(coordinator, on, directory.files.get(on) or files.get(on), now) is None:  # a parked one: not asked
-            flag('wait', session_id, name, [], f'{wait.on_name}: {wait.job}', since, [], WAIT_STUCK_HOURS)
-    return out
-
-
-def _stuck_mark(item: StuckWork) -> str:
-    """A stuck item's age mark."""
-    if item.answered:
-        return 'answered: run wait --done'
-    return f'{"unanswered" if item.kind == "wait" else "unpicked"} {item.hours}h'
-
-
-def _stuck_lines(stuck: Sequence[StuckWork], owner: str) -> list[str]:
-    """The coordinator's Stuck work section: each item, those past twice their age marked for the user; the mark
-    before the free text, which the line's cut may take (titles run past BOARD_LINE_MAX)."""
-    if not stuck:
-        return []
-    mine = sum(item.needs_you for item in stuck)
-    lines = ['', f'Stuck work: {len(stuck)}' + (f', {mine} for {owner}' if mine else '') + ':']
-    for item in stuck:
-        what = {'cleared': f'cleared {item.what}', 'wait': f'waits on {item.what}'}.get(item.kind) or \
-            f'handover j{item.jobs[0]} ({item.what})'
-        lines.append(f'  {item.name} [{_stuck_mark(item)}' + (f'; for {owner}' if item.needs_you else '')
-                     + f'] {what}')
-    return lines
+    return sessions_board_jobs.board_job_rows(project, now, directory, _reading)
 
 
 def format_board(root: Path, caller: Caller, directory: Directory, files: Mapping[str, SessionFile],
@@ -537,23 +259,6 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     return '\n'.join(lines[:head] + [_cut(line) for line in lines[head:]])
 
 
-def _triage_lines(coordinator: Coordinator | None, directory: Directory, rows: list[Row], works: Mapping[str, Work],
-                  now: datetime) -> list[str]:
-    """j478 T: `triage: NAME due (last DATE|never)` for each running session whose triage is due, for the
-    coordinator's eyes only (it wakes no one). The running coordinator is not in `rows`; closed sessions: no line."""
-    names = [(row.session_id, row.name or row.short_id) for row in rows if row.merged_into is None]
-    return [triage_text(name, stamp[0] if (stamp := triage_stamp(coordinator.data, _ids_of(directory, session_id)))
-                        is not None else None)
-            for session_id, name in names if coordinator is not None and session_id in works
-            and triage_due(coordinator, _ids_of(directory, session_id), works[session_id], now)]
-
-
-def _closed_triage(coordinator: Coordinator | None, directory: Directory, entry: Dormant, work: Work,
-                   now: datetime) -> bool:
-    """The `triage` flag of a closed entry in the board JSON: false (j478 T: a closed session is never due)."""
-    return False
-
-
 def _projects_at_risk(project: Path, now: datetime) -> int:
     """How many open projects are at risk or late (coordinator.md: tell the user), for the brief board."""
     with _reading(project) as conn:
@@ -562,26 +267,6 @@ def _projects_at_risk(project: Path, now: datetime) -> int:
         rows = [row for row in store.projects(conn, False, _stamp(_today_start(now))) if row['closed_at'] is None]
         counts = sessions_projects.progress(store.project_counts(conn)) if rows else {}
     return sum(1 for row in rows if _project_view(row, counts, _today_start(now).date())[2].state in ('at risk', 'late'))
-
-
-def _stuck_on_user(file: SessionFile | None) -> bool:
-    """Its stuck line waits on the user: an answered ask's question waits on its session (j142)."""
-    return file is not None and stuck_on_user(file.status, file.asks)
-
-
-def _asks_of(file: SessionFile | None) -> list[Ask]:
-    """The asks that wait on the user (an answered one waits on its session: j142)."""
-    return asks_on_user(file.asks) if file is not None else []
-
-
-def _file_status(file: SessionFile | None) -> Status | None:
-    return file.status if file is not None else None
-
-
-def _with_handles(status: Status, file: SessionFile | None) -> list[str]:
-    """A session's next tasks as the board shows them: each with its job's handle (stage 4)."""
-    ids = file.next_jobs if file is not None else ()
-    return [f'j{number} {line}' for number, line in zip(ids, status.next)] if ids else list(status.next)
 
 
 def _board_row_lines(row: Row, coordinator: Coordinator | None, file: SessionFile | None, now: datetime,
@@ -621,17 +306,6 @@ def _board_row_lines(row: Row, coordinator: Coordinator | None, file: SessionFil
             and not _ask_has_stuck(status, file.asks if file is not None else ()):
         lines.append(_stuck_line(status, owner, directory, file.asks if file is not None else ()))
     return lines + _board_details(file, _queued_of(coordinator, row.session_id, file))
-
-
-def _closed_on_board(directory: Directory) -> list[Dormant]:
-    """The closed sessions the board may show: the listing's recent ones, and older ones whose transcript is gone."""
-    return directory.dormant + [entry for entry in directory.old if entry.transcript_gone]
-
-
-def _old_gone_line(directory: Directory) -> str | None:
-    """The closed sessions quiet over NOT_RUNNING_DAYS whose transcript is gone, in one line (cut by the board)."""
-    names = [entry.name or entry.short_id for entry in directory.old if entry.transcript_gone]
-    return f'transcript gone, closed over {NOT_RUNNING_DAYS} days: ' + ', '.join(names) if names else None
 
 
 def _board_gone_lines(entry: Dormant, coordinator: Coordinator | None, files: Mapping[str, SessionFile],
@@ -676,26 +350,6 @@ def _board_gone_lines(entry: Dormant, coordinator: Coordinator | None, files: Ma
     return [f'{shown}: closed'] + asks if asks else []
 
 
-def finished_unseen(row: Row, file: SessionFile | None, seen: Mapping[str, datetime], now: datetime) -> bool:
-    """j209 U3: its work ended while the user was not watching. A verified idle record with a state change, no
-    background run of its own (j291: still working); not the coordinator, not an empty row; nothing waiting on the
-    user (an ask, a prompt, a stuck line: Needs you shows those);
-    seen (SEEN_FILE's stamp, else its process start: never looked at since) before it went idle, FRESH_START_SECONDS
-    or more after its process started (sooner = the start itself, no work). A prompt makes it
-    busy, so the state ends by itself. `now`: the caller's clock, for a stamp ahead of it (clocks) read as now."""
-    record = row.record
-    if record is None or row.empty or row.coordinator or _unchecked(row) or record.status != 'idle' or (
-            is_working(row) or record.status_updated_at is None or row.status.startswith('waiting')):
-        return False
-    if _asks_of(file) or _stuck_on_user(file):
-        return False
-    if record.started_at is not None and (
-            record.status_updated_at - record.started_at < timedelta(seconds=FRESH_START_SECONDS)):
-        return False  # review I1: Claude Code stamps the state as its process starts (a reload, a reopen)
-    seen_at = seen.get(row.session_id) or record.started_at
-    return seen_at is None or min(seen_at, now) < min(record.status_updated_at, now)
-
-
 def can_close(row: Row, coordinator: Coordinator | None, directory: Directory, files: Mapping[str, SessionFile],
               work: int, now: datetime, agents: Mapping[str, tuple[int, str]], pi: PiSnapshot | None = None) -> bool:
     """A running session whose tab can close (j161 spec Part 1, ruling R5): not the coordinator, no work, no grant,
@@ -718,336 +372,14 @@ def can_close(row: Row, coordinator: Coordinator | None, directory: Directory, f
             and not asks_on_user(file.asks if file is not None else ()))
 
 
-@dataclasses.dataclass(frozen=True)
-class CloseFacts:
-    """j169 R2, R3: what close_by_coordinator reads. `opened`: OPENED_FILE, {id: openedAt ms}; `seen`: SEEN_FILE
-    (read_seen; finished_unseen reads it too)."""
-    opened: Mapping[str, int]
-    seen: Mapping[str, datetime]
-
-
-def _ms(moment: datetime) -> int:
-    return round(moment.timestamp() * 1000)
-
-
-def _whole_ms(value: object) -> int | None:
-    """An OPENED_FILE value as ms: an integer (or a float with no fraction); else None. Python's json takes Infinity,
-    NaN, 1e999: int() of them raised, failing every board and mod tick (T1 m1)."""
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
-        return int(value)
-    return None
-
-
-def close_facts_of(project: Path) -> CloseFacts:
-    """OPENED_FILE: damaged reads as {}, an entry not a whole ms is skipped. SEEN_FILE: read_seen (damaged file or
-    value = never seen). Remote and presence: not read (j169 rev 3: the same at the PC and away)."""
-    entries = _dashboard_json(project, OPENED_FILE)
-    opened = {sid: ms for sid, ms in ((sid, _whole_ms(value)) for sid, value in entries.items())
-              if ms is not None} if isinstance(entries, dict) else {}
-    return CloseFacts(opened=opened, seen=read_seen(project))
-
-
-def coordinator_opened(facts: CloseFacts, session_id: str, started_at: datetime | None) -> bool:
-    """j169 R2: the extension opened this id (OPENED_FILE entry) and its process started within REOPEN_WAIT_MINUTES
-    after (ms, ends included). A /clear's new id has no entry; a reload's restart falls past the wait; no startedAt:
-    never."""
-    opened_at = facts.opened.get(session_id)
-    if opened_at is None or started_at is None:
-        return False
-    return opened_at <= _ms(started_at) <= opened_at + REOPEN_WAIT_MINUTES * 60_000
-
-
-def used_lately(facts: CloseFacts, session_id: str, now: datetime) -> bool:
-    """j169 R3: SEEN_FILE stamps it within USER_QUIET_MINUTES (a stamp ahead of now counts as now); none: not used."""
-    seen_at = facts.seen.get(session_id)
-    return seen_at is not None and now - min(seen_at, now) < timedelta(minutes=USER_QUIET_MINUTES)
-
-
-def close_by_coordinator(row: Row, file: SessionFile | None, closable: bool, facts: CloseFacts, now: datetime) -> bool:
-    """j169 R3: the coordinator may close this tab now: coordinator-opened, can_close (`closable`; never the
-    coordinator), no stuck line, no question (waitingFor), not used within USER_QUIET_MINUTES. Never one the user
-    opened."""
-    record = row.record
-    stuck = file.status.stuck if file is not None and file.status is not None else ''
-    return (closable and record is not None and record.waiting_for is None and not stuck
-            and coordinator_opened(facts, row.session_id, record.started_at)
-            and not used_lately(facts, row.session_id, now))
-
-
-BOARD_STAGES = tuple(reversed(store.STAGES[1:-1]))  # the Jobs block's order: furthest first, gates to spec
-
-
 def _board_jobs_lines(root: Path, project: Path, directory: Directory, files: Mapping[str, SessionFile],
                       now: datetime, rows: Sequence) -> list[str]:
-    """The text board's Jobs block (stage 3): open jobs past intake, furthest stage first, one line each; intake and
-    done today as counts. The coordinator reads this board each wake: 40 intake lines would cost every read."""
-    today = _stamp(_today_start(now))
-    tomorrow = _stamp(_tomorrow(now))
-    with _reading(project) as conn:
-        if conn is None:
-            return []
-        facts = _link_facts(conn)
-        seen = store.job_facts(conn, [row['id'] for row in rows if not row['closed_at']])
-        projects = [row for row in store.projects(conn, False, today) if row['closed_at'] is None]
-        counts = sessions_projects.progress(store.project_counts(conn)) if projects else {}
-    lines = []
-    if projects:  # the coordinator's day line names a project at risk or late from these
-        lines += ['', 'Projects:']
-        for row in sorted(projects, key=_project_order):
-            whole, _, check = _project_view(row, counts, _today_start(now).date())
-            lead = _owner_name(root, directory, row['lead_id']) if row['lead_id'] else None
-            lines.append('  ' + _project_text_line(row, whole, check, lead))
-    open_rows = [row for row in rows if not row['closed_at']]
-    done = sum(1 for row in rows if row['closed_at'] and row['closed_how'] == 'done'
-               and today <= row['closed_at'] < tomorrow)
-    if not open_rows and not done:
-        return lines
-    names: dict[str, str] = {}
-
-    def name(row) -> str:
-        owner = row['owner_id']
-        if owner not in names:
-            names[owner] = _owner_name(root, directory, owner)
-        return names[owner]
-
-    rank = {stage: place for place, stage in enumerate(BOARD_STAGES)}
-    past = sorted((row for row in open_rows if row['stage'] != 'intake'),
-                  key=lambda row: (rank.get(row['stage'], len(BOARD_STAGES)), -row['current'],
-                                   row['stage_at'] or '', row['id']))
-    intake = Counter(name(row) for row in open_rows if row['stage'] == 'intake')
-    lines += ['', f'Jobs: {len(past)} past intake, {sum(intake.values())} at intake, {done} done today.']
-    lines += ['  ' + _job_line(row, now, files, name(row), links=_link_tags(row, *facts),
-                               lead=fact_tags(seen.get(row['id'], {}))) for row in past]
-    if intake:
-        lines.append(f'  intake: {sum(intake.values())} ('
-                     + ', '.join(f'{who} {count}' for who, count in sorted(intake.items(), key=lambda item:
-                                                                            (-item[1], item[0]))) + ')')
-    return lines
-
-
-def _minutes_since(moment: datetime | None, now: datetime) -> int | None:
-    return None if moment is None else max(0, int((now - moment).total_seconds() // 60))
-
-
-def _publishable_job(row) -> bool:
-    """Only complete writer states may supply job content. A clearance never grants work."""
-    when, by = row['cleared_at'], row['cleared_by']
-    if row['origin'] != 'external':
-        return row['origin'] in ('handover', 'queued', 'request', 'log', 'next') and when is None and by is None
-    stamp = _parse_stamp(when) if by == 'coordinator' and isinstance(when, str) and len(when) == 20 else None
-    return stamp is not None and _stamp(stamp) == when
-
-
-class _BoardTitles:
-    """One source for repeated titles across separate reads. Only pre-database files have no jobs table."""
-
-    def __init__(self, jobs: list[dict] | None, coordinator: Coordinator | None):
-        self.legacy = jobs is None
-        self.legacy_queue = self.legacy and coordinator is not None and coordinator.legacy_queue
-        self.rows = {job['id']: job for job in jobs or [] if job['closedAt'] is None}
-
-    def requests(self, file: SessionFile | None) -> list[dict]:
-        out = []
-        for entry in (file.backlog if file is not None else ()):
-            if not self.legacy or entry.id is not None:
-                job = self.rows.get(entry.id) if entry.id is not None else None
-                if not job or job['origin'] != 'handover' or _text(job['title']) != entry.job:
-                    continue
-            out.append({'from': entry.from_name, 'job': entry.job, 'received': entry.received})
-        return out
-
-    def queue(self, items: list[Queued], directory: Directory) -> list[dict]:
-        out = []
-        for item in items:
-            if not self.legacy_queue or item.external is not None:
-                job = self.rows.get(item.id)
-                if not job or job['origin'] != ('external' if item.external is not None else 'queued') or (
-                        _text(job['title'])[:LINE_MAX] != item.job):
-                    continue
-            out.append(_queued_data(item, directory))
-        return out
-
-    def upcoming(self, file: SessionFile | None) -> dict:
-        if file is None or file.status is None:
-            return {'next': [], 'nextJobs': []}
-        if self.legacy and not file.next_jobs:
-            return {'next': list(file.status.next), 'nextJobs': []}
-        pairs = [(n, line) for n, line in zip(file.next_jobs, file.status.next)
-                 if n in self.rows and _text(self.rows[n]['title'] or f'j{n}')[:LINE_MAX] == line]
-        return {'next': [line for _, line in pairs], 'nextJobs': [n for n, _ in pairs]}
-
-    def top(self, work: Work) -> dict:
-        if work.top is not None:
-            job = self.rows.get(work.top)
-            if not job or job['title'] != work.title:
-                return {}
-        return top_data(work)
-
-
-def _shown_asks(directory: Directory) -> list[list[tuple[SessionFile, Ask]]]:
-    """j171 D3, D4: the asks on the board that wait on the user, as the user's items: running sessions only, answered
-    ones left out (the page's openAsksOf), grouped once by the one rule (`group_asks`)."""
-    found = [(file, ask) for row in directory.running if not row.empty
-             for file in [directory.files.get(row.session_id)] if file is not None for ask in asks_on_user(file.asks)]
-    return group_asks(found)
-
-
-def _shown_of(group: list[tuple[SessionFile, Ask]]) -> tuple[SessionFile, Ask]:
-    """j171 D3: a group's shown ask = its oldest neither `later` nor at-PC, else its oldest. Guards: decide.ts toasts
-    and wakes only non-sameAs asks, so a blocking member must be the shown one to reach the phone."""
-    return group[0]  # group_asks puts it first
-
-
-def _same_as(directory: Directory, groups: list[list[tuple[SessionFile, Ask]]]) -> dict[tuple[str, int], str]:
-    """j171 D3: each member but its group's shown ask (`_shown_of`) -> `NAME aN` of the shown ask."""
-    out = {}
-    for group in groups:
-        shown_file, shown_ask = _shown_of(group)
-        for file, ask in group:
-            if ask is not shown_ask:
-                out[(file.session_id, ask.id)] = f'{_asker_name(directory, shown_file)} a{shown_ask.id}'
-    return out
-
-
-def _ask_summary(directory: Directory, groups: list[list[tuple[SessionFile, Ask]]], now: datetime) -> dict:
-    """j171 D4 `askSummary`: the user's items open (a group once, later ones in), those asked on `now`'s local day
-    (by the group's shown ask), the oldest item, and the text board's nudge line (j385: the page copies it)."""
-    firsts = [_shown_of(group) for group in groups]
-    today = now.astimezone().date()
-    moments = [_parse_moment(ask.at) for _, ask in firsts]
-    oldest = min(firsts, key=lambda item: (item[1].at, item[1].id), default=None)
-    return {'open': len(firsts), 'newToday': sum(1 for moment in moments
-                                                 if moment is not None and moment.astimezone().date() == today),
-            'oldest': None if oldest is None else {'name': _asker_name(directory, oldest[0]), 'id': oldest[1].id,
-                                                   'at': oldest[1].at},
-            'nudge': _ask_nudge(len(firsts))}
-
-
-def _ask_nudge(open_count: int) -> str | None:
-    """j385: no cap on asks, so from ASKS_NUDGE open a review nudge; past ASKS_WALK, a walk-through offer."""
-    if open_count > ASKS_WALK:
-        return (f'Past {ASKS_WALK}: the coordinator offers the user a chat walk-through (all at once, or the '
-                f'{ASKS_NUDGE} oldest first).')
-    if open_count >= ASKS_NUDGE:
-        return 'Review them: ask --done the answered ones.'
-    return None
-
-
-def _questions_lines(summary: dict, now: datetime) -> list[str]:
-    """j171 D4: the text board's line on the user's open questions; none when there are none. j385: its nudge on a
-    line of its own (board lines cut at BOARD_LINE_MAX)."""
-    oldest = summary['oldest']
-    if not summary['open'] or oldest is None:
-        return []
-    line = (f"Questions: {summary['open']} open ({summary['newToday']} new today); "
-            f"oldest {oldest['name']} a{oldest['id']}, {_age(oldest['at'], now)}.")
-    return [line, summary['nudge']] if summary['nudge'] else [line]
-
-
-def _asks_data(file: SessionFile | None, record: Record | None, now: datetime,
-               same_as: Mapping[tuple[str, int], str] | None = None) -> list[dict]:
-    """A session's asks (j441): a command or, `run` empty, a question; `now` for a turn's question its session has
-    taken no turn since: the prompt is waiting on the user's reply now (j444), not only something still owed.
-    j171: `later` only when set; `sameAs` (`same_as`, from `_same_as`) only on another running session's duplicate."""
-    changed = record.status_updated_at if record is not None and record.status != 'busy' else None
-    out = []
-    for item in file.asks if file is not None else ():
-        at = _parse_moment(item.at)
-        waiting = item.turn and changed is not None and at is not None and at >= changed - ASK_NOW_SLACK
-        out.append({'id': item.id, 'run': item.run, 'why': item.why, 'at': item.at, 'job': item.job, 'blocks': item.blocks,
-                    'turn': item.turn, 'dialog': item.dialog, 'now': waiting, 'detail': item.detail, 'atPc': item.at_pc,
-                    'answered': bool(item.answer)})
-        if item.later:
-            out[-1]['later'] = True
-        same = (same_as or {}).get((file.session_id, item.id)) if file is not None else None
-        if same is not None:
-            out[-1]['sameAs'] = same
-    return out
-
-
-def _wait_data(file: SessionFile | None, directory: Directory) -> dict | None:
-    """What a session waits on: `id`, the waited-on session's id now (a /clear followed), and `cold`, whether it runs
-    cold (the coordinator never counts: a message to it always goes) -- the coordinator decides on a cold one's waiter."""
-    wait = file.waiting if file is not None else None
-    if wait is None:
-        return None
-    current = directory.aliases.get(wait.on_id, wait.on_id)
-    row = next((row for row in directory.running if row.session_id == current), None)
-    return {'name': wait.on_name, 'job': wait.job, 'since': wait.since, 'id': current,
-            'cold': row is not None and row.warmth.cold and not row.coordinator}
+    return sessions_board_jobs.board_jobs_lines(root, project, directory, files, now, rows, _reading)
 
 
 def _board_jobs(root: Path, project: Path, directory: Directory, files: Mapping[str, SessionFile],
                 now: datetime) -> tuple[list[dict] | None, list[dict]]:
-    """board --json's jobs (stage 3): open, closed today, the newest BOARD_CLOSED_MAX closed; and its projects: open,
-    closed today, closed with an open task still linked (P5). The owner's name, `closedToday` (local date), a
-    project's numbers and state, and whether a job is held are decided here: the page only displays. A job closed
-    outside today carries no text (R42). Read after load_session_files: `waiting` may lag `sessions` by one beat
-    (plan review P9)."""
-    today = _stamp(_today_start(now))
-    tomorrow = _stamp(_tomorrow(now))
-    with _reading(project) as conn:
-        if conn is None:
-            return None, []  # legacy session files have their own lists and no database job keys
-        rows, histories = store.board_jobs(conn, today, BOARD_CLOSED_MAX)
-        rows = [row for row in rows if _publishable_job(row)]
-        seen = store.job_facts(conn, [row['id'] for row in rows])
-        projects_by_id = {row['id']: row for row in store.projects(conn, True, '')}
-        edges = store.after_edges(conn, for_display=True)
-        shown = store.projects(conn, False, today)
-        counts = sessions_projects.progress(store.project_counts(conn)) if shown else {}
-        project_history = {row['id']: store.project_history(conn, row['id'], PROJECT_HISTORY_BOARD) for row in shown}
-    named = _namer(root, directory)
-    held = sessions_projects.held(edges)
-    after: dict[int, list[dict]] = {}
-    for edge in edges:
-        if edge['after'] is None:
-            continue
-        after.setdefault(edge['job'], []).append({'handle': f"j{edge['after']}", 'open': edge['after_closed_at'] is None,
-                                                  'owner': named(edge['after_owner_id'])[1]})
-    progress = PlanProgress(project)
-    out = []
-    for row in rows:
-        owner, owner_name = named(row['owner_id'])
-        joined = projects_by_id.get(row['project']) if row['project'] is not None else None
-        closed_today = bool(row['closed_at']) and today <= row['closed_at'] < tomorrow
-        text = '' if row['closed_at'] and not closed_today else sender_line(row['title']) or row['text'] or ''
-        if row['origin'] == 'external':  # j58: outside text pre-framed for the dashboard, the pane and here --json
-            text = frame_external(row['origin_name'] or '', text) if text else ''
-        out.append({
-            'id': row['id'], 'handle': f"j{row['id']}",
-            'title': _job_title(row) if row['origin'] == 'external' else row['title'] or '',
-            'text': text,
-            'owner': {'id': owner, 'name': owner_name}, 'stage': row['stage'],
-            'stageAt': row['stage_at'] or row['created_at'], 'createdAt': row['created_at'],
-            'plan': None if not row['plan_file'] else {'file': row['plan_file'], 'task': row['plan_task'],
-                                                      'done': progress.done(row['plan_file'], row['plan_done'],
-                                                                            row['plan_total'], bool(row['closed_at'])),
-                                                      'total': row['plan_total']},
-            'origin': row['origin'],
-            'clearedAt': row['cleared_at'],  # j58: when the coordinator cleared outside work; null for any other job
-            'from': _job_sender(row),
-            'current': bool(row['current']), 'setAside': row['set_aside'], 'closedAt': row['closed_at'],
-            'closedHow': row['closed_how'], 'closedToday': closed_today,
-            'waiting': None if row['closed_at'] else _job_waiting(row, files),
-            'project': None if row['project'] is None else {
-                'handle': f"p{row['project']}", 'name': joined['name'] if joined is not None else '',
-                'phase': row['phase'], 'closedHow': joined['closed_how'] if joined is not None else None},
-            'after': after.get(row['id'], []), 'held': row['id'] in held,
-            'facts': seen.get(row['id'], {}),  # job facts (OpenRig pick 3): only what calls showed; {}: none yet
-            # j161 4c (review I1): when it reached review or gates and stayed; the mod reads this, no TS copy of the rule
-            'finishedAt': None if row['closed_at'] or (reached := _reached_finish(histories.get(row['id'], []),
-                                                                                row['stage'])) is None
-            else _stamp(reached),
-            'history': [{'stage': item['stage'], 'at': item['at'], 'by': item['by'], 'note': item['note'] or ''}
-                        for item in histories.get(row['id'], [])]})
-    day = _today_start(now).date()
-    return out, [_project_data(row, counts, day, named, project_history[row['id']])
-                 for row in sorted(shown, key=_project_order)]
+    return sessions_board_jobs.board_jobs_data(root, project, directory, files, now, _reading)
 
 
 def _graph_facts(row: Row | None, now: datetime, agents: Mapping[str, tuple[int, str]] | None = None,
@@ -1069,69 +401,6 @@ def _graph_facts(row: Row | None, now: datetime, agents: Mapping[str, tuple[int,
             if row is not None else 0}
 
 
-# Claude Code's `"auto"` window: 400k (2.1.336 prompt "Autocompact now defaults to 400k", 2026-12-05). Graph fill only.
-AUTO_WINDOW_TOKENS = 400_000
-
-
-def _context_cap(root: Path) -> int | None:
-    """The context size a session compacts at (j382): `modelSettings.opus.autoCompactWindow` (sessions run opus; j255:
-    Sinter sets its window there) over the top-level one, as Claude Code reads them. None when unset, unreadable or odd."""
-    _, settings, _ = read_settings(root)
-    if not isinstance(settings, dict):
-        return None
-    per_model = settings.get('modelSettings')
-    opus = per_model.get('opus') if isinstance(per_model, dict) else None
-    value = opus.get('autoCompactWindow') if isinstance(opus, dict) else None
-    value = settings.get('autoCompactWindow') if value is None else value
-    if value == 'auto':
-        return AUTO_WINDOW_TOKENS
-    return value if type(value) is int and value > 0 else None
-
-
-def _tokens_summary(root: Path, now: datetime) -> dict | None:
-    """The token view's summary for the board (j743): the store read, never scanned or written; any error -> None,
-    so the board always answers (a scan writing it never holds a reader: WAL)."""
-    try:
-        return sessions_tokens.summary(root, now)
-    except Exception:
-        return None
-
-
-def _typed(value: object, kind: type | tuple[type, ...], nullable: bool = False) -> object:
-    """`value` when it is of `kind` (bool never counts as a number), else ValueError: a record the page cannot draw."""
-    if value is None and nullable:
-        return None
-    if isinstance(value, bool) != (kind is bool) or not isinstance(value, kind):
-        raise ValueError(f'{value!r} is not {kind}')
-    return value
-
-
-def _strings(value: object) -> list[str]:
-    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-        raise ValueError(f'{value!r} is not a list of strings')
-    return value
-
-
-def _tests_view(status: dict) -> dict:
-    """status.json (testing.py, plan Shared interfaces) as the board's TestsStatus (board.ts); a missing key or a
-    wrong type raises. Minutes = seconds / 60 to 0.1."""
-    last, flags = status['last_full'], status['flags']
-    full = None if last is None else {
-        'at': _typed(last['time'], str), 'passed': _typed(last['passed'], bool),
-        'minutes': round(float(_typed(last['seconds'], (int, float))) / 60, 1)}  # type: ignore[arg-type]
-    return {'root': _typed(status['root'], str), 'updated': _typed(status['updated'], str),
-            'budgetMinutes': _typed(status['budget_minutes'], (int, float), nullable=True), 'lastFull': full,
-            'checked': _typed(status['checked'], str, nullable=True),
-            'flags': {'overBudget': _strings(flags['over_budget']), 'slower': _strings(flags['slower']),
-                      'fellBack': _typed(flags['fell_back'], int), 'fellBackTop': _strings(flags['fell_back_top']),
-                      'checkDue': _typed(flags['check_due'], bool)}}
-
-
-def _refuse_constant(name: str) -> object:
-    """json.loads hook: NaN and Infinity in a record would make the board's JSON invalid for JSON.parse."""
-    raise ValueError(f'{name} in a test record')
-
-
 def _tests_status(claude: Path, project: Path) -> dict | None:
     """The project's test status (j752 D7): the status.json under the record base ($SINTER_TESTS_DIR, else
     {claude}/sinter/tests) whose `root` is this project; read only. An unreadable or malformed record is skipped, so
@@ -1151,20 +420,6 @@ def _tests_status(claude: Path, project: Path) -> dict | None:
         except Exception:
             continue
     return None
-
-
-def _roadmap_at(project: Path) -> str | None:
-    """When `sessions.py roadmap` last wrote the page's data: the data file's mtime; None with no readable file."""
-    try:
-        written = (project / ROADMAP_FOLDER / ROADMAP_DATA_FILE).stat().st_mtime
-        return _stamp(datetime.fromtimestamp(written, timezone.utc))
-    except OSError:
-        return None
-
-
-def _names_of(directory: Directory) -> dict[str, str]:
-    """Conversation id -> the name the board shows, for the relayed-answers lines (j377 G10)."""
-    return {row.session_id: row.name for row in (*directory.running, *directory.dormant, *directory.old) if row.name}
 
 
 def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[str, SessionFile], now: datetime,
@@ -1397,80 +652,12 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     return data
 
 
-def _passed_data(work: Work) -> dict:
-    """`passedOver` (hours) of a running or closed entry in the board JSON: only once aged (final review I2)."""
-    return {'passedOver': work.passed_over} if work.passed_over is not None else {}
-
-
-def _park_data(park: Park) -> dict:
-    """A park as board.ts's Park reads it: stamps as `releasedAt`."""
-    return {'by': park.by, 'since': _stamp(park.since), 'until': _stamp(park.until) if park.until is not None else None,
-            'reason': park.reason}
-
-
 def _caller_grant(coordinator: Coordinator, caller: Caller, mine: SessionFile | None) -> Grant | None:
     """The caller's grant: its own, else the conversation its file was carried over from (a /clear)."""
     grant = grant_for(coordinator, caller.session_id, caller.own)
     if grant is None and mine is not None and mine.session_id != caller.session_id:
         grant = grant_for(coordinator, mine.session_id, None)
     return grant
-
-
-def _here_part(text: str) -> str:
-    return text if len(text) <= HERE_PART_MAX else text[:HERE_PART_MAX - 3] + '...'
-
-
-def _here_line(job, left: tuple[int, int] | None, next_jobs: Sequence[int], status: Status | None,
-               park: Park | None = None, asks: Sequence[Ask] = (), now: datetime | None = None) -> str:
-    """A session's own line: its park first (j55), its current job (stage, plan progress) or what it says it is doing,
-    what is left of its grant, its next job; a wait last. A question for the user is the whole line; one with its
-    answer recorded (`asks`, j145) waits on this session: `answered:` last, never `waiting on you`."""
-    kind = _stuck_kind(status)
-    answered = answered_stuck(status, asks)
-    if kind == 'user' and not answered:
-        return _cut(f'waiting on you: {status.stuck}')
-    parts = []
-    if park is not None:
-        until = ((f' until {when_text(_stamp(park.until), now) if now is not None else _clock(_stamp(park.until))}')
-                 if park.until is not None else '')
-        parts.append(f'parked{until}: {_here_part(park.reason)}')
-    if job is not None:
-        parts.append(f"j{job['id']} {_job_progress(job)}")
-    else:
-        parts.append(_here_part(status.doing) if status is not None and status.doing else 'no current task')
-    if left is not None:
-        parts.append(f'cleared {left[0]} of {left[1]}')
-    if next_jobs:
-        parts.append(f'next j{next_jobs[0]}' + (f' +{len(next_jobs) - 1}' if len(next_jobs) > 1 else ''))
-    if status is not None and answered:
-        parts.append(f'answered: {_here_part(status.stuck)}')
-    elif kind:
-        parts.append(f"{'blocked' if kind == 'blocked' else 'waits'}: {_here_part(status.stuck)}")
-    return _cut(' · '.join(parts))
-
-
-def _coordinator_here_line(day_open: bool, total: int | None, done: int, running: int, waiting: int) -> str:
-    """The coordinator's own line: who waits on the user, and the day's tasks done and running of its total (user
-    2026-10-15: "started 12 of 12" read as finished while three still ran)."""
-    parts = ['coordinator'] + ([f'{waiting} waiting on you'] if waiting else [])
-    if not day_open:
-        return ' · '.join(parts + ['no day open'])
-    return ' · '.join(parts + [f'{done} done, {running} running' + (f' of {total}' if total is not None
-                                                                      else ', unlimited')])
-
-
-def _day_done_and_running(coordinator: Coordinator, directory: Directory, holder: Record | None, now: datetime,
-                          files: Mapping[str, SessionFile]) -> tuple[int, int]:
-    """Today's starts as done and running: running = a working session whose latest start is today's, done = the
-    rest."""
-    day = coordinator.day
-    started = _started_today(day, files.values())  # every session file, as the board counts
-    running = 0
-    for row in _working(coordinator, directory, holder, now):
-        file = directory.files.get(row.session_id)
-        if file is not None and any(start.day == day.id for start in file.starts):
-            running += 1
-    return max(0, started - running), running
 
 
 def run_here(root: Path, env: Mapping[str, str], now: datetime,
@@ -1493,19 +680,6 @@ def run_here(root: Path, env: Mapping[str, str], now: datetime,
     directory = build_directory(root, env, now, state_of, caller=caller)
     print(json.dumps(_here_data(board_data(root, caller, directory, files, now, state_of, env), line)))
     return 0
-
-
-def _here_data(board: dict, line: str) -> dict:
-    """This session's part of the board (the mod's Here type): its row, or the coordinator's part for the
-    coordinator; its open jobs and those closed today, each with its history; the day."""
-    me = board['caller']['id']
-    coordinating = board['caller']['isCoordinator']
-    return {'at': board['generatedAt'], 'line': line, 'name': board['caller']['name'], 'isCoordinator': coordinating,
-            'session': next((row for row in board['sessions'] if row['id'] == me), None),
-            'coordinator': board['coordinator'] if coordinating else None,
-            'jobs': [job for job in board.get('jobs') or []
-                     if job['owner']['id'] == me and (job['closedAt'] is None or job['closedToday'])],
-            'day': board['day'], 'remote': board.get('remote', False)}
 
 
 def _here_text(root: Path, env: Mapping[str, str], now: datetime, state_of: Callable[[int, int | None], State],
