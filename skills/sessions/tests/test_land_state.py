@@ -151,6 +151,21 @@ def test_guard_refuses_folder_outside_tmp(tmp_path, monkeypatch, call):
 # -- the main tree and the common dir -------------------------------------------------------------
 
 
+def test_lane_repo_ignores_an_ambient_git_template(tmp_path, monkeypatch):
+    # Only inert sample data. An inherited template must never configure a landing test.
+    ambient = tmp_path / 'ambient'
+    ambient.mkdir()
+    (ambient / 'marker').write_bytes(b'foreign template')
+    monkeypatch.setenv('GIT_TEMPLATE_DIR', str(ambient))
+    repo = lane_repo(tmp_path, monkeypatch, agents=())
+    assert not (repo.main / '.git' / 'marker').exists()
+    assert land_state.run_git(repo.main, 'symbolic-ref', 'HEAD').stdout.strip() == b'refs/heads/main'
+    local = land_state.run_git(repo.main, 'config', '--local', '--get-regexp', '^(user[.](name|email)|commit[.]gpgsign)$')
+    assert local.returncode == 0
+    assert set(local.stdout.splitlines()) == {
+        b'user.name Lane Tester', b'user.email lane.tester@example.invalid', b'commit.gpgsign false'}
+
+
 def test_main_tree_from_subfolder(tmp_path, monkeypatch):
     repo = lane_repo(tmp_path, monkeypatch, agents=('a1',))
     assert land_state.main_tree(repo.main / 'tools') == repo.main.resolve()

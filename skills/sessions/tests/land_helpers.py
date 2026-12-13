@@ -9,7 +9,7 @@ import sessions
 import sessions_external
 import sessions_land_run
 import sessions_land_state
-from helpers import NOW, fresh_repo, git, patch_all
+from helpers import NOW, git, patch_all, project
 
 NL = chr(10)
 TICK = chr(96)
@@ -120,11 +120,15 @@ def lane_repo(tmp_path, monkeypatch, agents=('a1', 'a2')):
     empty.write_text('', encoding='utf-8')
     monkeypatch.setenv('GIT_CONFIG_GLOBAL', str(empty))
     monkeypatch.setenv('GIT_CONFIG_NOSYSTEM', '1')
-    main = fresh_repo(tmp_path, monkeypatch, 'Main')
-    git_ok(main, 'symbolic-ref', 'HEAD', 'refs/heads/main')
-    git_ok(main, 'config', 'user.name', 'Lane Tester')
-    git_ok(main, 'config', 'user.email', 'lane.tester@example.invalid')
-    git_ok(main, 'config', 'commit.gpgsign', 'false')
+    # One init instead of separate branch and config commands for every fixture.
+    # Use a private template so an inherited GIT_TEMPLATE_DIR cannot supply hooks.
+    template = tmp_path / 'lane-template'
+    _write(template / 'HEAD', 'ref: refs/heads/main' + NL)
+    _write(template / 'config', NL.join(['[user]', 'name = Lane Tester', 'email = lane.tester@example.invalid',
+                                         '[commit]', 'gpgsign = false', '']))
+    main = project(tmp_path, 'Main', set_up=False)
+    git_ok(main, 'init', '-q', '--template=' + str(template))
+    monkeypatch.chdir(main)
     for path in TRACKED:
         _write(main / path, 'x = 1' + NL)
     _write(main / '.claude' / 'tests.json', json.dumps({'version': 1, 'targets': []}) + NL)
