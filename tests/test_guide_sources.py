@@ -46,7 +46,9 @@ def test_intro_first_paragraph_only(tmp_path):
 
 
 def test_intro_real_readme_starts_with_sinter():
-    assert sources.readme_intro(ROOT).body.startswith('Sinter is a setup kit for Claude Code.')
+    intro = sources.readme_intro(ROOT).body
+    assert intro.startswith('Sinter helps you run a software project')
+    assert 'coordinator' in intro and 'evidence' in intro
 
 
 def test_cross_reference_becomes_guide_heading_link():

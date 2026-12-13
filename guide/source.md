@@ -4,25 +4,29 @@
 
 <!-- generated: intro -->
 
-Sinter is for people who build real projects with Claude Code and want each change proven by checks that ran. It suits you if you would rather split a project across several Claude sessions than keep one long chat, and if you want to read an install before it runs and be able to undo it.
+Imagine you're building Summit Trail, a pocket guide for hikers. Design wants to know whether to label a summit in metres and feet. The question goes on the board under Needs you. While you decide, Cartography can draw the route and Accessibility can check the reading order.
+
+Suppose you choose both units. Design can then check that the label fits on a phone and hand off the contrast check. The next person can see your decision and pick up where Design left off.
+
+<!-- slide -->
+
+<!-- generated: board -->
 
 ## Is it worth installing
 
-- Some checks are code, so they hold whatever the model decides: a guard refuses commands that once filled a disk or slowed a machine for hours, and caps how much a helper agent can load.
-- The rest is advice: written rules the model is asked to follow. Setup lets you drop the ones you do not share.
-- Install shows its plan and changes nothing until you approve it. It backs up what it replaces, and uninstall puts your own files back.
-- The session team keeps each session on its own part, but it uses more tokens in total than one long chat.
-- Plugins do not load in a sandboxed session or on the web, so the guard is missing there.
+- You can return weeks later and read the decisions and handoffs. Keeping several sessions going uses more tokens.
+- You choose which optional rules to keep. Claude can miss a written instruction.
+- A guard blocks costly commands such as a search across a whole drive. It needs plugins, which are unavailable in sandboxed sessions and on the web.
+- You approve the plan before setup changes anything. Setup backs up what it replaces. You can preview removal with `sinter.py uninstall`.
 
-The evidence for each check, the measured costs and the limits: [Is it worth installing?](../WHY.md#is-it-worth-installing)
+[Is it worth installing?](../WHY.md#is-it-worth-installing) shows the checks, measured costs and limits.
 
 ## What day one gives you
 
-- A team of sessions for each project, with a coordinator and a board that shows what needs you.
-- Checks before anything is called done: tests run when a change could affect them, and the full suite at milestones.
-- Independent reviews of specs, plans and finished work, more of them where a mistake would cost more.
-- Guards against unsafe commands. Setup never reads your login or credential files.
-- The same rules, skills and settings on every machine you install it on.
+- A coordinator helps divide the work. The project board shows what needs your attention.
+- A session looks after testing and matches changes to the checks they need. The project rules call for a full test run at milestones.
+- Independent reviews cover plans and finished work, with more scrutiny where mistakes would cost more.
+- You can use the same setup on another machine. Setup never reads your login or credential files.
 
 ## Skills
 
@@ -51,12 +55,17 @@ Each machine gets these, except where a note says otherwise. A skill is a writte
 
 ## Where it runs
 
-- Everything, the session team included: Claude Code in a terminal or in VS Code, on Windows, macOS and Linux, and in Coder workspaces.
-- The same in the desktop app's Code tab, with the board in a browser. One part there is not yet checked.
-- Most skills, as a pack: Claude chat and Claude Code on the web. There is no session team there.
-- Most skills and rules, and a small guard not yet checked live: Google Antigravity.
+- Use the session team with Claude Code in a terminal or VS Code on Windows, macOS or Linux. Linux Coder workspaces also support the team.
+- The desktop app's Code tab opens the board in a browser. We haven't verified that the coordinator plugin loads there.
+- Claude chat and Claude Code on the web can use a pack of skills. The session team needs a local or workspace setup.
+- In VS Code on Windows, open one trusted local project folder. Sinter Workspace can start Pi, Claude Code, Codex and Antigravity terminals there. Opening a terminal gives a chat no project role.
+- Antigravity also supports many skills and rules. Its guard still needs a live check.
 
-The full table, with what each place leaves out: the README, [Where it runs](../README.md#where-it-runs).
+See [Where it runs](../README.md#where-it-runs) for the features and setup steps in each place.
+
+<!-- slide -->
+
+<!-- generated: workspace -->
 
 ## Installing
 
@@ -69,25 +78,27 @@ Step by step, for a machine with no session to run it: [INSTALL.md](../INSTALL.m
 
 ## Your session team
 
-A session is one Claude Code conversation. With Sinter, a project runs as a set of them, one per part, and the coordinator passes work between them.
-
-The core roles:
+A role is a responsibility in your project. A session is the conversation where an assistant works on it. One session at a time acts for a role. The coordinator paces the work and brings you decisions.
 
 <!-- generated: roles -->
 
-Jobs, decisions and handovers are recorded, so work carries over a restart or a new chat.
+A handoff helps you return to the work. For Summit Trail it might say “Both units fit on a phone. Next, check the label contrast on the map.”
 
-- New project: in an empty folder, say "new project". Sinter sets up the coordinator, the board and the core sessions.
-- Existing project: run `/sessions`. It sets the project up and names the sessions to open.
-- The board sits in VS Code's side bar and shows each session, what it is doing and what needs you. Without VS Code, it opens in a browser.
+- For a new project, say “new project” in an empty folder.
+- For an existing project, run `/sessions` in Claude Code.
+- You can follow the board in VS Code's side bar or open it in a browser.
 
 ## A day's work
 
-1. You open the day in the coordinator's window: it proposes what to work on and in what order, and you say yes or change it.
+1. Ask the coordinator for today's plan. Change the priorities or approve the order.
 1. The coordinator clears each session for its tasks. What you ask in a session's own window goes ahead without waiting.
-1. Sessions work through their tasks, with the checks and reviews described under [Is it worth installing](#is-it-worth-installing).
-1. Anything only you can decide lands on the board under Needs you. Answer it there or in that session's window; the rest of the work carries on.
+1. Sessions work through their tasks, with the checks and reviews described under [What day one gives you](#what-day-one-gives-you).
+1. Look under Needs you for decisions. Answer in the session that asked. Other work can carry on.
 1. When you say the day is done, the coordinator closes it. The roadmap page shows what finished.
+
+<!-- slide -->
+
+<!-- generated: roadmap -->
 
 ## Project types
 
@@ -128,8 +139,8 @@ The `new-project` skill sets a project up from its first day. The `stacks` skill
 
 - Update: pull the new Sinter into your folder, then run the install again. It shows what would change before it changes anything.
 - Every install backs up what it replaces first, and checks itself when it is done.
-- Undo the last install: `sinter.py rollback`. A file you edited since is kept, and rollback names it.
-- Remove Sinter: `sinter.py uninstall`. It puts your own settings back and lists what you remove yourself.
+- After an update, preview the changes with `sinter.py rollback`. Use `sinter.py rollback --apply` to undo that update. It keeps files you edited since and names them.
+- Preview removal with `sinter.py uninstall`. Review the plan and the items you need to remove yourself. Run `sinter.py uninstall --apply` to carry it out.
 - Releases reach this repository only after a test machine has installed them cleanly.
 
 Every command and option: [Every day](../README.md#every-day) and [Removing Sinter](../README.md#removing-sinter) in the README, and [Updating Sinter](../UPDATING.md), including [Updates are proven on one machine first](../UPDATING.md#updates-are-proven-on-one-machine-first).

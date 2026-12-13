@@ -33,6 +33,18 @@ a { color: var(--accent); text-decoration: underline; transition: color 150ms; }
 code { font-family: var(--font-mono); font-size: var(--font-size-2); color: var(--text-strong); }
 .note { color: var(--text-muted); font-weight: var(--weight-regular); }
 .slide-title { display: none; }
+.screen { margin: var(--space-5) 0 0; }
+.screen img {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 0 auto;
+  border-radius: var(--radius-2);
+}
+.screen figcaption { margin-top: var(--space-2); font-size: var(--font-size-2); color: var(--text-muted); }
+html.slides .screen { margin-top: var(--space-2); }
+html.slides .screen img { max-height: 376px; width: auto; max-width: 100%; }
+html.slides .screen figcaption { text-align: center; }
 .control {
   font: inherit;
   font-size: var(--font-size-2);
@@ -48,6 +60,80 @@ code { font-family: var(--font-mono); font-size: var(--font-size-2); color: var(
 .control[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
 .control:disabled { color: var(--text-muted); opacity: 0.5; cursor: default; }
 :focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; box-shadow: 0 0 6px var(--glow-tint); }
+
+/* Put the project first. All links stay accessible without JavaScript. */
+html:not(.slides) body {
+  max-width: 52rem;
+  margin-inline: auto;
+  padding: 0 var(--space-4) var(--space-6);
+  font-size: var(--font-size-4);
+  overflow-wrap: anywhere;
+}
+html:not(.slides) header, html:not(.slides) nav, html:not(.slides) main {
+  max-width: none;
+  padding: 0;
+  margin: 0;
+}
+html:not(.slides) header {
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--line);
+}
+html:not(.slides) header h1 { padding-left: var(--space-3); border-left: var(--space-1) solid var(--accent); }
+html:not(.slides) nav { margin-top: var(--space-4); font-size: var(--font-size-3); }
+nav summary {
+  cursor: pointer;
+  color: var(--text-strong);
+  font-weight: var(--weight-bold);
+  padding: var(--space-2) 0;
+}
+nav ul { margin: var(--space-1) 0; }
+nav a { display: block; padding: var(--space-1) 0; text-underline-offset: 0.2em; }
+nav a:not(:hover):not(:focus-visible) { color: var(--text-muted); text-decoration: none; }
+html:not(.slides) section { padding-top: var(--space-6); }
+html:not(.slides) section:first-child { padding-top: var(--space-4); }
+html:not(.slides) h2 {
+  font-size: 1.4em;
+  font-weight: var(--weight-bold);
+  margin-top: 0;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+  line-height: 1.25;
+}
+html:not(.slides) section:first-child h2 { border-top: none; padding-top: var(--space-2); font-size: 1.8em; }
+html:not(.slides) section:first-child .slide:first-child .block:first-of-type p {
+  font-size: var(--font-size-5);
+  color: var(--text-strong);
+}
+html:not(.slides) main :is(p, ul, ol) { max-width: 76ch; }
+html:not(.slides) h3 { font-weight: var(--weight-bold); }
+html:not(.slides) main li + li { margin-top: var(--space-2); }
+html:not(.slides) main ul.inline li { margin-top: 0; }
+html:not(.slides) .screen figcaption { font-size: var(--font-size-3); }
+
+@media screen and (min-width: 60rem) {
+  html:not(.slides) body {
+    max-width: 69rem;
+    display: grid;
+    grid-template-columns: 13rem minmax(0, 1fr);
+    gap: 0 var(--space-6);
+    padding-inline: var(--space-6);
+  }
+  html:not(.slides) header { grid-column: 1 / -1; }
+  html:not(.slides) nav {
+    position: sticky;
+    top: var(--space-3);
+    max-height: calc(100vh - var(--space-6));
+    overflow-y: auto;
+    align-self: start;
+    padding: var(--space-1);
+  }
+  html:not(.slides) main { min-width: 0; }
+}
+
+@media print {
+  nav, .control { display: none; }
+  .screen { break-inside: avoid; }
+}
 
 /* Slide mode */
 html.slides, html.slides body { height: 100%; overflow: hidden; }

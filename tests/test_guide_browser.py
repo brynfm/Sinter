@@ -119,6 +119,48 @@ def test_slides_button_then_space_advances(slides):
     assert slides.evaluate(IN_SLIDES) and slides.errors == []
 
 
+@pytest.mark.parametrize('width', [360, 960, 1440])
+def test_product_images_load_offline_with_captions_and_no_horizontal_scroll(browser, width):
+    context = browser.new_context(viewport={'width': width, 'height': 790}, java_script_enabled=False, offline=True)
+    try:
+        page = context.new_page()
+        requests = []
+        page.on('request', lambda request: requests.append(request.url))
+        page.goto(URI)
+        assert all(url == URI or url.startswith('data:image/png;base64,') for url in requests)
+        assert page.locator('figure.screen').count() == 3
+        assert page.locator('figure.screen').evaluate_all("""figures => figures.every(figure => {
+          const image = figure.querySelector('img')
+          const rect = image.getBoundingClientRect()
+          return image.complete && image.naturalWidth > 0 && image.alt.length > 15 &&
+            rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth + 1 &&
+            figure.querySelector('figcaption').innerText.length > 12
+        })""")
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize(('width', 'expanded'), [(320, False), (959, False), (960, True), (1440, True)])
+def test_story_precedes_fold_and_contents_work_with_a_keyboard(browser, width, expanded):
+    page = browser.new_page(viewport={'width': width, 'height': 800}, offline=True)
+    try:
+        page.goto(URI)
+        contents = page.locator('nav details')
+        assert contents.evaluate('node => node.open') == expanded
+        assert page.locator('main p').first.bounding_box()['y'] < 300
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        if not expanded:
+            contents.locator('summary').focus()
+            page.keyboard.press('Enter')
+        link = contents.get_by_role('link', name='Installing', exact=True)
+        link.focus()
+        page.keyboard.press('Enter')
+        page.wait_for_url(URI + '#installing')
+        assert page.locator('#installing').bounding_box()['y'] < 10
+    finally:
+        page.close()
+
+
 def test_no_slide_of_the_real_page_overflows_its_frame(slides):
     total = total_of(slides)
     overflowing = []

@@ -200,4 +200,5 @@ def test_render_real_readme_intro_paragraph():
     first = next(i for i in range(title + 1, len(readme)) if readme[i].strip())
     last = next(i for i in range(first, len(readme)) if not readme[i].strip())
     out = md.render('\n'.join(readme[first:last]), SOURCE, first_line=first + 1)
-    assert out.startswith('<p>Sinter is a setup kit for Claude Code.') and out.endswith('</p>') and '\n' not in out
+    assert out == '<p>' + ' '.join(readme[first:last]) + '</p>'
+    assert out.startswith('<p>Sinter helps you run a software project')

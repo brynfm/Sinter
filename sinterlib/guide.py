@@ -12,7 +12,7 @@ import webbrowser
 from pathlib import Path
 from typing import Callable, Mapping
 
-from . import guide_page
+from . import guide_images, guide_page
 from . import guide_sources as sources
 from .config import Refusal
 from .guide_markdown import inline, render, slug
@@ -133,6 +133,9 @@ BLOCKS: dict[str, Callable[[Path, int, HandList], tuple[str, str]]] = {
     'skills': _skills,
     'types': _types,
     'statuses': _sources_only(_statuses),
+    'board': _sources_only(lambda root: guide_images.figure(root, 'board')),
+    'workspace': _sources_only(lambda root: guide_images.figure(root, 'workspace')),
+    'roadmap': _sources_only(lambda root: guide_images.figure(root, 'roadmap')),
 }
 HAND_LISTS = ('skills', 'types')
 

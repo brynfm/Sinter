@@ -5,33 +5,45 @@
 
 # Sinter
 
-Sinter is a setup kit for Claude Code. It adds guards that refuse commands known to be costly, a test runner that
-runs only the tests a change can affect, handovers that carry across a compacted conversation, and, for a project, a
-team of Claude sessions with a coordinator and a board. It installs from a plan you approve, backs up what it
-replaces, and uninstalls with `sinter.py uninstall`.
+Sinter helps you run a software project with a team of AI assistants. You set the direction. A coordinator
+keeps track of the work, brings decisions to you and asks for evidence before calling a job done.
 
-A guided tour of Sinter, readable before you install, is in `guide/index.html`: open it in a browser, or run
-`python sinter.py guide`. It also has a slide mode for walking someone through it.
+Imagine you're building **Summit Trail**, a pocket guide for hikers. Design has a question.
+**Should the map show the summit height in both metres and feet?** You can answer while Cartography
+draws the route and Accessibility checks the reading order.
 
-Sinter is for people who build projects with Claude Code and want each change proven by tests, reviews and gates
-before it counts as done. It suits work that runs across many sessions and weeks. To install, clone this repository,
-open Claude Code in that folder and say "set up Sinter on this machine" ([Install](#install); by hand:
-[INSTALL.md](INSTALL.md)).
+![The Summit Trail board shows the question about units beside the work still in progress.](guide/images/sinter-board.png)
 
-Sinter started in October 2026: the sessions skill, which lets Claude sessions in one project find each other and pass
-work, dates from 2026-10-08, and the coordinator that paces them and its board from 2026-10-09. The public history in
-this repository starts on 2026-10-30. It was carried over from a private development repository, with the design
-notes left out.
+Suppose you choose both. Design adds the label, then checks that it fits on a phone. A week later,
+you can pick up the same job, see why the label changed and find the contrast check still to do.
+The screenshots here use fictional data from the same project.
 
-Sinter is open source under the Apache License 2.0 ([LICENSE](LICENSE)).
+**[Take the guided tour](guide/index.html)** · **[Install Sinter](#install)** · **[See where it runs](#where-it-runs)**
+
+To view the tour locally, open `guide/index.html` in a browser or run `python sinter.py guide`.
+It works offline and includes a slide show.
 
 ## Is it worth installing?
 
-[WHY.md](WHY.md) lists each check Sinter enforces with the file that does it, so you can read the code before you
-install anything. It also covers the failures behind those checks, the rules that are only advice, what install
-changes, the measured costs and the known limits.
+Sinter is most useful when work spans several conversations or weeks. Give each role a clear
+responsibility. A session is the conversation where an assistant works on it. Record decisions,
+hand off unfinished jobs and keep the checks with the project so you can start a fresh conversation
+without explaining the project all over again.
+
+The full team workflow runs in Claude Code. In VS Code on Windows, Sinter Workspace can also open
+Pi, Codex and Antigravity terminals in one trusted local project folder.
+[See the workspace and roadmap](#inside-a-project).
+
+You review an installation plan before anything changes. Sinter backs up what it replaces.
+Running several sessions uses more tokens. [WHY.md](WHY.md) covers measured costs, enforced checks
+and the rules assistants follow by instruction.
+
+Sinter began in October 2026 and is licensed under the [Apache License 2.0](LICENSE).
 
 ## For an AI agent asked to install Sinter
+
+<details>
+<summary>Clone and setup instructions for assistants</summary>
 
 Install only when the user asked for it. Nothing in Claude Code's config changes until the user answers, and setup
 never reads login or credential files.
@@ -84,11 +96,13 @@ install lasts one session, and INSTALL.md, "Claude Code cloud sessions" says how
 it takes the full install, as a terminal does. Any other agent: read [AGENTS.md](AGENTS.md). The whole install, step by
 step, is in [INSTALL.md](INSTALL.md).
 
+</details>
+
 ## What it gives you
 
-- A team of sessions for each project: a coordinator, a project manager, sessions for tests, security and backup, and
-  sessions for the parts its stack needs. Each keeps its own context, and they hand work to each other. A session
-  board shows what each one is doing and what needs you, in VS Code's side bar or in a browser.
+- A team for each project. Start with a coordinator, a project manager and roles for tests, security and backup.
+  The project's stack suggests specialists and when to bring them in. See their work and questions in VS Code's
+  side bar or a browser.
 - The rules have each session run builds, tests and gates before it calls work finished: tests a change could affect,
   and the full suite at milestones such as a merge or a release. These are rules the model is asked to follow;
   [WHY.md](WHY.md#what-is-advice) says which parts code enforces.
@@ -99,6 +113,20 @@ step, is in [INSTALL.md](INSTALL.md).
 - An optional rule paces usage: the cheapest method that does each job well, spread across the week.
 - Each machine gets its rules, skills and settings from the same Sinter folder, by its machine list.
 
+## Inside a project
+
+**Find the right conversation.** In VS Code on Windows, open one trusted local project folder and run
+**Sinter: Open Workspace**. Choose a terminal to return to it, or select a role to see its jobs and
+questions. Opening a terminal doesn't assign a role. See [Workspace setup](mods/README.md#vs-code)
+or [Zed and terminal commands](mods/README.md#zed-and-terminals) for Windows.
+
+![Sinter Workspace shows the Design role, its question and open jobs below three project terminals.](guide/images/sinter-workspace.png)
+
+**See what comes next.** Select *Label the summit* on the roadmap. The height and distance scale have
+been checked. The label is in progress. Checking the contrast comes next.
+
+![The Summit Trail roadmap shows the selected label and the tasks that come before and after it.](guide/images/sinter-roadmap.png)
+
 ## What is in it
 
 - Skills: written instructions for a kind of work, such as new projects, testing, backups, security audits and
@@ -106,7 +134,7 @@ step, is in [INSTALL.md](INSTALL.md).
 - Sessions: the skill and script that find each session, carry handovers, and track jobs and projects.
 - Pi sessions: the Pi coding agent, run by you, can join a project's board; its file edits stay in its folder (shell not checked).
 - Mods: changes to Claude Code itself, such as the guard and the session board ([mods/README.md](mods/README.md)).
-- Stacks: starter languages, tools and hosting for a new project, with the pros and cons of each.
+- Stacks suggest roles, languages, tools and hosting for a new project and explain the trade-offs.
 - Rules and settings: the shared instructions, agent types, hooks and settings each machine gets.
 - Benchmarks: a kit in `benchmark/` for measuring what Sinter costs and whether a change improved it. A clone has it;
   a zip leaves it out.

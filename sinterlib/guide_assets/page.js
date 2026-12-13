@@ -18,6 +18,8 @@
   if (!slides.length || !modeSwitch || !controls) {
     return;
   }
+  const contents = document.querySelector('nav details');
+  if (contents) contents.open = window.matchMedia('(min-width: 60rem)').matches;
   let current = 0;
 
   const inSlides = () => root.classList.contains('slides');

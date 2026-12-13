@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from helpers import ROOT, installer
-from sinterlib import config, guide, guide_page, guide_sources
+from sinterlib import config, guide, guide_images, guide_page, guide_sources
 from sinterlib.config import Refusal
 
 COPIED = ('README.md', 'INSTALL.md', 'AGENTS.md', 'mods/README.md', 'skills/stacks/skill/INDEX.md',
@@ -42,6 +42,12 @@ It is for people who want work proven by checks. Read `README.md` for more.
 ## Is it worth installing
 
 - Checks are code.
+
+<!-- generated: board -->
+
+<!-- generated: workspace -->
+
+<!-- generated: roadmap -->
 
 ## What day one gives you
 
@@ -99,6 +105,7 @@ def copy_of_sinter(folder: Path, source: str = FIXTURE) -> Path:
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(skill, target)
     shutil.copytree(ROOT / 'machines', folder / 'machines')
+    shutil.copytree(ROOT / 'guide' / 'images', folder / 'guide' / 'images')
     shutil.copytree(ROOT / 'sinterlib' / 'guide_assets', folder / 'sinterlib' / 'guide_assets')
     write(folder / 'guide' / 'source.md', source)
     return folder
@@ -193,7 +200,7 @@ def block_of(page: str, name: str) -> tuple[str, str]:
 
 def test_block_names_source(folder):
     page = guide.generate(folder)
-    assert set(guide.BLOCKS) == {'intro', 'roles', 'skills', 'types', 'statuses'}
+    assert set(guide.BLOCKS) == {'intro', 'roles', 'skills', 'types', 'statuses', 'board', 'workspace', 'roadmap'}
     for name in guide.BLOCKS:
         label, body = block_of(page, name)
         assert label and '--' not in label and body.strip()
@@ -362,6 +369,40 @@ def test_hand_list_unknown_name_refused(tmp_path, name, listed):
     assert f'`no-such-thing` is not one of the {where}: remove its line from guide/source.md' in message
 
 
+def test_only_the_reviewed_product_images_work_offline(folder):
+    import base64
+    page = guide.generate(folder)
+    assert page.count('<img ') == len(guide_images.SCREENS) == 3
+    for name, screen in guide_images.SCREENS.items():
+        path = f'guide/images/sinter-{name}.png'
+        data = (folder / path).read_bytes()
+        value = 'data:image/png;base64,' + base64.b64encode(data).decode('ascii')
+        assert path in page and f'src="{value}"' in page and screen.alt in page
+        assert path in (folder / 'README.md').read_text(encoding='utf-8')
+        assert int.from_bytes(data[16:20], 'big') == screen.width
+        assert int.from_bytes(data[20:24], 'big') == screen.height
+        assert guide_page.check_self_contained(f'<img src="{value}">') == []
+        for bad in (f'<img src="{value}x">', f'<script src="{value}"></script>', f'<a href="{value}">x</a>',
+                    '<img src="data:image/png;base64,dGVzdA==">', '<img src="data:image/svg+xml;base64,PHN2Zy8+">',
+                    '<img src="data:image/png;base64,%%%">'):
+            problems = guide_page.check_self_contained(bad)
+            assert problems and all('base64' not in problem for problem in problems)
+
+
+def test_changed_or_missing_image_keeps_the_existing_guide(folder):
+    assert main(folder, '--write')[0] == 0
+    path = folder / 'guide' / 'images' / 'sinter-board.png'
+    page = folder / 'guide' / 'index.html'
+    before = page.read_bytes()
+    path.write_bytes(path.read_bytes() + b'unreviewed')
+    for damage in ('changed', 'missing'):
+        if damage == 'missing':
+            path.unlink()
+        code, out = main(folder, '--write')
+        assert code == 1 and 'sinter-board.png' in out
+        assert page.read_bytes() == before
+
+
 def test_self_contained(folder):
     page = guide.generate(folder)
     assert guide_page.check_self_contained(page, folder) == []
@@ -492,7 +533,7 @@ def test_failed_write_leaves_no_temp_file(folder, monkeypatch):
     monkeypatch.setattr(guide.os, 'replace', refuse)
     code, out = main(folder, '--write')
     assert code == 1 and 'disk full' in out
-    assert sorted(path.name for path in (folder / 'guide').iterdir()) == ['source.md']
+    assert sorted(path.name for path in (folder / 'guide').iterdir()) == ['images', 'source.md']
 
 
 # open
