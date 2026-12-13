@@ -242,15 +242,41 @@ def with_declined(text: str, items: list[tuple[str, str]]) -> str:
     return with_project_body(text, body)
 
 
+STAGED_PLAN = """Role plan: staged-v1
+- Coordinator: start first.
+- Security: planned before sensitive work. Review risk at the first milestone.
+- Backup: planned as soon as there is work worth protecting.
+- Tests: planned at the first checkable result.
+- PM: optional when scope warrants it.
+- First milestone: review the roles without waking everyone."""
+
+
+def _staged_body(body: str) -> bool:
+    """Only the exact first paragraph. A second plan or project heading makes it ambiguous."""
+    first, _, rest = body.partition('\n\n')
+    return first.removesuffix('\n') == STAGED_PLAN and not re.search(
+        r'^[ \t]*(?:Role plan:|## This project\b)', rest, re.MULTILINE | re.IGNORECASE)
+
+
+def staged_roles(text: str) -> bool:
+    part = _project_part(text)
+    start = PROJECT_PART + '\n\n'
+    return part.startswith(start) and _staged_body(part[len(start):])
+
+
 def without_declined(body: str) -> str:
-    """A project part's body with its `Declined roles:` line left out: what R10's "empty" weighs."""
+    """Only project content counts for first fill and for matching stack roles (`decline`)."""
+    if _staged_body(body):
+        body = body[len(STAGED_PLAN):]
     return DECLINED_LINE.sub('', body).strip()
 
 
 def project_part_present(agreement_text: str) -> bool:
-    """The one rule for "the agreement has a project part" (R9 resume marker, R10 first fill): its body holds text
-    once a `Declined roles:` line is left out; `decline` alone makes the heading (review 3b Important)."""
-    return bool(without_declined(project_body(agreement_text)))
+    """R9 resume and R10 first fill: a plan and declines alone are not the design."""
+    body = project_body(agreement_text)
+    if _staged_body(body) and not staged_roles(agreement_text):
+        return True  # malformed marker or heading: don't replace it
+    return bool(without_declined(body))
 
 
 @dataclasses.dataclass(frozen=True)

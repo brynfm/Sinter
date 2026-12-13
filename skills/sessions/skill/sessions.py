@@ -16,12 +16,13 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py closed                                conversations closed in this folder, title only (adopting a project)
     sessions.py setup --user NAME [--project-part FILE] [--style workspace|per-project] [--own-board] [--dry-run]
                                                       a first setup writes the coordinator section unless --no-coordinator
+    sessions.py setup --user NAME --coordinator --staged-roles [--dry-run]   first setup with a staged team
     sessions.py setup --project-part FILE [--dry-run]   first fill of an agreement whose project part is empty
     sessions.py setup --refresh [--style workspace|per-project] [--dry-run]
     sessions.py setup --coordinator | --no-coordinator [--dry-run]   a set-up project: add or remove the section
     sessions.py setup --state-dir PATH [--user NAME] [--dry-run]   from your own terminal: Linux Bash sandbox
     sessions.py register --note TEXT [--coordinator] [--role coordinator|pm|tests|security|backup]
-    sessions.py ready [--json]                        is the full setup in place: coordinator, core roles, board page
+    sessions.py ready [--json]                        is the setup in place: coordinator, core roles, board page
     sessions.py decline [--undo] ROLE                 record a declined session role in the agreement (ready counts it)
     sessions.py backlog                               this session's open requests, in full
     sessions.py notes [--all] [--for SESSION]         unread notes, marked read; --for: the coordinator, a closed one's
@@ -464,7 +465,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return 0
     if args.command == 'setup':
         return run_setup(root, env, args.user, args.project_part, args.refresh, args.dry_run, args.coordinator,
-                         args.state_dir, args.style, args.own_board)
+                         args.state_dir, args.style, args.own_board, staged=args.staged_roles,
+                         resume_staged=args.resume_staged)
     if args.command == 'register':
         return run_register(root, env, now, args.note, args.coordinator, role=args.role)
     if args.command == 'ready':
@@ -718,6 +720,10 @@ def build_parser() -> argparse.ArgumentParser:
                                               'coordinator section')
     setup.add_argument('--user', help="the user's name, as the sessions should call them")
     setup.add_argument('--project-part', help='a file holding the "## This project" lines')
+    setup.add_argument('--staged-roles', action='store_true', help='first setup with --coordinator: plan specialist '
+                       'roles for later, starting with just the coordinator')
+    setup.add_argument('--resume-staged', action='store_true',
+                       help='retry an interrupted --staged-roles setup with an empty state directory')
     change = setup.add_mutually_exclusive_group()
     change.add_argument('--refresh', action='store_true', help='rewrite the agreement from the installed templates')
     change.add_argument('--coordinator', dest='coordinator', action='store_const', const='add',
@@ -740,7 +746,7 @@ def build_parser() -> argparse.ArgumentParser:
                           help="take this project's coordinator role (when the user asks)")
     register.add_argument('--role', choices=CORE_ROLES,
                           help='its core role, kept until another --role; coordinator also takes the role')
-    ready = commands.add_parser('ready', help='is the full setup in place: coordinator, core roles, board page; '
+    ready = commands.add_parser('ready', help='is the setup in place: coordinator, core roles, board page; '
                                               'exit 1 with the fixes when not')
     ready.add_argument('--json', action='store_true', help='coordinator, page, roles, fixes as JSON')
     decline = commands.add_parser('decline', help="record that the person declined a session role, on the agreement's "
@@ -1309,6 +1315,10 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
     now = now or datetime.now(timezone.utc)
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.command == 'setup' and args.staged_roles and '--staged-roles' not in argv:
+        parser.error('spell out --staged-roles to choose a staged team')
+    if args.command == 'setup' and args.resume_staged and '--resume-staged' not in argv:
+        parser.error('spell out --resume-staged to reuse an empty state directory')
     if args.command == 'key' and args.session is not None and args.action is None:
         parser.error('key <session> needs on or off')
     if args.command == 'merge' and (problem := merge_usage(args)) is not None:

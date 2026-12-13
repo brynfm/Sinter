@@ -100,9 +100,8 @@ step, is in [INSTALL.md](INSTALL.md).
 
 ## What it gives you
 
-- A team for each project. Start with a coordinator, a project manager and roles for tests, security and backup.
-  The project's stack suggests specialists and when to bring them in. See their work and questions in VS Code's
-  side bar or a browser.
+- A team for each project. Start with a Coordinator. See who's responsible for security, backups and checks,
+  and bring in specialists as the work takes shape. Track their work and questions in VS Code or a browser.
 - The rules have each session run builds, tests and gates before it calls work finished: tests a change could affect,
   and the full suite at milestones such as a merge or a release. These are rules the model is asked to follow;
   [WHY.md](WHY.md#what-is-advice) says which parts code enforces.
@@ -158,11 +157,16 @@ chat/HOW-TO.md lists the chat skills, and INSTALL.md lists what Antigravity leav
 
 ## Using it
 
-A project runs as a team from its first day. In an empty folder, say "new project": the `new-project` skill sets up the
-coordinator and the session board from the start, then the project's checks, the core sessions (project manager,
-tests, security, backup) and the sessions its stack needs. In an existing project, run `/sessions`: it sets the project
-up, makes one session the coordinator and names the sessions to open. Name each session after its part.
-`sessions.py ready` says whether the set is complete and what to run for a missing piece.
+On the first day, choose a template with `python sinter.py new` or open an empty folder and say "new project".
+Try `python sinter.py new website` to see the proposed roles and the first check. Choose **Empty** to decide the
+stack with the Coordinator. [Project templates](skills/new-project/skill/project-templates.md) explains the folder preview and handoff.
+
+A template starts with one Coordinator. Security and Backup have a place on the roster right away. Bring them
+in before sensitive work or when there's something worth protecting. Tests joins for the first checkable
+result. Add a Project Manager if the scope calls for one. At the first milestone, review the roster together.
+
+In an existing project, run `/sessions` to set up the team and board. Name each session after its part.
+`sessions.py ready` distinguishes planned roles from missing ones and tells you how to finish setup.
 
 The session board shows each session, what it is doing and what needs you. In VS Code it sits in the side bar, with
 buttons that open it in a browser, open the Sinter guide and open the roadmap page: what finished, what is active and

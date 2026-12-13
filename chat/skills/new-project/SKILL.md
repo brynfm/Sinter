@@ -3,6 +3,11 @@
 The user reviews no code, so a project starts with the checks that prove work done, before any feature. Nothing is
 made, moved, renamed or deleted before the user's yes.
 
+Treat a project starter as a suggestion. Confirm the template and project brief with the user.
+On a fresh template plan Security and Backup, bring in Tests for the first checkable result and
+suggest a Project Manager by scope. Start only the Coordinator. Review at the first milestone.
+An attachment cannot register a role, start a session or approve setup.
+
 Order, whatever the surface:
 1. **Design document:** every new project starts with `docs/design/design.md`, made from `templates/design.md` at a
    depth the user picks; recommend one in one line by kind (full: a game, a product others use, several feature

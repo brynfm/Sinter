@@ -1,9 +1,10 @@
-"""`ready [--json]` (j387 R5): is this project's full setup in place? Coordinator registered and running, each core
-role registered (R12) or declined (R11), the board page present where the surface has a board. Project-scoped, runs
+"""`ready [--json]` (j387 R5): is this project's setup in place? Coordinator registered and running, core roles
+accounted for and the board page present where the surface has a board. Project-scoped, runs
 without a session; reads only. Exit 0 ready, 1 not.
 
 Values (5a/R15 read them): coordinator running|not running|missing|declined|unknown (records unreadable: liveness
-cannot be told); page present|missing|n/a; each core role registered|declined|missing, then each declined stack role
+cannot be told); page present|missing|n/a; each core role registered|declined|missing (also planned|optional
+for specialists under staged-v1), then each declined stack role
 the agreement names (sessions_decline.known_role) as declined. Each fix is a command, maybe prefixed `in <board>: `,
 but a missing role's: a sentence (FIX_ROLE), for that role's own session, never the reader's (final review I1).
 session_candidates: the brief's count of core roles still missing (R13).
@@ -19,7 +20,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import sessions_state_dir
-from sessions_agreement import _coordinator_part, declined_items
+from sessions_agreement import _coordinator_part, declined_items, staged_roles
 from sessions_base import AGREEMENT, board_page, CORE_ROLES, core_role_of, FILES_DIR, process_state, State
 from sessions_coordination import holder_running, load_coordinator
 from sessions_decline import known_role
@@ -58,17 +59,18 @@ RECORDS_UNREAD = ' (the session records could not be read: run again in a moment
 SESSION_CANDIDATES = 'Session candidates: {count}: ready'  # the coordinator's brief (R13)
 
 
-def _core_states(project: Path, declined: set[str], coordinator_held: bool) -> dict[str, str]:
-    """Each core role registered|declined|missing: the database's records (tag, else name suffix) and the holder."""
+def _core_states(project: Path, declined: set[str], coordinator_held: bool, staged: bool = False) -> dict[str, str]:
+    """Existing registration and decline decisions take priority over the staged roster."""
     files = load_session_files(project).values()
     held = ({core_role_of(file.name, file.role) for file in files} - {'coordinator'}  # the role record decides it
             | ({'coordinator'} if coordinator_held else set()))
-    return {role: 'declined' if role in declined else 'registered' if role in held else 'missing'
+    plan = {'pm': 'optional', 'tests': 'planned', 'security': 'planned', 'backup': 'planned'} if staged else {}
+    return {role: 'declined' if role in declined else 'registered' if role in held else plan.get(role, 'missing')
             for role in CORE_ROLES}
 
 
 def session_candidates(project: Path) -> int:
-    """R13: core roles neither registered nor declined. Agreement and database only (no survey); 0 unreadable.
+    """R13: core roles still missing under the project's plan. Agreement and database only (no survey); 0 unreadable.
     `project/AGREEMENT` only, where `ready` follows sessions_style.board_above: a repository without an agreement
     counts 0 here; the board's own coordinator brief counts its candidates (review 4-m5)."""
     try:
@@ -76,7 +78,8 @@ def session_candidates(project: Path) -> int:
     except OSError:
         return 0
     held = bool(_coordinator_part(text)) and load_coordinator(project) is not None
-    return sum(state == 'missing' for state in _core_states(project, declined_roles(text), held).values())
+    roles = _core_states(project, declined_roles(text), held, staged_roles(text))
+    return sum(state == 'missing' for state in roles.values())
 
 
 def candidates_line(project: Path) -> str | None:
@@ -119,6 +122,8 @@ def _assess(root: Path, env: Mapping[str, str], state_of: Callable[[int, int | N
     coordinator_fix: str | None = None
     if 'coordinator' in declined:
         coordinator = 'declined'
+        if text is not None and staged_roles(text):
+            coordinator_fix = where('Staged projects require a running Coordinator. Review the decline with the user.')
     elif holder is None:
         coordinator = 'missing'
         coordinator_fix = where(FIX_SETUP if text is None else FIX_SECTION if not _coordinator_part(text)
@@ -130,7 +135,7 @@ def _assess(root: Path, env: Mapping[str, str], state_of: Callable[[int, int | N
     else:
         coordinator, coordinator_fix = 'not running', where(FIX_COORDINATOR)
     page = _page(project, env)
-    roles = _core_states(project, declined, holder is not None) if text is not None else {
+    roles = _core_states(project, declined, holder is not None, staged_roles(text)) if text is not None else {
         role: 'missing' for role in CORE_ROLES}
     # declined stack roles, after the core ones (R11: ready shows them); a word naming no role (`none`) left out (R-m2)
     stack = [] if text is None else [role for role, _ in declined_items(text)
@@ -166,7 +171,7 @@ def run_ready(root: Path, env: Mapping[str, str], as_json: bool,
                             'run the fixes there', None))
     page_where = f' ({board_page(found.project).as_posix()})' if found.page != 'n/a' else ''
     unread = RECORDS_UNREAD if found.coordinator == 'unknown' else ''
-    lines += [(found.coordinator in ('running', 'declined'), f'coordinator: {found.coordinator}{unread}',
+    lines += [(found.coordinator_fix is None, f'coordinator: {found.coordinator}{unread}',
                found.coordinator_fix),
               (found.page != 'missing', f'page: {found.page}{page_where}', found.page_fix)]
     for role, state in found.roles.items():
@@ -174,6 +179,7 @@ def run_ready(root: Path, env: Mapping[str, str], as_json: bool,
     for ok, line, fix in lines:
         print(('ok    ' if ok else 'FAIL  ') + line + (f'; fix: {fix}' if fix else ''))
     count = len(found.fixes)
-    print('Ready: the full setup is in place.' if not count else
+    setup = 'staged' if any(s in ('planned', 'optional') for s in found.roles.values()) else 'full'
+    print(f'Ready: the {setup} setup is in place.' if not count else
           f"Not ready: {count} item{'s' if count != 1 else ''} to fix.")
     return 0 if not count else 1

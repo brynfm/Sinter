@@ -82,6 +82,102 @@ def part_file(tmp_path, text='Done means the tests pass.'):
     return path
 
 
+@pytest.fixture
+def fresh_folder(tmp_path, monkeypatch):
+    folder = project(tmp_path, 'Orchard', set_up=False)
+    monkeypatch.chdir(folder)
+    monkeypatch.setattr(sessions.sessions_setup, 'keep_conversations', lambda *a, **kw: None)
+    return folder
+
+
+def test_staged_first_setup_and_first_fill(tmp_path, fresh_folder, capsys):
+    args = ('setup', '--user', 'Robin', '--coordinator', '--staged-roles')
+    assert cli(tmp_path, *args, '--dry-run') == 0
+    assert 'Role plan: staged-v1' in capsys.readouterr().out
+    assert not (fresh_folder / '.claude').exists()
+    assert cli(tmp_path, *args) == 0
+    assert not list((fresh_folder / sessions.FILES_DIR).iterdir())
+    assert sessions.session_candidates(fresh_folder) == 1  # only the unregistered coordinator
+    first = agreement(fresh_folder)
+    assert '## With a coordinator' in first and '## This project\n\nRole plan: staged-v1\n' in first
+    for phrase in ('before sensitive work', 'work worth protecting', 'first checkable result',
+                   'optional', 'without waking everyone'):
+        assert phrase in first
+    assert not sessions_agreement.project_part_present(first)
+    assert not sessions_decline.known_role(first, 'milestone')
+    assert cli(tmp_path, 'decline', 'backup') == 0
+    assert cli(tmp_path, 'setup', '--refresh') == 0
+    before = agreement(fresh_folder)
+    assert not sessions_agreement.project_part_present(before)
+    for bad in ('Role plan: full', 'Declined roles: tests', '   ', '## This project\n \n'):
+        assert cli(tmp_path, 'setup', '--project-part', str(part_file(tmp_path, bad))) == 2
+        assert agreement(fresh_folder) == before
+    fill = ('setup', '--project-part', str(part_file(tmp_path)))
+    assert cli(tmp_path, *fill, '--dry-run') == 0 and agreement(fresh_folder) == before
+    assert cli(tmp_path, *fill) == 0
+    after = agreement(fresh_folder)
+    assert sessions_agreement.project_part_present(after) and sessions_agreement.staged_roles(after)
+    assert 'Done means the tests pass.' in after and 'Declined roles: backup' in after
+    assert cli(tmp_path, *fill) == 2 and agreement(fresh_folder) == after
+
+
+def test_staged_never_downgrades_existing_setup_or_state(tmp_path, fresh_folder):
+    args = ('setup', '--user', 'Robin', '--coordinator')
+    assert cli(tmp_path, *args, '--staged-roles', '--project-part', str(part_file(tmp_path))) == 2
+    assert cli(tmp_path, *args, '--staged-roles', '--state-dir', 'other') == 2
+    assert cli(tmp_path, 'setup', '--user', 'Robin', '--no-coordinator', '--staged-roles') == 2
+    assert not (fresh_folder / '.claude').exists()
+    (fresh_folder / sessions.FILES_DIR).mkdir(parents=True)
+    assert cli(tmp_path, *args, '--staged-roles') == 2
+    assert cli(tmp_path, *args) == 0
+    before = agreement(fresh_folder)
+    assert sessions.session_candidates(fresh_folder) == 5
+    assert cli(tmp_path, 'setup', '--coordinator', '--staged-roles') == 2
+    assert cli(tmp_path, *args, '--staged-roles') == 2
+    assert cli(tmp_path, 'setup', '--project-part', str(part_file(tmp_path, sessions_agreement.STAGED_PLAN))) == 2
+    assert agreement(fresh_folder) == before and 'Role plan:' not in before
+
+
+def test_interrupted_staged_setup_recovers_only_on_explicit_empty_retry(tmp_path, fresh_folder, monkeypatch):
+    args = ('setup', '--user', 'Robin', '--coordinator', '--staged-roles')
+    assert cli(tmp_path, *args, '--resume-staged') == 2
+    with monkeypatch.context() as broken:
+        def fail(*_):
+            raise OSError('interrupted')
+        broken.setattr(sessions.sessions_setup, 'write_atomic', fail)
+        assert cli(tmp_path, *args) == 1
+    assert not (fresh_folder / sessions.AGREEMENT).exists()
+    state = fresh_folder / sessions.FILES_DIR
+    assert state.is_dir() and not list(state.iterdir())
+    assert cli(tmp_path, *args) == 2
+    assert cli(tmp_path, *args, '--resume-staged', '--dry-run') == 0
+    assert not (fresh_folder / sessions.AGREEMENT).exists()
+    assert cli(tmp_path, *args, '--resume-staged') == 0
+    assert sessions_agreement.staged_roles(agreement(fresh_folder)) and not list(state.iterdir())
+    assert cli(tmp_path, *args, '--resume-staged') == 2
+
+
+def test_staged_recovery_refuses_unrelated_nonempty_state(tmp_path, fresh_folder):
+    args = ('setup', '--user', 'Robin', '--coordinator')
+    state = fresh_folder / sessions.FILES_DIR
+    state.mkdir(parents=True)
+    (state / 'existing').write_bytes(b'preserve')
+    assert cli(tmp_path, *args, '--resume-staged') == 2
+    assert cli(tmp_path, *args, '--staged-roles', '--resume-staged') == 2
+    assert (state / 'existing').read_bytes() == b'preserve'
+    assert not (fresh_folder / sessions.AGREEMENT).exists()
+
+
+def test_staged_needs_exact_opt_in(tmp_path, fresh_folder):
+    args = ('setup', '--user', 'Robin')
+    with pytest.raises(SystemExit) as error:
+        cli(tmp_path, *args, '--coordinator', '--staged')
+    assert error.value.code == 2
+    assert cli(tmp_path, *args, '--staged-roles') == 2
+    assert cli(tmp_path, *args, '--project-part', str(part_file(tmp_path, sessions_agreement.STAGED_PLAN))) == 2
+    assert not (fresh_folder / '.claude').exists()
+
+
 def test_project_part_first_fill_on_an_agreement_without_one(tmp_path, monkeypatch, capsys):
     repo = fresh_repo(tmp_path, monkeypatch)
     assert cli(tmp_path, 'setup', '--user', 'Robin') == 0

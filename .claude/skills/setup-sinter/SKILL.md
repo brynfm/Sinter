@@ -177,8 +177,8 @@ One paragraph to the user: what was installed (rules kept, mods or copies, skill
 - a zip: rename the old folder away, unpack the new zip at the same path (the install records that path), then the
   same two install commands.
 Then, each its own line:
-- Why a team of sessions, honestly: WHY.md, "What the session team costs and buys" (one line from it; the full set is
-  the default, any piece declinable).
+- A line from WHY.md, "What the session team costs and buys". Full install. Templates start with the Coordinator.
+  Keep existing teams and user choices.
 - Board = `<project>/.claude/session-roles/dashboard/index.html` (workspace style: the folder's), written by the
   coordinator (no coordinator mod: `sessions.py board --publish --loop`); VS Code shows it in Sinter's side bar,
   elsewhere open it in a browser, Claude Code on the web has none; never build another.

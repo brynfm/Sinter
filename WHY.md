@@ -68,13 +68,14 @@ that runs the same tasks with and without Sinter; it has no results so far.
 Sinter runs a project as a team of Claude sessions, each owning one part, with a coordinator pacing them. It does not
 promise lower token use: each session carries its own instructions, so total use can be higher than one long chat.
 
-What it buys: each session's context stays on its own part; tests, security and backups have an owner from the
-first day; you open each session once, then the coordinator passes work between them; jobs, decisions and handovers
-are recorded, so work survives restarts and new chats.
+Each role can keep its own working context. The Coordinator brings in a specialist when there's a job for it.
+A new template plans Security and Backup on day one. Tests joins for the first checkable result, and a Project
+Manager can help when the scope grows. Jobs, decisions and handovers survive restarts and changes of chat.
 
 Preliminary measurements suggest it holds up at size: in the 28 days to 2026-12-07 another project's 20 working
 sessions finished 789 recorded jobs, and Sinter's own 5 finished 248. That is throughput with nothing to compare it
-against, and it says nothing about quality. You can decline any session at setup; the default is the full team.
+against, and it says nothing about quality. You can decline any session at setup.
+Existing projects keep their team when you install an update.
 
 ## What works in a single chat
 

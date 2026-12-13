@@ -165,11 +165,11 @@ Each wake: `advance` (send its `Send` lines), `board --brief`, then:
 
 ## 8. Suggesting sessions
 
-Use `suggest.md` after setup, on request and for commits, plans or requests outside existing roles.
+Use `suggest.md` after setup, on request and for uncovered work. Review staged roles at triggers and first milestone.
 
-- Brief's `Session candidates: N: ready` -> run `sessions.py ready`; propose each missing core role, one line with
+- `Session candidates: N: ready` -> run `sessions.py ready`. Propose missing roles, one line with
   its reason. A declined role: never again unless the user asks.
-- User's yes: `sessions.py open` (suggest.md step 6).
+- On yes, open due roles via `sessions.py open` (suggest.md step 6).
 - At day open and weekly: `sessions.py survey`; read the stack's `Opens:` lines against the day's work; propose each role
   whose trigger came, likewise.
 

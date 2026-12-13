@@ -116,7 +116,7 @@ The preview shows only line one. Include context, your name and first eight id c
 
 ## 6. Setup
 
-Not set up, `sessions.py ready` fails, or `sessions.py check` flags the agreement: read `${CLAUDE_SKILL_DIR}/onboarding.md` now. Default = the full set (coordinator, core sessions, board); never trimmed for cost (why: Sinter's WHY.md, "What the session team costs and buys").
+On setup or repair (`ready` or agreement check fails), read `${CLAUDE_SKILL_DIR}/onboarding.md`. Keep staged roles. Otherwise default to the full set, never trimmed for cost (Sinter's WHY.md, "What the session team costs and buys").
 
 Board = `<project>/.claude/session-roles/dashboard/index.html` (workspace style: the folder's), written by the coordinator; VS Code shows it in Sinter's side bar, elsewhere open it in a browser; never build another.
 
@@ -137,4 +137,4 @@ When the agreement has "With a coordinator", one session paces the others for th
 - **When work it gave you ends:** your status line, then one line to it, `Done for <coordinator>: <tasks>. Next: <task, or nothing>.`, or `Stuck for <coordinator>: <task>: <why>.`, then stop. A question only the user can answer ends it too: ask it (above), then send Stuck. Answered: `ask --done`, finish the task, send Done.
 - **Spaces** group sessions on the board (the agreement's `## Spaces`). `sessions.py space` lists them; only on the user's word: `space add|change|move|remove ... --dry-run`, show the user, then without it. `survey` maps the repositories.
 - **Making a session the coordinator** (user asks): `${CLAUDE_SKILL_DIR}/onboarding.md`.
-- **Coordinator:** read `${CLAUDE_SKILL_DIR}/coordinator.md` now. **Suggesting sessions** (`suggest`): `${CLAUDE_SKILL_DIR}/suggest.md`; on the user's yes, `sessions.py open --name N --brief-file F` opens each. **Project manager:** `${CLAUDE_SKILL_DIR}/project-manager.md`. **Triage your own list:** `${CLAUDE_SKILL_DIR}/triage.md`. **Merging sessions:** `${CLAUDE_SKILL_DIR}/merge.md`. **Labels, notes, repeats, folds, keep:** `${CLAUDE_SKILL_DIR}/notes.md`.
+- **Coordinator:** read `${CLAUDE_SKILL_DIR}/coordinator.md` now. **Suggesting sessions** (`suggest`): `${CLAUDE_SKILL_DIR}/suggest.md`; on yes, `sessions.py open --name N --brief-file F` opens a due role. **Project manager:** `${CLAUDE_SKILL_DIR}/project-manager.md`. **Triage your own list:** `${CLAUDE_SKILL_DIR}/triage.md`. **Merging sessions:** `${CLAUDE_SKILL_DIR}/merge.md`. **Labels, notes, repeats, folds, keep:** `${CLAUDE_SKILL_DIR}/notes.md`.

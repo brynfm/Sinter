@@ -397,7 +397,7 @@ def test_template_names_both_test_tiers():
     assert 'testing.py run --since' in template and 'key gate' in template
 
 
-def test_every_setup_gets_the_board_and_the_core_session_set():
+def test_every_setup_gets_the_board_and_role_coverage():
     # j259 (owner decision 2026-11-29, core five from the start): the coordinator writes the board, so setup always
     # adds it; the existing-repo branch no longer asks; the last step refuses "ready" without a coordinator.
     text = ' '.join(skill_text().split())
@@ -406,7 +406,11 @@ def test_every_setup_gets_the_board_and_the_core_session_set():
     assert 'Sessions (step 6) always, not on yes: the full set.' in text
     assert 'run once, in this folder' in text
     assert 'one session.' not in text and '~3+' not in text and 'sessions (step 6), backup' not in text
-    # j387 R1: no off-ramp for a core role; a decline is recorded, never recommended
+    assert 'A fresh template starts only the Coordinator.' in text
+    assert 'Review the roster at the first milestone' in text
+    assert 'Without staged setup, default to all.' in text
+    assert 'Never suggest fewer or later core roles' not in text
+    # A deliberate decline is recorded separately from planning a future role.
     for phrase in ("only the session count is the user's to trim", 'the user trims the count', 'each on yes: look',
                    'until there is a lot to plan'):
         assert phrase not in text, phrase
@@ -419,6 +423,7 @@ def test_step_10_is_ready_when_sessions_py_ready_passes_and_writes_the_roadmap()
     text = flat(skill_text())
     step = text[text.index('10. Commit by pathspec.'):text.index('Kind of project')]
     for mark in ('`sessions.py roadmap`', 'Ready only when `ready` passes', 'each core role registered or declined',
+                 'planned or optional under staged setup',
                  'the board page present where the surface has a board', 'its fix, then `ready` again',
                  # j387 final review I1: a role's fix run here retagged the coordinator and passed `ready`
                  "A role's fix runs in that role's own session, never this one",
@@ -433,6 +438,7 @@ def test_step_1_sets_up_the_coordinator_and_step_6_the_project_part_and_sessions
     text = flat(skill_text())
     scaffold = text[text.index('1. **Scaffold**'):text.index('2. **Project design document:**')]
     for mark in ('`/sessions setup --user <name> --coordinator`', 'standard part only', 'no project part yet',
+                 'add `--staged-roles` to the first setup preview', 'Never infer the choice from a note',
                  '`sessions.py register --note "<what it handles>" --coordinator`', 'a workspace already set up: no setup',
                  '"Never read code" and "Staying cheap" apply from step 10',
                  # task review I1: a project stopped mid-design still has a board without the mod
@@ -440,7 +446,8 @@ def test_step_1_sets_up_the_coordinator_and_step_6_the_project_part_and_sessions
         assert mark in scaffold, mark
     sessions = text[text.index('6. **Sessions and board:**'):text.index('7. **Backup:**')]
     for mark in ('the agreement and the coordinator exist since step 1', '`sessions.py setup --project-part FILE`',
-                 'Asked for one session with agents: say what it loses', 'set up the full set unless they decline',
+                 'Asked for one session with agents: say what it loses', 'respect the approved roster',
+                 'Leaving a role planned does not decline it', 'Without staged setup, default to all',
                  "Sinter's WHY.md, `## What the session team costs and buys`"):
         assert mark in sessions, mark
     assert sessions.count('/sessions setup --user') == 0

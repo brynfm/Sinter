@@ -550,13 +550,18 @@ def test_skill_points_at_merge_md():  # j219 task 11: SKILL.md at its cap; the m
 
 
 def test_suggest_md_gives_a_new_repo_the_core_set_and_the_coordinator_first():
-    # j259: a young repo gets the core five from the start; no "one session, no coordinator" threshold.
+    # Standard setup keeps all five. Staged teams have a coordinator even before other sessions exist.
     suggest = ' '.join(text('suggest.md').split())
-    assert 'A new or young repo: the core set from the start (coordinator, project manager, tests, security, backup)' in suggest
+    assert 'Regular setup gives a new repo the core set from the start (coordinator, project manager, tests, security, backup)' in suggest
     assert 'The coordinator comes first in every project and is never trimmed' in suggest
     assert 'Only the user can decline it.' in suggest
     assert 'project role, one active at a time' in text('SKILL.md')
-    assert 'right after setup (always: the full set is the default)' in suggest  # j387 2b: was "new-project: always"
+    assert 'right after setup' in suggest
+    assert 'with a staged agreement, start only the Coordinator' in suggest
+    assert 'A Project Manager is optional' in suggest
+    assert 'Roster approval alone never opens a session.' in suggest
+    assert 'opening that role is separately approved' in suggest
+    assert 'first milestone is a review, never a group wake' in suggest
     assert 'one session, no coordinator' not in suggest and 'about 3 or more sessions' not in suggest
 
 
@@ -566,7 +571,7 @@ def test_suggest_md_sizes_a_new_repo_from_the_design_documents_first_build():
     assert 'a new repo has no commits to size them by' in suggest
     assert "the project manager's starter prompt names `docs/design/design.md` under Read first" in suggest
     assert 'when the document is theirs' in suggest
-    assert 'A new or young repo: the core set from the start (coordinator, project manager, tests, security, backup)' in suggest
+    assert 'Regular setup gives a new repo the core set from the start (coordinator, project manager, tests, security, backup)' in suggest
 
 
 def test_suggested_session_names_use_the_code_name():
@@ -708,8 +713,12 @@ def test_setup_defaults_to_the_coordinator_and_points_to_the_value_and_the_board
                  '`sessions.py board --publish --loop`', '`--role coordinator|pm|tests|security|backup`',
                  'Asked for one session with agents', '`setup --project-part <file>` fills it once'):
         assert line in onboarding, line
+    assert 'Keep the approved role plan on setup, repair and resume.' in onboarding
+    assert 'planned and optional roles need no registration or decline' in onboarding
+    assert 'opens a due role' in skill and 'Keep staged roles' in skill
+    regular = onboarding.split('For regular setup, default to the full set.')[1]
     for words in ('start small', 'later'):
-        assert words not in onboarding.lower(), words
+        assert words not in regular.lower(), words
 
 
 def test_onboarding_runs_each_fix_in_its_own_session_and_stops_early_from_new_project_step_1():
@@ -725,7 +734,7 @@ def test_onboarding_runs_each_fix_in_its_own_session_and_stops_early_from_new_pr
 
 def test_suggest_md_keeps_core_roles_with_their_own_sessions_and_sizes_building_roles_only():
     # j387 2b (R1, R3; softening audit items 3, 7, 9, 10): the context-builds-up test is for stack and domain roles
-    # only; a one-session project is a declined set, not a normal case; the user declines, never trims.
+    # only. Staged setup leaves planned roles distinct from declined roles.
     suggest = ' '.join(text('suggest.md').split())
     for gone in ('A role = a session only when its context builds up', 'let the user trim', 'offer once',
                  'One session and no `docs/backup.md`', 'One session and no `.claude/tests.json`',
@@ -734,7 +743,7 @@ def test_suggest_md_keeps_core_roles_with_their_own_sessions_and_sizes_building_
     assert 'a role = a session' not in suggest.lower()
     for line in ('`## Roles`, or `## Sessions` in older stacks', 'one active at a time',
                  'Add a stack or domain role when its context builds up',
-                 'Core roles (coordinator, project manager, tests, security, backup) always need their own sessions.',
+                 'In regular setup, each core role (coordinator, project manager, tests, security, backup) gets a session.',
                  'Agents may assist them.', 'core set and stack roles are never sized by commits',
                  'the user may decline any (`sessions.py decline <role>`)', 'Workspace style only:',
                  "the first build's areas count as work now", 'Backup declined', 'Tests declined'):
@@ -754,7 +763,7 @@ def test_coordinator_md_names_the_board_restarts_the_no_mod_writer_grows_the_set
     assert '`sessions.py board --publish --loop`' in autonomous and 'restart both together' in autonomous
     for line in ('`Session candidates: N: ready`', 'run `sessions.py ready`', 'never again unless the user asks',
                  'At day open and weekly: `sessions.py survey`', "`Opens:` lines against the day's work",
-                 'one line with its reason'):
+                 'one line with its reason', 'Review staged roles at triggers and first milestone'):
         assert line in suggesting, line
     assert 'fewer running at once (the set stays)' in coordinator and 'fewer at once;' not in coordinator
     assert len(coordinator.split()) <= 2000

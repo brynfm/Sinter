@@ -326,6 +326,9 @@ def test_install_texts_offer_no_off_ramp():
 def test_readme_starts_a_project_as_a_team_from_its_first_day():
     using = one_line(readme_section('## Using it'))
     assert 'first day' in using and '"new project"' in using and 'sessions.py ready' in using, using
+    assert 'A template starts with one Coordinator' in using and 'planned roles from missing ones' in using
+    assert 'Security and Backup' in using and 'Tests joins for the first checkable result' in using
+    assert 'Add a Project Manager if the scope calls for one' in using
     install = one_line(README.read_text(encoding='utf-8').split('\n## Install\n')[1].split('\n## ')[0])
     assert 'keeping all is recommended' in install, install
 

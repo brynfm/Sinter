@@ -1,6 +1,6 @@
 # Suggesting spaces and project roles
 
-Read this when the user asks you to suggest roles or sessions (`/sessions suggest`), right after setup (always: the full set is the default), and,
+Read this when the user asks you to suggest roles or sessions (`/sessions suggest`), right after setup or,
 as the coordinator, when commits, plans or requests land where no session's note covers them. `sessions.py` means
 the script in this folder, as in SKILL.md. Use CLAUDE.md by default. Use AGENTS.md only for an intact, owner-approved
 new-project pair verified against the original setup. A filename or import alone
@@ -20,13 +20,20 @@ does not confirm a pair. If unclear, pause guide edits. Changes to either guide 
    A role belongs to its project. Several harness sessions can support it, one active at a time. Preserve its
    jobs and handoff across a switch. A matching name gives no access. Check registration before acting.
    Add a stack or domain role when its context builds up over many tasks. A skill or agent can handle a single job.
-   Core roles (coordinator, project manager, tests, security, backup) always need their own sessions.
+   **Staged roles.** For a template with a staged agreement, start only the Coordinator. A planned role
+   has a brief and a trigger. It has no running session, grants or inbox until it is actually set up.
+   Check Security before sensitive data, external access or other risky work. Review any remaining risk
+   at the first milestone. Call on Backup as soon as work needs protecting and Tests at the first checkable
+   result. A Project Manager is optional when several work streams need planning. Save briefs now and open
+   only the roles with approved work due. The first milestone is a review, never a group wake or an audit
+   of an empty folder. Keep test gates, privacy checks and backup planning from the start.
+   In regular setup, each core role (coordinator, project manager, tests, security, backup) gets a session.
    Agents may assist them. Keep every core role unless the user declines it. Adapt stack roles to the project.
    **Then building roles in each space** (the core set and stack roles are never sized by commits), sized by the
    content: an area with steady work of its own (about 10 commits or more in 90 days, an open plan, or a distinct
    system) gets one; quiet neighbours share one. No cap: give each a reason; the user may decline any (`sessions.py
    decline <role>`). The coordinator comes first in every project and is never trimmed for size or cost.
-   Only the user can decline it. It writes the board. A new or young repo: the core set from the start (coordinator, project manager, tests, security,
+   Only the user can decline it. It writes the board. Regular setup gives a new repo the core set from the start (coordinator, project manager, tests, security,
    backup) plus the stack's roles with work now (the first build's areas count as work now), plus a building
    role per feature area in the design document's
    first build (`docs/design/design.md`: Features by area, Scope; a new repo has no commits to size them by); the
@@ -63,7 +70,7 @@ does not confirm a pair. If unclear, pause guide edits. Changes to either guide 
    riskiest first. How many run, and when, the coordinator and the user decide. It fixes nothing in other sessions'
    files: findings go to their owners. A session already holding the project's security work takes the role.
    Scanner runs (security-test skill): only when the owner asks, never by default, under that skill's gates; each
-   run one line in `docs/security/scan-runs.md`. Starter prompt: write the audit plan, then audit its riskiest unit.
+   run one line in `docs/security/scan-runs.md`. When due, write the audit plan and audit the riskiest real unit.
    **Platform, once a project is hosted, outside the sizing rule:** a `platform` session opens with the project's
    first server, domain or CI job; one per hosting estate (projects sharing servers and accounts share one). It owns
    the hosting repo or folders, the cloud, DNS and registrar accounts, and their runbooks. It fixes nothing in other
@@ -106,6 +113,8 @@ does not confirm a pair. If unclear, pause guide edits. Changes to either guide 
    before git, tests, knowledge or backup. A space with no folders: it says to cd into the repository it works in.
 
 6. **On the user's yes:** `sessions.py space add ... --dry-run` (or `change`), show it, then without `--dry-run`.
+   Roster approval alone never opens a session. For staged setup, skip planned or optional roles until
+   their trigger arrives and opening that role is separately approved.
    Per session: write its starter prompt to a file, run `sessions.py open --name <name> --brief-file <file>`
    (`--model` opus, sonnet, haiku or opusplan; never Fable; `--dry-run` shows route and argv). It opens the session
    in the project folder itself (one opened inside a single repository's folder is

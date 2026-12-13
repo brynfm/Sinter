@@ -809,7 +809,7 @@
       "variant": "chat/skills/new-project/SKILL.md",
       "variant_of": "skills/new-project/skill/SKILL.md",
       "pins": {
-        "skills/new-project/skill/SKILL.md": "26074156415018f453c0113079e3651b0996f4e1f6087163b486cb20d3f2556f",
+        "skills/new-project/skill/SKILL.md": "5bb78c4fcdb5d4c9867885ecd607e48283459299f297b4673dc1856ae53d89bd",
         "skills/new-project/skill/templates/CLAUDE.md": "7495312739b811b12b08fe2770abf9aae8643581bb2c85e3086858eb33f64049",
         "rules/compact-instructions.md": "c716bfb1d4b4978b4487e49843bf3d73d79cfed9d553526e7875d530f27993d1"
       },
@@ -855,6 +855,21 @@
           "source": "skills/new-project/skill/shared-guide.md",
           "action": "drop",
           "why": "local empty-project opt-in only. The chat scaffold retains its existing template"
+        },
+        {
+          "source": "skills/new-project/skill/project-templates.md",
+          "action": "drop",
+          "why": "Instructions for the local folder planner."
+        },
+        {
+          "source": "skills/new-project/skill/project_templates.py",
+          "action": "drop",
+          "why": "Local template planner. Chat uses the brief and project survey."
+        },
+        {
+          "source": "skills/new-project/skill/project_folder.py",
+          "action": "drop",
+          "why": "Folder creation runs on a local computer only."
         },
         {
           "source": "skills/new-project/skill/design-phase.md",

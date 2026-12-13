@@ -64,6 +64,79 @@ def test_a_full_team_is_ready(tmp_path, capsys):
                    'fixes': []}
 
 
+def test_staged_coordinator_and_page_still_required(tmp_path, capsys):
+    folder = project(tmp_path)
+    coordinated(tmp_path)
+    declined(folder, sessions.STAGED_PLAN)
+    code, got = ready(tmp_path, capsys)
+    assert code == 1 and got['coordinator'] == got['page'] == 'missing'
+    assert got['fixes'] == [sessions.FIX_COORDINATOR, sessions.FIX_PAGE]
+    assert sessions.session_candidates(folder) == 1
+    page(folder)
+    write_record(tmp_path, 100, SID_A)
+    coordinator_file(tmp_path, SID_A, 100, START + 100)
+    code, got = ready(tmp_path, capsys, state_of=lambda *_: State.GONE)
+    assert code == 1 and got['coordinator'] == 'not running' and got['fixes'] == [sessions.FIX_COORDINATOR]
+    code, got = ready(tmp_path, capsys)
+    assert code == 0 and got == {'coordinator': 'running', 'page': 'present', 'fixes': [],
+                                'roles': {'coordinator': 'registered', 'tests': 'planned', 'security': 'planned',
+                                          'backup': 'planned', 'pm': 'optional'}}
+    code, text = ready(tmp_path, capsys, as_json=False)
+    assert code == 0 and 'role pm: optional' in text and 'role tests: planned' in text
+    assert 'full setup' not in text and sessions.session_candidates(folder) == 0
+
+
+def test_staged_decline_does_not_replace_a_running_coordinator(tmp_path, capsys):
+    folder = project(tmp_path)
+    coordinated(tmp_path)
+    declined(folder, sessions.STAGED_PLAN + '\n\nDeclined roles: coordinator')
+    page(folder)
+    code, got = ready(tmp_path, capsys)
+    assert code == 1 and got['coordinator'] == 'declined'
+    assert got['roles']['coordinator'] == 'declined' and got['roles']['security'] == 'planned'
+    assert len(got['fixes']) == 1 and 'Review the decline with the user' in got['fixes'][0]
+    code, text = ready(tmp_path, capsys, as_json=False)
+    assert code == 1 and 'FAIL  coordinator: declined' in text
+
+
+def test_staged_unreadable_records_still_fail(tmp_path, capsys, monkeypatch):
+    folder = project(tmp_path)
+    coordinated(tmp_path)
+    declined(folder, sessions.STAGED_PLAN)
+    coordinator_file(tmp_path, SID_A, 100, START + 100)
+
+    def unreadable(root, stamp):
+        raise sessions.RecordsUnavailable('unavailable')
+
+    monkeypatch.setattr(sessions_directory, 'load_records', unreadable)
+    code, got = ready(tmp_path, capsys)
+    assert code == 1 and got['coordinator'] == 'unknown'
+    assert got['fixes'] == ['sessions.py ready', 'sessions.py board --publish']
+
+
+def test_staged_existing_records_win(tmp_path, capsys):
+    folder = project(tmp_path)
+    coordinated(tmp_path)
+    declined(folder, sessions.STAGED_PLAN + '\n\nDeclined roles: security')
+    put_file(tmp_path, SID_B, 'Checks.', name='acme tests')
+    put_file(tmp_path, SID_C, 'Plans.', name='Scope', role='pm')
+    _, got = ready(tmp_path, capsys)
+    assert got['roles'] == {'coordinator': 'missing', 'pm': 'registered', 'tests': 'registered',
+                            'security': 'declined', 'backup': 'planned'}
+
+
+def test_staged_lookalikes_never_suppress_missing_roles(tmp_path, capsys):
+    plan = sessions.STAGED_PLAN
+    folder = project(tmp_path)
+    for part in ('Role plan: staged-v1', plan.replace('v1', 'v2'), 'Example:\n\n' + plan, plan + '\n\n' + plan,
+                 plan + '\n\nRole plan: full', plan.replace('planned', 'deferred')):
+        coordinated(tmp_path)
+        declined(folder, part)
+        code, got = ready(tmp_path, capsys)
+        assert code == 1 and set(got['roles'].values()) == {'missing'}
+        assert sessions.session_candidates(folder) == 5
+
+
 def test_a_project_not_set_up_is_not_ready_and_says_how(tmp_path, capsys, monkeypatch):
     monkeypatch.chdir(project(tmp_path, 'Fresh', set_up=False))
     code, got = ready(tmp_path, capsys)

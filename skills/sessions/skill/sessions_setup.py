@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import subprocess
 import sys
 from collections import Counter
@@ -22,7 +23,7 @@ from sessions_files import (
     _json_records, load_session_files, _payload, _reading, write_atomic, write_session_file, _writing)
 from sessions_agreement import (
     _agreement_user, agreement_style, _coordinator_part, DECLINED_LINE, _in_order, PER_PROJECT, project_body,
-    project_part_present,
+    project_part_present, STAGED_PLAN, staged_roles,
     _project_part, project_spaces, render_agreement, style_problem, with_project_body, without_declined, WORKSPACE,
     render_coordinator_part, _script_path, space_of, _spaces_part, _template)
 from sessions_coordination import agreement_lock, _holds_role, load_coordinator, write_coordinator
@@ -502,9 +503,26 @@ def _first_style(top: Path, style: str | None) -> tuple[str, str]:
     return PER_PROJECT, line + ('; --style workspace for one board over them all' if count >= 2 else '')
 
 
+def _empty_staged_state(top: Path) -> tuple[int, int] | None:
+    """Only an ordinary, empty local state folder can resume an interrupted first setup."""
+    state = top / FILES_DIR
+    try:
+        for folder in (state.parent, state):
+            info = folder.lstat()
+            if (not stat.S_ISDIR(info.st_mode) or not info.st_ino
+                    or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                return None
+        if state.resolve(strict=True) != state.absolute() or any(state.iterdir()):
+            return None
+        return info.st_dev, info.st_ino
+    except (OSError, RuntimeError):
+        return None
+
+
 def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part_file: str | None,
               refresh: bool, dry_run: bool, coordinator: str | None = None, state_dir: str | None = None,
-              style: str | None = None, own_board: bool = False) -> int:
+              style: str | None = None, own_board: bool = False, staged: bool = False,
+              resume_staged: bool = False) -> int:
     """`setup`: write a project's agreement and make its sessions' folder; or rewrite the agreement from the
     installed templates (--refresh), adding or removing its coordinator section (--coordinator, --no-coordinator).
     A first setup writes the coordinator section unless --no-coordinator (j387 R1, R8): `coordinator` None or 'add'
@@ -524,6 +542,20 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
         return 2
     target = top / AGREEMENT
     script = _script_path(root)
+    if resume_staged and not staged:
+        print('Use --resume-staged only to retry --staged-roles on an empty state directory.')
+        return 2
+    if staged and (coordinator != 'add' or refresh or project_part_file is not None or state_dir is not None
+                   or _real(top) != _real(caller.folder) or os.path.lexists(target)
+                   or (not resume_staged and os.path.lexists(top / FILES_DIR))):
+        print('Use setup --user NAME --coordinator --staged-roles only for first setup in the project root, '
+              'without existing session state, --state-dir or --project-part. For an interrupted setup, '
+              'inspect the empty state directory and retry with --resume-staged.')
+        return 2
+    prior = _empty_staged_state(top) if resume_staged else None
+    if resume_staged and prior is None:
+        print('Recovery needs an ordinary empty state directory. Inspect the project before continuing.')
+        return 2
     if state_dir is not None:
         refuse_windows()
         if refresh or (coordinator and target.exists()):  # a first setup takes either (review 3b M4)
@@ -578,6 +610,10 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
         project_part = read_text_file(Path(project_part_file)) if project_part_file else ''
     except OSError as error:
         raise Refusal(f'Could not read the project part from {project_part_file} ({error}).') from error
+    if STAGED_PLAN in project_part:
+        raise Refusal('A role plan belongs to first setup with --staged-roles, not --project-part.')
+    if staged:
+        project_part = STAGED_PLAN
     chosen, style_line = _first_style(top, style)
     section = render_coordinator_part(name, script) if first_with_coordinator else ''
     text = render_agreement(_template(), name, script, project_part, section, style=chosen)
@@ -596,10 +632,20 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
     try:  # the agreement last: a setup stopped part way leaves none, so running setup again finishes it
         if plan is not None and plan.action != 'already':
             make_state_dir(plan)  # the link before anything is written into the state (spec)
-        (top / FILES_DIR).mkdir(parents=True, exist_ok=True)
+        if not resume_staged:
+            (top / FILES_DIR).mkdir(parents=True, exist_ok=not staged)
+        if staged and not resume_staged:
+            prior = _empty_staged_state(top)
+        if staged and (prior is None or _empty_staged_state(top) != prior or os.path.lexists(target)):
+            raise Refusal('Setup changed. Inspect the project before continuing.')
         added = exclude_from_git(top) if plan is None else exclude_from_git(top, state_dir_excludes(plan))
+        if staged and (_empty_staged_state(top) != prior or os.path.lexists(target)):
+            raise Refusal('Setup changed. Inspect the project before continuing.')
         write_atomic(target, text)
     except OSError as error:
+        if staged:
+            raise WriteFailed('Staged setup interrupted. Inspect the folder. If the agreement is absent and '
+                              'the new state directory is empty, retry the same setup with --resume-staged.') from error
         raise WriteFailed(f'Could not set up {top.as_posix()} ({error}). Run setup again once that is fixed: it '
                           'finishes what this one started.') from error
     print(f'Set up {top.as_posix()}:')
@@ -626,8 +672,8 @@ def run_setup(root: Path, env: Mapping[str, str], user: str | None, project_part
 
 
 def _fill_project_part(target: Path, project_part_file: str, dry_run: bool) -> int | None:
-    """R10: setup --project-part on an agreement whose project part is empty (a `Declined roles:` line alone counts
-    as empty, and is kept). None when the part holds text already: the caller's refusal stands."""
+    """R10: fill only an empty project part, preserving any staged plan and declines.
+    None when the part holds text already: the caller's refusal stands."""
     existing = target.read_text(encoding='utf-8')
     if project_part_present(existing):
         return None
@@ -637,10 +683,19 @@ def _fill_project_part(target: Path, project_part_file: str, dry_run: bool) -> i
     except OSError as error:
         raise Refusal(f'Could not read the project part from {project_part_file} ({error}).') from error
     new = new[len(PROJECT_PART):].strip() if new.startswith(PROJECT_PART) else new
+    staged = staged_roles(existing)
+    if staged and not new:
+        raise Refusal('The project part needs design content.')
+    if STAGED_PLAN in new or (staged and DECLINED_LINE.search(new)):
+        raise Refusal('Supply just the project content. Keep the role plan and declines separate.')
+    if staged:
+        new = STAGED_PLAN + '\n\n' + new
     kept = DECLINED_LINE.search(body)
     if kept is not None and DECLINED_LINE.search(new) is None:
         new = f'{new}\n\n{kept.group(0).strip()}'
     text = with_project_body(existing, new)
+    if staged and not staged_roles(text):
+        raise Refusal('Conflicting project or role plan headings. Keep the existing plan.')
     if dry_run:
         print(f'Would write the project part of {target.as_posix()}, which would then read:\n')
         print(text, end='')

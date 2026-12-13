@@ -19,6 +19,7 @@
     python sinter.py packs                      is each third-party/ copy still its source's current text?
     python sinter.py pack [--out DIR]           a zip of Sinter for a colleague (no docs, no tests), with VERSION
     python sinter.py chat-pack [--out DIR]      Sinter's skills for Claude chat: a plugin zip, skill zips, instructions
+    python sinter.py new [TEMPLATE]            list project templates or see the proposed roles and checks
     python sinter.py hardware [--json]         read local capacity once, without testing or installing a model
     python sinter.py doctor --json              read-only survey of this machine before any install
     python sinter.py migrate [--apply] [--rehearse DIR]   an old install's state and settings to the new names;
@@ -208,6 +209,14 @@ def build_parser(sinter_dir=HERE) -> argparse.ArgumentParser:
         '--out', help="the zip's folder (default: the Sinter folder's parent)")
     sub.add_parser('chat-pack', help="Sinter's skills for Claude chat (claude.ai web and desktop)").add_argument(
         '--out', help="where its folder goes (default: the Sinter folder's parent)")
+    starter = sub.add_parser('new', allow_abbrev=False, help='choose a project template and plan a new folder')
+    starter.add_argument('template', nargs='?', help='omit to list available project templates')
+    starter.add_argument('--parent', type=Path, help='existing local projects folder outside Git')
+    starter.add_argument('--name', help='new folder code name, lowercase letters and digits')
+    starter.add_argument('--coordinator', choices=('choose', 'codex', 'claude', 'pi', 'agy'), help='initial harness preference only')
+    starter.add_argument('--apply', metavar='TOKEN', help='create exactly the folder and note reviewed in the plan')
+    starter.add_argument('--inspect', action='store_true', help='verify the starter note in the current folder')
+    starter.add_argument('--json', action='store_true', help='machine-readable output')
     sub.add_parser('hardware', help='read local hardware capacity once').add_argument(
         '--json', action='store_true', help='print the readings as one JSON object')
     sub.add_parser('doctor', help='read-only survey of this machine before any install').add_argument(
@@ -256,6 +265,15 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     args = build_parser(sinter_dir=sinter_dir).parse_args(argv)
     now = now or datetime.now()
+
+    if args.command == 'new':  # no installer context, session registration or account access
+        skill = HERE / 'skills' / 'new-project' / 'skill'
+        sys.path.insert(0, str(skill))
+        try:
+            import project_templates
+            return project_templates.run(args, env)
+        finally:
+            sys.path.pop(0)
 
     if args.command == 'hardware':  # local readings only, no machine configuration or project database
         workspace = HERE / 'mods' / 'sinter-extension' / 'workspace'

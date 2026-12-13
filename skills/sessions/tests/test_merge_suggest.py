@@ -325,6 +325,10 @@ def candidates_lines(root, coordinator=True, declined=None):
     return [line for line in brief(root, coordinator, declined) if line.startswith('Session candidates')]
 
 
+def test_staged_brief_omits_deferred_session_candidates(tmp_path):
+    assert candidates_lines(tmp_path, declined=sessions.STAGED_PLAN) == []
+
+
 def test_the_brief_counts_core_roles_neither_registered_nor_declined(tmp_path):  # j387 R13
     conn = database(tmp_path)
     session(conn, 1, 'acme tests', 0)

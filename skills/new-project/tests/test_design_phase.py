@@ -140,11 +140,13 @@ def test_size_line_is_the_dated_measurement_and_said_again_on_resume():
     assert_marks('## Resume', ('say the size left',))
 
 
-def test_setup_reads_core_roles_always_and_stack_roles_with_work_now():
-    # j387 2b (R1, R3; softening audit item 15): the first build's areas count as work now; core roles never filtered.
+def test_setup_plans_roles_for_new_templates_and_keeps_existing_coverage():
+    # Legacy setup and new staged templates both plan for real work.
     body = text()
     assert '"with work now" is kept' not in body
-    assert 'the core set always (coordinator, project manager, tests, security, backup)' in body
+    assert 'Otherwise use the full set (coordinator, project manager, tests, security, backup)' in body
+    assert 'start only the Coordinator, plan Security and Backup' in body
+    assert 'Tests at the first checkable result' in body and 'Project Manager by scope' in body
     assert "stack roles with work now (the first build's areas count as work now)" in body
 
 

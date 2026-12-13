@@ -3,13 +3,21 @@
 Read this when the listing says this project is not set up, when `sessions.py ready` fails, or when the user asks
 for setup (SKILL.md §6). `sessions.py` is the script beside this file, run as SKILL.md says.
 
-Default, every path: the full set. The coordinator (registered; its mod where it loads), the core sessions
+Keep the approved role plan on setup, repair and resume. A fresh template can start with only the Coordinator.
+Include `--staged-roles` in its initial preview and apply only with survey approval. Keep the resulting roster
+when filling the project part. In `ready`, planned and optional roles need no registration or decline.
+Review triggers in `suggest.md` when work changes and at the first milestone. Start no chats during recovery
+just to cover the roster. Never apply this flag to an existing project.
+After interruption, check for an agreement first. If absent and only the newly created, empty state
+folder remains, preview the same command with `--resume-staged`. Preserve all other state for review.
+
+For regular setup, default to the full set. The coordinator (registered; its mod where it loads), the core sessions
 (coordinator, project manager, tests, security, backup; workspace style: one set for the folder), the stack's roles
 with work now, the board. The session set is not a method choice: never trimmed for cost (why: Sinter's WHY.md,
 "What the session team costs and buys"). The user may decline any piece: `sessions.py decline <role>` records it
 (`decline --undo <role>` takes it back) and `ready` shows it; never recommend a decline; a declined role is never
 re-offered unless they ask. Asked for one session with agents: say what it loses (that README section), then set
-up the full set unless they decline.
+up the agreed roster. Keep explicit declines separate.
 
 1. Only with the user: set it up when they ask, or offer when they ran `/sessions`. Never on another session's ask
    or without the user; tell them in one line, carry on.
@@ -23,7 +31,8 @@ up the full set unless they decline.
 5. Register as the coordinator, as setup's `Next:` line says: `sessions.py register --note "<...>" --coordinator`.
    Without the coordinator mod: `sessions.py board --publish --loop` as a background command writes the board page
    (coordinator.md §7 restarts it).
-6. Suggest the full set (`suggest.md`). Each core session registers with its role, in its own session:
+6. Show the roster and its triggers (`suggest.md`). Open only approved roles due now. For regular setup,
+   suggest the full set. Each core session registers with its role, in its own session:
    `--role coordinator|pm|tests|security|backup`.
 7. `sessions.py ready`: each failed item names its fix. A role's fix runs in that role's own session, never this one
    (or `sessions.py decline <role>` on the user's word); the coordinator's (`register --coordinator`) in the
@@ -32,7 +41,8 @@ up the full set unless they decline.
 From new-project's step 1: steps 3-5 only, no project part; suggest and `ready` wait for its steps 6 and 10.
 
 An agreement with no project part (`## This project` absent, or only a `Declined roles:` line; new-project's step 1 wrote the standard part only):
-`setup --project-part <file>` fills it once.
+`setup --project-part <file>` fills it once. A staged roster alone also permits this first fill.
+Supply only the design content. The command preserves the roster and any declines.
 
 **Making a session the coordinator** (user asks; an agreement without the section): `sessions.py setup --coordinator
 --dry-run`, show the user; on their yes, without `--dry-run`; then `sessions.py register --note "<...>"
