@@ -44,8 +44,8 @@
 // right before `=` or `:` that the line strips at run time (j449 I1: `cp x $(echo .claude/s*=/d*=/r*=/ | tr -d =)`,
 // `${q%=}`; as `tr -d X` on `sessXion-roles` before j449); j452: a name's first letter as `?` or a class holding other
 // letters (`?equests`, `[a-z]equests`) or a POSIX member class (`[[=s=]]ession-roles`); a list's first item with its
-// opening bracket left on (`['s[e]ssion-roles'`); job j472: a brace alternative spanning a separator
-// (`cp x $R/{x,dashboard/requests}/a.json`), extglob (`@(session|x)-roles/@(dashboard|x)/@(requests|x)`).
+// opening bracket left on (`['s[e]ssion-roles'`). j472 additionally checks literal dashboard/requests runs across
+// brace alternatives and simple @(a|b) groups (alternativeRun). No general shell expansion.
 // Since j438 no request file sets a cap: the folder clauses guard no money path (narrowing them: follow-up job).
 // Pi's budget file (j437): `{pi_state}/models.json` holds each provider's paid monthly cap. {pi_state}: env
 // SINTER_PI_STATE, else %LOCALAPPDATA%/sinter/pi (Windows), else ~/.local/state/sinter/pi (outside_hook_core.py
@@ -356,6 +356,53 @@ const holdsRun = (visible: string, spelled = false): boolean => {
   for (const word of visible.split(SPELLED_PIECE_STOPS)) for (const item of listItems(word)) pushSegments(item, items)
   return mentionEnds(items, DASHBOARD_REQUESTS, true).length > 0
 }
+// j472: read simple extglob choices as braces. Carry positions in one fixed path, merging complete alternatives
+// as in spellsBy. A separator can start a fresh run. Never join two arms, expand combinations or recurse.
+const CHOICE = /@\(([^(){}\s\u0085;,&<>]+)\)/g
+// Leave a literal path with unrelated choices elsewhere to the existing dot-folding pass.
+const CHOSEN_NAME = /\{[^{}]*(?:dashboard|requests)/
+const RUN = 'dashboard/requests'
+const RUN_END = 1 << RUN.length
+const RUN_SLASH = 1 << RUN.indexOf('/')
+// Bit i in the mask for a letter is set when it occurs at position i. Bit zero starts a segment.
+const RUN_MASKS = new Map<string, number>()
+for (let i = 0; i < RUN.length; i++) {
+  const letter = RUN.charAt(i)
+  RUN_MASKS.set(letter, (RUN_MASKS.get(letter) ?? 0) | (1 << i))
+}
+const alternativeRun = (visible: string): boolean => {
+  if (!visible.includes('{') && !visible.includes('@(')) return false
+  const text = visible.toLowerCase()
+  if (!text.includes('dashboard') || !text.includes('requests')) return false
+  const normalized = text.replace(CHOICE, (all, group: string) =>
+    group.includes('|') ? `{${group.replace(/\|/g, ',')}}` : all)
+  for (const word of normalized.split(SPELLED_PIECE_STOPS)) {
+    if (!word.includes(',') || !word.includes('dashboard') || !word.includes('requests') || !CHOSEN_NAME.test(word)) continue
+    const roles = braceRoles(word)[0]
+    if (!roles.includes(OPEN)) continue
+    const frames: number[] = []
+    let states = 1
+    for (let at = 0; at < word.length; at++) {
+      const char = word.charAt(at)
+      if (roles[at] === OPEN) frames.push(states, 0)
+      else if (roles[at] === COMMA) {
+        frames[frames.length - 1] = (frames[frames.length - 1] ?? 0) | states
+        states = frames[frames.length - 2] ?? 0
+      } else if (roles[at] === CLOSE) {
+        states |= frames.pop() ?? 0
+        frames.pop()
+      } else if (char === '/' || char === '\\') {
+        if (states & RUN_END) return true
+        states = 1 | ((states & RUN_SLASH) << 1) | (states & (RUN_SLASH << 1))
+      } else {
+        states = char === '=' || char === ':' ? 1 : (states & (RUN_MASKS.get(char) ?? 0)) << 1
+      }
+    }
+    if (states & RUN_END) return true
+  }
+  return false
+}
+
 // Where a program's text or an option would end a path: `of=requests/a`, `-Path:requests\a`, `open('requests/a')`.
 const PARTS = /[\s\u0085'"`=:/\\(),;|&<>{}+[\]]+/
 const holdsPart = (text: string, name: Name): boolean => text.split(PARTS).some(part => named(trimmedEnd(part), name))
@@ -659,6 +706,7 @@ export const requestsLine = (raw: string, cwd: string | null): string | null => 
     holdsRun(names) ||
     holdsRun(namesUnslashed) ||
     spelledTexts.some(text => holdsRun(text, true)) ||
-    (roles && (requestsPart || RUN_TIME.test(raw)))
+    (roles && (requestsPart || RUN_TIME.test(raw))) ||
+    alternativeRun(names)
   return mentioned && !plainRead(raw, insideFolder) ? lineRefusal(raw) : null
 }

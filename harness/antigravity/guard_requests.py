@@ -327,6 +327,55 @@ def _holds_run(visible, spelled=False):
     return bool(_mention_ends(items, _REQUEST_NAMES[1:], True))
 
 
+# j472: requests.ts alternativeRun. Carry positions in one literal run through brace arms and simple @(a|b)
+# choices. Merge only at a close, with no recursion or expansion.
+_CHOICE = re.compile(rf'@\(([^(){{}}{_JS_SPACE}\x85;,&<>]+)\)')
+_CHOSEN_NAME = re.compile(r'\{[^{}]*(?:dashboard|requests)')  # unrelated choices leave dot folding alone
+_RUN = 'dashboard/requests'
+_RUN_END = 1 << len(_RUN)
+_RUN_SLASH = 1 << _RUN.index('/')
+_RUN_MASKS = {ch: sum(1 << i for i, letter in enumerate(_RUN) if ch == letter) for ch in set(_RUN)}
+
+
+def _alternative_run(visible):
+    if '{' not in visible and '@(' not in visible:
+        return False
+    text = visible.lower()
+    if 'dashboard' not in text or 'requests' not in text:
+        return False
+
+    def choice(match):
+        group = match[1]
+        return '{' + group.replace('|', ',') + '}' if '|' in group else match[0]
+
+    for word in _SPELLED_PIECE_STOPS.split(_CHOICE.sub(choice, text)):
+        if ',' not in word or 'dashboard' not in word or 'requests' not in word or not _CHOSEN_NAME.search(word):
+            continue
+        roles = _brace_roles(word)[1]
+        if _OPEN not in roles.values():
+            continue
+        frames = []
+        states = 1
+        for at, char in enumerate(word):
+            role = roles.get(at)
+            if role == _OPEN:
+                frames.append([states, 0])
+            elif role == _COMMA:
+                frames[-1][1] |= states
+                states = frames[-1][0]
+            elif role == _CLOSE:
+                states |= frames.pop()[1]
+            elif char in '/\\':
+                if states & _RUN_END:
+                    return True
+                states = 1 | ((states & _RUN_SLASH) << 1) | (states & (_RUN_SLASH << 1))
+            else:
+                states = 1 if char in '=:' else (states & _RUN_MASKS.get(char, 0)) << 1
+        if states & _RUN_END:
+            return True
+    return False
+
+
 def _js_trimmed(text):
     """JavaScript's trim(), by hand: a regex end anchor is quadratic."""
     start, end = 0, len(text)
@@ -579,5 +628,6 @@ def requests_line_refusal(command, cwd):
              or (bool(cwd) and any(_request_named(part, *_ROLES_NAME) for part in _request_segments(cwd))))
     mentioned = (inside or _holds_run(names) or _holds_run(names_unslashed)
                  or any(_holds_run(text, True) for text in spelled_texts)
-                 or (roles and (requests_part or bool(_RUN_TIME.search(command)))))
+                 or (roles and (requests_part or bool(_RUN_TIME.search(command))))
+                 or _alternative_run(names))
     return _line_refusal(command) if mentioned and not _plain_read(command, inside) else None

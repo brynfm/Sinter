@@ -641,6 +641,37 @@ describe('G11 (j452): a name spelled with classes or braces counts', () => {
   }
 })
 
+// j472: raw G11 input. Keep @ literal (no win conversion) and use a fictional non-reader.
+const ALTERNATIVE_RUNS: [string, boolean][] = [
+  ['fixture $R/{x,dashboard/requests}/a.json', true],
+  ['fixture @(session|x)-roles/@(dashboard|x)/@(requests|x)', true],
+  ['fixture root/{dashboard/requests,unrelated}/a.json', true],
+  ['fixture root/{other,Dashboard/Requests,more}/a.json', true],
+  ['fixture root/@(x|dashboard)/@(requests|x)/a.json', true],
+  ['fixture root/@(Dashboard|x)/requests/a.json', true],
+  ['fixture root/{other,dashboard/notes}/a.json', false],
+  ['fixture root/@(dashboard|x)/@(other|x)/a.json', false],
+  ['fixture root/{dashboard/other,notes/requests}/a.json', false],
+  ['fixture root/pre{x,dashboard/requests}/item', false],
+  ['fixture root/{x,dashboard/requests}.log', false],
+  ['fixture root/@(dashboard|x)/@(requests-old|x)/item', false],
+  ['fixture root/{src,lib}/requests/a.json', false],
+  ['fixture root/{src,lib}/dashboard/requests/../notes/item', false],
+  ['fixture root/@(src|lib)/dashboard/requests/../notes/item', false],
+  ['cat .claude/session-roles/dashboard/requests/a.json', false],
+  ['fixture root/' + '@(main|other)/'.repeat(12) + '{other,dashboard/requests}/item', true],
+  ['fixture root/{' + 'notes/x,'.repeat(128) + 'dashboard/requests-old}/item', false],
+]
+describe('G11 (j472): whole request paths across alternatives', () => {
+  for (const [line, refused] of ALTERNATIVE_RUNS) {
+    test(line.slice(0, 100), () => {
+      const reason = requestsLine(line, 'Q:/Fixture')
+      if (refused) expect(reason ?? '').toContain('request folder')
+      else expect(reason).toBeNull()
+    })
+  }
+})
+
 const SPELLED: [string, Shape][] = [
   ['a spelled folder run', size => 'cp x ' + '.claude/s[e]ssion-roles/d[a]shboard/r{e,x}'.repeat(1500 * size)],
   ['a [e run', size => 'cp x .claude/s' + '[e'.repeat(20000 * size)],

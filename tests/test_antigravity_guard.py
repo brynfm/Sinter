@@ -1385,6 +1385,35 @@ def test_g11_j452_allows_a_class_or_brace_spelling_no_name(platform, command, ho
     assert g10(command, home, platform, '/work/app' if platform == 'linux' else 'C:/w') is None
 
 
+# j472: raw G11 input with a fictional non-reader. Keep paired with requests.test.ts.
+@pytest.mark.parametrize('line,refused', [
+    ('fixture $R/{x,dashboard/requests}/a.json', True),
+    ('fixture @(session|x)-roles/@(dashboard|x)/@(requests|x)', True),
+    ('fixture root/{dashboard/requests,unrelated}/a.json', True),
+    ('fixture root/{other,Dashboard/Requests,more}/a.json', True),
+    ('fixture root/@(x|dashboard)/@(requests|x)/a.json', True),
+    ('fixture root/@(Dashboard|x)/requests/a.json', True),
+    ('fixture root/{other,dashboard/notes}/a.json', False),
+    ('fixture root/@(dashboard|x)/@(other|x)/a.json', False),
+    ('fixture root/{dashboard/other,notes/requests}/a.json', False),
+    ('fixture root/pre{x,dashboard/requests}/item', False),
+    ('fixture root/{x,dashboard/requests}.log', False),
+    ('fixture root/@(dashboard|x)/@(requests-old|x)/item', False),
+    ('fixture root/{src,lib}/requests/a.json', False),
+    ('fixture root/{src,lib}/dashboard/requests/../notes/item', False),
+    ('fixture root/@(src|lib)/dashboard/requests/../notes/item', False),
+    ('cat .claude/session-roles/dashboard/requests/a.json', False),
+    ('fixture root/' + '@(main|other)/' * 12 + '{other,dashboard/requests}/item', True),
+    ('fixture root/{' + 'notes/x,' * 128 + 'dashboard/requests-old}/item', False),
+])
+def test_g11_j472_whole_request_paths_across_alternatives(line, refused):
+    reason = guard.requests_line_refusal(line, 'Q:/Fixture')
+    if refused:
+        assert 'request folder' in (reason or '')
+    else:
+        assert reason is None
+
+
 G11_J452_CRAFTED = [
     pytest.param(lambda size: 'cp x ' + times('.claude/s[e]ssion-roles/d[a]shboard/r{e,x}', 1500 * size),
                  id='spelled-folder-run'),
