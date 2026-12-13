@@ -184,6 +184,10 @@
   ["CIDE_X", "test", "a test fixture name: proves other product variables are not passed on"]
  ],
  "state_sites": [
+  ["scripts/sinter_workspace.py", "base = local / \"sinter\" / \"workspace\"", "Workspace was introduced after the rename. Only the verified installation in its new directory may supply executable Zed tasks."],
+  ["mods/sinter-extension/workspace/start.py", "home / \"AppData/Local/sinter/workspace/links\" /", "Workspace bindings were introduced after the rename. Do not import trust from another state directory."],
+  ["mods/sinter-extension/workspace/connection_plan.py", "local / \"sinter\", local / \"sinter/workspace\", path\\.parent", "Workspace creates and checks each directory of the project setup list. No legacy list exists."],
+  ["mods/sinter-extension/workspace/connection_plan.py", "path = local / \"sinter/workspace/connections\" /", "Workspace preferences are new and must use the same base directory as the checked project link."],
   ["skills/sessions/skill/sessions_raised.py", "state_dir\\(claude\\) / 'installed.json'", "resolver"],
   ["skills/sessions/skill/sessions_raised.py", "state_dir\\(claude\\) / MACHINE_LABEL", "resolver"],
   ["skills/sessions/skill/sessions_tokens.py", "state_dir\\(claude\\) / 'tokens.db'", "resolver"],
@@ -209,6 +213,7 @@
   ["cidelib/apply.py", "data / 'cide' / 'backup'", "installer: T13 refuses on an old install first; readers via old_record"],
   ["cidelib/config.py", "/ 'cide' / 'installed.json'", "installer: T13 refuses on an old install first; readers via old_record"],
   ["cidelib/config.py", "ctx.data / 'cide'", "installer: T13 refuses on an old install first; readers via old_record"],
+  ["sinterlib/rule_assembly.py", "ctx\\.data / 'sinter' / OWN_RULES_FILE", "installer: the existing old-install refusal precedes assembly of the machine's own rules"],
   ["cidelib/config.py", "claude / 'cide' / 'machine.json'", "installer: T13 refuses on an old install first; readers via old_record"],
   ["cidelib/config.py", "/ 'plugins' / 'cide'", "installer: T13 refuses on an old install first; readers via old_record"],
   ["cidelib/doctor.py", "claude / 'cide' / 'machine.json'", "installer: T13 refuses on an old install first; readers via old_record"],

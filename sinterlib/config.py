@@ -12,40 +12,20 @@ from sinterlib import contribute as contributing
 from sinterlib.machine_tokens import map_old_tokens
 from sinterlib.old_install import reading, recorded
 from sinterlib.placeholders import PATH_PLACEHOLDERS, PI_STATE_RULE, expand, pi_state_rule_value, unexpand  # noqa: F401
+from sinterlib.rule_assembly import (  # noqa: F401 (config also exports the rule and profile API)
+    AGENTS_RULE, GENERIC_LANGUAGES_LINE, HEADING_LINE, OWN_PART, OWN_RULES_FILE, PROFILE_HEADING, PROFILE_READERS,
+    PROFILE_RULE, PROFILE_SHAPE, REVIEWS_CODE_LINES, SANDBOX_RULE, TIER_MARKERS, TIERS, agents_for_tier,
+    assemble_rules, check_own_rules, check_profile, machine_profile, own_rules, render_profile, rule_parts,
+    split_parts, with_profile_rule, with_sandbox_rule,
+)
 
 UNMANAGED_SKILLS = ('synced', '.trash')  # claude.ai's sync and Claude Code's bin: never listed, never touched
 IGNORED_DIRS = ('__pycache__', '.mypy_cache', '.pytest_cache')  # tool caches beside the code: never shipped
 IGNORED_SUFFIXES = ('.pyc', '.tmp')
 HOOK_SCRIPT_SUFFIXES = ('.py', '.ps1', '.sh', '.cmd', '.js', '.ts')
-HEADING_LINE = re.compile(r'#{1,2} ')
 NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*')
 RETIRE_KEY = 'sinter:retire'
 CLAUDE_MD = 'CLAUDE.md'
-OWN_RULES_FILE = 'own.md'  # <claude>/sinter/own.md: the machine's own part of CLAUDE.md (E-F2)
-OWN_PART = 'own'  # its name among rule_parts
-SANDBOX_RULE = 'sandbox'  # rules/sandbox.md: how to work when Bash is sandboxed (CIDE #21)
-# Review A-F9: rule `profile` = no rules/ file; rendered from the list's "profile" (who the user is, plan tier,
-# languages), so no per-person text is tracked. A missing field -> its generic line; a missing tier -> standard.
-PROFILE_RULE, PROFILE_HEADING = 'profile', '# Profile'
-PROFILE_READERS = ('agents', 'working-with-the-user', 'languages')  # rules pointing at it: a list naming one gets it
-TIERS = ('full', 'standard')  # rules/agents.md's row sets
-AGENTS_RULE = 'agents'
-# j394: a machine with a tier gets only its own row set; block = marker line .. line before the next block's marker
-# (full), marker .. first blank line after its table's last row (standard)
-TIER_MARKERS = {'full': b'`full` tier', 'standard': b'`standard` tier'}
-PROFILE_SHAPE = '{"reviews_code": true or false, "tier": "full" or "standard", "languages": ["Python", ...]}'
-REVIEWS_CODE_LINES = {
-    False: ('The user does not write or review code, nor long technical documents. Done = proven by checks Claude ran '
-            'and read\n  (tests, build, gates); anything else is reported as unverified. Never ask the user to review '
-            'code, a spec or a plan.'),
-    True: ("The user reads code. Done = proven by checks Claude ran and read; anything else is reported as unverified. "
-           "At a\n  job's close, point them at the diff and the review file; never ask them to approve a spec or plan "
-           "line by line:\n  its independent review stays."),
-    None: ('Unknown whether the user reviews code: treat them as not reviewing it (Done = proven by checks Claude ran '
-           'and\n  read; anything else is reported as unverified; never ask them to review code, a spec or a plan) '
-           'until they\n  say they do.'),
-}
-GENERIC_LANGUAGES_LINE = 'Languages: those the project already uses; ask before a new one.'
 MANAGED_FOLDERS = {'linux': ('/etc/claude-code',), 'darwin': ('/Library/Application Support/ClaudeCode',),
                    'win32': ('C:/Program Files/ClaudeCode',)}  # Claude Code's managed settings, by system
 MARKETPLACE_POLICY = 'strictKnownMarketplaces'  # managed: the only marketplaces `marketplace add` accepts
@@ -350,25 +330,6 @@ def worktree_text(sinter: Path, applying: bool) -> str | None:
                 'worktree. Nothing was written.')
     return (lead + 'this plan is for reading; --apply runs only from the main checkout, so the live marketplace never '
             'points at a worktree.')
-
-
-def with_sandbox_rule(machine: dict, source: str | None) -> tuple[dict, str | None]:
-    """The machine with rules/sandbox.md last when `source` found a sandbox its list does not name; the source then,
-    else None."""
-    rules = list(machine.get('rules', []))
-    if source is None or SANDBOX_RULE in rules:
-        return machine, None
-    at = rules.index(contributing.CONTRIBUTE_RULE) if contributing.CONTRIBUTE_RULE in rules else len(rules)
-    return {**machine, 'rules': [*rules[:at], SANDBOX_RULE, *rules[at:]]}, source  # contribute stays last (j376)
-
-
-def with_profile_rule(machine: dict) -> tuple[dict, bool]:
-    """Review I1: a list from before A-F9 names rules that point at the profile, not the profile: it goes first, as
-    the lists put it; (machine, whether added)."""
-    rules = list(machine.get('rules', []))
-    if PROFILE_RULE in rules or not set(PROFILE_READERS) & set(rules):
-        return machine, False
-    return {**machine, 'rules': [PROFILE_RULE, *rules]}, True
 
 
 def local_list(claude: Path) -> Path:
@@ -700,131 +661,6 @@ def sessions_notes(ctx: Context) -> list[str]:
     return found
 
 
-def split_parts(text: str) -> list[tuple[str, str]]:
-    """(heading line, section text) at each `#`/`##` heading outside a code fence; text before the first heading
-    is a part with heading ''. Joining the texts gives `text` back."""
-    parts, current, heading, fenced = [], [], '', False
-    for line in text.splitlines(keepends=True):
-        if line.startswith('```'):
-            fenced = not fenced
-        elif not fenced and HEADING_LINE.match(line):
-            if current:
-                parts.append((heading, ''.join(current)))
-            heading, current = line.rstrip('\r\n'), []
-        current.append(line)
-    if current:
-        parts.append((heading, ''.join(current)))
-    return parts
-
-
-def rule_parts(ctx: Context) -> list[tuple[str, bytes]]:
-    """(rule name, its bytes with CRLF -> LF), in the list's order."""
-    parts = []
-    for name in ctx.machine.get('rules', []):
-        if name == PROFILE_RULE:
-            parts.append((name, render_profile(ctx)))
-            continue
-        path = ctx.sinter / 'rules' / f'{name}.md'
-        try:
-            data = path.read_bytes().replace(b'\r\n', b'\n')
-        except OSError:
-            raise Refusal(f'Rule part "{name}" is missing: {posix(path)}.') from None
-        if name == AGENTS_RULE:
-            data = agents_for_tier(data, machine_profile(ctx).get('tier'), path)
-        parts.append((name, data))
-    own = own_rules(ctx)
-    if own is not None:
-        if parts and not parts[-1][1].endswith(b'\n'):  # its first heading starts a line
-            parts[-1] = (parts[-1][0], parts[-1][1] + b'\n')
-        data = own.read_bytes().replace(b'\r\n', b'\n')
-        check_own_rules(own, data.decode('utf-8'))
-        parts.append((OWN_PART, data))
-    return parts
-
-
-def agents_for_tier(data: bytes, tier: str | None, path: Path | None = None) -> bytes:
-    """The agents rule without the other tier's block; `tier` None -> unchanged. Refusal when a marker line is missing."""
-    if tier is None:
-        return data
-    starts = {}
-    for name, marker in TIER_MARKERS.items():
-        at = data.find(b'\n' + marker)
-        if at < 0:
-            where = f' in {posix(path)}' if path else ''
-            raise Refusal(f'The agents rule has no line starting "{marker.decode()}"{where}: cannot keep only the '
-                          f'"{tier}" row set. Nothing was written.')
-        starts[name] = at + 1
-    full_start, standard_start = starts['full'], starts['standard']
-    if standard_start < full_start:
-        raise Refusal('The agents rule holds its `standard` row set before its `full` one: cannot keep only the '
-                      f'"{tier}" row set. Nothing was written.')
-    if tier == 'standard':
-        return data[:full_start] + data[standard_start:]
-    header_end = data.find(b'\n\n', standard_start)
-    if header_end < 0 or not data.startswith(b'|', header_end + 2):  # else the cut would run on into the shared text
-        raise Refusal('The agents rule has no table right after its `standard` tier line: cannot keep only the '
-                      f'"{tier}" row set. Nothing was written.')
-    blank = data.find(b'\n\n', header_end + 2)  # the newline ending the table's last row
-    end = len(data) if blank < 0 else blank + 2
-    return data[:standard_start] + data[end:]
-
-
-def machine_profile(ctx: Context) -> dict:
-    """The list's "profile", checked field by field; {} when it has none (every line generic)."""
-    return check_profile(ctx.machine.get('profile', {}), context_list_label(ctx))
-
-
-def check_profile(profile, label: str) -> dict:
-    problem = None
-    unknown = sorted(set(profile) - {'reviews_code', 'tier', 'languages'}) if isinstance(profile, dict) else []
-    if not isinstance(profile, dict):
-        problem = 'it must be an object'
-    elif unknown:
-        problem = f'"{unknown[0]}" is no profile field'
-    elif 'reviews_code' in profile and not isinstance(profile['reviews_code'], bool):
-        problem = '"reviews_code" must be true or false'
-    elif 'tier' in profile and profile['tier'] not in TIERS:
-        problem = '"tier" must be "full" or "standard"'
-    elif 'languages' in profile and not (isinstance(profile['languages'], list) and profile['languages'] and all(
-            isinstance(each, str) and each.strip() for each in profile['languages'])):
-        problem = '"languages" must be a list of language names'
-    if problem:
-        raise Refusal(f'"profile" in {label}: {problem} ({PROFILE_SHAPE}). Nothing was written.')
-    return profile
-
-
-def render_profile(ctx: Context) -> bytes:
-    """The profile rule's text; its tier line only where the list has the agents rule it points at."""
-    profile = machine_profile(ctx)
-    lines = [PROFILE_HEADING, '', f'- {REVIEWS_CODE_LINES[profile.get("reviews_code")]}']
-    if 'agents' in ctx.machine.get('rules', []):
-        lines.append(f'- Plan tier: {profile.get("tier", "standard")}: use that row set in the agents rule.')
-    languages = profile.get('languages')
-    lines.append(f'- Languages the user knows: {", ".join(languages)}. No other language from thin air.' if languages
-                 else f'- {GENERIC_LANGUAGES_LINE}')
-    return ('\n'.join(lines) + '\n\n').encode('utf-8')
-
-
-def check_own_rules(own: Path, text: str) -> None:
-    """Review I2: text above own.md's first heading would join the last rule's section in CLAUDE.md, so adopt would
-    send it into Sinter's shared rules/ and drop it from own.md: refused where own.md is read."""
-    if text.strip() and split_parts(text)[0][0] == '':
-        raise Refusal(f'{posix(own)} has text before its first heading: start it with a "# " heading.')
-
-
-def own_rules(ctx: Context) -> Path | None:
-    """E-F2: <claude>/sinter/own.md, the machine's own global instructions, ending its CLAUDE.md; Claude Code only. Never
-    in the record, never written or removed by install; None when absent (CLAUDE.md then as before, byte for byte)."""
-    if ctx.harness != CLAUDE or ctx.data is None:
-        return None
-    path = reading(ctx.data / 'sinter' / OWN_RULES_FILE)
-    return path if path.is_file() else None
-
-
-def assemble_rules(ctx: Context) -> bytes:
-    return b''.join(data for _, data in rule_parts(ctx))
-
-
 def ignored(relative: Path) -> bool:
     return any(part in IGNORED_DIRS for part in relative.parts) or relative.suffix in IGNORED_SUFFIXES
 
@@ -901,7 +737,10 @@ def desired(ctx: Context) -> dict:
     out = pi_session.with_prefix_copy(ctx, antigravity.with_claude_prefix_copy(ctx, skills_wanted(ctx)))
     # Before the hooks: sinter-notice.py runs this copy, never <sinter>'s (sandboxed Bash may write <sinter>; hooks run
     # outside the sandbox). A files-only install has neither.
-    for module in [] if files_only(ctx) else sorted((ctx.sinter / 'sinterlib').glob('*.py')):
+    # j506: copy the new dependencies before apply.py and config.py. Rollback reverses this order, so even a
+    # stopped update or rollback leaves the old or new notice able to import both modules.
+    modules = () if files_only(ctx) else (ctx.sinter / 'sinterlib').glob('*.py')
+    for module in sorted(modules, key=lambda path: (path.name not in ('adopt.py', 'rule_assembly.py'), path)):
         out[f'sinter/notice/sinterlib/{module.name}'] = Want(module.read_bytes(), posix(module.relative_to(ctx.sinter)))
     hooks = ctx.sinter / 'hooks'
     for script in sorted(hooks.iterdir()) if hooks.is_dir() and not files_only(ctx) else []:

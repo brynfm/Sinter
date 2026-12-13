@@ -1,0 +1,280 @@
+"""Adopt this machine's edits into Sinter or mark files as local in the install record."""
+import json
+import re
+from pathlib import Path
+
+from sinterlib import config, list_overlay
+from sinterlib import contribute as contributing
+from sinterlib import plan as planning
+from sinterlib import settings as owned_settings
+from sinterlib.config import (CLAUDE, CLAUDE_MD, CLAUDE_ONLY, LOCAL, NAME, PROFILE_HEADING, PROFILE_RULE, Refusal,
+                              check_own_rules, context_list_label, desired, desired_settings, harness_flag, ignored,
+                              list_holding, own_rules, posix, read_json, render_profile, split_parts, unexpand)
+
+# Text an Antigravity install wrote: adopt under antigravity refuses a file holding one (plus the plugin's own path).
+ANTIGRAVITY_PATH_MARKS = ('~/.gemini', '.gemini/config/plugins/sinter', '.gemini/sinter/')
+
+
+def _slug(heading: str) -> str:
+    return re.sub(r'[^a-z0-9]+', '-', heading.lstrip('#').strip().lower()).strip('-') or 'part'
+
+
+def _adopt_claude_md(ctx, live: bytes) -> list:
+    """The machine's rules become the live file's parts, in its order: a changed part rewritten, a new heading a new
+    part, a deleted one dropped from this machine's list (its file stays: another machine may use it)."""
+    from sinterlib import apply as applying  # local here and below: apply re-exports adopt and keep_local
+    text = live.replace(b'\r\n', b'\n').decode('utf-8')
+    contributing_on, rules = contributing.without_rule(ctx.machine.get('rules', []))  # j376: never in the saved order
+    contributing_chunks = []  # its sections: never adopted (contribute.adopt_lines)
+    folder = ctx.sinter / 'rules'
+    own = own_rules(ctx)  # E-F2: a section under one of own.md's headings goes back there, never to rules/
+    own_text = own.read_bytes().replace(b'\r\n', b'\n').decode('utf-8') if own is not None else ''
+    if own is not None:
+        check_own_rules(own, own_text)
+    own_headings = {heading for heading, _ in split_parts(own_text) if heading}
+    own_chunks = []
+    by_heading = {}
+    # Every part's first heading; this machine's parts last, so they win a heading two parts share.
+    others = sorted(path.stem for path in folder.glob('*.md') if path.stem not in rules) if folder.is_dir() else []
+    for name in others + rules:
+        path = folder / f'{name}.md'
+        parts = split_parts(path.read_text(encoding='utf-8')) if path.is_file() else []
+        if parts:
+            by_heading[parts[0][0]] = name
+        shared = sorted({heading for heading, _ in parts if heading in own_headings}) if name in rules else []
+        if shared:  # review M1: that section would leave the rule for own.md, and the rule this machine's list
+            raise Refusal(f'{posix(own)} and rule {name} share the heading "{shared[0]}": rename it in own.md, '
+                          f'then adopt again. Nothing was written.')
+    out, order = [], []
+    for heading, chunk in split_parts(text):
+        if heading in own_headings:
+            own_chunks.append(chunk)
+            continue
+        if heading == PROFILE_HEADING and PROFILE_RULE not in order:  # A-F9: rendered from the list, never a rules/ file
+            order.append(PROFILE_RULE)
+            if chunk.encode('utf-8') != render_profile(ctx):  # review M5: a local list on top holds the profile
+                holder = posix(ctx.overlay_path) if ctx.overlay_path is not None else context_list_label(ctx)
+                out.append(f'Not adopted: the {PROFILE_HEADING} section is rendered from "profile" in '
+                           f'{holder}: change it there; install puts the rendered text back.')
+            continue
+        if heading == contributing.HEADING:
+            contributing_chunks.append(chunk)
+            continue
+        name = by_heading.get(heading)
+        if name is None or name in order:
+            name = _slug(heading)
+            while name in order or (folder / f'{name}.md').is_file():  # never another part's file
+                name += '-2'
+            out.append(f'New part: rules/{name}.md')
+        order.append(name)
+        path = folder / f'{name}.md'
+        if not path.is_file() or path.read_text(encoding='utf-8') != chunk:
+            applying.write_bytes(path, chunk.encode('utf-8'))
+            out.append(f'Updated: rules/{name}.md')
+    if own is not None and ''.join(own_chunks) != own_text:
+        applying.write_bytes(own, ''.join(own_chunks).encode('utf-8'))
+        out.append(f'Updated: {posix(own)}')
+    out += contributing.adopt_lines(contributing_on, contributing_chunks, folder / f'{contributing.CONTRIBUTE_RULE}.md')
+    dropped = [name for name in rules if name not in order]
+    if dropped:
+        out.append(f'Dropped from this machine\'s rules (the files stay in Sinter): {", ".join(dropped)}')
+    if order != rules:
+        target, listed, _ = list_holding(ctx, _holds_list('rules'))
+        # order is the full list: an overlay's rules_add/rules_remove are redundant now (j114)
+        applying._save_json(target, {**{key: value for key, value in listed.items()
+                                        if key not in ('rules_add', 'rules_remove')},
+                                     'rules': order})
+    return out
+
+
+def _holds_list(key: str):
+    """list_holding's predicate (j114): a local list holds `key` when it names it or edits it (`_add`, `_remove`)."""
+    return lambda own: any(name in own for name in (key, f'{key}_add', f'{key}_remove'))
+
+
+def _with_skill(listed: dict, name: str, in_overlay: bool) -> dict:
+    """`listed` (the file's own data, never the merged view) with skill `name` in it. A local list laid over a kind
+    that has no `skills` of its own gets it in `skills_add` (and out of `skills_remove`): its kind's later skills
+    still arrive."""
+    if in_overlay and 'skills' not in listed:
+        added = listed.get('skills_add', [])
+        out = {key: value for key, value in listed.items() if key != 'skills_remove'}
+        out['skills_add'] = added if name in added else [*added, name]
+        remaining = [each for each in listed.get('skills_remove', []) if each != name]
+        return {**out, 'skills_remove': remaining} if remaining else out
+    return {**listed, 'skills': [*listed.get('skills', []), name]}
+
+
+def _skill_folder(wants: dict, name: str):
+    """Sinter folder (relative) of a skill this machine installs, from its SKILL.md (an include's source lies elsewhere
+    in Sinter, j357); None if none."""
+    want = wants.get(f'skills/{name}/SKILL.md')
+    return want.source[:-len('SKILL.md')].rstrip('/') if want is not None else None
+
+
+def _local_file_refusal(ctx, record, item_id: str, wants: dict) -> str:
+    """adopt of a file on a local list (review I1): Sinter's skills, hooks and agents are every list's, as rules/ is, and
+    a zip update replaces them; the line names the way that works. Sinter's own file (installed or recorded, as keep_local
+    judges it): --discard, or drop its skill from the list; the machine's own: keep-local."""
+    managed = [each for each in set(wants) | set(record.files) if each == item_id or each.startswith(item_id + '/')]
+    lead = "A local list adopts no files: Sinter's skills, hooks and agents are every list's."
+    flag = harness_flag(ctx)
+    if not managed:
+        return f"{lead} keep-local {item_id}{flag} keeps it as this machine's own."
+    discard = f'--discard {item_id}{flag}' if item_id in managed else f'--discard <id>{flag} (each file the plan lists)'
+    return f"{lead} install --apply {discard} takes Sinter's version{_drop_skill(ctx, item_id)}."
+
+
+def _drop_skill(ctx, item_id: str) -> str:
+    """`, or <drop_skill> in <list>` when the item is in a skill the local list installs; else ''."""
+    parts = item_id.split('/')
+    return (f', or {planning.drop_skill(ctx, json.dumps(parts[1]))} in {context_list_label(ctx)}'
+            if parts[0] == 'skills' and len(parts) >= 2 and parts[1] in ctx.machine.get('skills', []) else '')
+
+
+def _refuse_generated(ctx, item_id: str, wants: dict, files: list) -> None:
+    """Antigravity, every file of the item before any write: one Sinter rewrote or generated (its source missing, or
+    unlike what was installed), or a new or edited one holding an Antigravity path, would carry ~/.gemini paths back
+    into Sinter, whose source keeps Claude paths: refuse the whole item."""
+    marks = (*ANTIGRAVITY_PATH_MARKS, posix(ctx.claude), str(ctx.claude))
+    folder = f' Adopt the other files in {item_id} one by one.' if len(files) > 1 else ''
+    for path in files:
+        rel = posix(path.relative_to(ctx.claude))
+        want = wants.get(rel)
+        source = ctx.sinter / want.source if want is not None else None
+        if source is not None and (not source.is_file() or want.data != source.read_bytes()):
+            flag = harness_flag(ctx)
+            raise Refusal(f'{rel} is rewritten for Antigravity: edit its source in Sinter ({want.source}), then '
+                          f"install{flag}; install --apply --discard {rel}{flag} takes Sinter's.{folder}")
+        data = path.read_bytes()
+        if source is not None and data == want.data:
+            continue  # as installed: nothing of this machine's to carry back
+        held = source.read_bytes() if source is not None else b''  # a mark the source holds natively is not carried back
+        found = next((mark for mark in marks
+                      if mark.encode('utf-8') in data and mark.encode('utf-8') not in held), None)
+        if found is not None:
+            raise Refusal(f'{rel} holds an Antigravity path ({found}): Sinter keeps Claude paths in its source and '
+                          'install rewrites them; edit the file in Sinter instead. Nothing was written.')
+
+
+def adopt(ctx, record, item_id: str) -> list:
+    from sinterlib import apply as applying
+    if not item_id.startswith('settings:'):
+        item_id = item_id.strip('/\\').replace('\\', '/')  # `skills\new` from a Windows habit
+    if item_id.startswith('settings:hooks.'):
+        raise Refusal('A hook entry is adopted by hand: edit settings/shared.json (or the machine list).')
+    if item_id.startswith('settings:'):
+        if ctx.harness != CLAUDE:
+            raise Refusal(CLAUDE_ONLY.format(what='adopt of a setting'))
+        entry_id = item_id[len('settings:'):]
+        machine_entries = owned_settings.owned(ctx.machine.get('settings', {}))
+        live_entry = owned_settings.owned(desired_settings(ctx)).get(entry_id) or (
+            owned_settings.Entry(entry_id, tuple(record.settings[entry_id]['path']), None)
+            if entry_id in record.settings else None)
+        if live_entry is None:
+            raise Refusal(f'Sinter owns no settings entry {entry_id}.')
+        value = owned_settings.read(owned_settings.load(ctx.claude / 'settings.json'), live_entry)
+        if value is owned_settings.MISSING:
+            raise Refusal(f'{entry_id} is not in this machine\'s settings.')
+        if entry_id in machine_entries or ctx.machine_name == LOCAL:  # local: its own list, never shared.json (I1)
+            target, data, label = list_holding(
+                ctx, lambda own: entry_id in owned_settings.owned(own.get('settings', {})))
+            holder = data.setdefault('settings', {})
+            if entry_id == 'permissions.deny' and target == ctx.overlay_path:
+                list_overlay.refuse_kind_deny_dropped(ctx, data, value, label)
+        else:
+            target, label = ctx.sinter / 'settings' / 'shared.json', 'settings/shared.json'
+            data = read_json(target, 'The shared settings')
+            holder = data
+        owned_settings.write(holder, live_entry, unexpand(value, ctx.values))
+        applying._save_json(target, data)
+        record.settings[entry_id] = {'path': list(live_entry.path), 'hook': False, 'value': value}
+        applying.write_bytes(planning.record_path(ctx.data), planning.record_json(record))
+        return [f'Adopted {entry_id} into {label}.']
+
+    planning.inside(ctx, item_id, 'adopt')
+    live_path = ctx.claude / item_id
+    if not live_path.exists():
+        raise Refusal(f'Nothing here at {item_id}.')
+    if item_id == CLAUDE_MD:
+        if ctx.machine_name == LOCAL:  # rules/ is shared by every list; a local list only picks among them
+            raise Refusal(f"A local list's rules are yours: drop or add them in {context_list_label(ctx)}. To take "
+                          f"Sinter's CLAUDE.md: install --apply --discard CLAUDE.md{harness_flag(ctx)} (this one goes to "
+                          "the backup folder first); carry any text you keep into "
+                          f"{posix(ctx.data)}/sinter/own.md (install adds it to CLAUDE.md) or a project's CLAUDE.md.")
+        out = _adopt_claude_md(ctx, live_path.read_bytes())
+        # The live bytes as they are (CRLF too): the next install then reads `replace` and writes LF; recording the
+        # LF form would read `edited` forever (plan review I2).
+        record.files[CLAUDE_MD] = planning.sha(live_path.read_bytes())
+        applying.write_bytes(planning.record_path(ctx.data), planning.record_json(record))
+        return out or ['CLAUDE.md already matches Sinter.']
+    wants = desired(ctx)
+    if ctx.machine_name == LOCAL:
+        raise Refusal(_local_file_refusal(ctx, record, item_id, wants))
+    adopted = []
+    files = [live_path] if live_path.is_file() else \
+        [path for path in sorted(live_path.rglob('*')) if path.is_file() and not ignored(path.relative_to(live_path))]
+    parts = item_id.split('/')
+    if ctx.harness != CLAUDE and parts[0] in ('hooks', 'agents'):  # Sinter's hooks/ and agents/ install into Claude
+        raise Refusal(f'Sinter has no place for {item_id}: its hooks/ and agents/ are Claude-only folders, installed on '
+                      f"every Claude machine. keep-local {item_id}{harness_flag(ctx)} keeps it as this machine's own. "
+                      'Nothing was written.')
+    made = [rel for rel in (posix(path.relative_to(ctx.claude)) for path in files) if _generated(ctx, wants, rel)]
+    if made and live_path.is_file():  # j215 T7: ag-command.json holds this machine's paths; Sinter has no source for it
+        again = f' install --apply --discard {made[0]}{harness_flag(ctx)} writes it again.' if made[0] in wants else ''
+        raise Refusal(f'{made[0]} is generated by install, from no Sinter file: nothing to adopt.{again} Nothing was '
+                      'written.')
+    files = [path for path in files if posix(path.relative_to(ctx.claude)) not in made]  # review M7: a folder skips it
+    if ctx.harness != CLAUDE:  # before any write: a folder never half-adopted
+        _refuse_generated(ctx, item_id, wants, files)
+    for path in files:
+        rel = posix(path.relative_to(ctx.claude))
+        if rel in wants and wants[rel].source != 'rules':
+            source = ctx.sinter / wants[rel].source
+        elif parts[0] == 'skills' and len(parts) >= 2 and NAME.fullmatch(parts[1]) and \
+                _skill_folder(wants, parts[1]) is not None:
+            # A new file in a skill Sinter already ships: into that skill's own folder, a pack's included.
+            source = ctx.sinter / _skill_folder(wants, parts[1]) / Path(rel).relative_to(f'skills/{parts[1]}')
+        elif parts[0] == 'skills' and len(parts) >= 2 and NAME.fullmatch(parts[1]):
+            source = ctx.sinter / 'skills' / parts[1] / 'skill' / Path(rel).relative_to(f'skills/{parts[1]}')
+            if parts[1] not in ctx.machine.get('skills', []):
+                target, listed, _ = list_holding(ctx, _holds_list('skills'))
+                in_overlay = ctx.overlay_path is not None and target == ctx.overlay_path
+                applying._save_json(target, _with_skill(listed, parts[1], in_overlay))
+                ctx.machine.setdefault('skills', []).append(parts[1])
+        elif parts[0] in ('hooks', 'agents') and len(parts) == 2:
+            source = ctx.sinter / parts[0] / parts[1]
+        else:
+            raise Refusal(f'Sinter has no place for {rel}.')
+        data = path.read_bytes()
+        applying.write_bytes(source, data)
+        record.files[rel] = planning.sha(data)
+        adopted.append(rel)
+    applying.write_bytes(planning.record_path(ctx.data), planning.record_json(record))
+    skipped = [f'Not adopted (generated by install, from no Sinter file): {", ".join(made)}.'] if made else []
+    return ([f'Adopted into Sinter: {", ".join(adopted)}.'] if adopted else ['Nothing to adopt.']) + skipped
+
+
+def _generated(ctx, wants: dict, rel: str) -> bool:
+    """Made by install from no Sinter file: wanted as GENERATED, or (Claude) a prefix copy no install wants now (the
+    plugin copy or Pi went), the record still holding it (review M7: else it reads as a new file of the sessions skill)."""
+    return (rel in wants and wants[rel].source == config.GENERATED) or \
+        (ctx.harness == CLAUDE and rel in (config.AG_PREFIX_COPY, config.PI_PREFIX_COPY))
+
+
+def keep_local(ctx, record, path: str) -> list:
+    from sinterlib import apply as applying
+    path = path.strip('/').replace('\\', '/')
+    managed = sorted(each for each in set(desired(ctx)) | set(record.files)
+                     if each == path or each.startswith(path + '/'))
+    if managed:  # keep-local only quietens what Sinter does not install; a managed file's edit stays a choice
+        flag = harness_flag(ctx)
+        discard = f'install --apply --discard <id>{flag}'
+        route = (f"{discard} takes Sinter's{_drop_skill(ctx, path)}." if ctx.machine_name == LOCAL
+                 else f"adopt <id>{flag} keeps this machine's version; {discard} takes Sinter's.")
+        raise Refusal(f'{path} is installed by Sinter ({managed[0]}' + (f' and {len(managed) - 1} more' if
+                      len(managed) > 1 else '') + f'): {route}')
+    if path not in record.keep_local:
+        record.keep_local.append(path)
+        applying.write_bytes(planning.record_path(ctx.data), planning.record_json(record))
+    return [f'Kept as this machine\'s own: {path}.']

@@ -27,6 +27,7 @@ from sinterlib import apply as applying
 from sinterlib import migrate_end, migrate_install, migrate_rollback, migrate_store, migrate_view, old_install, packs
 from sinterlib import plan as planning
 from sinterlib import rollback as rolling
+from sinterlib import rule_assembly
 from sinterlib import status as statusing
 from sinterlib import uninstall as uninstalling
 from sinterlib.migrate import PENDING_FILE
@@ -48,6 +49,7 @@ WRITERS = [  # MAP installer row (its module, a word of its pattern) -> commands
     (applying, 'backup', [['install', '--apply'], ['adopt', 'rules/one.md']]),
     (config, 'installed.json', [['install', '--machine', 'home', '--apply']]),
     (config, 'ctx.data', [['install', '--apply'], ['keep-local', KEPT]]),
+    (rule_assembly, 'OWN_RULES_FILE', [['install', '--apply'], ['adopt', 'rules/one.md']]),
     (config, 'machine.json', [['install', '--machine-file', MACHINE_FILE, '--apply']]),
     (config, 'plugins', [['install', '--harness', config.ANTIGRAVITY, '--apply']]),
     (doctor, 'machine.json', [['install', '--machine-file', MACHINE_FILE, '--apply']]),  # doctor reads install's copy
