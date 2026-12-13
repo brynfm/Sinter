@@ -129,6 +129,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_digest             decided, digest: decisions taken for the user, the digest (j68)
     sessions_routes             routes: Claude Code's undocumented open command and link, checked per version (j347)
     sessions_restore            restore: an autonomous project's sessions reopened, the logon task (j68)
+    sessions_role_choices       role selection from checked membership, capabilities and allowance pools
     sessions_open               open: a named, briefed session under its opener; its row first, then its route (j404)
     sessions_launch             launch: an opened session's terminal starts or resumes it; model and env rules (j404)
     sessions_jobs               job stages a skill, plan script or gate moves
