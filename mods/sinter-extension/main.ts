@@ -5,6 +5,7 @@
 'use strict'
 
 import type * as vs from 'vscode'
+import type { WorkspaceApi } from './workspace'
 
 const vscode: typeof import('vscode') = require('vscode')
 
@@ -12,6 +13,7 @@ type Part = { activate(context: vs.ExtensionContext): void | Promise<void>; deac
 
 const board: Part = require('./extension.js')
 const look: Part = require('./look.js')
+const sessions: WorkspaceApi = require('./workspace.js')
 
 const UI = 1 // vscode.ExtensionKind.UI, as a number: the tests run without the vscode module's enum
 
@@ -39,6 +41,11 @@ function startBoard(context: vs.ExtensionContext): void {
 
 async function activate(context: vs.ExtensionContext): Promise<void> {
   startBoard(context)
+  try {
+    sessions.activate(vscode, context)
+  } catch {
+    console.error('Sinter: the workspace could not start. The session board remains available.')
+  }
   await look.activate(context)
 }
 

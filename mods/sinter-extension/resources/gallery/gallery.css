@@ -1,0 +1,74 @@
+/* Match Workspace and leave the editor's full height available for inspection. */
+:root {
+  --fg: var(--vscode-editor-foreground, var(--vscode-foreground));
+  --muted: var(--vscode-descriptionForeground, var(--fg));
+  --accent: var(--vscode-textLink-foreground, var(--vscode-focusBorder));
+  --line: var(--vscode-contrastBorder, var(--vscode-widget-border, var(--vscode-panel-border, currentColor)));
+  --pad: clamp(10px, 1.45vw, 22px);
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body {
+  margin: 0; padding: 0; height: 100dvh;
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto;
+  font: var(--vscode-font-weight, 400) var(--vscode-font-size, 13px)/1.4 var(--vscode-font-family, system-ui);
+  background: var(--vscode-editor-background); color: var(--fg);
+}
+header, footer, h1, [role=group], figcaption { display: flex; align-items: center }
+header, footer { justify-content: space-between; gap: 6px 14px; flex-wrap: wrap; padding: 9px var(--pad) }
+header { border-bottom: 1px solid var(--line) }
+h1 { margin: 0; font-size: 1.15em; letter-spacing: -.015em; font-weight: 600; gap: 8px }
+svg { width: 21px; height: 21px; stroke: var(--accent); stroke-width: 1.7; fill: none; stroke-linejoin: round }
+[role=group] { gap: 2px; padding: 2px; border-radius: 5px; background: var(--vscode-sideBar-background); border: 1px solid var(--line) }
+button {
+  border: 1px solid transparent; border-radius: 3px; font: inherit; font-weight: 500;
+  padding: 4px 12px; min-height: 28px; color: inherit; background: transparent; cursor: pointer;
+}
+button:hover { background: var(--vscode-toolbar-hoverBackground); color: var(--vscode-list-hoverForeground, var(--fg)) }
+button[aria-pressed=true] {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+  border-color: var(--vscode-contrastActiveBorder, transparent);
+  box-shadow: inset 0 -2px var(--vscode-focusBorder); font-weight: 600;
+}
+:focus-visible { outline: 2px solid var(--vscode-focusBorder, currentColor); outline-offset: -2px }
+main { padding: 0 var(--pad); min-width: 0 }
+#notice { text-align: center; margin: 0; padding: 12vh 10px 0; color: var(--muted) }
+#stage { height: 100%; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: var(--pad) }
+figure { margin: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0 }
+figcaption { min-width: 0; gap: 10px; padding: 10px 0 8px }
+strong { color: var(--accent); font-size: .88em; letter-spacing: .06em; text-transform: uppercase; font-weight: 600; flex: none }
+bdi { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500 }
+small { margin-left: auto; color: var(--muted); white-space: nowrap; font-size: .9em; font-variant-numeric: tabular-nums }
+.viewport {
+  display: grid; min-width: 0; min-height: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+  overflow: auto; overscroll-behavior: contain; background: var(--vscode-sideBar-background);
+  border: 1px solid var(--line); border-radius: 4px; user-select: none; scrollbar-width: thin;
+}
+img { width: 100%; height: 100%; object-fit: contain; cursor: zoom-in; min-width: 0; min-height: 0; display: block }
+.actual .viewport { display: flex; cursor: grab }
+.actual img { width: auto; height: auto; max-width: none; max-height: none; flex: none; align-self: flex-start; margin: auto; cursor: inherit }
+.actual .viewport:active { cursor: grabbing }
+footer { color: var(--muted); font-size: .93em; padding-block: 8px }
+#keys { font-variant-numeric: tabular-nums }
+@media (max-width: 740px) and (orientation: portrait) {
+  #stage { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-auto-rows: minmax(0, 1fr); gap: 0 }
+}
+@media (max-width: 740px), (max-height: 500px) {
+  header, footer { padding-block: 5px }
+  figcaption { padding: 6px 0; gap: 7px }
+  button { padding-inline: 8px }
+  #keys { display: none }
+}
+@media (max-width: 565px) {
+  #views { order: 3; width: 100% }
+  #views button { flex: 1; padding-inline: 4px }
+}
+@media (max-width: 480px) and (orientation: landscape) {
+  #stage.pair small { display: none }
+}
+@media (forced-colors: active) {
+  button[aria-pressed=true] { border-color: Highlight; text-decoration: underline }
+  :focus-visible { outline-color: Highlight }
+  svg { stroke: CanvasText }
+}

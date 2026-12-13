@@ -1,0 +1,195 @@
+"""Fixed Windows terminal routes. The caller owns workspace trust and user consent."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+
+
+# Native lists can extend beyond this folder. Only the user chooses a session.
+_PICKERS = {"pi": "--resume", "claude": "--resume", "codex": "resume"}
+RESUMABLE = frozenset(_PICKERS)
+_TOOLS = (*_PICKERS, "agy")
+
+
+def _folders() -> tuple[Path, Path, Path]:
+    """Use Windows' profile, Program Files and Windows folders, never PATH or npm config."""
+    if os.name != "nt":
+        raise OSError("Unsupported platform")
+    import ctypes
+    shell = ctypes.WinDLL("shell32.dll", winmode=0x800)  # LOAD_LIBRARY_SEARCH_SYSTEM32
+
+    def folder(csidl: int) -> Path:
+        buf = ctypes.create_unicode_buffer(260)
+        if shell.SHGetFolderPathW(None, csidl, None, 0, buf) != 0:
+            raise OSError("Folder unavailable")
+        return Path(buf.value)
+
+    return folder(0x28), folder(0x26), folder(0x24)
+
+
+def _local(path: Path) -> bool:
+    if not path.is_absolute() or ".." in path.parts:
+        return False
+    if os.name == "nt":
+        import ctypes
+        if len(path.drive) != 2 or path.drive[1] != ":" or ctypes.windll.kernel32.GetDriveTypeW(path.anchor) != 3:
+            return False
+    return path.resolve(strict=True) == path
+
+
+def _command(tool: str, folders: tuple[Path, Path, Path], root: Path | None) -> list[str]:
+    home, programs, _ = folders
+
+    def installed(path: Path) -> str:
+        if (root is not None and path.is_relative_to(root)) or not _local(path) or not path.is_file():
+            raise OSError("Unavailable installation")
+        return str(path)
+
+    if tool == "claude":
+        return [installed(home / ".local/bin/claude.exe")]
+    if tool == "agy":
+        return [installed(home / "AppData/Local/agy/bin/agy.exe")]
+
+    def package(folder: Path, name: str) -> dict:
+        with open(installed(folder / "package.json"), "rb") as stream:
+            raw = stream.read(65537)
+        if len(raw) > 65536:
+            raise ValueError("Oversized package metadata")
+        data = json.loads(raw)
+        if not isinstance(data, dict) or data.get("name") != name:
+            raise ValueError("Unexpected package")
+        return data
+
+    node = installed(programs / "nodejs/node.exe")
+    name, entry = {"pi": ("@earendil-works/pi-coding-agent", "dist/bundle/cli.js"),
+                   "codex": ("@openai/codex", "bin/codex.js")}[tool]
+    directory = home / "AppData/Roaming/npm/node_modules" / name
+    metadata = package(directory, name)
+    if metadata.get("bin") != {tool: entry}:
+        raise ValueError("Unexpected npm entry point")
+    if tool == "codex":
+        # The npm wrapper needs its platform package as well as Node.
+        platform = "@openai/codex-win32-x64"
+        native = directory / "node_modules" / platform
+        binary = package(native, name)
+        deps = metadata.get("optionalDependencies")
+        version = binary.get("version")
+        if (binary.get("os") != ["win32"] or binary.get("cpu") != ["x64"]
+                or not isinstance(version, str) or not version.endswith("-win32-x64")
+                or not isinstance(deps, dict) or deps.get(platform) != f"npm:{name}@{version}"):
+            raise ValueError("Unexpected Codex platform package")
+        installed(native / "vendor/x86_64-pc-windows-msvc/bin/codex.exe")
+    return [node, installed(directory / entry)]
+
+
+def discover() -> dict[str, bool]:
+    found = dict.fromkeys(_TOOLS, False)
+    try:
+        folders = _folders()
+    except OSError:
+        return found
+    for tool in _TOOLS:
+        try:
+            _command(tool, folders, None)
+        except (OSError, ValueError, RuntimeError):
+            continue
+        found[tool] = True
+    return found
+
+
+def _environment(folders: tuple[Path, Path, Path], root: Path) -> dict[str, str]:
+    # Start fresh. No parent session identity, credentials, provider overrides or Node preload.
+    home, programs, windows = folders
+    system = windows / "System32"
+    tmp = home / "AppData/Local/Temp"
+    python = Path(sys.executable)
+    if not python.is_absolute():
+        raise OSError("Unknown interpreter")
+    python = python.resolve(strict=True)
+    if not python.is_file() or (os.name == "nt" and python.name.lower() != "python.exe"):
+        raise OSError("Unsupported interpreter")
+    paths = [python.parent, system, windows, system / "WindowsPowerShell/v1.0",
+             programs / "Git/cmd", programs / "Git/bin", programs / "nodejs"]
+    paths = [p for p in paths if p.is_dir()]
+    if any(os.pathsep in str(p) or p.is_relative_to(root) or not _local(p) for p in paths):
+        raise OSError("Unsafe child search path")
+    return {
+        "SystemRoot": str(windows), "WINDIR": str(windows), "ComSpec": str(system / "cmd.exe"),
+        "USERPROFILE": str(home), "HOME": str(home), "ProgramFiles": str(programs),
+        "APPDATA": str(home / "AppData/Roaming"), "LOCALAPPDATA": str(home / "AppData/Local"),
+        "TMP": str(tmp), "TEMP": str(tmp), "NoDefaultCurrentDirectoryInExePath": "1",
+        "PATH": os.pathsep.join(map(str, paths)), "PYTHONUTF8": "1", "TERM": "xterm-256color",
+        **({"NO_COLOR": "1"} if "NO_COLOR" in os.environ else {"COLORTERM": "truecolor"}),
+    }
+
+
+@contextmanager
+def _pin_root(root: Path, original: os.stat_result):
+    # Keep the Windows directory open without FILE_SHARE_DELETE through CreateProcess.
+    # The caller checks trust before launch. Check identity again after tool resolution.
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL("kernel32.dll", use_last_error=True)
+        create = kernel.CreateFileW
+        create.restype = wintypes.HANDLE
+        # FILE_LIST_DIRECTORY makes the sharing restriction effective even without reading entries.
+        handle = create(str(root), 1, 3, None, 3, 0x02000000, None)  # OPEN_EXISTING, BACKUP_SEMANTICS
+        if handle == wintypes.HANDLE(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if not original.st_ino or not _local(root) or not os.path.samestat(original, root.stat()):
+            raise OSError("Workspace changed")
+        yield
+    finally:
+        if os.name == "nt":
+            kernel.CloseHandle(wintypes.HANDLE(handle))
+
+
+def _interactive() -> bool:
+    return all(stream is not None and stream.isatty() for stream in (sys.stdin, sys.stdout, sys.stderr))
+
+
+def launch(tool: str, resume: bool, root: Path) -> int:
+    """Wait in this terminal. Return 2 for invalid requests, 126 for unavailable launches."""
+    if (type(tool) is not str or tool not in _TOOLS or type(resume) is not bool
+            or (resume and tool not in RESUMABLE) or not isinstance(root, Path)):
+        return 2
+    try:
+        folders = _folders()
+        if not _interactive() or not _local(root) or not root.is_dir():
+            return 2
+        original = root.stat()
+        argv = _command(tool, folders, root)
+        if resume:
+            argv.append(_PICKERS[tool])
+        env = _environment(folders, root)
+        ignore_ctrl_c = None
+        if os.name == "nt":
+            import ctypes
+            ignore_ctrl_c = ctypes.WinDLL("kernel32.dll", use_last_error=True).SetConsoleCtrlHandler
+        # Set up before spawning so failure cannot orphan a child. A Python handler
+        # stays in the parent, whereas SIG_IGN can disable Ctrl+C in the child too.
+        previous = signal.signal(signal.SIGINT, lambda *_: None)
+        try:
+            with _pin_root(root, original):
+                child = subprocess.Popen(argv, executable=argv[0], cwd=root, env=env, shell=False)
+            # Only after spawn: the child must still receive Ctrl+C. Keep the parent's
+            # copy out of Python's console input handling until the child exits.
+            ignored = ignore_ctrl_c and ignore_ctrl_c(None, True)
+            try:
+                code = child.wait()
+            finally:
+                if ignored and not ignore_ctrl_c(None, False):
+                    raise ctypes.WinError(ctypes.get_last_error())
+        finally:
+            signal.signal(signal.SIGINT, previous)
+        return 130 if code == 0xC000013A else code
+    except (OSError, ValueError, RuntimeError):
+        return 126

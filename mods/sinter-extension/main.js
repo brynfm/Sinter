@@ -7,12 +7,14 @@
 
 
 
+
 const vscode                          = require('vscode')
 
 
 
 const board       = require('./extension.js')
 const look       = require('./look.js')
+const sessions               = require('./workspace.js')
 
 const UI = 1 // vscode.ExtensionKind.UI, as a number: the tests run without the vscode module's enum
 
@@ -40,6 +42,11 @@ function startBoard(context                     )       {
 
 async function activate(context                     )                {
   startBoard(context)
+  try {
+    sessions.activate(vscode, context)
+  } catch {
+    console.error('Sinter: the workspace could not start. The session board remains available.')
+  }
   await look.activate(context)
 }
 

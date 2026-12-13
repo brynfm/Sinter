@@ -52,6 +52,10 @@ CONTENT_TYPES = """<?xml version="1.0" encoding="utf-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension=".json" ContentType="application/json"/>
 <Default Extension=".js" ContentType="application/javascript"/>
+<Default Extension=".py" ContentType="text/x-python"/>
+<Default Extension=".css" ContentType="text/css"/>
+<Default Extension=".html" ContentType="text/html"/>
+<Default Extension=".png" ContentType="image/png"/>
 <Default Extension=".svg" ContentType="image/svg+xml"/>
 <Default Extension=".vsixmanifest" ContentType="text/xml"/>
 </Types>
@@ -69,14 +73,16 @@ def packed_files(folder):
     """The extension's files, relative, `/`-separated, sorted: all but tests, caches, packages, dot-files, this
     script and the TypeScript sources."""
     files = []
-    for path in sorted(Path(folder).rglob('*')):
+    for path in Path(folder).rglob('*'):
         relative = path.relative_to(folder)
         if not path.is_file() or any(part.startswith('.') or part in LEFT_OUT_FOLDERS for part in relative.parts):
             continue
         if relative.name in LEFT_OUT_FILES or relative.suffix in LEFT_OUT_SUFFIXES:
             continue
         files.append(relative.as_posix())
-    return files
+    # Sort final archive names. Path compares components, so a workspace/
+    # directory would otherwise sort ahead of the sibling workspace.js.
+    return sorted(files)
 
 
 def manifest(package):

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{cspSource}}; script-src 'nonce-{{nonce}}'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sinter Connections</title>
+  <link rel="stylesheet" href="{{styleUri}}">
+  <script nonce="{{nonce}}" src="{{scriptUri}}" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <span class="caption">Sinter · Connections</span>
+        <h1 id="project">Current project</h1>
+      </div>
+      <button id="refresh" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 7 M20 4v6h-6"/></svg>
+        Refresh
+      </button>
+    </header>
+    <div id="services" role="group" aria-label="Service">
+      <button id="github" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M6 8v8M18 9q0 4-5 4H9q-3 0-3 3"/></svg>
+        GitHub
+      </button>
+      <button id="drive" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h8l2 3h10v12H2zM2 11h20"/></svg>
+        Google Drive
+      </button>
+      <button id="custom" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v5m6-5v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></svg>
+        Custom
+      </button>
+    </div>
+    <aside id="plan">
+      <strong>Planning only</strong>
+      <span>Add tools to this project’s setup list. Your choices leave sign-ins, settings and permissions unchanged.</span>
+    </aside>
+    <p id="notice" role="status">Waiting for project details…</p>
+    <section id="matrix" aria-label="Tools for this service" hidden>
+      <div class="columns" aria-hidden="true">
+        <span>Tool</span><span>Support &amp; scope</span><span>Access</span><span>Setup list</span><span>Details</span>
+      </div>
+      <div id="rows"></div>
+    </section>
+    <p id="key" hidden>MCP support describes a tool’s capabilities. Sinter checks for the CLI on this machine. It does not contact servers or check account access.</p>
+  </main>
+</body>
+</html>

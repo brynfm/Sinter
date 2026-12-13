@@ -33,6 +33,8 @@ stub('../extension.js', {
   deactivate() {},
 })
 stub('../look.js', { activate: () => { calls.push('look'); return Promise.resolve() }, deactivate() {} })
+const sessions = []
+stub('../workspace.js', { activate: (v, context) => sessions.push({v, context}) })
 const main = require('../main.js')
 
 beforeEach(() => {
@@ -41,6 +43,7 @@ beforeEach(() => {
   fake.boardThrows = false
   calls.length = 0
   contextKeys.length = 0
+  sessions.length = 0
 })
 
 test('the board runs in a local window and on the remote host, never as UI in a remote window', () => {
@@ -53,6 +56,8 @@ test('the board runs in a local window and on the remote host, never as UI in a 
 test('a local window starts the board, then the look', async () => {
   await main.activate({ extension: { extensionKind: UI }, subscriptions: [] })
   assert.deepEqual(calls, ['board', 'look'])
+  assert.equal(sessions.length, 1)
+  assert.equal(sessions[0].v, vscode)
   assert.deepEqual(contextKeys, [])
 })
 

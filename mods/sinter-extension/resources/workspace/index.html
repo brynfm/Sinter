@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{cspSource}}; script-src 'nonce-{{nonce}}'; img-src {{cspSource}}; font-src {{cspSource}}; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sinter Workspace</title>
+  <link rel="stylesheet" href="{{styleUri}}">
+  <script nonce="{{nonce}}" src="{{scriptUri}}" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="project">
+        <span class="caption">Sinter workspace</span>
+        <h1 id="project">Workspace</h1>
+      </div>
+      <div class="actions" role="group" aria-label="Workspace actions">
+        <button id="gallery" title="View or compare images from this project" disabled>Images</button>
+        <button id="connections" title="Plan connections for this project" disabled>Connections</button>
+        <button id="board" title="Show the right sidebar board" disabled>Board</button>
+        <button id="terminal" title="Open the keyboard board in a terminal" disabled>Terminal board</button>
+        <button id="refresh" aria-label="Refresh workspace" title="Refresh workspace" disabled></button>
+      </div>
+    </header>
+    <p id="error" role="alert" hidden></p>
+    <section aria-labelledby="open-title" class="open">
+      <div class="line">
+        <h2 id="open-title">Open terminals</h2>
+        <div class="actions">
+          <button id="new" class="primary" title="Choose a tool to start a chat" disabled>New chat</button>
+          <button id="resume" title="Choose a tool to resume a chat" disabled>Resume chat</button>
+        </div>
+      </div>
+      <div id="terminals" role="group" aria-label="Focus an open terminal"></div>
+      <p id="tools"></p>
+    </section>
+    <div class="publication">
+      <div class="actions">
+        <h2 id="heading">Saved board</h2>
+        <button id="switch" hidden>View local jobs</button>
+      </div>
+      <div class="stamp" role="status">
+        <span id="published">Loading workspace…</span>
+        <strong id="age" hidden></strong>
+      </div>
+    </div>
+    <p id="notice" class="muted" role="status" hidden></p>
+    <p id="empty" hidden></p>
+    <section id="snapshot" aria-label="Project work" hidden>
+      <div class="filters">
+        <div id="sections" role="group" aria-label="Browse project work">
+          <button id="sessions"><b id="role-label">Roles </b><span></span></button>
+          <button id="jobs">Jobs <span></span></button>
+          <button id="needs"><b id="request-label">Needs you</b><span></span></button>
+        </div>
+        <label class="search">
+          <input id="query" type="search" maxlength="200" autocomplete="off" spellcheck="false" aria-label="Filter selected section">
+        </label>
+      </div>
+      <div class="panes">
+        <div id="results" role="group" aria-label="Project items"></div>
+        <section id="detail" tabindex="-1" aria-label="Selected item"></section>
+      </div>
+      <div class="foot">
+        <span id="matches" role="status"></span>
+        <span class="shortcuts">/ Filter · ↑ ↓ Select · Enter Inspect · Esc Back</span>
+        <span id="hint">Different chats can share a role name.</span>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

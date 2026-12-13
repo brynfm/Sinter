@@ -26,6 +26,14 @@ REAL_INSTALL_FONTS = install.install_fonts if hasattr(install, 'install_fonts') 
 THEMES = json.loads((BOARD.parent / 'build' / 'palette.json').read_text(encoding='utf-8'))['themes']
 THEME_FILES = sorted('themes/sinter' + ('' if key == 'sinter' else '-' + key) + '-color-theme.json' for key in THEMES)
 VSIX = '{http://schemas.microsoft.com/developer/vsx-schema/2011}'
+WORKSPACE_FILES = ['workspace.js', 'workspace/start.py', 'workspace/tools.py', 'workspaceRuntime.js',
+                   'workspace/board_viewer/live.py',
+                   'workspace/connectors.py', 'workspace/connection_plan.py', 'connections.js',
+                   'resources/connections/index.html', 'resources/connections/client.js', 'resources/connections/connections.css',
+                   'gallery.js', 'resources/gallery/index.html', 'resources/gallery/client.js', 'resources/gallery/gallery.css',
+                   'resources/workspace/index.html', 'resources/workspace/client.js', 'resources/workspace/workspace.css',
+                   *('workspace/board_viewer/' + name + '.py' for name in
+                     ('__init__', 'cli', 'demo', 'display_text', 'keyboard', 'projection', 'snapshot', 'timestamps', 'view'))]
 
 
 @pytest.fixture(autouse=True)
@@ -43,11 +51,11 @@ def names(vsix):
 
 
 def test_packs_the_extension_and_nothing_else():
-    assert install.packed_files(BOARD) == [
+    assert install.packed_files(BOARD) == sorted([
         'asks.js', 'atomic.js', 'board.js', 'extension.js', 'focusback.js', 'look.js', 'main.js', 'openrequests.js', 'package.json',
         'reopen.js', 'resources/necks-dark.svg',
         'resources/necks-light.svg', 'resources/necks-mono.svg', 'resources/necks.png', 'route.js', 'seen.js',
-        *THEME_FILES, 'waiting.js']  # fonts: the system's
+        *THEME_FILES, 'waiting.js', *WORKSPACE_FILES])  # fonts: the system's
 
 
 def test_leaves_out_tests_caches_packages_dot_files_and_itself(tmp_path):
@@ -69,9 +77,14 @@ def test_the_vsix_holds_the_extension_under_extension(tmp_path):
         'extension/asks.js', 'extension/atomic.js', 'extension/reopen.js', 'extension/route.js', 'extension/seen.js',
         'extension/resources/necks-dark.svg',
         'extension/resources/necks-light.svg', 'extension/resources/necks-mono.svg', 'extension/resources/necks.png',
-        *('extension/' + name for name in THEME_FILES)])
+        *('extension/' + name for name in [*THEME_FILES, *WORKSPACE_FILES])])
     with zipfile.ZipFile(vsix) as archive:
         assert archive.read('extension/package.json') == (BOARD / 'package.json').read_bytes()
+        for name in WORKSPACE_FILES:
+            assert archive.read('extension/' + name) == (BOARD / name).read_bytes()
+        content = ElementTree.fromstring(archive.read('[Content_Types].xml'))
+        assert {Path(name).suffix for name in install.packed_files(BOARD)} <= {
+            entry.attrib['Extension'] for entry in content}
 
 
 def test_the_manifest_names_the_extension_from_package_json(tmp_path):
@@ -362,7 +375,8 @@ def test_the_package_is_sinter_sinter_with_the_board_and_the_themes():
     package = json.loads((BOARD / 'package.json').read_text(encoding='utf-8'))
     assert (package['publisher'], package['name']) == ('sinter', 'sinter')
     assert package['main'] == './main.js' and package['extensionKind'] == ['workspace', 'ui']
-    assert package['activationEvents'] == ['onView:claudeBoard.view', 'onStartupFinished'] and 'browser' not in package
+    assert package['activationEvents'] == ['onView:claudeBoard.view', 'onView:sinter.sessions', 'onStartupFinished']
+    assert 'browser' not in package
     contributes = package['contributes']
     assert sorted(entry['path'] for entry in contributes['themes']) == ['./' + name for name in THEME_FILES]
     for entry, (key, spec) in zip(contributes['themes'], THEMES.items(), strict=True):
@@ -372,7 +386,13 @@ def test_the_package_is_sinter_sinter_with_the_board_and_the_themes():
     assert theme()['name'] == 'Sinter' and theme()['type'] == 'dark'
     assert contributes['views']['claudeBoard'][0] == {
         'type': 'webview', 'id': 'claudeBoard.view', 'name': 'Board', 'when': '!sinter.boardElsewhere'}
+    enabled = 'isWindows && isWorkspaceTrusted && !remoteName && workspaceFolderCount == 1 && !virtualWorkspace'
+    assert contributes['views']['explorer'] == [
+        {'id': 'sinter.sessions', 'name': 'Sinter · Chats and roles', 'when': enabled}]
     assert contributes['menus']['commandPalette'] == [
+        *({'command': 'sinter.workspace.' + command, 'when': enabled}
+          for command in ('open', 'new', 'resume', 'find', 'board', 'gallery', 'connections', 'refresh')),
+        *({'command': 'sinter.workspace.' + command, 'when': 'false'} for command in ('end', 'rename')),
         {'command': 'claudeBoard.openInBrowser', 'when': '!sinter.boardElsewhere'},
         {'command': 'claudeBoard.openRoadmap', 'when': '!sinter.boardElsewhere'},
         {'command': 'claudeBoard.openGuide'}]

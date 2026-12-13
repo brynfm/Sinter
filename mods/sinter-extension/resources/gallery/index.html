@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src {{cspSource}}; script-src 'nonce-{{nonce}}'; img-src data:; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sinter Gallery</title>
+  <link rel="stylesheet" href="{{styleUri}}">
+  <script nonce="{{nonce}}" src="{{scriptUri}}" defer></script>
+</head>
+<body>
+  <header>
+    <h1>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 4h18v16H3z M12 4v16 M3 16l5-6 4 5 M12 15l4-4 5 6"/></svg>
+      Gallery
+    </h1>
+    <div id="views" role="group" aria-label="Comparison view" hidden>
+      <button id="compare" aria-keyshortcuts="0" title="Compare both images (0)">Compare</button>
+      <button id="before" aria-keyshortcuts="1" title="Show the first image (1)">Before</button>
+      <button id="after" aria-keyshortcuts="2" title="Show the second image (2)">After</button>
+    </div>
+    <div id="zoom" role="group" aria-label="Image size" hidden>
+      <button id="fit" title="Fit to the available space (Z)">Fit</button>
+      <button id="actual" title="Actual size (Z)">100%</button>
+    </div>
+  </header>
+  <main>
+    <p id="notice" role="status">Waiting for images…</p>
+    <div id="stage" hidden></div>
+  </main>
+  <footer hidden>
+    <span id="hint"></span>
+    <span id="keys"><span id="pair-keys">0 Compare · 1 Before · 2 After · </span>Z Zoom · Esc Reset</span>
+  </footer>
+</body>
+</html>

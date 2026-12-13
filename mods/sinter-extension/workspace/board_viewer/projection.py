@@ -1,0 +1,306 @@
+"""Pure, read-only projection of a decoded Sinter Board. Keys are local display anchors."""
+import hashlib
+import re
+
+from .display_text import clean as visible_text
+from .timestamps import parse_timestamp
+
+# A UUID can be embedded in a label. Recognize path roots after punctuation as
+# well as spaces, but keep ordinary fractions and words like read/write.
+_PRIVATE = re.compile(r'(?i)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}'
+                      r'|(?:^|[\W_])(?:[a-z]:|\.{1,2}|~)?[\\/]\S|://')
+_LIMIT = 2048
+_STAGES = ('intake', 'spec', 'plan', 'build', 'review', 'gates')
+
+
+def _check(ok):
+    if not ok:
+        raise ValueError('Invalid board snapshot')
+
+
+def _object(value):
+    _check(type(value) is dict)
+    return value
+
+
+def _rows(value):
+    _check(type(value) is list and len(value) <= _LIMIT and all(type(r) is dict for r in value))
+    return value
+
+
+def _flag(row, field, default=False):
+    value = row.get(field, default)
+    _check(type(value) is bool)
+    return value
+
+
+def _number(value, minimum=1):
+    _check(type(value) is int and minimum <= value <= 2**53 - 1)
+    return value
+
+
+def _string(value):
+    _check(type(value) is str and len(value) <= 16384)
+    return value
+
+
+def _line(value, limit=240):
+    clean = visible_text(_string(value))
+    if _PRIVATE.search(clean):
+        return ''
+    return clean if len(clean) <= limit else clean[:limit - 1] + '…'
+
+
+def _identity(row):
+    token = _string(row.get('id'))
+    _check(re.fullmatch(r'[A-Za-z0-9._:-]{1,128}', token))
+    return token
+
+
+def _name(row, fallback):
+    name = row.get('name')
+    label = _line(name, 80) if name is not None else ''
+    token = _identity(row)
+    if not label or label in (token, token[:8]) or re.fullmatch('[0-9a-fA-F]{8}', label):
+        return fallback
+    return label
+
+
+def _key(source, row):
+    data = source + '\0' + _identity(row)
+    return 's' + hashlib.sha256(data.encode('ascii')).hexdigest()[:24]
+
+
+def owner_index(data, section, row):
+    """Find one session in the full snapshot. An ask belongs to its sender, even if it blocks another job."""
+    ref = row.get('ref')
+    if not isinstance(ref, str):
+        return None
+    if section == 'jobs':
+        links = data.get('jobOwners')
+        if not isinstance(links, dict) or row.get('key') != ref or not re.fullmatch(r'j[1-9][0-9]*', ref):
+            return None
+        key = links.get(ref)
+    elif section == 'needs':
+        if not isinstance(row.get('key'), str) or not re.fullmatch(r'a[1-9][0-9]*', ref):
+            return None
+        key, _, suffix = row['key'].partition(':')
+        if suffix != ref:
+            return None
+    else:
+        return None
+    if not isinstance(key, str) or not re.fullmatch(r's[0-9a-f]{24}', key):
+        return None
+    matches = [i for i, session in enumerate(data['sessions']) if session['key'] == key]
+    return matches[0] if len(matches) == 1 else None
+
+
+def blocked_index(data, row):
+    """Resolve a visible request's exact open job in the full snapshot, independently of its owner."""
+    links = data.get('requestJobs')
+    if not isinstance(links, dict) or owner_index(data, 'needs', row) is None:
+        return None
+    key = row['key']
+    if sum(r['key'] == key for r in data['needs']) != 1:
+        return None
+    ref = links.get(key)
+    if not isinstance(ref, str) or not re.fullmatch(r'j[1-9][0-9]*', ref):
+        return None
+    matches = [i for i, job in enumerate(data['jobs']) if job['ref'] == ref]
+    if len(matches) == 1 and data['jobs'][matches[0]]['key'] == ref:
+        return matches[0]
+    return None
+
+
+def _row(key, ref, title, source, state, detail=''):
+    return dict(key=key, ref=ref, title=title, source=source, state=state, detail=detail)
+
+
+def _state(row, status):
+    state = row.get('state')
+    if state is not None:
+        _string(state)
+    busy = _flag(row, 'isBusy', state == 'busy')
+    if _flag(row, 'unverified'):
+        return 'Unknown'
+    if state == 'waiting':
+        return 'Waiting for you'
+    if busy:
+        return 'Busy'
+    if row.get('park') is not None:
+        _object(row['park'])
+        return 'Parked'
+    if _string(status.get('stuck', '')) and not _flag(status, 'stuckAnswered'):
+        kind = status.get('stuckKind', '')
+        _check(kind in ('', 'user', 'session', 'blocked'))
+        if kind == 'session':
+            return 'Waiting on session'
+        return 'Blocked' if kind == 'blocked' else 'Waiting for you'
+    return 'Idle' if state == 'idle' else 'Unknown'
+
+
+def _outside(row):
+    quiet = row.get('quietSeconds')
+    busy = row.get('busy')
+    _check(busy is None or type(busy) is bool)
+    if quiet is not None:
+        _number(quiet, 0)
+        return 'Quiet'
+    if 'seenAt' in row and row['seenAt'] is None:
+        return 'Never seen'
+    if 'seenAt' in row:
+        _string(row['seenAt'])
+    return 'Busy' if busy else 'Idle' if busy is False else 'Unknown'
+
+
+def _asks(holder, session, name, seen, blocks):
+    for ask in _rows(holder.get('asks', [])):
+        ref = 'a' + str(_number(ask.get('id')))
+        key = session + ':' + ref
+        _check(key not in seen and len(seen) < _LIMIT)
+        seen.add(key)
+        if _flag(ask, 'answered'):
+            continue
+        # The producer selects the representative. Never echo the other member's name or ID.
+        if 'sameAs' in ask:
+            _check(_string(ask['sameAs']).strip())
+            continue
+        # Only an explicitly empty run denotes a question. Never reuse a command's why.
+        run = _string(ask.get('run'))
+        at_pc, dialog = _flag(ask, 'atPc'), _flag(ask, 'dialog')
+        at_pc = at_pc or dialog
+        now, later = _flag(ask, 'now'), _flag(ask, 'later')
+        state = 'At PC' if at_pc else 'Now' if now else 'Later' if later else 'Open'
+        title = 'Command request' if run else _line(ask.get('why'), 160) or 'Question'
+        info = ['Only available on this machine.'] if at_pc else []
+        if ask.get('blocks') is not None:
+            target = 'j' + str(_number(ask['blocks']))
+            info.append(f"Blocks {target}.")
+            if blocks is not None:
+                blocks[key] = target
+        yield _row(key, ref, title, name, state, ' '.join(info))
+
+
+def _plan_count(plan):
+    """Six digits per count fit the smallest supported inspector. Invalid optional data stays absent."""
+    if type(plan) is dict:
+        done, total = plan.get('done'), plan.get('total')
+        if type(done) is int and type(total) is int and 0 <= done <= total <= 999_999 and total > 0:
+            return f'Plan {done}/{total}'
+    return ''
+
+
+class _JobRow(dict):
+    """Keep sort priority and the indivisible count separate for terminal layout, outside the v1 fields."""
+
+    def __init__(self, fields, current, progress):
+        super().__init__(fields)
+        self.current = current
+        self.note = self['detail']
+        self.progress = progress
+        if progress:
+            self['detail'] = ' · '.join(filter(None, (self.note, progress)))
+
+
+def _jobs(board, links):
+    seen = set()
+    for job in _rows(board.get('jobs', [])):
+        ref = 'j' + str(_number(job.get('id')))
+        _check(ref not in seen and job.get('handle', ref) == ref)
+        seen.add(ref)
+        _check('closedAt' in job)
+        if job['closedAt'] is not None:
+            _check(_string(job['closedAt']).strip())
+            continue
+        current = _flag(job, 'current', None)
+        held = _flag(job, 'held')
+        aside = job.get('setAside')
+        if aside is not None:
+            _check(_string(aside).strip() and not current)
+        stage = _string(job.get('stage'))
+        label = stage.capitalize() if stage in _STAGES else 'Open'
+        state = 'Held' if held else 'Current' if current else 'Set aside' if aside else label
+        detail = [] if label == state else [label]
+        if held and (current or aside):
+            detail.append('Current' if current else 'Set aside')
+        if current and job.get('waiting') is not None:
+            waiting = _string(job['waiting'])
+            detail.append('Waiting for you' if waiting == 'you' else 'Waiting on session')
+        owner = _object(job.get('owner'))
+        title = _line(job.get('title'), 160) or 'Untitled job'
+        fields = _row(ref, ref, title, _name(owner, 'Session'), state, ' · '.join(detail))
+        progress = _plan_count(job.get('plan')) if links else ''
+        yield _JobRow(fields, current, progress), owner['id']
+
+
+def project(board: dict, *, links=False) -> dict:
+    """Read only display fields. Reject ambiguous identities and malformed consumed fields."""
+    _object(board)
+    at = _string(board.get('generatedAt'))
+    _check(re.fullmatch(r'[0-9T:.+Z-]{16,40}', at))
+    try:
+        _check(parse_timestamp(at).tzinfo is not None)
+    except ValueError:
+        raise ValueError('Invalid board timestamp') from None
+    name = _line(board.get('projectName'), 80)
+    _check(name and '/' not in name and '\\' not in name)
+    sessions, needs, seen_asks = {}, [], set()
+    session_keys = {}
+    blocks = {} if links == 'all' else None
+
+    def add(row, source, state, detail='', *, asks=False, coordinator=False):
+        key = _key(source, row)
+        _check(key not in sessions and len(sessions) < _LIMIT)
+        title = _name(row, 'Coordinator' if coordinator else 'Session')
+        if coordinator and title.casefold() != 'coordinator':
+            title = 'Coordinator · ' + title
+        sessions[key] = _row(key, '', title, source, state, detail)
+        if links:
+            # The producer resolves aliases. Reused IDs across harnesses stay ambiguous,
+            # even if a later display filter hides all but one of the sessions.
+            token = row['id']
+            session_keys[token] = key if token not in session_keys else None
+        if asks:
+            needs.extend(_asks(row, key, title, seen_asks, blocks))
+
+    co = board.get('coordinator')
+    if co is not None:
+        running = _flag(_object(co), 'running', None)
+        add(co, 'Claude Code', _state(co, co) if running else 'Not running', asks=running, coordinator=True)
+    for row in _rows(board.get('sessions')):
+        status = {} if row.get('status') is None else _object(row['status'])
+        add(row, 'Claude Code', _state(row, status), _line(status.get('doing', '')), asks=True)
+    for field, source in (('antigravity', 'Antigravity'), ('piSessions', 'Pi'), ('codexSessions', 'Codex')):
+        for row in _rows(board.get(field, [])):
+            status = row.get('status')
+            # Pi can still be busy after a board command was refused. Keep both signals.
+            hint = 'No extension. Restart Pi. ' if field == 'piSessions' and row.get('noExtension') is True else ''
+            detail = '' if status is None else _line(status, 240 - len(hint))
+            add(row, source, _outside(row), hint + detail if detail else hint.rstrip())
+    closed_co = False
+    for row in _rows(board.get('notRunning', [])):
+        coordinator = _flag(row, 'coordinator')
+        if coordinator and co is not None and _identity(row) == _identity(co):
+            _check(not closed_co and not co['running'])
+            closed_co = True
+            continue
+        doing = row.get('doing')
+        add(row, 'Claude Code', 'Not running', '' if doing is None else _line(doing), coordinator=coordinator)
+    # The number of visible rows is not a reliable proxy for the published count.
+    summary = _object(board.get('askSummary'))
+    count = _number(summary.get('open'), 0)
+    jobs, owners = [], {}
+    for job, token in _jobs(board, links):
+        jobs.append(job)
+        key = session_keys.get(token)
+        if key is not None:
+            owners[job['ref']] = key
+    data = dict(version=1, name=name, at=at, open=count, sessions=list(sessions.values()),
+                needs=needs, jobs=jobs)
+    if links:
+        data['jobOwners'] = owners
+    if blocks is not None:
+        # Preserve the full sender-qualified key. Request numbers alone can repeat.
+        visible = {job['ref'] for job in jobs}
+        data['requestJobs'] = {key: ref for key, ref in blocks.items() if ref in visible}
+    return data

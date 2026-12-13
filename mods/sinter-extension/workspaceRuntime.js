@@ -1,0 +1,219 @@
+// Generated from workspaceRuntime.ts by mods/build/build.mts: edit the .ts and rebuild.
+// The runtime owns discovery and process creation. This adapter never shells out or
+// treats a display row, file name or VS Code setting as a harness argument.
+'use strict'
+
+
+const fs                           = require('node:fs')
+const path                             = require('node:path')
+const os                           = require('node:os')
+const child                                      = require('node:child_process')
+
+const names = { pi: 'Pi', claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' }
+
+const tools = Object.keys(names)
+const services = ['github', 'drive', 'custom']
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+function expect(ok         )             {
+  if (!ok) throw new Error('Workspace unavailable')
+}
+
+const object = (value         )                                   => typeof value === 'object' && value !== null && !Array.isArray(value)
+const safe = (value         , length        )                  =>
+  typeof value === 'string' && value.length <= length && !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value)
+
+const records = (value         , kind                               )        => {
+  expect(Array.isArray(value) && value.length <= 2048)
+  const seen = new Set        ()
+  for (const row of value             ) {
+    expect(object(row) && safe(row.key, 54) && safe(row.ref, 19) && safe(row.source, 200) && safe(row.title, 512) &&
+      safe(row.detail, 1600) && safe(row.state, 160) && !seen.has(row.key))
+    if (kind === 'sessions') expect(/^s[\da-f]{24}$/.test(row.key) && row.ref === '')
+    if (kind === 'jobs') expect(/^j[1-9]\d*$/.test(row.ref) && row.key === row.ref)
+    if (kind === 'needs') expect(/^a[1-9]\d*$/.test(row.ref) && /^s[\da-f]{24}:a[1-9]\d*$/.test(row.key) && row.key.endsWith(':' + row.ref))
+    seen.add(row.key)
+  }
+  return value
+}
+
+const parse = (raw        )         => {
+  const data          = JSON.parse(raw)
+  expect(object(data) && data.version === 1 && typeof data.project === 'string' && /^[a-f0-9]{64}$/.test(data.project))
+  const available = data.tools
+  expect(object(available) && Object.keys(available).length === tools.length && tools.every(k => typeof available[k] === 'boolean'))
+  expect(Array.isArray(data.resume) && data.resume.every(k => tools.includes(k) && k !== 'agy' && available[k] === true))
+  expect(data.linked === undefined || typeof data.linked === 'boolean')
+  expect(data.local === undefined || data.local === null || data.linked === true)
+  for (const board of [data.board, data.local === undefined ? null : data.local]) {
+    if (board === null) continue
+    expect(object(board) && board.version === 1 && safe(board.name, 200) && safe(board.at, 50) &&
+      Number.isFinite(Date.parse(board.at)) && Number.isSafeInteger(board.open) && Number(board.open) >= 0)
+    const sessions = new Set(records(board.sessions, 'sessions').map(s => s.key))
+    const jobs = new Set(records(board.jobs, 'jobs').map(j => j.key))
+    const needs = new Set(records(board.needs, 'needs').map(n => n.key))
+    for (const n of needs) expect(sessions.has(n.split(':')[0]))
+    expect(object(board.requestJobs) && object(board.jobOwners))
+    for (const [key, ref] of Object.entries(board.requestJobs)) expect(needs.has(key) && typeof ref === 'string' && jobs.has(ref))
+    for (const [key, session] of Object.entries(board.jobOwners)) expect(jobs.has(key) && typeof session === 'string' && sessions.has(session))
+  }
+  return data
+}
+
+// File identity stays local to this process. Never use a display name, the
+// board's configured location or another workspace's parent as a launch root.
+const stamp = (target        , file = false)         => {
+  expect(process.platform === 'win32' && /^[a-zA-Z]:\\/.test(target) && path.normalize(target) === target &&
+    !/[\p{Cc}\p{Cf}]/u.test(target) && !target.slice(2).includes(':'))
+  let p = target
+  const parts = []
+  for (;;) {
+    const st = fs.lstatSync(p, { bigint: true })
+    expect((file && p === target ? st.isFile() && st.nlink === 1n : st.isDirectory()) &&
+      st.ino > 0n && !st.isSymbolicLink() && fs.realpathSync.native(p).toLowerCase() === p.toLowerCase())
+    parts.push([st.dev, st.ino, st.birthtimeNs].join(':'))
+    if (path.dirname(p) === p) break
+    p = path.dirname(p)
+  }
+  return parts.join('/')
+}
+
+function bind(v           )                     {
+  try {
+    const ws = v.workspace
+    if (!ws.isTrusted || v.env.remoteName !== undefined || ws.workspaceFile || ws.workspaceFolders?.length !== 1) return
+    const folder = ws.workspaceFolders[0], uri = folder.uri, root = uri.fsPath
+    if (uri.scheme !== 'file' || uri.authority || uri.query || uri.fragment || path.dirname(root) === root) return
+    return { folder, root, stamp: stamp(root) }
+  } catch { return }
+}
+
+const args = (request        , status        )           => {
+  expect(/^[a-f0-9]{64}$/.test(status.project))
+  let head
+  if (request.tool === 'board') {
+    const source = request.source ?? 'saved'
+    expect(source === 'live' ? status.linked && status.local : source === 'saved' && status.board)
+    expect(['sessions', 'needs', 'jobs'].includes(request.view))
+    head = ['board', '--view', request.view, '--source', source]
+  } else {
+    expect(tools.includes(request.tool) && status.tools[request.tool] && typeof request.resume === 'boolean')
+    expect(!request.resume || status.resume.includes(request.tool))
+    head = ['launch', request.tool, ...(request.resume ? ['--resume'] : [])]
+  }
+  return [...head, '--bound', status.project]
+}
+
+function connectionArgs(project        , service         , change         )           {
+  expect(/^[a-f0-9]{64}$/.test(project) && services.includes(service))
+  const request = ['connections', '--bound', project, '--json', '--service', service]
+  if (change) {
+    expect(tools.includes(change.tool) && /^[a-f0-9]{64}$/.test(change.etag))
+    request.push('--toggle', change.tool, '--etag', change.etag)
+  }
+  return request
+}
+
+function parseConnections(raw        , project        , service         )              {
+  const data          = JSON.parse(raw)
+  expect(object(data) && data.project === project && data.service === service &&
+    typeof data.etag === 'string' && /^[a-f0-9]{64}$/.test(data.etag))
+  expect(Array.isArray(data.entries) && data.entries.length === tools.length)
+  const seen = new Set        ()
+  for (const entry of data.entries             ) {
+    expect(object(entry) && Object.keys(entry).length === 9 && typeof entry.id === 'string' &&
+      tools.includes(entry.id        ) && !seen.has(entry.id))
+    seen.add(entry.id)
+    expect(typeof entry.installed === 'boolean' && typeof entry.supported === 'boolean' &&
+      entry.access === 'unknown' && typeof entry.wanted === 'boolean')
+    expect(safe(entry.name, 48) && safe(entry.scope, 320) && safe(entry.notes, 768))
+    expect(Array.isArray(entry.steps) && entry.steps.length > 0 && entry.steps.length <= 8 &&
+      entry.steps.every(step => safe(step, 512)))
+  }
+  return data
+}
+
+function runtime(v           , extension        )          {
+  const current = (binding        )          => {
+    const now = bind(v)
+    return now?.folder === binding.folder && now.root === binding.root && now.stamp === binding.stamp
+  }
+  const command = (binding        ) => {
+    expect(current(binding))
+    const python = path.join(os.homedir(), 'AppData', 'Local', 'Programs', 'Python', 'Python313', 'python.exe')
+    const script = path.join(extension, 'workspace', 'start.py')
+    for (const target of [python, script]) {
+      stamp(target, true)
+      const rel = path.relative(binding.root, target)
+      expect(path.isAbsolute(rel) || rel.startsWith('..' + path.sep))
+    }
+    return { python, prefix: ['-I', '-B', '-S', script] }
+  }
+  const invoke = async (binding        , signal             , request          , maxBuffer        ) => {
+    const { python, prefix } = command(binding)
+    expect(!signal.aborted)
+    const output = await new Promise        ((resolve, reject) => {
+      child.execFile(python, [...prefix, ...request], {
+        cwd: binding.root, signal, shell: false, windowsHide: true, encoding: 'utf8', timeout: 12000, maxBuffer,
+        env: { SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR },
+      }, (error, stdout, stderr) => {
+        if (error || stderr) reject(new Error('Cannot load this workspace'))
+        else resolve(stdout)
+      })
+    })
+    expect(!signal.aborted && current(binding))
+    return output
+  }
+  return {
+    bind: () => bind(v), current,
+    async connections(binding, signal, project, service, change) {
+      const raw = await invoke(binding, signal, connectionArgs(project, service, change), 65536)
+      return parseConnections(raw, project, service)
+    },
+    async read(binding, signal, expected) {
+      if (expected !== undefined) expect(/^[a-f0-9]{64}$/.test(expected))
+      const request = ['status', ...(expected ? ['--bound', expected] : [])]
+      const output = await invoke(binding, signal, request, 16 * 1024 * 1024)
+      const data = parse(output)
+      expect(expected === undefined || data.project === expected)
+      return data
+    },
+    terminal(binding, snapshot, request, title) {
+      const { python, prefix } = command(binding)
+      return {
+        name: title, cwd: binding.folder.uri, shellPath: python, shellArgs: [...prefix, ...args(request, snapshot)],
+        location: { viewColumn: v.ViewColumn.One, preserveFocus: false }, isTransient: true,
+        iconPath: new v.ThemeIcon(request.tool === 'board' ? 'list-tree' : 'terminal'),
+      }
+    },
+  }
+}
+
+
+
+module.exports = { names, tools, runtime, parse, args, bind, services, connectionArgs, parseConnections }

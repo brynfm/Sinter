@@ -65,13 +65,70 @@ below.
 
 ### sinter-extension
 
-One VS Code extension, `sinter.sinter`. It holds the session board in the secondary side bar and Sinter, a colour
-theme in the board's palette, with the JetBrains Mono font. The extension runs where Claude Code runs (on a remote
-host, there); the fonts go where VS Code runs.
+One VS Code extension, `sinter.sinter`. It includes five colour themes, the session board in the secondary side bar
+and a local Windows workspace with native agent terminals. The board can also run on a remote extension host.
+The fonts go where VS Code runs.
 
 The board is one page, `<project>/.claude/session-roles/dashboard/index.html` (in a workspace, the folder's), written
 by the coordinator. VS Code shows it in Sinter's side bar. Elsewhere (a terminal, the desktop app's Code tab) open it
 in a browser. Claude Code on the web has none. That page is the board; Sinter has no other board page.
+
+## Working in a local Windows project
+
+### VS Code
+
+1. Open one trusted local folder. After an update run **Developer: Reload Window** once.
+2. Run **Sinter: Open Workspace**. Explorer also has **Sinter · Chats and roles**. Place the session board in
+   the secondary side bar. Ordinary terminals can stay at the bottom.
+3. Choose **New chat** for native Pi, Claude Code, Codex or Antigravity CLI. **Resume a chat** opens a
+   native picker for the first three. Check the folder in that picker. It can include other projects.
+4. Click a running chat to focus its tab. The Explorer menu can label it in this window or end its terminal
+   after confirmation. Closing a terminal leaves recorded roles and jobs intact. Opening a chat does not
+   register a role. Only the terminals created here appear under **Open in this window**.
+
+**Images** opens one or two PNG or JPEG images from this project. **Connections** shows CLI detection,
+native setup instructions and a local list for GitHub, Google Drive and custom MCP. Click **Steps** to see
+the route and open an official guide. **Add to list** saves a preference for this project on this machine.
+It does not sign in, grant permissions, contact the provider or give a worker access. Refresh after changing
+the list from another window.
+
+### Zed and terminals
+
+For a local Windows Git project run the following from its root with the path to your trusted Sinter clone.
+The first command prints a plan. Add `--link-live` to each command only if the project already has a Sinter
+job database that you want to view. Use `--upgrade` for plan and apply when replacing unchanged generated tasks.
+
+```powershell
+python -I -B -S "<sinter>/scripts/sinter_workspace.py"
+python -I -B -S "<sinter>/scripts/sinter_workspace.py" --apply
+python -I -B -S "<sinter>/scripts/sinter_workspace.py" --verify
+```
+
+The installer keeps its runtime and previous generated tasks under the local Windows profile. Keep the
+machine-specific `.zed/tasks.json` out of Git. It refuses to replace custom tasks. A moved folder, altered
+installation or replaced linked database requires another review.
+
+In [Zed tasks](https://zed.dev/docs/tasks) use **task: spawn** and pick **Sinter: Workspace**. Press
+**S** for the saved board, **J** for jobs, **A** for requests, **C** for connections or **Q** to return.
+In Connections, use **G**, **D** or **M** to choose a service. Use **1**–**4** to read the steps and **T1**–**T4**
+to change the setup list. Use the same runtime in an ordinary terminal from the project root with
+`python -I -B -S "<workspace runtime path printed above>" menu`.
+
+### Reading the board
+
+**Saved board** shows the coordinator's last publication, including its age. With a verified local database
+link, the workspace also shows **Local jobs**. The local view reads a consistent snapshot on refresh. It shows
+owner records, open jobs and request references, omitting commands, answers and job bodies. An owner record
+does not establish that a chat is running. Use the source switch to inspect the saved board. If a write is in
+progress the workspace can temporarily fall back to that board with a warning. Refresh to retry.
+
+These local controls require native Windows and a supported installation. The VS Code adapter uses
+`%USERPROFILE%\AppData\Local\Programs\Python\Python313\python.exe` for the workspace. The kit's general
+Python requirement is in [Install](../README.md#install). Tool discovery checks native Claude Code,
+Antigravity CLI and the Windows npm installations of Pi and Codex with system Node.
+**Sinter: Check tools** in Zed reports which it found. Remote, multi-root and untrusted
+windows do not offer these local launch controls. A VS Code terminal tab uses the native CLI. Desktop-only
+features and account entitlements remain with their respective apps.
 
 ## Needs
 
@@ -82,7 +139,7 @@ in a browser. Claude Code on the web has none. That page is the board; Sinter ha
 
 ## Install on a computer
 
-1. The mods come with Sinter: follow "Install" in `../README.md` (a clone or a zip). Claude Code reads the mods
+1. The mods come with Sinter. Follow "Install" in `../README.md`. Claude Code reads the mods
    from that folder every time, so keep it.
 2. Those steps run the commands below for the mods, with `python3` in place of `python` on macOS and Linux.
    `"<sinter>"` stands for the folder that holds `sinter.py`, wherever it is; keep the quotes.

@@ -1,0 +1,507 @@
+// Generated from workspace.ts by mods/build/build.mts: edit the .ts and rebuild.
+// Project sessions in Explorer, an editor overview and native terminal tabs.
+// Only locally created terminal handles can be focused, labelled or stopped.
+// The published board is a separate list. Its display keys never launch anything.
+'use strict'
+
+
+
+
+
+const fs                           = require('node:fs')
+const path                             = require('node:path')
+const crypto                               = require('node:crypto')
+const { names, tools, runtime }             = require('./workspaceRuntime.js')
+const { gallery }             = require('./gallery.js')
+const { connections }                 = require('./connections.js')
+
+
+
+
+
+
+
+const prefix = 'sinter.workspace.'
+const message = 'Open one trusted local project folder on Windows to use Sinter Workspace.'
+const failed = 'Cannot read this workspace. Check the project folder and the local Python 3.13 installation.'
+const display = (s        )         => s.replace(/\$\(/g, '＄(')
+const normal = (name        ) => name.normalize('NFKC').trim().toLowerCase().replace(/\s+/gu, ' ')
+const safeLabel = (s        )          =>
+  s.trim().length > 0 && s.length <= 48 && !/[\p{C}\p{Zl}\p{Zp}[\]<>]/u.test(s) && !s.includes('$(')
+
+// Reserve literal labels before numbering duplicates. Row order can change on a board refresh.
+function numbered(rows       )                      {
+  const labels = new Map                (), used = new Set        ()
+  const buckets = new Map               ()
+  for (const row of rows) {
+    const id = normal(display(row.title))
+    used.add(id)
+    if (!buckets.has(id)) buckets.set(id, [])
+    buckets.get(id)?.push(row)
+  }
+  for (const group of buckets.values()) {
+    group.sort((a, b) => a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
+    group.forEach((row, index) => {
+      const base = display(row.title)
+      let label = base
+      if (group.length > 1) {
+        const numbered = base + ' (' + (index + 1) + ' of ' + group.length + ')'
+        label = numbered
+        for (let i = 1; used.has(normal(label)); i++) label = i + '. ' + numbered
+      }
+      used.add(normal(label))
+      labels.set(row.key, label)
+    })
+  }
+  return labels
+}
+
+function tree(board                 , live        , error        , database = false)          {
+  const items          = [
+    { id: 'home', label: 'Workspace', icon: 'layout', action: 'open' },
+    { id: 'new', label: 'New chat', icon: 'add', action: 'new' },
+    { id: 'resume', label: 'Resume a chat', icon: 'history', action: 'resume' },
+  ]
+  if (live.length) items.push({
+    id: 'running', label: 'Open in this window', description: String(live.length), icon: 'terminal', expanded: true,
+    children: live.map(t => ({
+      id: 'terminal-' + t.id, label: t.label, description: t.name, context: 'sinter.live', live: t,
+      icon: t.board ? 'list-tree' : 'terminal',
+    })),
+  })
+  if (!board) {
+    items.push({ id: 'none', label: error || 'No verified board here', icon: 'info', action: 'refresh' })
+    return items
+  }
+  const labels = numbered(board.sessions)
+  for (const [field, title, icon] of [
+    ['needs', database ? 'Recorded requests' : 'Needs you', 'bell'],
+    ['sessions', database ? 'Owner records' : 'Published roles', 'organization'],
+    ['jobs', 'Open jobs', 'tasklist'],
+  ]         ) {
+    const rows = board[field]
+    const group        = {
+      id: field, label: title, icon, expanded: field === (database ? 'jobs' : 'sessions'),
+      description: String(rows.length), children: rows.map(row => ({
+        id: row.key, row, label: labels.get(row.key) || row.ref + '  ' + display(row.title),
+        description: display(row.source + ' · ' + row.state), context: 'sinter.' + field,
+        icon: field === 'sessions' ? (row.state === 'Busy' ? 'pulse' : 'comment') : field === 'needs' ? 'question' : 'circle-outline',
+      })),
+    }
+    items.push(group)
+  }
+  return items
+}
+
+// Use packaged assets only. Folder-supplied HTML and the board's JavaScript never enter this panel.
+function markup(v      , web            , assets        , style = 'workspace.css')         {
+  const url = (name        ) => web.asWebviewUri(v.Uri.joinPath(assets, name)).toString()
+  const tokens                         = {
+    nonce: crypto.randomBytes(24).toString('hex'), styleUri: url(style),
+    scriptUri: url('client.js'), cspSource: web.cspSource,
+  }
+  const html = fs.readFileSync(v.Uri.joinPath(assets, 'index.html').fsPath, 'utf8')
+  return html.replace(/\{\{(nonce|styleUri|scriptUri|cspSource)\}\}/g, (_, key        ) => tokens[key])
+}
+
+function mount(v      , context                     , client         )       {
+  const subscriptions = context.subscriptions
+  const changes = new v.EventEmitter                   ()
+  let folder                    , status                    , token
+  let revision = 0, readNumber = 0, next = 0, closed = false, choosing = false
+  let failure = '', roots          = []
+  let live         = []
+  let watcher                                  , pending
+  let read                             , timer
+  let editor                             , selected                    , panelReady = false
+  let preferSaved = false
+  const isLocal = () => !!status?.local && (!preferSaved || !status.board)
+  const activeBoard = () => (isLocal() ? status?.local : status?.board) || null
+  const unavailable = () => !!status?.linked && !status.local
+  const current = (bound                    )                  =>
+    !closed && bound !== undefined && folder === bound && client.current(bound)
+  const comparison = gallery(v, context, current, markup)
+  const setup = connections(v, context, client, current, markup)
+  async function showConnections()                {
+    const bound = folder
+    if (await ready() && current(bound) && status) setup.show(bound, status.project)
+  }
+  async function compare()                {
+    if (current(folder)) await comparison.show(folder)
+    else void v.window.showWarningMessage(message)
+  }
+  const present = (handle      ) => current(folder) && live.includes(handle) &&
+    v.window.terminals.includes(handle.terminal) && handle.terminal.exitStatus === undefined
+  const knows = (entry       ) => current(folder) && roots.some(item => item === entry || item.children?.includes(entry))
+
+  const provider                             = {
+    onDidChangeTreeData: changes.event,
+    getChildren(entry) {
+      if (!current(folder)) return []
+      if (!entry) return roots
+      return knows(entry) ? entry.children || [] : []
+    },
+    getTreeItem(entry) {
+      if (!knows(entry)) return new v.TreeItem('Unavailable')
+      const collapsible = v.TreeItemCollapsibleState
+      const item = new v.TreeItem(entry.label, entry.children?.length
+        ? (entry.expanded ? collapsible.Expanded : collapsible.Collapsed) : collapsible.None)
+      item.id = entry.id
+      item.description = entry.description
+      item.contextValue = entry.context
+      item.iconPath = new v.ThemeIcon(entry.icon)
+      const row = entry.row
+      if (row) item.tooltip = [entry.label, entry.description, row.detail, activeBoard()?.at].filter(Boolean).join('\n')
+      if (!entry.children) {
+        item.command = entry.action
+          ? { title: entry.label, command: prefix + entry.action }
+          : { title: 'Open', command: prefix + 'select', arguments: [entry] }
+      }
+      return item
+    },
+  }
+  const view = v.window.createTreeView('sinter.sessions', { treeDataProvider: provider, showCollapseAll: true })
+
+  function send()       {
+    if (!editor || !panelReady || !current(folder)) return
+    const snapshot = status ? {
+      version: 1, tools: status.tools, resume: status.resume, board: activeBoard(), live: isLocal(),
+      toggle: !!status.local && !!status.board, unavailable: unavailable(), published: !!status.board,
+    } : null
+    const active = v.window.activeTerminal
+    void editor.webview.postMessage({
+      kind: 'state', revision, folder: path.basename(folder.root), status: snapshot, error: failure, select: selected,
+      terminals: live.filter(present).map(t => ({ id: t.id, label: t.label, name: t.name, active: t.terminal === active })),
+    }).then(undefined, () => undefined)
+    selected = undefined
+  }
+
+  function publish()       {
+    revision++
+    roots = current(folder) ? tree(activeBoard(), live, failure || (status ? '' : 'Checking tools…'), isLocal()) : []
+    view.description = current(folder)
+      ? path.basename(folder.root) + (isLocal() ? ' · Local jobs' : status?.board ? ' · Saved board' : '') : undefined
+    view.message = !roots.length ? message : unavailable() ? 'Local database unavailable. Refresh to retry.' : undefined
+    changes.fire(undefined)
+    send()
+  }
+
+  function detach()       {
+    readNumber++
+    comparison.dispose()
+    setup.dispose()
+    preferSaved = false
+    panelReady = false
+    read?.abort()
+    read = pending = undefined
+    clearTimeout(timer)
+    watcher?.dispose()
+    watcher = undefined
+    folder = status = token = selected = undefined
+    // Do not end an interactive shell because the folder or trust changed.
+    live = []
+    editor?.dispose()
+    editor = undefined
+    roots = []
+    failure = ''
+  }
+
+  function refresh()                {
+    readNumber++
+    const bound = folder
+    if (!current(bound)) {
+      detach()
+      publish()
+      return Promise.resolve()
+    }
+    read?.abort()
+    const guard = new AbortController()
+    read = guard
+    const nextRead = client.read(bound, guard.signal, token).then(data => {
+      if (guard.signal.aborted || read !== guard) return
+      if (!current(bound) || token && token !== data.project) throw new Error()
+      token = data.project
+      const wasLocal = isLocal()
+      status = data
+      if (wasLocal !== isLocal()) selected = undefined
+      failure = ''
+    }).catch(() => {
+      if (guard.signal.aborted || read !== guard) return
+      status = undefined
+      failure = failed
+      selected = undefined
+    }).finally(() => {
+      if (read !== guard) return
+      read = pending = undefined
+      if (!current(bound)) detach()
+      publish()
+    })
+    pending = nextRead
+    return nextRead
+  }
+
+  function schedule()       {
+    clearTimeout(timer)
+    timer = setTimeout(() => { if (!closed) void refresh() }, 350)
+  }
+
+  function connect()       {
+    detach()
+    folder = client.bind()
+    if (folder) {
+      watcher = v.workspace.createFileSystemWatcher(new v.RelativePattern(folder.folder,
+        '.claude/session-roles/{dashboard/board-data.js,sessions.db,sessions.db-journal,sessions.db-wal,sessions.db-shm}'))
+      watcher.onDidChange(schedule)
+      watcher.onDidCreate(schedule)
+      watcher.onDidDelete(schedule)
+      if (view.visible) void refresh()
+    }
+    publish()
+  }
+
+  async function ready()                   {
+    if (!current(folder)) {
+      void v.window.showWarningMessage(message)
+      return false
+    }
+    if (pending || !status) await (pending || refresh())
+    if (!status || pending || !current(folder)) {
+      void v.window.showWarningMessage(failure || message)
+      return false
+    }
+    return true
+  }
+
+  function start(request        )       {
+    if (!current(folder) || !status) return
+    const board = request.tool === 'board' ? request.source ?? 'saved' : undefined
+    if (board) {
+      const prior = live.find(t => t.board === board && present(t))
+      if (prior) return prior.terminal.show()
+    }
+    const id = ++next
+    const name = request.tool === 'board' ? (board === 'live' ? 'Local jobs' : 'Terminal board') : names[request.tool]
+    const original = name + (board ? '' : ' ' + id)
+    let label = original
+    for (let i = 2; live.some(t => normal(t.label) === normal(label)); i++) label = original + ' · ' + i
+    const options = client.terminal(folder, status, request, 'Sinter · ' + original)
+    const terminal = v.window.createTerminal(options)
+    live.push({ terminal, name, label, original, id, board })
+    terminal.show()
+    publish()
+  }
+
+  async function choose(resume         )                {
+    if (choosing) return
+    choosing = true
+    try {
+      if (!await ready() || !current(folder) || !status) return
+      const bound = folder
+      const choices = tools.filter(t => status?.tools[t] && (!resume || status.resume.includes(t))).map((tool      ) => ({
+        label: names[tool], description: display(path.basename(bound.root)), tool,
+      }))
+      if (!choices.length) {
+        void v.window.showWarningMessage('No supported tools found. Check the installation and refresh Sinter.')
+        return
+      }
+      const choice = await v.window.showQuickPick(choices, {
+        title: (resume ? 'Resume a chat' : 'New chat') + ' · ' + display(bound.root),
+        placeHolder: resume
+          ? 'Choose a tool, then check the project in its native conversation picker.'
+          : 'Choose a tool to start in this folder. Joining a Sinter role is separate.',
+      })
+      if (!choice || !choices.includes(choice) || !current(bound)) return
+      // Recheck the project and executable after the asynchronous picker.
+      const check = refresh(), at = readNumber
+      await check
+      if (!current(bound) || readNumber !== at || pending || !status?.tools[choice.tool] ||
+          resume && !status.resume.includes(choice.tool)) {
+        void v.window.showWarningMessage('That chat tool is no longer available here.')
+        return
+      }
+      start({ tool: choice.tool, resume })
+    } finally { choosing = false }
+  }
+
+  async function terminalBoard()                {
+    const bound = folder
+    const requested = status ? isLocal() : undefined
+    if (!await ready() || !current(bound)) return
+    if (requested !== undefined && requested !== isLocal()) {
+      void v.window.showWarningMessage('The board source changed. Check the current view before opening the terminal.')
+      return
+    }
+    if (!activeBoard()) {
+      void v.window.showWarningMessage('No verified board in this project yet.')
+      return
+    }
+    start({ tool: 'board', view: isLocal() ? 'jobs' : 'sessions', source: isLocal() ? 'live' : 'saved' })
+  }
+
+  function side()       {
+    if (!current(folder) || !status?.board) return
+    const setting = v.workspace.getConfiguration('claudeBoard').get('dashboardFolder', '')
+    const where = path.join(folder.root, '.claude', 'session-roles', 'dashboard')
+    if (setting.trim() && path.normalize(setting.trim()).toLowerCase() !== where.toLowerCase()
+      || !fs.existsSync(path.join(where, 'index.html'))) {
+      void v.window.showWarningMessage('The secondary board is missing here or configured for a different folder.')
+      return
+    }
+    void v.commands.executeCommand('claudeBoard.view.focus')
+  }
+
+  function select(entry        )       {
+    if (!entry || !knows(entry)) return
+    if (entry.live && present(entry.live)) entry.live.terminal.show()
+    if (entry.row) open(entry.row.key)
+  }
+
+  async function find()                {
+    if (!await ready() || !current(folder)) return
+    const items = roots.flatMap(item => item.children || []).map(entry => ({
+      label: entry.label, description: entry.description, detail: entry.row ? display(entry.row.detail) : undefined, entry,
+    }))
+    if (!items.length) {
+      void v.window.showInformationMessage('No chats, roles, jobs or requests to search in this project yet.')
+      return
+    }
+    const choice = await v.window.showQuickPick(items, {
+      title: 'Find in Sinter', placeHolder: 'Chat, role, job, request, tool or status', matchOnDescription: true, matchOnDetail: true,
+    })
+    if (choice && items.includes(choice)) select(choice.entry)
+  }
+
+  async function change(entry                   , stop         )                {
+    const item = entry?.live
+    if (!entry || !item || !knows(entry) || !present(item)) return
+    if (stop) {
+      const heading = item.label === item.original ? item.label : item.label + ' (' + item.original + ')'
+      const decision = await v.window.showWarningMessage('End ' + heading + '?', {
+        modal: true, detail: 'This closes its terminal and may interrupt work. It cannot close a Sinter job or release a registered role.',
+      }, 'End terminal')
+      if (decision === 'End terminal' && present(item)) item.terminal.dispose()
+    } else {
+      const valid = (value        ) => safeLabel(value) && !live.some(t =>
+        t !== item && normal(t.label) === normal(value))
+      const label = await v.window.showInputBox({
+        value: item.label, title: 'Label this terminal in Sinter', prompt: 'Applies only to the chat list in this window.',
+        validateInput: s => valid(s) ? undefined : 'Use a unique short name without brackets or control characters.',
+      })
+      if (label && valid(label) && present(item)) {
+        item.label = label.trim()
+        publish()
+      }
+    }
+  }
+
+  function receive(panel                 , input         )       {
+    if (editor !== panel || !current(folder) || !input || typeof input !== 'object' || Array.isArray(input)) return
+    const msg = input
+    if (msg.kind === 'ready') {
+      panelReady = true
+      return send()
+    }
+    if (msg.revision !== revision) return send()
+    switch (msg.kind) {
+      case 'new': case 'resume': void choose(msg.kind === 'resume').catch(problem); break
+      case 'refresh': void refresh(); break
+      case 'board': side(); break
+      case 'terminal': void terminalBoard().catch(problem); break
+      case 'gallery': void compare().catch(problem); break
+      case 'connections': void showConnections().catch(problem); break
+      case 'switch':
+        if (status?.local && status.board) {
+          preferSaved = !preferSaved
+          selected = undefined
+          publish()
+        }
+        break
+      case 'focus': {
+        const target = live.find(t => t.id === msg.id)
+        if (target && present(target)) target.terminal.show()
+        break
+      }
+    }
+  }
+
+  function open(key         )       {
+    if (!current(folder)) {
+      void v.window.showWarningMessage(message)
+      return
+    }
+    selected = key
+    revision++
+    if (!editor) {
+      panelReady = false
+      const assets = v.Uri.joinPath(context.extensionUri, 'resources', 'workspace')
+      const panel = v.window.createWebviewPanel('sinter.workspace', 'Sinter · ' + path.basename(folder.root),
+        v.ViewColumn.One, {
+          enableScripts: true, enableCommandUris: false, enableForms: false, localResourceRoots: [assets],
+          retainContextWhenHidden: true,
+        })
+      editor = panel
+      const subscription = panel.webview.onDidReceiveMessage((input         ) => receive(panel, input))
+      panel.onDidDispose(() => {
+        subscription.dispose()
+        if (editor === panel) {
+          editor = undefined
+          selected = undefined
+          panelReady = false
+        }
+      })
+      try {
+        panel.webview.html = markup(v, panel.webview, assets)
+      } catch (e) {
+        panel.dispose()
+        throw e
+      }
+    } else {
+      editor.reveal(v.ViewColumn.One)
+      send()
+    }
+    if (!status && !pending) void refresh()
+  }
+
+  function problem()       {
+    if (!closed) void v.window.showWarningMessage('Sinter could not open that view or terminal. Check the folder and refresh.')
+  }
+  function register(command        , perform                            )       {
+    subscriptions.push(v.commands.registerCommand(prefix + command, async (entry        ) => {
+      try { await perform(entry) } catch { problem() }
+    }))
+  }
+  register('open', () => open())
+  register('new', () => choose(false))
+  register('resume', () => choose(true))
+  register('refresh', () => refresh())
+  register('board', terminalBoard)
+  register('gallery', compare)
+  register('connections', showConnections)
+  register('find', find)
+  register('select', select)
+  register('end', entry => change(entry, true))
+  register('rename', entry => change(entry, false))
+  subscriptions.push(changes, view,
+    view.onDidChangeVisibility(e => { if (e.visible && current(folder) && !pending) void refresh() }),
+    v.workspace.onDidChangeWorkspaceFolders(connect),
+    v.workspace.onDidGrantWorkspaceTrust(connect),
+    v.window.onDidChangeWindowState(state => { if (state.focused && (view.visible || editor) && folder) schedule() }),
+    v.window.onDidChangeActiveTerminal(() => { if (editor) send() }),
+    v.window.onDidCloseTerminal(terminal => {
+      const ended = live.find(t => t.terminal === terminal)
+      if (!ended) return
+      live = live.filter(t => t !== ended)
+      publish()
+      const code = terminal.exitStatus?.code
+      if (code === 2 || code === 126) void v.window.showWarningMessage(ended.name + ' stopped. Check the project and tool installation.')
+    }),
+    { dispose: () => { closed = true; detach() } })
+  connect()
+}
+
+function activate(v      , context                     )       {
+  if (process.platform === 'win32' && v.env.remoteName === undefined) mount(v, context, runtime(v, context.extensionPath))
+}
+
+
+module.exports = { activate, mount, numbered, markup }

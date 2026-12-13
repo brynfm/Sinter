@@ -6,6 +6,8 @@ __pycache__/
 issues/
 /machine.local.json
 temp/
+# Generated for this checkout by the optional Zed installer. Contains local executable paths.
+/.zed/tasks.json
 private-names.local.txt
 # Owner-only, on this machine alone: a clone holds no private name, person or work detail.
 

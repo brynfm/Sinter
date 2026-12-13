@@ -1,0 +1,167 @@
+/* Native editor roles keep the same hierarchy in user and bundled colour themes. */
+:root {
+  --fg: var(--vscode-editor-foreground, var(--vscode-foreground));
+  --muted: var(--vscode-descriptionForeground, var(--fg));
+  --accent: var(--vscode-textLink-foreground, var(--vscode-focusBorder));
+  --line: var(--vscode-contrastBorder, var(--vscode-widget-border, var(--vscode-panel-border, currentColor)));
+  --panel: var(--vscode-sideBar-background, var(--vscode-editor-background));
+  --hover: var(--vscode-list-hoverBackground, var(--vscode-toolbar-hoverBackground));
+  --warn: var(--vscode-list-warningForeground, var(--vscode-editorWarning-foreground, var(--fg)));
+  --pad: clamp(14px, 3vw, 36px);
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body, h1, h2, h3, h4, p { margin: 0 }
+body {
+  background: var(--vscode-editor-background);
+  color: var(--fg);
+  font: var(--vscode-font-weight, 400) var(--vscode-font-size, 13px)/1.45 var(--vscode-font-family, system-ui);
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+button, input { font: inherit; color: inherit; min-width: 0 }
+button {
+  cursor: pointer; padding: 5px 10px; display: inline-flex; align-items: center; justify-content: center;
+  gap: 7px; min-height: 30px; background: transparent; border: 1px solid var(--vscode-contrastBorder, transparent);
+  border-radius: 4px; text-align: start;
+}
+button:disabled { color: var(--vscode-disabledForeground, var(--muted)); cursor: default }
+button:hover:enabled { background: var(--hover); color: var(--vscode-list-hoverForeground, var(--fg)) }
+:focus-visible { outline: 2px solid var(--vscode-focusBorder, currentColor); outline-offset: -2px }
+svg { flex: none; width: 16px; height: 16px; stroke: currentColor; stroke-width: 1.7; fill: none; stroke-linejoin: round; stroke-linecap: round }
+main { max-width: 1300px; margin-inline: auto; padding: 18px var(--pad) 10px; height: 100dvh; display: flex; flex-direction: column }
+header, .line, .actions, #terminals, .publication, .filters, #sections, .foot, .identity, .detail-head {
+  display: flex; align-items: center; gap: 8px;
+}
+header, .line, .filters, .publication, .foot { justify-content: space-between; flex-wrap: wrap }
+header { padding-bottom: 14px; border-bottom: 1px solid var(--line) }
+.project { flex: 1 1 145px; min-width: 0 }
+.caption, h4 { color: var(--muted); font-size: .87em; font-weight: 600; text-transform: uppercase; letter-spacing: .08em }
+h1 { font-size: 1.85em; letter-spacing: -.035em; line-height: 1.25; margin-top: 2px; font-weight: 600 }
+h2 { font-size: 1.14em; font-weight: 600; letter-spacing: -.015em }
+h3 { font-size: 1.42em; font-weight: 600; line-height: 1.3; letter-spacing: -.02em; margin: 8px 0 }
+.actions { gap: 5px; flex-wrap: wrap }
+header .actions button { padding: 5px 8px }
+#refresh { padding: 6px }
+#new, #resume { font-weight: 600; padding-inline: 13px }
+#new:enabled {
+  background: var(--vscode-button-background); color: var(--vscode-button-foreground);
+  border-color: var(--vscode-contrastBorder, var(--vscode-button-border, transparent));
+}
+#new:hover:enabled { background: var(--vscode-button-hoverBackground, var(--vscode-button-background)) }
+#resume:enabled { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground) }
+#resume:hover:enabled { background: var(--vscode-button-secondaryHoverBackground, var(--hover)) }
+#error { margin-top: 12px; color: var(--vscode-errorForeground); border-left: 3px solid; padding-left: 10px }
+.open { padding: 14px 0 16px; border-bottom: 1px solid var(--line) }
+#terminals { gap: 6px; overflow: auto; padding: 4px 0; margin-top: 5px }
+#terminals button { flex: none; max-width: 100%; background: var(--panel); border-color: var(--line); padding: 6px 12px }
+#terminals button:hover { background: var(--hover) }
+#terminals bdi { white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+#terminals [aria-current] { border-color: var(--vscode-focusBorder, currentColor); box-shadow: inset 0 -2px var(--accent) }
+#terminals [aria-current] svg, .ref, .kicker { color: var(--accent) }
+.muted, #tools, #published, .foot, .empty, #empty { color: var(--muted); font-size: .94em }
+#tools { margin-top: 5px }
+.publication { margin: 17px 0 10px; gap: 4px 12px }
+.stamp { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 10px; font-variant-numeric: tabular-nums }
+#age { color: var(--warn); font-weight: 600; white-space: nowrap }
+#empty, .empty { padding: 18px 12px }
+#empty { background: var(--panel); border: 1px solid var(--line); border-radius: 5px }
+#snapshot { display: flex; flex-direction: column; min-height: 225px; flex: 1 }
+.filters { gap: 9px; margin-bottom: 10px }
+#sections { gap: 4px }
+#sections button { font-weight: 500; gap: 6px; padding: 6px 9px }
+#sections span { font-variant-numeric: tabular-nums; font-size: .94em }
+#sections b { font-weight: inherit }
+#switch { font-size: .92em; padding: 3px 7px }
+#notice { margin: 0 0 10px }
+#sections button[aria-pressed=true] {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+  box-shadow: inset 0 -2px var(--vscode-focusBorder); font-weight: 600;
+}
+#sections #needs.attention:not([aria-pressed=true]) { color: var(--warn); font-weight: 600 }
+.search { position: relative; flex: 1 1 164px; max-width: 320px }
+.search svg { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); color: var(--vscode-input-foreground); pointer-events: none }
+input {
+  padding: 6px 8px 6px 33px; width: 100%; border-radius: 4px; background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground); border: 1px solid var(--vscode-contrastBorder, var(--vscode-input-border, var(--line)));
+}
+input::placeholder { color: var(--vscode-input-placeholderForeground, var(--muted)) }
+.panes {
+  display: grid; grid-template-columns: minmax(0, 42fr) minmax(0, 58fr); flex: 1; min-height: 180px;
+  border: 1px solid var(--line); border-radius: 6px; overflow: hidden;
+}
+#results, #detail { overflow: auto; overscroll-behavior: contain; scrollbar-width: thin }
+#results { background: var(--panel); border-right: 1px solid var(--line); padding-block: 4px }
+#results:has(.empty) { grid-column: 1 / -1; border: 0 }
+.item, .linked { width: 100%; justify-content: space-between; border-radius: 0; padding: 9px 14px }
+.row-text { min-width: 0; display: grid; gap: 2px }
+.identity { min-width: 0; font-weight: 600 }
+.identity bdi, .row-text .muted { text-overflow: ellipsis; white-space: nowrap; overflow: hidden }
+.row-text .muted { display: block }
+.ref { flex: none; max-width: 45%; font: .93em var(--vscode-editor-font-family, monospace); overflow-wrap: anywhere }
+.item svg, .linked svg { color: var(--muted); width: 14px }
+.item[aria-current] {
+  color: var(--vscode-list-activeSelectionForeground); background: var(--vscode-list-activeSelectionBackground);
+  box-shadow: inset 3px 0 var(--vscode-focusBorder);
+}
+.item[aria-current] :is(.muted, svg, .ref), :is(.item, .linked):hover :is(.muted, svg, .ref) { color: inherit }
+#detail { padding: clamp(14px, 2vw, 24px) }
+.detail-head { flex-wrap: wrap }
+.kicker { font-weight: 500 }
+.back { padding: 3px 8px; min-height: 26px; border-color: var(--line) }
+.mobile { display: none }
+.description { line-height: 1.6 }
+h4 { margin: 21px 0 3px; padding-bottom: 6px; border-bottom: 1px solid var(--line) }
+.linked { padding: 8px 4px; border-bottom-color: var(--line) }
+.linked .identity { align-items: baseline }
+.linked .identity bdi { white-space: normal }
+.foot { font-size: .9em; padding-top: 7px }
+#matches:empty { display: none }
+#matches:not(:empty) + .shortcuts { display: none }
+@media (max-width: 780px) { .shortcuts { display: none } }
+@media (max-height: 760px) {
+  main { padding-block: 10px 6px }
+  .open { padding-block: 9px }
+  header { padding-bottom: 9px }
+  .publication { margin-block: 10px 7px }
+  #terminals { margin-top: 2px }
+  #tools { margin-top: 2px }
+  .caption { display: none }
+  h1 { font-size: 1.55em }
+}
+@media (max-width: 699px) {
+  main { padding: 10px 12px }
+  #snapshot.reading :is(#results, .filters, .foot), #snapshot:not(.reading) #detail { display: none }
+  .mobile { display: inline-flex }
+  .panes { grid-template-columns: minmax(0, 1fr) }
+  #results { border: 0 }
+  .search { max-width: none }
+  .foot { gap: 5px }
+  .open { padding-block: 10px }
+  .publication { margin-block: 12px 8px }
+  #sections { width: 100% }
+  #sections button { flex: 1 1 auto; padding-inline: 3px }
+  #sections svg { display: none }
+  .actions, #sections { gap: 3px }
+  #new, #resume { padding-inline: 9px }
+}
+@media (max-width: 520px) {
+  header .actions button:not(#refresh) svg { display: none }
+}
+@media (max-width: 410px) {
+  header .actions { gap: 2px; justify-content: space-between; width: 100% }
+  header .actions button { padding-inline: 2px; font-size: .94em }
+  #refresh { padding-inline: 4px }
+  .caption { display: none }
+  .project { flex-basis: 100% }
+  .line h2 { font-size: 1em }
+  .line .actions { flex: 1 0 100% }
+  .line button { flex: 1 }
+  #new, #resume { padding-inline: 6px }
+  #sections button { font-size: .96em; gap: 3px }
+}
+@media (forced-colors: active) {
+  svg { color: ButtonText !important }
+  [aria-current], button[aria-pressed=true] { outline: 2px solid Highlight; outline-offset: -3px }
+}

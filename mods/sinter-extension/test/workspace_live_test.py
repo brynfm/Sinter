@@ -1,0 +1,295 @@
+"""Synthetic schema-20 fixtures only. No installed Sinter or session code."""
+from contextlib import closing
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import stat
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "workspace"))
+from board_viewer import live, snapshot
+import start
+
+
+SCHEMA = """
+PRAGMA user_version=20;
+CREATE TABLE sessions(id INTEGER PRIMARY KEY, conversation_id TEXT UNIQUE, name TEXT, cwd TEXT, has_file INTEGER);
+CREATE TABLE jobs(id INTEGER PRIMARY KEY, owner INTEGER, title TEXT, text TEXT, stage TEXT, current INTEGER,
+                  set_aside TEXT, closed_at TEXT, origin TEXT, cleared_at TEXT,
+                  plan_file TEXT, plan_done INTEGER, plan_total INTEGER);
+CREATE TABLE job_after(job INTEGER, after INTEGER, PRIMARY KEY(job, after));
+CREATE TABLE asks(session INTEGER, id INTEGER, run TEXT, why TEXT, turn INTEGER, at_pc INTEGER,
+                  later INTEGER, blocks INTEGER, detail TEXT, PRIMARY KEY(session,id));
+CREATE TABLE ask_answers(session INTEGER, id INTEGER, text TEXT, PRIMARY KEY(session,id));
+CREATE TABLE relayed_answers(id INTEGER PRIMARY KEY);
+INSERT INTO jobs VALUES
+ (3,1,'Draft review','PRIVATE job body','build',1,NULL,NULL,'queued',NULL,'PRIVATE/path',2,7),
+ (4,2,'PRIVATE closed','','review',0,NULL,'done','request',NULL,NULL,NULL,NULL),
+ (5,2,'PRIVATE external','','review',0,NULL,NULL,'external',NULL,NULL,NULL,NULL);
+INSERT INTO job_after VALUES (3,4);
+INSERT INTO asks VALUES
+ (1,6,'','Which draft?',0,0,1,3,'PRIVATE choices'),
+ (2,6,'PRIVATE command','PRIVATE reason',0,0,0,NULL,''),
+ (2,7,'','PRIVATE answered',0,0,0,NULL,'');
+INSERT INTO ask_answers VALUES (2,7,'PRIVATE answer');
+"""
+
+
+class Live(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.root = self.base / "Team #1 & 2"
+        self.db = self.root / ".claude/session-roles/sessions.db"
+        self.db.parent.mkdir(parents=True)
+        with closing(sqlite3.connect(self.db)) as db:
+            db.executescript(SCHEMA)
+            db.executemany("INSERT INTO sessions VALUES (?,?,?,?,1)", [
+                (1, "PRIVATE-id-1", "Review", str(self.root)),
+                (2, "PRIVATE-id-2", "Design", str(self.root))])
+            db.commit()
+        self.pin = live.binding(self.root)
+
+    def change(self, sql):
+        with closing(sqlite3.connect(self.db)) as db:
+            db.executescript(sql)
+
+    def read(self, links="all"):
+        return live.read(self.root, links=links, expected=self.pin)
+
+    def refused(self):
+        with self.assertRaises(snapshot.Unavailable) as result:
+            self.read()
+        self.assertNotIn(str(self.base), str(result.exception))
+
+    def test_only_live_rows_and_no_disk_changes(self):
+        saved = self.db.parent / "dashboard/board-data.js"
+        saved.parent.mkdir()
+        stale = dict(project=str(self.root), projectName="PRIVATE saved", generatedAt="2020-03-01T10:00:00Z",
+                     sessions=[dict(id="old", name="PRIVATE old", asks=[dict(id=23, run="", why="PRIVATE ask")])],
+                     askSummary={"open": 1})
+        saved.write_text("window.__BOARD__=" + json.dumps({"board": stale}) + ";", encoding="ascii")
+        self.assertEqual(snapshot.reader(self.root)()["needs"][0]["ref"], "a23")
+
+        def disk():
+            return [(p, p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None)
+                    for p in sorted(self.root.rglob("*"))]
+        before = disk()
+        with patch.object(snapshot, "reader", side_effect=AssertionError):
+            result = self.read()
+            plain = self.read(False)
+        self.assertEqual(before, disk())
+        self.assertNotIn("PRIVATE", json.dumps(result))
+        self.assertNotIn(str(self.root), str(result))
+        self.assertNotIn("jobOwners", plain)
+        self.assertEqual([s["title"] for s in result["sessions"]], ["Review", "Design"])
+        self.assertTrue(all(s["state"] == "Unknown" for s in result["sessions"]))
+        job, = result["jobs"]
+        self.assertEqual((job["ref"], job["state"], job["detail"]), ("j3", "Current", "Build · Plan 2/7"))
+        self.assertEqual(result["jobOwners"], {"j3": result["sessions"][0]["key"]})
+        self.assertEqual(result["open"], 2)
+        question, command = result["needs"]
+        self.assertEqual(question["state"], "Later")
+        self.assertEqual(command["title"], "Command request")
+        self.assertEqual(result["requestJobs"], {question["key"]: "j3"})
+
+    def test_untrusted_text_never_becomes_a_label(self):
+        self.change("""UPDATE sessions SET name='PRIVATE_ACCOUNT_TOKEN' WHERE id=1;
+                       UPDATE sessions SET name='PRIVATE-id-1' WHERE id=2;
+                       UPDATE jobs SET title='PRIVATE run command', plan_done=80;
+                       UPDATE asks SET why='PRIVATE response', at_pc=1;""")
+        result = self.read()
+        self.assertNotIn("PRIVATE", str(result))
+        self.assertEqual(result["jobs"][0]["detail"], "Build")
+        self.assertEqual(result["needs"][0]["state"], "At PC")
+
+    def test_terminal_menu_does_not_switch_its_displayed_source_while_waiting(self):
+        token = start.identity(self.root)
+        for initial, replacement in ((self.pin, None), (None, self.pin), (self.pin, "e" * 64)):
+            current = [initial]
+            def choose(prompt):
+                if current[0] == initial:
+                    current[0] = replacement
+                    return "j"
+                return "q"
+            with patch.object(start, "linked_pin", side_effect=lambda *_: current[0]), \
+                 patch.object(start, "interactive", return_value=True), \
+                 patch.object(start, "capabilities", return_value=(dict.fromkeys(start.LABELS, False), [])), \
+                 patch("builtins.input", side_effect=choose), patch("builtins.print"), \
+                 patch.object(start.cli, "main") as opened:
+                self.assertEqual(start.menu(self.root, token), 0)
+                opened.assert_not_called()
+
+    def test_installer_checks_existing_identity_before_opening_an_image(self):
+        with patch.object(Path, "cwd", return_value=self.root), patch.object(live, "_image") as reading:
+            with self.assertRaises(ValueError):
+                start.main(["database-binding", "--expected", "0" * 64])
+            reading.assert_not_called()
+
+    @unittest.skipUnless(os.name == "nt", "Windows installer link")
+    def test_local_view_needs_an_independent_link_and_never_mixes_rows(self):
+        token = start.identity(self.root)
+        home = self.base / "Home"
+        path = home / "AppData/Local/sinter/workspace/links" / (token + ".sha256")
+        with patch.object(start.tools, "_folders", return_value=(home, home, home)), \
+             patch.object(start.tools, "discover", return_value={}):
+            with patch.object(live, "read", side_effect=AssertionError):
+                empty = start.status(self.root, token)
+                self.assertFalse(empty["linked"])
+                self.assertIsNone(empty["local"])
+            path.parent.mkdir(parents=True)
+            path.write_text(self.pin, encoding="ascii")
+            data = start.status(self.root, token)
+            self.assertTrue(data["linked"])
+            self.assertIsNone(data["board"])
+            self.assertEqual(data["local"]["jobs"][0]["title"], "Draft review")
+            self.assertNotIn("PRIVATE", json.dumps(data))
+            self.assertNotIn(self.pin, json.dumps(data))
+            self.change("UPDATE jobs SET title='C:/sensitive/folder';")
+            result = start.status(self.root, token)
+            self.assertNotIn("sensitive", json.dumps(result))
+            self.assertEqual(result["local"]["jobs"][0]["title"], "Open job")
+            self.change("UPDATE jobs SET closed_at='now' WHERE id=3")
+            self.assertEqual(start.status(self.root, token)["local"]["jobs"], [])
+            path.write_text("f" * 64, encoding="ascii")
+            self.assertIsNone(start.status(self.root, token)["local"])
+            path.write_text(self.pin + "\nextra", encoding="ascii")
+            self.assertIsNone(start.status(self.root, token)["local"])
+            with self.assertRaises(snapshot.Unavailable):
+                start.live_reader(self.root, token, "all")()
+            self.assertEqual(path.read_text(encoding="ascii"), self.pin + "\nextra")
+
+    def test_uncleared_and_placeholder_owner(self):
+        self.change("""INSERT INTO sessions VALUES (3,'PRIVATE-id-3',NULL,'',0);
+                       UPDATE jobs SET owner=3, cleared_at='published', set_aside='PRIVATE reason' WHERE id=5""")
+        result = self.read()
+        self.assertEqual(len(result["sessions"]), 2)
+        self.assertEqual(result["jobs"][1]["state"], "Set aside")
+        self.assertNotIn("j5", result["jobOwners"])
+        self.assertNotIn("PRIVATE", str(result))
+
+    def test_fresh_answers_reopen_and_hold(self):
+        self.assertEqual(self.read()["open"], 2)
+        self.change("INSERT INTO ask_answers VALUES (1,6,'PRIVATE'); UPDATE jobs SET closed_at=NULL WHERE id=4;")
+        result = self.read()
+        self.assertEqual(result["open"], 1)
+        self.assertEqual(result["needs"][0]["source"], "Design")
+        self.assertEqual([job["state"] for job in result["jobs"]], ["Held", "Review"])
+        self.change("UPDATE jobs SET closed_at='done' WHERE id=3; DELETE FROM ask_answers WHERE id=6;"
+                    "UPDATE asks SET turn=2,later=0 WHERE session=1;")
+        result = self.read()
+        self.assertEqual(result["needs"][0]["state"], "At PC")
+        self.assertEqual(result["requestJobs"], {})
+        self.assertEqual([job["ref"] for job in result["jobs"]], ["j4"])
+
+    def test_no_unbound_first_read_or_replaced_file(self):
+        with self.assertRaises(snapshot.Unavailable):
+            live.read(self.root)
+        copy = self.db.with_suffix(".copy")
+        shutil.copyfile(self.db, copy)
+        self.db.rename(self.db.with_suffix(".old"))
+        copy.rename(self.db)
+        self.refused()
+
+    def test_root_replaced_even_when_same_db_moves_back(self):
+        old = self.base / "old"
+        self.root.rename(old)
+        self.root.mkdir()
+        (old / ".claude").rename(self.root / ".claude")
+        self.refused()
+
+    def test_other_project_and_missing_root_evidence(self):
+        other = self.base / "other"
+        shutil.copytree(self.root, other)
+        with self.assertRaises(snapshot.Unavailable):
+            live.read(other, expected=self.pin)
+        with self.assertRaises(snapshot.Unavailable):
+            live.read(other, expected=live.binding(other))
+        self.change("UPDATE sessions SET cwd=''")
+        self.refused()
+
+    def test_invalid_image_and_wal_header(self):
+        image = self.db.read_bytes()
+        for bad in (bytes(len(image)), image[:18] + b"\x02\x02" + image[20:]):
+            self.db.write_bytes(bad)
+            self.refused()
+            self.assertEqual(self.db.read_bytes(), bad)
+            self.assertEqual(list(self.db.parent.iterdir()), [self.db])
+
+    def test_malformed_links_and_unknown_schema(self):
+        self.change("PRAGMA user_version=19")
+        self.refused()
+        self.change("PRAGMA user_version=20; UPDATE jobs SET owner=77 WHERE id=3")
+        self.refused()
+        self.change("UPDATE jobs SET owner=1 WHERE id=3; DROP TABLE asks; CREATE VIEW asks AS SELECT * FROM jobs")
+        self.refused()
+
+    def test_reject_sidecars_and_missing_file(self):
+        for suffix in ("-journal", "-wal", "-shm"):
+            sidecar = self.db.with_name(self.db.name + suffix)
+            sidecar.touch()
+            self.refused()
+            sidecar.unlink()
+        self.db.unlink()
+        self.refused()
+        self.assertFalse(self.db.exists())
+
+    def test_link_metadata_even_without_windows_link_privilege(self):
+        original = Path.lstat
+        for path, field, value in [
+            (self.db, "st_nlink", 2),
+            (self.db, "st_mode", stat.S_IFLNK),
+            (self.db, "st_file_attributes", stat.FILE_ATTRIBUTE_REPARSE_POINT),
+            (self.db.parent, "st_file_attributes", stat.FILE_ATTRIBUTE_REPARSE_POINT),
+        ]:
+            def altered(p):
+                meta = original(p)
+                if p != path:
+                    return meta
+                fake = SimpleNamespace()
+                for key in ("st_mode", "st_nlink", "st_size", "st_mtime_ns", "st_ctime_ns",
+                            "st_ino", "st_dev", "st_file_attributes", "st_birthtime_ns"):
+                    if hasattr(meta, key):
+                        setattr(fake, key, getattr(meta, key))
+                setattr(fake, field, value)
+                return fake
+            with self.subTest(path=path, field=field), patch.object(Path, "lstat", altered):
+                self.refused()
+
+    @unittest.skipUnless(os.name == "posix", "Real link fixture requires POSIX")
+    def test_links_even_to_original_file(self):
+        second = self.base / "second"
+        os.link(self.db, second)
+        self.refused()
+        second.unlink()
+        moved = self.base / "moved"
+        self.db.rename(moved)
+        self.db.symlink_to(moved)
+        self.refused()
+
+    def test_bounds_and_changes_during_projection(self):
+        with patch.object(live, "_MAX_BYTES", 1024):
+            self.refused()
+        with patch.object(live, "_SECONDS", 0):
+            self.refused()
+        with patch.object(live, "_LIMIT", 1):
+            self.refused()
+        project = live.projection.project
+
+        def mutate(*args, **kwargs):
+            self.change("UPDATE jobs SET plan_done=6 WHERE id=3")
+            return project(*args, **kwargs)
+        with patch.object(live.projection, "project", mutate):
+            self.refused()
+        self.assertIn("Plan 6/7", self.read()["jobs"][0]["detail"])
+
+
+if __name__ == "__main__":
+    unittest.main()

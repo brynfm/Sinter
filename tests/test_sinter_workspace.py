@@ -1,0 +1,155 @@
+"""Only temporary project and installation roots. No settings, account or agent reads."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parents[1]
+SPEC = importlib.util.spec_from_file_location("test_setup_workspace", HERE / "scripts/sinter_workspace.py")
+setup = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(setup)
+
+
+@unittest.skipUnless(os.name == "nt", "Windows local tasks")
+class Installer(unittest.TestCase):
+    def setUp(self):
+        trial = TemporaryDirectory(dir=Path(__file__).resolve().parent)
+        self.addCleanup(trial.cleanup)
+        root = Path(trial.name)
+        self.project = root / "My project"
+        self.project.mkdir()
+        (self.project / ".git").mkdir()
+        self.install = root / "Local"
+        self.install.mkdir()
+        self.shell = root / "powershell.exe"
+        self.shell.write_bytes(b"placeholder")
+        self.tasks = self.project / ".zed/tasks.json"
+
+    def run_setup(self, mode):
+        return setup.configure(self.project, self.install, self.shell, mode)
+
+    def test_no_changes_until_apply_and_project_bound_install_is_idempotent(self):
+        before = self.run_setup("plan")
+        self.assertFalse(self.tasks.parent.exists())
+        self.assertFalse(list(self.install.iterdir()))
+        with self.assertRaises((OSError, ValueError)):
+            self.run_setup("verify")
+        active = self.run_setup("apply")
+        self.assertEqual(active, before)
+        self.assertEqual(active, self.run_setup("verify"))
+        self.assertTrue(active.is_relative_to(self.install))
+        self.assertEqual(active.read_bytes(), (setup.SOURCE / "start.py").read_bytes())
+        rows = json.loads(self.tasks.read_bytes())
+        self.assertEqual(len(rows), 12)
+        self.assertTrue(all(str(active) in row['command'] and row['save']=='none' for row in rows))
+        self.assertTrue(all(row['cwd']=='$ZED_WORKTREE_ROOT' for row in rows))
+        mark = self.tasks.stat().st_mtime_ns
+        self.assertEqual(active, self.run_setup("apply"))
+        self.assertEqual(mark, self.tasks.stat().st_mtime_ns)
+        other = self.project.parent / "Elsewhere"
+        other.mkdir()
+        self.assertNotEqual(setup.binding(other), setup.binding(self.project))
+
+    def test_does_not_modify_alien_tasks_or_install_over_a_mismatch(self):
+        self.tasks.parent.mkdir()
+        self.tasks.write_bytes(b" // user's own tasks\n[]")
+        with self.assertRaises((OSError, ValueError)):
+            self.run_setup("apply")
+        self.assertEqual(self.tasks.read_bytes(), b" // user's own tasks\n[]")
+        self.assertFalse(list(self.install.iterdir()))
+
+    def test_altered_runtime_is_unavailable_and_never_repaired_in_place(self):
+        active = self.run_setup("apply")
+        (active.parent / "tools.py").write_bytes(b"edited")
+        for mode in ("apply", "verify"):
+            with self.assertRaises((OSError, ValueError)):
+                self.run_setup(mode)
+        self.assertEqual((active.parent / "tools.py").read_bytes(), b"edited")
+
+    def test_requires_exact_project_and_local_separate_installation(self):
+        with self.assertRaises((OSError, ValueError)):
+            setup.configure(self.project.parent, self.install, self.shell, "apply")
+        with self.assertRaises((OSError, ValueError)):
+            setup.configure(self.project, self.project, self.shell, "apply")
+        self.assertFalse(self.tasks.exists())
+        self.assertFalse(list(self.install.iterdir()))
+
+    def test_exact_generated_upgrade_and_conflicting_local_edit(self):
+        with patch.object(setup, "FILES", setup.LEGACY):
+            prior = self.run_setup("apply")
+        previous = self.tasks.read_bytes()
+        with self.assertRaises(ValueError):
+            self.run_setup("apply")
+        with self.assertRaises(ValueError):
+            self.run_setup("verify")
+        def upgrade(mode):
+            return setup.configure(self.project, self.install, self.shell, mode, upgrade=True)
+        candidate = upgrade("plan")
+        self.assertNotEqual(candidate, prior)
+        self.assertEqual(self.tasks.read_bytes(), previous)
+        self.tasks.write_bytes(previous + b" ")
+        with self.assertRaises(ValueError):
+            upgrade("apply")
+        self.assertEqual(self.tasks.read_bytes(), previous + b" ")
+        self.tasks.write_bytes(previous)
+        self.assertEqual(upgrade("apply"), candidate)
+        self.assertEqual(self.run_setup("verify"), candidate)
+        self.assertTrue(prior.is_file())
+        self.assertNotEqual(self.tasks.read_bytes(), previous)
+        backups = list((self.install / "sinter/workspace/recovery").glob("*.json"))
+        self.assertEqual([p.read_bytes() for p in backups], [previous])
+
+    def test_accepts_a_verified_intermediate_database_runtime(self):
+        with patch.object(setup, "FILES", setup.WITH_DATABASE):
+            prior = self.run_setup("apply")
+        current = setup.configure(self.project, self.install, self.shell, "apply", upgrade=True)
+        self.assertNotEqual(prior, current)
+        self.assertEqual(current, self.run_setup("verify"))
+
+    def test_edited_previous_runtime_cannot_authorize_an_upgrade(self):
+        with patch.object(setup, "FILES", setup.LEGACY):
+            prior = self.run_setup("apply")
+        before = self.tasks.read_bytes()
+        prior.write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            setup.configure(self.project, self.install, self.shell, "apply", upgrade=True)
+        self.assertEqual(before, self.tasks.read_bytes())
+
+    def test_link_is_separate_from_an_install_and_refuses_a_changed_database(self):
+        token = setup.binding(self.project)
+        path = self.install / "sinter/workspace/links" / (token + ".sha256")
+        self.run_setup("apply")
+        self.assertFalse(path.exists())
+        original = setup.binding
+        def linked(mode):
+            return setup.configure(self.project, self.install, self.shell, mode, link=True)
+        with self.assertRaises(ValueError):
+            linked("apply")
+        self.assertFalse(path.exists())
+        for digit in ("a", "b"):
+            def inspect(p, database=False, *, expected=None):
+                if not database:
+                    return original(p)
+                if digit == "b":
+                    self.assertEqual(expected, "a" * 64)
+                    raise ValueError
+                return digit * 64
+            with patch.object(setup, "binding", side_effect=inspect):
+                if digit == "a":
+                    linked("plan")
+                    self.assertFalse(path.exists())
+                    linked("apply")
+                    linked("verify")
+                else:
+                    for mode in ("apply", "verify"):
+                        with self.assertRaises(ValueError):
+                            linked(mode)
+                self.assertEqual(path.read_bytes(), b"a" * 64)
+
+
+if __name__ == "__main__":
+    unittest.main()

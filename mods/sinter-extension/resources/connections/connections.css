@@ -1,0 +1,112 @@
+/* Workspace theme roles. Controls show project intent only. */
+:root {
+  --fg: var(--vscode-editor-foreground, var(--vscode-foreground));
+  --muted: var(--vscode-descriptionForeground, var(--fg));
+  --accent: var(--vscode-textLink-foreground, var(--vscode-focusBorder));
+  --line: var(--vscode-contrastBorder, var(--vscode-widget-border, var(--vscode-panel-border, currentColor)));
+  --panel: var(--vscode-sideBar-background, var(--vscode-editor-background));
+  --hover: var(--vscode-toolbar-hoverBackground, var(--vscode-list-hoverBackground));
+  --columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(7.5em, 1fr) 7.8em 6.4em;
+  --pad: clamp(12px, 2vw, 22px);
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body, h1, h2, p { margin: 0 }
+body {
+  padding: 0; color: var(--fg); background: var(--vscode-editor-background); overflow-wrap: anywhere;
+  font: var(--vscode-font-weight, 400) var(--vscode-font-size, 13px)/1.45 var(--vscode-font-family, system-ui);
+}
+main { max-width: 1120px; margin: auto; padding: 18px clamp(14px, 3vw, 36px) }
+header, button, #services, .status { display: flex; align-items: center }
+header { justify-content: space-between; gap: 12px; padding-bottom: 16px }
+header div { min-width: 0 }
+h1 { font-size: 1.85em; line-height: 1.25; font-weight: 600; letter-spacing: -.03em; margin-top: 2px }
+h2 { font-size: 1.05em; line-height: 1.32; font-weight: 600; letter-spacing: -.01em }
+.caption { font-size: .87em; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--muted) }
+button {
+  font: inherit; font-weight: 500; color: inherit; gap: 7px;
+  min-height: 32px; justify-content: center; padding: 5px 10px;
+  background: transparent; border: 1px solid var(--vscode-contrastBorder, transparent); border-radius: 4px; cursor: pointer;
+}
+button:hover:enabled { background: var(--hover) }
+button:disabled, [aria-disabled=true] { cursor: default; color: var(--vscode-disabledForeground, var(--muted)) }
+:focus-visible { outline: 2px solid var(--vscode-focusBorder, currentColor); outline-offset: 1px }
+svg { width: 17px; height: 17px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round }
+#refresh { flex: none; border-color: var(--line) }
+#services { gap: 4px; border-bottom: 1px solid var(--line); padding-bottom: 8px }
+#services button { padding-inline: 14px; min-height: 36px }
+#services [aria-pressed=true], .want[aria-pressed=true] {
+  color: var(--vscode-list-activeSelectionForeground, var(--fg));
+  background: var(--vscode-list-activeSelectionBackground, var(--panel));
+  font-weight: 600;
+}
+#services [aria-pressed=true] { box-shadow: inset 0 -2px var(--vscode-focusBorder) }
+#plan { margin-block: 15px; display: flex; align-items: baseline; gap: 4px 12px; font-size: .98em }
+#plan strong { color: var(--accent); flex: none; font-weight: 600 }
+#notice { color: var(--muted); margin-block: 12px }
+#matrix { border: 1px solid var(--line); border-radius: 6px; overflow: hidden }
+.columns, .row { display: grid; grid-template-columns: var(--columns); padding-inline: var(--pad); align-items: center; column-gap: 12px }
+.columns { padding-block: 9px; background: var(--panel); font-weight: 600; color: var(--muted); font-size: inherit }
+.columns span { font-size: .92em }
+.columns span:nth-last-child(-n+2) { text-align: center }
+article { border-top: 1px solid var(--line) }
+article:has(.disclose[aria-expanded=true]) { box-shadow: inset 3px 0 var(--vscode-focusBorder); background: var(--panel) }
+.row { padding-block: 14px }
+.muted { display: block; color: var(--muted); font-size: .94em; margin-top: 3px }
+.field { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+.status { gap: 6px }
+.status.verified { font-weight: 600 }
+.status.verified::before { content: '✓'; color: var(--accent); font-weight: bold }
+.want { border-color: var(--line); gap: 6px; padding-inline: 5px; white-space: nowrap }
+.want[aria-pressed=true] { border-color: var(--vscode-focusBorder, currentColor) }
+.want::before { content: '+'; font-size: 1.2em; line-height: 1 }
+.want[aria-pressed=true]::before { content: '✓'; font-size: 1em }
+.disclose { padding-inline: 4px; gap: 9px }
+.disclose::after {
+  content: ''; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+.disclose[aria-expanded=true]::after { transform: translateY(1px) rotate(225deg) }
+.details { padding: 0 var(--pad) 14px; line-height: 1.55 }
+.details p, .details li { max-width: 78ch; white-space: pre-wrap }
+ol { margin: 8px 0 0; padding-left: 1.6em }
+li + li { margin-top: 4px }
+.guide { color: var(--accent); padding-inline: 6px; margin: 6px 0 0 -6px }
+.guide::after { content: '↗' }
+#key { margin-top: 12px; font-size: .94em; color: var(--muted) }
+#key strong { font-weight: 600 }
+@media (max-width: 760px) {
+  main { padding: 12px }
+  h1 { font-size: 1.55em }
+  #plan { display: grid; margin-block: 10px }
+  .columns { display: none }
+  article:first-child { border-top: 0 }
+  .row { grid-template-columns: 1fr auto auto; gap: 6px 12px; padding-block: 11px }
+  .tool { grid-area: 1 / 1 }
+  .want { grid-area: 1 / 2; min-width: 7.25em }
+  .disclose { grid-area: 1 / 3 }
+  .support { grid-area: 2 / 1 / 3 / -1 }
+  .support .muted { display: inline }
+  .support .muted::before { content: ' · ' }
+  .status { grid-area: 3 / 1 / 4 / -1 }
+  .field { position: static; width: auto; height: auto; clip-path: none; color: var(--muted); font-weight: 400 }
+  .status.verified::before { display: none }
+  #services button { padding-inline: 9px }
+}
+@media (max-width: 465px) {
+  #services { gap: 2px }
+  #services button { flex: 1 1 auto; padding: 5px 4px }
+  #services svg { display: none }
+  #refresh { padding-inline: 7px }
+  .row { grid-template-columns: minmax(0, 1fr) auto; gap: 5px 8px }
+  .want { grid-area: 1 / 2 }
+  .disclose { grid-area: 3 / 2; justify-self: end }
+  .status { grid-area: 3 / 1; flex-wrap: wrap; gap: 2px 5px }
+  .support { font-size: .96em }
+  .support .muted { font-size: inherit }
+}
+@media (forced-colors: active) {
+  button[aria-pressed=true] { border-color: Highlight; text-decoration: underline }
+  :focus-visible { outline-color: Highlight }
+  svg { stroke: ButtonText }
+}

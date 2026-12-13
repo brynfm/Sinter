@@ -427,7 +427,10 @@
                   "mods/sinter-extension/test/page.test.js", "mods/sinter-extension/test/roadmap-page.test.js",
                   "mods/sinter-extension/test/contrast.test.js", "mods/sinter-extension/test/look.test.js",
                   "mods/sinter-extension/test/main.test.js", "mods/sinter-extension/test/tokens.test.js",
-                  "mods/sinter-extension/test/openrequests.test.js"],
+                  "mods/sinter-extension/test/openrequests.test.js", "mods/sinter-extension/test/workspace.test.js",
+                  "mods/sinter-extension/test/workspace-ui.test.js", "mods/sinter-extension/test/gallery.test.js",
+                  "mods/sinter-extension/test/gallery-ui.test.js", "mods/sinter-extension/test/connections.test.js",
+                  "mods/sinter-extension/test/connections-ui.test.js"],
       "one": ["{node}", "--test", "{test}"]
     },
     {
@@ -437,6 +440,20 @@
       "inputs": ["mods/sinter-extension/tsconfig.json"],
       "command": ["{node}", "--test", "mods/build/lib.test.mts", "mods/build/build.test.mts"],
       "one": ["{node}", "--test", "{test}"]
+    },
+    {
+      "name": "workspace-launch",
+      "budget_seconds": 20,
+      "paths": ["mods/sinter-extension/workspace/**", "mods/sinter-extension/test/workspace*_test.py"],
+      "command": ["{python}", "-I", "-B", "-S", "-m", "unittest", "discover", "-s", "mods/sinter-extension/test", "-p", "workspace*_test.py"],
+      "one": ["{python}", "-I", "-B", "-S", "{test}"]
+    },
+    {
+      "name": "workspace-terminal",
+      "budget_seconds": 20,
+      "paths": ["mods/sinter-extension/workspace/**", "mods/sinter-extension/test/terminal_windows_test.py"],
+      "command": ["{python}", "-I", "-B", "mods/sinter-extension/test/terminal_windows_test.py"],
+      "one": ["{python}", "-I", "-B", "{test}"]
     },
     {
       "name": "sinter-extension-install",
