@@ -203,7 +203,11 @@ def procedure(batch: Batch, plan: Path, main_tree: Path | None = None, workspace
         f'2. Every task before Task {batch.members[0]} closed first. Dispatch {names} in one message: `lean-worker`, '
         f'`isolation: "worktree"`; a member whose worktree is refused (size cap, disk floor) runs in order after the '
         f"batch. Briefs: the task brief; a builder edits only inside its own tree; the main tree's path is for its two "
-        f'temp/ files, report and output at absolute paths, the task id in each name ({files}); tests via '
+        f'temp/ files, report and output at absolute paths, the task id in each name ({files}). '
+        'These are suggested names. In the main tree create each file exclusively. If taken, keep the prefix '
+        'through the task id, add a fresh suffix and report the actual paths. Use a distinct commit subject '
+        'naming the task and change. Refresh generated files in scope and check map coverage where available. '
+        'Tests via '
         f'`testing.py run --one ...` only (never the tiered run: its locks and busy gate would pause the lanes); '
         f'commits with `git -c gc.auto=0`; no sessions.py state commands. Then record the agents: '
         f'`sessions.py land --agents {plan_argument} {batch.number} {pairs}` (the real agent ids).',

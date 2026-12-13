@@ -177,6 +177,24 @@ def test_procedure_is_one_function_with_the_ids():
     assert 'Batch 2' in text and 'Task 3a' in text and 'Task 3b' in text and '<main tree>/temp/batch2-task-3a' in text
 
 
+def test_batch_brief_protects_evidence_on_a_retry(tmp_path):
+    # The same plan, another plan and a resumed builder can all receive the same suggested names.
+    batch = Batch(2, 5, ('3a', '3b'))
+    old = tmp_path / 'temp' / 'batch2-task-3a-report.md'
+    old.parent.mkdir()
+    with old.open('x', encoding='utf-8') as handle:
+        handle.write('prior evidence')
+    for plan in ('one.md', 'another.md'):
+        brief = next(line for line in procedure(batch, tmp_path / plan, tmp_path) if line.startswith('2. '))
+        for member in batch.members:
+            for suffix in ('report.md', 'run.txt'):
+                assert f'{tmp_path.as_posix()}/temp/batch2-task-{member}-{suffix}' in brief
+        for rule in ('create each file exclusively', 'keep the prefix', 'report the actual paths',
+                     'distinct commit subject', 'generated files', 'map coverage'):
+            assert rule in brief, rule
+    assert old.read_text(encoding='utf-8') == 'prior evidence'
+
+
 def board_above(repo, style_line=''):
     # an agreement in the folder holding the repository: a workspace with `Style: workspace`, else a per-project board
     rules = repo.parent / '.claude' / 'rules'
