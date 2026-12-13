@@ -863,6 +863,24 @@ def test_status_header_names_a_recorded_commit(tmp_path):
 SKILL_LOAD_LIMIT_BYTES = 24000
 
 
+def test_existing_new_project_skill_fits_after_path_expansion(tmp_path):
+    """Older custom plugin lists may include new-project even though neither example recommends it."""
+    world = World(tmp_path)
+    plain_temp(world)
+    example = ROOT / 'harness' / 'antigravity' / 'machine-windows.json'
+    machine = json.loads(example.read_text(encoding='utf-8'))
+    machine['skills'].append('new-project')
+    own = tmp_path / 'custom.json'
+    own.write_text(json.dumps(machine), encoding='utf-8')
+    context = config.load(ROOT, world.env, 'local', machine_file=own,
+                          harness=config.HarnessChoice(config.ANTIGRAVITY, False))
+    wants = config.desired(context)
+    entry = wants['skills/new-project/SKILL.md'].data
+    assert len(entry) <= SKILL_LOAD_LIMIT_BYTES, len(entry)
+    assert b'${CLAUDE_SKILL_DIR}' not in entry
+    assert b'/shared-guide.md' in entry and 'skills/new-project/shared-guide.md' in wants
+
+
 @pytest.mark.parametrize('name', ['machine-example.json', 'machine-windows.json'])  # j391 review M6: both lists
 def test_example_list_plans_clean_against_the_real_repo(tmp_path, name):
     world = World(tmp_path)

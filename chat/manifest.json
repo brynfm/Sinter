@@ -809,7 +809,7 @@
       "variant": "chat/skills/new-project/SKILL.md",
       "variant_of": "skills/new-project/skill/SKILL.md",
       "pins": {
-        "skills/new-project/skill/SKILL.md": "a27597bc95d6247ec1defa950e0889c31246d9ccc9d1ee63e7064d809a1df175",
+        "skills/new-project/skill/SKILL.md": "26074156415018f453c0113079e3651b0996f4e1f6087163b486cb20d3f2556f",
         "skills/new-project/skill/templates/CLAUDE.md": "7495312739b811b12b08fe2770abf9aae8643581bb2c85e3086858eb33f64049",
         "rules/compact-instructions.md": "c716bfb1d4b4978b4487e49843bf3d73d79cfed9d553526e7875d530f27993d1"
       },
