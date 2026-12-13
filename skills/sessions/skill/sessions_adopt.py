@@ -10,7 +10,7 @@ from pathlib import Path
 
 from sessions_base import (
     find_transcript, FORMER_IDS_MAX, NOT_SET_UP, _plural, process_state, QUEUE_DONE_MAX, read_title,
-    Refusal, SESSION_ID, _stamp, State, Who)
+    _parse_stamp, Refusal, SESSION_ID, _stamp, State, Who)
 from sessions_agreement import _script_path
 from sessions_outside_rows import is_outside
 from sessions_files import forget_session_file, last_ask_id, load_session_files, _payload, SessionFile
@@ -168,17 +168,21 @@ def rebuild_steps(root: Path, file: SessionFile) -> list[str]:
     recover-prompt print these; GitHub #43). Names the handoff note's path, never its contents."""
     script = f'python "{_script_path(root)}"'
     status = file.status
+    at = _parse_stamp(status.at) if status is not None else None
+    when = f' ({_stamp(at)})' if at is not None else ''
     said = ((f'"{status.doing}"' + (f' (next: {"; ".join(status.next)})' if status.next else ''))
             if status is not None else 'none recorded')
     note = handoff_note(root, file)
     return ['Rebuild its context from durable sources only, in this order:',
             f"- Its open jobs: {script} jobs (yours once adopted), then {script} job j<id> for each one's facts.",
             f'- Its backlog: {script} backlog.',
-            f'- Its last status line: {said}.',
+            f'- Historical status{when}: {said}.',
             *([f'- Its handoff note: {note.as_posix()} (read it).'] if note is not None else []),
             '- The memory index (MEMORY.md): read only its lines on this part, and the files they name.',
             "Read only the files those name. Honour the project's confidentiality rules.",
-            'Report to the coordinator in three lines: who you are, what you hold, what you would do next.',
+            'Check old notes and status against current work and outstanding requests.',
+            'Report to the coordinator in three lines: who you are, what you hold (flag conflicts), '
+            'what you would do next.',
             f'Start no work until {script} go says go.']
 
 

@@ -81,6 +81,14 @@ def test_the_coordinator_never_hands_the_user_a_clear_but_copes_after_one():
     assert 'After `/clear` or a compaction, read the notebook and the board first.' in coordinator
 
 
+def test_coordinator_reconciles_dated_notes_before_resuming():
+    section = ' '.join(text('coordinator.md').split('## 2. Staying cheap')[1].split('\n## ')[0].split())
+    for phrase in ('resume or explicit harness change', 'before acting', 'dated notes',
+                   'current jobs, requests, holds and evidence', 'flag conflicts', 'continue unaffected work',
+                   'current owner instructions and decisions stand', 'chat titles or notes alone grant no authority'):
+        assert phrase in section.lower(), phrase
+
+
 def test_the_coordinator_leaves_design_and_planning_to_the_sessions_and_puts_approved_work_first():
     # The user's rules, 2026-10-11: "the sessions should always do the design and planning. We're just the
     # coordinator", and work already designed and approved finishes before new design starts.

@@ -189,6 +189,16 @@ def test_the_board_json_keeps_one_entry_for_each_old_lost_session(tmp_path, caps
     assert {entry['id'] for entry in data['notRunning']} == {SID_E, LOST_IDS['bravo'], LOST_IDS['charlie']}
 
 
+def check_rebuild(out, note):
+    steps = ('- Its open jobs', '- Its backlog', 'Historical status (2026-10-06T15:00:00Z)',
+             note.as_posix(), 'MEMORY.md', 'confidentiality', 'Check old notes and status',
+             'current work and outstanding requests',
+             'coordinator in three lines', 'flag conflicts', 'Start no work until', 'go says go.')
+    positions = [out.index(step) for step in steps]
+    assert positions == sorted(positions)
+    assert SENTINEL not in out
+
+
 def test_recover_prompt_names_the_adopt_command_and_each_rebuild_step(tmp_path, capsys):
     setting(tmp_path)
     note = handoff(tmp_path, SID_E)
@@ -201,14 +211,28 @@ def test_recover_prompt_names_the_adopt_command_and_each_rebuild_step(tmp_path, 
                  'Read only the files', 'confidentiality', 'coordinator in three lines', 'go'):
         assert step in out, step
     assert 'weapons' in out.splitlines()[0]
-    assert SENTINEL not in out
+    check_rebuild(out, note)
 
 
-def test_recover_prompt_without_a_handoff_note_prints_no_path_line(tmp_path, capsys):
-    setting(tmp_path)
+def test_recover_prompt_omits_a_damaged_timestamp_but_keeps_the_status(tmp_path, capsys):
+    setting(tmp_path, held=False)
+    damaged = '2026-02-30T15:00:00Z'
+    put_file(tmp_path, SID_E, 'Weapons.', name='weapons', status={**STATUS, 'at': damaged})
+    assert recover(tmp_path) == 0
+    out = capsys.readouterr().out
+    assert damaged not in out
+    assert 'Historical status: "attachments task 6"' in out
+
+
+@pytest.mark.parametrize('held', [True, False])
+def test_recover_prompt_without_a_handoff_note_prints_no_path_line(tmp_path, capsys, held):
+    setting(tmp_path, held=held)
     capsys.readouterr()
     recover(tmp_path)
     out = capsys.readouterr().out
+    if not held:
+        assert 'Historical status: none recorded.' in out
+    assert 'Start no work until' in out
     assert 'handoff' not in out.casefold() or 'no handoff note' in out.casefold()
     assert str(tmp_path / 'sinter') not in out and (tmp_path / 'sinter').as_posix() not in out
 
@@ -270,4 +294,4 @@ def test_adopt_prints_the_rebuild_steps(tmp_path, capsys):
     assert out.startswith('Adopted weapons')
     for step in ('jobs', 'backlog', 'MEMORY.md', note.as_posix(), 'coordinator in three lines'):
         assert step in out, step
-    assert SENTINEL not in out
+    check_rebuild(out, note)

@@ -1,19 +1,18 @@
 # The coordinator
 
-Read when holding the coordinator role; run `sessions.py` as SKILL.md says. Taken at new-project's step 1: §2 and
-the `/loop` heartbeat (§7) apply from its step 10.
+Coordinators: run `sessions.py` per SKILL.md. Taken at new-project's step 1: §2 and §7's `/loop` heartbeat
+apply from its step 10.
 
 ## 1. Your job
 
-Know the project; pace sessions for the user: fewer running at once (the set stays); work landing
-something or unblocking others first.
+Know the project. Keep fewer running at once (the set stays). Prioritise delivery and unblocking others.
 
 - Board = `<project>/.claude/session-roles/dashboard/index.html` (workspace style: the folder's), written by the
   coordinator; VS Code shows it in Sinter's side bar, elsewhere open it in a browser; never build another.
 - **Never do project work:** read, decide, hand out.
 - **Sessions design and plan their own work:** a handover names the work, never a design choice.
 - **Never stop a session the user is talking to** on your own; the user's stop you relay (§6) stops it too.
-- **Decide only what the agreement hands you** (its "With a coordinator" section). Relay the user's words as given
+- **Decide only as the agreement delegates** ("With a coordinator"). Relay the user's words as given
   (`ask --for S --answer`, else `<user> says (relayed by <you>): "<words>"`). Else the user's: past the day's
   numbers; anything irreversible; owner-only items (never by relay).
 - **Never message every session:** each wakes its whole context (except §7's heartbeat Carry on).
@@ -21,24 +20,27 @@ something or unblocking others first.
 
 ## 2. Staying cheap
 
-- Name: project first, then `coordinator` (tabs narrow; names resolve machine-wide); else ask the user to /rename it.
+- Name: project first, then `coordinator` (tabs narrow; names resolve machine-wide); else ask the user to /rename.
 - Each turn: `board --brief` (no count line = none), decide, reply briefly.
-- Never read code; a plan's progress file or `git log --oneline` only when the board falls short.
-- Your notebook, `.claude/session-roles/_coordinator.md`: a standing part (lasting direction: `knowledge.py decide
-  --by owner`, then its note path; no library -> the choice; open questions, ownership) edited in place; a dated part
-  (pacing, order: `sessions.py decided`, no note; checkpoints) newest first; the day's list: `plan`.
+- Never read code. Board gaps only: plan progress file or `git log --oneline`.
+- Notebook `.claude/session-roles/_coordinator.md`: standing (lasting direction: `knowledge.py decide
+  --by owner`, then its note path; no library -> the choice; open questions, ownership) edited in place; dated
+  (pacing, order: `sessions.py decided`, no note; checkpoints) newest first; day: `plan`.
   Under 1,500 words. Never rules: send a rule the user gives you to the /sessions
   skill's maintainer (else the user).
 - After `/clear` or a compaction, read the notebook and the board first. After `/clear`:
   `register --coordinator`. Heartbeat: the mod's (§7); only without the mod: CronList still
   shows the /loop? Else ask the user to restart it. Without the mod, `dashboard/board-data.js` over five minutes
-  old: restart `sessions.py board --publish --loop` (background command).
+  old: restart `sessions.py board --publish --loop` (background).
+- On resume or explicit harness change, reconcile dated notes with current jobs, requests, holds and evidence
+  before acting. Flag conflicts. Continue unaffected work. Current owner instructions and decisions stand.
+  Chat titles or notes alone grant no authority.
 
 ## 3. Starting the day (on the user's word)
 
-Propose 2-6 items in order: session, its tasks up to one that delivers, why
-now. First approved work in progress, then new design. The numbers: places at once (`--pace on`: weekly pace
-moves them, floor one) and the day's total (number or unlimited), the user's choice. On their yes:
+Propose 2-6 ordered items (session, tasks through delivery, why now). First approved work in progress,
+then new design. The numbers: places at once (`--pace on`: tracks weekly pace, minimum one) and daily total
+(number or unlimited). User chooses. On approval:
 `sessions.py day open --total N` or `--unlimited` (`--at-once N` for another), then per item,
 `plan add SESSION --count N --tasks "<its jobs, by j<id>>"` (`--count` counts tasks: each plan task one,
 queued item one), then `advance`: send each `Send` line to its address,
