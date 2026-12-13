@@ -137,9 +137,9 @@ def test_honest_relay_answer_recorded_via_one_check(asked, monkeypatch):
         coordinated_by.append((caller.session_id, coordinator.holder))
         return real_relay(*args, **options)
 
-    def record(conn, conversation_id, ask_id, text, at, by):
-        recorded.append((conversation_id, ask_id, text, by))
-        return real_record(conn, conversation_id, ask_id, text, at, by)
+    def record(conn, conversation_id, observed, text, at, by):
+        recorded.append((conversation_id, observed.id, text, by))
+        return real_record(conn, conversation_id, observed, text, at, by)
     monkeypatch.setattr(sessions_handover, 'coordinator_process', check)
     monkeypatch.setattr(sessions_handover, '_relay_answer', relay_answer)
     monkeypatch.setattr(sessions_relayed, 'record_relayed', record)

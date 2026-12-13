@@ -106,6 +106,48 @@ def test_phone_list_shows_a_group_once_blocking_first_then_when_you_can_then_the
         'ships a3: Zoom level?', 'At the PC:', 'guns a4: Playtest the recoil?']
 
 
+def test_grouped_options_identify_each_request_without_a_second_buzz(crewed, capsys):
+    remote(crewed, 'on')
+    say(crewed, SID_A, 100, 'Which draft?', detail='A or B')
+    assert buzzed(crewed, capsys)[0] == '1 new for you:'
+    say(crewed, SID_B, 101, 'Which draft?', minutes=1, detail='C or D')
+    assert buzzed(crewed, capsys) == []
+    assert listed(crewed, capsys)[2:] == [
+        'Waiting on you: 1 (1 blocking; 0 at the PC).', 'Review each request separately.',
+        'guns a1: Which draft?', '  A or B', 'ships a2: Which draft?', '  C or D']
+
+
+def test_matching_options_still_show_once(crewed, capsys):
+    remote(crewed, 'on')
+    say(crewed, SID_A, 100, 'Which draft?', detail='A or B')
+    say(crewed, SID_B, 101, 'Which draft?', minutes=1, detail='A or B')
+    assert listed(crewed, capsys)[3:] == ['guns a1: Which draft? (also ships a2)', '  A or B']
+
+
+@pytest.mark.parametrize('pc_first', [True, False])
+def test_mixed_pc_and_later_requests_never_show_the_pc_options(crewed, capsys, pc_first):
+    remote(crewed, 'on')
+    entries = [(SID_A, 100, dict(at_pc='', detail='PC only')), (SID_B, 101, dict(later=True, detail='A or B'))]
+    for minute, (sid, pid, options) in enumerate(entries if pc_first else reversed(entries)):
+        say(crewed, sid, pid, 'Which draft?', minutes=minute, **options)
+    result = listed(crewed, capsys)
+    assert '  PC only' not in result
+    assert '  A or B' in result
+    assert f'guns a{1 if pc_first else 2} (at the PC)' in result
+    assert f'ships a{2 if pc_first else 1} (when you can): Which draft?' in result
+    assert all('A or B' not in line and 'PC only' not in line for line in buzzed(crewed, capsys))
+    assert buzzed(crewed, capsys) == []
+
+
+def test_distinct_blocks_do_not_make_one_answer_cover_both_requests(crewed, capsys):
+    remote(crewed, 'on')
+    for number, (sid, pid) in enumerate(((SID_A, 100), (SID_B, 101)), 1):
+        env = {'CLAUDE_CONFIG_DIR': str(crewed), **me(crewed, sid=sid, pid=pid)}
+        assert sessions.main(['job', 'new', f'Draft {number}'], env, NOW) == 0
+        say(crewed, sid, pid, 'Ready?', minutes=number, job=f'j{number}')
+    assert listed(crewed, capsys)[3:] == ['Review each request separately.', 'guns a1: Ready?', 'ships a2: Ready?']
+
+
 def test_phone_list_has_no_when_you_can_header_without_a_later_ask(crewed, capsys):
     remote(crewed, 'on')
     say(crewed, SID_A, 100, SIGHT)

@@ -3,15 +3,18 @@
 import sqlite3
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 
 import sessions
+import sessions_relayed as relay
 import sessions_store as store
 import sessions_notes_store as notes
 from helpers import SID_A, SID_B, SID_C, project, put_file
 from sessions_base import LINE_MAX, TEXT_MAX, _cut_text, _trim_job
+from sessions_files import Ask
 
 STAMP = '2026-12-12T10:00:00Z'
 LATER = '2026-12-12T11:00:00Z'
@@ -83,6 +86,49 @@ def test_upgrade_20_to_21_keeps_every_job_and_history_row(tmp_path):
     finally:
         fresh.close()
     assert set(NEW_TABLES) <= set(upgraded)
+
+
+@pytest.mark.parametrize('version', [20, 21], ids=['upgrade', 'fresh'])
+def test_pending_answer_and_relay_history_survive_queue_writes(tmp_path, version):
+    root = project(tmp_path)
+    with sessions._writing(root) as conn:
+        if version == 20:
+            for table in NEW_TABLES:
+                conn.execute(f'DROP TABLE {table}')
+            conn.execute('PRAGMA user_version = 20')
+        assert store.version(conn) == version
+        owner = row_of(conn, SID_A, 'art')
+        row_of(conn, SID_C, 'lead')
+        blocked = job(conn, owner, 'Cover')
+        pending = dict(id=7, run='', why='Which colour?', detail='Blue or green', at=STAMP, blocks=blocked)
+        earlier = dict(id=6, run='', why='Which font?', at=STAMP)
+        store.write_session(conn, dict(sessionId=SID_A, name='art', askLast=7, asks=[earlier, pending]), STAMP)
+        assert relay.record_relayed(conn, SID_A, Ask(**earlier), 'Serif', STAMP, SID_C) == ('', False)
+        store.drop_asks(conn, SID_A, [6])
+        store.drop_answer(conn, SID_A, 6)  # already read, only the log should survive
+        assert relay.record_relayed(conn, SID_A, Ask(**pending), 'Blue', LATER, SID_C) == ('', False)
+
+    def check(conn):
+        assert store.version(conn) == 21
+        [record] = store.read_sessions(conn)
+        assert record['sessionId'] == SID_A and record['askLast'] == 7
+        assert record['asks'] == [dict(pending, answer='Blue', answeredAt=LATER)]
+        [answer] = conn.execute('SELECT session, id, text, at, by FROM ask_answers')
+        assert tuple(answer) == (owner, 7, 'Blue', LATER, SID_C)
+        log = relay.relay_log(conn, datetime(2026, 12, 12, 12, tzinfo=timezone.utc))
+        assert [(r.session_id, r.ask_id, r.question, r.words, r.recorder, r.at) for r in log] == [
+            (SID_A, 6, earlier['why'], 'Serif', 'lead', STAMP), (SID_A, 7, pending['why'], 'Blue', 'lead', LATER)]
+
+    with sessions._writing(root) as conn:
+        check(conn)
+        sender = row_of(conn, SID_B, 'layout')
+        queued = store.queue_work(conn, SID_A, 'art', sender, SID_B, 'layout', 'Map', 'Draw map.', LATER)
+        number = note(conn, owner, 'Reference', job=queued)
+        notes.add_link(conn, queued, job(conn, owner, 'Atlas'), 'possible_repeat', LATER, sender)
+        notes.add_refused(conn, owner, sender, 'layout', 'Index', 'Review index.', LATER)
+    with sessions._writing(root) as conn:
+        assert [n['id'] for n in notes.notes_on_job(conn, queued)] == [number]
+        check(conn)
 
 
 def test_the_notes_store_loads_before_sessions_store():

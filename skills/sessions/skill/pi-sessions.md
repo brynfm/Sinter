@@ -28,11 +28,22 @@ Row = outside row like an Antigravity chat (`ag`): one implementation, `sessions
   - Add and join are one transaction: join fails after staging -> name not left, no notice; no coordinator -> add refused. Success queues for the coordinator `ADD_NOTICE` (`sessions_pi_session.py`; its undo: `external release`, then `external remove`): the add shows as a notice, not a silent list change.
   - Residual: a model that drives a terminal or forges Sinter's files or database can still add a role; /sinter-join adds show as a coordinator notice, a direct database write only as a new name in `sessions.py external`; `external release` (when bound), then `external remove`, undoes either.
 
+## Pick up one role after a restart
+
+Choosing Pi in a template sets a preference for the first conversation. Verify `SINTER-START.md` with the installed project checker before the survey. A Pi board role needs an existing project agreement and Coordinator. Naming a role `pi:coordinator` gives it no Coordinator powers.
+
+For example, to return to `pi:tests`, open the project with Sinter's Pi extension enabled. Workspace Resume opens `pi --resume`. Check the folder in the picker. Using `/resume` inside Pi can also switch to a different chat.
+
+- **Same chat, still bound.** Close duplicate instances. If you need the tree and command prefix again, type `/sinter-join tests` in that chat to refresh the briefing.
+- **Different chat.** Stop work in the old chat first. A fresh chat needs one message before joining. Type `/sinter-join tests` for the existing role. If asked to add it unexpectedly, cancel and check the project. If another chat still holds it, stop and check with the Coordinator. A successful takeover carries open jobs and the grant with its starts already charged. It leaves earlier conversation text behind.
+
+At the next turn, have the main Pi chat run `<prefix> pi session inbox` first. Match the job by ID, even when titles match. For job 7, run `<prefix> pi session go --entry j7` from a fresh Pi shell tool call. Wait for Go before working in the role's tree. Even a job shown as cleared can stop at the model or spending check.
+
 ## Pi session verbs (`pi session ...`)
 - `join --role R`: takes the name, makes the row's tree `.claude/worktrees/pi-<role>` on branch `pi/<role>` from main (size and free-disk checks as worktree-create), prints the briefing. Takes the name over from an ended row (successor mark from the old runtime's shutdown: new, fork, resume); else BOUND. A crashed or closed Pi frees its role for the next join: every Pi process the row listed has ended (one running or unchecked, or none listed: BOUND). Takeover carries open jobs, grant, starts, current job, plan items, status line.
 - `leave`: name back; refused while the row owns open jobs.
 - `status --doing T [--stuck T --on user|blocked|<session>]`: the board line. `--stuck ... --on user` = a question only the user can answer; stuck is the Pi row's way to the coordinator.
-- `inbox [--peek]`: messages (outbox) and cleared jobs. Never wakes anything by itself.
+- `inbox [--peek]`: unread messages and the role's open jobs, including waiting jobs. `--peek` leaves messages unread. Never wakes anything by itself.
 - `go --entry j<id>`: same decision function as every session (`sessions_go.go_decision`): go or stop. Do work only on go.
 - Start a new job from a fresh Pi shell tool call. The extension checks the model selected for that shell, even before its first reply appears in the transcript. A switch, a restart, a closed or unverifiable Pi process, two instances of one chat or an observation over 60 seconds old can stop a new start. Close duplicate instances, restart with the current extension if needed and retry `go` in a new tool call. You can still check status and finish work already started.
 - `done j<id> [--note-file F]`: closes a job it started; the note goes to the sender through the coordinator's clear. Note holding a private name -> refused (same check as `send --to external`).

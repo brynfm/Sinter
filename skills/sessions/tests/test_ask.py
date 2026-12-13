@@ -415,6 +415,20 @@ def test_a_hand_edited_ask_that_is_not_printable_ascii_is_dropped_on_reading(tmp
     assert held(tmp_path) == [(3, RUN), (4, 'next')]
 
 
+def test_quoted_question_and_options_survive_cli_and_database_round_trip(tmp_path):
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Layout.')
+    question = """Keep Robin's "North Star" label or "--later"?"""
+    options = """A. Keep "North Star"\nB. Use Robin's draft"""
+    fields = ('ask', '--why', question, '--detail', options)
+    assert cli(tmp_path, *fields, **me(tmp_path)) == 0
+    [item] = read_file(tmp_path)['asks']
+    assert (item['why'], item['detail'], item['run']) == (question, options, '')
+    assert 'later' not in item
+    assert cli(tmp_path, *fields, **me(tmp_path)) == 0
+    assert read_file(tmp_path)['asks'] == [item]
+
+
 def test_the_command_line_takes_run_why_and_done(tmp_path, capsys):
     crew(tmp_path)
     put_file(tmp_path, SID_A, 'Weapons.')

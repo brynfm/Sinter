@@ -215,6 +215,142 @@ def test_a_carried_question_keeps_its_job_its_hold_and_its_answer(tmp_path):
     assert carried['answer'] == 'The long one.'
 
 
+@pytest.mark.parametrize('run', ['', 'check layout'])
+def test_adopted_scope_later_stays_nonblocking(tmp_path, run):
+    from sessions_remote import _blocking
+
+    ask = {**ASK, 'id': 3, 'run': run, 'why': 'Check the layout?', 'later': True}
+    setting(tmp_path, mine={'askLast': 9}, theirs={'asks': [ask], 'askLast': 3})
+    old = sessions.load_session_files(project(tmp_path))[SID_E]
+    assert not _blocking([(old, old.asks[0])])
+    assert adopt(tmp_path) == 0
+    new = sessions.load_session_files(project(tmp_path))[SID_A]
+    item, = new.asks
+    assert (item.id, item.why, item.run, item.at) == (10, ask['why'], run, ask['at'])
+    assert not _blocking([(new, item)])
+    assert item.later
+
+
+def test_adopted_scope_pc_only_survives_but_turn_and_dialog_end(tmp_path):
+    pc = {**ASK, 'id': 2, 'run': '', 'why': 'Check locally?', 'atPc': True, 'detail': 'First\nSecond'}
+    dialog = {**ASK, 'id': 3, 'run': '', 'why': 'Use a3 paper?', 'turn': True, 'dialog': True}
+    setting(tmp_path, mine={'askLast': 9}, theirs={'asks': [pc, dialog], 'askLast': 3})
+    first, second = sessions.load_session_files(project(tmp_path))[SID_E].asks
+    assert first.at_pc and second.turn and second.dialog
+    assert adopt(tmp_path) == 0
+    first, second = sessions.load_session_files(project(tmp_path))[SID_A].asks
+    assert (first.id, first.why, first.at_pc, first.detail) == (10, pc['why'], True, pc['detail'])
+    assert (second.id, second.why, second.turn, second.dialog) == (11, dialog['why'], False, False)
+
+
+@pytest.mark.parametrize('case', ['pending', 'answered', 'collect', 'exact', 'bare', 'blocked', 'own'])
+def test_adopted_scope_only_copied_user_reference_follows_the_question(tmp_path, case):
+    from sessions_files import stuck_holds
+
+    line = 'Paper a3 pending (ask a3)' if case != 'bare' else 'Paper a3 pending'
+    status = {**STATUS, 'next': [], 'stuck': line, 'stuckOn': 'blocked' if case == 'blocked' else 'user'}
+    question = {**ASK, 'id': 3, 'run': '', 'why': line if case == 'exact' else 'Which paper?'}
+    mine = {'askLast': 9}
+    if case == 'own':
+        mine['status'] = {**status, 'doing': 'Own layout'}
+    setting(tmp_path, mine=mine, theirs={'asks': [question], 'askLast': 3, 'status': status})
+    if case != 'pending':
+        with sessions._writing(project(tmp_path)) as conn:
+            store.put_answer(conn, SID_E, 3, 'Matte.', '2026-10-06T16:00:00Z', SID_C)
+    old = sessions.load_session_files(project(tmp_path))[SID_E]
+    assert stuck_holds(old.status, old.asks) == (case in ('pending', 'bare', 'blocked'))
+    assert adopt(tmp_path) == 0
+    new = sessions.load_session_files(project(tmp_path))[SID_A]
+    item, = new.asks
+    assert (item.id, item.why) == (10, question['why'])
+    if case != 'pending':
+        assert item.answer == 'Matte.'
+    if case == 'collect':
+        assert sessions.run_ask(tmp_path, me(tmp_path), NOW, None, None, None, answer='a10', state_of=alive) == 0
+        saved = read_file(tmp_path)
+        assert saved['asks'] == []
+        assert saved['status']['stuck'] == ''
+        return
+    assert stuck_holds(new.status, new.asks) == (case in ('pending', 'bare', 'blocked', 'own'))
+    expected = mine.get('status', status)
+    if case in ('pending', 'answered'):
+        expected = {**status, 'stuck': 'Paper a3 pending (ask a10)'}
+    assert read_file(tmp_path)['status'] == expected
+
+
+def test_adopted_scope_legacy_duplicate_answer_cannot_free_a_copied_hold(tmp_path):
+    from sessions_files import stuck_holds
+
+    # Before project-wide numbering, two different owners could both have a3.
+    mine = {**ASK, 'id': 3, 'run': '', 'why': 'Which colour?'}
+    theirs = {**mine, 'why': 'Which paper?'}
+    status = {**STATUS, 'next': [], 'stuck': 'Paper pending (ask a3)', 'stuckOn': 'user'}
+    setting(tmp_path, mine={'asks': [mine], 'askLast': 9},
+            theirs={'asks': [theirs], 'askLast': 3, 'status': status})
+    with sessions._writing(project(tmp_path)) as conn:
+        store.put_answer(conn, SID_A, 3, 'Blue.', '2026-10-06T16:00:00Z', SID_C)
+    assert adopt(tmp_path) == 0
+    new = sessions.load_session_files(project(tmp_path))[SID_A]
+    assert [(ask.id, ask.answer) for ask in new.asks] == [(3, 'Blue.'), (10, '')]
+    assert stuck_holds(new.status, new.asks)
+    assert new.status.stuck == 'Paper pending (ask a10)'
+
+
+@pytest.mark.parametrize('case', ['literal', 'text', 'orphan', 'new-id', 'own-text', 'own-id', 'rewritten'])
+def test_adoption_cannot_link_a_wait_to_a_different_question(tmp_path, case):
+    # The retained status must still match precisely the same questions as before the merge.
+    literal = 'Paper a3 pending (ask a3)'
+    mine = {**ASK, 'id': 3, 'run': '', 'why': 'Which colour?'}
+    theirs = {**mine, 'why': 'Which paper?'}
+    line = literal
+    if case == 'literal':
+        theirs['why'] = line
+    elif case == 'text':
+        mine['why'] = line = theirs['why']
+    elif case == 'orphan':
+        theirs['id'] = 4
+    elif case in ('new-id', 'own-id'):
+        line = 'Waiting (ask a10)'
+    elif case == 'own-text':
+        line = theirs['why']
+    elif case == 'rewritten':
+        mine['why'] = 'Paper a3 pending (ask a10)'
+    status = {**STATUS, 'next': [], 'stuck': line, 'stuckOn': 'user'}
+    recipient = {'asks': [mine], 'askLast': 9}
+    source = {'asks': [theirs], 'askLast': 4}
+    (recipient if case.startswith('own-') else source)['status'] = status
+    setting(tmp_path, mine=recipient, theirs=source)
+    with sessions._writing(project(tmp_path)) as conn:
+        store.put_answer(conn, SID_A, 3, 'Blue.', '2026-10-06T16:00:00Z', SID_C)
+        before = tuple(conn.iterdump())
+    with pytest.raises(sessions.Refusal, match='different question'):
+        adopt(tmp_path)
+    with sessions._writing(project(tmp_path)) as conn:
+        assert tuple(conn.iterdump()) == before
+
+
+def test_adopt_cannot_truncate_a_longer_marker(tmp_path):
+    from sessions_base import LINE_MAX
+
+    line = 'x' * (LINE_MAX - len(' (ask a3)')) + ' (ask a3)'
+    question = {**ASK, 'id': 3, 'run': '', 'why': 'Choose a page'}
+    status = {**STATUS, 'stuckOn': 'user', 'stuck': line}
+    setting(tmp_path, mine={'askLast': 9}, theirs={'asks': [question], 'askLast': 3, 'status': status})
+    before = sessions.load_session_files(project(tmp_path))
+    with pytest.raises(sessions.Refusal, match='question reference'):
+        adopt(tmp_path)
+    assert sessions.load_session_files(project(tmp_path)) == before
+
+
+def test_adopt_remaps_each_marker_once_and_preserves_unrelated_text(tmp_path, capsys):
+    status = {**STATUS, 'stuckOn': 'user', 'stuck': 'a3, (ask a3), (ask a4), (ask a7)'}
+    questions = [{**ASK, 'id': n, 'run': '', 'why': f'Question {n}?'} for n in (3, 4)]
+    setting(tmp_path, mine={'askLast': 9}, theirs={'asks': questions, 'askLast': 4, 'status': status})
+    assert adopt(tmp_path) == 0
+    assert read_file(tmp_path)['status']['stuck'] == 'a3, (ask a10), (ask a11), (ask a7)'
+    assert 'current request numbers after adoption' in capsys.readouterr().out
+
+
 def test_a_question_is_carried_onto_a_card_already_holding_five(tmp_path, capsys):
     mine = {'asks': [{**ASK, 'id': n, 'run': f'run {n}'} for n in range(1, 6)], 'askLast': 5}
     theirs = {'asks': [{**ASK, 'id': 1, 'run': '', 'why': 'Which scope?'}], 'askLast': 1}

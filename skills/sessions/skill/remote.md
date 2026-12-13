@@ -11,7 +11,9 @@ messages, one question at a time.
   routine progress. Blocking asks only: `--later` ones wait in the phone list under When you can.
 - **Progress asked by phone:** `sessions.py remote`; reply phone-sized from it: no tables, no paths, no ids
   beyond `a<id>`.
-- **Relay a question:** show the user the question and its detail. Their reply goes word for word:
+- **Relay a question:** check the asking role and its exact `a<id>`. Several roles can share one phone entry.
+  Show that role's question and options. If the text is cut short, check the full request before asking.
+  Send the reply only to the role and question the user answered, word for word:
   `sessions.py ask --for S --answer <id> --text "<exact words>"`, then send S the line it prints; never
   paraphrase; never from an agent (the mod's guard catches only a slip).
 - **At the PC:** owner-only items (rule: Working with the user) and permission prompts wait for the user in that

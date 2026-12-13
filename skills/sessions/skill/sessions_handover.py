@@ -422,16 +422,26 @@ def run_status(root: Path, env: Mapping[str, str], now: datetime, doing: str | N
             fields['stuckJob'] = old.stuck_job
     # P5, R45: the listing first (it may refuse), then the close, the status row, the list, the naming
     listing = _next_listing(caller, mine, fields['next'], bool(job_done), named) if upcoming is not None else None
+    payload = _payload(mine, caller.session_id)
+    # j444: a line naming an open ask files nothing. Check a repeated question before --job-done can write.
+    if stuck_line and word == 'user':
+        if tied is not None and mine is not None:
+            # Check questions before a loose a1 in their text can suppress the duplicate check.
+            references = set(map(int, ASK_NAME.findall(stuck_line)))
+            folded = _folded(stuck_line)
+            for item in mine.asks:
+                if not item.run and _folded(item.why) == folded:
+                    _check_ask_scope(item, '', tied)
+                if item.id in references and item.blocks is not None and item.blocks != tied:
+                    raise Refusal(f'a{item.id} holds j{item.blocks}, not j{tied}. Nothing saved.')
+        if not _names_ask(stuck_line, [item['id'] for item in payload['asks']]):
+            _put_ask(payload, mine, stuck_line, now, blocks=tied, project=caller.root)
     try:
         closed, closed_id = _close_current(caller, mine, now, named) if job_done else ('', None)
     except Refusal as refusal:  # before any write (R45): the status line given is not saved either
         raise Refusal(f'Nothing saved: {refusal}') from refusal
-    payload = _payload(mine, caller.session_id)  # read before the close: its job left off (no stale skip, spec W)
     payload['backlog'] = [entry for entry in payload['backlog'] if entry.get('id', -1) != closed_id]
     payload['status'] = {**fields, 'at': _stamp(now)}
-    # j444: the question outlives the line (a go start, a new line): an ask. A line naming an open ask is that ask.
-    if stuck_line and word == 'user' and not _names_ask(stuck_line, [item['id'] for item in payload['asks']]):
-        _put_ask(payload, mine, stuck_line, now, blocks=tied, project=caller.root)
     _write_own(caller, payload, previous, 'save the status line')
     listed, notices = _write_next(caller, mine, listing, now) if listing is not None else ('', [])
     if doing is not None and fields['doing']:
@@ -656,18 +666,38 @@ def _ask_ids(asks: Iterable[Ask]) -> str:
     return ', '.join(f'a{item.id}' for item in asks)
 
 
+def _check_ask_scope(item: Ask, detail: str, blocks: int | None = None) -> None:
+    """A reply may already be on its way. Omitted options and job keep their original values."""
+    if (detail and detail != item.detail) or (blocks is not None and blocks != item.blocks):
+        if item.answer:
+            raise Refusal(f'The unread answer belongs to the original a{item.id}. Nothing changed. '
+                          'Use a distinct --why for new options or a different job.')
+        if not item.run:
+            raise Refusal(f'a{item.id} already asks this question. Nothing changed. '
+                          'Use a distinct --why for new options or a different job.')
+
+
 def _put_ask(payload: dict, mine: SessionFile | None, why: str, now: datetime, run: str = '',
              turn: bool = False, detail: str = '', at_pc: bool = False, blocks: int | None = None, *,
              project: Path, dialog: bool = False, later: bool = False) -> int:
     """An ask added to a payload (j441): its id, or that of an open ask already holding this question and command
-    (given its detail and at-PC flag now, if any). No cap (j385). `blocks`: the job it holds (--job); never on a
+    (a question keeps its options and scope). No cap (j385). `blocks`: the job it holds (--job); never on a
     turn's ask. A new id passes
     every id `project` holds or held (d111), read on the command's write transaction: race-free only inside
     sessions.main (its claim). `dialog`: a turn's ask whose question dialog is open (j152); marks a same one too."""
     asks = payload['asks']
     tie = {'blocks': blocks} if blocks is not None and not turn else {}
     same = next((item for item in asks if item['why'] == why and item['run'] == run), None)
+    if same is None and not run and mine is not None and (detail or blocks is not None):
+        # Folding catches a conflicting rewording. Only an exact match can reuse an own ask.
+        folded = _folded(why)
+        for question in mine.asks:
+            if not question.run and _folded(question.why) == folded:
+                _check_ask_scope(question, detail, blocks)
     if same is not None:
+        if mine is not None and (detail or blocks is not None):
+            # The payload has no answers. Check the original before changing even the urgency.
+            _check_ask_scope(next(item for item in mine.asks if item.id == same['id']), detail, blocks)
         same.update({**({'detail': detail} if detail else {}), **({'atPc': True} if at_pc else {}),
                      **(tie if not same.get('turn') else {}),
                      **({'dialog': True} if dialog and same.get('turn') else {})})
@@ -812,7 +842,7 @@ def _relay_answer(root: Path, env: Mapping[str, str], now: datetime, who: Who, h
     words = free_text('--text', text)
     with _writing(caller.root) as conn:
         replaced = sessions_relayed.unread_answer(conn, who.session_id, found.id)  # same write as the replace
-        written = sessions_relayed.record_relayed(conn, who.session_id, found.id, words, _stamp(now),
+        written = sessions_relayed.record_relayed(conn, who.session_id, found, words, _stamp(now),
                                                   caller.session_id)
     if written is None:  # the ask closed after `held` was read: its usual refusal
         _their_ask(who, [item for item in held if item.id != found.id], found.id)
@@ -903,8 +933,15 @@ def _ask_for(root: Path, env: Mapping[str, str], now: datetime, name: str, run: 
                       '(sessions.py ask --why), or once it runs again.')
     folded = _folded(line)
     questions = [item for item in held if not item.run]
-    same = next((item for item in questions if _folded(item.why) == folded), None)
-    if same is not None:
+    matches = [item for item in questions if _folded(item.why) == folded]
+    if len(matches) > 1:
+        raise Refusal(f'{who.name} has several questions with this wording. Check the original asks. Nothing added.')
+    if matches:
+        same = matches[0]
+        _check_ask_scope(same, full)
+        if at_pc is not None and not same.at_pc:
+            raise Refusal(f'a{same.id} was not marked for the PC. To mark it, use '
+                          f'sessions.py ask --for {_named(who)} --at-pc a{same.id}.')
         print(f'{who.name} already asks the user this, as {who.name} a{same.id}: nothing added.')
         return 0
     if questions and not also:
@@ -1038,7 +1075,9 @@ def run_ask(root: Path, env: Mapping[str, str], now: datetime, run: str | None, 
             holding = f'you have {_ask_ids(asks)}' if asks else 'nothing waits for the user'
             raise Refusal(f'There is no a{int(number)}: {holding}.')
         payload['asks'] = [item for item in payload['asks'] if item['id'] != found.id]
-        _unstick_answered(payload, [found.why], [found.id])
+        # Completing a command leaves a same-worded question waiting unless the line names the command.
+        keep_question = bool(found.run) and any(not item.run and item.why == found.why for item in asks)
+        _unstick_answered(payload, [] if keep_question else [found.why], [found.id])
         _write_own(caller, payload, previous, f'mark a{found.id} done')
         copies = _copies(files, caller.session_id, found.run) if found.run else []
         cleared = f' Cleared with it: {_drop_copies(root, caller.root, copies)}.' if copies else ''
@@ -1068,13 +1107,8 @@ def run_ask(root: Path, env: Mapping[str, str], now: datetime, run: str | None, 
     tied = _tied_job(caller.root, job, caller, mine) if job is not None else None
     number = _put_ask(payload, mine, line, now, run or '', detail=full, at_pc=at_pc is not None, blocks=tied,
                       project=caller.root, later=later)
-    # Compare the proposed payload with the original ask. Answers live outside the payload.
     pending = next(item for item in payload['asks'] if item['id'] == number)
     existing = next((item for item in asks if item.id == number), None)
-    if existing and existing.answer and (pending.get('detail', '') != existing.detail
-                                         or pending.get('blocks') != existing.blocks):
-        raise Refusal(f'The unread answer belongs to the original a{number}. Nothing changed. '
-                      'Use a distinct --why for new options or a different job.')
     _write_own(caller, payload, previous, 'record the ask')
     if taken:
         _drop_copies(root, caller.root, taken, taken=True)

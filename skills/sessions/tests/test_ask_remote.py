@@ -8,7 +8,9 @@ from textwrap import indent
 import pytest
 
 import sessions
+import sessions_files
 import sessions_handover
+import sessions_relayed
 import sessions_remote
 import sessions_store as store
 from helpers import (NOW, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, cli, me, project,
@@ -87,12 +89,230 @@ def clock(moment=NOW):
 def test_why_takes_detail_and_at_pc(crewed, capsys):
     assert ask(crewed, why=QUESTION, detail=DETAIL) == 0
     assert ask(crewed, why='Playtest the recoil?', at_pc='') == 0
-    assert ask(crewed, why=QUESTION, detail='A: box\nB: tube') == 0  # the same question again: its detail now
+    with pytest.raises(Refusal, match='--why'):
+        ask(crewed, why=QUESTION, detail='A: box\nB: tube')
     assert ask(crewed, sid=SID_C, pid=102, for_session='ships', why='Paint it red?', detail='Red\nGrey', at_pc='') == 0
     assert [(item['id'], item.get('detail'), item.get('atPc')) for item in asks(crewed)] == [
-        (1, 'A: box\nB: tube', None), (2, None, True)]
+        (1, DETAIL, None), (2, None, True)]
     assert [(item['why'], item.get('detail'), item.get('atPc')) for item in asks(crewed, SID_B)] == [
         ('Paint it red?', 'Red\nGrey', True)]
+
+
+@pytest.fixture
+def drafts(crewed):
+    with sessions._writing(project(crewed)) as conn:
+        owner = store.key_of(conn, SID_A)
+        for title in ('Cover', 'Map'):
+            store.new_job(conn, owner, title, 'review', sessions._stamp(NOW), 'command', current=title == 'Cover')
+    return crewed
+
+
+def unchanged_on_refusal(root, call):
+    # A command commits writes made before Refusal. Include job closure, history, status and ask IDs.
+    def snapshot():
+        with sessions._writing(project(root)) as conn:
+            return tuple(conn.iterdump())
+
+    before = snapshot()
+    with pytest.raises(Refusal):
+        sessions_files._in_scope(call)
+    assert snapshot() == before
+
+
+@pytest.mark.parametrize('initial, change', [
+    ({}, dict(detail='A or B')), ({}, dict(job='j1')), (dict(job='j1'), dict(job='j2')),
+], ids=['add-options', 'add-block', 'move-block'])
+def test_pending_question_cannot_gain_new_scope(drafts, initial, change):
+    assert ask(drafts, why='Which draft?', **initial) == 0
+    unchanged_on_refusal(drafts, lambda: ask(drafts, why='Which draft?', later=True, **change))
+
+
+@pytest.mark.parametrize('original, done, answered', [
+    (None, False, False), ('j1', False, False), ('j1', True, False), ('j1', True, True),
+], ids=['add-block', 'move-block', 'before-close', 'unread-before-close'])
+def test_stuck_question_cannot_change_its_job_even_with_job_done(drafts, original, done, answered):
+    assert ask(drafts, why='Which draft?', job=original) == 0
+    if answered:
+        with sessions._writing(project(drafts)) as conn:
+            store.put_answer(conn, SID_A, 1, 'Second', sessions._stamp(NOW), SID_C)
+    unchanged_on_refusal(drafts, lambda: sessions.run_status(
+        drafts, me(drafts), NOW, 'Changed', ['New task'], 'Which draft?', on='user', job='j2',
+        job_done=done, state_of=alive))
+
+
+@pytest.mark.parametrize('detail, also', [(None, False), ('A or B', False), ('A or B', True)])
+def test_for_folded_duplicate_refuses_different_options(crewed, detail, also):
+    assert ask(crewed, why='Which draft?', detail=detail) == 0
+    fields = dict(sid=SID_C, pid=102, for_session='guns', why='WHICH   draft?', also=also)
+    before = asks(crewed)
+    for same in (None, detail):
+        assert ask(crewed, **fields, detail=same) == 0
+    assert asks(crewed) == before
+    unchanged_on_refusal(crewed, lambda: ask(crewed, **fields, detail='C or D'))
+
+
+def test_stuck_repeat_keeps_scope_when_an_unrelated_job_closes(drafts):
+    assert ask(drafts, why='Which draft?', detail='A or B', job='j2') == 0
+    before = asks(drafts)
+    assert sessions_files._in_scope(lambda: sessions.run_status(
+        drafts, me(drafts), NOW, 'Changed', ['New task'], 'Which draft?', on='user', job='j2',
+        job_done=True, state_of=alive)) == 0
+    assert asks(drafts) == before
+    with sessions._writing(project(drafts)) as conn:
+        assert store.job(conn, 1)['closed_how'] == 'done' and store.job(conn, 2)['closed_at'] is None
+
+
+def test_repeat_keeps_options_and_both_jobs_but_urgency_can_change(drafts):
+    assert ask(drafts, why='Which draft?', detail='A or B', job='j2') == 0
+    [first] = asks(drafts)
+    assert (first['job'], first['blocks']) == (1, 2)
+    with sessions._writing(project(drafts)) as conn:
+        store.make_current(conn, 2, sessions._stamp(NOW))
+    assert ask(drafts, why='Which draft?', later=True) == 0
+    assert asks(drafts) == [dict(first, later=True)]
+    assert ask(drafts, why='Which draft?', detail='A or B', job='2') == 0
+    assert asks(drafts) == [first]
+
+
+@pytest.mark.parametrize('change', [dict(detail='A or B'), dict(job='j2')], ids=['options', 'block'])
+def test_dialog_question_cannot_be_repurposed(drafts, change):
+    assert sessions.run_asked(drafts, me(drafts), NOW, 'Which draft?', dialog=True) == 0
+    [first] = asks(drafts)
+    assert first['turn'] and first['dialog']
+    unchanged_on_refusal(drafts, lambda: ask(drafts, why='Which draft?', **change))
+    assert sessions.run_asked(drafts, me(drafts), NOW, 'Which draft?', answered=True) == 0
+    assert asks(drafts) == []
+
+
+def user_wait(root, line, job=None, done=False):
+    return sessions.run_status(root, me(root), NOW, None, None, line, on='user', job=job,
+                               job_done=done, state_of=alive)
+
+
+@pytest.mark.parametrize('second, unread', [(False, False), (False, True), (True, False)])
+def test_check_every_explicit_ask_marker_before_job_done(drafts, second, unread):
+    line = 'Pending (ask a1)'
+    if second:
+        assert ask(drafts, why='Which page?', job='j2') == 0
+        line += ' and (ask a2)'
+    assert ask(drafts, why='Which draft?', job='j1') == 0
+    if unread:
+        with sessions._writing(project(drafts)) as conn:
+            store.put_answer(conn, SID_A, 1, 'Second', sessions._stamp(NOW), SID_C)
+    unchanged_on_refusal(drafts, lambda: user_wait(drafts, line, job='j2', done=True))
+
+
+def test_matching_marker_allows_closing_another_job(drafts):
+    assert ask(drafts, why='Which draft?', job='j2') == 0
+    before = asks(drafts)
+    assert user_wait(drafts, 'Pending (ask a1)', job='2', done=True) == 0
+    assert asks(drafts) == before and read_file(drafts)['status']['stuckJob'] == 2
+    with sessions._writing(project(drafts)) as conn:
+        assert store.job(conn, 1)['closed_how'] == 'done' and store.job(conn, 2)['closed_at'] is None
+
+
+@pytest.mark.parametrize('original, repeat, job', [
+    ('Use a1 paper?', 'Use a1 paper?', 'j1'),
+    ('Use a1 paper?', 'Use a1 paper?', None),
+    ('Use a1 paper?', 'USE a1 PAPER?', 'j1'),
+], ids=['same', 'add-job', 'folded'])
+def test_literal_question_with_a_number_cannot_cross_jobs(drafts, original, repeat, job):
+    assert ask(drafts, why=original, job=job) == 0
+    unchanged_on_refusal(drafts, lambda: user_wait(drafts, repeat, job='j2', done=True))
+
+
+def test_literal_number_may_still_hold_its_original_job(drafts):
+    assert ask(drafts, why='Use a1 paper?', job='j2') == 0
+    before = asks(drafts)
+    assert user_wait(drafts, 'Use a1 paper?', job='j2', done=True) == 0
+    assert asks(drafts) == before
+    assert read_file(drafts)['status']['stuckJob'] == 2
+
+
+def test_loose_number_suppresses_a_duplicate_without_binding_or_releasing_the_wait(drafts):
+    assert ask(drafts, why='Which draft?', job='j1') == 0
+    assert user_wait(drafts, 'Paper a1 is late', job='j2') == 0
+    [original] = asks(drafts)
+    assert original['blocks'] == 1
+    assert ask(drafts, done='a1') == 0
+    status = read_file(drafts)['status']
+    assert (status['stuck'], status['stuckJob']) == ('Paper a1 is late', 2)
+
+
+@pytest.mark.parametrize('edit', ['detail', 'job', 'status'])
+@pytest.mark.parametrize('unread', [False, True])
+def test_folding_does_not_bypass_an_open_questions_scope(drafts, edit, unread):
+    original, repeat = 'Which draft?', 'WHICH   draft?'
+    if unread:
+        original, repeat = repeat, original
+    assert ask(drafts, why=original, detail='A or B', job='j1') == 0
+    if unread:
+        with sessions._writing(project(drafts)) as conn:
+            store.put_answer(conn, SID_A, 1, 'B', sessions._stamp(NOW), SID_C)
+    if edit == 'status':
+        unchanged_on_refusal(drafts, lambda: user_wait(drafts, repeat, job='j2', done=True))
+    else:
+        change = dict(detail='C or D') if edit == 'detail' else dict(job='j2')
+        unchanged_on_refusal(drafts, lambda: ask(drafts, why=repeat, **change))
+
+
+@pytest.fixture
+def legacy_pair(crewed):
+    # Older writers could leave two same-owner questions with one folded spelling.
+    assert ask(crewed, why='Which draft?', detail='A or B') == 0
+    with sessions._writing(project(crewed)) as conn:
+        assert store.add_ask(conn, SID_A, dict(why='WHICH draft?', detail='C or D', at=GRANTED)) == 2
+        store.put_answer(conn, SID_A, 1, 'B', GRANTED, SID_C)
+    return crewed
+
+
+@pytest.mark.parametrize('why', ['Which draft?', 'WHICH draft?'])
+def test_ambiguous_coordinator_repeat_cannot_pick_a_legacy_id(legacy_pair, why):
+    unchanged_on_refusal(legacy_pair, lambda: ask(legacy_pair, sid=SID_C, pid=102, for_session='guns', why=why))
+
+
+def test_explicit_answer_only_reaches_the_named_legacy_id(legacy_pair, monkeypatch):
+    monkeypatch.setattr(sessions_handover, '_place_back', lambda *args: None)
+    first, second = asks(legacy_pair)
+    assert (first['id'], second['id'], second['detail']) == (1, 2, 'C or D')
+    assert relay(legacy_pair, 'a2', text='D') == 0
+    assert answers_kept(legacy_pair) == [(1, 'B', SID_C), (2, 'D', SID_C)]
+    assert relayed_rows(legacy_pair) == [(2, 'D')]
+    assert ask(legacy_pair, answer='a2') == 0
+    assert asks(legacy_pair) == [first] and first['answer'] == 'B'
+
+
+def test_for_cannot_silently_ignore_a_new_pc_requirement(crewed):
+    assert ask(crewed, why='Which draft?') == 0
+    before = asks(crewed)
+    with pytest.raises(Refusal) as refused:
+        ask(crewed, sid=SID_C, pid=102, for_session='guns', why='Which draft?', at_pc='')
+    assert '--at-pc a1' in str(refused.value) and '--for' in str(refused.value)
+    assert asks(crewed) == before
+
+
+def test_for_can_repeat_an_already_pc_only_question(crewed):
+    assert ask(crewed, why='Which draft?') == 0
+    caller = dict(sid=SID_C, pid=102, for_session='guns')
+    assert ask(crewed, **caller, at_pc='a1') == 0
+    before = asks(crewed)
+    assert ask(crewed, **caller, why='Which draft?', at_pc='') == 0
+    assert asks(crewed) == before and before[0]['atPc']
+
+
+@pytest.mark.parametrize('line, done, kept', [
+    ('Which draft?', 'a1', 'Which draft?'), ('Which draft?', 'a2', ''),
+    ('Pending (ask a1)', 'a1', ''), ('Pending (ask a2)', 'a1', 'Pending (ask a2)'),
+])
+def test_same_wording_command_and_question_keep_separate_lifetimes(drafts, line, done, kept):
+    assert ask(drafts, run='echo sample', why='Which draft?', job='j1') == 0
+    assert ask(drafts, why='Which draft?', job='j2', detail='A or B') == 0
+    command, question = asks(drafts)
+    assert command['run'] and not question['run']
+    assert user_wait(drafts, line) == 0
+    assert ask(drafts, done=done) == 0
+    assert asks(drafts) == [question if done == 'a1' else command]
+    assert read_file(drafts)['status']['stuck'] == kept
 
 
 @pytest.mark.parametrize('options, words', [
@@ -258,6 +478,33 @@ def test_an_ask_turned_unrelayable_between_the_read_and_the_write_refuses_the_re
     assert changed == [True]
     assert answers_kept(crewed) == [] and relayed_rows(crewed) == []
     assert WAKE not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('field, value', [('why', 'Which page?'), ('blocks', 2), ('job', 2), ('detail', 'C or D')])
+def test_relay_rechecks_observed_question_inside_write(drafts, monkeypatch, capsys, field, value):
+    """Simulate a split reader or older writer at the store boundary, not concurrent CLI transactions."""
+    assert ask(drafts, why='Which draft?', detail='A or B', job='j1') == 0
+    [seen] = asks(drafts)
+    assert (seen['id'], seen['job'], seen['blocks'], seen['detail']) == (1, 1, 1, 'A or B')
+    record = sessions_relayed.record_relayed
+    changed, places = [], []
+
+    def change_then_record(conn, *args, **kwargs):
+        assert conn.in_transaction
+        count = conn.execute(f'UPDATE asks SET {field} = ? WHERE session = ? AND id = ?',
+                             (value, store.key_of(conn, SID_A), seen['id'])).rowcount
+        changed.append(count)
+        return record(conn, *args, **kwargs)
+
+    monkeypatch.setattr(sessions_relayed, 'record_relayed', change_then_record)
+    monkeypatch.setattr(sessions_handover, '_place_back', lambda *args: places.append(True))
+    capsys.readouterr()
+    with pytest.raises(Refusal):
+        sessions_files._in_scope(lambda: relay(drafts, 'a1', text='The second one'))
+    assert changed == [1]
+    assert asks(drafts) == [{**seen, field: value}]
+    assert answers_kept(drafts) == [] and relayed_rows(drafts) == []
+    assert not places and WAKE not in capsys.readouterr().out
 
 
 def test_a_closed_coordinator_cannot_record(crewed):

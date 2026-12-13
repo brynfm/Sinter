@@ -5,15 +5,17 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
 from sessions_base import (
-    find_transcript, FORMER_IDS_MAX, NOT_SET_UP, _plural, process_state, QUEUE_DONE_MAX, read_title,
+    find_transcript, FORMER_IDS_MAX, LINE_MAX, NOT_SET_UP, _plural, process_state, QUEUE_DONE_MAX, read_title,
     _parse_stamp, Refusal, SESSION_ID, _stamp, State, Who)
 from sessions_agreement import _script_path
 from sessions_outside_rows import is_outside
-from sessions_files import forget_session_file, last_ask_id, load_session_files, _payload, SessionFile
+from sessions_files import (
+    ASK_NAME, ask_data, ask_stands_for, forget_session_file, last_ask_id, load_session_files, _payload, SessionFile)
 from sessions_coordination import project_coordinator, _queued_of
 from sessions_directory import build_directory, Directory, find_caller, _identity, _mine, _session_caller
 from sessions_resolve import resolve_session, UnknownSession
@@ -54,6 +56,33 @@ def _closed_target(root: Path, directory: Directory, files: Mapping[str, Session
     if who.session_id in directory.aliases:
         return _closed_named(root, directory, files, key) or who
     return who
+
+
+def _carried_wait(payload: dict, source: SessionFile, recipient: SessionFile | None,
+                  numbers: Mapping[int, int]) -> None:
+    """After merging, exactly the same requests must be able to release the retained wait."""
+    kept = recipient.status if recipient is not None else None
+    old = kept or source.status
+    if old is None or old.stuck_on != 'user' or not old.stuck:
+        return
+    held = recipient.asks if recipient is not None else ()
+    line = old.stuck
+    if kept is None:
+        expected = {numbers[a.id] for a in source.asks if ask_stands_for(old, a)}
+        # Literal questions stay intact. Only explicit references in a copied status are renumbered.
+        if not any(not a.run and a.why == line for a in source.asks):
+            line = ASK_NAME.sub(lambda m: f'(ask a{numbers[int(m[1])]})' if int(m[1]) in numbers else m[0], line)
+    else:
+        expected = {a.id for a in held if ask_stands_for(old, a)}
+    if len(line) > LINE_MAX:
+        raise Refusal('The carried wait would lose a question reference. Nothing changed. '
+                      'Review the original wait with the coordinator before adopting.')
+    after = replace(old, stuck=line)
+    moved = (replace(a, id=numbers[a.id]) for a in source.asks)
+    if {a.id for a in (*held, *moved) if ask_stands_for(after, a)} != expected:
+        raise Refusal('Adoption would tie the wait to a different question. Nothing changed. '
+                      'Review both sets of requests with the coordinator before adopting.')
+    payload['status']['stuck'] = line
 
 
 def run_adopt(root: Path, env: Mapping[str, str], now: datetime, session: str | None,
@@ -107,12 +136,14 @@ def run_adopt(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     last = max([mine.ask_last if mine is not None else 0, *(item.id for item in held),
                 last_ask_id(caller.root)])  # d111: carried asks take new project-wide ids
     carried = theirs.asks
-    for number, item in enumerate(carried, last + 1):
-        payload['asks'].append({'id': number, 'run': item.run, 'why': item.why, 'at': item.at,
-                                **({'job': item.job} if item.job is not None else {}),
-                                **({'blocks': item.blocks} if item.blocks is not None else {}),  # job ids survive adopt
-                                **({'detail': item.detail} if item.detail else {}),
-                                **({'atPc': True} if item.at_pc else {})})
+    numbers = {item.id: number for number, item in enumerate(carried, last + 1)}
+    _carried_wait(payload, theirs, mine, numbers)
+    for item in carried:
+        carried_item = ask_data(item)
+        # The old turn and its dialog ended. The options, PC requirement and urgency still apply.
+        carried_item.pop('turn', None)
+        carried_item.pop('dialog', None)
+        payload['asks'].append({**carried_item, 'id': numbers[item.id]})
     payload['askLast'] = last + len(carried)  # d111: the adopted session's ask_last stays held, carried or not
     if carried:
         handles = ', '.join(f'a{number}' for number in range(last + 1, last + 1 + len(carried)))
@@ -126,13 +157,13 @@ def run_adopt(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     former = [sid for sid in (*theirs.former_ids, theirs.session_id) if sid != caller.session_id]
     payload['formerIds'] = ([sid for sid in payload['formerIds'] if sid not in former] + former)[-FORMER_IDS_MAX:]
     _write_own(caller, payload, previous, f'adopt {who.name}', absorbs=theirs.session_id,
-               carried_asks={item.id: number for number, item in enumerate(carried, last + 1)})
+               carried_asks=numbers)
     lines = [f'Adopted {who.name} ({theirs.session_id[:8]}): {"; ".join(said) or "its ids alone"}.']
     if coordinator is not None and coordinator.holder == theirs.session_id:
         lines.append("It held this project's coordinator role: register --coordinator takes it, if the user asks.")
     if who.name != theirs.session_id[:8]:
         lines.append(f'Ask the user to rename this conversation "{who.name}" (/rename).')
-    print('\n'.join(lines + rebuild_steps(root, theirs)))
+    print('\n'.join(lines + rebuild_steps(root, theirs, adopted_role=payload.get('role', ''))))
     return 0
 
 
@@ -163,7 +194,7 @@ def handoff_note(root: Path, file: SessionFile) -> Path | None:
     return max(used)[1] if used else None
 
 
-def rebuild_steps(root: Path, file: SessionFile) -> list[str]:
+def rebuild_steps(root: Path, file: SessionFile, *, adopted_role: str | None = None) -> list[str]:
     """How a conversation that took over a closed session's role rebuilds its context from durable sources (adopt and
     recover-prompt print these; GitHub #43). Names the handoff note's path, never its contents."""
     script = f'python "{_script_path(root)}"'
@@ -173,14 +204,26 @@ def rebuild_steps(root: Path, file: SessionFile) -> list[str]:
     said = ((f'"{status.doing}"' + (f' (next: {"; ".join(status.next)})' if status.next else ''))
             if status is not None else 'none recorded')
     note = handoff_note(root, file)
+    registration = []
+    if file.role and file.role != 'coordinator' and file.role != adopted_role:
+        if adopted_role is None:  # A recovery prompt cannot know which chat will use it.
+            current = 'Adoption keeps the registration of the receiving chat.'
+        elif adopted_role:
+            current = f'This chat kept its {adopted_role} tag.'
+        else:
+            current = 'This chat has no explicit tag.'
+        registration.append(f'The previous role tag was {file.role}. {current} Check coverage with {script} ready. '
+                            'Confirm the intended role with the user before changing registration.')
     return ['Rebuild its context from durable sources only, in this order:',
             f"- Its open jobs: {script} jobs (yours once adopted), then {script} job j<id> for each one's facts.",
             f'- Its backlog: {script} backlog.',
+            *([f'- Check {script} ask for current request numbers after adoption.'] if file.asks else []),
             f'- Historical status{when}: {said}.',
             *([f'- Its handoff note: {note.as_posix()} (read it).'] if note is not None else []),
             '- The memory index (MEMORY.md): read only its lines on this part, and the files they name.',
             "Read only the files those name. Honour the project's confidentiality rules.",
             'Check old notes and status against current work and outstanding requests.',
+            *registration,
             'Report to the coordinator in three lines: who you are, what you hold (flag conflicts), '
             'what you would do next.',
             f'Start no work until {script} go says go.']

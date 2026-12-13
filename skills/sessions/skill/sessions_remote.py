@@ -252,6 +252,27 @@ def _also(directory: Directory, group: Group, ids: bool = True) -> str:
     return f' (also {", ".join(rest)})' if rest else ''
 
 
+def _phone_group(directory: Directory, group: Group) -> list[str]:
+    """Keep one item and one buzz. Distinguish each question when one set of options could mislead."""
+    file, ask = group[0]
+    scopes = {(item.detail, item.blocks, item.at_pc, item.dialog) for _, item in group}
+    if ask.run or len(scopes) == 1:
+        lines = [_ask_text(directory, file, ask) + _also(directory, group)]
+        if not ask.at_pc:
+            lines.extend(f'  {line}' for line in ask.detail.splitlines())
+        return lines
+
+    lines = ['Review each request separately.']
+    for member, item in group:
+        if item.at_pc or item.dialog:
+            lines.append(f'{_name(directory, member)} a{item.id} (at the PC)')
+            continue
+        later = ' (when you can)' if item.later else ''
+        lines.append(f'{_name(directory, member)} a{item.id}{later}: {item.why}')
+        lines.extend(f'  {line}' for line in item.detail.splitlines())
+    return lines
+
+
 def phone_list(caller: Caller, directory: Directory, files: Mapping[str, SessionFile],
                coordinator: Coordinator | None, now: datetime) -> list[str]:
     """The phone list: the day, who works, what waits on the user (blocking first), then what needs the PC.
@@ -276,9 +297,7 @@ def phone_list(caller: Caller, directory: Directory, files: Mapping[str, Session
     for index, group in enumerate(blocking + later):
         if index == len(blocking):
             out.append('When you can:')
-        file, ask = group[0]
-        out.append(_ask_text(directory, file, ask) + _also(directory, group))
-        out.extend(f'  {line}' for line in ask.detail.splitlines())
+        out.extend(_phone_group(directory, group))
     if at_pc or prompts:
         out.append('At the PC:')
         out.extend(_ask_text(directory, *group[0]) + _also(directory, group) for group in at_pc)

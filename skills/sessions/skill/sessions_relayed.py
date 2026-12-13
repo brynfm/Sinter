@@ -10,7 +10,7 @@ from pathlib import Path
 
 import sessions_files  # beside this script: by module, so a test sees the board's write (G10 guard)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from sessions_base import _parse_stamp, RELAY_BOARD_LINES, RELAY_LOG_HOURS, _stamp
+from sessions_base import _parse_stamp, Refusal, RELAY_BOARD_LINES, RELAY_LOG_HOURS, _stamp
 
 
 @dataclass(frozen=True)
@@ -28,21 +28,26 @@ class RelayedAnswer:
     typed: bool
 
 
-def record_relayed(conn: store.Connection, conversation_id: str, ask_id: int, text: str, at: str,
+def record_relayed(conn: store.Connection, conversation_id: str, observed: sessions_files.Ask, text: str, at: str,
                    by: str) -> tuple[str, bool] | None:
     """The user's words for a session's ask, relayed by coordinator `by`, in the caller's write, with its log row.
     None, nothing written, when the ask has gone (closed after the caller read it): no orphan answer. Else the ask's
     (command, at-PC flag) as this write reads them; written only when both are empty (T4-m1: a re-ask with --at-pc
-    after the caller's read). Seeds call put_answer: no log row."""
+    after the caller's read). A changed question or job refuses before either write."""
+    ask_id = observed.id
     key = store.key_of(conn, conversation_id)
     if key is None:
         raise store.StoreError(conn.path, f'No session record for {conversation_id}: nothing to put the answer on.')
     with store.classified(conn.path):
-        found = conn.execute('SELECT run, at_pc, why FROM asks WHERE session = ? AND id = ?', (key, ask_id)).fetchone()
+        found = conn.execute('SELECT run, at_pc, why, job, detail, blocks FROM asks WHERE session = ? AND id = ?',
+                             (key, ask_id)).fetchone()
     if found is None:
         return None
     if found['run'] or found['at_pc']:
         return found['run'] or '', bool(found['at_pc'])  # run NULL on an at-PC question (M4)
+    if (found['why'], found['job'], found['detail'], found['blocks']) != (
+            observed.why, observed.job, observed.detail, observed.blocks):
+        raise Refusal(f'a{ask_id} changed. No answer recorded. Check the question, options and job again.')
     store.put_answer(conn, conversation_id, ask_id, text, at, by)
     with store.classified(conn.path):
         conn.execute('INSERT INTO relayed_answers (at, session, ask_id, question, words, recorder) '
