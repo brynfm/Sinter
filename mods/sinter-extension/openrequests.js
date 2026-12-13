@@ -242,7 +242,7 @@ class OpenRequests {
 
   // The launch terminal for a request; its process id (undefined: none). `started` runs first once it has one, then the
   // map save (a failed save: no coordinator close or seen stamp from this terminal; it runs).
-  async launch(request             , started                       )                              {
+  async launch(request             , started                       , current                )                              {
     let pid
     let entry
     try {
@@ -260,6 +260,7 @@ class OpenRequests {
       pid = undefined
     }
     if (!entry || typeof pid !== 'number') return undefined
+    if (current && !current()) return pid // already launched, but no longer ours to record or close
     started(pid)
     try {
       await this.remember(pid, entry)
@@ -272,14 +273,15 @@ class OpenRequests {
   // A closed route D session reopened (review I2): its launch terminal, as a request's, with no request file; `launch`
   // itself refuses a second copy. The opener's markers dropped, this window's account kept. `asked`: the coordinator's
   // reopen (recorded opened, so it may close it), else the user's (never auto-closed). True: a terminal started.
-  async reopen(id        , name        , cwd        , folder        , asked         )                   {
+  async reopen(id        , name        , cwd        , folder        , asked         ,
+    current                )                   {
     const openedAt = this.host.now()
     const env                                = Object.fromEntries(OPEN_DROPPED_ENV.map(key => [key, null]))
     const pid = await this.launch({ uuid: id, name, cwd, env }, () => {
-      if (asked) this.host.recordOpened(id, folder, openedAt)
+      if (asked) this.host.recordOpened(id, folder, openedAt, true)
       else this.host.forgetOpened(id, folder)
-    })
-    if (pid === undefined) this.host.status(`Could not open ${name}'s terminal.`)
+    }, current)
+    if (pid === undefined && (!current || current())) this.host.status(`Could not open ${name}'s terminal.`)
     return pid !== undefined
   }
 
@@ -424,13 +426,16 @@ class OpenRequests {
   // terminal of a focused window: the last instant), then its tmux session killed (review I1: closing the client leaves
   // claude running) and the terminal disposed; a failed kill (T6-RR-m4): terminal and entry kept, false. A stale one:
   // claimed, dropped. False: no terminal of it here, nothing claimed (CloseAsks tries its Claude tab; review M2), or the kill failed.
-  async closeAsked(text        , id        , folder        , claim               )                   {
+  async closeAsked(text        , id        , folder        , claim               ,
+    current                = () => this.host.locate() === folder)                   {
     const terminal = await this.terminalOf(id, true)
+    if (!current()) return true
     if (!terminal) return false
     const readPid = async ()                              => {
       try { return await terminal.processId } catch { return undefined }
     }
     const pid = await readPid()
+    if (!current()) return true
     if (pid === undefined) return false
     const entry = this.current(terminal, id, pid)
     if (!entry) return false
@@ -440,12 +445,14 @@ class OpenRequests {
     }
     if (!claim()) return true
     const marked = await this.host.recheck(id, folder)
+    if (!current()) return true
     if (marked !== true) {
       this.host.status(marked === null ? `Could not check ${terminal.name}: not closed.`
         : `${terminal.name} is no longer marked auto close: not closed.`)
       return true
     }
     const ready = (observed                    )          => {
+      if (!current()) return false
       const live = this.current(terminal, id, pid)
       if (observed !== pid || !live || live.tmux !== entry.tmux || terminalAsk(text, this.host.now()) !== id) {
         this.host.status(`${terminal.name} or the close request changed: not closed.`)
@@ -467,6 +474,7 @@ class OpenRequests {
     }
     terminal.dispose()
     await this.forget(pid)
+    if (!current()) return true
     this.host.forgetOpened(id, folder)
     this.host.status(`Closed ${terminal.name}, as the coordinator asked.`)
     return true

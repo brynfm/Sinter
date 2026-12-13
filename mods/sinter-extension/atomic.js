@@ -20,9 +20,10 @@ const writeAtomic = (file        , text        )          => {
   }
 }
 // j427 review m2: writeAtomic tried once more after REFUSED_RETRY_MS; both failed: its temporary file removed.
-const writeAtomicRetried = (file        , text        )       => {
+const writeAtomicRetried = (file        , text        , current               )       => {
   if (writeAtomic(file, text)) return
   setTimeout(() => {
+    if (!current()) return // a later claim may own both the destination and the temporary name now
     if (writeAtomic(file, text)) return
     try {
       fs.rmSync(atomicTemp(file), { force: true })

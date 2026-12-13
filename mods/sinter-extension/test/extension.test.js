@@ -173,7 +173,10 @@ const vscode = {
       if (args[0] === 'claude-vscode.editor.open' && fake.openFails) return Promise.reject(new Error('no such session'))
       if (args[0] === 'vscode.openFolder' && fake.openFolderFails) return Promise.reject(new Error('cannot open'))
       if (args[0] === 'claude-vscode.editor.open' && fake.openThrows) throw new Error('command failed')
-      if (args[0] === 'claude-vscode.editor.open' && fake.openHold) return new Promise(r => { fake.openHeld = r })
+      if (args[0] === 'claude-vscode.editor.open' && fake.openHold) return new Promise((resolve, reject) => {
+        fake.openHeld = resolve
+        fake.rejectOpen = reject
+      })
       if (args[0] === 'claude-vscode.editor.open' && fake.openShows && fake.openFirst) showOpened()
       const focused = ORDINALS.findIndex(n => args[0] === `workbench.action.focus${n}EditorGroup`)
       if (focused >= 0 && fake.focusHangs) return new Promise(() => {})
@@ -3580,3 +3583,691 @@ test('j445: an asked revive whose bringing forward never resolves, running after
     assert.equal(boardView().reopening.has(LOST), false)
   }
 })
+
+// An automatic request belongs to the window holding that board, including while its state check is in flight.
+function pendingAutomatic(action) {
+  fake.hold = true
+  if (action === 'reopen') {
+    writeBoard(closedBoard())
+    writeReopen(LOST)
+  } else {
+    writeBoard({ ...DATA, board: autoBoard() })
+    fake.tabs = [['weapons', PANEL]]
+    boardView().openedHere.add(LOST)
+    fake.answer = answerAuto()
+    writeClose(LOST)
+  }
+  fake.foldersChanged()
+  return fake.held
+}
+
+function loseBoard(loss) {
+  if (loss === 'disposed') {
+    for (const s of context.subscriptions) s.dispose()
+    context = { subscriptions: [] }
+  } else if (loss === 'different owner') {
+    fake.setting = path.join(root, 'other') // no event yet: recheck at the callback
+  } else if (loss === 'same-path replacement') {
+    fake.foldersChanged({ removed: [{ uri: uri(root) }], added: [{ uri: uri(root) }] })
+  } else if (loss === 'session reassigned') {
+    const view = boardView()
+    view.forgetOpened(LOST, dashboard())
+    view.recordOpened(LOST, dashboard(), Date.now())
+  } else {
+    fake.roots = []
+    fake.foldersChanged()
+    assert.equal(boardView().locateHeld(), null)
+    if (loss === 'reattached') {
+      fake.roots = [root]
+      fake.foldersChanged()
+    }
+  }
+}
+
+for (const loss of ['disposed', 'folder removed', 'reattached', 'same-path replacement', 'different owner', 'session reassigned']) {
+  for (const action of ['reopen', 'close']) {
+    test('automatic ' + action + ' ignores a delayed reply after ' + loss, async t => {
+      mockTimeouts()
+      t.after(() => mock.timers.reset())
+      const view = boardView()
+      const reply = pendingAutomatic(action)
+      assert.equal(fake.execs.length, 1)
+      assert.equal(fake.execs[0][1][1], action === 'reopen' ? 'state' : 'board')
+      loseBoard(loss)
+      assert.deepEqual([fake.ran, fake.closed], [[], []])
+      reply()
+      await tick()
+      assert.deepEqual([fake.ran, fake.closed, fake.created], [[], [], []])
+      assert.equal(view.reopening.has(LOST) || view.closing.has(LOST), false)
+    })
+  }
+
+  test('automatic terminal close ignores a delayed reply after ' + loss, async () => {
+    const state = context.workspaceState
+    writeBoard({ ...DATA, board: autoBoard() })
+    const opened = restoredLaunch(WEAPONS_TERMINAL, 5150, LOST)
+    fake.terminals.push(opened)
+    await mapBoth()
+    fake.answer = answerBoth()
+    fake.hold = true
+    writeClose(LOST)
+    fake.foldersChanged()
+    await settleOpened()
+    assert.equal(fake.execs.length, 1)
+    const reply = fake.held
+    loseBoard(loss)
+    reply()
+    await settleOpened()
+    assert.equal(opened.disposed, 0)
+    assert.equal(state.get(OPENED_TERMINALS)[5150].id, LOST)
+  })
+}
+
+for (const action of ['reopen', 'close']) {
+  test('automatic ' + action + ' releases its own check only across reattachment', async t => {
+    mockTimeouts()
+    t.after(() => mock.timers.reset())
+    const view = boardView()
+    const previous = pendingAutomatic(action)
+    loseBoard('reattached')
+    const current = pendingAutomatic(action)
+    assert.notEqual(current, previous)
+    previous()
+    assert.equal(view.reopening.has(LOST) || view.closing.has(LOST), true)
+    assert.deepEqual([fake.ran, fake.closed], [[], []])
+    current()
+    await tick()
+    assert.deepEqual(fake.closed, action === 'close' ? ['weapons'] : [])
+    assert.deepEqual(fake.ran, action === 'reopen' ? [['claude-vscode.editor.open', LOST]] : [])
+  })
+}
+
+test('automatic reopen retry for incomplete board data expires on reattachment', t => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  writeBoard('partial')
+  askReopen()
+  writeBoard(closedBoard())
+  loseBoard('reattached')
+  mock.timers.tick(1000)
+  assert.deepEqual([fake.ran, fake.execs], [[], []])
+})
+
+test('automatic tab already dispatched cannot grant ownership to a reattached board', async t => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  writeBoard(closedBoard())
+  fake.openHold = true
+  askReopen()
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST]])
+  loseBoard('reattached')
+  fake.openHeld()
+  await tick()
+  assert.equal(boardView().openedHere.has(LOST), false)
+  assert.equal(boardView().frontPending.has(LOST), false)
+  assert.equal(fs.existsSync(openedFile()), false)
+})
+
+test('automatic terminal close cannot claim an old request during a workspace change', async () => {
+  writeBoard({ ...DATA, board: autoBoard() })
+  fake.terminals.push(restoredLaunch(WEAPONS_TERMINAL, 5150, LOST))
+  await mapBoth()
+  writeClose(LOST)
+  fake.foldersChanged()
+  loseBoard('folder removed')
+  await settleOpened()
+  assert.equal(fs.existsSync(closeFile()), true)
+  assert.deepEqual(fake.execs, [])
+})
+
+test('automatic terminal awaiting a PID cannot grant ownership to a reattached board', async t => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  fake.pid = 5150
+  writeBoard(terminalBoard())
+  askReopen()
+  assert.equal(fake.created.length, 1)
+  loseBoard('reattached')
+  await settleOpened()
+  assert.equal(boardView().openedHere.has(LOST), false)
+  assert.equal(context.workspaceState.get(OPENED_TERMINALS)?.[5150], undefined)
+  assert.equal(fs.existsSync(openedFile()), false)
+})
+
+test('automatic close settling after reassignment keeps the new ownership', async () => {
+  writeBoard({ ...DATA, board: autoBoard() })
+  fake.tabs = [['weapons', PANEL]]
+  boardView().openedHere.add(LOST)
+  fake.answer = answerAuto()
+  writeClose(LOST)
+  fake.foldersChanged()
+  assert.deepEqual(fake.closed, ['weapons'])
+  loseBoard('session reassigned')
+  await tick()
+  assert.equal(boardView().openedHere.has(LOST), true)
+  assert.ok(JSON.parse(fs.readFileSync(openedFile(), 'utf8'))[LOST])
+})
+
+test('automatic reopen retains a configured board with a trailing separator', async () => {
+  writeBoard(closedBoard())
+  fake.setting = dashboard() + path.sep
+  askReopen()
+  await tick()
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST]])
+})
+
+test('delayed automatic reopen retains a valid owner', async t => {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  const reply = pendingAutomatic('reopen')
+  assert.deepEqual(fake.ran, [])
+  fake.foldersChanged() // same owner: refreshing the watchers must not lose a valid reply
+  reply()
+  await tick()
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST]])
+})
+
+for (const focused of [false, true]) {
+  test('delayed automatic close checks foreground at reply ' + focused, async () => {
+    const reply = pendingAutomatic('close')
+    assert.deepEqual(fake.closed, [])
+    fake.front = 'weapons'
+    fake.focused = focused
+    reply()
+    await tick()
+    assert.deepEqual(fake.closed, focused ? [] : ['weapons'])
+  })
+}
+
+// The coordinator can claim the same id again before an earlier start check or editor promise settles.
+const newerClaim = () => fs.writeFileSync(claimedFile(), JSON.stringify({ id: LOST, at: ASKED_AT }))
+function holdStart(t, board = closedBoard()) {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  writeBoard(board)
+}
+
+for (const loss of ['reattached', 'session reassigned', 'new claim']) {
+  for (const during of ['timer', 'reply']) {
+    test('start lifetime: ' + loss + ' during ' + during + ' ends the old check', async t => {
+      holdStart(t)
+      askReopen()
+      await tick()
+      if (during === 'reply') {
+        fake.hold = true
+        mock.timers.tick(REOPEN_HOLD_MS)
+        assert.equal(fake.execs.length, 2)
+      }
+      if (loss === 'new claim') newerClaim()
+      else loseBoard(loss)
+      if (during === 'timer') mock.timers.tick(REOPEN_HOLD_MS)
+      else fake.held()
+      assert.equal(fake.execs.length, during === 'timer' ? 1 : 2)
+      assert.equal(fs.existsSync(refusedFile()), false)
+      assert.deepEqual(fake.status, [])
+    })
+  }
+}
+
+for (const replaced of [true, false]) {
+  test('start lifetime: shutdown with state outstanding and replacement ' + replaced, async t => {
+    holdStart(t)
+    askReopen()
+    await tick()
+    fake.hold = true
+    mock.timers.tick(REOPEN_HOLD_MS)
+    assert.equal(fake.execs.length, 2)
+    if (replaced) newerClaim()
+    loseBoard('disposed')
+    fake.held()
+    assert.deepEqual(fake.status, [])
+    if (replaced) assert.equal(fs.existsSync(refusedFile()), false)
+    else assert.equal(refusalOf().refused, 'This window closed before it could check that weapons started.')
+  })
+}
+
+for (const route of ['tab', 'terminal', 'revive']) {
+  test('start lifetime: a late ' + route + ' failure cannot affect a replacement open', async t => {
+    holdStart(t, route === 'terminal' ? terminalBoard() : closedBoard())
+    const view = boardView()
+    let fail
+    if (route === 'terminal') view.reopenTerminal = () => new Promise(r => { fail = () => r(false) })
+    if (route === 'tab') fake.openHold = true
+    if (route === 'revive') {
+      fake.tabs = [['weapons', PANEL]]
+      fake.commandHook = () => { throw Error('old focus') }
+    }
+    askReopen()
+    if (route === 'tab') fail = fake.rejectOpen.bind(null, Error('old tab'))
+    const rejectOld = fail
+    // A fresh claim after a timeout (the mock setTimeout clock does not advance Date.now()).
+    if (route !== 'revive') {
+      mock.timers.tick(REOPEN_HOLD_MS)
+      assert.equal(fs.existsSync(refusedFile()), true)
+      fs.rmSync(refusedFile())
+    }
+    view.reopening.clear()
+    fake.commandHook = null
+    fake.tabs = []
+    fake.openHold = true
+    writeBoard(closedBoard())
+    writeReopen(LOST, new Date(Date.now() + 1000).toISOString())
+    fake.foldersChanged()
+    assert.equal(view.frontPending.has(LOST), true)
+    const hold = view.reopening.get(LOST)
+    assert.ok(hold && hold !== Infinity)
+    rejectOld?.()
+    await tick()
+    assert.equal(fs.existsSync(refusedFile()), false)
+    assert.equal(view.frontPending.has(LOST), true)
+    assert.equal(view.reopening.get(LOST), hold)
+    fake.openHeld()
+    await tick()
+    assert.equal(view.openedHere.has(LOST), true)
+  })
+}
+
+test('start lifetime: a held initial state reply cannot act on a newer same-id claim', async t => {
+  holdStart(t)
+  const reply = pendingAutomatic('reopen')
+  newerClaim()
+  reply()
+  await tick()
+  assert.deepEqual(fake.ran, [])
+  assert.equal(boardView().reopening.has(LOST), false)
+})
+
+for (const detach of [false, true]) {
+  test('start lifetime: restoration rechecks before activating the tab, detach ' + detach, async t => {
+    holdStart(t)
+    fake.tabs = [['weapons', PANEL]]
+    fake.commandHook = () => { if (detach) loseBoard('reattached') }
+    askReopen()
+    fake.commandHook = null
+    await tick()
+    const expected = [['workbench.action.focusFirstEditorGroup']]
+    if (!detach) expected.push(['workbench.action.openEditorAtIndex', 0])
+    assert.deepEqual(fake.ran, expected)
+    assert.equal(fs.existsSync(refusedFile()), false)
+  })
+}
+
+test('start lifetime: timed out tab resolving during the retry cannot clear the new state check', async t => {
+  holdStart(t)
+  const view = boardView()
+  fake.openHold = true
+  askReopen()
+  const first = fake.openHeld
+  mock.timers.tick(REOPEN_HOLD_MS)
+  assert.equal(refusalOf().refused, TAB_DID_NOT_START)
+  view.reopening.set(LOST, Date.now() - 1)
+  fake.openHold = false
+  fake.hold = true
+  writeReopen(LOST, new Date(Date.now() + 1000).toISOString())
+  fake.foldersChanged()
+  first()
+  await tick()
+  assert.equal(view.openedHere.has(LOST), false)
+  assert.equal(view.reopening.get(LOST), Infinity)
+  fake.held()
+  await tick()
+  assert.equal(fake.ran.length, 2)
+  assert.equal(view.openedHere.has(LOST), true)
+})
+
+for (const fallback of [false, true]) {
+  test('start lifetime: a delayed PID cannot take a replacement close, fallback ' + fallback, async () => {
+    writeBoard({ ...DATA, board: autoBoard() })
+    const opened = restoredLaunch(WEAPONS_TERMINAL, 5150, LOST)
+    if (!fallback) fake.terminals.push(opened)
+    fake.tabs = [['weapons', PANEL]]
+    boardView().openedHere.add(LOST)
+    await mapBoth()
+    fake.answer = answerBoth()
+    writeClose(LOST)
+    fake.foldersChanged()
+    writeClose(SHIPS)
+    await settleOpened()
+    assert.equal(opened.disposed, 0)
+    assert.deepEqual([fake.closed, fake.execs], [[], []])
+    assert.equal(JSON.parse(fs.readFileSync(closeFile(), 'utf8')).id, SHIPS)
+  })
+}
+
+for (const newer of [false, true]) {
+  test('start lifetime: replacement during close rename stays deliverable, newer request ' + newer, async () => {
+    fake.answer = answerBoth()
+    writeBoard({ ...DATA, board: JSON.parse(fake.answer.stdout) })
+    fake.tabs = [['weapons', PANEL], ['guns', PANEL]]
+    boardView().openedHere.add(LOST)
+    writeClose(LOST)
+    const files = fs.readdirSync(dashboard()).sort()
+    const rename = fs.renameSync
+    let expected
+    try {
+      fs.renameSync = (from, to) => {
+        if (from !== closeFile()) return rename(from, to)
+        writeClose(GUNS)
+        expected = fs.readFileSync(from, 'utf8')
+        rename(from, to)
+        if (newer) {
+          writeClose(SHIPS)
+          expected = fs.readFileSync(from, 'utf8')
+        }
+      }
+      fake.foldersChanged()
+    } finally {
+      fs.renameSync = rename
+    }
+    await tick()
+    assert.deepEqual([fake.closed, fake.execs], [[], []])
+    assert.equal(fs.readFileSync(closeFile(), 'utf8'), expected)
+    assert.deepEqual(fs.readdirSync(dashboard()).sort(), files)
+    if (!newer) {
+      const other = otherWindow()
+      try {
+        other.view.openedHere.add(GUNS)
+        other.changed()
+        await tick()
+        assert.deepEqual(fake.closed, ['guns'])
+        assert.equal(fs.readFileSync(closeClaimedFile(), 'utf8'), expected)
+        assert.equal(fs.existsSync(closeFile()), false)
+      } finally {
+        other.dispose()
+      }
+    }
+  })
+}
+
+test('start lifetime: a change of drive-letter case retains a pending close on Windows', { skip: process.platform !== 'win32' }, async () => {
+  const reply = pendingAutomatic('close')
+  const drive = root[0]
+  fake.setting = (drive === drive.toUpperCase() ? drive.toLowerCase() : drive.toUpperCase()) + dashboard().slice(1)
+  boardView().automaticFolder()
+  assert.equal(boardView().openedHere.has(LOST), true)
+  reply()
+  await tick()
+  assert.deepEqual(fake.closed, ['weapons'])
+})
+
+test('start lifetime: focus restoration stops between group and tab commands', async t => {
+  holdStart(t)
+  fake.tabs = [['notes', NOTES, 1], ['plan', NOTES, 2]]
+  fake.front = 'notes'
+  fake.openShows = 'weapons'
+  fake.openColumn = 2
+  askReopen()
+  await tick()
+  fake.commandHook = () => { loseBoard('reattached') }
+  showOpened()
+  await tick()
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST], ['workbench.action.focusFirstEditorGroup']])
+})
+
+test('start lifetime: a second claimed ask during a state check retains its own busy refusal', async t => {
+  holdStart(t)
+  const reply = pendingAutomatic('reopen')
+  const at = new Date(Date.now() + 1000).toISOString()
+  writeReopen(LOST, at)
+  fake.foldersChanged()
+  assert.equal(fake.execs.length, 1)
+  assert.equal(refusalOf().at, at)
+  reply()
+  await tick()
+  assert.deepEqual(fake.ran, [])
+  assert.equal(refusalOf().at, at)
+})
+
+test('start lifetime: a delayed refusal write cannot replace a newer refusal', t => {
+  holdStart(t)
+  fake.tabs = TWO_TABS
+  const rename = fs.renameSync
+  try {
+    fs.renameSync = (from, to) => {
+      if (to === refusedFile()) throw Object.assign(Error('in use'), { code: 'EPERM' })
+      return rename(from, to)
+    }
+    askReopen()
+  } finally {
+    fs.renameSync = rename
+  }
+  assert.equal(fs.existsSync(refusedFile()), false)
+  const at = new Date(Date.now() + 1000).toISOString()
+  writeReopen(LOST, at)
+  fake.foldersChanged()
+  assert.equal(refusalOf().at, at)
+  mock.timers.tick(250)
+  assert.equal(refusalOf().at, at)
+})
+
+test('start lifetime: terminal PID failure after detach stays silent', async t => {
+  holdStart(t, terminalBoard())
+  askReopen()
+  assert.equal(fake.created.length, 1)
+  loseBoard('reattached')
+  await settleOpened()
+  assert.equal(fs.existsSync(refusedFile()), false)
+  assert.deepEqual(fake.status, [])
+})
+
+test('start lifetime: an unresolved open cannot regain ownership after a failed start check', async t => {
+  holdStart(t)
+  fake.openHold = true
+  askReopen()
+  mock.timers.tick(REOPEN_HOLD_MS)
+  assert.equal(refusalOf().refused, TAB_DID_NOT_START)
+  fake.openHeld()
+  await tick()
+  assert.equal(boardView().openedHere.has(LOST), false)
+  assert.equal(fs.existsSync(openedFile()), false)
+})
+
+for (const change of ['none', 'group', 'gone', 'moved', 'reordered', 'ambiguous', 'timeout', 'disposed', 'detached']) {
+  test('focus lifetime: after selecting the original group, ' + change, async t => {
+    holdStart(t)
+    fake.tabs = [['notes', NOTES, 1], ['replacement', PANEL, 1], ['other', PANEL, 3]]
+    fake.front = 'notes'
+    fake.openShows = 'weapons'
+    fake.openColumn = 2
+    askReopen()
+    await tick()
+    const execute = vscode.commands.executeCommand
+    let finish
+    try {
+      vscode.commands.executeCommand = (...args) => {
+        const result = execute(...args)
+        if (args[0] === 'workbench.action.focusFirstEditorGroup') return new Promise(resolve => { finish = resolve })
+        return result
+      }
+      showOpened()
+      assert.equal(fake.frontColumn, 1)
+      if (change === 'group') { fake.frontColumn = 3; fake.front = 'other' }
+      if (change === 'gone') fake.tabs.shift()
+      if (change === 'moved') fake.tabs[0][2] = 3
+      if (change === 'reordered') fake.tabs.unshift(['inserted', PANEL, 1])
+      if (change === 'ambiguous') fake.tabs.push(['notes', NOTES, 1])
+      if (change === 'timeout') mock.timers.tick(5000)
+      if (change === 'disposed') loseBoard('disposed')
+      if (change === 'detached') loseBoard('reattached')
+      finish()
+      await tick()
+    } finally {
+      vscode.commands.executeCommand = execute
+    }
+    const expected = [['claude-vscode.editor.open', LOST], ['workbench.action.focusFirstEditorGroup']]
+    if (change === 'none' || change === 'reordered') expected.push(['workbench.action.openEditorAtIndex', change === 'none' ? 0 : 1])
+    assert.deepEqual(fake.ran, expected)
+  })
+}
+
+test('focus lifetime: leaving the covered group prevents a later focus command', async t => {
+  holdStart(t)
+  fake.tabs = [['notes', NOTES, 1], ['plan', NOTES, 2], ['other', PANEL, 3]]
+  fake.front = 'notes'
+  fake.groupFront = { 2: 'plan' }
+  fake.openShows = 'weapons'
+  fake.openColumn = 2
+  askReopen()
+  await tick()
+  fake.commandHook = () => { fake.frontColumn = 3; fake.front = 'other' }
+  showOpened()
+  await tick()
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST], ['workbench.action.openEditorAtIndex', 0]])
+})
+
+test('focus lifetime: losing one of two indistinguishable originals cannot select its twin', async t => {
+  holdStart(t)
+  fake.tabs = [['notes', NOTES], ['notes', NOTES]]
+  fake.front = 'notes'
+  fake.openShows = 'weapons'
+  askReopen()
+  fake.tabs.shift()
+  showOpened()
+  await tick()
+  assert.deepEqual(fake.ran, [['claude-vscode.editor.open', LOST]])
+})
+
+// Model one folder event per recovery write, without depending on the OS watcher event rate.
+function lockedClose(t, failures, expired = false, terminals = { holds: () => false }) {
+  mockTimeouts()
+  t.after(() => mock.timers.reset())
+  const { CloseAsks } = require('../asks.js')
+  const view = boardView()
+  writeBoard({ ...DATA, board: autoBoard() })
+  view.openedHere.add(LOST)
+  fake.tabs = [['weapons', PANEL]]
+  fake.answer = answerAuto()
+  writeClose(LOST, new Date(Date.now() - (expired ? 60_000 : 0)).toISOString())
+  const text = fs.readFileSync(closeFile(), 'utf8')
+  const counts = { attempts: 0, restores: 0, wakes: 0 }
+  let notify
+  t.mock.method(fs, 'watch', (_dir, callback) => {
+    notify = () => callback('rename', 'close.json')
+    return { on() {}, close() {} }
+  })
+  const rename = fs.renameSync
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (to === closeClaimedFile() && ++counts.attempts <= failures) {
+      throw Object.assign(Error('locked'), { code: 'EPERM' })
+    }
+    return rename(from, to)
+  })
+  const write = fs.writeFileSync
+  t.mock.method(fs, 'writeFileSync', (file, data, options) => {
+    write(file, data, options)
+    if (file === closeFile() && options?.flag === 'wx') {
+      counts.restores++
+      counts.wakes++
+    }
+  })
+  const closes = new CloseAsks(() => view.automaticFolder(), view, terminals)
+  t.after(() => closes.stop())
+  closes.start()
+  const deliver = () => {
+    for (let i = 0; i < 8 && counts.wakes; i++) {
+      counts.wakes--
+      notify()
+    }
+  }
+  return { counts, text, deliver, notify: () => notify(), closes }
+}
+
+test('close publication: expired request cannot wake itself indefinitely on a locked destination', t => {
+  const { counts, text, deliver, notify } = lockedClose(t, Infinity, true)
+  deliver()
+  assert.deepEqual(counts, { attempts: 1, restores: 1, wakes: 0 })
+  mock.timers.tick(500)
+  deliver()
+  for (let i = 0; i < 8; i++) notify()
+  mock.timers.tick(5000)
+  assert.deepEqual(counts, { attempts: 2, restores: 2, wakes: 0 })
+  assert.equal(fs.readFileSync(closeFile(), 'utf8'), text)
+  assert.deepEqual([fake.closed, fake.execs, fake.status], [[], [], []])
+  assert.deepEqual(fs.readdirSync(dashboard()).filter(f => f.endsWith('.tmp')), [])
+})
+
+test('close publication: one transient failure recovers once after a delay', async t => {
+  const { counts, text, deliver } = lockedClose(t, 1)
+  deliver()
+  mock.timers.tick(499)
+  assert.deepEqual([counts.attempts, fake.closed], [1, []])
+  mock.timers.tick(1)
+  await tick()
+  assert.deepEqual(counts, { attempts: 2, restores: 1, wakes: 0 })
+  assert.equal(fs.readFileSync(closeClaimedFile(), 'utf8'), text)
+  assert.deepEqual(fake.closed, ['weapons'])
+  assert.equal(fake.execs.length, 1)
+})
+
+test('close publication: new timestamp for the same id proceeds immediately', async t => {
+  const { counts, deliver, notify } = lockedClose(t, 1, true)
+  writeClose(LOST)
+  const next = fs.readFileSync(closeFile(), 'utf8')
+  notify()
+  assert.deepEqual(fake.closed, ['weapons'])
+  deliver()
+  mock.timers.tick(500)
+  await tick()
+  assert.equal(fs.readFileSync(closeClaimedFile(), 'utf8'), next)
+  assert.equal(counts.attempts, 2)
+  assert.equal(fake.execs.length, 1)
+})
+
+test('close publication: watcher restart keeps the bound, reacquired board can take the file again', async t => {
+  const { counts, deliver, closes } = lockedClose(t, 2)
+  closes.start()
+  deliver()
+  assert.equal(counts.attempts, 1)
+  mock.timers.tick(500)
+  deliver()
+  closes.start()
+  assert.equal(counts.attempts, 2)
+  assert.deepEqual(fake.closed, [])
+  fake.roots = []
+  closes.start()
+  fake.roots = [root]
+  boardView().openedHere.add(LOST)
+  closes.start()
+  await tick()
+  assert.equal(counts.attempts, 3)
+  assert.deepEqual(fake.closed, ['weapons'])
+  assert.equal(fake.execs.length, 1)
+})
+
+test('close publication: overlapping PID callbacks cannot multiply the retry', t => {
+  const pending = []
+  const { counts, deliver, notify } = lockedClose(t, Infinity, false, {
+    holds: () => true,
+    closeAsked: async (_text, _id, _folder, claim) => { pending.push(claim); return true },
+  })
+  notify()
+  assert.equal(pending.length, 2)
+  assert.equal(pending.shift()(), false)
+  assert.equal(pending.shift()(), false)
+  assert.equal(counts.attempts, 1)
+  deliver()
+  notify()
+  assert.equal(pending.length, 0)
+  mock.timers.tick(500)
+  notify()
+  assert.equal(pending.length, 1)
+  assert.equal(pending[0](), false)
+  deliver()
+  mock.timers.tick(5000)
+  assert.equal(pending.length, 1)
+  assert.deepEqual(counts, { attempts: 2, restores: 2, wakes: 0 })
+})
+
+for (const change of ['disposed', 'folder removed', 'session reassigned', 'replacement']) {
+  test('close publication: delayed retry refuses ' + change, t => {
+    const { counts, text } = lockedClose(t, 1)
+    if (change === 'replacement') writeClose(LOST, new Date(Date.now() + 1000).toISOString())
+    else loseBoard(change)
+    const before = fs.readFileSync(closeFile(), 'utf8')
+    assert.equal(before === text, change !== 'replacement')
+    mock.timers.tick(5000)
+    assert.equal(counts.attempts, 1)
+    assert.equal(fs.readFileSync(closeFile(), 'utf8'), before)
+    assert.deepEqual([fake.execs, fake.closed], [[], []])
+  })
+}

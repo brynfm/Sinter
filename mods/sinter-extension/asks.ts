@@ -13,6 +13,7 @@ import type { BoardView } from './extension'
 
 const vscode: typeof import('vscode') = require('vscode')
 const fs: typeof import('node:fs') = require('node:fs')
+const crypto: typeof import('node:crypto') = require('node:crypto')
 const path: typeof import('node:path') = require('node:path')
 const {
   parseData, freshNotices, noticeMessage, notifies, sessionOf, tabNames, closeAllowed, terminalAsk, droppedAsk,
@@ -148,9 +149,9 @@ abstract class BoardAsk extends BoardFile {
   }
 
   // Takes the ask from the other windows; false when another window took it first.
-  abstract claim(file: string): boolean
+  abstract claim(file: string, text: string): boolean
 
-  abstract act(id: string, data: DashboardData, folder: string): void
+  abstract act(id: string, data: DashboardData, folder: string, text: string): void
 
   // A claimed ask not acted on (stale, no board data): none of this kind says why.
   dropped(_id: string, _folder: string, _why: string): void {}
@@ -167,8 +168,8 @@ abstract class BoardAsk extends BoardFile {
     const now = Date.now()
     const id = terminalAsk(text, now)
     if (id === undefined) return
-    if (!this.claim(file)) return
-    if (id) this.open(id, path.dirname(file), true)
+    if (!this.claim(file, text)) return
+    if (id) this.open(id, path.dirname(file), true, text)
     else {
       const stale = droppedAsk(text, now)
       if (stale) this.dropped(stale.id, path.dirname(file), stale.why)
@@ -176,7 +177,8 @@ abstract class BoardAsk extends BoardFile {
   }
 
   // The data caught half-written is read again a second later, once.
-  open(id: string, folder: string, retry: boolean): void {
+  open(id: string, folder: string, retry: boolean, text: string): void {
+    if (this.name === REOPEN_ASK && this.board.claimText(folder) !== text) return
     const none = 'No board data could be read in this window: not opened.'
     let data = null
     try {
@@ -185,8 +187,11 @@ abstract class BoardAsk extends BoardFile {
       this.dropped(id, folder, none)
       return
     }
-    if (data) this.act(id, data, folder)
-    else if (retry) setTimeout(() => this.open(id, folder, false), 1000)
+    if (data) this.act(id, data, folder, text)
+    else if (retry) {
+      const token = this.name === REOPEN_ASK ? this.board.automatic(id, folder) : null
+      setTimeout(() => { if (!token || token.current()) this.open(id, folder, false, text) }, 1000)
+    }
     else this.dropped(id, folder, none)
   }
 }
@@ -222,6 +227,7 @@ class ReopenAsks extends BoardAsk {
   }
 
   claim(file: string): boolean {
+    if (this.locate() !== path.dirname(file)) return false
     try {
       fs.renameSync(file, path.join(path.dirname(file), REOPEN_CLAIMED))
       return true
@@ -230,8 +236,8 @@ class ReopenAsks extends BoardAsk {
     }
   }
 
-  act(id: string, data: DashboardData, folder: string): void {
-    this.board.reopen(id, data, folder, true)
+  act(id: string, data: DashboardData, folder: string, text: string): void {
+    this.board.reopen(id, data, folder, true, text)
   }
 
   // j427 review m1: a claimed ask that opens nothing says why, as a refused reopen does.
@@ -240,6 +246,8 @@ class ReopenAsks extends BoardAsk {
   }
 }
 
+type FailedClose = { file: string; text: string; current: () => boolean; timer?: ReturnType<typeof setTimeout> }
+
 // The coordinator's close ask (j169 D7, `sessions.py close-ask` writes it): taken only by the window that opened that
 // session on a coordinator ask (its `openedHere`) and holds its one Claude tab (closeAllowed on board-data.js, as
 // BoardAsk.open reads it: never the side bar's `latest`). Any other window leaves the file alone, so a same-label tab
@@ -247,22 +255,80 @@ class ReopenAsks extends BoardAsk {
 // and dropped by the owner window only.
 class CloseAsks extends BoardAsk {
   declare terminals: OpenedTerminals
+  declare failed?: FailedClose
 
   constructor(locate: () => string | null, board: BoardView, terminals: OpenedTerminals) {
     super(locate, CLOSE_ASK, board)
     this.terminals = terminals
   }
 
-  claim(file: string): boolean {
-    try {
-      fs.renameSync(file, path.join(path.dirname(file), CLOSE_CLAIMED))
-      return true
-    } catch {
-      return false
+  stop(): void {
+    super.stop()
+    this.file = null
+    // start() also calls stop() on a routine watcher refresh. Keep the same owner's retry bound.
+    if (this.failed && !this.failed.current()) {
+      clearTimeout(this.failed.timer)
+      this.failed = undefined
     }
   }
 
-  check(retry = true): void {
+  // Restoring close.json wakes both watchers. Suppress that payload before restoring, including
+  // checks already waiting on a terminal PID. Only the one delayed retry may try it again.
+  blocked(file: string, text: string, retry?: FailedClose): boolean {
+    const failed = this.failed
+    if (retry) return failed !== retry || file !== retry.file || text !== retry.text || !retry.current()
+    return !!failed && failed.file === file && failed.text === text && failed.current()
+  }
+
+  claim(file: string, text: string, current?: () => boolean, retry?: FailedClose): boolean {
+    const folder = path.dirname(file)
+    if (path.basename(file) !== CLOSE_ASK || this.locate() !== folder) return false
+    if (!current || !current() || this.blocked(file, text, retry)) return false
+    const taken = path.join(folder, `.close-${crypto.randomUUID()}.tmp`)
+    try {
+      // Only publish a verified claim. A replacement may race the rename even after the last PID check.
+      if (fs.readFileSync(file, 'utf8') !== text) return false
+      fs.renameSync(file, taken)
+    } catch {
+      return false
+    }
+    let payload: Buffer
+    try {
+      if (!fs.lstatSync(taken).isFile()) return false
+      payload = fs.readFileSync(taken)
+    } catch {
+      return false // leave unreadable data untouched
+    }
+    if (payload.equals(Buffer.from(text))) {
+      try {
+        fs.renameSync(taken, path.join(folder, CLOSE_CLAIMED))
+        clearTimeout(this.failed?.timer)
+        this.failed = undefined
+        return true
+      } catch {
+        if (!retry) {
+          clearTimeout(this.failed?.timer)
+          const failed: FailedClose = { file, text, current }
+          this.failed = failed
+          failed.timer = setTimeout(() => {
+            if (this.file === file && this.failed === failed && current()) this.check(failed)
+          }, 500)
+          failed.timer.unref?.()
+        }
+      }
+    }
+    if (!current()) return false
+    // Exclusive creation also works on disks without hard links. Readers ignore an incomplete JSON write.
+    try {
+      fs.writeFileSync(file, payload, { flag: 'wx' })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return false // retain the only copy on IO failure
+    }
+    try { fs.unlinkSync(taken) } catch { /* the request is restored or superseded */ }
+    return false
+  }
+
+  check(retry?: FailedClose): void {
     const file = this.file
     if (!file) return
     let text
@@ -271,6 +337,7 @@ class CloseAsks extends BoardAsk {
     } catch {
       return // none waiting
     }
+    if (this.blocked(file, text, retry)) return
     let asked: unknown = null
     try {
       asked = JSON.parse(text)
@@ -278,19 +345,26 @@ class CloseAsks extends BoardAsk {
       return // caught mid-write: left for its next change
     }
     const id = asked && typeof asked === 'object' && 'id' in asked && typeof asked.id === 'string' ? asked.id : null
-    if (id && this.terminals.holds(id)) { // j404 route D: a session opened in a terminal (openrequests.ts); none here: its tab
-      void this.terminals.closeAsked(text, id, path.dirname(file), () => this.claim(file))
-        .then(taken => { if (!taken) this.tabAsk(file, text, id, retry) }, () => {})
+    if (!id) return
+    const terminal = this.terminals.holds(id)
+    if (!terminal && !this.board.openedHere.has(id)) return
+    const folder = path.dirname(file)
+    const { current } = this.board.automatic(id, folder)
+    if (!current()) return
+    const claim = () => this.claim(file, text, current, retry)
+    if (terminal) { // j404 route D: a session opened in a terminal (openrequests.ts); none here: its tab
+      void this.terminals.closeAsked(text, id, folder, claim, current)
+        .then(taken => { if (!taken && current()) this.tabAsk(file, text, id, claim) }, () => {})
       return
     }
-    if (id) this.tabAsk(file, text, id, retry)
+    this.tabAsk(file, text, id, claim)
   }
 
   // The ask for a Claude tab this window opened (openedHere).
-  tabAsk(file: string, text: string, id: string, retry: boolean): void {
+  tabAsk(file: string, text: string, id: string, claim: () => boolean, retry = true): void {
     if (!this.board.openedHere.has(id)) return // not this window's open: another window's, or none
     if (terminalAsk(text, Date.now()) !== id) {
-      if (this.claim(file)) vscode.window.setStatusBarMessage('A close ask came too late: not acted on.', 5000)
+      if (claim()) vscode.window.setStatusBarMessage('A close ask came too late: not acted on.', 5000)
       return
     }
     const folder = path.dirname(file)
@@ -301,12 +375,15 @@ class CloseAsks extends BoardAsk {
       return // no board data: nothing to check against
     }
     if (!data) {
-      if (retry) setTimeout(() => this.check(false), 1000) // caught half-written: once more a second later
+      if (retry) {
+        const { current } = this.board.automatic(id, folder)
+        setTimeout(() => { if (current()) this.tabAsk(file, text, id, claim, false) }, 1000)
+      }
       return
     }
     const allowed = closeAllowed(data, id, claudeTabs().map(tab => tab.label))
     if (!allowed.ok) return // no tab of it here (or one it cannot tell apart): another window may hold it
-    if (this.claim(file)) this.board.closeAsked(id, allowed.name, folder)
+    if (claim()) this.board.closeAsked(id, allowed.name, folder)
   }
 
   act(): void {
@@ -399,7 +476,7 @@ class FocusAsks extends BoardAsk {
     } catch {
       // already gone
     }
-    if (taken === text && SESSION_ID.test(ask.id)) this.open(ask.id, path.dirname(file), true)
+    if (taken === text && SESSION_ID.test(ask.id)) this.open(ask.id, path.dirname(file), true, text)
   }
 
   // Whether this window holds the session's Claude tab, by its name in the board data; data unreadable: no.

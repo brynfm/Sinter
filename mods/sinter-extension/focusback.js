@@ -18,7 +18,9 @@ const GROUP_ORDINALS = ['First', 'Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 
 
 const activeOf = (group                         )               => {
   const tab = group && group.activeTab
-  return group && tab ? { tab, column: group.viewColumn, index: group.tabs.indexOf(tab) } : null
+  if (!group || !tab) return null
+  const unique = !group.tabs.some(other => other !== tab && sameTab(other, tab))
+  return { tab, column: group.viewColumn, index: group.tabs.indexOf(tab), unique }
 }
 const frontTab = ()               => activeOf(vscode.window.tabGroups.activeTabGroup)
 // Taken before a coordinator open: the tab in front (`front`) and every group's active tab (`shown`): the opened tab
@@ -32,7 +34,7 @@ const beforeOpen = ()                => {
 }
 
 // What a tab shows, for matching it after VS Code replaced its object (a group added or removed): a file, both sides of a
-// diff, a webview's type; '' for kinds with none (a terminal editor): matched by label and recorded index then.
+// diff, a webview's type; '' for kinds with none (a terminal editor): matched by unique label then.
 const tabKey = (tab        )         => {
   const input          = tab.input
   if (!input || typeof input !== 'object') return ''
@@ -43,14 +45,13 @@ const tabKey = (tab        )         => {
 }
 const sameTab = (a        , b        )          => a === b || (a.label === b.label && tabKey(a) === tabKey(b))
 
-// The recorded tab's index in its group now: the same object, else the tab at the recorded index when it matches
-// (two same-labelled keyless tabs), else the first match; -1 when gone.
+// A stored index can now hold another conversation. Require the same object or one unique replacement.
 const indexNow = (tabs                   , before       )         => {
   const same = tabs.indexOf(before.tab)
   if (same >= 0) return same
-  const there = tabs[before.index]
-  if (there && sameTab(there, before.tab)) return before.index
-  return tabs.findIndex(tab => sameTab(tab, before.tab))
+  if (!before.unique) return -1
+  const matches = tabs.flatMap((tab, i) => sameTab(tab, before.tab) ? [i] : [])
+  return matches.length === 1 ? matches[0] : -1
 }
 // The recorded tab's index now in the group of its column; -1 when that group or the tab is gone.
 const beforeIndex = (before       )         => {
@@ -64,19 +65,29 @@ const isBefore = (now       , before       )          => now.column === before.c
 // webviews too). Landed in another group: that group's earlier active tab first (M1; same matching), then the previous
 // group focused, its tab last, so the focus ends where it was. Both commands checked in the installed VS Code's
 // workbench (2026-12-06). The previous tab gone, or its group past the eighth: left as it is.
-const putBack = async (before        , opened                          )                => {
+const putBack = async (before        , opened                          , current               )                => {
   const now = frontTab()
   if (!now || !opened(now.tab)) return
-  const index = beforeIndex(before.front)
-  if (index < 0) return
+  if (beforeIndex(before.front) < 0) return
   if (now.column !== before.front.column) {
     const ordinal = GROUP_ORDINALS[before.front.column - 1]
     if (!ordinal) return
     const covered = before.shown.find(shown => shown.column === now.column)
     const coveredIndex = covered ? beforeIndex(covered) : -1
-    if (coveredIndex >= 0) await vscode.commands.executeCommand('workbench.action.openEditorAtIndex', coveredIndex)
+    if (covered) {
+      if (coveredIndex < 0) return
+      await vscode.commands.executeCommand('workbench.action.openEditorAtIndex', coveredIndex)
+      if (!current()) return
+      const front = frontTab()
+      if (!front || !isBefore(front, covered) || beforeIndex(before.front) < 0) return
+    }
     await vscode.commands.executeCommand(`workbench.action.focus${ordinal}EditorGroup`)
   }
+  if (!current()) return
+  const group = vscode.window.tabGroups.activeTabGroup
+  if (group.viewColumn !== before.front.column) return
+  const index = indexNow(group.tabs, before.front)
+  if (index < 0) return
   await vscode.commands.executeCommand('workbench.action.openEditorAtIndex', index)
 }
 
@@ -109,7 +120,7 @@ const bringToFront = async (wanted                          )                   
 // `before` or no tab in front -> wait, at most PUT_BACK_WAIT_MS. `done` runs once, at the end of each path (SeenStamp
 // waits on it). `ends`: the caller's pending waits, each its end function while it waits (run on deactivate).
 const putBackAfterOpen = (before               , opened                          , done            ,
-  ends                 )       => {
+  ends                 , current               )       => {
   let state                                 = 'waiting'
   const listeners                  = []
   const finish = ()       => {
@@ -125,12 +136,13 @@ const putBackAfterOpen = (before               , opened                         
   timer.unref() // never holds a process open (tests)
   const look = ()       => {
     if (state !== 'waiting') return
+    if (!current()) return finish()
     const now = frontTab()
     if (!now) return
     if (opened(now.tab)) {
       if (!before) return finish()
       state = 'putting'
-      void putBack(before, opened).catch(() => {}).finally(finish) // best effort: the open itself took
+      void putBack(before, opened, () => state === 'putting' && current()).catch(() => {}).finally(finish)
     } else if (!before || !isBefore(now, before.front)) finish()
   }
   listeners.push(vscode.window.tabGroups.onDidChangeTabs(look), vscode.window.tabGroups.onDidChangeTabGroups(look))

@@ -78,7 +78,8 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
   declare watched: [string, Listener][]
   declare lookAgain: ReturnType<typeof setTimeout> | null
   declare latest: DashboardData | null
-  declare closing: Set<string>
+  declare held: { folder: string; project: string } | null
+  declare disposed: boolean
   declare openingAll: boolean
   declare focusTimer: ReturnType<typeof setTimeout> | null // j348 D4: this window's focus ask, until taken or lapsed
   declare stopAbove: string // j348 F1: the walk-up for a board stops below this folder (home)
@@ -101,7 +102,8 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
     this.watched = []
     this.lookAgain = null
     this.latest = null // the last data posted in: a run click is checked against it (S12)
-    this.closing = new Set() // session ids whose close is being checked: a second click waits for the first
+    this.held = null
+    this.disposed = false
     this.openingAll = false // open all is going through the tabs
     this.focusTimer = null
   }
@@ -118,6 +120,24 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
     const setting = vscode.workspace.getConfiguration('claudeBoard').get('dashboardFolder', '')
     const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
     return findFolder(roots, setting, p => fs.existsSync(p))
+  }
+
+  // The side bar can close or reload without detaching the board. Only a change of holder, project
+  // or extension lifetime ends an automatic request. Consult the current roots again at each reply.
+  automaticFolder(removed: readonly vs.WorkspaceFolder[] = []): string | null {
+    const located = this.disposed ? null : this.locateHeld()
+    const folder = located && path.join(located, '.') // like the ask file's dirname, even with a trailing separator
+    const project = folder && projectFolder(folder, (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath))
+    const old = this.held
+    if (old && folder && project && sameFolder(folder, old.folder, process.platform)
+      && sameFolder(project, old.project, process.platform)
+      && !removed.some(f => sameFolder(f.uri.fsPath, old.project, process.platform))) return old.folder
+    if (old) {
+      for (const id of this.automaticChecks.keys()) this.cancelAutomatic(id)
+      this.openedHere.clear()
+    }
+    this.held = folder && project ? { folder, project } : null
+    return folder
   }
 
   // Every message to the page goes through here: the protocol is messages.ts.
@@ -397,14 +417,19 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
 
   // Both closes: a fresh `sessions.py board --json`, then closeChecked.
   closeFresh(id: string, name: string, folder: string, auto: boolean): void {
+    const token = auto ? this.automatic(id, folder) : null
+    if (token && !token.current()) return
     // Ledger 5 c1: the id leaves `closing` on every path, a synchronous execFile throw too: else Close is dead until reload.
     this.closing.add(id)
+    if (token) token.closing = true
     let asked = false
     try {
       this.askBoard(folder, stdout => {
+        if (token && !token.current()) return
         try {
-          this.closeChecked(id, name, stdout, auto ? folder : null)
+          this.closeChecked(id, name, stdout, auto ? folder : null, token?.current)
         } finally {
+          if (token) token.closing = false
           this.closing.delete(id)
         }
       })
@@ -412,7 +437,10 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
     } catch {
       vscode.window.setStatusBarMessage(`Could not check ${name}: not closed.`, 5000)
     } finally {
-      if (!asked) this.closing.delete(id)
+      if (!asked) {
+        if (token) token.closing = false
+        this.closing.delete(id)
+      }
     }
   }
 
@@ -444,7 +472,8 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
   // not seen within USER_QUIET_MINUTES) and still this window's open; then, at the last instant (rev 3 R3b), never
   // the tab in front of a focused window: in use (VS Code has no other on-screen signal). Once closed, the id leaves
   // this window's set and opened.json (spec m2: kept until seen closed), so a later open records anew.
-  closeChecked(id: string, name: string, stdout: string | null, askFolder: string | null = null): void {
+  closeChecked(id: string, name: string, stdout: string | null, askFolder: string | null = null,
+    current?: () => boolean): void {
     const board = freshBoard(stdout) // sessions.py board_data: the board as the mod posts it
     if (!board) {
       vscode.window.setStatusBarMessage(`Could not check ${name}: not closed.`, 5000)
@@ -468,6 +497,7 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
       return
     }
     void Promise.resolve(vscode.window.tabGroups.close(tab)).then(closed => {
+      if (current && !current()) return
       if (closed === false) {
         vscode.window.setStatusBarMessage(`Could not close ${again.name}.`, 5000)
         return
@@ -660,16 +690,18 @@ function activate(context: vs.ExtensionContext, stopAbove: string = os.homedir()
   followClaudeCode(context, board.route)
   const notices = new Notices(() => board.locateHeld())
   const asks = new TerminalAsks(() => board.locateHeld(), board)
-  const reopens = new ReopenAsks(() => board.locateHeld(), board)
+  const reopens = new ReopenAsks(() => board.automaticFolder(), board)
   const opens = new OpenRequests({ // j404 route D: `sessions.py open` requests -> a terminal running `launch`
     fs, now: () => Date.now(), locate: () => board.locateHeld(), window: vscode.window, state: context.workspaceState,
     roots: () => (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath), env: process.env,
     platform: process.platform, home: os.homedir(), hasTmux, status: text => vscode.window.setStatusBarMessage(text, 5000),
-    recordOpened: (id, folder, at) => board.recordOpened(id, folder, at), forgetOpened: (id, folder) => board.forgetOpened(id, folder),
+    recordOpened: (id, folder, at, ownStart) => board.recordOpened(id, folder, at, ownStart),
+    forgetOpened: (id, folder) => board.forgetOpened(id, folder),
     exec: runFile, recheck: (id, folder) => board.recheck(id, folder),
   })
-  board.reopenTerminal = (id, name, cwd, folder, asked) => opens.reopen(id, name, cwd, folder, asked)
-  const closes = new CloseAsks(() => board.locateHeld(), board, opens)
+  board.reopenTerminal = (id, name, cwd, folder, asked) =>
+    opens.reopen(id, name, cwd, folder, asked, asked ? board.automatic(id, folder).start?.current : undefined)
+  const closes = new CloseAsks(() => board.automaticFolder(), board, opens)
   const focuses = new FocusAsks(() => board.locate(), board)
   const seen = new SeenStamp(() => board.locateHeld(), () => board.latest, id => board.frontPending.has(id),
     () => opens.activeSession())
@@ -697,7 +729,8 @@ function activate(context: vs.ExtensionContext, stopAbove: string = os.homedir()
       focuses.start()
       seen.start()
     }),
-    vscode.workspace.onDidChangeWorkspaceFolders(() => {
+    vscode.workspace.onDidChangeWorkspaceFolders(event => {
+      board.automaticFolder(event?.removed)
       board.show()
       notices.start()
       asks.start()
@@ -726,8 +759,12 @@ function activate(context: vs.ExtensionContext, stopAbove: string = os.homedir()
       seen.write(vscode.window.state)
     }),
     vscode.extensions.onDidChange(() => followClaudeCode(context, board.route)),
-    { dispose: () => board.stop() },
-    { dispose: () => { for (const end of [...board.focusBacks]) end() } },
+    { dispose: () => {
+      for (const end of [...board.focusBacks]) end()
+      board.disposed = true
+      board.automaticFolder()
+      board.stop()
+    } },
     { dispose: () => notices.stop() },
     { dispose: () => asks.stop() },
     { dispose: () => reopens.stop() },
