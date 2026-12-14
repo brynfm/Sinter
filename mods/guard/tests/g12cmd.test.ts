@@ -72,6 +72,27 @@ const unrefused = async ($: Caller, calls: (readonly [string, Call])[]): Promise
 const bash = (command: string): Call => ({ tool: 'Bash', command })
 const powershell = (command: string): Call => ({ tool: 'PowerShell', command })
 
+// G2: cmd's script read by cmd's own quoting (`"` only, `^` escapes): bash's `\` and `'` hide nothing there, and a
+// caret inside the file's name is gone when cmd opens it.
+test('G12 j509 G2: a cmd script redirect is read by cmd quoting', async ($, on) => {
+  const { seen } = world(on)
+  const passed = await unrefused($, [
+    ['escaped', bash(`cmd /c "echo x ${BACKSLASH}> .claude/privacy.json"`)],
+    ['apostrophe', bash(`cmd /c "echo it's > .claude/privacy.json"`)],
+    ['caret', bash('cmd /c "echo x > .claude/priv^acy.json"')],
+    ['caret after apostrophe', powershell(`cmd /c "echo it's > .claude/pri^vacy.json"`)],
+    ['caret after backslash', bash(`cmd /c "echo x ${BACKSLASH}> .cl^aude/privacy.json"`)],
+    ['caret read', bash('cmd /c "sort < data/sal^ary.xlsx"')],
+    ['caret append', bash('cmd /c "echo x >> .claude/pri^vacy.json"')],
+    ['caret numbered', bash('cmd /c "echo x 1>.claude/pri^vacy.json"')],
+    ['comma blank', bash('cmd /c "echo x >,.claude/pri^vacy.json"')],
+    ['equals blank', bash('cmd /c "echo x >=;.claude/pri^vacy.json"')],
+    ['quoted part', bash(`cmd /c 'echo x > .claude/pri"v"^acy.json'`)],
+  ])
+  expect(passed).toEqual([])
+  expect(seen).toEqual([])
+})
+
 // Found by reading: Git Bash drops every CR from its input, so a CR inside a word is gone when the file opens.
 test('G12 j509 CR: a CR inside a word is dropped before the word is judged', async ($, on) => {
   const { seen } = world(on)

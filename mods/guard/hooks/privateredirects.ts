@@ -2,11 +2,13 @@
 // heredoc bodies are data, never read (fix 1, M3: a commit message naming a protected file runs); `$(...)` and
 // backticks inside double quotes are code, and so is a heredoc fed to a shell (`bash <<EOF`). A nested shell's script
 // (`bash -c '...'`, `powershell -Command ...`) is scanned from its parsed command (scriptOf): shell.ts keeps its own
-// nesting private (Pi copies it). Pure. Past MAX_DEPTH nested regions the scan stops (`tooDeep`: the line is refused).
+// nesting private (Pi copies it). A `cmd /c` script is read by cmd's rules and as bash, both judged (j509 G2). Pure.
+// Past MAX_DEPTH nested regions the scan stops (`tooDeep`: the line is refused).
 
 import { cmdName, type Command, type Shell } from './shell.ts'
 
 export type Redirects = { reads: string[]; writes: string[]; tooDeep: boolean }
+export type ScriptShell = Shell | 'cmd'
 
 const BACKSLASH = String.fromCharCode(92)
 const MAX_DEPTH = 32
@@ -254,10 +256,67 @@ const scanPsDouble = (text: string, from: number, depth: number, found: Redirect
   return text.length
 }
 
+// ---- cmd.exe's script (`cmd /c ...`; j509 G2), as probed on cmd.exe: `"` toggles a quote (dropped, its text kept);
+// `^` outside one keeps the next character as written (`priv^acy.json` opens `privacy.json`); bash's `\` and `'` are
+// plain there. A redirect (`>`, `>>`, `<`; `>&`/`<&` + all digits: a handle) takes the file after the blanks before
+// it (space, tab, `,`, `;`, `=`, VT), to one of them or `&|<>`; `(` is part of the name, `)` ends it in a block.
+
+const CMD_BLANK = /[ \t,;=\v]/
+const CMD_TARGET_END = /[ \t,;=\v\n&|<>]/
+const CMD_HANDLE = /^\d+$/
+const CMD_SPLITS = /[\s)]+/ // the file also judged split at any JS blank and at `)`: fail closed
+
+// A cmd word from `from` to an unquoted character `ends` holds; the index past it.
+const cmdWordAt = (text: string, from: number, ends: RegExp): [string, number] => {
+  let at = from
+  let word = ''
+  let quoted = false
+  for (; at < text.length; at++) {
+    const char = text[at]
+    if (char === '"') quoted = !quoted
+    else if (quoted) word += char
+    else if (char === '^') word += text[++at] ?? ''
+    else if (ends.test(char)) break
+    else word += char
+  }
+  return [word, at]
+}
+
+// The redirect file at `at` (a `>` or `<`); the index past it.
+const cmdRedirectAt = (text: string, at: number, found: Redirects): number => {
+  let next = at + 1
+  if (text[at] === '>' && text[next] === '>') next++
+  const copy = text[next] === '&'
+  if (copy) next++
+  while (next < text.length && CMD_BLANK.test(text[next])) next++
+  const [word, end] = cmdWordAt(text, next, CMD_TARGET_END)
+  if (word !== '' && !(copy && CMD_HANDLE.test(word))) {
+    const parts = word.split(CMD_SPLITS).filter(part => part !== '' && part !== word)
+    const list = text[at] === '>' ? found.writes : found.reads
+    list.push(word, ...parts)
+  }
+  return end
+}
+
+const scanCmd = (text: string, found: Redirects): void => {
+  let quoted = false
+  let at = 0
+  while (at < text.length) {
+    const char = text[at]
+    if (!quoted && (char === '>' || char === '<')) at = cmdRedirectAt(text, at, found)
+    else {
+      if (char === '"') quoted = !quoted
+      at += !quoted && char === '^' ? 2 : 1
+    }
+  }
+}
+
 // Adds the redirect files of `text`, read as `shell`, to `found`.
 // Bash read twice when the text holds a CR: as Linux bash (a word character) and as Git Bash (every CR dropped first).
-export const scanScript = (text: string, shell: Shell, found: Redirects): void => {
+// A cmd script is read by cmd's rules and as bash (shell.ts's reading of it): either one's files.
+export const scanScript = (text: string, shell: ScriptShell, found: Redirects): void => {
   if (shell === 'powershell') return void scanPowerShell(text, 0, '', 0, found)
+  if (shell === 'cmd') scanCmd(text, found)
   scanBash(text, 0, '', 0, found)
   if (text.includes(CR)) scanBash(text.split(CR).join(''), 0, '', 0, found)
 }
@@ -287,7 +346,7 @@ const decoded = (base64: string): string => {
   }
 }
 
-export const scriptOf = (cmd: Command): { text: string; shell: Shell } | null => {
+export const scriptOf = (cmd: Command): { text: string; shell: ScriptShell } | null => {
   const { argv } = cmd
   const name = cmdName(argv[0] ?? '')
   if (SH.has(name)) {
@@ -296,7 +355,7 @@ export const scriptOf = (cmd: Command): { text: string; shell: Shell } | null =>
   }
   if (name === 'cmd') {
     const flag = argv.findIndex((arg, at) => at > 0 && CMD_SCRIPT.test(arg))
-    return flag > 0 ? { text: argv.slice(flag + 1).join(' '), shell: 'bash' } : null
+    return flag > 0 ? { text: argv.slice(flag + 1).join(' '), shell: 'cmd' } : null
   }
   if (name === 'eval' && cmd.shell === 'bash') return { text: argv.slice(1).join(' '), shell: 'bash' }
   if (name === 'powershell' || name === 'pwsh') {
