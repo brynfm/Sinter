@@ -482,15 +482,18 @@ def test_legacy_holder_own_process_claims_after_join(folder, tmp_path, capsys, c
 
 def test_non_holder_member_files_peer_queue_job_coordinator_forms_refused(tmp_path, monkeypatch):
     """T6: guns, a Claude member not holding coordinator, files work for ships (peer queue --job, as today); its
-    listing and --drop are refused by the role check (POWER_REFUSED); the filed item stays."""
+    listing and --drop are refused by the role check (POWER_REFUSED); the filed item stays. T4-M3, ruled: the text is
+    exact, no peer hint (plan: POWER_REFUSED exact; spec D7: a refusal offers no route a chat can act on)."""
     found = holder_c(tmp_path, monkeypatch)
     add_guns(found)
     guns = me(tmp_path, sid=SID_A, pid=100)
+    held = holder(found)
+    exact = role.POWER_REFUSED.format(role='coordinator', member=held.holder, harness='claude', time=held.since)
     assert sessions.run_queue(tmp_path, guns, NOW, 'ships', job='Sights', state_of=alive, work=True) == 0
     for form in ({}, {'drop': 'j1'}):
         with pytest.raises(Refusal) as refused:
             sessions.run_queue(tmp_path, guns, NOW, 'ships', state_of=alive, **form)
-        assert str(refused.value).startswith('coordinator is held by')
+        assert str(refused.value) == exact
     assert [item['id'] for item in sessions.load_coordinator(found).data['queue'][SID_B]['items']] == [1]
 
 
