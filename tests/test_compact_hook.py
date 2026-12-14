@@ -833,10 +833,13 @@ def role_payload(source, cwd, session=SESSION):
 
 
 def start_with_role(tmp, source, **db):
-    """One hook call for `source` against a bound repo; 'clear-record' = SessionEnd clear of SESSION then a clear start
-    of NEW_SESSION; 'clear-note' the same with SESSION's note; 'compact' with no note."""
+    """One hook call for `source` against a bound repo; 'clear' = a clear start of SESSION with no SessionEnd record
+    (previous None: its own id); 'clear-record-no-note' = SessionEnd clear of SESSION then a clear start of NEW_SESSION;
+    'clear-note' the same with SESSION's note; 'compact' with no note."""
     note, hooks, env, repo = role_scene(tmp, **db)
-    if source.startswith('clear'):
+    if source == 'clear':
+        data = role_payload('clear', repo)
+    elif source.startswith('clear'):
         if source == 'clear-note':
             write_note(note, 5)
         run_hook(tmp, hooks, with_transcript(tmp, session_end(), note), env)
@@ -846,7 +849,7 @@ def start_with_role(tmp, source, **db):
     return run_hook(tmp, hooks, data, env)
 
 
-@pytest.mark.parametrize('source', ['startup', 'resume', 'clear-record', 'clear-note', 'compact'])
+@pytest.mark.parametrize('source', ['startup', 'resume', 'clear', 'clear-record-no-note', 'clear-note', 'compact'])
 def test_role_line_holder_on_each_source(tmp_path, source):
     done = start_with_role(tmp_path, source)
     text = done.stdout.decode('utf-8')
@@ -871,7 +874,7 @@ def test_role_line_former_holder(tmp_path):
 
 def test_clear_uses_previous_id(tmp_path):
     """The holder is the conversation before the /clear (SESSION); the new id (NEW_SESSION) is in no db row."""
-    done = start_with_role(tmp_path, 'clear-record')
+    done = start_with_role(tmp_path, 'clear-record-no-note')
     lines = done.stdout.decode('utf-8').splitlines()
     assert lines[0] == named(tmp_path, NEW_SESSION) and lines[1].startswith(HOLDER_LINE)
 
