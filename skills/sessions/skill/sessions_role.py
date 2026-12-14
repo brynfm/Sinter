@@ -130,15 +130,17 @@ def main_tree(folder: Path) -> Path | None:
     return db.parents[len(DATABASE.parts) - 1] if isinstance(db, Path) else None
 
 
-def power_refusal(project: Path, power: str, env: Mapping[str, str], fence: str | None = None) -> str | None:
+def power_refusal(project: Path, power: str, env: Mapping[str, str], fence: str | None = None,
+                  entry: bool = False) -> str | None:
     """`role_check` for this process's caller in `project`'s main tree; when bound logs 'power allowed' / 'power
-    refused' and refreshes a Claude member's process (spec D1). git cannot name the main tree -> refused."""
+    refused' and refreshes a Claude member's process (spec D1). git cannot name the main tree -> refused; an `entry`
+    fence (grant, queue, day) reads `project`'s own db instead: no binding there -> no-op (T4-I1)."""
     role = role_of(power)
     fence = fence if fence is not None else (env.get(FENCE_ENV) or None)
     main = main_tree(project)
-    if main is None:
+    if main is None and not entry:
         return NO_PROJECT
-    project = main
+    project = main if main is not None else project
     if not (project / DATABASE).is_file():
         return None
     project = _scope_spelling(project)
@@ -184,7 +186,7 @@ def _scope_spelling(main: Path) -> Path:
 def fence(root: Path, power: str, env: Mapping[str, str]) -> None:
     """Spec D7 (P-I5): the role check at grant, coordinator queue and day entry, before the command's own write scope
     (the mirror check stays; this adds the walk-based identity). `root`: the config root; refused -> Refusal."""
-    refusal = power_refusal(find_caller(root, env, need_records=False).root, power, env)
+    refusal = power_refusal(find_caller(root, env, need_records=False).root, power, env, entry=True)
     if refusal is not None:
         raise Refusal(refusal)
 
