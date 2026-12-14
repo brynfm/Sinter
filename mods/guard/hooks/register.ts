@@ -12,6 +12,7 @@ import { registerWorktrees } from './worktrees.ts'
 import { registerLeftovers } from './leftovers.ts'
 import { commandOf, crashStreaks, shellCatch } from './crash.ts'
 import { guardPathsFile, guardPathsOf, judgePrivatePaths, type Listing } from './privatepaths.ts'
+import { judgePrivateWrite } from './privatewrites.ts'
 
 const LOG_LINES = 50
 const streaks = crashStreaks()
@@ -150,6 +151,21 @@ const writeVerdict = async ($: EngineInterface, path: string): Promise<string | 
   }
 }
 
+// G12 for the file tools (privatewrites.ts, review F2): the guard list's own file refused whatever the list holds; its
+// writeProtected entries when it reads. Fails open on any other error.
+const privateWriteVerdict = async ($: EngineInterface, path: string): Promise<string | null> => {
+  try {
+    const where = await rawHome($).catch(() => undefined)
+    const file = guardPathsFile(await $.env.get('CLAUDE_CONFIG_DIR').catch(() => undefined), where)
+    const text = file === null ? null : await $.fs.read(file).catch(() => null)
+    const paths = typeof text === 'string' ? guardPathsOf(text) : null
+    const fold = (await $.session.info().catch(() => undefined))?.platform === 'macos'
+    return judgePrivateWrite(path, await $.session.cwd().catch(() => null), where, paths, fold)
+  } catch {
+    return null
+  }
+}
+
 // G9's file form (command.ts judgeFileText, as Pi's write and edit): the texts a file tool puts in a file; one not a
 // string is skipped. Fails open on any error, the folder's read too (logged): a guard error never blocks a write.
 const fileVerdict = async ($: EngineInterface, filePath: unknown, texts: unknown[]): Promise<string | null> => {
@@ -185,7 +201,8 @@ export const register: Register = (on, options) => {
     on('tool.call', { tool }, async ($, e, next) => {
       const fields = e as Record<string, unknown>
       const path = fields[key]
-      const deny = (typeof path === 'string' ? await writeVerdict($, path) : null) ?? (await fileVerdict($, path, texts(fields)))
+      const written = typeof path === 'string' ? ((await writeVerdict($, path)) ?? (await privateWriteVerdict($, path))) : null
+      const deny = written ?? (await fileVerdict($, path, texts(fields)))
       return deny ? { deny } : next(e)
     }).catch(($, e, next) => next(e))
   }

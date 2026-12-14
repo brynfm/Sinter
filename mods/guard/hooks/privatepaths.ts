@@ -698,3 +698,13 @@ export function judgePrivatePaths(parsed: Parsed, command: string, paths: GuardP
   }
   return context.wanted.size > 0 ? { list: [...context.wanted] } : null
 }
+
+// The file tools (privatewrites.ts, review F2): whether an absolute `/` path, each name literal, is covered by a
+// writeProtected entry (marks left out: a write names no mark's content).
+export const protectedPath = (path: string, paths: GuardPaths, fold = false): boolean => {
+  const machine = machineOf({ marked: [], writeProtected: paths.writeProtected }, fold)
+  if (machine.names.length === 0 || path.length > MAX_PATH_CHARS) return false
+  const context: Context = { machine, posix: path.startsWith('/'), fold, wanted: new Set(), spots: new Map(), folderChars: 0, globWork: 0, braceChars: 0 }
+  const spot = spotFrom(context, path)
+  return spot !== null && (spot.states[spot.states.length - 1].hits & GUARDED) !== 0
+}
