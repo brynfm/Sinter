@@ -72,6 +72,19 @@ def test_an_other_store_missing_what_the_reader_needs_lists_its_sessions_from_th
     assert snapshot(path) == before
 
 
+def test_an_other_store_with_a_row_the_reader_cannot_take_lists_its_sessions_from_their_records(tmp_path):
+    """Review M1: a NULL conversation id (hand edit, damage) raised AttributeError out of `all`."""
+    path = other_project(tmp_path)
+    reshape(path, store.SCHEMA_VERSION, 'PRAGMA legacy_alter_table = ON',  # the table without its NOT NULL, as
+            'ALTER TABLE sessions RENAME TO sessions_kept',  # another schema or a hand edit may leave it
+            'CREATE TABLE sessions AS SELECT * FROM sessions_kept', 'DROP TABLE sessions_kept',
+            'UPDATE sessions SET conversation_id = NULL')
+    before = snapshot(path)
+    text = listing(tmp_path, pid=100, everything=True)
+    assert '[Dash]' in text and NOTE not in text
+    assert snapshot(path) == before
+
+
 def test_a_newer_other_store_is_read_as_it_is_and_never_written(tmp_path):
     path = other_project(tmp_path)
     reshape(path, store.SCHEMA_VERSION + 1)

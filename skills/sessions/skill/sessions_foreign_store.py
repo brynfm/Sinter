@@ -5,7 +5,6 @@ area (j207)."""
 from __future__ import annotations
 
 import contextlib
-import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -41,7 +40,9 @@ def foreign_reading(path: Path) -> Iterator[store.Connection | None]:
         store.begin_read(conn)
         try:
             yield conn
-        except (sqlite3.Error, LookupError, TypeError, ValueError) as error:  # sqlite3.Row: missing column
+        except store.StoreError:
+            raise
+        except Exception as error:  # review M1: any reader error (missing column, NULL id) stays this project's
             raise StoreUnfit(path, f'schema {found}, this script reads {store.SCHEMA_VERSION}: {error}') from error
         store.commit(conn)
     finally:
