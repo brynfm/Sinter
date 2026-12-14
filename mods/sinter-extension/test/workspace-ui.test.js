@@ -470,6 +470,7 @@ test('handoffs form a separate first view with native chat buttons and no silent
   send({...state,folder:'Other',revision:4})
   assert(get('handoffs').hidden)
   assert.equal(get('brief-text').children.length,0)
+  assert.equal(get('brief-source').textContent,'')
   assert(get('copy-brief').disabled)
   assert(!get('work-view').hidden && !get('terminal-view').hidden)
   assert(!messages.some(m=>m.kind==='resume'||m.kind==='new'))
@@ -499,7 +500,10 @@ test('a handoff heading cannot swallow the next line, and only local open jobs a
   const parts=get('brief-text').children
   assert.deepEqual(parts.map(row=>row.textContent),['Dev','Look at '+ref+' and j9999999.','Next','Verify changes.'])
   assert(get('brief-jobs').hidden)
+  assert.match(get('brief-source').textContent,/Saved board/)
+  assert.doesNotMatch(get('brief-source').textContent,/Local jobs/)
   send({...state,revision:2,status:{...state.status,live:true},handoffs})
+  assert.match(get('brief-source').textContent,/Local jobs .*1 open .*0 requests .*2026-12-10 14:30 UTC/)
   assert(!get('brief-jobs').hidden)
   assert.equal(get('brief-jobs').children.length,2)
   assert.equal(get('brief-jobs').children[1].textContent,ref)

@@ -4,6 +4,7 @@ Start with python -I -B -S start.py in the project directory. Commands have no
 prompt, shell, conversation ID, role, environment or arbitrary option channel.
 """
 import argparse
+from collections import Counter
 from hashlib import sha256
 import hmac
 import json
@@ -99,18 +100,45 @@ def linked_pin(root, token):
         return ""
 
 
-def live_reader(root, token, links, pin=None):
+def live_reader(root, token, links, pin=None, *, titles=True):
     expected = linked_pin(root, token) if pin is None else pin
 
     def load():
         if not expected or expected != linked_pin(root, token):
             raise snapshot.Unavailable("The local job list is unavailable. Check the project link.")
-        view = live.read(root, links=links, expected=expected, titles=True)
+        view = live.read(root, links=links, expected=expected, titles=titles)
         if expected != linked_pin(root, token):
             raise snapshot.Unavailable("The project link changed. Open the job list again.")
         view["local"] = True
         return view
     return load
+
+
+def brief(root, token, refs):
+    """Small read-only restart check. Keep job text, questions and identity proofs out of chat."""
+    require(len(refs) <= 8 and len(set(refs)) == len(refs))
+    for ref in refs:
+        require(re.fullmatch(r"j[1-9][0-9]{0,18}", ref) and int(ref[1:]) < 2**63)
+    match(root, token)
+    view = live_reader(root, token, "all", titles=False)()
+    jobs = {job["ref"]: job for job in view["jobs"]}
+    labels = {owner["key"]: owner["title"] for owner in view["sessions"]}
+    counts = Counter(view["requestJobs"].values())
+    # A current job can also be held. Never turn "current" into permission to start it.
+    chosen = refs or sorted(jobs, key=lambda ref: (not jobs[ref].current, -counts[ref], int(ref[1:])))[:6]
+    rows = []
+    for ref in chosen:
+        if ref not in jobs:
+            continue
+        label = labels.get(view["jobOwners"].get(ref))
+        if not label or label == "Session" or label != jobs[ref]["source"]:
+            label = "Unknown"
+        rows.append({"job": ref, "recorded_owner": label, "state": jobs[ref]["state"], "requests": counts[ref]})
+    match(root, token)
+    return {"source": "local-database", "read_only": True, "read_at": view["at"],
+            "visible_open_jobs": len(jobs), "unanswered_requests": len(view["needs"]),
+            "jobs": rows, "other_open_jobs": len(jobs) - len(rows),
+            "not_listed": [ref for ref in refs if ref not in jobs]}
 
 
 def board_view(root, token, view, source="auto", pin=None):
@@ -257,9 +285,11 @@ def options(argv):
     parser = Parser(prog="sinter-workspace", allow_abbrev=False,
                     description="Open local sessions or a native agent in this project.")
     commands = parser.add_subparsers(dest="action")
-    for action in ("status", "board", "launch", "menu", "doctor", "binding", "database-binding", "connections", "machine", "capacity"):
+    for action in ("status", "brief", "board", "launch", "menu", "doctor", "binding", "database-binding", "connections", "machine", "capacity"):
         p = commands.add_parser(action, allow_abbrev=False)
         p.add_argument("--bound", help=argparse.SUPPRESS)
+        if action == "brief":
+            p.add_argument("jobs", nargs="*", metavar="jN", help="Check up to eight job IDs, or show six by priority")
         if action == "database-binding":
             p.add_argument("--expected", help=argparse.SUPPRESS)
         if action == "connections":
@@ -322,6 +352,9 @@ def main(argv=None):
             if key in resume:
                 state += " with resume picker"
             print(f"{name:<16} {state}")
+        return 0
+    if args.action == "brief":
+        print(json.dumps(brief(root, token, args.jobs), ensure_ascii=True, separators=(",", ":")))
         return 0
     if args.action == "status":
         print(json.dumps(status(root, token), ensure_ascii=True, separators=(",", ":")))

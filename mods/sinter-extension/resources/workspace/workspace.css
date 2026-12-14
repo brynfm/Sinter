@@ -289,7 +289,8 @@ h4 { margin: 21px 0 3px; padding-bottom: 6px; border-bottom: 1px solid var(--lin
 #brief-sheet .line { gap: 8px }
 #brief-title { font-size: 1.4em; letter-spacing: -.02em }
 #brief-explain { max-width: 72ch; margin-top: 7px }
-#brief-jobs { margin-top: 14px }
+#brief-source { margin-top: 14px; font-size: .92em; font-variant-numeric: tabular-nums }
+#brief-jobs { margin-top: 8px }
 #brief-jobs button { border: 1px solid var(--line); color: var(--accent); padding: 3px 8px; min-height: 24px }
 #brief-text { border-top: 1px solid var(--line); margin-top: 16px; padding: 4px 0 14px; line-height: 1.55 }
 #brief-text p { margin-top: 10px; max-width: 74ch; white-space: pre-line }

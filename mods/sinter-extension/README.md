@@ -8,7 +8,8 @@ then **Open Workspace**. You can also press **Ctrl+Shift+P** and run **Sinter: O
 1. Choose **Continue a role** in the Sinter sidebar and select **Coordinator** or your
    specialist. The Command Palette entry is **Sinter: Continue a Role**.
 2. Read the handoff. If it mentions an open job in **Local jobs**, choose the job number
-   to see the recorded work. Choose **Handoffs** to return.
+   to see the recorded work. The read time shows how fresh the counts are. Use **Refresh**
+   for another check. Choose **Handoffs** to return.
 3. Choose **Copy prompt**, then **Claude sessions** or **Codex sidebar** when available.
    Check the project before pasting the prompt into the original chat or a fresh one.
    Some tools show chats from several projects.
@@ -41,6 +42,23 @@ Keep credentials, private data and transcripts out.
 Refresh the workspace after changes. Discovery reads filenames and file information. The
 selected note is shown as text. Sinter accepts up to 48 role notes of 16 KiB each, with
 at most 80 directory entries. Links, ambiguous folders and changed notes can prevent use.
+
+## Check a few jobs from a fresh chat
+
+With an existing local database link, a harness can check the current project without
+loading the whole board. From the project folder, run this command using the trusted
+Sinter workspace runtime. This example uses the path inside the Sinter checkout.
+
+```
+python -I -B -S mods/sinter-extension/workspace/start.py brief j251 j478
+```
+
+Omit the job numbers for up to six visible open jobs, with current work first, then jobs
+with the most unanswered requests. List up to eight exact job numbers to check just those.
+The JSON gives the read time, counts, job states and recorded owner labels. A missing number
+means it is absent from this view. Never infer completion or authority from a label or an
+absent row. A held job can still be current. The check returns no titles or private notes.
+It cannot start an agent, change jobs, approve requests or use a saved board as a fallback.
 
 ## Change VS Code itself
 

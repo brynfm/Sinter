@@ -86,6 +86,102 @@ class Live(unittest.TestCase):
             self.read()
         self.assertNotIn(str(self.base), str(result.exception))
 
+    def test_brief_reads_only_visible_jobs_and_counts_without_titles_or_requests(self):
+        token = start.identity(self.root)
+        with patch.object(start, "linked_pin", return_value=self.pin), \
+             patch.object(start.tools, "discover", side_effect=AssertionError), \
+             patch.object(start.snapshot, "reader", side_effect=AssertionError):
+            for upgrade in ("", QUEUE):
+                if upgrade:
+                    self.change(upgrade)
+                before = self.db.read_bytes()
+                with patch.object(live, "read", wraps=live.read) as read:
+                    view = start.brief(self.root, token, ["j4", "j3", "j5"])
+                    self.assertIs(read.call_args.kwargs["titles"], False)
+                self.assertEqual(view["source"], "local-database")
+                self.assertTrue(view["read_only"])
+                self.assertIn("T", view["read_at"])
+                self.assertEqual((view["visible_open_jobs"], view["unanswered_requests"]), (1, 2))
+                self.assertEqual(view["not_listed"], ["j4", "j5"])
+                self.assertEqual(view["jobs"], [{"job": "j3", "recorded_owner": "Review",
+                                                 "state": "Current", "requests": 1}])
+                self.assertEqual(view["other_open_jobs"], 0)
+                output = json.dumps(view)
+                for hidden in ("PRIVATE", "Draft review", "Which draft", "Question", "Plan ", "Home", self.pin,
+                               str(self.root), token, "command", "approval"):
+                    self.assertNotIn(hidden, output)
+                self.assertEqual(self.db.read_bytes(), before)
+
+    def test_brief_rechecks_each_read_and_never_guesses_when_a_job_disappears(self):
+        token = start.identity(self.root)
+        with patch.object(start, "linked_pin", return_value=self.pin):
+            first = start.brief(self.root, token, [])
+            self.assertEqual(first["jobs"][0]["requests"], 1)
+            self.change("UPDATE asks SET blocks=3 WHERE session=2 AND id=6; UPDATE jobs SET closed_at=NULL WHERE id=4")
+            second = start.brief(self.root, token, [])
+            self.assertEqual(second["jobs"][0], {"job": "j3", "recorded_owner": "Review",
+                                                "state": "Held", "requests": 2})
+            self.assertEqual(second["jobs"][1]["job"], "j4")
+            self.change("UPDATE jobs SET closed_at='now' WHERE id=3")
+            third = start.brief(self.root, token, ["j3"])
+            self.assertEqual(third["not_listed"], ["j3"])
+            self.assertFalse(third["jobs"])
+            self.assertEqual(third["other_open_jobs"], 1)
+            self.assertNotIn("closed", json.dumps(third).lower())
+
+    def test_brief_limits_output_and_prioritizes_current_then_requests(self):
+        token = start.identity(self.root)
+        self.change("".join(
+            f"INSERT INTO jobs VALUES ({i},2,'PRIVATE name','sensitive','review',0,NULL,NULL,"
+            "'log',NULL,NULL,NULL,NULL,NULL);" for i in range(6, 180)) +
+            "UPDATE asks SET blocks=177 WHERE session=2 AND id=6;"
+            "UPDATE sessions SET name='PRIVATE name' WHERE id=2;")
+        with patch.object(start, "linked_pin", return_value=self.pin):
+            row = start.brief(self.root, token, [])
+            self.assertEqual(row["visible_open_jobs"], 175)
+            self.assertEqual(row["other_open_jobs"], 169)
+            self.assertEqual([j["job"] for j in row["jobs"]][:2], ["j3", "j177"])
+            self.assertEqual(row["jobs"][1]["recorded_owner"], "Unknown")
+            refs = ["j" + str(i) for i in range(30, 22, -1)]
+            picked = start.brief(self.root, token, refs)
+            self.assertEqual([j["job"] for j in picked["jobs"]], refs)
+            for item in (row, picked):
+                self.assertLess(len(json.dumps(item)), 1536)
+                self.assertNotIn("PRIVATE", json.dumps(item))
+
+    def test_brief_denies_invalid_requests_mismatched_folder_and_changed_link(self):
+        token = start.identity(self.root)
+        with patch.object(live, "read", side_effect=AssertionError), \
+             patch.object(start, "linked_pin", return_value=self.pin):
+            for bad in (["j1", "j1"], ["J3"], ["3"], ["j0"], ["j01"], ["j" + "1" * 20], ["j1\n"],
+                        ["j\u0661"], ["../folder"], ["j" + str(i) for i in range(1, 10)]):
+                with self.assertRaises(ValueError):
+                    start.brief(self.root, token, bad)
+            with self.assertRaises(ValueError):
+                start.brief(self.root, "b" * 64, [])
+        for sequence in ([None], [""], [self.pin, ""], [self.pin, self.pin, "c" * 64]):
+            with patch.object(start, "linked_pin", side_effect=sequence), \
+                 self.assertRaises(snapshot.Unavailable):
+                start.brief(self.root, token, [])
+
+    def test_brief_command_rechecks_the_folder_and_outputs_only_its_result(self):
+        import io
+        from contextlib import redirect_stdout
+        token = start.identity(self.root)
+        out = io.StringIO()
+        args = ["brief", "j3", "--bound", token]
+        with patch.object(Path, "cwd", return_value=self.root), \
+             patch.object(start, "linked_pin", return_value=self.pin), redirect_stdout(out):
+            self.assertEqual(start.main(args), 0)
+        self.assertEqual(json.loads(out.getvalue())["jobs"][0]["job"], "j3")
+        out = io.StringIO()
+        with patch.object(Path, "cwd", return_value=self.root), \
+             patch.object(start, "linked_pin", return_value=self.pin), \
+             patch.object(start, "match", side_effect=[None, None, ValueError]), \
+             self.assertRaises(ValueError), redirect_stdout(out):
+            start.main(args)
+        self.assertEqual(out.getvalue(), "")
+
     def test_upgrade_keeps_owner_keys_and_exposes_only_unread_counts(self):
         old = self.read()
         self.change(QUEUE)

@@ -157,9 +157,11 @@
     else $('brief-notice').hidden = !$('brief-notice').textContent
   }
   for (const key of ['roles','work','terminals']) $('show-' + key).onclick = () => area(key)
-  for (const tool of ['claude','codex']) $('go-' + tool).onclick = () => {
+  function showNative(tool) {
     if (!$('go-' + tool).hidden) host.postMessage({ kind: 'nativeView', tool, revision })
   }
+  $('go-claude').onclick = () => showNative('claude')
+  $('go-codex').onclick = () => showNative('codex')
   roleList.onkeydown = e => {
     const items = [...roleList.children], i = items.indexOf(e.target)
     const target = { ArrowUp: i-1, ArrowDown: i+1, Home: 0, End: items.length - 1 }[e.key]
@@ -248,6 +250,12 @@
       else $('brief-text').replaceChildren()
       sheet.scrollTop = 0
     }
+    const readAt = board && new Date(board.at).toISOString().slice(0, 16).replace('T', ' ') + ' UTC'
+    const requests = board?.needs.length || 0
+    $('brief-source').textContent = !hasNotes ? '' : local && board
+      ? 'Local jobs · ' + board.jobs.length + ' open · ' + requests + (requests === 1 ? ' request' : ' requests') + ' · Read ' + readAt
+      : board ? 'Saved board · Published ' + readAt + ' · No live job links'
+      : 'No job data available. Refresh to check again.'
     const mentioned = new Set(active?.text.match(/\bj[1-9]\d{0,7}\b/g) || [])
     const jobs = local && board ? board.jobs.filter(job=>mentioned.has(job.ref)) : []
     $('brief-jobs').hidden = !jobs.length
