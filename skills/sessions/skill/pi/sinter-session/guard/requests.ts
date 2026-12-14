@@ -66,9 +66,10 @@
 //   matching it (claudefiles.ts globMatcher: `*`, `?`, classes). The folder: `sinter` or `cide` then `pi` (one word;
 //   across words both plain names, a join's string parts); SINTER_PI_STATE or CIDE_PI_STATE anywhere
 //   (`$X`, `${X}`, `%X%`, `$env:X`, `os.environ['X']`); a session's folder inside a `sinter/pi` or `cide/pi` folder.
-//   Checked with `\` kept and dropped (Bash's escape).
+//   The run judged per reading (`\` kept, dropped: Bash's escape), counted only with a unit that can be `models.json`
+//   elsewhere in it (j509 F5: a wildcard stands for one name; `src/{a,b}/{c,d}`, `src/*/*` run).
 // Accepted false refusals: any line but a plain read naming a `sinter/pi` folder (or `*/pi`, `{a,b}/pi`) and
-// `models.json` or a unit that can be it (`*`, a brace group with a comma): a project's own path (`code
+// `models.json` or another unit that can be it (`*`, a brace group with a comma): a project's own path (`code
 // src/sinter/pi/models.json`), a commit message saying so, a write of another file there with `*.json`; the same from
 // a session inside such a folder.
 // Blind to: paths built at run time (a variable holding the path, a script file, names a pipe hands on: `gci $X |
@@ -666,52 +667,74 @@ const bracesAsStar = (segment: string): string => {
   return kept.join('')
 }
 // A unit and the names it can be: the name, its 8.3 name, or a glob that can match it (one parse: globMatcher).
+// `segment`: its segment's place in the reading; a whole unit and its pieces share one.
 type Unit = {
   readonly word: number
+  readonly segment: number
   readonly wild: boolean
   readonly state: boolean
   readonly pi: boolean
   readonly models: boolean
 }
-const unitOf = (text: string, word: number): Unit => {
+const unitOf = (text: string, word: number, segment: number): Unit => {
   const lower = text.toLowerCase()
   const wild = WILDCARD.test(lower)
   const matches = wild ? globMatcher(lower) : null
   const can = ([name, short]: Name): boolean => lower === name || short.test(lower) || (matches?.(name) ?? false)
-  return { word, wild, state: STATE_NAMES.some(can), pi: can(PI_NAME), models: can(MODELS_NAME) }
+  return { word, segment, wild, state: STATE_NAMES.some(can), pi: can(PI_NAME), models: can(MODELS_NAME) }
 }
-// A line's units two ways, `.` and `..` folded within each word: each segment whole, braces as `*` (`model[s].json`,
+// A reading's units two ways, `.` and `..` folded within each word: each segment whole, braces as `*` (`model[s].json`,
 // `models.{json,x}`), and each segment cut at `[ ] { } ,` (`{models.json,x}`, `os.environ[X],models.json`).
-const unitsOf = (visible: string): Unit[][] => {
+const unitsOf = (visible: string): [Unit[], Unit[]] => {
   const whole: Unit[] = []
   const pieces: Unit[] = []
   visible.split(BUDGET_WORD_STOPS).forEach((text, word) => {
     const segments: string[] = []
     pushSegments(posixClassesAsAny(text), segments)
     for (const segment of segments) {
-      whole.push(unitOf(bracesAsStar(segment), word))
+      const place = whole.length
+      whole.push(unitOf(bracesAsStar(segment), word, place))
       for (const piece of segment.split(LIST_STOPS)) {
         const part = trimmedEnd(piece)
-        if (part !== '') pieces.push(unitOf(part, word))
+        if (part !== '') pieces.push(unitOf(part, word, place))
       }
     }
   })
   return [whole, pieces]
 }
-// `sinter` or `cide` then `pi`: in one word, or across words when both are plain names (`'sinter', 'pi'`).
-const namesStateRun = (units: readonly Unit[]): boolean =>
-  units.some((unit, at) => {
+// A list's units that can be `models.json`: in all, and per segment.
+type ModelsCount = { readonly all: number; readonly bySegment: Int32Array }
+const modelsCount = (units: readonly Unit[], segments: number): ModelsCount => {
+  const bySegment = new Int32Array(segments)
+  for (const unit of units) if (unit.models) bySegment[unit.segment] = (bySegment[unit.segment] ?? 0) + 1
+  return { all: bySegment.reduce((sum, count) => sum + count, 0), bySegment }
+}
+// F5: `sinter` or `cide` then `pi` (in one word, or across words when both are plain names: `'sinter', 'pi'`), and a
+// unit that can be `models.json` elsewhere in the reading: another unit of the run's list, or one of the other list in
+// neither of the run's segments. A wildcard (`*`, a brace group) stands for one name: `src/{a,b}/{c,d}` runs. Linear.
+const listRun = (units: readonly Unit[], own: ModelsCount, other: ModelsCount): boolean => {
+  const otherIn = (segment: number): number => other.bySegment[segment] ?? 0
+  return units.some((unit, at) => {
     const next = units[at + 1]
-    return next !== undefined && unit.state && next.pi && (next.word === unit.word || !(unit.wild || next.wild))
+    if (next === undefined || !unit.state || !next.pi || (next.word !== unit.word && (unit.wild || next.wild)))
+      return false
+    const ownLeft = own.all - Number(unit.models) - Number(next.models)
+    const otherLeft = other.all - otherIn(unit.segment) - (next.segment === unit.segment ? 0 : otherIn(next.segment))
+    return ownLeft > 0 || otherLeft > 0
   })
-// A line naming the budget file: a unit that can be `models.json` and the state folder (a run, a PI_STATE_ENV name,
-// or the session's folder inside a state folder), anywhere in the line, `\` kept or dropped. Linear.
+}
+const namesStateRun = ([whole, pieces]: readonly [Unit[], Unit[]]): boolean => {
+  const wholeCount = modelsCount(whole, whole.length)
+  const piecesCount = modelsCount(pieces, whole.length)
+  return listRun(whole, wholeCount, piecesCount) || listRun(pieces, piecesCount, wholeCount)
+}
+// A line naming the budget file: a unit that can be `models.json` and the state folder (a run, judged per reading,
+// `\` kept or dropped; a PI_STATE_ENV name or the session's folder inside a state folder, anywhere in the line). Linear.
 const namesBudgetFile = (visible: string, unslashed: string, cwd: string | null): boolean => {
   if (!MAYBE_MODELS.test(visible) && !MAYBE_MODELS.test(unslashed)) return false
-  const lists = unitsOf(visible)
-  if (unslashed !== visible) lists.push(...unitsOf(unslashed))
-  if (!lists.some(units => units.some(unit => unit.models))) return false
-  if (PI_STATE_WORD.test(visible) || lists.some(namesStateRun)) return true
+  const readings = unslashed === visible ? [unitsOf(visible)] : [unitsOf(visible), unitsOf(unslashed)]
+  if (!readings.some(reading => reading.some(units => units.some(unit => unit.models)))) return false
+  if (PI_STATE_WORD.test(visible) || readings.some(namesStateRun)) return true
   return cwd !== null && STATE_ROWS.some(row => mentionEnds(segmentsOf(cwd), row).length > 0)
 }
 

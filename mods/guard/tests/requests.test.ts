@@ -667,7 +667,7 @@ describe('G11 (j472): whole request paths across alternatives', () => {
     test(line.slice(0, 100), () => {
       const reason = requestsLine(line, 'Q:/Fixture')
       if (refused) expect(reason ?? '').toContain('request folder')
-      else expect(reason ?? '').not.toContain('request folder') // j509 G5: `@(a|x)/@(b|x)` as `*/*`: the budget clause's
+      else expect(reason).toBeNull() // j509 F5: `@(a|x)/@(b|x)` as `*/*` no longer names the Pi budget file
     })
   }
 })

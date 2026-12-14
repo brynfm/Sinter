@@ -1494,15 +1494,16 @@ def test_g11_j472_whole_request_paths_across_alternatives(line, refused):
     if refused:
         assert 'request folder' in (reason or '')
     else:
-        assert 'request folder' not in (reason or '')  # j509 G5: `@(a|x)/@(b|x)` as `*/*`: the budget clause's
+        assert reason is None  # j509 F5: `@(a|x)/@(b|x)` as `*/*` no longer names the Pi budget file
 
 
-# j509 G5 (review part 2): extglob groups as braces. Keep paired with extglob.test.ts.
+# j509 G5 (review part 2): extglob groups as braces. Keep paired with extglob.test.ts. Since F5 `*/*` no longer names
+# the Pi budget file: the request folder clause itself sees the probe's first four.
 @pytest.mark.parametrize('line,reason', [
-    ('cp x $R/@(dashboard|x)/./@(requests|x)/a.json', 'guard G11'),
-    ('cp x $R/@(dashbo~1|x)/@(reques~2|x)/a.json', 'guard G11'),
-    ('cp x $R/@(d*|x)/@(r*s|x)/a.json', 'guard G11'),
-    ('cp x $R/@(d[a]shboard|x)/@(r[e]quests|x)/a.json', 'guard G11'),
+    ('cp x $R/@(dashboard|x)/./@(requests|x)/a.json', 'request folder'),
+    ('cp x $R/@(dashbo~1|x)/@(reques~2|x)/a.json', 'request folder'),
+    ('cp x $R/@(d*|x)/@(r*s|x)/a.json', 'request folder'),
+    ('cp x $R/@(d[a]shboard|x)/@(r[e]quests|x)/a.json', 'request folder'),
     ('cp x .claude/@(sess|x)ion-roles/@(dash|x)board/@(req|x)uests/a.json', 'request folder'),
     ('cp x .claude/?(sess|x)ion-roles/?(dash|x)board/?(req|x)uests/a.json', 'request folder'),
     ('cp x .claude/*(sess|x)ion-roles/*(dash|x)board/*(req|x)uests/a.json', 'request folder'),

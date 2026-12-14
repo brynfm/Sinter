@@ -117,6 +117,42 @@ def test_g11_allows_a_plain_read_from_inside_the_state_folder(platform, home):
     assert judged('jq . models.json', home, platform, STATE_CWD) is None
 
 
+# j509 review F5: a pure wildcard unit (`*`, a brace or extglob group read as `*`) counted as the state name, `pi` and
+# `models.json` at once. pibudget.test.ts F5_RUNS / F5_REFUSED, verbatim; `@` is Bash's extglob here, a backslash
+# only in the review's line.
+F5_REVIEW_LINE = ('grep -n "R17@|R18" docs/2026-12-05-workspace-profiles-s1-plan.md | head -8; '
+                  'grep -rn -i "@*@*/@.claude/privacy.json" docs/ --include=*.md | grep -v "plan.md" | head -8'
+                  ).replace('@', chr(92))
+F5_RUNS = [
+    'mkdir -p src/{a,b}/{c,d}',
+    'mkdir -p src/{a,b}/{c,{d,e}}',
+    'cp x src/*/*',
+    F5_REVIEW_LINE,
+    'cp x src/@(a|b)/@(c|d)',
+]
+F5_REFUSED = [
+    'cp x */*/*',
+    'cp x ~/.local/state/*/*/models.json',
+    'cp x ~/.local/state/sinter/pi/*',
+    'cp x {sinter,x}/pi/models.json',
+    'cp x sinter/{pi/models.json,x}',
+    "python -c \"open(os.path.join(x,'sinter','pi','models.json'),'w')\"",  # a join's commas, no space
+    'cp x ~/.local/state/@(sinter|x)/pi/models.json',
+    'cp x ~/.local/state/sinter/pi/@(models.json|x)',
+]
+
+
+@pytest.mark.parametrize('command', F5_RUNS)
+def test_g11_j509_f5_a_wildcard_unit_stands_for_one_name(command):
+    assert guard.requests_line_refusal(command, 'C:/Work/App') is None
+
+
+@pytest.mark.parametrize('command', F5_REFUSED)
+def test_g11_j509_f5_a_wildcard_beside_the_state_folder_or_the_file_is_refused(command):
+    said = guard.requests_line_refusal(command, 'C:/Work/App') or ''
+    assert 'guard G11' in said and 'Pi budget file' in said, said
+
+
 # Growth ratio: tests/growth.py.
 CRAFTED = [
     pytest.param(lambda size: 'cp x ' + times('sinter/pi/', 20000 * size), id='sinter-pi-run'),

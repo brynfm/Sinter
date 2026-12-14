@@ -166,6 +166,7 @@ test('G12 j509: ordinary cmd lines and descriptor copies still run', async ($, o
     bash('cmd /c "dir 2>&1"'),
     bash('cmd /c "del out.txt"'),
     bash('mkdir -p src/a/{c,{d,e}}'),
+    bash('mkdir -p src/{a,b}/{c,{d,e}}'), // j509 F5: G11 once read the two groups as the Pi budget file
     bash('touch {x,y}/a.txt'),
     bash('echo x{1..2000}'),
     powershell('cat {data,x}/salary.xlsx'),

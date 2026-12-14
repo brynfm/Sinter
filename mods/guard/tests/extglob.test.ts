@@ -48,20 +48,16 @@ const unrefused = async ($: Caller, calls: (readonly [string, Call])[], reason =
   return passed
 }
 
-// The review's probe as written: each passed both copies before. Two whole groups in a row read as `*/*`, which the
-// budget file clause refuses first (the accepted brace over-refusal), so any G11 refusal counts here.
+// The review's probe as written: each passed both copies before. Since j509 F5 two whole groups in a row (`*/*`) no
+// longer name the Pi budget file, so the request folder clause itself must see each.
 test('G11 j509 G5: the review probe is refused', async ($, on) => {
   const { seen } = world(on)
-  const passed = await unrefused(
-    $,
-    [
-      ['dot', bash('cp x $R/@(dashboard|x)/./@(requests|x)/a.json')],
-      ['short names', bash('cp x $R/@(dashbo~1|x)/@(reques~2|x)/a.json')],
-      ['globs inside', bash('cp x $R/@(d*|x)/@(r*s|x)/a.json')],
-      ['classes inside', bash('cp x $R/@(d[a]shboard|x)/@(r[e]quests|x)/a.json')],
-    ],
-    'guard G11',
-  )
+  const passed = await unrefused($, [
+    ['dot', bash('cp x $R/@(dashboard|x)/./@(requests|x)/a.json')],
+    ['short names', bash('cp x $R/@(dashbo~1|x)/@(reques~2|x)/a.json')],
+    ['globs inside', bash('cp x $R/@(d*|x)/@(r*s|x)/a.json')],
+    ['classes inside', bash('cp x $R/@(d[a]shboard|x)/@(r[e]quests|x)/a.json')],
+  ])
   expect(passed).toEqual([])
   expect(seen).toEqual([])
 })

@@ -549,49 +549,76 @@ def _braces_as_star(segment):
     return ''.join(kept)
 
 
-def _budget_unit(text, word):
-    """A unit and the names it can be (requests.ts unitOf): (word, wild, state, pi, models); one glob parse."""
+def _budget_unit(text, word, segment):
+    """A unit and the names it can be (requests.ts unitOf): (word, wild, state, pi, models, segment); one glob parse.
+    segment: its segment's place in the reading; a whole unit and its pieces share one."""
     lower = text.lower()
     wild = bool(_WILDCARD.search(lower))
     tokens = _tokens_of(lower) if wild else None
 
     def can(name, short):
         return lower == name or bool(short.match(lower)) or (tokens is not None and _tokens_match(tokens, name))
-    return word, wild, any(can(*name) for name in _STATE_NAMES), can(*_PI_NAME), can(*_MODELS_NAME)
+    return word, wild, any(can(*name) for name in _STATE_NAMES), can(*_PI_NAME), can(*_MODELS_NAME), segment
 
 
 def _budget_units(visible):
-    """A line's units two ways (requests.ts unitsOf): each segment whole, braces as `*`; each cut at `[ ] { } ,`."""
+    """A reading's units two ways (requests.ts unitsOf): each segment whole, braces as `*`; each cut at `[ ] { } ,`."""
     whole, pieces = [], []
     for word, text in enumerate(_BUDGET_WORD_STOPS.split(visible)):
         segments_ = []
         _push_segments(_posix_classes_as_any(text), segments_)
         for segment in segments_:
-            whole.append(_budget_unit(_braces_as_star(segment), word))
+            place = len(whole)
+            whole.append(_budget_unit(_braces_as_star(segment), word, place))
             for piece in _LIST_STOPS.split(segment):
                 part = piece.rstrip('. ')
                 if part:
-                    pieces.append(_budget_unit(part, word))
-    return [whole, pieces]
+                    pieces.append(_budget_unit(part, word, place))
+    return whole, pieces
 
 
-def _names_state_run(units):
-    """`sinter` or `cide` then `pi`: in one word, or across words when both are plain names."""
-    return any(unit[2] and following[3] and (following[0] == unit[0] or not (unit[1] or following[1]))
-               for unit, following in zip(units, units[1:]))
+def _models_count(units, segments):
+    """A list's units that can be `models.json` (requests.ts modelsCount): in all, and per segment."""
+    by_segment = [0] * segments
+    for unit in units:
+        if unit[4]:
+            by_segment[unit[5]] += 1
+    return sum(by_segment), by_segment
+
+
+def _list_run(units, own, other):
+    """j509 F5 (requests.ts listRun): `sinter` or `cide` then `pi` (in one word, or across words when both are plain
+    names), and a unit that can be `models.json` elsewhere in the reading: another unit of the run's list, or one of
+    the other list in neither of the run's segments. A wildcard stands for one name. Linear."""
+    own_all, _ = own
+    other_all, other_by_segment = other
+    for unit, following in zip(units, units[1:]):
+        if not (unit[2] and following[3] and (following[0] == unit[0] or not (unit[1] or following[1]))):
+            continue
+        other_left = other_all - other_by_segment[unit[5]]
+        if following[5] != unit[5]:
+            other_left -= other_by_segment[following[5]]
+        if own_all - unit[4] - following[4] > 0 or other_left > 0:
+            return True
+    return False
+
+
+def _names_state_run(reading):
+    whole, pieces = reading
+    whole_count, pieces_count = _models_count(whole, len(whole)), _models_count(pieces, len(whole))
+    return _list_run(whole, whole_count, pieces_count) or _list_run(pieces, pieces_count, whole_count)
 
 
 def _names_budget_file(visible, unslashed, cwd):
-    """j437 (requests.ts namesBudgetFile): a unit that can be `models.json` and the state folder (a run, a {pi_state}
-    variable, or the session's folder inside a state folder), anywhere in the line. Linear."""
+    """j437 (requests.ts namesBudgetFile): a unit that can be `models.json` and the state folder (a run, judged per
+    reading, `\\` kept or dropped; a {pi_state} variable or the session's folder inside a state folder, anywhere in the
+    line). Linear."""
     if not _MAYBE_MODELS.search(visible) and not _MAYBE_MODELS.search(unslashed):
         return False
-    lists = _budget_units(visible)
-    if unslashed != visible:
-        lists += _budget_units(unslashed)
-    if not any(unit[4] for units in lists for unit in units):
+    readings = [_budget_units(visible)] if unslashed == visible else [_budget_units(visible), _budget_units(unslashed)]
+    if not any(unit[4] for reading in readings for units in reading for unit in units):
         return False
-    if _PI_STATE_WORD.search(visible) or any(_names_state_run(units) for units in lists):
+    if _PI_STATE_WORD.search(visible) or any(_names_state_run(reading) for reading in readings):
         return True
     return bool(cwd) and any(_mention_ends(_request_segments(cwd), row) for row in _STATE_ROWS)
 

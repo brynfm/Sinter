@@ -153,13 +153,14 @@ describe("G11: long glob and brace lines naming Pi's budget file: the line check
 
 // The file tools: the test's hooks sit beneath the guard; reaching the tool means the guard let the call through.
 const FILE_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'] as const
-const world = (on: On, env: Record<string, string> = {}, cwd = 'C:/Work/App') => {
+type ToolInput = { file_path?: string; notebook_path?: string; command?: string }
+const world =(on: On, env: Record<string, string> = {}, cwd = 'C:/Work/App') => {
   const seen: string[] = []
   mock.env(on, { USERPROFILE: HOME, ...env })
   on('session.cwd', () => ({ value: cwd }))
-  for (const tool of [...FILE_TOOLS, 'Read']) {
-    on('tool.call', { tool } as never, (($: unknown, e: { file_path?: string; notebook_path?: string }) => {
-      seen.push(`${tool} ${e.file_path ?? e.notebook_path}`)
+  for (const tool of [...FILE_TOOLS, 'Read', 'Bash']) {
+    on('tool.call', { tool } as never, (($: unknown, e: ToolInput) => {
+      seen.push(`${tool} ${e.file_path ?? e.notebook_path ?? e.command}`)
       return { deny: 'reached the tool' }
     }) as never)
   }
@@ -274,5 +275,50 @@ describe("G11: Pi's budget file and the file tools", () => {
     ]
     for (const [tool, path] of allowed) await fileCall($, tool, path)
     expect(seen).toEqual(allowed.map(([tool, path]) => `${tool} ${path}`))
+  })
+})
+
+// j509 review F5: a pure wildcard unit (`*`, a brace or extglob group read as `*`) counted as the state name, `pi` and
+// `models.json` at once. End to end through the Bash tool; `@` is Bash's extglob here, a backslash only in the
+// review's line.
+const F5_REVIEW_LINE = win(
+  'grep -n "R17@|R18" docs/2026-12-05-workspace-profiles-s1-plan.md | head -8; ' +
+    'grep -rn -i "@*@*/@.claude/privacy.json" docs/ --include=*.md | grep -v "plan.md" | head -8',
+)
+const F5_RUNS = [
+  'mkdir -p src/{a,b}/{c,d}',
+  'mkdir -p src/{a,b}/{c,{d,e}}',
+  'cp x src/*/*',
+  F5_REVIEW_LINE,
+  'cp x src/@(a|b)/@(c|d)',
+]
+const F5_REFUSED = [
+  'cp x */*/*',
+  'cp x ~/.local/state/*/*/models.json',
+  'cp x ~/.local/state/sinter/pi/*',
+  'cp x {sinter,x}/pi/models.json',
+  'cp x sinter/{pi/models.json,x}',
+  `python -c "open(os.path.join(x,'sinter','pi','models.json'),'w')"`, // a join's commas, no space
+  'cp x ~/.local/state/@(sinter|x)/pi/models.json',
+  'cp x ~/.local/state/sinter/pi/@(models.json|x)',
+]
+const bashCall = ($: Parameters<typeof fileCall>[0], command: string) =>
+  $.tool.call({ tool: 'Bash', command } as never) as Promise<{ deny?: string }>
+
+describe('G11 j509 F5: a wildcard unit stands for one name', () => {
+  test('ordinary lines with brace groups or globs run', async ($, on) => {
+    const seen = world(on)
+    for (const command of F5_RUNS) {
+      expect([command, (await bashCall($, command)).deny]).toEqual([command, 'reached the tool'])
+    }
+    expect(seen).toEqual(F5_RUNS.map(command => `Bash ${command}`))
+  })
+  test('a wildcard beside the state folder or the file is still refused', async ($, on) => {
+    const seen = world(on)
+    for (const command of F5_REFUSED) {
+      const said = (await bashCall($, command)).deny ?? ''
+      expect([command, said.includes('guard G11') && said.includes('Pi budget file')]).toEqual([command, true])
+    }
+    expect(seen).toEqual([])
   })
 })
