@@ -178,6 +178,23 @@ test('the packed extension starts in VS Code and draws the board', { timeout: 2 
   fs.writeFileSync(path.join(flags, 'run'), 'claudeBoard.openInEditor')
   await until('the board in an editor tab', async () => (await webviewTexts(port, MARKER)).length >= 2, ended)
 
+  // j528: each Move command opens VS Code's move picker, titled with its view's name; closing it moves nothing.
+  const picker = () => evaluate(window, `(() => {
+    const widget = document.querySelector('.quick-input-widget')
+    if (!widget || widget.style.display === 'none') return ''
+    return (widget.querySelector('.quick-input-title')?.innerText || '') + ' | ' + widget.innerText
+  })()`)
+  for (const [command, name] of [['sinter.board.move', 'Board'], ['sinter.sessions.move', 'Chats and roles']]) {
+    fs.writeFileSync(path.join(flags, 'run'), command)
+    let seen = ''
+    await until(`${command} to open the move picker naming "${name}"`, async () => {
+      seen = await picker()
+      return seen.split(' | ')[0].includes(name)
+    }, ended).catch(error => { throw new Error(`${error.message}; the picker showed: ${seen || 'nothing'}`) })
+    fs.writeFileSync(path.join(flags, 'run'), 'workbench.action.closeQuickOpen')
+    await until(`${command}: the move picker to close`, async () => !(await picker()), ended)
+  }
+
   const shot = await call(window.webSocketDebuggerUrl, 'Page.captureScreenshot', { format: 'png' })
   fs.mkdirSync(shots, { recursive: true })
   fs.writeFileSync(picture, Buffer.from(shot.data, 'base64'))

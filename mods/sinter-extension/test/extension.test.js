@@ -146,10 +146,13 @@ const vscode = {
     setStatusBarMessage: text => { fake.status.push(text); return { dispose() {} } },
     registerWebviewViewProvider: (id, provider) => { fake.providers.set(id, provider); return { dispose() {} } },
     createWebviewPanel: (viewType, title, column, options) => {
-      const made = { ...makeView(), viewType, title, column, options, revealed: 0 }
-      made.view.reveal = () => { made.revealed++ }
+      const made = Object.assign(makePanel(), { viewType, title, column, options }) // the counters stay live
       fake.panels.push(made)
       return made.view
+    },
+    registerWebviewPanelSerializer: (viewType, serializer) => {
+      fake.serializers.set(viewType, serializer)
+      return { dispose() {} }
     },
     showInformationMessage: text => { fake.told.push(text); return Promise.resolve() },
     showWarningMessage: text => { fake.warnings.push(text); return Promise.resolve() },
@@ -249,6 +252,14 @@ const makeView = () => {
   return { view, posted, say: m => onMessage(m), close: () => { for (const f of onDispose) f() } }
 }
 
+// A webview panel as VS Code hands one over (j528: the board's editor tab).
+const makePanel = () => {
+  const made = { ...makeView(), revealed: 0, disposed: 0 }
+  made.view.reveal = () => { made.revealed++ }
+  made.view.dispose = () => { made.disposed++; made.close() }
+  return made
+}
+
 const DATA = { board: { projectName: 'Acme', sessions: [] }, error: null, mod: { writtenAt: '2026-10-13T20:00:00.000Z' } }
 const script = d => `window.__BOARD__ = ${JSON.stringify(d)};\n`
 const PAGE = '<html><head></head><body><link rel="stylesheet" href="style.css">' +
@@ -263,6 +274,7 @@ beforeEach(() => {
   fake.providers.clear()
   fake.commands.clear()
   fake.panels = []
+  fake.serializers = new Map()
   fake.opened = []
   fake.told = []
   fake.tabs = []
@@ -456,9 +468,34 @@ test('the board opens in an editor tab with the side bar view page; a second ope
   assert.equal(tab.view.webview.options.enableScripts, true)
   assert.equal(tab.view.webview.options.localResourceRoots[0].fsPath, dashboard())
   assert.ok(tab.view.webview.html.includes('src="https://webview/app.js"'))
+  assert.ok(tab.view.iconPath.light.fsPath.endsWith(path.join('resources', 'necks-light.svg')))
+  assert.ok(tab.view.iconPath.dark.fsPath.endsWith(path.join('resources', 'necks-dark.svg')))
+  for (const icon of Object.values(tab.view.iconPath)) assert.ok(fs.existsSync(icon.fsPath), icon.fsPath)
   openTab()
   assert.equal(fake.panels.length, 1)
   assert.equal(tab.revealed, 1)
+})
+
+test('a board tab restored after a window reload is adopted: painted, hears posts, and a later open reveals it', async () => {
+  writeBoard()
+  const restored = makePanel()
+  await fake.serializers.get('sinter.board').deserializeWebviewPanel(restored.view, undefined)
+  assert.equal(restored.view.webview.options.enableScripts, true)
+  assert.ok(restored.view.webview.html.includes('src="https://webview/app.js"'))
+  assert.ok(restored.view.iconPath.dark.fsPath.endsWith(path.join('resources', 'necks-dark.svg')))
+  restored.say({ type: 'ready' })
+  assert.ok(restored.posted.some(m => m.type === 'board'))
+  openTab()
+  assert.equal(fake.panels.length, 0)
+  assert.equal(restored.revealed, 1)
+})
+
+test('the board tab closes when the extension stops', () => {
+  writeBoard()
+  openTab()
+  for (const s of context.subscriptions) s.dispose()
+  assert.equal(fake.panels[0].disposed, 1)
+  assert.equal(boardView().watched.length, 0)
 })
 
 test('two board hosts: both hear each post, one handler serves both, polling stops with the last', t => {

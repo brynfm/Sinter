@@ -43,12 +43,14 @@ Sinter has three places to look, each with its own job:
   what needs you. It starts in the secondary side bar on the right.
 * The Chats and roles list is where you find, open or resume a chat or a role. It starts under the Sinter
   icon in the Activity Bar on the left.
-* The Workspace tab is the wide view that holds every page. It opens in the editor area.
+* The Workspace tab is the wide view in the editor area. It holds the roles, jobs, requests and terminals,
+  and opens the other pages.
 
 You can move the board and the list. Drag the view's title to the left side bar, the right side bar or
 the bottom panel, or run **Sinter: Move Board…** or **Sinter: Move Chats and Roles…** and pick a place.
-VS Code remembers where you put each one. **Sinter: Reset Sinter View Places** puts both back where they
-started.
+VS Code remembers where you put each one. **Sinter: Reset Sinter View Places** puts the board and the
+Chats and roles list back in their original places and shows both. It moves only these two views: a whole
+side bar section you dragged elsewhere stays where you put it.
 
 The board can also open as an editor tab: choose the editor tab button on the board's title bar, or run
 **Sinter: Open Board in Editor Tab**. The tab shows the same board and stays live.
@@ -56,8 +58,8 @@ The board can also open as an editor tab: choose the editor tab button on the bo
 If another tool's chat fills the left bar and a second one the right bar, move the board to the bottom
 panel or open it in an editor tab.
 
-The Workspace, Machine, Connections, Images and Theme Studio pages are editor tabs. Drag one to split the
-editor or into its own window, as with any other tab.
+Machine, Connections, Images and Theme Studio each open as their own editor tab, as the Workspace does.
+Drag one to split the editor or into its own window, as with any other tab.
 
 ## Local handoff notes
 

@@ -304,7 +304,7 @@ const chatTarget = (data                                  , title         , sour
 }
 
 // Brings a Workspace row's Claude tab forward (openSession: id check, its own status lines); never the cross-window
-// open, which writes a focus ask and opens a folder. No resolved side bar view: its data is not trusted.
+// open, which writes a focus ask and opens a folder. No live board page (side bar or tab): its data is not trusted.
 const chatOpener = (board                                                                                                     ) =>
   (title        , source        )          => {
     const target = board.view ? chatTarget(board.latest, title, source) : null

@@ -11,7 +11,7 @@
   "categories": ["Themes", "Other"],
   "main": "./main.js",
   "extensionKind": ["workspace", "ui"],
-  "activationEvents": ["onView:claudeBoard.view", "onView:sinter.sessions", "onStartupFinished"],
+  "activationEvents": ["onView:claudeBoard.view", "onView:sinter.sessions", "onWebviewPanel:sinter.board", "onStartupFinished"],
   "contributes": {
     "themes": [
       { "label": "Sinter", "uiTheme": "vs-dark", "path": "./themes/sinter-color-theme.json" },

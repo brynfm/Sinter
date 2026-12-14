@@ -18,7 +18,7 @@ const vscode                          = require('vscode')
 const board            = require('./extension.js')
 const look       = require('./look.js')
 const sessions               = require('./workspace.js')
-const { registerViewPlaces }                = require('./viewPlaces.js')
+const { registerViewPlaces, closeRestoredBoardTabs }                = require('./viewPlaces.js')
 
 const UI = 1 // vscode.ExtensionKind.UI, as a number: the tests run without the vscode module's enum
 
@@ -31,11 +31,15 @@ const boardRunsHere = (kind                    , remoteName                    )
 // same view container and view ids, so this one starts no board and sets no context key; the look still runs.
 const OLD_BOARD = 'cide.claude-board'
 
-// No board here: undefined, and the Workspace only says where each chat is.
+// No board here: undefined, and the Workspace only says where each chat is; a board tab restored by a reload closes.
 function startBoard(context                     )                         {
-  if (vscode.extensions.getExtension(OLD_BOARD)) return undefined
+  if (vscode.extensions.getExtension(OLD_BOARD)) {
+    closeRestoredBoardTabs(vscode, context)
+    return undefined
+  }
   if (!boardRunsHere(context.extension?.extensionKind, vscode.env.remoteName)) {
     void vscode.commands.executeCommand('setContext', 'sinter.boardElsewhere', true)
+    closeRestoredBoardTabs(vscode, context)
     return undefined
   }
   try {

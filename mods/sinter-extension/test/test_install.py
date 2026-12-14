@@ -413,7 +413,9 @@ def test_the_package_is_sinter_sinter_with_the_board_and_the_themes():
     package = json.loads((BOARD / 'package.json').read_text(encoding='utf-8'))
     assert (package['publisher'], package['name']) == ('sinter', 'sinter')
     assert package['main'] == './main.js' and package['extensionKind'] == ['workspace', 'ui']
-    assert package['activationEvents'] == ['onView:claudeBoard.view', 'onView:sinter.sessions', 'onStartupFinished']
+    # j528: onWebviewPanel brings back the board's editor tab after a window reload.
+    assert package['activationEvents'] == ['onView:claudeBoard.view', 'onView:sinter.sessions', 'onWebviewPanel:sinter.board',
+                                           'onStartupFinished']
     assert 'browser' not in package
     contributes = package['contributes']
     assert sorted(entry['path'] for entry in contributes['themes']) == ['./' + name for name in THEME_FILES]
