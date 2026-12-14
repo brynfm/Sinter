@@ -18,7 +18,7 @@ from sessions_batch import _plan_order, _Stop, check_plan
 from sessions_land_state import (AGENT_NAME, AGENT_NAME_MOST, NL, BatchRecord, LandError, Lane, batch_line, common_dir,
                                  land_lock, landing_line, lane_branch, lane_tree, main_tree, no_pending, on_batch_ref,
                                  plan_key, read_record, run_git, snapshot, this_batch, write_record)
-from sessions_land_run import land_lane, lane_rules
+from sessions_land_run import land_lane, land_power, lane_rules
 from sessions_worktrees import AGENT_PREFIX
 
 LAND_USAGE = NL.join([
@@ -68,6 +68,8 @@ def run_land(folder: Path, args: argparse.Namespace, env: Mapping[str, str], now
         return 2
     try:
         main = main_tree(folder)
+        if mode in ('lane', 'branch'):
+            land_power(main, env)  # spec D7: at entry; each route checks again right before its merge
         if mode == 'status':
             print(status_text(main))
             return 0

@@ -1,10 +1,9 @@
 """pi diff, verdict, land, clean (spec D6, j240). diff: an ended run's commit fetched into the project, diffed there
 (git never runs in the clone but as the fetch's upload-pack). verdict: the dispatcher's word on an ended run, a ledger
-line (the track record, sessions_pi_models) pinning the branch tip it judged. land: an accepted run's branch merged
-into the project it was cloned from, under the landing lock (sessions_land_state, j208); every refusal comes before any
-merge, a conflict is aborted: main is never left changed. clean: a run's clone, branch, diff refs, transcript and tests
-folder; the record stays (its cost and verdict are history). Worker-chosen text (paths, diffs) = data: sanitised,
-after OUTSIDE.
+line (track record, sessions_pi_models) pinning the tip it judged. land: an accepted run's branch merged into its
+project under the landing lock (j208), the land power checked at entry and before the merge (j508); every refusal
+before any merge, a conflict aborted: main never left changed. clean: a run's clone, branch, diff refs, transcript,
+tests folder; the record stays (history). Worker-chosen text (paths, diffs) = data: sanitised, after OUTSIDE.
 Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
@@ -24,6 +23,7 @@ from sessions_ag_rows import OUTSIDE
 from sessions_base import TEXT_MAX, Refusal
 from sessions_directory import _mine, _session_caller, _terminal_only
 from sessions_files import load_session_files
+from sessions_land_run import land_power
 from sessions_land_state import LandError, common_dir, land_lock, run_git
 from sessions_pi_state import (ENDED_STATES, RUN, RUNS_FOLDER, RunView, append_ledger, commit_identity, read_ledger,
                                read_run, reconcile, runs, start_lock, write_record)
@@ -31,10 +31,9 @@ from sessions_pi_private import clean_private
 from sessions_store import sanitize
 
 VERDICTS = ('accepted', 'rejected')
-# pi land RUN and land --branch alike (ruling j380-7: the workers spec D6 set predates Pi sessions and project Pi
-# extensions; the sessions spec :129 superset); a folder (/) from the top, `*` one part; a file name anywhere. Each
-# needs the owner's yes (dev note 2); an autonomous project: the coordinator's recorded OK where the project's own
-# decision lets it stand in (Sinter: code paths that tighten a guard; settings, rules, CLAUDE.md stay the owner's).
+# pi land RUN and land --branch alike (ruling j380-7: the sessions spec :129 superset, newer than workers spec D6); a
+# folder (/) from the top, `*` one part; a file name anywhere. Each needs the owner's yes (dev note 2); autonomous
+# project: the coordinator's recorded OK where its decision allows (Sinter: guard-tightening code paths only).
 PROTECTED_BRANCH = ('.claude/', 'CLAUDE.md', 'hooks/', 'settings/', 'rules/', 'mods/*/hooks/', '.agents/', '.gemini/',
                     '.pi/', 'AGENTS.md')
 GIT_PREFIX = '.git'  # any path part starting so: .gitattributes, .gitignore, .gitmodules, .github/
@@ -503,6 +502,7 @@ def run_land(state: Path, caller: Collection[str], run: str, protected_ok: bool,
         return REFUSED
     main, where = _places(state, run, view.record, 'land into')
     try:
+        land_power(main, os.environ)  # spec D7: at entry, before the lock; again before the merge
         with land_lock(common_dir(main), LAND_COMMAND, now):
             return _land(state, run, view.record, main, where, verdict, protected_ok, now)
     except LandError as error:
@@ -554,6 +554,7 @@ def _land(state: Path, run: str, record: Mapping[str, Any], main: Path, where: t
     if refused is not None:
         print(HOOK_REFUSED.format(branch=branch, commit=refused[0], detail=refused[1], target=target))
         return REFUSED
+    land_power(main, os.environ)  # a seat moved since entry: refused (LandError 1), nothing merged
     settings = (*NO_AUTOSTASH, '-c', f'branch.{target}.mergeOptions=')  # its -s, --no-commit, --squash: unchecked
     if tree is None:
         how, merged = 'fast-forward', run_git(main, *settings, 'merge', '--ff-only', '--quiet', tip, mutating=True)

@@ -135,10 +135,21 @@ def land_lane(main: Path, plan: Path, task: str, env: Mapping[str, str], now: da
         check_main(main, plan, record, rules)
         if _tip(main, branch) != prepared.tip:
             raise LandError(1, LANE_CHANGED.format(task=task))
+        land_power(main, env)  # again before the pending write: a seat moved during the tests refuses, nothing written
         landing = Landing(prepared.head, prepared.tip, prepared.old, result, now.isoformat(timespec='seconds'))
         lane.pending = landing
         write_record(common, record)
         return _merged(common, main, plan, record, lane, landing, rules, prepared.notes)
+
+
+def land_power(main: Path, env: Mapping[str, str]) -> None:
+    """Spec D7: the land power for this caller in `main`'s project, at each land route's entry and again right
+    before its pending landing or merge (lane, --branch, pi land); refused -> LandError 1. Not an entry fence: git
+    silent refuses, and the owner is asked only when refused. Call-time import: role code loads only on a landing."""
+    import sessions_role
+    refusal = sessions_role.power_refusal(main, 'land', env)
+    if refusal is not None:
+        raise LandError(1, refusal)
 
 
 def _tested(output: Path, task: str, branch: str | None, prepared: Prepared, env: Mapping[str, str],
