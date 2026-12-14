@@ -78,8 +78,8 @@ def _coordinating(root: Path, env: Mapping[str, str],
 
 
 def _fenced(root: Path, env: Mapping[str, str], state_of: Callable[[int, int | None], State]) -> None:
-    """j508 D7 at grant and day: the mirror's refusals first, read only (no session, a forged pid: never an owner code
-    asked for a command that refuses anyway), then the role check; both before the command's write scope."""
+    """j508 D7 at grant, day and a due day roll: the mirror's refusals first, read only (no session, a forged pid:
+    never an owner code asked for a command that refuses anyway), then the role check; both before the write scope."""
     _as_coordinator(root, env, state_of, writes=False)
     import sessions_role
     sessions_role.fence(root, 'grant', env)  # day hands out the day's grants: power grant
@@ -769,8 +769,7 @@ def run_day_roll(root: Path, env: Mapping[str, str], now: datetime, as_json: boo
     if read_mode(project) == AUTONOMOUS and f'{_local_moment(now):%H:%M}' >= read_day_start(project):
         held = project_coordinator(project)  # j508 D1/D7: checked when a roll writes; a quiet tick logs nothing
         if held is not None and _no_roll(held.day, now) is None:
-            import sessions_role
-            sessions_role.fence(root, 'grant', env)
+            _fenced(root, env, state_of)
         with _coordinating(root, env, state_of) as (caller, coordinator):
             rolled = _roll(caller, coordinator, now)
     if as_json:
