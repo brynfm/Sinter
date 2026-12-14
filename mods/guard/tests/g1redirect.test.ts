@@ -1,0 +1,86 @@
+import type { On } from 'claude-code'
+import { expect, mock, test } from 'claude-code/testing'
+
+// j509 final review FR-C1: G12's redirect scan. A `#` mid-word (after `$(...)`, `$((...))`, an escaped blank) starts
+// no comment in bash, so the redirect after it is read. End to end through tool.call. Harness from register.test.ts,
+// trimmed to what G12 reads. Fake paths only. No backslash in this text (codes instead).
+const IS_POSIX_HOST = !/^file:[/][/][/][A-Za-z]:/.test(import.meta.url)
+const BACKSLASH = String.fromCharCode(92)
+const NL = String.fromCharCode(10)
+const B = BACKSLASH
+const SEP = IS_POSIX_HOST ? '/' : BACKSLASH // the engine's own separator
+const ACME = IS_POSIX_HOST ? '/dev/Acme' : 'C:/Dev/Acme'
+const ROBIN_HOME = IS_POSIX_HOST ? '/users/Robin' : 'C:/Users/Robin'
+const DISK = new Map<string, 'file' | 'dir'>([
+  [`${ACME}/.git`, 'dir'],
+  [`${ACME}/.claude/rules/sessions.md`, 'file'],
+  [`${ACME}/docs`, 'dir'],
+  [`${ACME}/private`, 'dir'],
+])
+const slashes = (path: string) => path.split(BACKSLASH).join('/')
+
+const CONFIG = `${ROBIN_HOME}/cfg`
+const GUARD_LIST = JSON.stringify({
+  marked: [`${ACME}/data/salary.xlsx`, `${ACME}/private`],
+  writeProtected: [`${ACME}/.claude/privacy.json`],
+})
+
+const world = (on: On) => {
+  const reached: string[] = []
+  mock.env(on, { USERPROFILE: ROBIN_HOME.split('/').join(SEP), CLAUDE_CONFIG_DIR: CONFIG.split('/').join(SEP) })
+  const files: Record<string, string> = { [`${CONFIG}/sinter/guard-paths.json`]: GUARD_LIST }
+  on('session.cwd', () => ({ value: ACME }))
+  on('fs.exists', ($, e) => ({ value: DISK.has(slashes(e.path)) }))
+  on('fs.stat', ($, e) => {
+    const kind = DISK.get(slashes(e.path))
+    return kind === undefined ? { deny: 'ENOENT' } : { value: { kind, size: 0, mtimeMs: 0, isLink: false } }
+  })
+  on('fs.read', ($, e) => {
+    const text = files[slashes(e.path)]
+    return text === undefined ? { deny: 'ENOENT' } : { value: text }
+  })
+  on('fs.write', () => ({ value: undefined }))
+  on('fs.list', () => ({ deny: 'ENOENT' }))
+  on('tool.call', { tool: 'Bash' }, ($, e) => {
+    reached.push((e as { command?: string }).command ?? '(no command)')
+    return { deny: 'reached the tool' }
+  })
+  return reached
+}
+
+type Caller = { tool: { call: (e: never) => Promise<unknown> } }
+// The commands G12 did not refuse.
+const unrefused = async ($: Caller, commands: string[]): Promise<string[]> => {
+  const passed: string[] = []
+  for (const command of commands) {
+    const result = (await $.tool.call({ tool: 'Bash', command } as never)) as { deny?: string }
+    if (!(result.deny ?? '').includes('guard G12')) passed.push(command)
+  }
+  return passed
+}
+const reachesTheTool = async ($: Caller, reached: string[], commands: string[]): Promise<void> => {
+  for (const command of commands) await $.tool.call({ tool: 'Bash', command } as never)
+  expect(reached).toEqual(commands)
+}
+
+test('G12 j509 FR-C1: a `#` mid-word after a substitution or an escaped blank hides no redirect', async ($, on) => {
+  world(on)
+  const commands: string[] = []
+  for (const redirect of ['> .claude/privacy.json', '< data/salary.xlsx']) {
+    commands.push(`echo $(true)# ${redirect}`, `echo ${B} # ${redirect}`, `echo $((1))# ${redirect}`)
+    commands.push('echo `true`' + `# ${redirect}`,`echo <(true)# ${redirect}`, `echo ${B}${B}${B} # ${redirect}`)
+  }
+  expect(await unrefused($, commands)).toEqual([])
+})
+
+test('G12 j509 FR-C1: a comment at a word start still hides its text', async ($, on) => {
+  const reached = world(on)
+  await reachesTheTool($, reached, [
+    'echo hi # comment',
+    'echo hi # > .claude/privacy.json',
+    'echo hi;# > .claude/privacy.json',
+    `echo $(true) # < data/salary.xlsx`,
+    `echo ${B}${B} # > .claude/privacy.json`,
+    `echo hi ${B}${NL}# > .claude/privacy.json`,
+  ])
+})

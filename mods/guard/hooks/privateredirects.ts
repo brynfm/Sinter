@@ -17,7 +17,8 @@ const MAX_DEPTH = 32
 // bash never sees: the redirect after it hidden.
 const BLANK: Record<Shell, RegExp> = { bash: /[ \t]/, powershell: /[^\S\n]/ }
 const TARGET_END: Record<Shell, RegExp> = { bash: /[ \t\n;|&<>()]/, powershell: /[\s;|&<>()]/ }
-const WORD_START: Record<Shell, RegExp> = { bash: /[ \t\n;|&()<>]/, powershell: /[\s;|&()]/ } // `#` after one: comment
+const BASH_SEPARATOR = /[ \t\n;|&()<>]/ // ends a word: the next character starts one
+const PS_WORD_START = /[\s;|&()]/ // `#` after one: comment
 const WORD_STOP = /[ \t\n;|&<>()'"`$#]/
 // j509 G4: the word after `>&` names a descriptor only when all digits (`N-` moves one, `-` closes); any other word is
 // a file (`>&2name` writes `2name`).
@@ -144,18 +145,24 @@ const scanBash = (text: string, from: number, until: string, depth: number, foun
   let parens = 0
   let expect = true // the next plain word is a command's program
   let program = ''
+  let wordStart = true // a `#` here starts a comment
   const heredocs: Heredoc[] = []
   while (at < text.length) {
     const char = text[at]
     const next = text[at + 1]
     if (char === until && (until !== ')' || parens === 0)) return at + 1
+    const startsWord = wordStart
+    // j509 FR-C1: a word starts past an unquoted blank, newline or operator (`<(`, `>(` open a word); a line
+    // continuation keeps the start; past anything else (word character, quote, escape, substitution) it is mid-word.
+    wordStart = (BASH_SEPARATOR.test(char) && !(next === '(' && (char === '<' || char === '>'))) ||
+      (startsWord && char === BACKSLASH && next === '\n')
     if (char === BACKSLASH) at += 2
     else if (char === "'") at = singleClose(text, at + 1) + 1
     else if (char === '$' && next === "'") at = ansiClose(text, at + 2) + 1
     else if (char === '"') at = scanDouble(text, at + 1, depth, found)
     else if (char === '`') at = scanBash(text, at + 1, '`', depth + 1, found)
     else if ((char === '$' || char === '<' || char === '>') && next === '(') at = scanBash(text, at + 2, ')', depth + 1, found)
-    else if (char === '#' && (at === from || WORD_START.bash.test(text[at - 1]))) {
+    else if (char === '#' && startsWord) {
       const newline = text.indexOf('\n', at)
       at = newline < 0 ? text.length : newline
     } else if (char === '\n') {
@@ -231,7 +238,7 @@ const scanPowerShell = (text: string, from: number, until: string, depth: number
     else if (char === '<' && next === '#') {
       const close = text.indexOf('#>', at + 2)
       at = close < 0 ? text.length : close + 2
-    } else if (char === '#' && (at === from || WORD_START.powershell.test(text[at - 1]))) {
+    } else if (char === '#' && (at === from || PS_WORD_START.test(text[at - 1]))) {
       const newline = text.indexOf('\n', at)
       at = newline < 0 ? text.length : newline
     } else if (char === '(' || char === ')') {
