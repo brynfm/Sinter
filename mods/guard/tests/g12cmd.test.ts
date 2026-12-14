@@ -136,13 +136,20 @@ test('G12 j509 G4: `>&` before a word that is no descriptor writes that file', a
   expect(seen).toEqual([])
 })
 
-// G3: a brace group holding another collapses whole; the outer group left literal named nothing.
-test('G12 j509 G3: a nested brace group in the last name is judged as a wildcard', async ($, on) => {
+// G3: a brace group holding another collapses whole; the outer group left literal named nothing. A group in a folder
+// name (a wildcard there goes unjudged) is expanded as bash does.
+test('G12 j509 G3: a nested brace group is judged as bash expands it', async ($, on) => {
   const { seen } = world(on)
   const passed = await unrefused($, [
     ['marked folder', bash('ls {private,{x,y}}')],
     ['marked file', bash('cat data/{salary.xlsx,{x,y}}')],
     ['inner first', bash('cat data/{{salary,x}.xlsx,y}')],
+    ['folder name', bash('cat {data,x}/salary.xlsx')],
+    ['nested folder name', bash('cat ./{data,{x,y}}/salary.xlsx')],
+    ['written', bash('cp x .{claude,{x,y}}/privacy.json')],
+    ['sequence', bash('cat dat{a..a}/salary.xlsx')],
+    ['bash -c', bash(`bash -c 'cat {data,x}/salary.xlsx'`)],
+    ['past the bound', bash(`cat ${'{a,b}'.repeat(11)}/salary.xlsx`)],
   ])
   expect(passed).toEqual([])
   expect(seen).toEqual([])
@@ -158,6 +165,10 @@ test('G12 j509: ordinary cmd lines and descriptor copies still run', async ($, o
     powershell('cmd /c "type README.md"'),
     bash('cmd /c "dir 2>&1"'),
     bash('cmd /c "del out.txt"'),
+    bash('mkdir -p src/a/{c,{d,e}}'),
+    bash('touch {x,y}/a.txt'),
+    bash('echo x{1..2000}'),
+    powershell('cat {data,x}/salary.xlsx'),
     bash('echo x >&2'),
     bash('echo x 2>&1 >&-'),
     bash('cat data/report.xlsx'),

@@ -24,12 +24,14 @@
 // fail closed (TOO_MANY): folders summed per line, redirect files x folders, wildcard folders listed, glob work.
 // A name past 255 characters or a path past 32767 exists on no disk: unjudged.
 // A line holding a CR is judged again with every CR dropped (Git Bash drops them; j509).
+// A bash word is judged also in each spelling its brace groups make (braces.ts; j509 G3).
 // Best effort (spec D3 Reach): a word built at run time (`$X/...`), a wildcard before the last name (`**`), a recursive
 // search, words in a heredoc body, an 8.3 name, a copy into a folder holding a guarded file pass.
 
 import { cmdName, parse, resolvePath, type Command, type Parsed, type Shell } from './shell.ts'
 import { WILDCARD } from './claudefiles.ts'
 import { cmdCommands, redirectTargets, scanScript, scriptOf } from './privateredirects.ts'
+import { braceSpellings } from './braces.ts'
 
 export { redirectTargets } from './privateredirects.ts'
 export type GuardPaths = { marked: string[]; writeProtected: string[] }
@@ -44,6 +46,7 @@ const MAX_FOLDER_CHARS = 200_000 // each command's folder, summed over a line
 const MAX_PAIR_CHARS = 200_000 // relative redirect files x the line's folders, in characters, when there are several
 const MAX_LISTED = 32 // folders listed for wildcard words, per line
 const MAX_GLOB_WORK = 4_000_000 // wildcard x listed name characters matched, per line
+const MAX_BRACE_CHARS = 200_000 // brace expansion spellings, per line (braces.ts)
 
 const SHOWN_MAX = 200
 const shown = (text: string) => (text.length > SHOWN_MAX ? `${text.slice(0, SHOWN_MAX)}...` : text)
@@ -303,6 +306,7 @@ type Context = {
   spots: Map<string, Spot | null>
   folderChars: number
   globWork: number
+  braceChars: number
 }
 
 const spotOf = (context: Context, dir: string | null): Spot | null => {
@@ -561,18 +565,34 @@ const piecesOf = (word: string, before: string | undefined): { texts: string[]; 
   return { texts: [...texts], written }
 }
 
+// j509 G3: a bash word as written (a group read as a wildcard) and in each spelling brace expansion makes (braces.ts).
+// Past a bound: TOO_MANY when a group comes before a `/` or `\` (a folder name: its wildcard goes unjudged); else the
+// word as written alone.
+const spellingsOf = (context: Context, word: string, bash: boolean): string[] => {
+  if (!bash || !word.includes('{')) return [word]
+  const spellings = braceSpellings(word, MAX_BRACE_CHARS - context.braceChars)
+  if (spellings === null) {
+    if (SEPARATOR.test(word.slice(word.indexOf('{')))) throw new Refused(TOO_MANY)
+    return [word]
+  }
+  for (const spelling of spellings) context.braceChars += spelling.length
+  return [word, ...spellings.filter(spelling => spelling !== word)]
+}
+
 const wordsRefusal = (context: Context, argv: string[], reads: boolean, destroys: boolean, spots: (Spot | null)[], bash: boolean) => {
   for (const [index, word] of argv.entries()) {
     if (index === 0 && !SEPARATOR.test(word)) continue
-    const { texts, written } = piecesOf(word, argv[index - 1])
-    const mode = { guard: !reads || written, destroys }
-    for (const text of texts) {
-      for (const spot of spots) {
-        const route = routeOf(context, spot, text)
-        if (route === null) continue
-        const refusal = judgeRoute(context, route, word, mode, bash)
-        if (refusal) return refusal
-        if (route.absolute) break
+    for (const spelling of spellingsOf(context, word, bash)) {
+      const { texts, written } = piecesOf(spelling, argv[index - 1])
+      const mode = { guard: !reads || written, destroys }
+      for (const text of texts) {
+        for (const spot of spots) {
+          const route = routeOf(context, spot, text)
+          if (route === null) continue
+          const refusal = judgeRoute(context, route, word, mode, bash)
+          if (refusal) return refusal
+          if (route.absolute) break
+        }
       }
     }
   }
@@ -659,6 +679,7 @@ export function judgePrivatePaths(parsed: Parsed, command: string, paths: GuardP
     spots: new Map(),
     folderChars: 0,
     globWork: 0,
+    braceChars: 0,
   }
   try {
     const commands = commandsOf(parsed, command, options.shell)
