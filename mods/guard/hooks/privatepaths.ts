@@ -15,6 +15,7 @@
 //   word is no option's value; a delete or move (DESTROYERS) of a folder holding one.
 // - Redirects (privateredirects.ts): files outside quotes, comments and heredoc bodies, and in nested shell scripts;
 //   each resolved in every folder the line runs in.
+// - A `cmd /c` script's words as cmd hands them on (`^` dropped; j509), judged as `cmd`'s own.
 // - A wildcard in a word's last name (fix 1, I3): when it could meet an entry, the folder's names are needed; the
 //   judgement answers `{ list }`, register.ts lists those folders and judges again with `listings`. Refused only when
 //   a listed name the wildcard matches is covered (Bash's `*` skips dot names), or the folder could not be listed or
@@ -28,7 +29,7 @@
 
 import { cmdName, parse, resolvePath, type Command, type Parsed, type Shell } from './shell.ts'
 import { WILDCARD } from './claudefiles.ts'
-import { redirectTargets, scanScript, scriptOf } from './privateredirects.ts'
+import { cmdCommands, redirectTargets, scanScript, scriptOf } from './privateredirects.ts'
 
 export { redirectTargets } from './privateredirects.ts'
 export type GuardPaths = { marked: string[]; writeProtected: string[] }
@@ -560,25 +561,46 @@ const piecesOf = (word: string, before: string | undefined): { texts: string[]; 
   return { texts: [...texts], written }
 }
 
+const wordsRefusal = (context: Context, argv: string[], reads: boolean, destroys: boolean, spots: (Spot | null)[], bash: boolean) => {
+  for (const [index, word] of argv.entries()) {
+    if (index === 0 && !SEPARATOR.test(word)) continue
+    const { texts, written } = piecesOf(word, argv[index - 1])
+    const mode = { guard: !reads || written, destroys }
+    for (const text of texts) {
+      for (const spot of spots) {
+        const route = routeOf(context, spot, text)
+        if (route === null) continue
+        const refusal = judgeRoute(context, route, word, mode, bash)
+        if (refusal) return refusal
+        if (route.absolute) break
+      }
+    }
+  }
+  return null
+}
+
+// j509 (caret): shell.ts reads a cmd script as bash, where `^` is a plain character; cmd drops it. The script's words
+// as cmd hands them on (cmdCommands) are judged as the `cmd` command's own (no reader); a command naming a destroyer
+// anywhere (`rd/s/q` too) also guards folders holding a protected file.
+const CMD_MARKS = /^[@(]+/
+const destroyerIn = (words: string[]) =>
+  words.some(word => {
+    const bare = word.replace(CMD_MARKS, '')
+    return DESTROYERS.has(cmdName(bare)) || DESTROYERS.has(bare.split('/')[0].toLowerCase())
+  })
+
 const commandRefusal = (context: Context, cmd: Command, own: Spot | null, session: Spot | null): string | null => {
   const program = cmdName(cmd.argv[0] ?? '')
   const verb = program === 'git' ? gitVerb(cmd.argv) : ''
   const reads = READERS.has(program) || GIT_READS.has(verb)
   const destroys = DESTROYERS.has(program) || GIT_MOVES.has(verb)
   const spots = session !== null && session !== own ? [own, session] : [own]
-  for (const [index, word] of cmd.argv.entries()) {
-    if (index === 0 && !SEPARATOR.test(word)) continue
-    const { texts, written } = piecesOf(word, cmd.argv[index - 1])
-    const mode = { guard: !reads || written, destroys }
-    for (const text of texts) {
-      for (const spot of spots) {
-        const route = routeOf(context, spot, text)
-        if (route === null) continue
-        const refusal = judgeRoute(context, route, word, mode, cmd.shell === 'bash')
-        if (refusal) return refusal
-        if (route.absolute) break
-      }
-    }
+  const refusal = wordsRefusal(context, cmd.argv, reads, destroys, spots, cmd.shell === 'bash')
+  const script = refusal === null ? scriptOf(cmd) : null
+  if (script === null || script.shell !== 'cmd') return refusal
+  for (const words of cmdCommands(script.text)) {
+    const found = wordsRefusal(context, ['cmd', ...words], false, destroyerIn(words), spots, false)
+    if (found) return found
   }
   return null
 }

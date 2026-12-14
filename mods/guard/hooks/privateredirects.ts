@@ -311,6 +311,33 @@ const scanCmd = (text: string, found: Redirects): void => {
   }
 }
 
+// A cmd script's commands (split at `&`, `|`, a line end), each its words as cmd hands them on (quotes dropped, `^`
+// applied; privatepaths judges them). Read twice, fail closed: by cmd's rules, and with every `^` and `"` dropped (a
+// caret inside quotes, a program's own quoting).
+const CMD_WORD_END = /[\s&|<>]/
+export const cmdCommands = (text: string): string[][] => {
+  const commands: string[][] = []
+  for (const script of [text, text.replace(/[\^"]/g, '')]) {
+    let words: string[] = []
+    let at = 0
+    while (at < script.length) {
+      const char = script[at]
+      if (char === '&' || char === '|' || char === '\n') {
+        if (words.length > 0) commands.push(words)
+        words = []
+        at++
+      } else if (CMD_WORD_END.test(char)) at++
+      else {
+        const [word, end] = cmdWordAt(script, at, CMD_WORD_END)
+        if (word !== '') words.push(word)
+        at = end
+      }
+    }
+    if (words.length > 0) commands.push(words)
+  }
+  return commands
+}
+
 // Adds the redirect files of `text`, read as `shell`, to `found`.
 // Bash read twice when the text holds a CR: as Linux bash (a word character) and as Git Bash (every CR dropped first).
 // A cmd script is read by cmd's rules and as bash (shell.ts's reading of it): either one's files.

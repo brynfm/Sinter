@@ -93,6 +93,23 @@ test('G12 j509 G2: a cmd script redirect is read by cmd quoting', async ($, on) 
   expect(seen).toEqual([])
 })
 
+// Found by reading: shell.ts reads a cmd script as bash, where `^` is a plain character; cmd drops it.
+test('G12 j509 caret: a caret in a plain cmd word is dropped before the word is judged', async ($, on) => {
+  const { seen } = world(on)
+  const calls: (readonly [string, Call])[] = [
+    ['quoted script', bash('cmd /c "type data/sal^ary.xlsx"')],
+    ['plain words', bash('cmd /c type data/sal^ary.xlsx')],
+    ['powershell', powershell('cmd /c "type data/sal^ary.xlsx"')],
+    ['written', bash('cmd /c "copy x .claude/priv^acy.json"')],
+    ['marked folder', bash('cmd /c "dir pri^vate"')],
+    ['destroyer', bash('cmd /c "rd/s/q .cl^aude"')],
+  ]
+  if (!IS_POSIX_HOST) calls.push(['backslash', bash(`cmd /c "type data${BACKSLASH}sal^ary.xlsx"`)])
+  const passed = await unrefused($, calls)
+  expect(passed).toEqual([])
+  expect(seen).toEqual([])
+})
+
 // Found by reading: Git Bash drops every CR from its input, so a CR inside a word is gone when the file opens.
 test('G12 j509 CR: a CR inside a word is dropped before the word is judged', async ($, on) => {
   const { seen } = world(on)
@@ -140,6 +157,7 @@ test('G12 j509: ordinary cmd lines and descriptor copies still run', async ($, o
     bash('cmd /c "type README.md"'),
     powershell('cmd /c "type README.md"'),
     bash('cmd /c "dir 2>&1"'),
+    bash('cmd /c "del out.txt"'),
     bash('echo x >&2'),
     bash('echo x 2>&1 >&-'),
     bash('cat data/report.xlsx'),
