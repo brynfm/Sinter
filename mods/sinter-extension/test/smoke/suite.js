@@ -1,13 +1,15 @@
 // Runs inside VS Code's extension host (launch.test.js starts it): activation, registrations, commands.
-// Then holds the window open while the launcher reads the board page from outside.
+// Then runs each command the launcher asks for, which reads the pages from outside: a command that fails inside
+// the extension still resolves here. Ends by itself at HOLD_MS, should the launcher die.
 'use strict'
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const vscode = require('vscode')
 
-const RUN_COMMANDS = ['sinter.workspace.refresh', 'sinter.workspace.studio', 'sinter.workspace.machine',
-  'sinter.workspace.connections']
+const HOLD_MS = 180_000
+
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 exports.run = async () => {
   const flags = process.env.SINTER_SMOKE_FLAGS
@@ -21,7 +23,6 @@ exports.run = async () => {
     const missing = [...contributes.commands.map(c => c.command), ...views.map(v => v.id + '.focus')]
       .filter(id => !registered.has(id))
     assert.deepEqual(missing, [], 'not registered')
-    for (const id of RUN_COMMANDS) await vscode.commands.executeCommand(id)
     await vscode.commands.executeCommand('sinter.sessions.focus')
     await vscode.commands.executeCommand('claudeBoard.view.focus')
     fs.writeFileSync(path.join(flags, 'ready'), '')
@@ -29,5 +30,15 @@ exports.run = async () => {
     fs.writeFileSync(path.join(flags, 'failed'), String(error.stack || error))
     throw error
   }
-  while (!fs.existsSync(path.join(flags, 'done'))) await new Promise(resolve => setTimeout(resolve, 100))
+  const request = path.join(flags, 'run')
+  const stop = Date.now() + HOLD_MS
+  while (!fs.existsSync(path.join(flags, 'done'))) {
+    assert.ok(Date.now() < stop && fs.existsSync(flags), 'the launcher is gone')
+    if (fs.existsSync(request)) {
+      const id = fs.readFileSync(request, 'utf8')
+      fs.rmSync(request)
+      await vscode.commands.executeCommand(id)
+    }
+    await pause(100)
+  }
 }

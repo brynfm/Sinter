@@ -15,6 +15,12 @@ const ROOT = path.resolve(EXTENSION, '..', '..')
 const DASHBOARD = path.join(ROOT, 'mods', 'coordinator', 'dashboard')
 const MARKER = 'smoke-session-marker'
 const LIMIT_MS = 60_000
+// Each command and words its page must show. NOT covered: workspace data (chats, jobs) and the Machine and
+// Connections pages, which need it: the extension runs Python from a fixed place under the home folder, and this
+// test's home is empty.
+const PANELS = [['sinter.workspace.studio', 'Theme Studio']]
+const SIDEBAR = 'New terminal chat' // drawn by the chats view's provider
+const PROBLEM = 'Sinter could not open' // workspace.ts: what a command that failed shows
 
 const codeExe = () => [process.env.SINTER_SMOKE_CODE,
   path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Microsoft VS Code', 'Code.exe'),
@@ -51,15 +57,21 @@ function call(url, method, params) {
   })
 }
 
-const targets = async port => (await fetch(`http://127.0.0.1:${port}/json/list`)).json()
+const targets = async port =>
+  (await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(5_000) })).json()
 
-async function boardText(port) {
+const evaluate = async (target, expression) =>
+  (await call(target.webSocketDebuggerUrl, 'Runtime.evaluate', { returnByValue: true, expression })).result?.value || ''
+
+const workbench = async port => (await targets(port)).find(x => x.type === 'page' && x.webSocketDebuggerUrl)
+
+// The text of the webview page that holds `words`, else null. A page not yet ready answers nothing.
+async function webviewText(port, words) {
   for (const target of await targets(port)) {
     if (!target.url.startsWith('vscode-webview:') || !target.webSocketDebuggerUrl) continue
-    const reply = await call(target.webSocketDebuggerUrl, 'Runtime.evaluate', { returnByValue: true,
-      expression: `document.querySelector('iframe')?.contentDocument?.body?.innerText || ''` }).catch(() => null)
-    const text = reply?.result?.value
-    if (text && text.includes(MARKER)) return text
+    const text = await evaluate(target, `document.querySelector('iframe')?.contentDocument?.body?.innerText || ''`)
+      .catch(() => '')
+    if (text.includes(words)) return text
   }
   return null
 }
@@ -94,7 +106,7 @@ function pack(base) {
 test('the packed extension starts in VS Code and draws the board', { timeout: 2 * LIMIT_MS + 60_000 }, async t => {
   if (process.platform !== 'win32') return t.skip('the workspace views are Windows only')
   const exe = codeExe()
-  assert.ok(exe, 'CANNOT RUN: VS Code not found (SINTER_SMOKE_CODE: the path of Code.exe)')
+  assert.ok(exe, 'VS Code not found (SINTER_SMOKE_CODE: the path of Code.exe)')
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'sinter-smoke-'))
   const folder = name => { const p = path.join(base, name); fs.mkdirSync(p, { recursive: true }); return p }
   const flags = folder('flags')
@@ -109,18 +121,12 @@ test('the packed extension starts in VS Code and draws the board', { timeout: 2 
   Object.assign(env, { HOME: home, USERPROFILE: home, APPDATA: folder('appdata'), LOCALAPPDATA: folder('local'),
     CLAUDE_CONFIG_DIR: path.join(home, '.claude'), SINTER_SMOKE_FLAGS: flags })
 
-  const development = pack(base)
-  const child = childProcess.spawn(exe, [fixture(base), `--extensionDevelopmentPath=${development}`,
-    `--extensionTestsPath=${path.join(__dirname, 'suite.js')}`, `--user-data-dir=${user}`,
-    `--extensions-dir=${folder('extensions')}`, '--disable-extensions', '--disable-workspace-trust',
-    '--skip-welcome', '--skip-release-notes', '--disable-updates', '--remote-debugging-port=0'], { env })
-  let output = ''
-  for (const stream of [child.stdout, child.stderr]) stream.on('data', d => { output = (output + d).slice(-20_000) })
+  let child = null
   let code = null
-  const exited = new Promise(resolve => child.on('close', c => { code = c ?? -1; resolve() }))
+  let exited = null
   t.after(async () => {
-    fs.writeFileSync(path.join(flags, 'done'), '')
-    if (code === null) {
+    if (child && code === null) {
+      fs.writeFileSync(path.join(flags, 'done'), '')
       // Only the process tree this test started.
       const timer = setTimeout(() => childProcess.spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f']), 15_000)
       await exited
@@ -128,6 +134,18 @@ test('the packed extension starts in VS Code and draws the board', { timeout: 2 
     }
     fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 })
   })
+  const shots = process.env.SINTER_SMOKE_SHOTS || path.join(ROOT, 'temp', 'smoke')
+  const picture = path.join(shots, 'window.png')
+  fs.rmSync(picture, { force: true }) // a failed run must not leave the last one's picture
+  const development = pack(base)
+  child = childProcess.spawn(exe, [fixture(base), `--extensionDevelopmentPath=${development}`,
+    `--extensionTestsPath=${path.join(__dirname, 'suite.js')}`, `--user-data-dir=${user}`,
+    `--extensions-dir=${folder('extensions')}`, '--disable-extensions', '--disable-workspace-trust',
+    '--skip-welcome', '--skip-release-notes', '--disable-updates', '--disable-renderer-backgrounding',
+    '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--remote-debugging-port=0'], { env })
+  let output = ''
+  for (const stream of [child.stdout, child.stderr]) stream.on('data', d => { output = (output + d).slice(-20_000) })
+  exited = new Promise(resolve => child.on('exit', c => { code = c ?? -1; resolve() }))
   const ended = () => code !== null
   const failed = () => fs.existsSync(path.join(flags, 'failed')) && fs.readFileSync(path.join(flags, 'failed'), 'utf8')
 
@@ -137,13 +155,26 @@ test('the packed extension starts in VS Code and draws the board', { timeout: 2 
 
   const portFile = path.join(user, 'DevToolsActivePort')
   const port = await until('the debugging port', () => fs.existsSync(portFile) && fs.readFileSync(portFile, 'utf8').split('\n')[0], ended)
-  await until('the board page to show its session', () => boardText(port), ended)
+  await until('the board page to show its session', () => webviewText(port, MARKER), ended)
+  const page = () => evaluate(window, 'document.body.innerText')
+  const window = await workbench(port)
+  // VS Code's own start can put the Explorer back after the first focus: ask again until the view shows.
+  await until('the chats view to draw', async () => {
+    if ((await page()).includes(SIDEBAR)) return true
+    fs.writeFileSync(path.join(flags, 'run'), 'sinter.sessions.focus')
+    await pause(800)
+  }, ended)
+  for (const [command, words] of PANELS) {
+    fs.writeFileSync(path.join(flags, 'run'), command)
+    await until(`${command} to draw "${words}"`, async () => {
+      assert.ok(!(await page()).includes(PROBLEM), `${command}: the extension reports it could not open`)
+      return webviewText(port, words)
+    }, ended)
+  }
 
-  const window = (await targets(port)).find(x => x.type === 'page' && x.webSocketDebuggerUrl)
   const shot = await call(window.webSocketDebuggerUrl, 'Page.captureScreenshot', { format: 'png' })
-  const shots = process.env.SINTER_SMOKE_SHOTS || path.join(ROOT, 'temp', 'smoke')
   fs.mkdirSync(shots, { recursive: true })
-  fs.writeFileSync(path.join(shots, 'window.png'), Buffer.from(shot.data, 'base64'))
+  fs.writeFileSync(picture, Buffer.from(shot.data, 'base64'))
 
   fs.writeFileSync(path.join(flags, 'done'), '')
   await exited
