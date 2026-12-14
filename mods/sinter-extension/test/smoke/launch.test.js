@@ -19,7 +19,7 @@ const LIMIT_MS = 60_000
 // Connections pages, which need it: the extension runs Python from a fixed place under the home folder, and this
 // test's home is empty.
 const PANELS = [['sinter.workspace.studio', 'Theme Studio']]
-const SIDEBAR = 'New terminal chat' // drawn by the chats view's provider
+const SIDEBAR = 'Start a chat in a terminal' // workspace.ts tree item `new`, drawn by the chats view's provider
 const PROBLEM = 'Sinter could not open' // workspace.ts: what a command that failed shows
 
 const codeExe = () => [process.env.SINTER_SMOKE_CODE,
