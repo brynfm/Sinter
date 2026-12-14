@@ -1,0 +1,89 @@
+# Changelog
+
+What each version of the Sinter extension changed, newest first. A landed change adds one line under Unreleased; a
+release gives those lines a version and a date. After any update, run "Developer: Reload Window" in VS Code.
+
+Versions 1.2.0 to 1.10.0 were written up afterwards from the commit history, so they may miss small changes.
+
+## Unreleased
+
+### Changed
+
+- Continue a Role checks that you are in the right project before it resumes, and ignores role notes that are out of
+  date.
+- Coming back to a role shows a few of its live jobs.
+- A link to one request opens that request. The list of everything unanswered is shown separately.
+
+## 1.10.0 (2026-12-14, reconstructed)
+
+### Added
+
+- Continue a Role: pick a project role in the Workspace and carry on from its handover note, with its open jobs
+  linked. It copies the prompt for you to paste into a chat. It does not hand the role over.
+
+## 1.9.0 (2026-12-13, reconstructed)
+
+### Added
+
+- A Sinter icon in the Activity Bar with a "Chats and roles" list.
+- The two Side themes for the editor.
+
+### Changed
+
+- The Workspace groups owners by the work they hold.
+
+## 1.8.0 (2026-12-13, reconstructed)
+
+### Added
+
+- Project themes and your own artwork for the Workspace, the board and the roadmap, set in the Theme Studio.
+
+### Changed
+
+- Sessions that open and close automatically do so only in the window of the project that asked, and only for the
+  request in hand.
+
+## 1.7.0 (2026-12-13, reconstructed)
+
+### Added
+
+- New Project: start a project from a template in VS Code. The Zed workspace offers the same templates.
+
+## 1.6.0 (2026-12-13, reconstructed)
+
+### Added
+
+- A one-time hardware check in the Workspace. `sinter.py hardware` gives the same report in a terminal.
+
+## 1.5.0 (2026-12-13, reconstructed)
+
+### Added
+
+- Optional CPU and memory readings on a timer, in the Workspace and the terminal view.
+
+## 1.4.0 (2026-12-13, reconstructed)
+
+### Changed
+
+- Closing a terminal from the Workspace first checks that it is the session it was asked to close.
+
+## 1.3.0 (2026-12-13, reconstructed)
+
+### Added
+
+- Machine readings in the Workspace, read on this computer only.
+
+### Changed
+
+- The Workspace lists only the jobs the current project may see. It reads the session store in both its current and
+  its previous layout.
+
+## 1.2.0 (2026-12-13, reconstructed)
+
+### Added
+
+- The Sinter Workspace, an editor tab beside the side-bar board. Windows only.
+- Terminals for Pi, Claude, Codex and Antigravity sessions, started from the Workspace.
+- Jobs on this computer shown in the Workspace.
+- Image comparisons, side by side.
+- A Connections page listing what each harness can connect to. It gives guidance and connects nothing itself.

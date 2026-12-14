@@ -61,7 +61,7 @@ def names(vsix):
 
 def test_packs_the_extension_and_nothing_else():
     assert install.packed_files(BOARD) == sorted([
-        'README.md', 'asks.js', 'atomic.js', 'board.js', 'extension.js', 'focusback.js', 'look.js', 'main.js', 'openrequests.js', 'package.json',
+        'CHANGELOG.md', 'README.md', 'asks.js', 'atomic.js', 'board.js', 'extension.js', 'focusback.js', 'look.js', 'main.js', 'openrequests.js', 'package.json',
         'reopen.js', 'resources/necks-dark.svg',
         'resources/necks-light.svg', 'resources/necks-mono.svg', 'resources/necks.png', 'route.js', 'seen.js',
         *THEME_FILES, 'waiting.js', *WORKSPACE_FILES])  # fonts: the system's
@@ -81,7 +81,7 @@ def test_the_vsix_holds_the_extension_under_extension(tmp_path):
     vsix = tmp_path / 'board.vsix'
     install.build_vsix(BOARD, vsix)
     assert names(vsix) == sorted([
-        '[Content_Types].xml', 'extension.vsixmanifest', 'extension/README.md', 'extension/board.js', 'extension/extension.js',
+        '[Content_Types].xml', 'extension.vsixmanifest', 'extension/CHANGELOG.md', 'extension/README.md', 'extension/board.js', 'extension/extension.js',
         'extension/focusback.js', 'extension/look.js', 'extension/main.js', 'extension/openrequests.js', 'extension/package.json', 'extension/waiting.js',
         'extension/asks.js', 'extension/atomic.js', 'extension/reopen.js', 'extension/route.js', 'extension/seen.js',
         'extension/resources/necks-dark.svg',
@@ -514,3 +514,12 @@ def test_installing_also_installs_the_fonts_and_says_how_to_use_the_look(capsys,
 def test_a_vsix_only_run_installs_no_fonts(tmp_path, fonts_installed):
     install.main(['--vsix', str(tmp_path / 'b.vsix')], run=Runs(), which=lambda name: None, platform='linux', env={})
     assert fonts_installed == []
+
+
+def test_the_changelog_has_an_unreleased_section_and_the_current_version():
+    # j517: builders add lines under Unreleased; a release renames it to the package.json version
+    log = (BOARD / 'CHANGELOG.md').read_text(encoding='utf-8')
+    version = json.loads((BOARD / 'package.json').read_text(encoding='utf-8'))['version']
+    headings = [line for line in log.splitlines() if line.startswith('## ')]
+    assert headings[0] == '## Unreleased'
+    assert any(line.startswith(f'## {version} (') for line in headings), version
