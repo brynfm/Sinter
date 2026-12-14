@@ -54,7 +54,8 @@ _NEWEST = ('link.rowid = (SELECT MAX(newer.rowid) FROM job_links AS newer WHERE 
 
 TABLES = ('notes', 'job_links', 'refused')
 NOT_SCHEMA_21 = ('table {table} holds columns {found}, not schema 21\'s ({wanted}): an interim build made it; '
-                 'nothing upgraded')
+                 'nothing upgraded. Way out: keep its rows aside with `ALTER TABLE {table} RENAME TO {table}_interim` '
+                 '(any sqlite3 tool), then rerun')
 
 
 def _columns(conn: sqlite3.Connection, table: str) -> list[tuple]:

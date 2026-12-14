@@ -112,10 +112,22 @@ def test_upgrade_refuses_a_notes_table_of_another_shape(tmp_path):
         finally:
             old.close()
     before = snapshot()
-    with pytest.raises(store.StoreError, match='notes'):
+    with pytest.raises(store.StoreError, match='notes') as refused:
         with sessions._writing(project(tmp_path)):
             pass
     assert snapshot() == before and before[0] == 20 and before[2] == [(1, 1, None, 'interim')]
+    # fix-A A4: the message's way out (rename the table aside) lets the upgrade run and keeps the interim rows
+    way_out = re.search(r'ALTER TABLE notes RENAME TO notes_interim', str(refused.value))
+    assert way_out
+    old = sqlite3.connect(database)
+    try:
+        old.execute(way_out.group(0))
+        old.commit()
+    finally:
+        old.close()
+    with sessions._writing(project(tmp_path)) as conn:
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert [tuple(found) for found in conn.execute('SELECT * FROM notes_interim')] == [(1, 1, None, 'interim')]
 
 
 @pytest.mark.parametrize('version', [20, 21], ids=['upgrade', 'fresh'])
@@ -183,6 +195,16 @@ def test_lazy_reexports_match_the_typed_imports():
     assert all(getattr(store, name).__module__ == module for name, module in typed)
     with pytest.raises(AttributeError):
         store.no_such_name
+
+
+def test_the_lazy_getattr_is_hidden_from_mypy():
+    # Fix-A re-review A1: a module __getattr__ mypy can see makes every `store.<typo>` type-check; only the
+    # runtime branch (else of TYPE_CHECKING) may define it
+    tree = ast.parse(Path(store.__file__).read_text(encoding='utf-8'))
+    top = [node.name for node in tree.body if isinstance(node, ast.FunctionDef)]
+    hidden = [node.name for block in tree.body if isinstance(block, ast.If) and isinstance(block.test, ast.Name)
+              and block.test.id == 'TYPE_CHECKING' for node in block.orelse if isinstance(node, ast.FunctionDef)]
+    assert '__getattr__' not in top and hidden == ['__getattr__']
 
 
 # -- notes -----------------------------------------------------------------------------------------------------------
