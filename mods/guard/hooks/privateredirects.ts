@@ -10,11 +10,15 @@ export type Redirects = { reads: string[]; writes: string[]; tooDeep: boolean }
 
 const BACKSLASH = String.fromCharCode(92)
 const MAX_DEPTH = 32
-const BLANK = /[ \t\r]/
-const TARGET_END = /[\s;|&<>()]/
-const WORD_STOP = /[\s;|&<>()'"`$#]/
+// j509 G1: bash breaks words on space, tab, newline and its operators only (NBSP, VT, FF, U+2028 are word characters;
+// CR too, on Linux); PowerShell takes every Unicode blank as one. A wider set ends a file early or starts a comment
+// bash never sees: the redirect after it hidden.
+const BLANK: Record<Shell, RegExp> = { bash: /[ \t]/, powershell: /[^\S\n]/ }
+const TARGET_END: Record<Shell, RegExp> = { bash: /[ \t\n;|&<>()]/, powershell: /[\s;|&<>()]/ }
+const WORD_START: Record<Shell, RegExp> = { bash: /[ \t\n;|&()<>]/, powershell: /[\s;|&()]/ } // `#` after one: comment
+const WORD_STOP = /[ \t\n;|&<>()'"`$#]/
 const DESCRIPTOR = /[\d-]/
-const WORD_START = /[\s;|&()]/ // a `#` after one of these starts a comment
+const CR = String.fromCharCode(13)
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'pwsh', 'powershell'])
 // Words after which the next word is still the program: prefixes and Bash's reserved words.
 const PREFIXES = new Set([
@@ -50,9 +54,9 @@ const ansiClose = (text: string, from: number): number => {
 // (`$(...)`) is scanned and leaves `$` in the word (a word built at run time: unresolved).
 const targetAt = (text: string, from: number, shell: Shell, depth: number, found: Redirects): [string, number] => {
   let at = from
-  while (at < text.length && BLANK.test(text[at])) at++
+  while (at < text.length && BLANK[shell].test(text[at])) at++
   let word = ''
-  while (at < text.length && !TARGET_END.test(text[at])) {
+  while (at < text.length && !TARGET_END[shell].test(text[at])) {
     const char = text[at]
     if (char === "'") {
       const close = shell === 'bash' ? singleClose(text, at + 1) : psSingleClose(text, at + 1)
@@ -95,7 +99,7 @@ const redirectAt = (text: string, at: number, shell: Shell, depth: number, found
   if (text[next] === '>' || text[next] === '|') next++
   if (text[next] === '&') {
     let after = next + 1
-    while (after < text.length && BLANK.test(text[after])) after++
+    while (after < text.length && BLANK[shell].test(text[after])) after++
     if (DESCRIPTOR.test(text[after] ?? '')) return after + 1
     next++
   }
@@ -115,9 +119,9 @@ const pastBodies = (text: string, from: number, heredocs: Heredoc[], depth: numb
       const newline = text.indexOf('\n', at)
       const lineEnd = newline < 0 ? text.length : newline
       let line = text.slice(at, lineEnd)
-      if (line.endsWith('\r')) line = line.slice(0, -1)
       if (doc.strip) line = line.replace(/^\t+/, '')
-      if (line === doc.delimiter) {
+      // Exact (bash), or CRs dropped (Git Bash): the earlier end, so no code hides in a body.
+      if (line === doc.delimiter || line.split(CR).join('') === doc.delimiter.split(CR).join('')) {
         bodyEnd = at
         after = newline < 0 ? text.length : newline + 1
         break
@@ -151,7 +155,7 @@ const scanBash = (text: string, from: number, until: string, depth: number, foun
     else if (char === '"') at = scanDouble(text, at + 1, depth, found)
     else if (char === '`') at = scanBash(text, at + 1, '`', depth + 1, found)
     else if ((char === '$' || char === '<' || char === '>') && next === '(') at = scanBash(text, at + 2, ')', depth + 1, found)
-    else if (char === '#' && (at === from || WORD_START.test(text[at - 1]))) {
+    else if (char === '#' && (at === from || WORD_START.bash.test(text[at - 1]))) {
       const newline = text.indexOf('\n', at)
       at = newline < 0 ? text.length : newline
     } else if (char === '\n') {
@@ -174,7 +178,7 @@ const scanBash = (text: string, from: number, until: string, depth: number, foun
       parens += char === '(' ? 1 : -1
       expect = char === '('
       at++
-    } else if (BLANK.test(char)) at++
+    } else if (BLANK.bash.test(char)) at++
     else {
       let end = at + 1
       while (end < text.length && !WORD_STOP.test(text[end])) end++
@@ -227,7 +231,7 @@ const scanPowerShell = (text: string, from: number, until: string, depth: number
     else if (char === '<' && next === '#') {
       const close = text.indexOf('#>', at + 2)
       at = close < 0 ? text.length : close + 2
-    } else if (char === '#' && (at === from || WORD_START.test(text[at - 1]))) {
+    } else if (char === '#' && (at === from || WORD_START.powershell.test(text[at - 1]))) {
       const newline = text.indexOf('\n', at)
       at = newline < 0 ? text.length : newline
     } else if (char === '(' || char === ')') {
@@ -253,9 +257,11 @@ const scanPsDouble = (text: string, from: number, depth: number, found: Redirect
 }
 
 // Adds the redirect files of `text`, read as `shell`, to `found`.
+// Bash read twice when the text holds a CR: as Linux bash (a word character) and as Git Bash (every CR dropped first).
 export const scanScript = (text: string, shell: Shell, found: Redirects): void => {
-  if (shell === 'bash') scanBash(text, 0, '', 0, found)
-  else scanPowerShell(text, 0, '', 0, found)
+  if (shell === 'powershell') return void scanPowerShell(text, 0, '', 0, found)
+  scanBash(text, 0, '', 0, found)
+  if (text.includes(CR)) scanBash(text.split(CR).join(''), 0, '', 0, found)
 }
 
 export const redirectTargets = (text: string, shell: Shell = 'bash'): Redirects => {

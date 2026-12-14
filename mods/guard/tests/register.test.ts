@@ -539,3 +539,26 @@ test('G12: a wildcard is refused only when its folder holds a marked name it mat
   expect(unlisted.deny ?? '').toContain('could not be listed')
   expect(seen).toEqual(['cat data/r*'])
 })
+
+// j509 (security review part 2, G1): bash breaks words on space, tab, newline and its operators only (Git Bash drops
+// every CR first), so a `#` after NBSP, VT, FF, CR or U+2028 is no comment there and the redirect after it runs.
+// PowerShell takes those as blanks: one before a redirect's file is skipped. No backslash in this text (codes instead).
+const ODD_BLANKS = [0xa0, 0x0b, 0x0c, 0x0d, 0x2028].map(code => String.fromCharCode(code))
+test('G12 j509 G1: a redirect after a `#` that an odd blank precedes is still judged', async ($, on) => {
+  const { seen } = world(on, { env: CONFIG_ENV, texts: { [`${CONFIG}/sinter/guard-paths.json`]: GUARD_LIST } })
+  const passed: string[] = []
+  for (const blank of ODD_BLANKS) {
+    const code = blank.charCodeAt(0).toString(16)
+    const calls = [
+      ['bash write', { tool: 'Bash', command: `echo x${blank}# > .claude/privacy.json` }],
+      ['bash read', { tool: 'Bash', command: `cat - x${blank}# < data/salary.xlsx` }],
+      ['powershell file', { tool: 'PowerShell', command: `echo x >${blank}.claude/privacy.json` }],
+    ] as const
+    for (const [what, call] of calls) {
+      const result = (await $.tool.call(call)) as { deny?: string }
+      if (!(result.deny ?? '').includes('guard G12')) passed.push(`${what} ${code}`)
+    }
+  }
+  expect(passed).toEqual([])
+  expect(seen).toEqual([])
+})
