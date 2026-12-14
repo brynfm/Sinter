@@ -224,3 +224,15 @@ FR_I3_REFUSED = [
 def test_g11_j509_fr_i3_the_line_as_bash_unescapes_it(command):
     said = guard.requests_line_refusal(command.replace('@', chr(92)), 'C:/Work/App') or ''
     assert 'guard G11' in said and 'Pi budget file' in said, said
+
+
+# j509 FR-I3 follow-up (pibudget.test.ts, raw CRs): Git Bash drops every raw CR before it reads a line; the bash reading
+# drops them before it unescapes. `$'\r'` is decoded after the drop: a real CR, a blank to the reader.
+CR = chr(13)
+
+
+@pytest.mark.parametrize('command', [f'cp x sinter/pi/mo{CR}dels.json', "cp x sinter/pi/x$'@r'models.json"],
+                         ids=['raw-cr-dropped', 'ansi-c-cr-decoded'])
+def test_g11_j509_raw_crs_in_the_bash_reading(command):
+    said = guard.requests_line_refusal(command.replace('@', chr(92)), 'C:/Work/App') or ''
+    assert 'guard G11' in said and 'Pi budget file' in said, said

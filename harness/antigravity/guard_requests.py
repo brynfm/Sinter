@@ -726,7 +726,8 @@ def _line_verdict(command, text, cwd):
     if budget:
         return budget
     unslashed = visible.replace('\\', '')
-    if _names_budget_file(visible, unslashed, _bash_unquoted(joined), cwd) and not _plain_read(command, False):
+    bash = _bash_unquoted(joined.replace('\r', ''))  # Git Bash drops raw CRs; `$'\r'` decodes after
+    if _names_budget_file(visible, unslashed, bash, cwd) and not _plain_read(command, False):
         return f'guard G11: `{_shown_line(command)}` {BUDGET_FILE_LINE_TEXT} {PI_CAP_TAIL}'
     marked = _globs_before_stops_marked(joined)  # the folder's clauses (j449)
     names = visible if marked is joined else _HIDDEN.sub('', marked)

@@ -66,9 +66,9 @@
 //   matching it (claudefiles.ts globMatcher: `*`, `?`, classes). The folder: `sinter` or `cide` then `pi` (one word;
 //   across words both plain names, a join's string parts); SINTER_PI_STATE or CIDE_PI_STATE anywhere
 //   (`$X`, `${X}`, `%X%`, `$env:X`, `os.environ['X']`); a session's folder inside a `sinter/pi` or `cide/pi` folder.
-//   The run judged per reading (`\` kept; dropped; as bash unescapes, FR-I3: `\\` a `\`, quotes followed, ansic.ts
-//   unquoted), counted only with a unit that can be `models.json` elsewhere in it (j509 F5: a wildcard stands for
-//   one name; `src/{a,b}/{c,d}`, `src/*/*` run).
+//   The run judged per reading (`\` kept; dropped; as bash unescapes, FR-I3: raw CRs dropped as Git Bash
+//   does, then `\\` a `\`, quotes followed, ansic.ts unquoted), counted only with a unit that can be
+//   `models.json` elsewhere in it (j509 F5: a wildcard stands for one name; `src/{a,b}/{c,d}`, `src/*/*` run).
 // Accepted false refusals: any line but a plain read naming a `sinter/pi` folder (or `*/pi`, `{a,b}/pi`) and
 // `models.json` or another unit that can be it (`*`, a brace group with a comma): a project's own path (`code
 // src/sinter/pi/models.json`), a commit message saying so, a write of another file there with `*.json`; the same from
@@ -769,7 +769,7 @@ const lineVerdict = (raw: string, text: string, cwd: string | null): string | nu
   const budget = budgetRun(visible)
   if (budget) return budget
   const unslashed = visible.replace(BACKSLASHES, '')
-  const budgetNamed = namesBudgetFile(visible, unslashed, unquoted(joined), cwd)
+  const budgetNamed = namesBudgetFile(visible, unslashed, unquoted(joined.split('\r').join('')), cwd)
   if (budgetNamed && !plainRead(raw, false)) return budgetFileLineRefusal(raw)
   const marked = globsBeforeStopsMarked(joined) // the folder's clauses (j449)
   const names = marked === joined ? visible : marked.replace(HIDDEN, '')

@@ -339,3 +339,13 @@ describe('G11 j509 FR-I3: the line as bash unescapes it', () => {
     test(`refuses ${JSON.stringify(command)}`, () => refusedText(requestsLine(win(command), 'C:/Work/App') ?? ''))
   }
 })
+
+// j509 FR-I3 follow-up: Git Bash drops every raw CR before it reads a line, so `mo<CR>dels.json` is `models.json`; the
+// bash reading drops them before it unescapes. `$'\r'` is decoded after the drop: a real CR, a blank to the reader.
+const CR = String.fromCharCode(13)
+describe('G11 j509: raw CRs in the bash reading', () => {
+  test('a raw CR inside the name is dropped', () =>
+    refusedText(requestsLine(`cp x sinter/pi/mo${CR}dels.json`, 'C:/Work/App') ?? ''))
+  test('an ANSI-C CR still decodes to a real one', () =>
+    refusedText(requestsLine(win("cp x sinter/pi/x$'@r'models.json"), 'C:/Work/App') ?? ''))
+})
