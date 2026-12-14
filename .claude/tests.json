@@ -463,7 +463,7 @@
       "name": "board-viewer",
       "budget_seconds": 30,
       "paths": ["mods/sinter-extension/workspace/board_viewer/**", "mods/sinter-extension/test/board_*_test.py"],
-      "inputs": ["docs/terminal-board/__main__.py", "docs/terminal-board/make_archive.py", "docs/terminal-board/board_viewer/**", "skills/sessions/skill/sessions_store.py"],
+      "inputs": ["mods/build/terminal-board/__main__.py", "mods/build/terminal-board/make_archive.py", "mods/build/terminal-board/board_viewer/**", "skills/sessions/skill/sessions_store.py"],
       "command": ["{python}", "-I", "-B", "-m", "unittest", "discover", "-s", "mods/sinter-extension/test", "-p", "board_*_test.py"],
       "one": ["{python}", "-I", "-B", "{test}"]
     },
