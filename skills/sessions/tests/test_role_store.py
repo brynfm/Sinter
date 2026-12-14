@@ -117,6 +117,16 @@ def test_insert_twice_raises_seat_changed(conn):
     assert roles.binding(conn, 'coordinator').holder == 'A' and roles.binding(conn, 'dev') is None
 
 
+def test_first_insert_failure_without_a_seat_reraises(conn):
+    with pytest.raises(sqlite3.IntegrityError):
+        roles.move_seat(conn, 'coordinator', None, holder='A', reserved_for=None, fence_hash=None, claim_tip=None,
+                        since=None)  # NOT NULL: a caller bug, not a lost race
+    assert roles.binding(conn, 'coordinator') is None
+    claim(conn, 'A')
+    with pytest.raises(roles.SeatChanged):
+        claim(conn, 'B')
+
+
 def test_members_rejoin_and_refresh_process(conn):
     join(conn, '5', row=5, pid=10, start='100')
     join(conn, '5', role='dev', row=5, pid=10, start='100')
@@ -189,6 +199,18 @@ def test_merge_two_member_rows_keeps_earliest_joined(conn):
     assert [tuple(found) for found in conn.execute(
         "SELECT role, revision, member_id, at FROM role_log WHERE action = 'merge' ORDER BY role")] == [
         ('coordinator', 1, '9', LATER), ('dev', 0, '9', LATER)]
+
+
+def test_merge_two_member_rows_takes_process_from_into(conn):
+    session(conn, 5, SID_A)
+    session(conn, 9, SID_B)
+    join(conn, '5', row=5, joined='2026-12-01T00:00:00Z', pid=100, start='old')  # gone's row earlier, stale process
+    join(conn, '9', row=9, joined='2026-12-10T00:00:00Z', pid=200, start='new')
+    claim(conn, '9')
+    store._merge(conn, 5, 9, LATER)
+    [kept] = roles.members(conn, 'coordinator')
+    assert (kept.member_id, kept.joined_at, kept.pid, kept.proc_start) == ('9', '2026-12-01T00:00:00Z', 200, 'new')
+    assert roles.mirror_fields(conn) == {'holder': SID_B, 'holderPid': 200, 'holderProcStart': 'new'}
 
 
 # -- the coordinator mirror (D6) -------------------------------------------------------------------------------------

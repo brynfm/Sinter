@@ -141,6 +141,8 @@ def move_seat(conn: Connection, role: str, seen_revision: int | None, *, holder:
                              'claim_tip) VALUES (?, ?, ?, ?, 1, ?, ?)',
                              (role, holder, reserved_for, since, fence_hash, claim_tip))
             except sqlite3.IntegrityError as error:
+                if binding(conn, role) is None:
+                    raise  # not a lost race (NOT NULL, CHECK): a caller bug stays visible
                 raise SeatChanged(role) from error
             return 1
         moved = conn.execute('UPDATE role_bindings SET holder = ?, reserved_for = ?, since = ?, revision = revision + 1, '
@@ -208,14 +210,17 @@ def mirror_fields(conn: Connection) -> dict | None:
 
 def repoint(conn: sqlite3.Connection, gone: int, into: int, stamp: str) -> None:
     """Row `gone` merging into `into` (store._merge only, before `gone` goes): every role key naming it names `into`.
-    Both members of one role: the earlier joined row kept, active when either was; a 'merge' log line."""
+    Both members of one role: the earlier joined row kept (process fields from `into`'s row), active when either was;
+    a 'merge' log line."""
     old, new = str(gone), str(into)
-    pairs = conn.execute('SELECT a.role, a.joined_at, b.joined_at, a.left_at IS NULL OR b.left_at IS NULL '
+    pairs = conn.execute('SELECT a.role, a.joined_at, b.joined_at, a.left_at IS NULL OR b.left_at IS NULL, b.pid, b.proc_start '
                          'FROM role_members AS a JOIN role_members AS b ON b.role = a.role AND b.member_id = ? '
                          'WHERE a.member_id = ?', (new, old)).fetchall()
-    for role, old_joined, new_joined, active in pairs:
+    for role, old_joined, new_joined, active, new_pid, new_start in pairs:
         kept, dropped = (old, new) if old_joined < new_joined else (new, old)
         conn.execute('DELETE FROM role_members WHERE role = ? AND member_id = ?', (role, dropped))
+        conn.execute('UPDATE role_members SET pid = ?, proc_start = ? WHERE role = ? AND member_id = ?',
+                     (new_pid, new_start, role, kept))
         if active:
             conn.execute('UPDATE role_members SET left_at = NULL WHERE role = ? AND member_id = ?', (role, kept))
     conn.execute('UPDATE role_members SET session_row = ? WHERE session_row = ?', (into, gone))
@@ -225,7 +230,7 @@ def repoint(conn: sqlite3.Connection, gone: int, into: int, stamp: str) -> None:
                       'UPDATE role_notes SET written_by = ? WHERE written_by = ?',
                       'UPDATE role_log SET member_id = ? WHERE member_id = ?'):
         conn.execute(statement, (new, old))
-    for role, old_joined, new_joined, _ in pairs:
+    for role, old_joined, new_joined, *_ in pairs:
         seat = conn.execute('SELECT revision FROM role_bindings WHERE role = ?', (role,)).fetchone()
         conn.execute('INSERT INTO role_log (at, role, revision, member_id, action, detail) VALUES (?, ?, ?, ?, ?, ?)',
                      (stamp, role, seat[0] if seat is not None else 0, new, 'merge',

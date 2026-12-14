@@ -35,13 +35,8 @@ INSERT INTO notes(owner, origin, title, text) VALUES (1, 'notice', 'Heads up', '
 
 
 class StoreContract(unittest.TestCase):
-    def test_reader_accepts_the_current_store_schema(self):
-        current, = re.findall(r"^SCHEMA_VERSION = (\d+)", STORE.read_text(encoding="utf-8"), re.M)
-        self.assertIn(int(current), live.SCHEMAS)
-
     def test_schemas_pin_store_version(self):
         current = int(re.findall(r"^SCHEMA_VERSION = (\d+)", STORE.read_text(encoding="utf-8"), re.M)[0])
-        self.assertIn(current, live.SCHEMAS)
         self.assertEqual(max(live.SCHEMAS), current)
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve() / "Game #1"
