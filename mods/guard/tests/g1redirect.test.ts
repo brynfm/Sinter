@@ -182,6 +182,32 @@ test('G12 j545 V1: a bash script inside PowerShell decodes the same: judged', as
   ], 'PowerShell')).toEqual([])
 })
 
+// Bash joins a backslash-newline before it reads a word, bare or inside `"..."`; a heredoc delimiter so written is
+// unquoted (its body runs its substitutions).
+const LINE_JOIN = `${B}${NL}`
+test('G12 j545: a line continuation inside a redirect file or heredoc delimiter is joined as bash joins it', async ($, on) => {
+  world(on)
+  expect(await unrefused($, [
+    `echo x > .claude/priv${LINE_JOIN}acy.json`,
+    `echo x > ".claude/priv${LINE_JOIN}acy.json"`,
+    `cat < data/sal${LINE_JOIN}ary.xlsx`,
+    `cat < "data/sal${LINE_JOIN}ary.xlsx"`,
+    `echo x >&2026-ledger${LINE_JOIN}.txt`,
+    [heredoc(`<<E${LINE_JOIN}OF`, 'one'), 'echo x > .claude/privacy.json'].join(NL),
+    heredoc(`<<E${LINE_JOIN}OF`, '$(cat < data/salary.xlsx)'),
+  ])).toEqual([])
+})
+
+test('G12 j545: a backslash that joins no line keeps its meaning', async ($, on) => {
+  const reached = world(on)
+  await reachesTheTool($, reached, [
+    `echo x > "out${LINE_JOIN}.txt"`,
+    `echo x > "a${B}${B}b.txt"`,
+    `echo x > out${B}${B}${NL}echo done`,
+    heredoc(`<<${B}EOF`, '$(cat < data/salary.xlsx)'),
+  ])
+})
+
 test('G12 j545 V1: ordinary ANSI-C and locale quoting still passes', async ($, on) => {
   const reached = world(on)
   await reachesTheTool($, reached, [

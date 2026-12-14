@@ -57,12 +57,28 @@ const ansiClose = (text: string, from: number): number => {
   while (at < text.length && text[at] !== "'") at += text[at] === BACKSLASH ? 2 : 1
   return Math.min(at, text.length)
 }
+// j545: bash drops a backslash-newline (a line continuation) bare and inside `"..."`, never inside `'...'` or `$'...'`.
+const LINE_JOIN = BACKSLASH + '\n'
+// A bash `"..."` body as part of a file name: line continuations dropped, other escapes kept as written.
+const joinedLines = (body: string): string => {
+  let out = ''
+  let at = 0
+  while (at < body.length) {
+    const pair = body.slice(at, at + 2)
+    if (pair === LINE_JOIN) at += 2
+    else if (body[at] === BACKSLASH) {
+      out += pair
+      at += 2
+    } else out += body[at++]
+  }
+  return out
+}
 
 // A redirect's file from `from`: blanks skipped, quotes dropped (their text kept), to a blank or operator. Code inside
 // (`$(...)`) is scanned and leaves `$` in the word (a word built at run time: unresolved). `until` = the scan's own
 // close: a backtick there ends the file, never opens a substitution (`` `cat < file` ``; j509 FR-I1 sibling).
-// Bash `$'...'` is decoded and `$"..."` read as `"..."`, as bash does (j545, j509 verification V1): the file, the word
-// after `>&` and a heredoc delimiter all come from here.
+// Bash `$'...'` is decoded, `$"..."` read as `"..."` and line continuations joined, as bash does (j545, j509
+// verification V1): the file, the word after `>&` and a heredoc delimiter all come from here.
 const targetAt = (
   text: string, from: number, shell: Shell, depth: number, found: Redirects, until = '',
 ): [string, number] => {
@@ -84,10 +100,11 @@ const targetAt = (
     } else if (char === '"' || bashQuote === '"') {
       const open = char === '"' ? at + 1 : at + 2
       const end = shell === 'bash' ? scanDouble(text, open, depth, found) : scanPsDouble(text, open, depth, found)
-      word += text.slice(open, end - 1)
+      const body = text.slice(open, end - 1)
+      word += shell === 'bash' ? joinedLines(body) : body
       at = end
     } else if (char === (shell === 'bash' ? BACKSLASH : '`')) {
-      word += text[at + 1] ?? ''
+      if (text.slice(at, at + 2) !== LINE_JOIN) word += text[at + 1] ?? ''
       at += 2
     } else if (char === '$' && text[at + 1] === '(') {
       word += '$'
@@ -191,7 +208,7 @@ const scanBash = (text: string, from: number, until: string, depth: number, foun
         const strip = text[at + 2] === '-'
         const opener = at + (strip ? 3 : 2)
         const [delimiter, end] = targetAt(text, opener, 'bash', depth, found, until)
-        const written = text.slice(opener, end)
+        const written = text.slice(opener, end).split(LINE_JOIN).join('') // a line continuation quotes nothing
         const expands = !written.includes("'") && !written.includes('"') && !written.includes(BACKSLASH)
         if (delimiter !== '') heredocs.push({ delimiter, strip, code: SHELLS.has(program), expands })
         at = end
