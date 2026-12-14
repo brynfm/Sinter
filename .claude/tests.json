@@ -260,7 +260,7 @@
                 "skills/sessions/skill/sessions_room.py",
                  "skills/sessions/tests/test_role_fence_git.py", "skills/sessions/skill/role_fence.py",
                  "skills/sessions/skill/role_identity.py", "skills/sessions/skill/sessions_role*.py", "skills/sessions/skill/privacy_hooks.py",
-                 "skills/sessions/skill/prepush_scan.py",
+                 "skills/sessions/skill/prepush_scan.py", "skills/sessions/tests/test_role_commands.py",
                 "skills/sessions/skill/sessions_pi_session.py", "skills/sessions/skill/sessions_outside.py",
                 "skills/sessions/skill/sessions_outside_rows.py", "skills/sessions/tests/outside_cases.py",
                 "skills/sessions/skill/sessions_land*.py", "skills/sessions/skill/sessions_pi*.py",
