@@ -341,6 +341,16 @@ def test_pickup_stage_event_lists_folded(picked, capsys):
     assert f'j{new}: current, intake -> spec' in out and shown in out
 
 
+def test_closing_a_job_not_current_says_no_pickup(picked, capsys):
+    """Ledger M-T9-3: `job j<id> drop` on a job that was not current leaves the current job as it was: no pickup."""
+    root, new, shown = picked
+    assert job(root, [f'j{new}', 'current'], by=GUNS) == 0
+    spare = own_job(root, SID_A, 'Spare')
+    capsys.readouterr()
+    assert job(root, [f'j{spare}', 'drop'], by=GUNS) == 0
+    assert capsys.readouterr().out.splitlines() == [f'Closed j{spare} (dropped): Spare. Current: j{new}.']
+
+
 def test_backlog_tags_a_folded_job(crewed, capsys):
     filed, _ = queued(crewed, capsys, 'Dock lights')
     new, _ = new_job(crewed, capsys, 'Harbour', [filed])

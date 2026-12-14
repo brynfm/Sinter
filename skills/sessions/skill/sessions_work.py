@@ -33,8 +33,8 @@ from sessions_files import (
     asks_on_user, once_saved, stuck_on_user, _input_text, last_job_id, load_session_files, _own_key, _reading,
     SessionFile, _unlink_once_saved, _unlink_text_file_once_saved, _writing)
 from sessions_coordination import (
-    BY_PROCESS, Coordinator, coordinator_process, holder_record, _next_queue_id, own_process, project_coordinator, _queue_data,
-    queued_for, _save_coordinator, say_unavailable)
+    BY_PROCESS, Coordinator, coordinator_process, holder_record, _next_queue_id, own_process, project_coordinator,
+    _queue_data, queued_for, _save_coordinator, say_unavailable)
 from sessions_directory import (build_directory, Caller, Directory, _holder_name, _mine, _owner_name,
                                 _session_caller)
 from sessions_resolve import resolve_session
@@ -106,7 +106,8 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
             raise Refusal(f'j{number} is outside work: sessions.py external drop j{number} drops it.')
         with _writing(caller.root) as conn:  # D4: a command's drop closes it, after-target or not
             store.close_job(conn, number, 'dropped', _stamp(now), 'command', 'dropped from the queue')
-            unfolded = sessions_fold.unfold_said(conn, number, 'queue --drop', _stamp(now), _own_key(conn, caller, None))
+            unfolded = sessions_fold.unfold_said(conn, number, 'queue --drop', _stamp(now),
+                                                 _own_key(conn, caller, None))
         kept = {key: (name, [item for item in held if item.id != number]) for key, (name, held) in current.items()}
         _save_coordinator(caller, {**coordinator.data, 'queue': _queue_data(kept)}, f'drop j{number}', now)
         print('\n'.join([f'Dropped j{number} for {who.name}: {target.job}.', *unfolded]))
@@ -168,7 +169,8 @@ def _queue_for_peer(root: Path, env: Mapping[str, str], now: datetime, caller: C
     if job is None or drop is not None:
         raise Refusal(f"Listing a queue and --drop are the coordinator's, and "
                       f'{_holder_name(root, coordinator, caller.records)} is the coordinator, not this session. '
-                      f'{BY_PROCESS} To file work for another session: queue SESSION --job "<one line>" (--text-file for the rest).')
+                      f'{BY_PROCESS} To file work for another session: queue SESSION --job "<one line>" '
+                      '(--text-file for the rest).')
     files = load_session_files(caller.root)
     mine, _ = _mine(caller, files)
     own, unavailable = own_process(caller, state_of)
@@ -256,7 +258,8 @@ def _job_shown(row, block: str) -> str:
     """`job`'s show: an outside job's text (a sender title instead of its body, Q1) framed, then its block."""
     if row['origin'] != 'external':
         return block
-    return frame_external(row['origin_name'] or '', sender_line(row['title']) or row['text'] or row['title'] or '') + '\n' + block
+    shown = sender_line(row['title']) or row['text'] or row['title'] or ''
+    return frame_external(row['origin_name'] or '', shown) + '\n' + block
 
 
 def _job_waiting(row, files: Mapping[str, SessionFile]) -> str | None:
@@ -387,9 +390,9 @@ def run_job(root: Path, env: Mapping[str, str], now: datetime, words: Iterable[s
             unfold: bool = False, keep_current: bool = False, for_owner: bool = False, because: str | None = None,
             to_triage: bool = False, owner: str | None = None, refold: bool = False) -> int:
     """`job`: this session's current job, or one by handle with its history; the session's corrections (spec stage
-    2): --stage (any direction), done, drop, new, current, reopen (CIDE #19), --merge, --title; its project and phase, and what it
-    comes after (projects spec); --not-repeat clears a possible-repeat flag (j478). --event-file, --agent-seen: the
-    mod's reports. --keep-current: with reopen, the current job stays current (j478 F7)."""
+    2): --stage (any direction), done, drop, new, current, reopen (CIDE #19), --merge, --title; its project and
+    phase, and what it comes after (projects spec); --not-repeat clears a possible-repeat flag (j478). --event-file,
+    --agent-seen: the mod's reports. --keep-current: with reopen, the current job stays current (j478 F7)."""
     words = list(words)
     alone = not (words or not_repeat or unfold or keep_current or for_owner or to_triage or refold) and all(
         value is None for value in (stage, title, merge, project, phase, after, why, replaces, because, owner))
@@ -453,7 +456,8 @@ def run_job(root: Path, env: Mapping[str, str], now: datetime, words: Iterable[s
             on_job = sessions_notes.job_note_lines(conn, found['id']) if found is not None and conn is not None else []
             folded = sessions_fold.folded_lines(conn, found['id']) if found is not None and conn is not None else []
             if found is not None and conn is not None:
-                links += sessions_repeat.repeat_tags({found['id']: notes_store.repeats_of(conn, found['id'], True)}, found['id'])
+                repeats = {found['id']: notes_store.repeats_of(conn, found['id'], True)}
+                links += sessions_repeat.repeat_tags(repeats, found['id'])
                 links += sessions_fold.fold_tags(sessions_fold.open_folds(conn), found['id'])
         if history is not None:
             owner = _owner_name(root, build_directory(root, env, now, caller=caller), found['owner_id'])
@@ -546,7 +550,8 @@ def run_job(root: Path, env: Mapping[str, str], now: datetime, words: Iterable[s
             print(f"Closed j{number} ({how}): {found['title']}."
                   + (f" Current: j{promoted['id']}." if promoted is not None else ''))
             _say(sessions_fold.closed_lines(conn, number, together))
-            _say(sessions_fold.pickup(conn, promoted['id']) if promoted is not None else [])  # the set-aside job back
+            if promoted is not None and found['current']:  # the set-aside job back; not current: no pickup (M-T9-3)
+                _say(sessions_fold.pickup(conn, promoted['id']))
     return 0
 
 
