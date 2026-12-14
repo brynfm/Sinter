@@ -76,6 +76,20 @@ def test_check_rewrites_guard_paths(sample):
     assert 'guard paths: refreshed' in lines and 'store: absent' in lines
     assert sample.project.as_posix() + '/fictional' in data['marked'] and 'obsolete' not in data['marked']
     assert path.as_posix() in data['writeProtected']
+    assert not any(line.startswith('G12 has no entries') for line in lines)
+
+
+def test_check_says_empty_guard_list(sample, monkeypatch):
+    """Review part 2 G6: no marked path after the write -> said, never a bare `refreshed`."""
+    empty = 'G12 has no entries: no path marked private'
+    monkeypatch.setattr(floor, 'here', lambda: [])
+    lines = check.store_check_lines(sample.env)
+    assert empty in lines and json.loads(floor.guard_paths_file(sample.env).read_text(encoding='utf-8'))['marked'] == []
+    monkeypatch.setattr(floor, 'here', lambda: [sample.project])
+    write(sample.project / privacy.CONFIG, {'private': []})
+    assert empty in check.store_check_lines(sample.env)
+    marks(sample.project, '/fictional/')
+    assert empty not in check.store_check_lines(sample.env)
 
 
 def test_check_guard_write_failure_is_not_fresh(sample, monkeypatch):
