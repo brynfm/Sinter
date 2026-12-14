@@ -156,7 +156,8 @@ def _settings(shared: dict, lists: dict) -> list[str]:
     out = ['', '### Settings', '',
            '`{claude}` and `{sinter}` are the Claude config and Sinter folders. The rules use `{pi_state_rule}` '
            'for Pi state, `{handoff_rule}` for Pi handoffs, `{high_water_rule}` for OS-backed high-water '
-           'records and `{claude_rule}` for the Claude config folder. Install uses `~/...` under the home folder and `//...` elsewhere.',
+           'records and `{claude_rule}` for the Claude config folder. Install uses `~/...` under the home folder '
+           'and `//...` elsewhere.',
            '',
            '| Key | Value | Lists | Why |', '|---|---|---|---|']
     seen: dict = {}

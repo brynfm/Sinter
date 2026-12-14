@@ -13,8 +13,11 @@ ROOT = Path(__file__).resolve().parents[1]
 COMMON = ['Read(~/.claude/.credentials.json)', 'Read(~/.claude/history*)', 'Read({pi_state_rule}/private/**)',
           'Read(~/.pi/agent/sessions/**)', 'Read({handoff_rule}/**)', 'Edit({high_water_rule}/**)']
 GUARD_LIST = 'Edit({claude_rule}/sinter/guard-paths.json)'  # G12's list: the file tools may not rewrite it (review F2)
-# `//**/` = anywhere on disk; a bare `**/` is relative to the session's folder (review F1). Windows only: plan R18.
-WINDOWS = ['Read({high_water_rule}/**)', GUARD_LIST, 'Edit(//**/.claude/privacy.json)', 'Edit(//**/.sinter-project)']
+# `//**/` = anywhere on disk; a bare `**/` is relative to the session's folder (review F1). The relative pair stays
+# beside it until a live check proves `//**/` (review M1). Windows only: plan R18.
+MARKER_DENIES = ['Edit(//**/.claude/privacy.json)', 'Edit(//**/.sinter-project)', 'Edit(**/.claude/privacy.json)',
+                 'Edit(**/.sinter-project)']
+WINDOWS = ['Read({high_water_rule}/**)', GUARD_LIST, *MARKER_DENIES]
 SANDBOX_ON = ['linux', 'linux-sandbox', 'macos']
 
 
@@ -40,6 +43,8 @@ def test_kit_defaults(system):
     assert (f'Read({root}/sinter/high-water/**)' in result) == (system == 'windows')
     assert 'Read(~/.claude/sinter/pi-handoffs/**)' in result
     assert ('Edit(~/.claude/sinter/guard-paths.json)' in result) == (system == 'windows')
+    for line in MARKER_DENIES:
+        assert (line in result) == (system == 'windows')
     assert not any('{' in line for line in result)
 
 
@@ -50,6 +55,13 @@ def test_guard_list_deny_follows_a_moved_config_folder(tmp_path):
     expected = f"Edit({p.rule_form(claude, home)}/sinter/guard-paths.json)"
     assert expected in p.expand(kind['settings']['permissions']['deny'], values)
     assert not expected.startswith('Edit(~')
+
+
+def test_guard_list_deny_in_the_default_config_folder(tmp_path):
+    kind = json.loads((ROOT / 'machines' / 'windows.json').read_text(encoding='utf-8'))
+    home = tmp_path / 'home'
+    values = p.rule_values(kind, home / '.claude', {'HOME': str(home), 'USERPROFILE': str(home)})
+    assert 'Edit(~/.claude/sinter/guard-paths.json)' in p.expand(kind['settings']['permissions']['deny'], values)
 
 
 @pytest.mark.parametrize('platform', ['win32', 'linux'])
