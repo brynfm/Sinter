@@ -804,9 +804,11 @@ def role_db(path, holder_session=SESSION, other=OTHER, former=False):
 
 
 def git_repo(folder):
-    """A tmp git repo (git init only: no real repo touched)."""
+    """A tmp git repo (git init only: no real repo touched); no global or system git config read (no real template
+    hooks copied in), as the suite's other git tests."""
     folder.mkdir(parents=True)
-    subprocess.run(['git', 'init', '-q', str(folder)], check=True, capture_output=True, timeout=30)
+    quiet = {**os.environ, 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1'}
+    subprocess.run(['git', 'init', '-q', str(folder)], check=True, capture_output=True, timeout=30, env=quiet)
     return folder
 
 
