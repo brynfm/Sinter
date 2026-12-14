@@ -160,7 +160,8 @@ function markup(v: Host, web: vs.Webview, assets: vs.Uri, style = 'workspace.css
   return html.replace(/\{\{(nonce|styleUri|scriptUri|artUri|cspSource)\}\}/g, (_, key: string) => tokens[key])
 }
 
-// A role row's title and source -> its chat brought forward; false: nothing opened (j526).
+// A role row's title and source -> true: one chat matched, the board brings its tab forward or says why not; false: no
+// match, this host says where to open it (j526).
 type ChatOpener = (title: string, source: string) => boolean
 
 function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleService?: RoleService,

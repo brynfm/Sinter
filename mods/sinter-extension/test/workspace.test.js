@@ -871,3 +871,26 @@ test('a chat request names only a role row on the page and hands its title and s
   assert.equal(b.tabs.length,0)
   b.done()
 })
+
+test('a chat request for a role the page no longer shows, or with a non-string key, is refused', async () => {
+  const opened=[], statuses=[]
+  const roles=[{...board.sessions[0],title:'Review',source:'Claude Code'},board.sessions[1]]
+  const a=windowFixture(undefined,(title,source)=>{opened.push([title,source]);return true})
+  a.window.setStatusBarMessage=text=>{statuses.push(text)}
+  a.snapshot=data({...board,sessions:roles})
+  await a.run('refresh')
+  await a.run('open')
+  a.on.receive.fire({kind:'ready'})
+  a.snapshot=data({...board,sessions:[roles[1]]})
+  await a.run('refresh')
+  const revision=a.pushes.at(-1).revision
+  assert.deepEqual(a.pushes.at(-1).status.board.sessions.map(row=>row.key),[other])
+  a.on.receive.fire({kind:'chat',revision,key})
+  for (const bad of [1,[other],{key:other},null])
+    a.on.receive.fire({kind:'chat',revision:a.pushes.at(-1).revision,key:bad})
+  assert.deepEqual(opened,[])
+  assert.deepEqual(statuses,[])
+  a.on.receive.fire({kind:'chat',revision:a.pushes.at(-1).revision,key:other})
+  assert.deepEqual(opened,[['Studio','Pi']])
+  a.done()
+})

@@ -224,6 +224,14 @@ class ViewTests(unittest.TestCase):
         data["needs"][0]["source"] = ""
         self.assertIn("Answer in the chat that asked.", frame(data, section="needs", selected=0, detail=True))
 
+    def test_long_asking_role_keeps_the_whole_answer_line(self):
+        data = sample()
+        data["needs"][0]["source"] = "Release Notes And Migration Review Board"
+        expanded = frame(data, section="needs", selected=0, width=54, detail=True)
+        self.assertIn("Answer in Release Notes And Migration Review Board's chat.", " ".join(expanded.split()))
+        self.assertIn("Use the short version.", expanded)
+        self.check_frame(expanded, 54, 24, False)
+
     def test_plan_count_is_whole_or_absent_without_displacing_job_titles(self):
         job = dict(id=4, title="Map", stage="build", current=True, held=True, closedAt=None,
                    owner=dict(id="owner", name="Team"), plan=dict(done=123456, total=999999, file="PRIVATE"))

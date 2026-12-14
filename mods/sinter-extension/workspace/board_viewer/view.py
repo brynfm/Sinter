@@ -190,10 +190,11 @@ def _inspector(data, row, section, width, height, detail, paint):
         lines.append(paint("key", _clip(meta, width)))
     if len(lines) + 2 < height:
         lines.append("")
-    budget = height - len(lines) - (1 if answer else 0)
+    # Up to two lines, so a long role name keeps "'s chat.".
+    answers = _wrap(answer, width, 2)
+    budget = height - len(lines) - len(answers)
     lines.extend(paint("text", line) for line in _wrap(note, width, budget if detail else min(3, budget)))
-    if answer and len(lines) < height:
-        lines.append(paint("key", _clip(answer, width)))
+    lines.extend(paint("key", line) for line in answers[:max(0, height - len(lines))])
     if progress and len(lines) < height:
         lines.append(paint("dim", progress))
     if jobs and len(lines) < height and lines[-1]:

@@ -285,23 +285,30 @@ const sessionOf = (data                                  , id         )         
 }
 
 // A Workspace role row -> its chat on this board's data (j526): the one running session named exactly the row's title,
-// or the coordinator (Workspace titles it `Coordinator`, or `Coordinator · <name>`); null when the row is another
-// tool's, or none or several match.
+// or the coordinator by its Workspace title (leadTitle); null when the row is another tool's, or none or several match.
 
+// The coordinator row's title as projection.py gives it: no name, or one that reads as its id -> `Coordinator`; a name
+// that is `coordinator` in any case -> that name; else `Coordinator · <name>`.
+const leadTitle = (lead            )         => {
+  const name = lead.name || ''
+  if (!name || name === lead.id || name === lead.id.slice(0, 8) || /^[0-9a-fA-F]{8}$/.test(name)) return 'Coordinator'
+  return name.toLowerCase() === 'coordinator' ? name : 'Coordinator · ' + name
+}
 const chatTarget = (data                                  , title         , source         )                    => {
   const board = data && data.board
   if (!board || source !== 'Claude Code' || typeof title !== 'string' || !title) return null
   const found               = (board.sessions || []).filter(s => Boolean(s) && s.name === title)
   const lead = board.coordinator
-  if (lead && (title === 'Coordinator' || (lead.name && title === 'Coordinator · ' + lead.name))) found.push(lead)
+  if (lead && typeof lead.id === 'string' && title === leadTitle(lead)) found.push(lead)
   return found.length === 1 ? { id: found[0].id, name: found[0].name || null } : null
 }
 
-// Opens a Workspace row's chat through the board's own Open (id and window checks there); false: nothing opened.
-const chatOpener = (board                                                                                      ) =>
+// Brings a Workspace row's Claude tab forward (openSession: id check, its own status lines); never the cross-window
+// open, which writes a focus ask and opens a folder. No resolved side bar view: its data is not trusted.
+const chatOpener = (board                                                                                                     ) =>
   (title        , source        )          => {
-    const target = chatTarget(board.latest, title, source)
-    if (target) board.openClicked(target.id, target.name)
+    const target = board.view ? chatTarget(board.latest, title, source) : null
+    if (target) board.openSession(target.id, target.name)
     return Boolean(target)
   }
 
