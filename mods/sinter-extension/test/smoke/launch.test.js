@@ -19,6 +19,7 @@ const LIMIT_MS = 60_000
 // Connections pages, which need it: the extension runs Python from a fixed place under the home folder, and this
 // test's home is empty.
 const PANELS = [['sinter.workspace.studio', 'Theme Studio']]
+const ASK_AGAIN_MS = 4_000 // a command's effect not seen for this long: run it again
 const SIDEBAR = 'Start a chat in a terminal' // workspace.ts tree item `new`, drawn by the chats view's provider
 const PROBLEM = 'Sinter could not open' // workspace.ts: what a command that failed shows
 
@@ -185,11 +186,16 @@ test('the packed extension starts in VS Code and draws the board', { timeout: 2 
     return (widget.querySelector('.quick-input-title')?.innerText || '') + ' | ' + widget.innerText
   })()`)
   for (const [command, name] of [['sinter.board.move', 'Board'], ['sinter.sessions.move', 'Chats and roles']]) {
-    fs.writeFileSync(path.join(flags, 'run'), command)
+    // The picker closes when focus moves, and on a loaded machine the view may not hold it yet: ask again.
     let seen = ''
+    let asked = 0
     await until(`${command} to open the move picker naming "${name}"`, async () => {
       seen = await picker()
-      return seen.split(' | ')[0].includes(name)
+      if (seen.split(' | ')[0].includes(name)) return true
+      if (Date.now() - asked > ASK_AGAIN_MS) {
+        fs.writeFileSync(path.join(flags, 'run'), command)
+        asked = Date.now()
+      }
     }, ended).catch(error => { throw new Error(`${error.message}; the picker showed: ${seen || 'nothing'}`) })
     fs.writeFileSync(path.join(flags, 'run'), 'workbench.action.closeQuickOpen')
     await until(`${command}: the move picker to close`, async () => !(await picker()), ended)
