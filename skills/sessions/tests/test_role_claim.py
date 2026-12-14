@@ -463,3 +463,34 @@ def test_legacy_holder_own_process_claims_after_join(folder, tmp_path, capsys, c
     assert 'held by' not in capsys.readouterr().out and holder(folder).holder == '1'
     with _writing(folder) as conn:
         assert store.read_coordinator(conn)['holder'] == sid and store.read_coordinator(conn)['day'] == {'id': 'd1'}
+
+
+def test_non_holder_member_files_peer_queue_job_coordinator_forms_refused(tmp_path, monkeypatch):
+    """T6: guns, a Claude member not holding coordinator, files work for ships (peer queue --job, as today); its
+    listing and --drop are refused by the role check (POWER_REFUSED); the filed item stays."""
+    found = holder_c(tmp_path, monkeypatch)
+    add_guns(found)
+    guns = me(tmp_path, sid=SID_A, pid=100)
+    assert sessions.run_queue(tmp_path, guns, NOW, 'ships', job='Sights', state_of=alive, work=True) == 0
+    for form in ({}, {'drop': 'j1'}):
+        with pytest.raises(Refusal) as refused:
+            sessions.run_queue(tmp_path, guns, NOW, 'ships', state_of=alive, **form)
+        assert str(refused.value).startswith('coordinator is held by')
+    assert [item['id'] for item in sessions.load_coordinator(found).data['queue'][SID_B]['items']] == [1]
+
+
+def test_former_holder_refused_on_grant_and_day(tmp_path, monkeypatch):
+    """T6: the seat moved from terrain to guns under a record that still names terrain: terrain's grant and day are
+    refused by the role check (POWER_REFUSED); nothing written."""
+    from test_role_commands import move
+    found = holder_c(tmp_path, monkeypatch)
+    guns = add_guns(found)
+    move(found, guns)
+    before, terrain = holder(found), me(tmp_path, sid=SID_C, pid=102)
+    for call in (lambda: sessions.run_grant(tmp_path, terrain, NOW, 'ships', 1, 'x', state_of=alive),
+                 lambda: sessions.run_day(tmp_path, terrain, NOW, 'open', unlimited=True, state_of=alive)):
+        with pytest.raises(Refusal) as refused:
+            call()
+        assert str(refused.value).startswith(f'coordinator is held by {guns}')
+    with _writing(found) as conn:
+        assert store.read_coordinator(conn).get('day') is None and roles.binding(conn, 'coordinator') == before
