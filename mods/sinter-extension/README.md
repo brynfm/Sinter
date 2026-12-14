@@ -10,8 +10,8 @@ then **Open Workspace**. You can also press **Ctrl+Shift+P** and run **Sinter: O
 2. Read the handoff. If it mentions an open job in **Local jobs**, choose the job number
    to see the recorded work. The read time shows how fresh the counts are. Use **Refresh**
    for another check. Choose **Handoffs** to return.
-3. Choose **Copy prompt**, then **Claude sessions** or **Codex sidebar** when available.
-   Check the project before pasting the prompt into the original chat or a fresh one.
+3. Choose **Copy prompt**, then **Claude sessions** when available, or open your chat tool's
+   own panel. Check the project before pasting the prompt into the original chat or a fresh one.
    Some tools show chats from several projects.
 
 The prompt contains the folder name, a short check of the full folder path, the role
@@ -24,11 +24,14 @@ jobs and harness history in place. Check with the active writer before taking ov
 
 * **Project work** shows recorded owners, jobs and requests. **Other records** includes
   owners with no visible work.
-* **Terminals** is for command-line sessions. **New terminal chat** starts Pi, Claude Code,
-  Codex or Antigravity CLI. **Resume in terminal…** opens the tool's picker for Pi,
-  Claude Code or Codex. The terminal is separate from the editor's chat extensions.
-* **Board** shows the coordinator’s saved board on the right. **Terminal board** opens a keyboard
-  view in the editor. **Local jobs** reads the project database when available.
+* **Terminals** is for command-line sessions. **Start a chat in a terminal** starts Pi, Claude Code,
+  Codex or Antigravity CLI. **Continue a past chat in a terminal…** opens the tool's picker for Pi,
+  Claude Code or Codex. The terminal is separate from the editor's chat extensions: a chat in a
+  tool's own panel is started from that panel.
+* The **Tools** row at the foot of the page holds **Board**, **Terminal board**, **Machine**,
+  **Connections**, **Images**, **Theme Studio** and **New project**. **Board** shows the
+  coordinator’s saved board on the right. **Terminal board** opens a keyboard view in the editor.
+  **Local jobs** reads the project database when available.
 * **Theme Studio** changes this project’s appearance in Sinter. Choose **Follow editor** to go
   back to the editor colours.
 

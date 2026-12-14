@@ -36,12 +36,15 @@ test('the Sinter Activity Bar view and the secondary board have independent entr
     m.group.startsWith('navigation')))
   assert(open.some(m => m.when === 'view == sinter.sessions'))
   assert.equal(p.contributes.views.claudeBoard[0].id, 'claudeBoard.view')
-  assert.equal(p.contributes.commands.find(c=>c.command==='sinter.workspace.resume').title,'Resume in Terminal…')
+  const title = id => p.contributes.commands.find(c=>c.command==='sinter.workspace.'+id).title
+  assert.equal(title('new'),'Start a Chat in a Terminal')
+  assert.equal(title('resume'),'Continue a Past Chat in a Terminal…')
+  assert(!JSON.stringify(p.contributes).includes('sinter.workspace.codex'))
   const {themes} = require('../../build/palette.json')
   assert.deepEqual(Object.keys(themes), ['sinter','light','dark','orbit','sw','lightside','darkside'])
   assert.deepEqual(p.contributes.themes.map(t=>t.label),
     Object.entries(themes).map(([k,t]) => k === 'sinter' ? t.label : 'Sinter ' + t.label))
-  for (const command of ['new', 'resume', 'continue', 'claude', 'codex', 'board', 'refresh', 'find', 'end', 'rename']) {
+  for (const command of ['new', 'resume', 'continue', 'claude', 'board', 'refresh', 'find', 'end', 'rename']) {
     assert(p.contributes.commands.some(row => row.command === 'sinter.workspace.' + command))
   }
 })
@@ -733,13 +736,20 @@ test('handoffs in one project can be reviewed and copied but cannot transfer a r
   w.scope.root=root
   w.scope.folder.uri.fsPath=root
   w.scope.stamp=require('../workspaceRuntime.js').stamp(root)
-  w.host.extensions={getExtension:id=>id==='anthropic.claude-code'?{id,packageJSON:{contributes:{
-    views:{'claude-sessions-sidebar':[{id:'claudeVSCodeSessionsList'}]}}}}:undefined}
+  const installed={'anthropic.claude-code':{views:{'claude-sessions-sidebar':[{id:'claudeVSCodeSessionsList'}]}},
+    'openai.chatgpt':{commands:[{command:'chatgpt.openSidebar'}]}}
+  w.host.extensions={getExtension:id=>installed[id]&&{id,packageJSON:{contributes:installed[id]}}}
   w.host.env={clipboard:{writeText:async s=>copied.push(s)}}
   w.host.commands.executeCommand=async (...args)=>routed.push(args)
   await w.run('refresh')
   const group=w.get('handoffs')
   assert.equal(group.children.length,1)
+  // The Codex extension is installed, yet only the Claude link and command remain.
+  assert.equal(w.get('claude').label,'Claude sessions')
+  assert.equal(w.get('codex'),undefined)
+  assert.throws(()=>w.run('codex'),TypeError)
+  assert.equal(w.get('new').label,'Start a chat in a terminal')
+  assert.equal(w.get('resume').label,'Continue a past chat in a terminal…')
   assert.equal(group.children[0].label,'Coordinator')
   await w.run('open')
   w.on.receive.fire({kind:'ready'})
@@ -748,7 +758,7 @@ test('handoffs in one project can be reviewed and copied but cannot transfer a r
   assert(!JSON.stringify(before).includes(root))
   assert.equal(before.handoffs.entries[0].slug,'coordinator')
   assert(!before.handoffs.active)
-  assert(!before.handoffs.apps.codex && before.handoffs.apps.claude)
+  assert.deepEqual(before.handoffs.apps,{claude:true})
   const input=(kind,body={},revision=w.pushes.at(-1).revision)=>w.on.receive.fire({kind,revision,...body})
   input('copyBrief',{slug:'coordinator'})
   input('readBrief',{slug:'../unsafe'})

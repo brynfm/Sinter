@@ -50,9 +50,11 @@ h2 { font-size: 1.14em; font-weight: 600; letter-spacing: -.015em }
 h3 { font-size: 1.42em; font-weight: 600; line-height: 1.3; letter-spacing: -.02em; margin: 8px 0 }
 .actions { gap: 5px; flex-wrap: wrap }
 .terminal-heading { display: flex; flex: 1 1 135px; flex-wrap: wrap; align-items: baseline; gap: 0 8px }
-header .actions button { padding: 5px 8px }
 .project-actions { padding-top: 14px; flex-wrap: wrap; align-self: flex-start }
 .project-actions button { color: var(--muted); padding: 4px 8px; font-size: .94em }
+/* Tools caption stays on every size: it sits in the row, so it costs no height. */
+.project-actions > .caption { display: inline; margin-inline-end: 3px }
+#terminal-help { margin-top: 6px; max-width: 72ch }
 #refresh { padding: 6px }
 #new, #resume { font-weight: 600; padding-inline: 13px }
 #new:enabled {
@@ -181,21 +183,11 @@ h4 { margin: 21px 0 3px; padding-bottom: 6px; border-bottom: 1px solid var(--lin
   .actions, #sections { gap: 3px }
   #new, #resume { padding-inline: 9px }
 }
-@media (max-width: 810px) {
-  header .actions button:not(#refresh) svg { display: none }
-  header .actions button { padding-inline: 5px }
-}
 @media (max-width: 500px) {
-  header .actions { gap: 2px; justify-content: space-between; width: 100% }
-  header .actions button { padding-inline: 2px; font-size: .94em }
   #refresh { padding-inline: 4px }
 }
 @media (max-width: 410px) {
-  header .actions button span { display: none }
-  header .actions button:is(#gallery, #board, #terminal) svg { display: block }
-  header .actions button { padding-inline: 6px; font-size: 1em }
   .caption { display: none }
-  .project { flex-basis: 100% }
   .line h2 { font-size: 1em }
   .line .actions { flex: 1 0 100% }
   .line button { flex: 1 }
@@ -256,6 +248,7 @@ h4 { margin: 21px 0 3px; padding-bottom: 6px; border-bottom: 1px solid var(--lin
     .project { flex-basis: 200px; padding: 0; min-height: 0; background: none; box-shadow: none; }
     .project > div { max-width: none; }
     .caption { display: none; }
+    .project-actions > .caption { display: inline; }
   }
   @media (forced-colors: active) {
     header::before { display: none; }
@@ -270,7 +263,7 @@ h4 { margin: 21px 0 3px; padding-bottom: 6px; border-bottom: 1px solid var(--lin
 #resume-nav { padding-block: 12px; gap: 8px }
 #destinations { background: var(--panel); border-radius: 6px; padding: 3px }
 #destinations [aria-pressed=true] { background: var(--vscode-button-background); color: var(--vscode-button-foreground) }
-#go-claude, #go-codex { color: var(--accent); border-color: var(--line) }
+#go-claude { color: var(--accent); border-color: var(--line) }
 #brief-notice { padding: 8px 12px; border-left: 3px solid var(--accent); margin-bottom: 8px; background: var(--panel) }
 #handoffs { display: grid; grid-template-columns: minmax(165px,25%) minmax(0,1fr); border: 1px solid var(--line);
   border-radius: 7px; min-height: 280px; flex: 1; overflow: hidden; contain: size }

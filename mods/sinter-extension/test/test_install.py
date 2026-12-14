@@ -431,7 +431,7 @@ def test_the_package_is_sinter_sinter_with_the_board_and_the_themes():
         {'id': 'sinter.sessions', 'name': 'Sinter · Chats and roles', 'when': enabled}]
     assert contributes['menus']['commandPalette'] == [
         *({'command': 'sinter.workspace.' + command, 'when': enabled}
-          for command in ('open', 'continue', 'claude', 'codex', 'new', 'resume', 'find', 'board', 'gallery',
+          for command in ('open', 'continue', 'claude', 'new', 'resume', 'find', 'board', 'gallery',
                           'connections', 'machine', 'studio', 'refresh')),
         {'command': 'sinter.workspace.project', 'when': 'isWindows && isWorkspaceTrusted && !remoteName && workspaceFolderCount <= 1 && !virtualWorkspace'},
         *({'command': 'sinter.workspace.' + command, 'when': 'false'} for command in ('end', 'rename')),

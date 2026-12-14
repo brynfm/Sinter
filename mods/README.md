@@ -83,15 +83,15 @@ in a browser. Claude Code on the web has none. That page is the board; Sinter ha
 2. If you have a handoff, choose **Continue a role** under **Chats and roles** or press **Ctrl+Shift+P**
    and run **Sinter: Continue a Role**. Select the role and check the note. Under **Local jobs**, use
    **Refresh** and follow a job number to the latest record. Select **Handoffs** to return.
-3. Check that the previous writer has paused. Choose **Copy prompt**, then **Claude sessions** or
-   **Codex sidebar** when available. Check the project before pasting into the original chat or a fresh
-   one. These buttons open the tool’s own view. Sinter sends nothing to it.
+3. Check that the previous writer has paused. Choose **Copy prompt**, then **Claude sessions** when
+   available, or open your chat tool’s own panel. Check the project before pasting into the original chat
+   or a fresh one. The button opens Claude Code’s own view. Sinter sends nothing to it.
 4. Choose **Open Workspace** or run **Sinter: Open Workspace** for the project overview. In the sidebar,
    **Owners with work** shows local records with activity. **Other records** includes the rest.
    A record alone cannot tell you whether a chat is running. Keep **Board** in the secondary side bar for
    the coordinator’s saved page.
-5. For the command line, choose **New terminal chat** for Pi, Claude Code, Codex or Antigravity.
-   **Resume in terminal…** opens the picker for Pi, Claude Code or Codex. Check the folder because they may
+5. For the command line, choose **Start a chat in a terminal** for Pi, Claude Code, Codex or Antigravity.
+   **Continue a past chat in a terminal…** opens the picker for Pi, Claude Code or Codex. Check the folder because they may
    list chats from other projects. **Open in this window** lists terminals created here. Select one to
    focus its tab, or use its menu to label or close it. Closing a terminal preserves roles and jobs.
 

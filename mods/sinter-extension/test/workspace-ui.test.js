@@ -17,6 +17,22 @@ test('workspace loads only local host assets with the host nonce', () => {
   assert(!/innerHTML|outerHTML|insertAdjacentHTML|\.href\b|\.src\b|eval\(/.test(source))
 })
 
+test('the header shows the work; tools sit in one foot row; terminal options explain themselves', () => {
+  const part = (start, end) => { const at = html.indexOf(start); return html.slice(at, html.indexOf(end, at)) }
+  const buttons = text => [...text.matchAll(/<button[^>]* id="([^"]+)"/g)].map(m => m[1])
+  assert.deepEqual(buttons(part('<header>', '</header>')), ['project-mark', 'refresh'])
+  const foot = part('aria-label="Workspace tools"', '</div>')
+  assert.match(foot, /<span class="caption">Tools<\/span>/)
+  assert.deepEqual(buttons(foot), ['board', 'terminal', 'machine', 'connections', 'gallery', 'studio', 'starter'])
+  for (const gone of ['go-codex', "'codex')", 'apps.codex']) assert(!html.includes(gone) && !source.includes(gone), gone)
+  assert.match(html, /id="new"[^>]*title="Start a chat in an editor terminal"[^>]*>Start a chat in a terminal</)
+  assert.match(html, /id="resume"[^>]*>Continue a past chat in a terminal…</)
+  const help = part('id="terminal-help"', '</p>')
+  assert.match(help, /class="muted"/)
+  assert(help.endsWith('>These run Claude Code, Codex, Pi or Antigravity in a terminal in this window. ' +
+    "A chat in a tool's own panel is started from that panel. Continuing a past chat does not hand over a role."))
+})
+
 // A small DOM surface for the host contract. No terminal or VS Code activation.
 function client(SinterProjectArt) {
   let now = Date.parse('2026-12-10T14:30:30Z')
@@ -190,8 +206,8 @@ test('empty owners are recoverable and a new note brings an owner back on refres
 
 test('saved roles stay distinct from chat commands and repeated Explorer selections work', () => {
   assert.match(html, />Roles </)
-  assert.match(html, />New terminal chat</)
-  assert.match(html, />Resume in terminal…</)
+  assert.match(html, />Start a chat in a terminal</)
+  assert.match(html, />Continue a past chat in a terminal…</)
   assert.match(html, />Open terminals</)
   const { get, send } = client()
   const state = saved()
@@ -446,10 +462,10 @@ test('session choices stay native without a board and stale terminals cannot foc
 test('handoffs form a separate first view with native chat buttons and no silent launch',()=>{
   const {get,send,messages}=client()
   const state=saved()
-  const handoffs={apps:{claude:true,codex:false},entries:[{slug:'coordinator',label:'Coordinator'},{slug:'dev',label:'Dev'}]}
+  const handoffs={apps:{claude:true},entries:[{slug:'coordinator',label:'Coordinator'},{slug:'dev',label:'Dev'}]}
   send({...state,handoffs})
   assert(!get('handoffs').hidden && get('work-view').hidden && get('terminal-view').hidden)
-  assert(get('copy-brief').disabled && !get('go-claude').hidden && get('go-codex').hidden)
+  assert(get('copy-brief').disabled && !get('go-claude').hidden)
   get('brief-list').children[0].onclick()
   assert.deepEqual(messages.at(-1),{kind:'readBrief',revision:1,slug:'coordinator'})
   const note={slug:'coordinator',text:'# Context\n\nCheck j5 and <img src="unknown">.'}
@@ -480,7 +496,7 @@ test('handoffs form a separate first view with native chat buttons and no silent
 test('empty handoff command explains how to continue without opening a terminal',()=>{
   const {get,send,messages}=client()
   const state=saved()
-  const handoffs={apps:{claude:true,codex:false},entries:[]}
+  const handoffs={apps:{claude:true},entries:[]}
   send({...state,select:'handoffs',handoffs})
   assert(!get('brief-notice').hidden && !get('go-claude').hidden)
   assert.match(get('brief-notice').textContent,/No local role handoffs/)
@@ -495,7 +511,7 @@ test('a handoff heading cannot swallow the next line, and only local open jobs a
   const state=saved()
   const ref='j47'
   state.status.board.jobs.push({key:ref,ref,title:'Check the workspace',source:'Dev',state:'Open',detail:'Review changes'})
-  const handoffs={apps:{claude:false,codex:false},entries:[{slug:'dev',label:'Dev'}],
+  const handoffs={apps:{claude:false},entries:[{slug:'dev',label:'Dev'}],
     active:{slug:'dev',text:'# Dev\nLook at '+ref+' and j9999999.\n## Next\nVerify changes.'}}
   send({...state,handoffs})
   const parts=get('brief-text').children

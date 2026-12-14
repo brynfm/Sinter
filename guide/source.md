@@ -72,10 +72,10 @@ See [Where it runs](../README.md#where-it-runs) for the features and setup steps
 Open the trusted local folder. Without a handoff, use your tool’s session list.
 
 1. Press Ctrl+Shift+P and run “Sinter: Continue a Role”. Choose a role and read its note. If you open a job, select Handoffs to return.
-1. Confirm the previous writer has paused. Choose “Copy prompt”, then “Claude sessions” or “Codex sidebar” when available.
+1. Confirm the previous writer has paused. Choose “Copy prompt”, then “Claude sessions” when available, or open your chat tool’s own panel.
 1. Check the project and paste into the original chat or a fresh one. Permissions stay unchanged.
 
-“Resume in terminal…” opens a command-line picker.
+“Continue a past chat in a terminal…” opens a command-line picker.
 
 ## Installing
 

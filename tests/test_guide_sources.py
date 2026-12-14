@@ -249,6 +249,7 @@ def test_every_guide_section_heading_is_a_real_readme_heading():
 @pytest.mark.parametrize('name', ['README.md', 'mods/README.md', 'guide/source.md'])
 def test_project_guides_distinguish_role_handoffs_from_terminal_pickers(name):
     prose = ' '.join((ROOT / name).read_text(encoding='utf-8').split())
-    for label in ('Sinter: Continue a Role', 'Copy prompt', 'Claude sessions', 'Codex sidebar', 'Resume in terminal'):
+    for label in ('Sinter: Continue a Role', 'Copy prompt', 'Claude sessions', 'Continue a past chat in a terminal'):
         assert label in prose, f'{name} does not explain {label}'
-    assert 'Resume in tool' not in prose
+    for retired in ('Resume in tool', 'Resume in terminal', 'Codex sidebar', 'New terminal chat'):
+        assert retired not in prose, f'{name} still names {retired}'

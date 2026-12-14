@@ -15,6 +15,14 @@ Versions 1.2.0 to 1.10.0 were written up afterwards from the commit history, so 
 - A link to one request opens that request. The list of everything unanswered is shown separately.
 - Requests on the Workspace page and the terminal board say to answer in the asking chat, and the Workspace page opens
   that chat.
+- The Workspace page keeps its tools (Board, Terminal board, Machine, Connections, Images, Theme Studio, New project)
+  in one row at the foot, so the top shows the work.
+- "New Terminal Chat" is now "Start a Chat in a Terminal" and "Resume in Terminal…" is "Continue a Past Chat in a
+  Terminal…", with a line of help on the page.
+
+### Removed
+
+- The "Show Codex Sidebar" command and its buttons.
 
 ## 1.10.0 (2026-12-14, reconstructed)
 

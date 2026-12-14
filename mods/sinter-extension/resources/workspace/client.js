@@ -161,7 +161,6 @@
     if (!$('go-' + tool).hidden) host.postMessage({ kind: 'nativeView', tool, revision })
   }
   $('go-claude').onclick = () => showNative('claude')
-  $('go-codex').onclick = () => showNative('codex')
   roleList.onkeydown = e => {
     const items = [...roleList.children], i = items.indexOf(e.target)
     const target = { ArrowUp: i-1, ArrowDown: i+1, Home: 0, End: items.length - 1 }[e.key]
@@ -204,10 +203,9 @@
     const active = selected && value.active
     const first = !hasNotes || changedFolder
     hasNotes = !!entries.length
-    $('resume-nav').hidden = !hasNotes && !value?.apps.claude && !value?.apps.codex
+    $('resume-nav').hidden = !hasNotes && !value?.apps.claude
     $('destinations').hidden = !hasNotes
     $('go-claude').hidden = !value?.apps.claude
-    $('go-codex').hidden = !value?.apps.codex
     const empty = !hasNotes && data.select === 'handoffs' && value
     $('brief-notice').textContent = value?.notice || (empty
       ? 'No local role handoffs in this folder. Use your chat tool to find an existing chat, or refresh after adding notes.'

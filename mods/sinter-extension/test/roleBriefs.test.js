@@ -104,15 +104,15 @@ function fake(){
     commands:{executeCommand:async (...args)=>called.push(args)}}
   return {v,called,features}
 }
-test('the two graphical routes only show a native list with no user or project arguments',async()=>{
+test('the one graphical route only shows the Claude list with no user or project arguments',async()=>{
   const {v,called,features}=fake()
-  assert.deepEqual(providers(v),{claude:true,codex:true})
-  for(const provider of ['claude','codex']) await openNative(v,provider)
-  assert.deepEqual(called,[['workbench.view.extension.claude-sessions-sidebar'],['chatgpt.openSidebar']])
+  assert.deepEqual(providers(v),{claude:true})
+  await openNative(v,'claude')
+  for(const target of ['codex','send','pi','claude-vscode.newConversation','__proto__']) await assert.rejects(openNative(v,target))
+  assert.deepEqual(called,[['workbench.view.extension.claude-sessions-sidebar']])
   delete features['anthropic.claude-code']
-  features['openai.chatgpt']={commands:[{command:'chatgpt.addToThread'}]}
-  assert.deepEqual(providers(v),{claude:false,codex:false})
-  for(const target of ['claude','codex','send','pi','claude-vscode.newConversation','__proto__']) await assert.rejects(openNative(v,target))
-  assert.equal(called.length,2)
-  assert.deepEqual(providers({}),{claude:false,codex:false})
+  assert.deepEqual(providers(v),{claude:false})
+  await assert.rejects(openNative(v,'claude'))
+  assert.equal(called.length,1)
+  assert.deepEqual(providers({}),{claude:false})
 })

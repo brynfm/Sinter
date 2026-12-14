@@ -13,7 +13,7 @@ const locations = ['temp/sinter-resume', 'Saved/SinterResume']
 const reserved = /(?:^|-)(?:readme|index|summary|manifest|private|history|secret\w*|cred\w*|auth\w*|login|key\w*|token\w*|pass\w*|account\w*|cookie\w*|env|con|prn|aux|nul|com\d|lpt\d)(?:-|$)/
 const initials = new Set(['3d', 'ui', 'pm', 'qa', 'vfx', 'fx', 'ux', 'ai', 'it'])
 type Brief = { slug: string; label: string; relative: string; root: string; key: string }
-type Native = { claude: boolean; codex: boolean }
+type Native = { claude: boolean }
 
 function requireMatch(ok: unknown): asserts ok {
   if (!ok) throw new Error('Review this project and refresh its handoffs.')
@@ -111,16 +111,12 @@ function resumePrompt(bound: Folder, row: Brief): string {
 }
 
 function providers(v: typeof vs): Native {
-  const found = { claude: false, codex: false }
+  const found = { claude: false }
   try {
     const claude = v.extensions.getExtension('anthropic.claude-code')
     const views = claude?.packageJSON?.contributes?.views?.['claude-sessions-sidebar']
     found.claude = claude?.id === 'anthropic.claude-code' && Array.isArray(views) &&
       views.some(item => item?.id === 'claudeVSCodeSessionsList')
-    const codex = v.extensions.getExtension('openai.chatgpt')
-    const commands = codex?.packageJSON?.contributes?.commands
-    found.codex = codex?.id === 'openai.chatgpt' && Array.isArray(commands) &&
-      commands.some(item => item?.command === 'chatgpt.openSidebar')
   } catch { /* No native extension in this host. */ }
   return found
 }
@@ -129,8 +125,6 @@ async function openNative(v: typeof vs, tool: unknown): Promise<void> {
   const installed = providers(v)
   if (tool === 'claude' && installed.claude) {
     await v.commands.executeCommand('workbench.view.extension.claude-sessions-sidebar')
-  } else if (tool === 'codex' && installed.codex) {
-    await v.commands.executeCommand('chatgpt.openSidebar')
   } else throw new Error('Native view unavailable.')
 }
 

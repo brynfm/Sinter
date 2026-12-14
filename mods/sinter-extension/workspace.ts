@@ -107,8 +107,8 @@ function tree(board: Snapshot | null, live: Live[], error: string, owners?: Owne
   const database = !!owners
   const items: Entry[] = [
     { id: 'home', label: 'Open Workspace', icon: 'layout', action: 'open' },
-    { id: 'new', label: 'New terminal chat', icon: 'add', action: 'new' },
-    { id: 'resume', label: 'Resume in terminal…', icon: 'history', action: 'resume' },
+    { id: 'new', label: 'Start a chat in a terminal', icon: 'add', action: 'new' },
+    { id: 'resume', label: 'Continue a past chat in a terminal…', icon: 'history', action: 'resume' },
     { id: 'studio', label: 'Theme Studio', icon: 'symbol-color', action: 'studio' },
   ]
   if (live.length) items.push({
@@ -322,7 +322,6 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
         children: handoffs.map(brief => ({id: 'brief-' + brief.slug, label: brief.label, icon: 'note', brief})),
       })
       if (apps.claude) links.push({ id: 'claude', label: 'Claude sessions', icon: 'comment-discussion', action: 'claude' })
-      if (apps.codex) links.push({ id: 'codex', label: 'Codex sidebar', icon: 'comment-discussion', action: 'codex' })
       roots.splice(1, 0, ...links)
       if (handoffs.length) for (const root of roots) if (root.id === 'jobs' || root.id === 'sessions') root.expanded = false
     }
@@ -471,7 +470,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
         return
       }
       const choice = await v.window.showQuickPick(choices, {
-        title: (resume ? 'Resume in terminal' : 'New terminal chat') + ' · ' + display(bound.root),
+        title: (resume ? 'Continue a past chat in a terminal' : 'Start a chat in a terminal') + ' · ' + display(bound.root),
         placeHolder: resume
           ? 'Choose a tool, then select the chat in its terminal. Check the project. Role ownership stays unchanged.'
           : 'Choose a tool to start in this folder. Joining a Sinter role is separate.',
@@ -605,7 +604,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
   }
 
   async function nativeView(tool: unknown): Promise<void> {
-    if (!current(folder) || !status || pending || (tool !== 'claude' && tool !== 'codex')) return
+    if (!current(folder) || !status || pending || tool !== 'claude') return
     try { await briefs.openNative(v, tool) } catch {
       if (!closed) void v.window.showWarningMessage('Cannot show that view. Check the extension in this VS Code profile.')
     }
@@ -746,7 +745,6 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     if (await ready()) open('handoffs')
   })
   register('claude', async () => { if (await ready()) await nativeView('claude') })
-  register('codex', async () => { if (await ready()) await nativeView('codex') })
   register('new', () => choose(false))
   register('resume', () => choose(true))
   register('refresh', () => refresh())
