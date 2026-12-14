@@ -572,3 +572,30 @@ def test_former_holder_refused_on_grant_and_day(tmp_path, monkeypatch):
         assert str(refused.value).startswith(f'coordinator is held by {guns}')
     with _writing(found) as conn:
         assert store.read_coordinator(conn).get('day') is None and roles.binding(conn, 'coordinator') == before
+
+
+@pytest.mark.parametrize('state', ['held by codex', 'vacant', 'reserved for another', 'no binding'])
+def test_owner_takeover_to_a_claude_member_in_any_state(folder, tmp_path, monkeypatch, capsys, state):
+    """T4-M5 (brief: the seat to --to in any state; a Claude member -> fence_hash NULL, no token): member 2 (acme-b,
+    SID_B) gets the seat from a Codex holder with a token, vacant, reserved for member 1, or no binding at all."""
+    rows = ((1, 'claude'), (2, 'claude'), (CODEX_MEMBER, 'codex'))
+    if state == 'no binding':
+        with _writing(folder) as conn:
+            for member_id, row, harness in (('1', 1, 'claude'), ('2', 2, 'claude'), (CODEX_MEMBER, None, 'codex')):
+                roles.add_member(conn, roles.Member('coordinator', member_id, row, harness, None, None, 'x',
+                                                    '2026-12-14T10:00', 'session', None))
+    else:
+        seat(folder, holder=CODEX_MEMBER if state == 'held by codex' else None, member_rows=rows,
+             fence='old-token' if state == 'held by codex' else None,
+             reserved='1' if state == 'reserved for another' else None)
+    before = holder(folder)
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: [identity.Proc(10, 1, 'pwsh.exe', 5, '')])
+    monkeypatch.setattr(identity, 'open_console', lambda: Console())
+    assert run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', '2', sid=None) == 0
+    now = holder(folder)
+    assert (now.holder, now.fence_hash, now.reserved_for) == ('2', None, None)
+    assert now.revision == (before.revision + 1 if before else 1)
+    assert capsys.readouterr().out.strip() == f'coordinator moved to 2 (claude), revision {now.revision}'  # no token
+    assert log_details(folder)[-1] == ('takeover', '2', {'from': before.holder if before else None, 'to': '2'})
+    with _writing(folder) as conn:
+        assert store.read_coordinator(conn)['holder'] == SID_B  # the mirror names the Claude holder
