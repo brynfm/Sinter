@@ -79,13 +79,13 @@ def _conversations(conn: sqlite3.Connection, rows: tuple[int, ...]) -> set[str]:
     return found
 
 
-def _legacy(conn: sqlite3.Connection | None) -> Coordinator | None:
+def _legacy(conn: store.Connection | None) -> Coordinator | None:
     """No binding yet: coordinator.data's holder counts as the seat's (spec D3)."""
     import sessions_coordination
     return sessions_coordination._coordinator_from(store.read_coordinator(conn)) if conn is not None else None
 
 
-def _mirror(conn: sqlite3.Connection, name: str, stamp: str) -> None:
+def _mirror(conn: store.Connection, name: str, stamp: str) -> None:
     """The coordinator record rewritten from what is stored (day, grants, queue kept), never rebuilt from None; the
     holder fields come from the binding (store.write_coordinator, spec D6)."""
     if name == roles.COORDINATOR:
