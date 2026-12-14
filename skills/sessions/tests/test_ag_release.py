@@ -169,6 +169,21 @@ def test_release_moves_jobs_and_grant(board, tmp_path, capsys):
     assert [row for row in sessions_day._working(coordinator, found, None, NOW) if row.session_id == ROW_A] == []
 
 
+def test_release_removes_the_rows_pending_plan_items(board, tmp_path, capsys):
+    """Ledger M-T14-1 (ruling: remove): a pending plan item of the released row names jobs it no longer owns: removed,
+    said as a taken-back grant's items are; another session's item stays."""
+    number = ag_job(board, 'Test the gun')
+    item = {'id': 'p1', 'sessionId': ROW_A, 'name': NAME, 'count': 1, 'tasks': f'j{number}', 'state': 'pending',
+            'at': STAMP, 'pid': None, 'procStart': None}
+    kept = {**item, 'id': 'p2', 'sessionId': SID_A, 'name': 'guns', 'tasks': 'Fit the gun'}
+    coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY, grants={}, plan=[item, kept], planLast=2)
+    capsys.readouterr()
+    assert release(tmp_path) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[1:] == [f'p1 (j{number}) removed from the plan: `plan add` to resume.']
+    assert [each['id'] for each in sessions.load_coordinator(board).data['plan']] == ['p2']
+
+
 @pytest.mark.parametrize('task', ['Fit the gun', 'j{id}'])
 def test_release_refuses_running_job(board, tmp_path, capsys, task):
     number = ag_job(board, 'Fit the gun')

@@ -520,10 +520,12 @@ class TakenBack:
     gone: set[str]
 
 
-def _take_back(coordinator: Coordinator, directory: Directory, row: Row | Who, now: datetime) -> TakenBack:
+def _take_back(coordinator: Coordinator, directory: Directory, row: Row | Who, now: datetime,
+               pending: bool = False) -> TakenBack:
     """A session's grant taken back (grant --count 0, park, plan drop). Its granted plan items go with it (j55 D3):
     done when their jobs are closed (advance's sync rule), else removed, so no advance grants them again once the
-    hand release lapses. No write, no print."""
+    hand release lapses. `pending` (external release, ledger M-T14-1): its pending items too, their jobs moving away.
+    No write, no print."""
     running = next((other for other in [*directory.running, *outside_stand_ins(directory)]
                     if other.session_id == row.session_id), None)
     name = row.name or row.session_id[:8]
@@ -539,7 +541,7 @@ def _take_back(coordinator: Coordinator, directory: Directory, row: Row | Who, n
     left = clearance(current, file.starts if file is not None else ())
     ids = _ids_of(directory, row.session_id)
     items = plan_items(coordinator.data)
-    taken = [item for item in items if item['state'] == 'granted' and (
+    taken = [item for item in items if (item['state'] == 'granted' or (pending and item['state'] == 'pending')) and (
         item['sessionId'] in ids or (running is not None and _item_row(item, directory) is running))]
     changes: dict = {'grants': grants, 'released': released}
     if not taken:
