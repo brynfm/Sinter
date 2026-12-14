@@ -15,9 +15,11 @@ CLAUDE_RULE = 'claude_rule'
 HANDOFF_RULE = 'handoff_rule'
 HIGH_WATER_RULE = 'high_water_rule'
 HIGH_WATER_EDIT = 'Edit({high_water_rule}/**)'
-WINDOWS_DENIES = ('Read({high_water_rule}/**)', 'Edit(**/.claude/privacy.json)', 'Edit(**/.sinter-project)')
+GUARD_PATHS_EDIT = 'Edit({claude_rule}/sinter/guard-paths.json)'  # G12's list, out of the file tools' reach
+# `//**/` = anywhere on disk; bare `**/` matches below the session's folder only (review 12-14 F1). Windows: R18.
+WINDOWS_DENIES = ('Read({high_water_rule}/**)', 'Edit(//**/.claude/privacy.json)', 'Edit(//**/.sinter-project)')
 RULE_LINES = (RUN_FOLDER_DENY, 'Read({claude_rule}/.credentials.json)', 'Read({claude_rule}/history*)',
-              'Read({handoff_rule}/**)', HIGH_WATER_EDIT, WINDOWS_DENIES[0])
+              'Read({handoff_rule}/**)', HIGH_WATER_EDIT, GUARD_PATHS_EDIT, WINDOWS_DENIES[0])
 
 
 def _profile_dir() -> Path:

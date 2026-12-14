@@ -165,7 +165,7 @@ A files-only list (`cloud`) writes `CLAUDE.md`, skills, agents and `sinter/insta
 
 ### Settings
 
-`{claude}` and `{sinter}` are the Claude config and Sinter folders. The rules use `{pi_state_rule}` for Pi state, `{handoff_rule}` for Pi handoffs and `{high_water_rule}` for OS-backed high-water records. Install uses `~/...` under the home folder and `//...` elsewhere.
+`{claude}` and `{sinter}` are the Claude config and Sinter folders. The rules use `{pi_state_rule}` for Pi state, `{handoff_rule}` for Pi handoffs, `{high_water_rule}` for OS-backed high-water records and `{claude_rule}` for the Claude config folder. Install uses `~/...` under the home folder and `//...` elsewhere.
 
 | Key | Value | Lists | Why |
 |---|---|---|---|
@@ -178,8 +178,8 @@ A files-only list (`cloud`) writes `CLAUDE.md`, skills, agents and `sinter/insta
 | `modelSettings` | `autoCompactWindow` 400000 for opus, fable, sonnet, haiku | all but `cloud` | the conversation size at which a session compacts, per model |
 | `outputStyle` | `"Concise"` | all but `cloud` | shorter answers, so fewer output tokens |
 | `permissions.additionalDirectories` | `["{claude}"]` | `linux-sandbox`, `linux` | sessions may edit the Claude config folder, where handoff notes and Sinter's state live |
-| `permissions.deny` | `["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)", "Read({pi_state_rule}/private/**)", "Read(~/.pi/agent/sessions/**)", "Read({handoff_rule}/**)", "Edit({high_water_rule}/**)"]` | `linux-sandbox`, `linux`, `macos` | protect login files, prompt history, Pi sessions, private runs, handoffs and high-water records. Windows also denies high-water reads and edits to privacy metadata |
-| `permissions.deny` | `["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)", "Read({pi_state_rule}/private/**)", "Read(~/.pi/agent/sessions/**)", "Read({handoff_rule}/**)", "Edit({high_water_rule}/**)", "Read({high_water_rule}/**)", "Edit(**/.claude/privacy.json)", "Edit(**/.sinter-project)"]` | `windows` | protect login files, prompt history, Pi sessions, private runs, handoffs and high-water records. Windows also denies high-water reads and edits to privacy metadata |
+| `permissions.deny` | `["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)", "Read({pi_state_rule}/private/**)", "Read(~/.pi/agent/sessions/**)", "Read({handoff_rule}/**)", "Edit({high_water_rule}/**)", "Edit({claude_rule}/sinter/guard-paths.json)"]` | `linux-sandbox`, `linux`, `macos` | protect login files, prompt history, Pi sessions, private runs, handoffs, high-water records and the guard's path list. Windows also denies high-water reads and edits to privacy metadata |
+| `permissions.deny` | `["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)", "Read({pi_state_rule}/private/**)", "Read(~/.pi/agent/sessions/**)", "Read({handoff_rule}/**)", "Edit({high_water_rule}/**)", "Edit({claude_rule}/sinter/guard-paths.json)", "Read({high_water_rule}/**)", "Edit(//**/.claude/privacy.json)", "Edit(//**/.sinter-project)"]` | `windows` | protect login files, prompt history, Pi sessions, private runs, handoffs, high-water records and the guard's path list. Windows also denies high-water reads and edits to privacy metadata |
 
 ### Hooks
 

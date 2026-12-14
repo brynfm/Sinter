@@ -50,7 +50,8 @@
         "Read({pi_state_rule}/private/**)",
         "Read(~/.pi/agent/sessions/**)",
         "Read({handoff_rule}/**)",
-        "Edit({high_water_rule}/**)"
+        "Edit({high_water_rule}/**)",
+        "Edit({claude_rule}/sinter/guard-paths.json)"
       ]
     },
     "enabledPlugins": {

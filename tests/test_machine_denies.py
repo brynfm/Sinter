@@ -11,8 +11,10 @@ from sinterlib import admin_kit, placeholders as p, publish_checks
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMON = ['Read(~/.claude/.credentials.json)', 'Read(~/.claude/history*)', 'Read({pi_state_rule}/private/**)',
-          'Read(~/.pi/agent/sessions/**)', 'Read({handoff_rule}/**)', 'Edit({high_water_rule}/**)']
-WINDOWS = ['Read({high_water_rule}/**)', 'Edit(**/.claude/privacy.json)', 'Edit(**/.sinter-project)']
+          'Read(~/.pi/agent/sessions/**)', 'Read({handoff_rule}/**)', 'Edit({high_water_rule}/**)',
+          'Edit({claude_rule}/sinter/guard-paths.json)']  # G12's list: the file tools may not rewrite it (review F2)
+# `//**/` = anywhere on disk; a bare `**/` is relative to the session's folder (review F1). Windows only: plan R18.
+WINDOWS = ['Read({high_water_rule}/**)', 'Edit(//**/.claude/privacy.json)', 'Edit(//**/.sinter-project)']
 
 
 @pytest.mark.parametrize('system', ['windows', 'linux', 'linux-sandbox', 'macos', 'cloud'])
@@ -23,7 +25,8 @@ def test_machine_denies_exact_strings(system):
         return
     lines = kind['settings']['permissions']['deny']
     assert lines == COMMON + (WINDOWS if system == 'windows' else [])
-    values = {'pi_state_rule': '~/pi', 'handoff_rule': '//other/handoffs', 'high_water_rule': '~/high'}
+    values = {'pi_state_rule': '~/pi', 'handoff_rule': '//other/handoffs', 'high_water_rule': '~/high',
+              'claude_rule': '//d/config'}
     assert p.unexpand(p.expand(lines, values), values) == lines
     assert not set(p.PATH_PLACEHOLDERS).intersection(values)
 
@@ -35,7 +38,18 @@ def test_kit_defaults(system):
     assert f'Edit({root}/sinter/high-water/**)' in result
     assert (f'Read({root}/sinter/high-water/**)' in result) == (system == 'windows')
     assert 'Read(~/.claude/sinter/pi-handoffs/**)' in result
+    assert 'Edit(~/.claude/sinter/guard-paths.json)' in result
     assert not any('{' in line for line in result)
+
+
+@pytest.mark.parametrize('system', ['windows', 'linux', 'linux-sandbox', 'macos'])
+def test_guard_list_deny_follows_a_moved_config_folder(system, tmp_path):
+    kind = json.loads((ROOT / 'machines' / f'{system}.json').read_text(encoding='utf-8'))
+    home, claude = tmp_path / 'home', tmp_path / 'elsewhere' / 'config'
+    values = p.rule_values(kind, claude, {'HOME': str(home), 'USERPROFILE': str(home)})
+    expected = f"Edit({p.rule_form(claude, home)}/sinter/guard-paths.json)"
+    assert expected in p.expand(kind['settings']['permissions']['deny'], values)
+    assert not expected.startswith('Edit(~')
 
 
 @pytest.mark.parametrize('platform', ['win32', 'linux'])

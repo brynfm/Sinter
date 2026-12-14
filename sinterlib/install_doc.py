@@ -27,8 +27,8 @@ REASONS = {
     'permissions.allow': 'sessions write their handoff notes without a prompt',
     'permissions.additionalDirectories': 'sessions may edit the Claude config folder, where handoff notes and '
                                          "Sinter's state live",
-    'permissions.deny': 'protect login files, prompt history, Pi sessions, private runs, handoffs and high-water records. '
-                        'Windows also denies high-water reads and edits to privacy metadata',
+    'permissions.deny': 'protect login files, prompt history, Pi sessions, private runs, handoffs, high-water records '
+                        "and the guard's path list. Windows also denies high-water reads and edits to privacy metadata",
     'modelSettings': 'the conversation size at which a session compacts, per model',
     'outputStyle': 'shorter answers, so fewer output tokens',
     'skillOverrides': 'off: a skill another installed skill duplicates; name-only: a skill used now and then, listed '
@@ -155,8 +155,8 @@ def _files(sinter: Path, lists: dict) -> list[str]:
 def _settings(shared: dict, lists: dict) -> list[str]:
     out = ['', '### Settings', '',
            '`{claude}` and `{sinter}` are the Claude config and Sinter folders. The rules use `{pi_state_rule}` '
-           'for Pi state, `{handoff_rule}` for Pi handoffs and `{high_water_rule}` for OS-backed high-water '
-           'records. Install uses `~/...` under the home folder and `//...` elsewhere.',
+           'for Pi state, `{handoff_rule}` for Pi handoffs, `{high_water_rule}` for OS-backed high-water '
+           'records and `{claude_rule}` for the Claude config folder. Install uses `~/...` under the home folder and `//...` elsewhere.',
            '',
            '| Key | Value | Lists | Why |', '|---|---|---|---|']
     seen: dict = {}
