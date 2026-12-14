@@ -1,4 +1,4 @@
-"""Read the local schema-20 or schema-21 queue. Never combine it with published board rows.
+"""Read the local schema-20, 21 or 22 queue. Never combine it with published board rows.
 
 The caller must keep an independently approved binding outside the checkout.
 Neither schema has authenticated project identity. A cwd is only a consistency
@@ -96,7 +96,7 @@ def _flag(value):
     return bool(value)
 
 
-SCHEMAS = (20, 21)  # store versions read; board_schema_test.py holds it to the skill's
+SCHEMAS = (20, 21, 22)  # store versions read; board_schema_test.py holds it to the skill's
 
 
 def _schema(db):
@@ -105,7 +105,7 @@ def _schema(db):
     tables = {name: kind for schema, name, kind, *_ in db.execute("PRAGMA table_list") if schema == "main"}
     if version == 20:
         _require(not any(name.lower() in _QUEUE for name in tables))
-    for table in _TABLES.union(_QUEUE if version == 21 else ()):
+    for table in _TABLES.union(_QUEUE if version >= 21 else ()):
         _require(tables.get(table) == "table")
         columns = db.execute(f"PRAGMA table_xinfo({table})").fetchall()
         _require(columns and all(row[6] == 0 for row in columns))
@@ -133,7 +133,7 @@ def _project(db, root, pin, links, titles, version):
                     "Session")
         sessions[key] = dict(id=f"{pin}:{key}", name=name, asks=[], unverified=True, present=_flag(present))
     _require(matched)
-    if version == 21:
+    if version >= 21:
         # sessions_notes_store.unread_count, grouped by the durable session key.
         # Unread notes are neither work nor requests. Triage needs live coordinator state.
         for owner, count in _rows(db, """

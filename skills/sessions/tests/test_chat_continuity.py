@@ -24,7 +24,7 @@ def test_empty_chat_with_same_role(tmp_path, monkeypatch, capsys, privacy_git, r
 
     def identity():
         with sessions._reading(root) as db:
-            assert db.execute('PRAGMA user_version').fetchone()[0] == 21
+            assert db.execute('PRAGMA user_version').fetchone()[0] == sessions.store.SCHEMA_VERSION
             return [(r['id'], r['conversation_id']) for r in db.execute(
                 'SELECT id, conversation_id FROM sessions WHERE has_file=1 ORDER BY id')]
 

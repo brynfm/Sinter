@@ -72,7 +72,7 @@ def test_upgrade_20_to_21_keeps_every_job_and_history_row(tmp_path):
     finally:
         old.close()
     with sessions._writing(project(tmp_path)) as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION == 21
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION == 22
         assert [tuple(found) for found in conn.execute('SELECT * FROM jobs ORDER BY id')] == jobs
         assert [tuple(found) for found in conn.execute('SELECT rowid, * FROM job_history ORDER BY rowid')] == history
         upgraded = schema_of(conn)
@@ -88,7 +88,7 @@ def test_upgrade_20_to_21_keeps_every_job_and_history_row(tmp_path):
     assert set(NEW_TABLES) <= set(upgraded)
 
 
-@pytest.mark.parametrize('version', [20, 21], ids=['upgrade', 'fresh'])
+@pytest.mark.parametrize('version', [20, store.SCHEMA_VERSION], ids=['upgrade', 'fresh'])
 def test_pending_answer_and_relay_history_survive_queue_writes(tmp_path, version):
     root = project(tmp_path)
     with sessions._writing(root) as conn:
@@ -109,7 +109,7 @@ def test_pending_answer_and_relay_history_survive_queue_writes(tmp_path, version
         assert relay.record_relayed(conn, SID_A, Ask(**pending), 'Blue', LATER, SID_C) == ('', False)
 
     def check(conn):
-        assert store.version(conn) == 21
+        assert store.version(conn) == store.SCHEMA_VERSION
         [record] = store.read_sessions(conn)
         assert record['sessionId'] == SID_A and record['askLast'] == 7
         assert record['asks'] == [dict(pending, answer='Blue', answeredAt=LATER)]

@@ -21,6 +21,11 @@ def write_coordinator(conn: Connection, data: Mapping, stamp: str, changed: Iter
     orphan key _tidied_queue leaves out comes back at each read). A queue key or holder no session could have is
     skipped, as sessions.py's reader skips it. `added`: ids the command gives new items; one a job already has
     (another writer took it) -> ValueError before any write, never a silent skip of the command's item."""
+    import sessions_role_store  # lazy: it imports sessions_store, which loads this module
+    fields = sessions_role_store.mirror_fields(conn)  # j508 D6: a coordinator binding sets the holder fields
+    if fields is not None:
+        data = {**{name: value for name, value in data.items() if name not in sessions_role_store.MIRROR_KEYS},
+                **fields}
     stored = {name: value for name, value in data.items() if name != 'queue'}
     raw = data.get('queue')
     queue = raw if isinstance(raw, Mapping) else {}

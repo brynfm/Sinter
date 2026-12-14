@@ -23,7 +23,7 @@ from typing import Any, Protocol
 import sessions_next as next_lines
 
 DB_NAME = 'sessions.db'
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
 BUSY_SECONDS = 5  # how long a statement waits on another process's write before it gives up (spec J8)
 BACKUPS_KEPT = 7
 CONVERSATION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')  # a queue key the coordinator could have written
@@ -387,6 +387,12 @@ def _notes_tables(conn: Connection) -> None:
     sessions_notes_store.create_tables(conn)
 
 
+def _role_tables(conn: Connection) -> None:
+    """Schema 22 (j508): role_members, role_bindings, role_notes, role_log; DDL and rows in sessions_role_store."""
+    import sessions_role_store  # lazy: it imports this module
+    sessions_role_store.create_tables(conn)
+
+
 # Steps taking version N to N + 1, in order: SQL text, or a callable taking the connection.
 UPGRADES: dict[int, tuple[str | Callable[[Connection], None], ...]] = {
     1: (_USAGE,), 2: (*_JOB_STAGES, *_JOB_STAGES_FILL), 3: (_rebuild_jobs, _list_status_lines), 4: _PROJECTS,
@@ -394,7 +400,7 @@ UPGRADES: dict[int, tuple[str | Callable[[Connection], None], ...]] = {
     11: _JOB_FACTS, 12: (_per_job_blocks,), 13: (_decisions,), 14: (_key_flag,), 15: (_ask_log,),
     16: (_rebuild_jobs_v17, *_INBOX), 17: _MERGES, 18: (_opened_columns,),
     # 19 -> 20 adds the opened columns again where missing: a database the j377 branch made at its own 19 lacks them
-    19: (_opened_columns, *_RELAYED_ANSWERS), 20: (_notes_tables,)}
+    19: (_opened_columns, *_RELAYED_ANSWERS), 20: (_notes_tables,), 21: (_role_tables,)}
 
 
 class StoreError(Exception):
@@ -557,6 +563,7 @@ def create(conn: Connection) -> None:
             conn.execute(statement)
         _opened_columns(conn)
         _notes_tables(conn)
+        _role_tables(conn)
         conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
 
 
@@ -865,6 +872,8 @@ def _merge(conn: Connection, gone: int, into: int, stamp: str, carried_asks: Map
     _opened().repoint_parents(conn, gone, into)  # j404: its children follow; its parent and state carry over
     import sessions_notes_store  # lazy: it imports this module
     sessions_notes_store.repoint_sessions(conn, gone, into)  # j478: notes, link writers, refused rows name `into`
+    import sessions_role_store  # lazy: it imports this module
+    sessions_role_store.repoint(conn, gone, into, stamp)  # j508: members, seats, notes, log name `into`
     conn.execute('DELETE FROM sessions WHERE id = ?', (gone,))
 
 

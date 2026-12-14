@@ -33,7 +33,8 @@ _REFERENCES = (
     ('relayed_answers', 'recorder', '1'),  # IN (marks) skips a NULL recorder
     # j478 schema 21: every sessions key (sessions_notes_store._SESSION_KEYS); rows never close
     ('notes', 'owner', '1'), ('notes', 'origin_from', '1'), ('notes', 'read_by', '1'), ('job_links', 'by', '1'),
-    ('refused', 'target', '1'), ('refused', 'sender', '1'))
+    ('refused', 'target', '1'), ('refused', 'sender', '1'),
+    ('role_members', 'session_row', '1'))  # j508 schema 22: the role tables' one integer key
 
 
 @dataclass(frozen=True)
