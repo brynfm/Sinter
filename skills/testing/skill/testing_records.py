@@ -30,6 +30,7 @@ SLOWER_RATIO = 1.5                 # SLOWER: > 1.5 x the median of the last 10 e
 SLOWER_HISTORY = 10
 SLOWER_MINIMUM = 5
 SLOWER_FLOOR_SECONDS = 1.0         # and at least this past it: a ratio on milliseconds is noise
+PROCESS_RATIO, PROCESS_EXTRA = 1.5, 50  # MORE PROCESSES: past the ratio and this many above the median
 LOAD_CPU_PERCENT = 60              # a run started at this machine CPU or more: its time says nothing of the tests
 CLOCK_SKEW = timedelta(minutes=5)  # a record further ahead than this (the clock went back) is never reused
 FLAG_ACTION = '-> testing role, check mode'
@@ -231,6 +232,8 @@ def _status_from(records: Sequence[Mapping[str, Any]], config: Config | None, ro
         sorted({record['target'] for _, record in runs if record['target'] != 'full'})
     targets: dict[str, Any] = {}
     slower: list[str] = []
+    over_processes: list[str] = []
+    more_processes: list[str] = []
     for name in names:
         own = [(moment, record) for moment, record in runs if record['target'] == name]
         passed = [(moment, record) for moment, record in own if record.get('passed') is True]
@@ -242,6 +245,29 @@ def _status_from(records: Sequence[Mapping[str, Any]], config: Config | None, ro
             last = {'time': stamp(moment), 'seconds': _number(record['seconds']) or 0.0,
                     'passed': record.get('passed') is True, **_line_facts(record)}
         over_budget(name, own, budget)
+        allowed = config.target(name).budget_processes if config is not None else None
+        for index, (moment, record) in enumerate(own):
+            last_one = index == len(own) - 1
+            count = _number(record.get('processes'))
+            if count is None or not (last_one or unseen(moment)):
+                continue
+            if allowed is not None:
+                if count <= allowed:
+                    continue
+                flag, names, bound = 'over processes', over_processes, {'limit_processes': allowed}
+            else:
+                earlier = [found for _, past in own[:index] if past.get('passed') is True
+                           if (found := _number(past.get('processes'))) is not None][-SLOWER_HISTORY:]
+                median = statistics.median(earlier) if len(earlier) >= SLOWER_MINIMUM else None
+                if record.get('passed') is not True or median is None \
+                        or count <= PROCESS_RATIO * median or count - median < PROCESS_EXTRA:
+                    continue
+                flag, names, bound = 'more processes', more_processes, {'median_processes': median}
+            if last_one:
+                names.append(name)
+            if unseen(moment):  # judged under load too: a count does not move with it
+                spikes.append({'target': name, 'flag': flag, 'time': stamp(moment), 'processes': count, **bound})
+                raised.append(moment)
         recent = [_number(record['seconds']) or 0.0 for _, record in passed[-SLOWER_HISTORY:]]
         targets[name] = {'last': last, 'median_seconds': round(statistics.median(recent), 3) if recent else None,
                          'budget_seconds': budget}
@@ -272,7 +298,8 @@ def _status_from(records: Sequence[Mapping[str, Any]], config: Config | None, ro
     return {'version': 1, 'root': Path(os.path.abspath(root)).as_posix(), 'updated': stamp(now),
             'budget_minutes': config.full.budget_minutes if config is not None else None, 'last_full': last_full,
             'checked': stamp(checked) if checked is not None else None, 'targets': targets,
-            'flags': {'over_budget': over, 'slower': slower, 'fell_back': len(forced), 'fell_back_top': top,
+            'flags': {'over_budget': over, 'slower': slower, 'over_processes': over_processes,
+                      'more_processes': more_processes, 'fell_back': len(forced), 'fell_back_top': top,
                       'check_due': due, 'spikes': spikes}}
 
 
@@ -445,6 +472,12 @@ SHOWN_SPIKES = 3  # CHECK DUE names the newest three spikes; status.json keeps t
 def _spike_text(spike: Any) -> str:
     """`a over budget 2026-10-28 (40.5 s > 10 s, CPU 92%)`, `b slower 2026-10-27 (16.0 s > 1.5 x median 10.0 s)`."""
     spike = spike if isinstance(spike, dict) else {}
+    head = f'{spike.get("target")} {spike.get("flag")} {str(spike.get("time"))[:10]}'
+    count, allowed = _number(spike.get('processes')), _number(spike.get('limit_processes'))
+    if count is not None:
+        most = f'{allowed:g}' if allowed is not None \
+            else f'{PROCESS_RATIO:g} x median {_number(spike.get("median_processes")) or 0:g}'
+        return f'{head} ({count:g} processes > {most})'
     limit, median = _number(spike.get('limit_seconds')), _number(spike.get('median_seconds'))
     if spike.get('flag') == 'slower' and median is not None:
         bound = f'{SLOWER_RATIO:g} x median {_seconds_text(median)}'
@@ -454,13 +487,13 @@ def _spike_text(spike: Any) -> str:
         bound = f'{limit:g} s' if limit is not None else '?'
     cpu = _number(spike.get('cpu_percent'))
     load = f', CPU {cpu:.0f}%' if cpu is not None else ''
-    return f'{spike.get("target")} {spike.get("flag")} {str(spike.get("time"))[:10]} ' \
-           f'({_seconds_text(spike.get("seconds"))} > {bound}{load})'
+    return f'{head} ({_seconds_text(spike.get("seconds"))} > {bound}{load})'
 
 
 def _flag_texts(flags: Any) -> list[str]:
     flags = flags if isinstance(flags, dict) else {}
-    named = [(word, name) for word, key in (('OVER BUDGET', 'over_budget'), ('SLOWER', 'slower'))
+    named = [(word, name) for word, key in (('OVER BUDGET', 'over_budget'), ('SLOWER', 'slower'),
+                                            ('OVER PROCESSES', 'over_processes'), ('MORE PROCESSES', 'more_processes'))
              for name in (flags.get(key) if isinstance(flags.get(key), list) else [])]
     texts = [f'{word} {name}' for word, name in named]
     if flags.get('fell_back'):

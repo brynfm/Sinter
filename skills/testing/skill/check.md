@@ -1,7 +1,7 @@
 # check: the routine
 
-When: `testing.py status` shows a flag (OVER BUDGET, SLOWER, FELL BACK) or CHECK DUE (30 days, or the past
-over-budget or slower runs it names). The testing role runs it; fixes what it owns, hands the rest to owners
+When: `testing.py status` shows a flag (OVER BUDGET, SLOWER, OVER PROCESSES, MORE PROCESSES, FELL BACK) or CHECK DUE (30 days, or the past
+over-budget, slower or process-count runs it names). The testing role runs it; fixes what it owns, hands the rest to owners
 (`/sessions`), then records the check.
 
 1. `python "${CLAUDE_SKILL_DIR}/testing.py" status`: flags, slowest tests, targets' last and median times.
@@ -13,6 +13,8 @@ over-budget or slower runs it names). The testing role runs it; fixes what it ow
    CPU free: `sessions.py strays` (handles; a Rust project 2026-10-30: 9.0 M vs 0.15 M quiet, one test file 22 -> 160 s),
    the temp folder's entry count, then an old test exe beside today's on this machine (code or machine). Profiling
    in a shared build folder: copy the test exe out first; run in place it blocks another session's link (LNK1104).
+   OVER PROCESSES / MORE PROCESSES (Windows: processes the target's command started, record key `processes`): a test
+   or script that starts one per case -> call in process or batch; meant -> set or raise `budget_processes`.
 4. FELL BACK: the top paths that forced full runs -> map them (target `paths`/`inputs`, `full_on`, `no_tests`).
    `testing.py check-map` until exit 0.
 5. Dependents re-derived (manifests, `.uplugin`, `cargo metadata`); tests' outside reads re-grepped into `inputs`.

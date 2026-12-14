@@ -731,7 +731,7 @@
       "variant_of": "skills/testing/skill/SKILL.md",
       "pins": {
         "skills/testing/skill/SKILL.md": "ed6fb81261ebc52769cae4bf864309a3b5f8f5ed94b549eaa53d8d80e434a790",
-        "skills/testing/skill/adopt.md": "1a672f04c379b7389b15864e7b75c127facc2c1c2cbd94130f3fbd2084641b9e"
+        "skills/testing/skill/adopt.md": "a6bba4b96c62c107101d27326d4142beaaea1bad2970eb1a39da0b1c54f2f2bf"
       },
       "files": [
         {
@@ -752,6 +752,11 @@
         {
           "path": "testing_peak.py",
           "source": "skills/testing/skill/testing_peak.py",
+          "action": "copy"
+        },
+        {
+          "path": "testing_job.py",
+          "source": "skills/testing/skill/testing_job.py",
           "action": "copy"
         },
         {

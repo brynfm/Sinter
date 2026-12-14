@@ -208,7 +208,7 @@ def test_status_json_shape(tmp_path, repo, simple_map):
                                                **facts},
                                       'median_seconds': 3.0, 'budget_seconds': 10}
     assert status['targets']['b'] == {'last': None, 'median_seconds': None, 'budget_seconds': None}
-    assert set(status['flags']) == {'over_budget', 'slower', 'fell_back', 'fell_back_top', 'check_due', 'spikes'}
+    assert set(status['flags']) == {'over_budget', 'slower', 'over_processes', 'more_processes', 'fell_back', 'fell_back_top', 'check_due', 'spikes'}
     no_config = testing.rebuild_status(folder, None, tmp_path, NOW)
     assert no_config['budget_minutes'] is None and list(no_config['targets']) == ['a']
 

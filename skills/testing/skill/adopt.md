@@ -43,6 +43,8 @@ import and managed sections intact. Guide edits require owner approval. The test
    the same from its time. Compiled project: the measured time = this run's tests + the median compile over several runs
    that changed source, never one run's compile (a Rust project 2026-10-30: 23 s measured, 20-56 s that day: OVER BUDGET from
    compile alone). A gate reporting per binary logs each as it ends: a timeout keeps what ran. Timeouts catch a hang: default max(5 x budget, 300 s) per target, max(2 x budget, 600 s)
+   `budget_processes` (optional, whole number): processes a target may start (Windows count); leave headroom, xdist
+   workers grow with the cores. Without it a sharp rise flags MORE PROCESSES.
    for the full tier (a timeout FAIL names itself). Set `timeout_seconds` only for a run that can pass slower than
    that on a loaded machine, or a known hang to kill sooner. A target slower than a minute: tier it (cheap targeted
    part, slow part in the full tier only) or record why.

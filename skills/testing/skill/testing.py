@@ -46,6 +46,7 @@ import testing_models
 import testing_sizes
 from testing_argv import NODE_FALLBACKS, _env_get, _find_bash, _resolve_node, env_value, resolve_argv
 from testing_argv import cannot_start_reason as _cannot_start_reason
+import testing_job
 from testing_peak import wait_with_peak
 from testing_records import (LOAD_CPU_PERCENT, SLOWER_HISTORY, STATUS_FILE, _append_lines, _flag_texts, _number,
                              _remove_old_files, _reuse_text, _seconds_text, _spike_text, _status_from, _status_lines,
@@ -84,6 +85,7 @@ class Target:
     full_only: bool = False             # whole-tree target: never selected by a change, runs in the full tier only
     fallback: bool = False              # catch-all: selected only by paths no non-fallback target matches
     always: bool = False                # any changed input selects it; never maps a path (category, full id)
+    budget_processes: int | None = None  # processes its command may start (Windows count); needs headroom
 
 
 @dataclass(frozen=True)
@@ -127,7 +129,7 @@ TOP_KEYS = frozenset({'version', 'full', 'targets', 'no_tests', 'full_on', 'shar
                       'reuse_max_age_hours', 'tool_versions', 'env_keys', 'fileLines'})
 FULL_KEYS = frozenset({'command', 'covers', 'budget_minutes', 'junit', 'timeout_seconds'})
 TARGET_KEYS = frozenset({'name', 'paths', 'command', 'inputs', 'budget_seconds', 'timeout_seconds', 'junit', 'one',
-                         'tier', 'fallback', 'always'})
+                         'tier', 'fallback', 'always', 'budget_processes'})
 NAME_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*\Z')  # names start file names: logs/<name>-<pid>-<ms>.log
 
 
@@ -248,9 +250,12 @@ def load_config(root: Path) -> Config:
             raise _fail(where, 'always targets run on every change; tier full never does')
         if always and fallback:
             raise _fail(where, 'always and fallback: a fallback takes only unclaimed paths')
+        count = raw.get('budget_processes')
+        if count is not None and (type(count) is not int or count <= 0):
+            raise _fail(f'{where}.budget_processes', 'must be a whole number above 0')
         targets.append(Target(name, paths, command, inputs, _optional_positive(raw, 'budget_seconds', where),
                               _optional_positive(raw, 'timeout_seconds', where), junit, one, tier == 'full',
-                              fallback, always))
+                              fallback, always, count))
         # Only what changes a result: budget and timeout edits keep reuse; paths and inputs change the id's entries.
         hashes[name] = _config_hash({'command': list(command), 'junit': junit})
 
@@ -990,6 +995,7 @@ class Outcome:
     timeout: float | None = None  # the limit it was killed at (output only)
     cpu_percent: float | None = None  # machine CPU as it started: a slow run under load explains itself
     peak_rss_bytes: int | None = None  # peak resident memory of the command (testing_peak): None when unknown
+    processes: int | None = None  # processes it started, itself included (testing_job): None when not counted
 
 
 def junit_times(path: Path) -> tuple[float | None, list[list[Any]]]:
@@ -1055,17 +1061,23 @@ def run_command(name: str, argv: Sequence[str], root: Path, work: Path, timeout:
     clock = time.monotonic()
     with log:  # closed before the log is read back
         try:
-            proc = subprocess.Popen(command, cwd=root, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                    env={**os.environ, **extra_env}, **test_popen_kwargs(os.environ))
+            proc, counter = testing_job.start(command, cwd=root, stdin=subprocess.DEVNULL, stdout=log,
+                                              stderr=subprocess.STDOUT, env={**os.environ, **extra_env},
+                                              **test_popen_kwargs(os.environ))
         except OSError as err:
             return Outcome(name, 'CANNOT RUN', None, 0.0, started, f'cannot start {command[0]}: {err}')
         peak: int | None = None
+        processes: int | None = None
         try:
             code: int | None
             code, peak = wait_with_peak(proc, timeout)
+            processes = counter.total() if counter else None
         except subprocess.TimeoutExpired:
             kill_tree(proc)  # taskkill /T or killpg, then reaps it
             code = None
+        finally:
+            if counter:
+                counter.close()
     seconds = round(time.monotonic() - clock, 3)
     test_seconds, slowest = junit_times(junit_path) if junit_path is not None else (None, [])
     if code is None:
@@ -1077,7 +1089,7 @@ def run_command(name: str, argv: Sequence[str], root: Path, work: Path, timeout:
         elif word == 'PASS' and junit_path is not None and junit_all_skipped(junit_path):
             reason = 'all skipped'  # PASS: a machine without the tool still lands; never reused (testing_records)
     return Outcome(name, word, code, seconds, started, reason, test_seconds, slowest, log_path,
-                   timeout if code is None else None, peak_rss_bytes=peak)
+                   timeout if code is None else None, peak_rss_bytes=peak, processes=processes)
 
 
 def _log_lines(path: Path | None) -> list[str]:
@@ -1818,7 +1830,8 @@ def _record_lines(config: Config, root: Path, plan: RunPlan, to_run: Sequence[st
                 'test_seconds': outcome.test_seconds, 'slowest': outcome.slowest[:config.slowest],
                 'forced_full_by': forced, 'reason': outcome.reason, 'who': who,
                 'cpu_percent': outcome.cpu_percent, 'peak_rss_bytes': outcome.peak_rss_bytes,
-                'sizeFlags': plan.size_flags, 'fresh': fresh}
+                'sizeFlags': plan.size_flags, 'fresh': fresh,
+                **({} if outcome.processes is None else {'processes': outcome.processes})}
 
     lines = [line(o.name, config.target(o.name).command, config.hashes[o.name], tids.get(o.name), None, o,
                   o.word == 'PASS') for o in executed if o.name != 'full']
@@ -1834,7 +1847,8 @@ def _record_lines(config: Config, root: Path, plan: RunPlan, to_run: Sequence[st
                           else 'all skipped' if 'full' in outcomes and outcomes['full'].reason == 'all skipped' else None,
                           round(sum(t or 0.0 for t in timed), 3) if None not in timed else None,
                           sorted((c for o in tier for c in o.slowest), key=lambda c: -c[1]),
-                          cpu_percent=tier[0].cpu_percent if tier else None)
+                          cpu_percent=tier[0].cpu_percent if tier else None,
+                          processes=outcomes['full'].processes if 'full' in outcomes else None)
         skipped = {n for n, o in outcomes.items() if o.reason == 'all skipped'}  # left out: a partial reuse reruns it
         covers = None if plan.entries is None else \
             {n: {'id': i, 'config': config.hashes[n]} for n, i in tids.items() if i is not None and n not in skipped}
