@@ -7,6 +7,8 @@ Versions 1.2.0 to 1.10.0 were written up afterwards from the commit history, so 
 
 ## Unreleased
 
+## 1.11.0 (2026-12-15)
+
 ### Added
 
 - "Open Board in Editor Tab", "Move Board…", "Move Chats and Roles…" and "Reset Sinter View Places" commands, so the
@@ -26,6 +28,8 @@ Versions 1.2.0 to 1.10.0 were written up afterwards from the commit history, so 
   in one row at the foot, so the top shows the work.
 - "New Terminal Chat" is now "Start a Chat in a Terminal" and "Resume in Terminal…" is "Continue a Past Chat in a
   Terminal…", with a line of help on the page.
+- The README says where the board starts in VS Code older than 1.106: in the Explorer view on the left, because
+  those versions cannot add to the right side bar.
 
 ### Removed
 
