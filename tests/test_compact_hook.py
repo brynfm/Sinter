@@ -892,8 +892,8 @@ def test_role_line_error_is_silent(tmp_path):
 
 @pytest.mark.parametrize('where', ['not-git', 'no-db'])
 def test_role_line_silent_outside_git_and_without_db(tmp_path, where):
-    """Review Focus 5: a folder in no repo, or a repo with no db: the path line only, no db made, well inside the
-    hook's timeout."""
+    """Review Focus 5: a folder in no repo, or a repo with no db: the path line only, no db made, within start_bound
+    (under the hook's own timeout)."""
     _, hooks, env, repo = role_scene(tmp_path, with_db=False)
     cwd = repo
     if where == 'not-git':
@@ -902,7 +902,7 @@ def test_role_line_silent_outside_git_and_without_db(tmp_path, where):
     began = time.monotonic()
     done = run_hook(tmp_path, hooks, role_payload('startup', cwd), env)
     assert (done.returncode, done.stdout.decode('utf-8')) == (0, named(tmp_path) + '\n')
-    assert time.monotonic() - began < 10
+    assert time.monotonic() - began < start_bound()
     assert not (repo / '.claude').exists()
 
 
