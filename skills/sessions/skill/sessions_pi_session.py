@@ -187,7 +187,8 @@ def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harnes
                 else:
                     cleared = takeover.take_over(conn, folder, caller.project, holder, own, name, stamp,
                                                  harness.texts.bound.format(name=name))
-                    current = store.current_job(conn, store.key_of(conn, caller.row_id))  # holder's, again
+                    new_key = store.key_of(conn, caller.row_id)
+                    current = store.current_job(conn, new_key) if new_key is not None else None  # holder's, again
                     picked = sessions_fold.pickup(conn, current['id']) if current is not None else []
                 if coordinator is not None:  # the last row write: the add, the row and the notice commit together
                     _queue_notice(conn, coordinator, payloads, caller, name, stamp)

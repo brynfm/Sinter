@@ -340,8 +340,8 @@ def _replanned(conn: store.Connection, directory: Directory, number: int, target
     for key, value in list(grants.items()):
         if isinstance(value, dict) and stale(key, str(value.get('tasks') or '')):
             name = value.get('name') or key[:8]
-            alone(str(value.get('tasks')), f'the grant to {name}',
-                  lambda named, count, name=name: f'sessions.py grant {name} --count 0')
+            take_back = f'sessions.py grant {name} --count 0'
+            alone(str(value.get('tasks')), f'the grant to {name}', lambda named, count: take_back)
             del grants[key]
             changed['grants'] = grants
             lines.append(f'The grant to {name} for j{number} is taken back: j{number} moved to {target.name}.')
