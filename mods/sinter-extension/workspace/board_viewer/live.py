@@ -96,9 +96,12 @@ def _flag(value):
     return bool(value)
 
 
+SCHEMAS = (20, 21)  # store versions read; board_schema_test.py holds it to the skill's
+
+
 def _schema(db):
     version, = db.execute("PRAGMA user_version").fetchone()
-    _require(version in (20, 21))
+    _require(version in SCHEMAS)
     tables = {name: kind for schema, name, kind, *_ in db.execute("PRAGMA table_list") if schema == "main"}
     if version == 20:
         _require(not any(name.lower() in _QUEUE for name in tables))
