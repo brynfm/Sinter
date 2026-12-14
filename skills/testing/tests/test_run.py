@@ -1190,6 +1190,15 @@ def test_a_full_tier_reuses_the_targets_with_a_pass_and_records_which(project):
     assert line['passed'] is True
 
 
+def test_status_says_how_much_of_a_full_record_was_reused(project):
+    assert project.run('--target', 'a').code == 0
+    project.at(3)
+    assert project.run('--full').code == 0
+    assert 'PASS' in (text := project.repo.cli('status').out) and '(1 ran, 1 reused, oldest 3 h)' in text, text
+    assert project.run('--full', '--fresh').code == 0  # everything ran: no counts
+    assert ' reused, oldest' not in project.repo.cli('status').out
+
+
 def test_a_rerun_after_one_failing_target_runs_only_that_one(project):
     project.repo.write('b/t.py', script('b', code=1))
     first = project.run('--full')

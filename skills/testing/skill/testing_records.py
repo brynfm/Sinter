@@ -176,6 +176,19 @@ def _loaded(record: Mapping[str, Any]) -> bool:
     return cpu is not None and cpu >= LOAD_CPU_PERCENT
 
 
+def _reuse_counts(record: Mapping[str, Any]) -> dict[str, Any]:
+    """A full line that reused targets: how many ran, how many were reused, the oldest reused pass's age at that line.
+    Without it a mostly reused tier reads as a seconds-long pass of everything."""
+    reused, covers = record.get('reused'), record.get('covers_ids')
+    if not isinstance(reused, list) or not reused or not isinstance(covers, dict):
+        return {}
+    at = parse_time(record.get('time'))
+    passes = [moment for name in reused if isinstance(name, str)
+              and (entry := _cover(record, name)) is not None and (moment := parse_time(entry.get('time'))) is not None]
+    return {'ran': len(set(covers) - set(reused)), 'reused': len(reused),
+            **({'oldest_hours': round((at - min(passes)).total_seconds() / 3600, 1)} if at and passes else {})}
+
+
 def _status_from(records: Sequence[Mapping[str, Any]], config: Config | None, root: Path,
                  now: datetime) -> dict[str, Any]:
     timed = _by_time(records)
@@ -211,7 +224,7 @@ def _status_from(records: Sequence[Mapping[str, Any]], config: Config | None, ro
     if full_runs:
         moment, record = full_runs[-1]
         last_full = {'time': stamp(moment), 'seconds': _number(record['seconds']) or 0.0,
-                     'passed': record.get('passed') is True, **_line_facts(record)}
+                     'passed': record.get('passed') is True, **_line_facts(record), **_reuse_counts(record)}
     over_budget('full', full_runs, config.full.budget_minutes * 60 if config is not None else None)
     names = [t.name for t in config.targets] if config is not None else \
         sorted({record['target'] for _, record in runs if record['target'] != 'full'})
@@ -461,13 +474,20 @@ def _flag_texts(flags: Any) -> list[str]:
     return [f'{text} {FLAG_ACTION}' for text in texts]
 
 
+def _counts_text(full: Mapping[str, Any]) -> str:
+    ran, reused, oldest = _number(full.get('ran')), _number(full.get('reused')), _number(full.get('oldest_hours'))
+    if ran is None or reused is None:
+        return ''
+    return f' ({ran:g} ran, {reused:g} reused' + (f', oldest {oldest:g} h' if oldest is not None else '') + ')'
+
+
 def _status_lines(status: Mapping[str, Any]) -> list[str]:
     lines = [f'status {status.get("root")}  (updated {status.get("updated")})']
     budget = _number(status.get('budget_minutes'))
     full = status.get('last_full')
     if isinstance(full, dict):
         lines.append(f'  full tier  last {full.get("time")} {"PASS" if full.get("passed") is True else "FAIL"} '
-                     f'{_seconds_text(full.get("seconds"))}, {_by_text(full.get("who"))}, '
+                     f'{_seconds_text(full.get("seconds"))}{_counts_text(full)}, {_by_text(full.get("who"))}, '
                      f'head {str(full.get("head") or "none")[:12]}'
                      + (f'; budget {budget:g} min' if budget is not None else ''))
     else:
