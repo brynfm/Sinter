@@ -86,6 +86,18 @@ test('G12 j509 G4: `>&` before a word that is no descriptor writes that file', a
   expect(seen).toEqual([])
 })
 
+// G3: a brace group holding another collapses whole; the outer group left literal named nothing.
+test('G12 j509 G3: a nested brace group in the last name is judged as a wildcard', async ($, on) => {
+  const { seen } = world(on)
+  const passed = await unrefused($, [
+    ['marked folder', bash('ls {private,{x,y}}')],
+    ['marked file', bash('cat data/{salary.xlsx,{x,y}}')],
+    ['inner first', bash('cat data/{{salary,x}.xlsx,y}')],
+  ])
+  expect(passed).toEqual([])
+  expect(seen).toEqual([])
+})
+
 // Ordinary lines keep running: no guarded name, or a descriptor copy.
 test('G12 j509: ordinary cmd lines and descriptor copies still run', async ($, on) => {
   const { seen } = world(on)

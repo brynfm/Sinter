@@ -180,30 +180,31 @@ const DRIVE_PREFIX = /^[a-z]:/i
 const TRAILING_DOTS = /[. ]+$/
 const BACKSLASH = String.fromCharCode(92)
 
-// Bash's `{a,b}`, `{1..3}` read as a wildcard: each `{...}` holding no brace and a `,` or `..` becomes `*`. One pass
-// (fix 2, N1: the regex it replaces backtracked quadratically on `{,,,` with no `}`). Runs before the path length
-// bound: `data/{salary.xlsx,<40 000 x>}` names `data/salary.xlsx`.
+// Bash's `{a,b}`, `{1..3}` read as a wildcard: the outermost `{...}` holding a `,` or `..` at any depth becomes `*`
+// whole (j509 G3: collapsing only the inner group left `{salary.xlsx,*}` literal, naming nothing). Linear: braces
+// paired by one stack, marks counted by prefix (fix 2, N1: the regex it replaces backtracked quadratically on `{,,,`
+// with no `}`); an unpaired `{` stays literal. Runs before the path length bound: `data/{salary.xlsx,<40 000 x>}`
+// names `data/salary.xlsx`.
 const bracesAsWildcards = (word: string): string => {
-  let at = word.indexOf('{')
-  if (at < 0) return word
-  let out = ''
-  let copied = 0
-  while (at >= 0) {
-    let close = at + 1
-    while (close < word.length && word[close] !== '{' && word[close] !== '}') close++
-    if (close >= word.length) break
-    if (word[close] === '{') {
-      at = close
-      continue
-    }
-    const inner = word.slice(at + 1, close)
-    if (inner.includes(',') || inner.includes('..')) {
-      out += `${word.slice(copied, at)}*`
-      copied = close + 1
-    }
-    at = word.indexOf('{', close + 1)
+  if (!word.includes('{')) return word
+  const closeOf = new Map<number, number>()
+  const opens: number[] = []
+  const marks = [0] // marks[at]: the `,` and `..` starting before `at`
+  for (let at = 0; at < word.length; at++) {
+    const char = word[at]
+    if (char === '{') opens.push(at)
+    else if (char === '}' && opens.length > 0) closeOf.set(opens.pop() as number, at)
+    marks.push(marks[at] + (char === ',' || (char === '.' && word[at + 1] === '.') ? 1 : 0))
   }
-  return out + word.slice(copied)
+  let out = ''
+  for (let at = 0; at < word.length; at++) {
+    const close = word[at] === '{' ? closeOf.get(at) : undefined
+    if (close !== undefined && marks[close] > marks[at + 1]) {
+      out += '*'
+      at = close
+    } else out += word[at]
+  }
+  return out
 }
 
 const stripSlashes = (path: string) => {
