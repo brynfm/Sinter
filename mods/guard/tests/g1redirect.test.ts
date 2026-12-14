@@ -162,6 +162,8 @@ test('G12 j545 V1: a redirect file in ANSI-C or locale quotes is read as bash de
     `echo x >&$'-ledger.txt'`,
     `echo x > $'a${B}'' > .claude/privacy.json`, // an escaped quote closes nothing: the second redirect is code
     `echo $(cat < $'data/salary.xlsx')`,
+    'echo `echo x > ' + HEX_PRIVACY + '`', // j545 M2: a backtick substitution's own redirect
+    'echo `cat < ' + "$'data/salary.xlsx'" + '`',
   ])).toEqual([])
 })
 
@@ -195,7 +197,30 @@ test('G12 j545: a line continuation inside a redirect file or heredoc delimiter 
     `echo x >&2026-ledger${LINE_JOIN}.txt`,
     [heredoc(`<<E${LINE_JOIN}OF`, 'one'), 'echo x > .claude/privacy.json'].join(NL),
     heredoc(`<<E${LINE_JOIN}OF`, '$(cat < data/salary.xlsx)'),
+    // j545 I1: a continuation before the file, beside blanks in any order and number
+    `echo x > ${LINE_JOIN} .claude/privacy.json`,
+    `echo x >${LINE_JOIN}.claude/privacy.json`,
+    `echo x >${TAB}${LINE_JOIN}${LINE_JOIN} ${LINE_JOIN}.claude/privacy.json`,
+    `cat < ${LINE_JOIN} data/salary.xlsx`,
+    `echo x >& ${LINE_JOIN} 2026-ledger.txt`,
+    heredoc(`<<${LINE_JOIN} EOF`, '$(cat < data/salary.xlsx)'),
+    // j545 I2: a continuation between `$` and its quote; bash joins it first, then decodes
+    `echo x > .claude/$${LINE_JOIN}'priv${B}x61cy.json'`,
+    `echo x > .claude/$${LINE_JOIN}"privacy.json"`,
+    `cat < $${LINE_JOIN}${LINE_JOIN}'data/sal${B}x61ry.xlsx'`,
+    [heredoc(`<<$${LINE_JOIN}'EOF'`, 'one'), 'echo x > .claude/privacy.json'].join(NL),
+    `echo $${LINE_JOIN}'${B}'' > .claude/privacy.json`, // an escaped quote closes nothing: the redirect is code
   ])).toEqual([])
+})
+
+test('G12 j545: a line continuation beside a redirect keeps an ordinary file and a quoted delimiter passing', async ($, on) => {
+  const reached = world(on)
+  await reachesTheTool($, reached, [
+    `echo x > ${LINE_JOIN} out.txt`,
+    `echo x > $${LINE_JOIN}'out${B}x2etxt'`,
+    heredoc(`<<${LINE_JOIN} "EOF"`, 'see > .claude/privacy.json'),
+    heredoc(`<<$${LINE_JOIN}'EOF'`, 'see > .claude/privacy.json'),
+  ])
 })
 
 test('G12 j545: a backslash that joins no line keeps its meaning', async ($, on) => {
@@ -219,5 +244,6 @@ test('G12 j545 V1: ordinary ANSI-C and locale quoting still passes', async ($, o
     `echo x > $"out.txt"`,
     heredoc(`<<$'EOF'`, 'see > .claude/privacy.json'),
     `cat <<< $'a${B}'b' > out.txt`,
+    `cat < $'out.txt'`, // j545 M2: a decoded read of an unprotected file
   ])
 })

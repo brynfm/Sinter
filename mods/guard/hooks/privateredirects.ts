@@ -6,7 +6,7 @@
 // nesting private (Pi copies it). A `cmd /c` script is read by cmd's rules and as bash, both judged (j509 G2). Pure.
 // Past MAX_DEPTH nested regions the scan stops (`tooDeep`: the line is refused).
 
-import { ansiC } from './ansic.ts'
+import { ansiC, endOfAnsiC } from './ansic.ts'
 import { cmdName, type Command, type Shell } from './shell.ts'
 
 export type Redirects = { reads: string[]; writes: string[]; tooDeep: boolean }
@@ -51,14 +51,19 @@ const psSingleClose = (text: string, from: number): number => {
     at = close + 2
   }
 }
-// Bash `$'...'`: backslash escapes.
+// Bash `$'...'`: backslash escapes; unclosed -> the end, as singleClose.
 const ansiClose = (text: string, from: number): number => {
-  let at = from
-  while (at < text.length && text[at] !== "'") at += text[at] === BACKSLASH ? 2 : 1
-  return Math.min(at, text.length)
+  const close = endOfAnsiC(text, from)
+  return close < 0 ? text.length : close
 }
 // j545: bash drops a backslash-newline (a line continuation) bare and inside `"..."`, never inside `'...'` or `$'...'`.
 const LINE_JOIN = BACKSLASH + '\n'
+// Past any line continuations from `at`: bash joins them before it reads a word (`$\<NL>'...'` is `$'...'`).
+const pastJoins = (text: string, at: number): number => {
+  let next = at
+  while (text.startsWith(LINE_JOIN, next)) next += 2
+  return next
+}
 // A bash `"..."` body as part of a file name: line continuations dropped, other escapes kept as written.
 const joinedLines = (body: string): string => {
   let out = ''
@@ -83,22 +88,29 @@ const targetAt = (
   text: string, from: number, shell: Shell, depth: number, found: Redirects, until = '',
 ): [string, number] => {
   let at = from
-  while (at < text.length && BLANK[shell].test(text[at])) at++
+  // j545 I1: blanks and bash line continuations, in any order and number (`> \<NL> file` names `file`)
+  for (;;) {
+    if (at < text.length && BLANK[shell].test(text[at])) at++
+    else if (shell === 'bash' && text.startsWith(LINE_JOIN, at)) at += 2
+    else break
+  }
   let word = ''
   while (at < text.length && !TARGET_END[shell].test(text[at])) {
     const char = text[at]
-    const bashQuote = shell === 'bash' && char === '$' ? text[at + 1] : '' // `'` or `"` after a bash `$`
+    // j545 I2: the quote after a bash `$`, past line continuations (`$\<NL>'...'` decodes as `$'...'`)
+    const quoteAt = shell === 'bash' && char === '$' ? pastJoins(text, at + 1) : -1
+    const bashQuote = quoteAt < 0 ? '' : text[quoteAt] ?? '' // `'` or `"` after a bash `$`
     if (char === '`' && until === '`') break
     if (bashQuote === "'") {
-      const close = ansiClose(text, at + 2)
-      word += ansiC(text.slice(at + 2, close))
+      const close = ansiClose(text, quoteAt + 1)
+      word += ansiC(text.slice(quoteAt + 1, close))
       at = close + 1
     } else if (char === "'") {
       const close = shell === 'bash' ? singleClose(text, at + 1) : psSingleClose(text, at + 1)
       word += text.slice(at + 1, close)
       at = close + 1
     } else if (char === '"' || bashQuote === '"') {
-      const open = char === '"' ? at + 1 : at + 2
+      const open = char === '"' ? at + 1 : quoteAt + 1
       const end = shell === 'bash' ? scanDouble(text, open, depth, found) : scanPsDouble(text, open, depth, found)
       const body = text.slice(open, end - 1)
       word += shell === 'bash' ? joinedLines(body) : body
@@ -189,9 +201,10 @@ const scanBash = (text: string, from: number, until: string, depth: number, foun
     // continuation keeps the start; past anything else (word character, quote, escape, substitution) it is mid-word.
     wordStart = (BASH_SEPARATOR.test(char) && !(next === '(' && (char === '<' || char === '>'))) ||
       (startsWord && char === BACKSLASH && next === '\n')
+    const quoteAt = char === '$' ? pastJoins(text, at + 1) : -1 // j545 I2: `$\<NL>'...'` is `$'...'`
     if (char === BACKSLASH) at += 2
     else if (char === "'") at = singleClose(text, at + 1) + 1
-    else if (char === '$' && next === "'") at = ansiClose(text, at + 2) + 1
+    else if (quoteAt >= 0 && text[quoteAt] === "'") at = ansiClose(text, quoteAt + 1) + 1
     else if (char === '"') at = scanDouble(text, at + 1, depth, found)
     else if (char === '`') at = scanBash(text, at + 1, '`', depth + 1, found)
     else if ((char === '$' || char === '<' || char === '>') && next === '(') at = scanBash(text, at + 2, ')', depth + 1, found)
