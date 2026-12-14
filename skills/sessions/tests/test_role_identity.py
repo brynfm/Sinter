@@ -470,6 +470,7 @@ def test_project_db_from_worktree_points_at_main_tree(tmp_path, privacy_git):
     expected = (main / '.claude' / 'session-roles' / 'sessions.db').resolve()
     for where in (main, tmp_path / 'tree', tmp_path / 'tree' / 'deep'):
         assert identity.project_db(where) == expected, where
+    assert identity.project_main(expected) == main.resolve()  # its inverse: the fences' main tree
     (tmp_path / 'plain').mkdir()
     assert identity.project_db(tmp_path / 'plain') is None
 

@@ -119,7 +119,7 @@ def _refusal(cwd: Path, env: Mapping[str, str], walk_of: Callable[[], Walk],
     def ruled(conn: sqlite3.Connection) -> str | None:
         if not _bound(conn, role):  # first read takes the shared lock: resolve's reads never wait alone
             return None
-        return fence_rule(PUSH, identity.resolve(env, db.parents[2], walk, conn), fence, conn, deferred)
+        return fence_rule(PUSH, identity.resolve(env, identity.project_main(db), walk, conn), fence, conn, deferred)
     try:
         if not _read(db, lambda conn: _bound(conn, role)):
             return None

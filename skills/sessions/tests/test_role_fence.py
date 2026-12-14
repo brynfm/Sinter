@@ -210,6 +210,7 @@ def test_role_table_and_refusal_text_live_in_role_fence():
     role_fence; no refusal names the hook bypass, the token variable or a terminal."""
     assert role.ROLE_POWERS is role_fence.ROLE_POWERS and role.POWER_REFUSED is role_fence.POWER_REFUSED
     assert role.FENCE_ENV is role_fence.FENCE_ENV
+    assert identity.PROJECT_DB == DATABASE  # the role db's place, as the hook and sessions.py name it
     for line in (role_fence.HOT_JOURNAL_LINE, role_fence.UNREADABLE_LINE, role_fence.POWER_REFUSED):
         assert not any(word in line for word in ('--no-verify', 'SINTER_ROLE_FENCE', 'terminal')), line
 

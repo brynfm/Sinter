@@ -108,7 +108,7 @@ def main_tree(folder: Path) -> Path | None:
         return None
     if db is None:
         return folder
-    return db.parents[len(DATABASE.parts) - 1] if isinstance(db, Path) else None
+    return identity.project_main(db) if isinstance(db, Path) else None
 
 
 def power_refusal(project: Path, power: str, env: Mapping[str, str], fence: str | None = None,
