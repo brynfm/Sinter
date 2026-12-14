@@ -55,8 +55,10 @@ python -I -B -S mods/sinter-extension/workspace/start.py brief j251 j478
 
 Omit the job numbers for up to six visible open jobs, with current work first, then jobs
 with the most unanswered requests. List up to eight exact job numbers to check just those.
-The JSON gives the read time, counts, job states and recorded owner labels. A missing number
-means it is absent from this view. Never infer completion or authority from a label or an
+The JSON gives the read time, counts, job states and recorded owner labels. A per-job count
+uses only explicit links to a visible job. A request mentioning a job in its text may have
+no link. These requests still count in the total. The command never reads request text for
+a match. A missing number means it is absent from this view. Never infer completion or authority from a label or an
 absent row. A held job can still be current. The check returns no titles or private notes.
 It cannot start an agent, change jobs, approve requests or use a saved board as a fallback.
 

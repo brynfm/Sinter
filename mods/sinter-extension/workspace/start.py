@@ -133,10 +133,12 @@ def brief(root, token, refs):
         label = labels.get(view["jobOwners"].get(ref))
         if not label or label == "Session" or label != jobs[ref]["source"]:
             label = "Unknown"
-        rows.append({"job": ref, "recorded_owner": label, "state": jobs[ref]["state"], "requests": counts[ref]})
+        rows.append({"job": ref, "recorded_owner": label, "state": jobs[ref]["state"],
+                     "linked_requests": counts[ref]})
     match(root, token)
     return {"source": "local-database", "read_only": True, "read_at": view["at"],
             "visible_open_jobs": len(jobs), "unanswered_requests": len(view["needs"]),
+            "without_visible_job_link": len(view["needs"]) - sum(counts.values()),
             "jobs": rows, "other_open_jobs": len(jobs) - len(rows),
             "not_listed": [ref for ref in refs if ref not in jobs]}
 
@@ -289,7 +291,7 @@ def options(argv):
         p = commands.add_parser(action, allow_abbrev=False)
         p.add_argument("--bound", help=argparse.SUPPRESS)
         if action == "brief":
-            p.add_argument("jobs", nargs="*", metavar="jN", help="Check up to eight job IDs, or show six by priority")
+            p.add_argument("jobs", nargs="*", metavar="jN", help="Check up to eight job IDs, or show up to six current or requested jobs first")
         if action == "database-binding":
             p.add_argument("--expected", help=argparse.SUPPRESS)
         if action == "connections":

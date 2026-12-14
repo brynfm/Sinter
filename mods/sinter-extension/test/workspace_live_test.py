@@ -102,9 +102,10 @@ class Live(unittest.TestCase):
                 self.assertTrue(view["read_only"])
                 self.assertIn("T", view["read_at"])
                 self.assertEqual((view["visible_open_jobs"], view["unanswered_requests"]), (1, 2))
+                self.assertEqual(view["without_visible_job_link"], 1)
                 self.assertEqual(view["not_listed"], ["j4", "j5"])
                 self.assertEqual(view["jobs"], [{"job": "j3", "recorded_owner": "Review",
-                                                 "state": "Current", "requests": 1}])
+                                                 "state": "Current", "linked_requests": 1}])
                 self.assertEqual(view["other_open_jobs"], 0)
                 output = json.dumps(view)
                 for hidden in ("PRIVATE", "Draft review", "Which draft", "Question", "Plan ", "Home", self.pin,
@@ -116,17 +117,19 @@ class Live(unittest.TestCase):
         token = start.identity(self.root)
         with patch.object(start, "linked_pin", return_value=self.pin):
             first = start.brief(self.root, token, [])
-            self.assertEqual(first["jobs"][0]["requests"], 1)
+            self.assertEqual(first["jobs"][0]["linked_requests"], 1)
             self.change("UPDATE asks SET blocks=3 WHERE session=2 AND id=6; UPDATE jobs SET closed_at=NULL WHERE id=4")
             second = start.brief(self.root, token, [])
             self.assertEqual(second["jobs"][0], {"job": "j3", "recorded_owner": "Review",
-                                                "state": "Held", "requests": 2})
+                                                "state": "Held", "linked_requests": 2})
+            self.assertEqual(second["without_visible_job_link"], 0)
             self.assertEqual(second["jobs"][1]["job"], "j4")
             self.change("UPDATE jobs SET closed_at='now' WHERE id=3")
             third = start.brief(self.root, token, ["j3"])
             self.assertEqual(third["not_listed"], ["j3"])
             self.assertFalse(third["jobs"])
             self.assertEqual(third["other_open_jobs"], 1)
+            self.assertEqual(third["without_visible_job_link"], 2)
             self.assertNotIn("closed", json.dumps(third).lower())
 
     def test_brief_limits_output_and_prioritizes_current_then_requests(self):
