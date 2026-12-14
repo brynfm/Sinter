@@ -77,21 +77,23 @@ in a browser. Claude Code on the web has none. That page is the board; Sinter ha
 
 ### VS Code
 
-1. Open one trusted local folder. After an update run **Developer: Reload Window** once.
-2. Select **Sinter** in the Activity Bar, then **Open Workspace** under **Chats and roles**.
-   Or press **Ctrl+Shift+P** and run **Sinter: Open Workspace**. If the icon is hidden, right-click
-   the Activity Bar and tick **Sinter**. Keep **Board** in the secondary side bar for the coordinator’s
-   saved page and ordinary terminals at the bottom.
-3. Choose **New chat** for native Pi, Claude Code, Codex or Antigravity CLI. **Resume in tool…** opens
-   the selected tool’s own terminal picker for the first three. Check the folder before you resume.
-   It can list chats from other projects. Selecting an owner only shows its records. Opening a chat
-   leaves roles unchanged.
-4. Select a running chat to focus its tab. The side bar menu lets you label it in this window or end its
-   terminal after confirmation. Closing a terminal leaves recorded roles and jobs intact. Only terminals
-   created here appear under **Open in this window**.
-5. Under **Owners**, look for open jobs, requests and notes. **Show other records** includes the
-   remaining owners. Search includes both groups. An empty record alone tells you little about
-   whether the chat is still running.
+1. Open one trusted local project folder. After an update, save your work and finish commands before
+   using **Developer: Reload Window**. If the **Sinter** icon is hidden, right-click the Activity Bar
+   and tick **Sinter**. For a project without handoffs, open your tool’s own session list.
+2. If you have a handoff, choose **Continue a role** under **Chats and roles** or press **Ctrl+Shift+P**
+   and run **Sinter: Continue a Role**. Select the role and check the note. Under **Local jobs**, use
+   **Refresh** and follow a job number to the latest record. Select **Handoffs** to return.
+3. Check that the previous writer has paused. Choose **Copy prompt**, then **Claude sessions** or
+   **Codex sidebar** when available. Check the project before pasting into the original chat or a fresh
+   one. These buttons open the tool’s own view. Sinter sends nothing to it.
+4. Choose **Open Workspace** or run **Sinter: Open Workspace** for the project overview. In the sidebar,
+   **Owners with work** shows local records with activity. **Other records** includes the rest.
+   A record alone cannot tell you whether a chat is running. Keep **Board** in the secondary side bar for
+   the coordinator’s saved page.
+5. For the command line, choose **New terminal chat** for Pi, Claude Code, Codex or Antigravity.
+   **Resume in terminal…** opens the picker for Pi, Claude Code or Codex. Check the folder because they may
+   list chats from other projects. **Open in this window** lists terminals created here. Select one to
+   focus its tab, or use its menu to label or close it. Closing a terminal preserves roles and jobs.
 
 Choose **Sinter: New Project** in an empty window or a trusted local folder. You can also select
 **New project** in the workspace. Pick a template and a Coordinator preference. Select an existing

@@ -114,11 +114,19 @@ step, is in [INSTALL.md](INSTALL.md).
 
 ## Inside a project
 
-**Find the right conversation.** In VS Code on Windows, open one trusted local project folder.
-Select **Sinter** in the Activity Bar, then **Open Workspace**, or run **Sinter: Open Workspace**.
-Choose a running terminal to return to it. Select an owner to see recorded jobs and questions.
-**Resume in tool…** opens the selected tool’s own chat list. Check the folder before you resume.
-Opening a terminal leaves roles unchanged. See [Workspace setup](mods/README.md#vs-code)
+**Pick up a role in VS Code.** On Windows, open one trusted local project folder. If the project has
+no handoffs, use your tool’s own session list.
+
+1. Select **Sinter** in the Activity Bar and expand **Continue a role**, or press **Ctrl+Shift+P**
+   and run **Sinter: Continue a Role**.
+2. Choose your role, read its note and check the latest job. If you open a job, select **Handoffs**
+   to return.
+3. Confirm the previous writer has paused. Choose **Copy prompt**, then **Claude sessions** or
+   **Codex sidebar** when available. Check the project and paste into the original chat or a fresh one.
+   Opening the list sends nothing and leaves the active writer unchanged.
+
+**Prefer a terminal?** Choose **Resume in terminal…**. To see recorded jobs or return to a running
+terminal, use **Sinter: Open Workspace**. See [Workspace setup](mods/README.md#vs-code)
 or [Zed and terminal commands](mods/README.md#zed-and-terminals) for Windows.
 
 ![Sinter Workspace shows the Design role, its question and open jobs below three project terminals.](guide/images/sinter-workspace.png)
@@ -165,7 +173,7 @@ From the Sinter folder, run `python sinter.py new` to list templates. Try `pytho
 to see the proposed roles and first check. Choose Empty to decide the stack with the Coordinator.
 See [Project templates](skills/new-project/skill/project-templates.md) for the folder preview and handoff.
 
-A template starts with one Coordinator. Security and Backup have a place on the roster right away. Bring them
+A template prepares a Coordinator brief. It opens no chats. Plan Security and Backup now. Bring them
 in before sensitive work or when there's something worth protecting. Tests joins for the first checkable
 result. Add a Project Manager if the scope calls for one. At the first milestone, review the roster together.
 

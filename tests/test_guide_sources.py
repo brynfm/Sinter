@@ -244,3 +244,11 @@ def test_every_guide_section_heading_is_a_real_readme_heading():
     headings = set(re.findall(r'^#{2,3} (.+?)\s*$', readme, re.M))
     assert set(sources.GUIDE_SECTIONS) <= headings
     assert re.fullmatch(r'[A-Za-z ]+', sources.GUIDE_SECTIONS['Install'])
+
+
+@pytest.mark.parametrize('name', ['README.md', 'mods/README.md', 'guide/source.md'])
+def test_project_guides_distinguish_role_handoffs_from_terminal_pickers(name):
+    prose = ' '.join((ROOT / name).read_text(encoding='utf-8').split())
+    for label in ('Sinter: Continue a Role', 'Copy prompt', 'Claude sessions', 'Codex sidebar', 'Resume in terminal'):
+        assert label in prose, f'{name} does not explain {label}'
+    assert 'Resume in tool' not in prose

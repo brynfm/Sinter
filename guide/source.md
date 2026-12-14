@@ -36,7 +36,7 @@ Each machine gets these, except where a note says otherwise. A skill is a writte
 - `backup`: finds what a project could lose, plans its backup and proves a restore works.
 - `design-systems`: gives a project a shared look: colours, type, spacing and tone.
 - `knowledge`: records what was learned and decided, so later sessions can find it.
-- `new-project`: sets up a project, its checks and its session team from the first day.
+- `new-project`: plans the project, its first checks and when to bring in each role.
 - `private-data`: makes a stand-in for confidential data on your PC, so Claude builds on the stand-in.
 - `production-change`: writes a change request and runbook for a production system, with a gate at each step.
 - `project-analysis`: takes a need to a decision: requirements, a fair comparison of options, costs and a recommendation.
@@ -46,7 +46,7 @@ Each machine gets these, except where a note says otherwise. A skill is a writte
 - `redesign-page`: redesigns a page of a Dash app from a mockup, through one shared set of styles.
 - `routine`: saves a task that repeats as a routine, with a check that proves each run.
 - `security-test`: tests a web app you run: attack scans on a local copy only, read-only checks on the live site.
-- `sessions`: finds the session that owns a piece of work, passes work between sessions and runs the coordinator.
+- `sessions`: shows who owns a job, helps the team pass work along and runs the coordinator.
 - `stacks`: suggests languages, tools and hosting for a project, with the pros and cons of each.
 - `testing`: gives a project a test map, so a change runs only the tests it can affect.
 - `token-audit`: reports where tokens go and what wastes them; it changes nothing.
@@ -58,7 +58,7 @@ Each machine gets these, except where a note says otherwise. A skill is a writte
 - Use the session team with Claude Code in a terminal or VS Code on Windows, macOS or Linux. Linux Coder workspaces also support the team.
 - The desktop app's Code tab opens the board in a browser. We haven't verified that the coordinator plugin loads there.
 - Claude chat and Claude Code on the web can use a pack of skills. The session team needs a local or workspace setup.
-- In VS Code on Windows, open one trusted local folder. Choose “Sinter” in the Activity Bar, then “Open Workspace”. You can start Pi, Claude Code, Codex and Antigravity terminals. Opening a terminal leaves roles unchanged.
+- In VS Code on Windows, open one trusted local folder. Select Sinter in the Activity Bar, then Open Workspace for the project overview.
 - Antigravity also supports many skills and rules. Its guard still needs a live check.
 
 See [Where it runs](../README.md#where-it-runs) for the features and setup steps in each place.
@@ -66,6 +66,16 @@ See [Where it runs](../README.md#where-it-runs) for the features and setup steps
 <!-- slide -->
 
 <!-- generated: workspace -->
+
+## Return to a role in VS Code
+
+Open the trusted local folder. Without a handoff, use your tool’s session list.
+
+1. Press Ctrl+Shift+P and run “Sinter: Continue a Role”. Choose a role and read its note. If you open a job, select Handoffs to return.
+1. Confirm the previous writer has paused. Choose “Copy prompt”, then “Claude sessions” or “Codex sidebar” when available.
+1. Check the project and paste into the original chat or a fresh one. Permissions stay unchanged.
+
+“Resume in terminal…” opens a command-line picker.
 
 ## Installing
 
@@ -84,7 +94,7 @@ A role is a responsibility in your project. A session is the conversation where 
 
 A handoff helps you return to the work. For Summit Trail it might say “Both units fit on a phone. Next, check the label contrast on the map.”
 
-For a new project, choose a template or say “new project” in an empty folder. A template prepares a brief for one Coordinator. It opens no chats. Plan Security and Backup now. Bring them in before sensitive work or as soon as something needs protecting. At the first milestone, review the roster. Add a Project Manager when the scope calls for one.
+For a new project, choose a template or say “new project” in an empty folder. A template prepares a brief for one Coordinator. It opens no chats. Plan Security and Backup now. Bring them in before sensitive work or as soon as something needs protecting. Tests joins at the first checkable result. Add a Project Manager when the scope calls for one. Review the roster at the first milestone.
 
 - In VS Code on Windows, choose “Sinter: New Project”. In Zed, press N in “Sinter: Workspace”.
 - In the Sinter folder, try `python sinter.py new website` for a sample plan.
