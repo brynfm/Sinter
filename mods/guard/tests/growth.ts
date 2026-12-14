@@ -4,6 +4,7 @@
 // three; scale `factor`, fastest of two: a pause for garbage collection is no growth. Linear = factor; fails at
 // growthBound(factor). Default factor 4; a shape whose quadratic code shows under about 12 at 4 uses 8: a scale-1 time
 // slowed by load cannot pull it under the bound. Each test has 5000 ms in the runner: the scaled run stays well under.
+// Timed on the wall clock, unlike growth.py (CPU time, j547): the plugin runner has no `process`, so no CPU clock.
 export const GROWTH_BOUND = 6 // at factor 4
 const BASE = 1 / 8
 const FLOOR_MS = 20 // a scale-1 time under this is mostly noise (5 ms: a [ run in backups/ hit 6x): size doubles, up to full
@@ -43,12 +44,20 @@ export const growth = async (
     size *= 2
     single = await fastest(shape(size), judge, 3, now)
   }
-  let scaled = await fastest(shape(factor * size), judge, 2, now)
+  const small = shape(size)
+  const big = shape(factor * size)
+  // scaled, scale 1, scaled: a change in the machine's speed falls on both
+  const interleaved = async (): Promise<number> => {
+    const first = await fastest(big, judge, 1, now)
+    single = Math.min(single, await fastest(small, judge, 1, now))
+    return Math.min(first, await fastest(big, judge, 1, now))
+  }
+  let scaled = await interleaved()
   for (let measures = 1; measures < MEASURES_MAX && scaled / single >= growthBound(factor); measures++) {
     const spent = now() - started
     if (measures > 1 && spent + spent / measures > TIME_LIMIT_MS) break // the second always; a third if it fits
-    single = Math.min(single, await fastest(shape(size), judge, 3, now))
-    scaled = Math.min(scaled, await fastest(shape(factor * size), judge, 2, now))
+    const again = await interleaved()
+    scaled = Math.min(scaled, again)
   }
   return scaled / single
 }

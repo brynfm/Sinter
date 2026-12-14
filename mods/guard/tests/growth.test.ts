@@ -25,27 +25,27 @@ const fakeClock = () => {
 
 describe('growth.ts (j441 final review I1): a second measurement keeps the fastest time per scale', () => {
   test('a slow scale 1 on the second measurement does not pass quadratic code', async () => {
-    // calls 1-3 scale 1, 4-5 scale 4 (x9.2: measured again), 6-8 scale 1 under load x1.55: the lower of two ratios
-    // (x5.94) would pass; the fastest time per scale keeps x9.2
+    // calls 1-3 scale 1 (floor), 4-6 scaled, scale 1, scaled (x9.2: measured again), then every scale 1 under load x1.55:
+    // the lower of two ratios (x5.94) would pass; the fastest time per scale keeps x9.2
     const clock = fakeClock()
-    const ratio = await growth(shape, clock.judge(mixed, call => (call >= 6 && call <= 8 ? 1.55 : 1)), 4, clock.now)
+    const ratio = await growth(shape, clock.judge(mixed, (call, n) => (call > 6 && n === 1000 ? 1.55 : 1)), 4, clock.now)
     expect(Math.abs(ratio - 9.2)).toBeLessThan(0.01)
     expect(ratio).toBeGreaterThanOrEqual(GROWTH_BOUND)
   })
   test('a slow scaled run on linear code is measured again', async () => {
     const clock = fakeClock()
-    const ratio = await growth(shape, clock.judge(linear, call => (call === 4 || call === 5 ? 1.57 : 1)), 4, clock.now)
+    const ratio = await growth(shape, clock.judge(linear, call => (call === 4 || call === 6 ? 1.57 : 1)), 4, clock.now)
     expect(Math.abs(ratio - 4)).toBeLessThan(1e-6)
-    expect(clock.lengths).toEqual([1000, 1000, 1000, 4000, 4000, 1000, 1000, 1000, 4000, 4000])
+    expect(clock.lengths).toEqual([1000, 1000, 1000, 4000, 1000, 4000, 4000, 1000, 4000])
   })
   test('the second measurement reuses the size after the floor doubling', async () => {
-    // scale 1 at BASE costs 6 ms, under the 20 ms floor: doubled twice to 24 ms; the first scaled pair under load
+    // scale 1 at BASE costs 6 ms, under the 20 ms floor: doubled twice to 24 ms; the first scaled runs under load
     const clock = fakeClock()
-    const load: Load = call => (call === 10 || call === 11 ? 1.6 : 1)
+    const load: Load = call => (call === 10 || call === 12 ? 1.6 : 1)
     const ratio = await growth(shape, clock.judge(n => 0.006 * n, load), 4, clock.now)
     const runs = (n: number, count: number) => Array<number>(count).fill(n)
     expect(clock.lengths).toEqual([
-      ...runs(1000, 3), ...runs(2000, 3), ...runs(4000, 3), ...runs(16000, 2), ...runs(4000, 3), ...runs(16000, 2),
+      ...runs(1000, 3), ...runs(2000, 3), ...runs(4000, 3), 16000, 4000, 16000, 16000, 4000, 16000,
     ])
     expect(Math.abs(ratio - 4)).toBeLessThan(1e-6)
   })
@@ -54,7 +54,7 @@ describe('growth.ts (j441 final review I1): a second measurement keeps the faste
     expect(growthBound(8)).toBe(2 * GROWTH_BOUND)
     const clock = fakeClock()
     expect(Math.abs((await growth(shape, clock.judge(linear, steady), 8, clock.now)) - 8)).toBeLessThan(1e-6)
-    expect(clock.lengths).toEqual([1000, 1000, 1000, 8000, 8000])
+    expect(clock.lengths).toEqual([1000, 1000, 1000, 8000, 1000, 8000])
     // x9.2 at factor 4 -> about x32 at 8
     expect(await growth(shape, clock.judge(mixed, steady), 8, clock.now)).toBeGreaterThanOrEqual(growthBound(8))
   })
@@ -63,17 +63,17 @@ describe('growth.ts (j441 final review I1): a second measurement keeps the faste
 describe('growth.ts (j509 FR-M9): CPU load on two measurements of linear code', () => {
   test('a third measurement keeps the fastest times; quadratic code still fails', async () => {
     // scale 1 = 30 ms, over the floor; both scaled runs of the first two measurements slowed x1.6 (x6.4 each)
-    const slowScaled: Load = (call, n) => (call <= 10 && n === 4000 ? 1.6 : 1)
+    const slowScaled: Load = (call, n) => (call <= 9 && n === 4000 ? 1.6 : 1)
     const clock = fakeClock()
     expect(Math.abs((await growth(shape, clock.judge(n => 0.03 * n, slowScaled), 4, clock.now)) - 4)).toBeLessThan(1e-6)
-    expect(clock.lengths.length).toBe(15)
+    expect(clock.lengths.length).toBe(12)
     const again = fakeClock()
     expect(await growth(shape, again.judge(mixed, steady), 4, again.now)).toBeGreaterThanOrEqual(GROWTH_BOUND)
   })
   test('no third measurement starts when its share of the time would pass the limit', async () => {
     const clock = fakeClock()
-    const heavy: Cost = n => 0.5 * n // scale 1 = 500 ms: one measurement of both scales (x8) costs 9500 fake ms
+    const heavy: Cost = n => 0.5 * n // scale 1 = 500 ms: the floor and one measurement (scaled runs x8) cost 10000 fake ms
     await growth(shape, clock.judge(heavy, (call, n) => (n === 4000 ? 2 : 1)), 4, clock.now)
-    expect(clock.lengths.length).toBe(10)
+    expect(clock.lengths.length).toBe(9)
   })
 })

@@ -1,7 +1,10 @@
 """tests/growth.py on a fake clock: a judge costs a*n + b*n^2 fake seconds for n characters, times a load factor per
 call, so each measurement is exact and the test takes no real time."""
+import time
+
 import pytest
 
+import cpu_clock
 import growth
 
 A, B = 1e-4, 7.65e-8  # at n = 1000: a*n = 0.1 s, b*n^2 = 0.0765 s -> quadratic share gives x9.2 at factor 4 (as BASE)
@@ -25,11 +28,14 @@ def clock():
 
 
 def measured(clock, cost, load, factor=4):
-    return growth.growth(shape, clock.judge(cost, load), factor, lambda: clock.now)
+    return growth.growth(shape, clock.judge(cost, load), factor, lambda: clock.now, lambda: clock.now)
 
 
 def shape(size):
     return 'x' * int(8000 * size)  # scale 1 = 1000 characters: over the floor, no doubling
+
+
+PAIR = [4000, 1000, 4000]  # one measurement after the floor loop: scaled, scale 1, scaled
 
 
 def mixed(n):
@@ -41,50 +47,61 @@ def linear(n):
 
 
 def test_a_slow_scale_one_on_the_second_measurement_does_not_pass_quadratic_code(clock):
-    """Calls 1-3 scale 1, 4-5 scale 4 (x9.2: measured again), 6-8 scale 1 under load x1.55: the lower of two ratios
-    (x5.94) would pass; the fastest time per scale keeps x9.2."""
-    load = lambda call, n: 1.55 if 6 <= call <= 8 else 1.0
+    """Calls 1-3 scale 1 (floor), 4-6 scaled, scale 1, scaled (x9.2: measured again), then everything under load x1.55
+    but the scaled runs: the lower of two ratios (x5.94) would pass; the fastest time per scale keeps x9.2."""
+    load = lambda call, n: 1.55 if call > 6 and n == 1000 else 1.0
     single, scaled, ratio = measured(clock, mixed, load)
     assert ratio == pytest.approx(9.2, abs=0.01) and ratio >= growth.GROWTH_BOUND, (single, scaled)
 
 
 def test_a_slow_scaled_run_on_linear_code_is_measured_again(clock):
-    """Calls 4-5 (scale 4) under load x1.57: x6.28, at the bound; measured again, linear code shows x4."""
-    load = lambda call, n: 1.57 if call in (4, 5) else 1.0
+    """Calls 4 and 6 (scale 4) under load x1.57: x6.28, at the bound; measured again, linear code shows x4."""
+    load = lambda call, n: 1.57 if call in (4, 6) else 1.0
     single, scaled, ratio = measured(clock, linear, load)
     assert ratio == pytest.approx(4.0, rel=1e-6), (single, scaled)
-    assert clock.lengths == [1000] * 3 + [4000] * 2 + [1000] * 3 + [4000] * 2
+    assert clock.lengths == [1000] * 3 + PAIR * 2
 
 
 def test_load_on_the_first_two_scaled_pairs_is_measured_again_until_it_clears(clock):
-    """Calls 4-5 and 9-10 (both scaled pairs so far) under load x1.6: x6.4 twice; a third measurement shows x4 (j482:
-    parallel root runs hit x6.24-x6.59 on linear code after one retry)."""
-    load = lambda call, n: 1.6 if call in (4, 5, 9, 10) else 1.0
+    """Calls 4, 6, 7 and 9 (every scaled run of two measurements) under load x1.6: x6.4 twice; a third measurement
+    shows x4 (j482: parallel root runs hit x6.24-x6.59 on linear code after one retry)."""
+    load = lambda call, n: 1.6 if call in (4, 6, 7, 9) else 1.0
     single, scaled, ratio = measured(clock, linear, load)
     assert ratio == pytest.approx(4.0, rel=1e-6), (single, scaled)
-    assert clock.lengths == ([1000] * 3 + [4000] * 2) * 3
+    assert clock.lengths == [1000] * 3 + PAIR * 3
 
 
 def test_quadratic_code_stays_over_the_bound_after_every_retry(clock):
     """No load: x9.2 each time; measured RETRIES more times, then reported over the bound."""
     single, scaled, ratio = measured(clock, mixed, lambda call, n: 1.0)
     assert ratio == pytest.approx(9.2, abs=0.01), (single, scaled)
-    assert clock.lengths == ([1000] * 3 + [4000] * 2) * (1 + growth.RETRIES)
+    assert clock.lengths == [1000] * 3 + PAIR * (1 + growth.RETRIES)
 
 
 def test_the_second_measurement_reuses_the_size_after_the_floor_doubling(clock):
     """Scale 1 at BASE costs 0.006 s, under the 0.02 s floor: doubled twice to 0.024 s, then both measurements there."""
     cost = lambda n: 6e-6 * n
-    load = lambda call, n: 1.6 if call in (10, 11) else 1.0  # first scaled pair (n = 16000) under load: measured again
+    load = lambda call, n: 1.6 if call in (10, 12) else 1.0  # first scaled runs (n = 16000) under load: measured again
     single, scaled, ratio = measured(clock, cost, load)
-    assert clock.lengths == [1000] * 3 + [2000] * 3 + [4000] * 3 + [16000] * 2 + [4000] * 3 + [16000] * 2
+    assert clock.lengths == [1000] * 3 + [2000] * 3 + [4000] * 3 + [16000, 4000, 16000] * 2
     assert ratio == pytest.approx(4.0, rel=1e-6), (single, scaled)
 
 
 def test_a_larger_factor_scales_the_run_and_the_bound(clock):
     assert growth.growth_bound() == growth.GROWTH_BOUND and growth.growth_bound(8) == 2 * growth.GROWTH_BOUND
     single, scaled, ratio = measured(clock, linear, lambda call, n: 1.0, 8)
-    assert ratio == pytest.approx(8.0, rel=1e-6) and clock.lengths == [1000] * 3 + [8000] * 2, (single, scaled)
+    assert ratio == pytest.approx(8.0, rel=1e-6) and clock.lengths == [1000] * 3 + [8000, 1000, 8000], (single, scaled)
     clock.lengths.clear()
     single, scaled, ratio = measured(clock, mixed, lambda call, n: 1.0, 8)
     assert ratio >= growth.growth_bound(8), (single, scaled)  # x9.2 at 4 -> about x32 at 8
+
+
+def test_the_default_clock_ignores_sleep():
+    started = cpu_clock.thread_seconds()
+    time.sleep(0.2)
+    assert cpu_clock.thread_seconds() - started < 0.1
+
+
+def test_a_sleeping_judge_is_refused():
+    with pytest.raises(ValueError, match='waits or spawns'):
+        growth.growth(shape, lambda text: time.sleep(0.05))

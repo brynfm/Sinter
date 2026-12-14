@@ -1,13 +1,17 @@
 """Linear-time checks as a growth ratio (twin of mods/guard/tests/growth.ts): an absolute bound fails on a slow machine
 and passes quadratic code on a fast one; the ratio of two sizes holds on any machine. A shape builds its crafted text at
 `size` times its full repeat counts. Scale 1 = BASE of full, fastest of three; scale `factor`, fastest of two: a pause
-for garbage collection is no growth. Linear = factor; fails at growth_bound(factor). Default factor 4; a shape whose
+for garbage collection is no growth. Timed in CPU seconds of this thread (cpu_clock): load on the machine is no
+growth either; a judge that waits or spawns needs clock=time.perf_counter. Linear = factor; fails at growth_bound(factor). Default factor 4; a shape whose
 quadratic code shows under about 12 at 4 uses 8: a scale-1 time slowed by load cannot pull it under the bound."""
 import gc
 import time
 
+import cpu_clock
+
 GROWTH_BOUND = 6  # at factor 4
 BASE = 1 / 8
+CPU_SHARE = 0.02  # CPU seconds under this share of wall seconds: the judge waits, the CPU clock cannot time it
 RETRIES = 3  # re-measures while at or over the bound: one was not enough under parallel root runs (j482)
 FLOOR_SECONDS = 0.02  # as growth.ts (20 ms); a scale-1 time under this is mostly noise: the size doubles until over it, up to full
 
@@ -22,35 +26,46 @@ def times(text, count):
     return text * int(count)
 
 
-def _fastest(text, judge, rounds, clock):
+def _fastest(text, judge, rounds, clock, wall):
     """Collector off while timed, as timeit: in pytest's large heap each full collection costs the heap, and a larger
     input triggers more of them (pi models run: x6.0 in pytest, x4.0 alone)."""
     best = float('inf')
     for _ in range(rounds):
         gc.disable()
         try:
-            started = clock()
+            began, started = wall(), clock()
             judge(text)
-            best = min(best, clock() - started)
+            spent, waited = clock() - started, wall() - began
         finally:
             gc.enable()
+        if spent < CPU_SHARE * waited:
+            raise ValueError('judge waits or spawns: pass clock=time.perf_counter')
+        best = min(best, spent)
     return best
 
 
-def growth(shape, judge, factor=4, clock=time.perf_counter):
+def growth(shape, judge, factor=4, clock=cpu_clock.thread_seconds, wall=time.perf_counter):
     """time(scale factor) / time(scale 1) for one shape: (single, scaled, ratio). At or over growth_bound(factor),
     both scales measured again at the same size, up to RETRIES times, each one's fastest time kept, then one ratio:
     noise only adds time, so the lower of two ratios would favour a slow scale-1 time (parallel load hit x6.26 on linear
-    code); quadratic code stays over the bound on every retry. clock: seconds, injected by tests/test_growth.py."""
+    code); quadratic code stays over the bound on every retry. Order per measurement: scaled, scale 1, scaled, so a
+    change in the machine's speed falls on both. clock, wall: seconds, injected by tests/test_growth.py."""
     size = BASE
-    single = _fastest(shape(size), judge, 3, clock)
+    single = _fastest(shape(size), judge, 3, clock, wall)
     while single < FLOOR_SECONDS and size < 1:
         size *= 2
-        single = _fastest(shape(size), judge, 3, clock)
-    scaled = _fastest(shape(factor * size), judge, 2, clock)
+        single = _fastest(shape(size), judge, 3, clock, wall)
+    small, big = shape(size), shape(factor * size)
+
+    def interleaved(single):
+        first = _fastest(big, judge, 1, clock, wall)
+        single = min(single, _fastest(small, judge, 1, clock, wall))
+        return single, min(first, _fastest(big, judge, 1, clock, wall))
+
+    single, scaled = interleaved(single)
     for _ in range(RETRIES):
         if scaled / single < growth_bound(factor):
             break
-        single = min(single, _fastest(shape(size), judge, 3, clock))
-        scaled = min(scaled, _fastest(shape(factor * size), judge, 2, clock))
+        single, again = interleaved(single)
+        scaled = min(scaled, again)
     return single, scaled, scaled / single
