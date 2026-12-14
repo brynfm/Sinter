@@ -237,10 +237,13 @@ const scanBash = (text: string, from: number, until: string, depth: number, foun
       at++
     } else if (BLANK.bash.test(char)) at++
     else {
+      // j545: a backslash escapes the next character, as bash reads a word (`ab\'` opens no quote; `a\<NL>` joins the
+      // line, so no heredoc body starts there)
       let end = at + 1
-      while (end < text.length && !WORD_STOP.test(text[end])) end++
+      while (end < text.length && !WORD_STOP.test(text[end])) end += text[end] === BACKSLASH ? 2 : 1
+      end = Math.min(end, text.length)
       if (expect) {
-        const word = text.slice(at, end)
+        const word = text.slice(at, end).split(LINE_JOIN).join('') // `bas\<NL>h` runs `bash`
         if (!word.includes('=')) {
           program = cmdName(word)
           expect = PREFIXES.has(program)

@@ -223,6 +223,31 @@ test('G12 j545: a line continuation beside a redirect keeps an ordinary file and
   ])
 })
 
+// Bash: a backslash inside a word escapes the next character (a quote opens nothing) and a backslash-newline joins the
+// line (no heredoc body starts there).
+test('G12 j545: a backslash inside a word escapes one character, as bash reads it: judged', async ($, on) => {
+  world(on)
+  expect(await unrefused($, [
+    `echo ab${B}' > .claude/privacy.json`,
+    `echo ab${B}" > .claude/privacy.json`,
+    `echo ab${B}' < data/salary.xlsx`,
+    [`cat <<'EOF' $${LINE_JOIN}"$(cat < data/salary.xlsx)"`, 'EOF'].join(NL),
+    [`cat <<'EOF' $${LINE_JOIN}(cat < data/salary.xlsx)`, 'EOF'].join(NL),
+    [`cat <<'EOF' a${LINE_JOIN}"$(cat < data/salary.xlsx)"`, 'EOF'].join(NL),
+    [`bas${LINE_JOIN}h <<'EOF'`, 'cat < data/salary.xlsx', 'EOF'].join(NL), // the program is `bash`
+  ])).toEqual([])
+})
+
+test('G12 j545: an ordinary escaped character in a word still passes', async ($, on) => {
+  const reached = world(on)
+  await reachesTheTool($, reached, [
+    `echo a${B} b > out.txt`,
+    `echo it${B}'s > out.txt`,
+    `echo a${LINE_JOIN}b > out.txt`,
+    heredoc(`<<'EOF' a${LINE_JOIN}b`, 'see > .claude/privacy.json'),
+  ])
+})
+
 test('G12 j545: a backslash that joins no line keeps its meaning', async ($, on) => {
   const reached = world(on)
   await reachesTheTool($, reached, [
