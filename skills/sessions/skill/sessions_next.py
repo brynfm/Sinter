@@ -69,8 +69,9 @@ def _set_aside(job: Mapping) -> bool:
 def resolve(lines: Sequence[str], jobs: Sequence[Mapping], closing: int | None = None,
             strict: bool = True, job_mentions: bool = False) -> Listing:
     """Each line's job (R45-R47), against the jobs as the write will leave them (`closing`: the job --job-done
-    closes, counted gone; the newest set-aside job then counted current, as the close promotes it). Strict (the status command): two equal lines, a handle naming no open job of the
-    session's, two lines naming one job raise NextRefused. Lenient (upgrade, import): those are skipped, and a
+    closes, counted gone; the newest set-aside job then counted current, as the close promotes it). Strict (the
+    status command): two equal lines, a handle naming no open job of the session's, two lines naming one job raise
+    NextRefused. Lenient (upgrade, import): those are skipped, and a
     handle naming none is read as words. A line naming the current job is left off; a note is skipped.
     `job_mentions` (the status command only, j478 P2.2): a line with no leading handle naming one own open job by a
     `j<N>` elsewhere in it is that job; a second line naming it is left off and said, never refused."""
@@ -110,7 +111,8 @@ def resolve(lines: Sequence[str], jobs: Sequence[Mapping], closing: int | None =
         if number is None:
             number = by_title(line, open_jobs)
         if number is not None and number == current:
-            left_off.append(number)
+            if number not in left_off:  # ledger M-T10-2: said once, however many lines name it
+                left_off.append(number)
             continue
         if number is not None and number in ids and (mention is not None or number in by_mention):
             said.append(f'"{line}" names j{number} again: left off.')
