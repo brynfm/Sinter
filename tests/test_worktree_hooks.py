@@ -352,6 +352,12 @@ def test_the_remove_hook_file_runs_as_its_own_process(repo):
     assert done.returncode == 0 and not tree.exists(), done.stderr.decode()
 
 
+@pytest.mark.parametrize('script', [CREATE, REMOVE], ids=['create', 'remove'])
+def test_a_refusal_by_the_hook_file_itself_exits_1(repo, script):
+    done = hook(script, repo.parent, process=True, session_id='s1', name='agent-d5')  # no cwd
+    assert done.returncode == 1 and done.stdout == b'' and b'no cwd' in done.stderr, done.stderr
+
+
 def test_the_hook_file_itself_makes_a_tree_reading_the_real_disk(repo):
     floor = create_module().MIN_FREE_GB
     if shutil.disk_usage(repo).free < (floor + 1) * 1024 ** 3:

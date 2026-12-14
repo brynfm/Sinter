@@ -111,10 +111,10 @@ class Scene:
     def run(self, **fields) -> bytes:
         return self.run_raw(json.dumps(self.payload(**fields)).encode('utf-8'))
 
-    def run_process(self, **fields) -> bytes:
+    def run_process(self, timeout: int = 30, **fields) -> bytes:
         """The script run as Claude Code runs it: its own Python."""
         done = subprocess.run([sys.executable, str(self.hook)], input=json.dumps(self.payload(**fields)).encode('utf-8'),
-                              capture_output=True, env=self.env, cwd=self.home, timeout=30)
+                              capture_output=True, env=self.env, cwd=self.home, timeout=timeout)
         assert done.returncode == 0, done.stderr
         return done.stdout
 
@@ -563,4 +563,4 @@ def test_a_long_run_of_blank_lines_is_cheap(tmp_path):
     # A pattern letting whitespace span lines backtracks quadratically on blank lines (16,000 cost 224 ms).
     scene = started(tmp_path)
     scene.append(assistant(text('\n' * 300_000 + 'x')), web(), web(), web())
-    assert scene.nudge(timeout=10).startswith('3 web results')
+    assert b'3 web results' in scene.run_process(timeout=10)  # its own process: the one call that can be timed out

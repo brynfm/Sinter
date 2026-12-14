@@ -19,6 +19,13 @@ def _stream(encoding: str, data: bytes = b'') -> io.TextIOWrapper:
     return io.TextIOWrapper(io.BytesIO(data), encoding=encoding, newline=None if data else os.linesep)
 
 
+def _from_a_script_folder(module) -> bool:
+    """A module of Sinter's own scripts, as opposed to Python's or pytest's: a fresh process would not hold it."""
+    file = getattr(module, '__file__', None)
+    return bool(file) and not file.startswith((sys.base_prefix, sys.prefix)) and \
+        bool({'skills', 'hooks'} & set(Path(file).parts))
+
+
 def run_script(script, data: bytes = b'', env=None, cwd=None, args=(), patch=None) -> subprocess.CompletedProcess:
     """As subprocess.run([python, script, *args], input=data, capture_output=True, env=env, cwd=cwd).
     patch(module): changes made to the loaded script before its main() runs."""
@@ -30,7 +37,11 @@ def run_script(script, data: bytes = b'', env=None, cwd=None, args=(), patch=Non
              tempfile.tempdir, set(sys.modules))
     stdin, stdout, stderr = _stream(encoding, data or b''), _stream(encoding), _stream(encoding)
     code = 0
+    # Already imported by a test (the checkout's copy): the script would get it instead of the one beside itself.
+    held = {name: module for name, module in list(sys.modules.items()) if _from_a_script_folder(module)}
     try:
+        for name in held:
+            del sys.modules[name]
         os.environ.clear()
         os.environ.update(env)
         if cwd is not None:
@@ -40,12 +51,13 @@ def run_script(script, data: bytes = b'', env=None, cwd=None, args=(), patch=Non
         sys.stdin, sys.stdout, sys.stderr = stdin, stdout, stderr
         tempfile.tempdir = None  # cached from this process's environment otherwise
         try:
-            module = types.ModuleType('_script_under_test')  # compiled here: the loader would write a __pycache__
+            # Unpatched, it is __main__: its own last lines turn main()'s result into the exit code.
+            module = types.ModuleType('_script_under_test' if patch else '__main__')  # compiled here: the loader would write a __pycache__
             module.__file__ = str(script)
             exec(compile(script.read_bytes(), str(script), 'exec'), module.__dict__)
             if patch:
                 patch(module)
-            code = module.main()
+                code = module.main()
         except SystemExit as stop:
             code = stop.code
         except Exception:
@@ -59,8 +71,8 @@ def run_script(script, data: bytes = b'', env=None, cwd=None, args=(), patch=Non
         os.environ.update(environment)
         os.chdir(folder)
         for name in set(sys.modules) - loaded:  # the script's own siblings: the next call loads them anew
-            file = getattr(sys.modules[name], '__file__', None) or ''
-            if file and not file.startswith((sys.base_prefix, sys.prefix)):
+            if _from_a_script_folder(sys.modules[name]):
                 del sys.modules[name]
+        sys.modules.update(held)
     return subprocess.CompletedProcess([sys.executable, str(script), *args], code if isinstance(code, int) else
                                        int(code is not None), stdout.buffer.getvalue(), stderr.buffer.getvalue())
