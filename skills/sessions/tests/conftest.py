@@ -15,6 +15,7 @@ import outside_hook_privacy  # noqa: E402
 import outside_hook_store  # noqa: E402
 import privacy_managed  # noqa: E402
 import privacy_scan  # noqa: E402
+import role_identity  # noqa: E402
 import sessions  # noqa: E402
 import sessions_busy  # noqa: E402
 import sessions_coordination  # noqa: E402
@@ -143,6 +144,26 @@ def privacy_roots(tmp_path, monkeypatch):
     monkeypatch.setattr(outside_hook_privacy, 'KNOWN_FOLDER', _refuse('outside_hook_privacy.KNOWN_FOLDER'))
     monkeypatch.setattr(outside_hook_privacy, 'WALK_CEILING', tmp_path)
     monkeypatch.setattr(privacy_scan, 'LISTS_DIR_OF', lambda env: tmp_path / '.claude' / 'sinter')  # j277 T3
+
+
+ROLE_SCRUB_PREFIXES = ('CLAUDE_CODE_', 'SINTER_PI_', 'ANTIGRAVITY_')
+ROLE_SCRUB_NAMES = ('CLAUDE_PID', 'PI_SESSION_ID', 'PI_CODING_AGENT', 'AI_AGENT', 'SINTER_ROLE_FENCE')
+ROLE_SCRUB_KEEP = ('CLAUDE_CONFIG_DIR', 'SINTER_PI_STATE')  # temp roots set above: deleting one reads the real home
+
+
+@pytest.fixture(autouse=True)
+def role_identity_scrubbed(request, monkeypatch, privacy_roots, pi_state_in_the_temp_folder):
+    """j508 (spec D9), test_role_*.py only: no caller identity leaks in from the session running the tests (Claude
+    Code's, Pi's and Antigravity's env marks, a fence token), the temp roots kept; the process walk and the console
+    raise unless the test sets its own."""
+    if not request.path.name.startswith('test_role_'):
+        return
+    for key in list(os.environ):
+        upper = key.upper()
+        if upper not in ROLE_SCRUB_KEEP and (upper.startswith(ROLE_SCRUB_PREFIXES) or upper in ROLE_SCRUB_NAMES):
+            monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(role_identity, 'read_walk', _refuse('role_identity.read_walk'))
+    monkeypatch.setattr(role_identity, 'open_console', _refuse('role_identity.open_console'))
 
 
 @pytest.fixture(autouse=True)
