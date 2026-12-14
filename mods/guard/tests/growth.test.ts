@@ -59,3 +59,21 @@ describe('growth.ts (j441 final review I1): a second measurement keeps the faste
     expect(await growth(shape, clock.judge(mixed, steady), 8, clock.now)).toBeGreaterThanOrEqual(growthBound(8))
   })
 })
+
+describe('growth.ts (j509 FR-M9): CPU load on two measurements of linear code', () => {
+  test('a third measurement keeps the fastest times; quadratic code still fails', async () => {
+    // scale 1 = 30 ms, over the floor; both scaled runs of the first two measurements slowed x1.6 (x6.4 each)
+    const slowScaled: Load = (call, n) => (call <= 10 && n === 4000 ? 1.6 : 1)
+    const clock = fakeClock()
+    expect(Math.abs((await growth(shape, clock.judge(n => 0.03 * n, slowScaled), 4, clock.now)) - 4)).toBeLessThan(1e-6)
+    expect(clock.lengths.length).toBe(15)
+    const again = fakeClock()
+    expect(await growth(shape, again.judge(mixed, steady), 4, again.now)).toBeGreaterThanOrEqual(GROWTH_BOUND)
+  })
+  test('no third measurement starts when its share of the time would pass the limit', async () => {
+    const clock = fakeClock()
+    const heavy: Cost = n => 0.5 * n // scale 1 = 500 ms: one measurement of both scales (x8) costs 9500 fake ms
+    await growth(shape, clock.judge(heavy, (call, n) => (n === 4000 ? 2 : 1)), 4, clock.now)
+    expect(clock.lengths.length).toBe(10)
+  })
+})
