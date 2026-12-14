@@ -271,7 +271,8 @@ def test_remote_rules_exist_and_the_coordinator_points_to_them():
     auto = ' '.join(coordinator.split('## 7. Auto days')[1].split('## 8.')[0].split())
     for words in ('at the PC and away alike', 'USER_QUIET_MINUTES',
                   'No mod: `sessions.py close-ask NAME` on an `auto close` row',
-                  'Mod-reopened sessions record no memories; decisions live in notes.'):
+                  'Mod-reopened sessions record no memories; decisions live in notes.',
+                  'nothing queued', 'never on screen in the focused window'):  # M-T16-1: the mod's own-close terms
         assert words in auto, words
     assert 'remote.md' in coordinator
     assert len(coordinator.split()) <= 2000

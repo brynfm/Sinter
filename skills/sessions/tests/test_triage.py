@@ -15,10 +15,9 @@ import sessions_triage
 import sessions_workload
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated, coordinator_file, crew, jobs_of,
                      me, project, put_file, read_coordinator, read_file, request, wait_on)
-from sessions_base import TO_TRIAGE_NOTE, TRIAGE_DUE_DAYS, UNTOUCHED_DAYS, _stamp
+from sessions_base import State, TO_TRIAGE_NOTE, TRIAGE_DUE_DAYS, UNTOUCHED_DAYS, _stamp
 from test_board import board
 from test_board_json import bar, board_json, closed_entry, closed_session, next_status, own_job, session
-from sessions_base import State
 from test_advance_autonomous import setting as autonomous_setting
 from test_go import DAY, GRANT, go, paced
 from test_jobs_stale import commit, repo
