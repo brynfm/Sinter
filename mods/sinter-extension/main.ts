@@ -6,6 +6,7 @@
 
 import type * as vs from 'vscode'
 import type { WorkspaceApi, ChatOpener } from './workspace'
+import type { ViewPlacesApi } from './viewPlaces'
 
 const vscode: typeof import('vscode') = require('vscode')
 
@@ -16,6 +17,7 @@ type BoardPart = { activate(context: vs.ExtensionContext): ChatOpener; deactivat
 const board: BoardPart = require('./extension.js')
 const look: Part = require('./look.js')
 const sessions: WorkspaceApi = require('./workspace.js')
+const { registerViewPlaces }: ViewPlacesApi = require('./viewPlaces.js')
 
 const UI = 1 // vscode.ExtensionKind.UI, as a number: the tests run without the vscode module's enum
 
@@ -44,6 +46,7 @@ function startBoard(context: vs.ExtensionContext): ChatOpener | undefined {
 }
 
 async function activate(context: vs.ExtensionContext): Promise<void> {
+  registerViewPlaces(vscode, context) // the chats list moves even where the board does not run
   const openChat = startBoard(context)
   try {
     sessions.activate(vscode, context, openChat)

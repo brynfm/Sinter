@@ -8,12 +8,22 @@ const Module = require('node:module')
 
 const UI = 1 // vscode.ExtensionKind.UI
 const WORKSPACE = 2 // vscode.ExtensionKind.Workspace
-const fake = { remoteName: undefined, installed: [], boardThrows: false }
+const fake = { remoteName: undefined, installed: [], boardThrows: false, refuse: null, throws: null }
 const calls = []
 const contextKeys = []
+const registered = new Map() // j528: the view place commands main registers
+const statuses = []
 const vscode = {
   env: { get remoteName() { return fake.remoteName } },
-  commands: { executeCommand: (...args) => { contextKeys.push(args); return Promise.resolve() } },
+  commands: {
+    executeCommand: (...args) => {
+      contextKeys.push(args)
+      if (args[0] === fake.throws) throw new Error('no such command')
+      return args[0] === fake.refuse ? Promise.reject(new Error('refused')) : Promise.resolve()
+    },
+    registerCommand: (id, run) => { registered.set(id, run); return { dispose() {} } },
+  },
+  window: { setStatusBarMessage: text => { statuses.push(text); return { dispose() {} } } },
   extensions: { getExtension: (id) => (fake.installed.includes(id) ? { id } : undefined) },
 }
 const resolve = Module._resolveFilename
@@ -43,6 +53,10 @@ beforeEach(() => {
   fake.remoteName = undefined
   fake.installed = []
   fake.boardThrows = false
+  fake.refuse = null
+  fake.throws = null
+  registered.clear()
+  statuses.length = 0
   calls.length = 0
   contextKeys.length = 0
   sessions.length = 0
@@ -120,4 +134,49 @@ test('the board failing to start still runs the look', async () => {
   }
   assert.deepEqual(calls, ['board', 'look'])
   assert.equal(logged.length, 1)
+})
+
+// j528: VS Code's own move picker for the board and the chats list, and a reset of both places; even with no board here.
+const MOVED = 'Sinter could not move that view here.'
+const local = () => main.activate({ extension: { extensionKind: UI }, subscriptions: [] })
+
+test('the move and reset commands are registered, the board running here or not', async () => {
+  fake.remoteName = 'ssh-remote'
+  const context = { extension: { extensionKind: UI }, subscriptions: [] }
+  await main.activate(context)
+  assert.deepEqual([...registered.keys()].sort(), ['sinter.board.move', 'sinter.sessions.move', 'sinter.views.reset'])
+  assert.ok(context.subscriptions.length >= 3)
+})
+
+test("a move focuses its view, then opens VS Code's move picker; reset puts both views back", async () => {
+  await local()
+  contextKeys.length = 0
+  await registered.get('sinter.board.move')()
+  await registered.get('sinter.sessions.move')()
+  await registered.get('sinter.views.reset')()
+  assert.deepEqual(contextKeys, [['claudeBoard.view.focus'], ['workbench.action.moveFocusedView'],
+    ['sinter.sessions.focus'], ['workbench.action.moveFocusedView'],
+    ['claudeBoard.view.resetViewLocation'], ['sinter.sessions.resetViewLocation']])
+  assert.deepEqual(statuses, [])
+})
+
+test('a refused move or reset: one status line, no throw; a refused focus opens no picker', async () => {
+  await local()
+  const cases = [
+    ['sinter.board.move', 'workbench.action.moveFocusedView', [['claudeBoard.view.focus'], ['workbench.action.moveFocusedView']]],
+    ['sinter.sessions.move', 'sinter.sessions.focus', [['sinter.sessions.focus']]],
+    ['sinter.views.reset', 'claudeBoard.view.resetViewLocation',
+      [['claudeBoard.view.resetViewLocation'], ['sinter.sessions.resetViewLocation']]],
+  ]
+  for (const [command, refused, ran] of cases) {
+    for (const way of ['refuse', 'throws']) {
+      fake.refuse = way === 'refuse' ? refused : null
+      fake.throws = way === 'throws' ? refused : null
+      contextKeys.length = 0
+      statuses.length = 0
+      await registered.get(command)()
+      assert.deepEqual(contextKeys, ran, `${command} ${way}`)
+      assert.deepEqual(statuses, [MOVED], `${command} ${way}`)
+    }
+  }
 })

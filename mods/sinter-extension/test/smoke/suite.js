@@ -23,6 +23,9 @@ exports.run = async () => {
     const missing = [...contributes.commands.map(c => c.command), ...views.map(v => v.id + '.focus')]
       .filter(id => !registered.has(id))
     assert.deepEqual(missing, [], 'not registered')
+    // j528: VS Code's own commands the Move and Reset commands run.
+    const moves = ['workbench.action.moveFocusedView', 'claudeBoard.view.resetViewLocation', 'sinter.sessions.resetViewLocation']
+    assert.deepEqual(moves.filter(id => !registered.has(id)), [], 'VS Code commands missing')
     await vscode.commands.executeCommand('sinter.sessions.focus')
     await vscode.commands.executeCommand('claudeBoard.view.focus')
     fs.writeFileSync(path.join(flags, 'ready'), '')

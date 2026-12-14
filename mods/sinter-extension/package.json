@@ -71,7 +71,11 @@
         "title": "Open the Sinter guide in the browser",
         "category": "Session board",
         "icon": "$(book)"
-      }
+      },
+      { "command": "claudeBoard.openInEditor", "title": "Open Board in Editor Tab", "category": "Sinter", "icon": "$(open-preview)" },
+      { "command": "sinter.board.move", "title": "Move Board…", "category": "Sinter" },
+      { "command": "sinter.sessions.move", "title": "Move Chats and Roles…", "category": "Sinter" },
+      { "command": "sinter.views.reset", "title": "Reset Sinter View Places", "category": "Sinter" }
     ],
     "menus": {
       "view/item/context": [
@@ -92,6 +96,7 @@
         { "command": "sinter.workspace.resume", "when": "view == sinter.sessions" },
         { "command": "sinter.workspace.board", "when": "view == sinter.sessions" },
         { "command": "sinter.workspace.open", "when": "view == claudeBoard.view && isWindows && isWorkspaceTrusted && !remoteName && workspaceFolderCount == 1 && !virtualWorkspace", "group": "navigation@1" },
+        { "command": "claudeBoard.openInEditor", "when": "view == claudeBoard.view", "group": "navigation" },
         { "command": "claudeBoard.openInBrowser", "when": "view == claudeBoard.view", "group": "navigation" },
         { "command": "claudeBoard.openRoadmap", "when": "view == claudeBoard.view", "group": "navigation" },
         { "command": "claudeBoard.openGuide", "when": "view == claudeBoard.view", "group": "navigation" }
@@ -114,7 +119,11 @@
         { "command": "sinter.workspace.rename", "when": "false" },
         { "command": "claudeBoard.openInBrowser", "when": "!sinter.boardElsewhere" },
         { "command": "claudeBoard.openRoadmap", "when": "!sinter.boardElsewhere" },
-        { "command": "claudeBoard.openGuide" }
+        { "command": "claudeBoard.openGuide" },
+        { "command": "claudeBoard.openInEditor", "when": "!sinter.boardElsewhere" },
+        { "command": "sinter.board.move", "when": "!sinter.boardElsewhere" },
+        { "command": "sinter.sessions.move", "when": "isWindows && isWorkspaceTrusted && !remoteName && workspaceFolderCount == 1 && !virtualWorkspace" },
+        { "command": "sinter.views.reset" }
       ]
     },
     "configuration": {

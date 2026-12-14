@@ -8,6 +8,7 @@
 
 
 
+
 const vscode                          = require('vscode')
 
 
@@ -17,6 +18,7 @@ const vscode                          = require('vscode')
 const board            = require('./extension.js')
 const look       = require('./look.js')
 const sessions               = require('./workspace.js')
+const { registerViewPlaces }                = require('./viewPlaces.js')
 
 const UI = 1 // vscode.ExtensionKind.UI, as a number: the tests run without the vscode module's enum
 
@@ -45,6 +47,7 @@ function startBoard(context                     )                         {
 }
 
 async function activate(context                     )                {
+  registerViewPlaces(vscode, context) // the chats list moves even where the board does not run
   const openChat = startBoard(context)
   try {
     sessions.activate(vscode, context, openChat)

@@ -183,7 +183,8 @@ In an existing project, run `/sessions` to set up the team and board. Name each 
 
 The session board shows each session, what it is doing and what needs you. In VS Code it sits in the side bar, with
 buttons that open it in a browser, open the Sinter guide and open the roadmap page: what finished, what is active and
-what comes next, by project (`sessions.py roadmap` writes it; the project manager session sets the order). Without VS Code, open `<project>/.claude/session-roles/dashboard/index.html` in a browser.
+what comes next, by project (`sessions.py roadmap` writes it; the project manager session sets the order). To move the
+board, or open it in an editor tab, see "Where Sinter sits" in `mods/sinter-extension/README.md`. Without VS Code, open `<project>/.claude/session-roles/dashboard/index.html` in a browser.
 Claude Code on the web has no board.
 
 ## Install

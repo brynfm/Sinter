@@ -62,7 +62,7 @@ def names(vsix):
 def test_packs_the_extension_and_nothing_else():
     assert install.packed_files(BOARD) == sorted([
         'CHANGELOG.md', 'README.md', 'asks.js', 'atomic.js', 'board.js', 'extension.js', 'focusback.js', 'look.js', 'main.js', 'openrequests.js', 'package.json',
-        'reopen.js', 'resources/necks-dark.svg',
+        'reopen.js', 'resources/necks-dark.svg', 'viewPlaces.js',
         'resources/necks-light.svg', 'resources/necks-mono.svg', 'resources/necks.png', 'route.js', 'seen.js',
         *THEME_FILES, 'waiting.js', *WORKSPACE_FILES])  # fonts: the system's
 
@@ -84,6 +84,7 @@ def test_the_vsix_holds_the_extension_under_extension(tmp_path):
         '[Content_Types].xml', 'extension.vsixmanifest', 'extension/CHANGELOG.md', 'extension/README.md', 'extension/board.js', 'extension/extension.js',
         'extension/focusback.js', 'extension/look.js', 'extension/main.js', 'extension/openrequests.js', 'extension/package.json', 'extension/waiting.js',
         'extension/asks.js', 'extension/atomic.js', 'extension/reopen.js', 'extension/route.js', 'extension/seen.js',
+        'extension/viewPlaces.js',
         'extension/resources/necks-dark.svg',
         'extension/resources/necks-light.svg', 'extension/resources/necks-mono.svg', 'extension/resources/necks.png',
         *('extension/' + name for name in [*THEME_FILES, *WORKSPACE_FILES, *install.starter_inputs(), *install.palette_inputs()])])
@@ -437,7 +438,19 @@ def test_the_package_is_sinter_sinter_with_the_board_and_the_themes():
         *({'command': 'sinter.workspace.' + command, 'when': 'false'} for command in ('end', 'rename')),
         {'command': 'claudeBoard.openInBrowser', 'when': '!sinter.boardElsewhere'},
         {'command': 'claudeBoard.openRoadmap', 'when': '!sinter.boardElsewhere'},
-        {'command': 'claudeBoard.openGuide'}]
+        {'command': 'claudeBoard.openGuide'},
+        {'command': 'claudeBoard.openInEditor', 'when': '!sinter.boardElsewhere'},
+        {'command': 'sinter.board.move', 'when': '!sinter.boardElsewhere'},
+        {'command': 'sinter.sessions.move', 'when': enabled},
+        {'command': 'sinter.views.reset'}]
+    # j528: the board as an editor tab, VS Code's move picker for the board and the chats list, and a reset.
+    assert {'command': 'claudeBoard.openInEditor', 'when': 'view == claudeBoard.view', 'group': 'navigation'} in (
+        contributes['menus']['view/title'])
+    for command, title in (('claudeBoard.openInEditor', 'Open Board in Editor Tab'), ('sinter.board.move', 'Move Board\u2026'),
+                           ('sinter.sessions.move', 'Move Chats and Roles\u2026'),
+                           ('sinter.views.reset', 'Reset Sinter View Places')):
+        entry = next(each for each in contributes['commands'] if each['command'] == command)
+        assert (entry['title'], entry['category']) == (title, 'Sinter')
     assert {'command': 'claudeBoard.openGuide', 'when': 'view == claudeBoard.view', 'group': 'navigation'} in (
         contributes['menus']['view/title'])
     assert {'command': 'claudeBoard.openGuide', 'title': 'Open the Sinter guide in the browser',

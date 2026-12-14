@@ -7,6 +7,11 @@ Versions 1.2.0 to 1.10.0 were written up afterwards from the commit history, so 
 
 ## Unreleased
 
+### Added
+
+- "Open Board in Editor Tab", "Move Board…", "Move Chats and Roles…" and "Reset Sinter View Places" commands, so the
+  board and the chats list can sit wherever there is room.
+
 ### Changed
 
 - Continue a Role checks that you are in the right project before it resumes, and ignores role notes that are out of

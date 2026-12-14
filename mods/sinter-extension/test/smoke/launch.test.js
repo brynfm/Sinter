@@ -65,16 +65,18 @@ const evaluate = async (target, expression) =>
 
 const workbench = async port => (await targets(port)).find(x => x.type === 'page' && x.webSocketDebuggerUrl)
 
-// The text of the webview page that holds `words`, else null. A page not yet ready answers nothing.
-async function webviewText(port, words) {
+// The text of each webview page that holds `words`. A page not yet ready answers nothing.
+async function webviewTexts(port, words) {
+  const texts = []
   for (const target of await targets(port)) {
     if (!target.url.startsWith('vscode-webview:') || !target.webSocketDebuggerUrl) continue
     const text = await evaluate(target, `document.querySelector('iframe')?.contentDocument?.body?.innerText || ''`)
       .catch(() => '')
-    if (text.includes(words)) return text
+    if (text.includes(words)) texts.push(text)
   }
-  return null
+  return texts
 }
+const webviewText = async (port, words) => (await webviewTexts(port, words))[0] || null
 
 function fixture(base) {
   const project = path.join(base, 'project')
@@ -171,6 +173,10 @@ test('the packed extension starts in VS Code and draws the board', { timeout: 2 
       return webviewText(port, words)
     }, ended)
   }
+
+  // j528: the board in an editor tab, a second live page beside the side bar's.
+  fs.writeFileSync(path.join(flags, 'run'), 'claudeBoard.openInEditor')
+  await until('the board in an editor tab', async () => (await webviewTexts(port, MARKER)).length >= 2, ended)
 
   const shot = await call(window.webSocketDebuggerUrl, 'Page.captureScreenshot', { format: 'png' })
   fs.mkdirSync(shots, { recursive: true })

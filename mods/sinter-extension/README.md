@@ -35,6 +35,30 @@ jobs and harness history in place. Check with the active writer before taking ov
 * **Theme Studio** changes this project’s appearance in Sinter. Choose **Follow editor** to go
   back to the editor colours.
 
+## Where Sinter sits
+
+Sinter has three places to look, each with its own job:
+
+* The session board is the live board you keep beside a chat. It shows each session, what it is doing and
+  what needs you. It starts in the secondary side bar on the right.
+* The Chats and roles list is where you find, open or resume a chat or a role. It starts under the Sinter
+  icon in the Activity Bar on the left.
+* The Workspace tab is the wide view that holds every page. It opens in the editor area.
+
+You can move the board and the list. Drag the view's title to the left side bar, the right side bar or
+the bottom panel, or run **Sinter: Move Board…** or **Sinter: Move Chats and Roles…** and pick a place.
+VS Code remembers where you put each one. **Sinter: Reset Sinter View Places** puts both back where they
+started.
+
+The board can also open as an editor tab: choose the editor tab button on the board's title bar, or run
+**Sinter: Open Board in Editor Tab**. The tab shows the same board and stays live.
+
+If another tool's chat fills the left bar and a second one the right bar, move the board to the bottom
+panel or open it in an editor tab.
+
+The Workspace, Machine, Connections, Images and Theme Studio pages are editor tabs. Drag one to split the
+editor or into its own window, as with any other tab.
+
 ## Local handoff notes
 
 In a project with no handoffs you can still open the installed chat views. To add notes,

@@ -72,6 +72,8 @@ The fonts go where VS Code runs.
 The board is one page, `<project>/.claude/session-roles/dashboard/index.html` (in a workspace, the folder's), written
 by the coordinator. VS Code shows it in Sinter's side bar. Elsewhere (a terminal, the desktop app's Code tab) open it
 in a browser. Claude Code on the web has none. That page is the board; Sinter has no other board page.
+To move the board or the chats list, or open the board in an editor tab, see "Where Sinter sits" in
+`sinter-extension/README.md`.
 
 ## Working in a local Windows project
 
