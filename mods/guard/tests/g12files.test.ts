@@ -73,3 +73,35 @@ test('G12 j509 F2: ordinary file writes still reach the tool', async ($, on) => 
   for (const input of calls) await call($, input)
   expect(reached).toEqual(calls.map(input => `${input.tool} ${slashes(input.file_path)}`))
 })
+
+// FR-M1 (final review): a UNC spelling of a local drive. Any host's `<letter>$` admin share reads as the drive (the
+// loopback range, `::1`, this machine's name and any other host alike); any share's `sinter/guard-paths.json` is the
+// list. Windows paths: built with `/`, turned to backslashes.
+const unc = (path: string) => path.split('/').join(BACKSLASH)
+const ACME_NAME = ACME.slice(3) // `Dev/Acme`, past `C:/`
+const CONFIG_NAME = CONFIG.slice(3)
+test('G12 j509 FR-M1: an admin share of any host reads as its drive; a share holding the list is refused', async ($, on) => {
+  if (IS_POSIX_HOST) return
+  const reached = world(on)
+  const calls = [
+    write(unc(`//127.0.0.2/C$/${CONFIG_NAME}/sinter/guard-paths.json`)),
+    write(unc(`//127.255.255.254/c$/${ACME_NAME}/.claude/privacy.json`)),
+    write(unc(`//::1/C$/${ACME_NAME}/.claude/privacy.json`)),
+    write(unc(`//[::1]/C$/${CONFIG_NAME}/sinter/guard-paths.json`)),
+    edit(unc(`//ROBINS-PC/C$/${ACME_NAME}/.claude/privacy.json`)),
+    edit(`//robins-pc/C$/${ACME_NAME}/.claude/privacy.json`),
+    write(unc(`//?/UNC/127.0.0.2/C$/${CONFIG_NAME}/sinter/guard-paths.json`)),
+    write(unc(`//?/UNC/127.0.0.2/C$/${ACME_NAME}/.claude/privacy.json`)),
+    write(unc(`//127.0.0.2/cfg/sinter/guard-paths.json`)),
+  ]
+  expect(await unrefused($, calls)).toEqual([])
+  expect(reached).toEqual([])
+})
+
+test('G12 j509 FR-M1: other files on a share still reach the tool', async ($, on) => {
+  if (IS_POSIX_HOST) return
+  const reached = world(on)
+  const calls = [write(unc('//server/share/notes.md')), write(unc(`//server/C$/${ACME_NAME}/notes.md`))]
+  for (const input of calls) await call($, input)
+  expect(reached).toEqual(calls.map(input => `${input.tool} ${slashes(input.file_path)}`))
+})
