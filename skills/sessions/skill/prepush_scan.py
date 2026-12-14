@@ -10,7 +10,8 @@ file by absolute path: the skill moved -> file not found -> push refused until `
 Three `git show` calls per pushed commit (diff, message, names), no timeout: a push of many commits takes its time; a git that hangs hangs
 the push (Ctrl+C stops it, refused). Stdlib plus its sibling privacy_scan (keys, line readings, URL form, the
 P15 list-read rule: one source; and what that imports) and role_fence with role_identity (the role fence, j508 D7):
-runs outside the skill's imports, from the pushing repo's root, its own folder first on the path. A list present but unreadable refuses the push (exit 2, the path named).
+runs outside the skill's imports, from the pushing repo's root, its own folder first on the path. A list present but
+unreadable refuses the push (exit 2, the path named).
 
 j277: `main` is a thin entry: privacy.json `mode` true -> privacy_hooks.pre_push; else this file's own scan
 (`run_today`), which also reads the user and project lists when present (P15) and scans ref names. Each push runs
