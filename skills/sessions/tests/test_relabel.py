@@ -1,6 +1,8 @@
 """j478 task 8 (spec P1 Relabel): `relabel j<N>|n<N> --work|--note|--into j<M>` moves a message between job and note
 in one step, text kept; who may: the owner always, the sender and the coordinator only while untouched; the owner told
 when another relabels; `job jN reopen` undoes a work -> note relabel and marks that note read. Temp project only."""
+from datetime import timedelta
+
 import pytest
 
 import sessions
@@ -398,11 +400,73 @@ def test_owner_notice_carries_the_undo(crewed, capsys):
     assert note_rows(crewed)[-1]['text'] == f'Undo: sessions.py job j{number} reopen'
 
 
-def test_cut_note_points_at_the_closed_job(crewed, capsys):
+def test_cut_at_filing_note_keeps_the_jobs_text_and_marker(crewed, capsys):
+    """Re-review B1: a queued job's text was cut when filed; the note holds that same text, its marker too."""
+    number = queued_job(crewed, capsys, 'Build the dock', 'z' * (TEXT_MAX + 50))
+    stored = job_row(crewed, number)['text']
+    assert stored.endswith(f'[cut at {TEXT_MAX} characters: {CUT_REST}]')
+    relabel(crewed, f'j{number}', note=True)
+    assert note_rows(crewed)[0]['text'] == stored
+
+
+def test_cut_note_names_the_export_that_prints_the_whole_text(crewed, capsys):
+    """Re-review B1: a job holding more than the note: the marker names a command that prints it."""
     number = own_job(crewed, SID_B, 'Harbour')
+    whole = 'z' * (TEXT_MAX + 50) + 'END'
     with sessions._writing(project(crewed)) as conn:
-        conn.execute('UPDATE jobs SET text = ? WHERE id = ?', ('z' * (TEXT_MAX + 50), number))
+        conn.execute('UPDATE jobs SET text = ? WHERE id = ?', (whole, number))
     relabel(crewed, f'j{number}', note=True)
     text = note_rows(crewed)[0]['text']
-    assert text.endswith(f'the whole text is in j{number}: sessions.py job j{number}]')
-    assert CUT_REST not in text
+    marker = f'the whole text stays on closed j{number}: sessions.py export --json --with-text'
+    assert text.endswith(f'[cut at {TEXT_MAX} characters: {marker}]') and CUT_REST not in text
+    capsys.readouterr()
+    assert sessions.main(['export', '--json', '--with-text'], env(crewed, SHIPS), NOW) == 0
+    assert whole in capsys.readouterr().out
+
+
+# -- re-review B4: each F1 condition alone; F2's note side and the skipped notice --------------------------------------
+
+def test_reopen_with_why_naming_own_unrelabelled_note_marks_nothing(crewed, capsys):
+    """Owner and stamp match; reason `label`, not `relabelled`."""
+    note = queued_note(crewed, capsys, 'Docs moved')  # ships's own note, filed at NOW
+    own = own_job(crewed, SID_B, 'Harbour')
+    sessions.run_job(crewed, env(crewed, SHIPS), NOW, [f'j{own}', 'drop'], why=f'relabelled as note n{note}',
+                     state_of=alive)
+    capsys.readouterr()
+    assert reopen(crewed, own) == 0
+    assert 'marked read' not in capsys.readouterr().out and note_rows(crewed)[0]['read_at'] is None
+
+
+def test_reopen_with_why_naming_a_relabel_of_another_stamp_marks_nothing(crewed, capsys):
+    """Owner and reason match; the note was made at another close than this one."""
+    first = queued_job(crewed, capsys, 'Build the dock')
+    relabel(crewed, f'j{first}', note=True)  # n1, relabelled, at NOW
+    own = own_job(crewed, SID_B, 'Harbour')
+    later = NOW + timedelta(minutes=5)
+    sessions.run_job(crewed, env(crewed, SHIPS), later, [f'j{own}', 'drop'], why='relabelled as note n1',
+                     state_of=alive)
+    capsys.readouterr()
+    assert sessions.run_job(crewed, env(crewed, SHIPS), later, [f'j{own}', 'reopen'], state_of=alive) == 0
+    assert 'marked read' not in capsys.readouterr().out and note_rows(crewed)[0]['read_at'] is None
+
+
+def _outside_note(root):
+    """An outside row's open job and a note it owns; (job, note)."""
+    with sessions._writing(project(root)) as conn:
+        outside = store.party(conn, 'ag-orchestrator', None)
+        number = store.new_job(conn, outside, 'Status', 'intake', STAMP, 'command', False)
+        note = notes_store.add_note(conn, outside, 'Moved with its job', '', 'label', 'queued', STAMP)
+    return number, note
+
+
+def test_relabel_into_on_an_outside_rows_note_refused(crewed, capsys):
+    number, note = _outside_note(crewed)
+    with pytest.raises(Refusal, match='outside session and reads work only'):
+        relabel(crewed, f'n{note}', by=TERRAIN, into=f'j{number}')
+    assert note_rows(crewed)[0]['job'] is None
+
+
+def test_outside_owner_gets_no_notice(crewed, capsys):
+    _, note = _outside_note(crewed)
+    assert relabel(crewed, f'n{note}', by=TERRAIN, work=True) == 0
+    assert [row['reason'] for row in note_rows(crewed)] == ['label']  # no `notice` note to a row that reads work only

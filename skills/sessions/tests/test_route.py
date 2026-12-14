@@ -44,6 +44,11 @@ def test_follow_up_prefix_then_label_parsed():
     assert route.label('Follow Up: into j3: more') == Label('into', 'Follow Up: more', 3)
 
 
+def test_follow_up_prefix_then_blanks_then_label():
+    """Re-review B2: blanks after the prefix stripped, as comparable() strips them."""
+    assert route.label('follow up:  Work: x') == Label('work', 'follow up: x')
+
+
 def test_follow_up_prefix_alone_is_no_label():
     with pytest.raises(LabelRefused) as refused:
         route.label('follow up: fix it')

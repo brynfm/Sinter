@@ -66,6 +66,8 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     if drop is not None and (job is not None or text_file is not None or text is not None or work or note
                              or into is not None):  # a label flag too: never silently ignored (ledger M-T5-4)
         raise Refusal('--drop takes nothing else: drop an item, or queue one.')
+    if job is None and drop is None and (work or note or into is not None):  # re-review B3: listing takes none
+        raise Refusal('A label flag goes with --job: listing a queue takes no --work, --note or --into.')
     if (text_file is not None or text is not None) and job is None:
         raise Refusal('--text and --text-file need --job: the job in one line, the text for the rest.')
     if text_file is not None and text is not None:

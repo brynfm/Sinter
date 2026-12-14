@@ -435,3 +435,10 @@ def test_coordinator_work_filing_warns(crewed, capsys):
     assert queue(crewed, 'guns', 'FYI the build is green', work=True, by=COORDINATOR) == 0
     assert capsys.readouterr().out.splitlines()[-1] == (
         'Filed as work j1; it reads like a note (fyi). If it is: sessions.py relabel j1 --note.')
+
+
+@pytest.mark.parametrize('labels', [{'work': True}, {'note': True}, {'into': 1}])
+def test_label_flag_with_queue_listing_refused(crewed, capsys, labels):
+    """Re-review B3: listing a queue takes no label flag."""
+    with pytest.raises(Refusal, match='A label flag goes with --job'):
+        sessions.run_queue(crewed, me(crewed, sid=SID_C, pid=102), NOW, 'guns', state_of=alive, **labels)

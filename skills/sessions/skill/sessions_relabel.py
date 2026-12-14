@@ -28,6 +28,7 @@ from sessions_project_commands import _is_coordinator
 _HANDLE = re.compile(r'([jJnN])(\d+)')
 _INTO = re.compile(r'[jJ]?(\d+)')
 _RELABELLED = re.compile(r'relabelled as note n(\d+)')  # the close note a work -> note relabel writes
+_FILED_CUT = re.compile(r'\n\[cut at \d+ characters: (.+)\]\Z')  # sessions_base._cut_text's marker, at filing
 RELABELLED = 'relabelled as note n{note}'
 # A note's origin -> the job made from it; the job made from a notice has no sender. A job's origin -> its note's: the
 # owner's own work (request, log, next) goes as `notice`, so relabelled back it is the owner's own again (M-T8-3)
@@ -117,6 +118,15 @@ def _sender_name(row: sqlite3.Row) -> str:
     return row['origin_name'] or (row['origin_id'] or '')[:8]
 
 
+def _cut_rest(number: int, text: str) -> str:
+    """Where a note's cut part is (ledger M-T8-9, re-review B1). Text cut at filing: that marker's own words, so the
+    note holds the job's text as stored. Else the closed job keeps the whole text; export prints it."""
+    filed = _FILED_CUT.search(text)
+    if filed is not None:
+        return filed.group(1)
+    return f'the whole text stays on closed j{number}: sessions.py export --json --with-text'
+
+
 def _job_to_note(conn: store.Connection, who: _Caller, number: int, work: bool, into: int | None,
                  stamp: str) -> str:
     found = store.job(conn, number)
@@ -134,8 +144,7 @@ def _job_to_note(conn: store.Connection, who: _Caller, number: int, work: bool, 
         _target(conn, into, found['owner'], number)
     made = notes_store.add_note(conn, found['owner'], found['title'] or '', found['text'] or '', 'relabelled',
                                 _NOTE_ORIGIN.get(found['origin'], 'notice'), stamp, origin_from=found['origin_from'],
-                                origin_name=_sender_name(found), job=into,
-                                rest=f'the whole text is in j{number}: sessions.py job j{number}')  # M-T8-9
+                                origin_name=_sender_name(found), job=into, rest=_cut_rest(number, found['text'] or ''))
     store.close_job(conn, number, 'dropped', stamp, BY, RELABELLED.format(note=made))
     new = f'note n{made}' + (f' on j{into}' if into is not None else '')
     _tell(conn, who, found['owner'], f'relabelled j{number} as {new}', stamp,

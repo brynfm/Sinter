@@ -79,7 +79,7 @@ def _first_word(title: str) -> Label | None:
     title = title.lstrip()
     prefix_match = _FOLLOW_UP.match(title)
     prefix = prefix_match.group(0) if prefix_match else ''
-    rest = title[len(prefix):]
+    rest = title[len(prefix):].lstrip()  # blanks after the prefix too, as comparable() (re-review B2)
     found = _FIRST_WORD.match(rest)
     if not found:
         return None
