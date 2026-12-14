@@ -168,7 +168,8 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
   let revision = roleService ? crypto.randomInt(1, 2 ** 47) : 0, readNumber = 0, next = 0, closed = false, choosing = false
   let failure = '', roots: Entry[] = []
   let live: Live[] = []
-  let watcher: vs.FileSystemWatcher | undefined, pending: Promise<void> | undefined
+  let watcher: vs.FileSystemWatcher | undefined, noteWatcher: vs.FileSystemWatcher | undefined
+  let pending: Promise<void> | undefined
   let read: AbortController | undefined, timer: ReturnType<typeof setTimeout> | undefined
   let editor: vs.WebviewPanel | undefined, selected: string | undefined, panelReady = false
   let owners: OwnerInfo | undefined
@@ -187,6 +188,20 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
       note = undefined
     }
   }
+  function recheckHandoffs(): void {
+    if (!status || !current(folder)) return
+    const before = handoffs, previousNotice = briefNotice, reviewed = note
+    loadHandoffs(folder)
+    if (reviewed === note && before.length === handoffs.length && before.every((old, i) =>
+      old.relative === handoffs[i].relative && old.key === handoffs[i].key && old.root === handoffs[i].root)) {
+      // Preserve the tree entries that are still clickable after a no-op recheck.
+      handoffs = before
+      if (!briefNotice) briefNotice = previousNotice
+      if (briefNotice === previousNotice) return
+    }
+    publish()
+  }
+
   let preferSaved = false
   const isLocal = () => !!status?.local && (!preferSaved || !status.board)
   const activeBoard = () => (isLocal() ? status?.local : status?.board) || null
@@ -328,7 +343,8 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     clearTimeout(timer)
     timer = undefined
     watcher?.dispose()
-    watcher = undefined
+    noteWatcher?.dispose()
+    watcher = noteWatcher = undefined
     folder = status = token = selected = undefined
     // Do not end an interactive shell because the folder or trust changed.
     live = []
@@ -391,6 +407,12 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
       watcher.onDidChange(schedule)
       watcher.onDidCreate(schedule)
       watcher.onDidDelete(schedule)
+      // Invalidating a handoff needs neither a new database read nor a chat wake.
+      noteWatcher = v.workspace.createFileSystemWatcher(new v.RelativePattern(folder.folder,
+        '{temp/sinter-resume/*.md,Saved/SinterResume/*.md}'))
+      noteWatcher.onDidChange(recheckHandoffs)
+      noteWatcher.onDidCreate(recheckHandoffs)
+      noteWatcher.onDidDelete(recheckHandoffs)
       if (view.visible) void refresh()
     }
     publish()
@@ -553,7 +575,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
       note = { item, text: briefs.readBrief(bound, item) }
       briefNotice = ''
     } catch { briefNotice = 'This handoff is unavailable or changed. Refresh before continuing.' }
-    open('handoffs')
+    open('handoffs', true)
   }
 
   async function copyBrief(slug: unknown): Promise<void> {
@@ -648,11 +670,12 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     }
   }
 
-  function open(key?: string): void {
+  function open(key?: string, justReviewed = false): void {
     if (!current(folder)) {
       void v.window.showWarningMessage(message)
       return
     }
+    if (!justReviewed) recheckHandoffs()
     selected = key
     revision++
     if (!editor) {
@@ -667,11 +690,17 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
         })
       editor = panel
       const subscription = panel.webview.onDidReceiveMessage((input: unknown) => receive(panel, input))
+      const visible = panel.onDidChangeViewState(() => {
+        if (editor === panel && panel.visible && panel.active) recheckHandoffs()
+      })
       panel.onDidDispose(() => {
         subscription.dispose()
+        visible.dispose()
         if (editor === panel) {
           roles.reset()
           editor = undefined
+          note = undefined
+          briefNotice = ''
           selected = undefined
           panelReady = false
         }

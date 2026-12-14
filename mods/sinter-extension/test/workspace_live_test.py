@@ -99,6 +99,9 @@ class Live(unittest.TestCase):
                     view = start.brief(self.root, token, ["j4", "j3", "j5"])
                     self.assertIs(read.call_args.kwargs["titles"], False)
                 self.assertEqual(view["source"], "local-database")
+                import hashlib
+                expected = hashlib.sha256(str(self.root).lower().encode("utf-8")).hexdigest()[:16]
+                self.assertEqual(view["folder_check"], expected)
                 self.assertTrue(view["read_only"])
                 self.assertIn("T", view["read_at"])
                 self.assertEqual((view["visible_open_jobs"], view["unanswered_requests"]), (1, 2))

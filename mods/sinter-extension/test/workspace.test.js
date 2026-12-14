@@ -124,7 +124,7 @@ function windowFixture(service) {
     fire = arg => {for (const fn of this.listeners) fn(arg)}
     dispose = () => this.listeners.clear()
   }
-  const on = Object.fromEntries(['folder','close','active','focus','trust','visible','data','receive','dispose'].map(k=>[k,new Events()]))
+  const on = Object.fromEntries(['folder','close','active','focus','trust','visible','data','receive','dispose','panelVisible'].map(k=>[k,new Events()]))
   const scope = {root:'C:\\Fictional\\Ridge',folder:{uri:{fsPath:'C:\\Fictional\\Ridge'}}}
   const messages=[], tabs=[], pushes=[], commands=new Map(), windows=[]
   const fake = { scope, snapshot:data(), on, commands, messages,tabs,pushes,windows,confirm:false,inputs:0,reads:0 }
@@ -165,7 +165,7 @@ function windowFixture(service) {
           title,active:true,visible:true,webview:{
             cspSource:'vscode-resource:',asWebviewUri:u=>'vscode-resource:/'+path.basename(u.fsPath),
             postMessage:async s=>{pushes.push(s);return true},onDidReceiveMessage:on.receive.event,
-          },onDidDispose:on.dispose.event,reveal(){},dispose(){on.dispose.fire()}
+          },onDidDispose:on.dispose.event,onDidChangeViewState:on.panelVisible.event,reveal(){},dispose(){on.dispose.fire()}
         }
         windows.push(panel)
         return panel
@@ -793,6 +793,34 @@ test('handoffs in one project can be reviewed and copied but cannot transfer a r
   assert(!w.pushes.at(-1).handoffs.active)
   input('readBrief',{slug:'coordinator'})
   assert.match(w.pushes.at(-1).handoffs.active.text,/different note/)
+  w.windows[0].dispose()
+  fs.writeFileSync(file,'The note was replaced while closed.')
+  await w.run('continue')
+  w.on.receive.fire({kind:'ready'})
+  assert.equal(w.windows.length,2)
+  assert(!w.pushes.at(-1).handoffs.active)
+  assert(!JSON.stringify(w.pushes.at(-1)).includes('different note'))
+  input('readBrief',{slug:'coordinator'})
+  assert.match(w.pushes.at(-1).handoffs.active.text,/replaced while closed/)
+  fs.writeFileSync(file,'Now replaced while hidden.')
+  w.on.panelVisible.fire({webviewPanel:w.windows[1]})
+  assert(!w.pushes.at(-1).handoffs.active)
+  assert.match(w.pushes.at(-1).handoffs.notice,/changed/)
+  await w.run('select',w.get('handoffs').children[0])
+  assert.match(w.pushes.at(-1).handoffs.active.text,/while hidden/)
+  fs.writeFileSync(file,'Now replaced while visible.')
+  await w.run('continue')
+  assert(!w.pushes.at(-1).handoffs.active)
+  input('readBrief',{slug:'coordinator'})
+  assert.match(w.pushes.at(-1).handoffs.active.text,/while visible/)
+  const reads=w.reads
+  fs.writeFileSync(file,'A new specialist update just arrived.')
+  w.on.data.fire()
+  assert(!w.pushes.at(-1).handoffs.active)
+  assert.equal(w.reads,reads)
+  assert(!JSON.stringify(w.pushes.at(-1)).includes('new specialist update'))
+  input('readBrief',{slug:'coordinator'})
+  assert.match(w.pushes.at(-1).handoffs.active.text,/specialist update/)
   const revision=w.pushes.at(-1).revision
   w.scope=undefined
   w.on.folder.fire()

@@ -14,7 +14,9 @@ then **Open Workspace**. You can also press **Ctrl+Shift+P** and run **Sinter: O
    Check the project before pasting the prompt into the original chat or a fresh one.
    Some tools show chats from several projects.
 
-The prompt contains the folder name, role and relative path. The note stays on disk.
+The prompt contains the folder name, a short check of the full folder path, the role
+and a relative path. Two folders can have the same name. Stop if the folder check fails
+or cannot be verified. It identifies a location and grants no access. The note stays on disk.
 Sinter sends nothing to a chat. Opening a list leaves the current writer, approvals,
 jobs and harness history in place. Check with the active writer before taking over.
 
@@ -50,12 +52,13 @@ loading the whole board. From the project folder, run this command using the tru
 Sinter workspace runtime. This example uses the path inside the Sinter checkout.
 
 ```
-python -I -B -S mods/sinter-extension/workspace/start.py brief j251 j478
+python -I -B -S mods/sinter-extension/workspace/start.py brief j7 j12
 ```
 
 Omit the job numbers for up to six visible open jobs, with current work first, then jobs
 with the most unanswered requests. List up to eight exact job numbers to check just those.
-The JSON gives the read time, counts, job states and recorded owner labels. A per-job count
+The JSON gives the folder check, read time, counts, job states and recorded owner labels.
+A per-job count
 uses only explicit links to a visible job. A request mentioning a job in its text may have
 no link. These requests still count in the total. The command never reads request text for
 a match. A missing number means it is absent from this view. Never infer completion or authority from a label or an

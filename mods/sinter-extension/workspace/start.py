@@ -136,7 +136,9 @@ def brief(root, token, refs):
         rows.append({"job": ref, "recorded_owner": label, "state": jobs[ref]["state"],
                      "linked_requests": counts[ref]})
     match(root, token)
-    return {"source": "local-database", "read_only": True, "read_at": view["at"],
+    # Same display check as the editor prompt. Never return the actual binding or accept this as proof.
+    check = sha256(str(root).lower().encode("utf-8")).hexdigest()[:16]
+    return {"source": "local-database", "read_only": True, "read_at": view["at"], "folder_check": check,
             "visible_open_jobs": len(jobs), "unanswered_requests": len(view["needs"]),
             "without_visible_job_link": len(view["needs"]) - sum(counts.values()),
             "jobs": rows, "other_open_jobs": len(jobs) - len(rows),

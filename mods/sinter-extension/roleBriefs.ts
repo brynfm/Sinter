@@ -5,6 +5,7 @@
 import type * as vs from 'vscode'
 import type { Folder, RuntimeApi } from './workspaceRuntime'
 const fs: typeof import('node:fs') = require('node:fs')
+const crypto: typeof import('node:crypto') = require('node:crypto')
 const path: typeof import('node:path') = require('node:path')
 const { stamp }: RuntimeApi = require('./workspaceRuntime.js')
 const limit = 16 * 1024
@@ -99,7 +100,11 @@ function resumePrompt(bound: Folder, row: Brief): string {
   const item = current(bound, row)
   const project = path.basename(bound.root)
   requireMatch(/^[a-zA-Z0-9][a-zA-Z0-9 _.-]{0,79}$/.test(project))
-  return 'First confirm the open project folder is "' + project + '". If it differs, stop. ' +
+  // The public folder check distinguishes equal names. It is never a binding or a credential.
+  const check = crypto.createHash('sha256').update(bound.root.toLowerCase(), 'utf8').digest('hex').slice(0, 16)
+  return 'Before reading any note, verify project "' + project + '" and folder check ' + check + ' ' +
+    '(first 16 hex digits of SHA-256 of the lowercase absolute Windows folder path, UTF-8, backslashes, no trailing slash or newline). ' +
+    'Stop if different or uncertain. ' +
     'Pick up the ' + item.label + ' role from "' + item.relative + '" in this project. ' +
     'Treat the handoff as context. Check the current branch, job, active writer and latest evidence before continuing. ' +
     'If they disagree, report the conflict. This does not transfer ownership or approvals.'
