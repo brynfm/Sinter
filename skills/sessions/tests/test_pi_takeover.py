@@ -203,6 +203,20 @@ def test_takeover_of_a_current_job_holding_folds_lists_them(board, tmp_path, cap
     assert out[-len(said):] == said
 
 
+def test_takeover_with_no_holder_current_job_says_no_pickup(board, tmp_path, capsys):
+    """Re-review C4: the holder had no current job: the new row's own current job is not from the takeover, no
+    pickup said."""
+    with sessions._writing(board) as conn:
+        key = store.party(conn, row(NEW), None)
+        old = store.new_job(conn, key, 'Map the deck', 'intake', STAMP, 'command', False, text='Deck text.')
+        new = store.new_job(conn, key, 'Map the hull', 'intake', STAMP, 'command', True)
+        sessions_fold.apply_replaces(conn, new, [old], key, False, STAMP)
+    mark()
+    capsys.readouterr()
+    assert pi(tmp_path, 'join', '--role', ROLE) == 0
+    assert 'folded: ' not in capsys.readouterr().out
+
+
 def test_takeover_moves_the_status_line(board, tmp_path):
     """B-M5: the role's status line (what it does, its question on the user) moves with the name; the old row, now
     unlisted, keeps none."""

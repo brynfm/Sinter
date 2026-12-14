@@ -185,11 +185,11 @@ def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harnes
                     store.write_session(conn, {**own, 'name': name, 'pid': None, 'procStart': None,
                                                'cwd': str(caller.project), 'updatedAt': stamp}, stamp)
                 else:
+                    old_key = store.key_of(conn, holder['sessionId'])  # its current job moves (re-review C4)
+                    moving = store.current_job(conn, old_key) if old_key is not None else None
                     cleared = takeover.take_over(conn, folder, caller.project, holder, own, name, stamp,
                                                  harness.texts.bound.format(name=name))
-                    new_key = store.key_of(conn, caller.row_id)
-                    current = store.current_job(conn, new_key) if new_key is not None else None  # holder's, again
-                    picked = sessions_fold.pickup(conn, current['id']) if current is not None else []
+                    picked = sessions_fold.pickup(conn, moving['id']) if moving is not None else []
                 if coordinator is not None:  # the last row write: the add, the row and the notice commit together
                     _queue_notice(conn, coordinator, payloads, caller, name, stamp)
                 outside_rows.write_bound(folder, caller.row_id, caller.project, bound)

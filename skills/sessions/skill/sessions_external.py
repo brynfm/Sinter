@@ -315,7 +315,8 @@ def run_release(root: Path, env: Mapping[str, str], now: datetime, name: str, fo
         with trees.bound_cleared(state_folder(PI, env), bound['sessionId'], project) \
                 if harness_of(bound['sessionId']) == PI else contextlib.nullcontext():  # R5, T2b-M3, T4b-M1
             store.write_session(conn, {**bound, 'name': None, 'updatedAt': stamp}, stamp)
-            data = {**coordinator.data, **(taken.changes if taken.grant is not None or taken.removed else {})}
+            data = {**coordinator.data, **(taken.changes if taken.grant is not None or taken.removed else {}),
+                    **({'plan': taken.changes['plan']} if 'plan' in taken.changes else {})}  # re-review C3
             queue = _tidied_queue(data, files, now)
             store.write_coordinator(conn, {**{key: value for key, value in data.items() if key != 'queue'},
                                            **({'queue': queue} if queue else {})}, stamp)

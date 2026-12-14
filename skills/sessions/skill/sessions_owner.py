@@ -30,10 +30,9 @@ from sessions_project_commands import _is_coordinator
 from sessions_resolve import resolve_session
 from sessions_sender_verbs import sender_line
 
-# An ask about closing a session or tab (ledger M-T13-4): a question or command that starts with close, a tab, window
-# or session closing, closing this tab, or close-ask. Never `gh pr close`, `gh issue close` or "is it closed?".
-CLOSE_ASK = re.compile(r'^\s*clos(?:e|ing)\b|\bclose-ask\b|\b(?:tab|window|session)\s+clos(?:e|es|ing)\b'
-                       r'|\bclos(?:e|ing)\s+(?:(?:this|the|my|its)\s+)?(?:tab|window|session)\b', re.IGNORECASE)
+# An ask about closing a session or tab (ledger M-T13-4, re-review C1): close, closes or closing anywhere, but never
+# `gh pr close`, `gh issue close`, and never "closed" ("is it closed?" asks about something else).
+CLOSE_ASK = re.compile(r'(?<!\bpr )(?<!\bissue )\bclos(?:e|es|ing)\b', re.IGNORECASE)
 PREFIX = sessions_tagged.COORDINATOR_PREFIX  # F1: a history note the coordinator writes, classified by the rest
 UNDO = sessions_tagged.UNDO_PREFIX  # F1: an undo's row; an undo matches only a forward act, so a redo is checked
 BY = 'session'  # history's `by`: a session's command (the owner's, or the coordinator's with PREFIX)

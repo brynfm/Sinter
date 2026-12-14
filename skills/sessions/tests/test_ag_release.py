@@ -184,6 +184,18 @@ def test_release_removes_the_rows_pending_plan_items(board, tmp_path, capsys):
     assert [each['id'] for each in sessions.load_coordinator(board).data['plan']] == ['p2']
 
 
+def test_release_marks_a_pending_item_of_closed_jobs_done(board, tmp_path, capsys):
+    """Re-review C3: no grant, nothing removed: a pending item whose jobs are all closed is still written done."""
+    number = ag_job(board, 'Test the gun')
+    with sessions._writing(board) as conn:
+        store.close_job(conn, number, 'done', STAMP, 'command')
+    item = {'id': 'p1', 'sessionId': ROW_A, 'name': NAME, 'count': 1, 'tasks': f'j{number}', 'state': 'pending',
+            'at': STAMP, 'pid': None, 'procStart': None}
+    coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY, grants={}, plan=[item], planLast=1)
+    assert release(tmp_path) == 0
+    assert [(each['id'], each['state']) for each in sessions.load_coordinator(board).data['plan']] == [('p1', 'done')]
+
+
 @pytest.mark.parametrize('task', ['Fit the gun', 'j{id}'])
 def test_release_refuses_running_job(board, tmp_path, capsys, task):
     number = ag_job(board, 'Fit the gun')
