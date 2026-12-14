@@ -17,7 +17,9 @@ const BLANK: Record<Shell, RegExp> = { bash: /[ \t]/, powershell: /[^\S\n]/ }
 const TARGET_END: Record<Shell, RegExp> = { bash: /[ \t\n;|&<>()]/, powershell: /[\s;|&<>()]/ }
 const WORD_START: Record<Shell, RegExp> = { bash: /[ \t\n;|&()<>]/, powershell: /[\s;|&()]/ } // `#` after one: comment
 const WORD_STOP = /[ \t\n;|&<>()'"`$#]/
-const DESCRIPTOR = /[\d-]/
+// j509 G4: the word after `>&` names a descriptor only when all digits (`N-` moves one, `-` closes); any other word is
+// a file (`>&2name` writes `2name`).
+const DESCRIPTOR = /^(?:\d+-?|-)$/
 const CR = String.fromCharCode(13)
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'pwsh', 'powershell'])
 // Words after which the next word is still the program: prefixes and Bash's reserved words.
@@ -83,7 +85,8 @@ const targetAt = (text: string, from: number, shell: Shell, depth: number, found
   return [word, at]
 }
 
-// `>`, `>>`, `>|`, `&>`, `&>>`, `>& file`, `<`, `<>` at `at`; `>&1`, `>&-`, `<&` copy a descriptor: no file.
+// `>`, `>>`, `>|`, `&>`, `&>>`, `>& file`, `<`, `<>` at `at`; `>&1`, `>&-`, `<&` copy a descriptor: no file. A word
+// after `>&` is read whole, then judged a descriptor or a file.
 const redirectAt = (text: string, at: number, shell: Shell, depth: number, found: Redirects): number => {
   if (text[at] === '<') {
     if (text[at + 1] === '&') return at + 2
@@ -97,14 +100,9 @@ const redirectAt = (text: string, at: number, shell: Shell, depth: number, found
   }
   let next = text[at] === '&' ? at + 2 : at + 1
   if (text[next] === '>' || text[next] === '|') next++
-  if (text[next] === '&') {
-    let after = next + 1
-    while (after < text.length && BLANK[shell].test(text[after])) after++
-    if (DESCRIPTOR.test(text[after] ?? '')) return after + 1
-    next++
-  }
-  const [word, end] = targetAt(text, next, shell, depth, found)
-  if (word !== '') found.writes.push(word)
+  const copy = text[next] === '&'
+  const [word, end] = targetAt(text, copy ? next + 1 : next, shell, depth, found)
+  if (word !== '' && !(copy && DESCRIPTOR.test(word))) found.writes.push(word)
   return end
 }
 
