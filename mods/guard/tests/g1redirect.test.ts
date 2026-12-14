@@ -113,3 +113,27 @@ test('G12 j509 FR-I1: a quoted delimiter keeps the body as text; plain bodies st
     heredoc('<<EOF', 'today $(date) and `whoami`'),
   ])
 })
+
+// FR-I1 sibling: a redirect file inside backticks ends at the closing backtick (it was read on past it, `$` added).
+test('G12 j509 FR-I1: a redirect inside a backtick substitution ends at its close: judged', async ($, on) => {
+  world(on)
+  expect(await unrefused($, [
+    'echo `cat < data/salary.xlsx`',
+    'echo `echo x > .claude/privacy.json`',
+    'x=`cat <data/salary.xlsx`; echo $x',
+    'echo "`cat < data/salary.xlsx`"',
+    'echo $(echo `cat < data/salary.xlsx`)',
+    heredoc('<<EOF', 'pay: `cat < data/salary.xlsx`'),
+    heredoc('<<EOF', '`echo x > .claude/privacy.json`'),
+  ])).toEqual([])
+})
+
+test('G12 j509 FR-I1: ordinary backtick substitutions with redirects still pass', async ($, on) => {
+  const reached = world(on)
+  await reachesTheTool($, reached, [
+    'echo `date` > out.txt',
+    'x=`cat README.md`',
+    'echo `cat < README.md`',
+    'echo `sort < notes.txt > sorted.txt`',
+  ])
+})

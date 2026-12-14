@@ -58,13 +58,17 @@ const ansiClose = (text: string, from: number): number => {
 }
 
 // A redirect's file from `from`: blanks skipped, quotes dropped (their text kept), to a blank or operator. Code inside
-// (`$(...)`) is scanned and leaves `$` in the word (a word built at run time: unresolved).
-const targetAt = (text: string, from: number, shell: Shell, depth: number, found: Redirects): [string, number] => {
+// (`$(...)`) is scanned and leaves `$` in the word (a word built at run time: unresolved). `until` = the scan's own
+// close: a backtick there ends the file, never opens a substitution (`` `cat < file` ``; j509 FR-I1 sibling).
+const targetAt = (
+  text: string, from: number, shell: Shell, depth: number, found: Redirects, until = '',
+): [string, number] => {
   let at = from
   while (at < text.length && BLANK[shell].test(text[at])) at++
   let word = ''
   while (at < text.length && !TARGET_END[shell].test(text[at])) {
     const char = text[at]
+    if (char === '`' && until === '`') break
     if (char === "'") {
       const close = shell === 'bash' ? singleClose(text, at + 1) : psSingleClose(text, at + 1)
       word += text.slice(at + 1, close)
@@ -92,11 +96,11 @@ const targetAt = (text: string, from: number, shell: Shell, depth: number, found
 
 // `>`, `>>`, `>|`, `&>`, `&>>`, `>& file`, `<`, `<>` at `at`; `>&1`, `>&-`, `<&` copy a descriptor: no file. A word
 // after `>&` is read whole, then judged a descriptor or a file.
-const redirectAt = (text: string, at: number, shell: Shell, depth: number, found: Redirects): number => {
+const redirectAt = (text: string, at: number, shell: Shell, depth: number, found: Redirects, until = ''): number => {
   if (text[at] === '<') {
     if (text[at + 1] === '&') return at + 2
     const both = text[at + 1] === '>'
-    const [word, end] = targetAt(text, at + (both ? 2 : 1), shell, depth, found)
+    const [word, end] = targetAt(text, at + (both ? 2 : 1), shell, depth, found, until)
     if (word !== '') {
       found.reads.push(word)
       if (both) found.writes.push(word)
@@ -106,7 +110,7 @@ const redirectAt = (text: string, at: number, shell: Shell, depth: number, found
   let next = text[at] === '&' ? at + 2 : at + 1
   if (text[next] === '>' || text[next] === '|') next++
   const copy = text[next] === '&'
-  const [word, end] = targetAt(text, copy ? next + 1 : next, shell, depth, found)
+  const [word, end] = targetAt(text, copy ? next + 1 : next, shell, depth, found, until)
   if (word !== '' && !(copy && DESCRIPTOR.test(word))) found.writes.push(word)
   return end
 }
@@ -173,18 +177,19 @@ const scanBash = (text: string, from: number, until: string, depth: number, foun
       heredocs.length = 0
       expect = true
     } else if (char === '<' && next === '<') {
-      if (text[at + 2] === '<') at = targetAt(text, at + 3, 'bash', depth, found)[1] // a here-string's text
+      if (text[at + 2] === '<') at = targetAt(text, at + 3, 'bash', depth, found, until)[1] // a here-string's text
       else {
         const strip = text[at + 2] === '-'
         const opener = at + (strip ? 3 : 2)
-        const [delimiter, end] = targetAt(text, opener, 'bash', depth, found)
+        const [delimiter, end] = targetAt(text, opener, 'bash', depth, found, until)
         const written = text.slice(opener, end)
         const expands = !written.includes("'") && !written.includes('"') && !written.includes(BACKSLASH)
         if (delimiter !== '') heredocs.push({ delimiter, strip, code: SHELLS.has(program), expands })
         at = end
       }
-    } else if (char === '>' || char === '<' || (char === '&' && next === '>')) at = redirectAt(text, at, 'bash', depth, found)
-    else if (char === ';' || char === '|' || char === '&') {
+    } else if (char === '>' || char === '<' || (char === '&' && next === '>')) {
+      at = redirectAt(text, at, 'bash', depth, found, until)
+    } else if (char === ';' || char === '|' || char === '&') {
       expect = true
       at++
     } else if (char === '(' || char === ')') {
