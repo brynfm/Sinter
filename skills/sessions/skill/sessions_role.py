@@ -176,8 +176,7 @@ def _scope_spelling(main: Path) -> Path:
     """`main` as the running command's write scope spells it when both name one database (junction, short name):
     reads and writes share the scope's connection, never a second write waiting on its lock (run_queue's fence)."""
     import sessions_files
-    scope = sessions_files._WRITES
-    folder = scope.folder if scope is not None else None
+    folder = sessions_files.scope_folder()
     try:
         return folder if folder is not None and os.path.samefile(folder / DATABASE, main / DATABASE) else main
     except OSError:

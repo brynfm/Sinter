@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import secrets
-import sqlite3
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
@@ -31,19 +30,19 @@ TAKEOVER_TO = 'role claim --takeover needs --to <member>'
 NOT_TARGET = '{member} is not a member of {role}'
 
 
-def holder_gone(conn: sqlite3.Connection, held: roles.Binding, records: list | None,
+def holder_gone(conn: store.Connection, held: roles.Binding, records: list | None,
                 state_of: Callable[[int, int | None], State]) -> bool:
     """Spec D4: a Claude holder with no RUNNING or UNVERIFIED record, by its stored pid+start or by its conversation
     id or a former id. Records unreadable (None), a Codex, Pi or AG holder, an unknown row -> never gone."""
     if records is None or held.holder is None:
         return False
-    found = roles.member(conn, held.role, held.holder)  # type: ignore[arg-type]
+    found = roles.member(conn, held.role, held.holder)
     if found is None or found.harness != 'claude' or found.session_row is None:
         return False
     ids = [row[0] for row in conn.execute('SELECT conversation_id FROM sessions WHERE id = ? UNION ALL SELECT '
                                           'conversation_id FROM former_ids WHERE session = ?',
                                           (found.session_row, found.session_row)) if row[0]]
-    start = identity._start_value(found.proc_start)
+    start = identity.start_value(found.proc_start)
     for index, conversation in enumerate(ids or ['']):
         held_by = Coordinator(holder=conversation, pid=found.pid if index == 0 else None,
                               proc_start=start if index == 0 else None, since='', data={})
@@ -69,7 +68,7 @@ def _records(root: Path, env: Mapping[str, str]) -> list | None:
         return None
 
 
-def _conversations(conn: sqlite3.Connection, rows: tuple[int, ...]) -> set[str]:
+def _conversations(conn: store.Connection, rows: tuple[int, ...]) -> set[str]:
     """Every conversation id the caller's rows have had (a legacy holder that is the caller's own: spec D3)."""
     found: set[str] = set()
     for row in rows:
@@ -105,13 +104,13 @@ def claim(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str,
     walk = identity.read_walk()
     process = role._own_process(root, env)
     with _reading(project) as conn:
-        caller = identity.resolve(env, project, walk, conn)  # type: ignore[arg-type]
-        seen = roles.binding(conn, name) if conn is not None else None  # type: ignore[arg-type]
+        caller = identity.resolve(env, project, walk, conn)
+        seen = roles.binding(conn, name) if conn is not None else None
         legacy = _legacy(conn) if seen is None and name == roles.COORDINATOR else None
         own_ids = _conversations(conn, caller.session_rows) if conn is not None else set()
-        mine = role._member_of(conn, name, caller, joined=True) if conn else None  # type: ignore[arg-type]
-        gone = (holder_gone(conn, seen, _records(root, env), state_of)  # type: ignore[arg-type]
-                if seen is not None and seen.holder not in (None, mine) else False)
+        mine = role._member_of(conn, name, caller, joined=True) if conn else None
+        gone = (holder_gone(conn, seen, _records(root, env), state_of)
+                if conn is not None and seen is not None and seen.holder not in (None, mine) else False)
     own_legacy = legacy is not None and (legacy.holder in own_ids
                                          or identity.runs_as(env, walk, legacy.pid, legacy.proc_start))
     if legacy is not None and not own_legacy:
@@ -119,7 +118,7 @@ def claim(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str,
         gone = records is not None and holder_record(legacy, records, state_of) is None
     tip = _main_tip(project)
     with _writing(project) as conn:
-        now = roles.binding(conn, name)  # type: ignore[arg-type]
+        now = roles.binding(conn, name)
         mine = role._member_of(conn, name, caller, joined=True)
         refusal = _claim_refusal(conn, name, mine, seen, now, legacy, own_legacy, gone)
         if refusal is not None:
@@ -133,7 +132,7 @@ def claim(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str,
                                        fence_hash=None, claim_tip=tip, since=stamp)
             role._refresh(conn, process, caller)
             _mirror(conn, name, stamp)
-            roles.log(conn, stamp, name, revision, mine, 'claim',  # type: ignore[arg-type]
+            roles.log(conn, stamp, name, revision, mine, 'claim',
                       {'from': now.holder if now else (legacy.holder if legacy else None), 'to': mine,
                        'because': args.because or ''})
             note = f'you hold {name} now (revision {revision})'
@@ -143,7 +142,7 @@ def claim(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str,
     return 0
 
 
-def _claim_refusal(conn: sqlite3.Connection, name: str, mine: str | None, seen: roles.Binding | None,
+def _claim_refusal(conn: store.Connection, name: str, mine: str | None, seen: roles.Binding | None,
                    now: roles.Binding | None, legacy: Coordinator | None, own_legacy: bool, gone: bool) -> str | None:
     """Spec D3's rules on the seat as it stands inside the write transaction. `own_legacy`: the legacy holder is one
     of the caller's conversation ids or its own running process (same pid and start, proven by the walk)."""
@@ -152,7 +151,7 @@ def _claim_refusal(conn: sqlite3.Connection, name: str, mine: str | None, seen: 
     if now is not None and now.holder == mine:
         return None
     if now is not None and now.holder is not None and (seen is None or now.holder != seen.holder or not gone):
-        found = roles.member(conn, name, now.holder)  # type: ignore[arg-type]
+        found = roles.member(conn, name, now.holder)
         return HELD.format(role=name, member=now.holder, harness=found.harness if found else 'unknown')
     if (seen.revision if seen else None) != (now.revision if now else None):
         return CHANGED
@@ -176,16 +175,16 @@ def takeover(root: Path, project: Path, args: argparse.Namespace, env: Mapping[s
         return role._say(role.OWNER_ONLY)
     tip = _main_tip(project)
     with _writing(project) as conn:
-        target = roles.member(conn, name, args.to)  # type: ignore[arg-type]
+        target = roles.member(conn, name, args.to)
         if target is None or target.left_at is not None:
             role._log(conn, stamp, name, None, 'takeover refused', {'refusal': 'not a member', 'to': args.to})
             return role._say(NOT_TARGET.format(member=args.to, role=name))
-        now = roles.binding(conn, name)  # type: ignore[arg-type]
+        now = roles.binding(conn, name)
         token = secrets.token_hex(24) if target.harness == 'codex' else None
         revision = roles.move_seat(conn, name, now.revision if now else None, holder=args.to, reserved_for=None,
                                    fence_hash=role.fence_hash(token) if token else None, claim_tip=tip, since=stamp)
         _mirror(conn, name, stamp)
-        roles.log(conn, stamp, name, revision, args.to, 'takeover',  # type: ignore[arg-type]
+        roles.log(conn, stamp, name, revision, args.to, 'takeover',
                   {'from': now.holder if now else None, 'to': args.to})
     print(f'{name} moved to {args.to} ({target.harness}), revision {revision}')
     if token:

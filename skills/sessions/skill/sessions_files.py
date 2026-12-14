@@ -551,6 +551,12 @@ class _Writes:
 _WRITES: _Writes | None = None  # set by _in_scope for one command
 
 
+def scope_folder() -> Path | None:
+    """The project folder the running command's write scope claimed, as it spelled it; None outside a command or
+    before its first write (j508: the role fence shares the scope's connection)."""
+    return _WRITES.folder if _WRITES is not None else None
+
+
 def once_saved(call: Callable[[], None]) -> None:
     """Run `call` after the running command's commit and its output, outside its write transaction (j194 M4: a
     library scan never holds the lock); now when no command runs. Its error never changes the command's result."""

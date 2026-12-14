@@ -225,7 +225,7 @@ def _ps_walk(start: int, clock: Callable[[], float] = time.monotonic) -> list[Pr
     table: dict[int, tuple[int, int, str]] = {}
     for line in ran.stdout.splitlines():
         parts = line.split(None, 7)
-        started = _start_value(' '.join(parts[2:7])) if len(parts) == 8 else None
+        started = start_value(' '.join(parts[2:7])) if len(parts) == 8 else None
         if started is not None and parts[0].isdigit() and parts[1].isdigit():
             table[int(parts[0])] = (int(parts[1]), started, parts[7])
 
@@ -334,7 +334,7 @@ def config_root(env: Mapping[str, str]) -> Path:
     return Path(env['CLAUDE_CONFIG_DIR']) if env.get('CLAUDE_CONFIG_DIR') else Path.home() / '.claude'
 
 
-def _start_value(value: object) -> int | None:
+def start_value(value: object) -> int | None:
     """A process start: a decimal (Claude Code's procStart, a FILETIME or ticks) or macOS lstart text (UTC)."""
     if value is None or isinstance(value, bool):
         return None
@@ -357,7 +357,7 @@ def _record(env: Mapping[str, str]) -> tuple[int, int] | None:
     try:
         pid = int(env.get('CLAUDE_PID', ''))
         data = json.loads((config_root(env) / 'sessions' / f'{pid}.json').read_text(encoding='utf-8'))
-        start = _start_value(data.get('procStart'))
+        start = start_value(data.get('procStart'))
         if pid <= 0 or int(data['pid']) != pid or start is None:
             return None
         return pid, start
@@ -398,7 +398,7 @@ def _bridge_rows(conn: sqlite3.Connection, env: Mapping[str, str], walk: list[Pr
     found = conn.execute("SELECT session_row, proc_start FROM role_members WHERE harness = 'claude' AND pid = ? "
                          'AND left_at IS NULL AND session_row IS NOT NULL', (pid,))
     return tuple(sorted({int(row[0]) for row in found
-                         if (stored := _start_value(row[1])) is not None and _same_start(stored, start)}))
+                         if (stored := start_value(row[1])) is not None and _same_start(stored, start)}))
 
 
 def resolve(env: Mapping[str, str], project: Path, walk: list[Proc] | None,
