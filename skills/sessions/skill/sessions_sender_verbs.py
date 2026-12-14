@@ -57,7 +57,7 @@ SUBVERBS: dict[tuple[str, ...], str] = {  # a verb path -> the dest naming its s
     (): 'command', ('backlog',): 'action', ('day',): 'action', ('plan',): 'action', ('space',): 'space_action',
     ('pi',): 'pi_verb', ('pi', 'session'): 'verb', ('pi', 'models'): 'models_verb', ('pi', 'local'): 'local_verb',
     ('ag',): 'verb', ('gpu',): 'gpu_verb', ('privacy',): 'privacy_verb', ('privacy', 'rules'): 'rules_verb',
-    ('trust',): 'trust_verb', ('store',): 'store_verb'}
+    ('trust',): 'trust_verb', ('store',): 'store_verb', ('role',): 'role_verb'}
 
 _RUN: dict[str, Validator] = {'run': HANDLE}
 _SESSION: dict[str, Validator] = {'session': HANDLE}
@@ -140,6 +140,10 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('rename-project',): {'old': FREE, 'new': FREE},
     ('rename-names',): {'from_prefix': FREE, 'to_prefix': FREE, 'projects_folder': FREE, 'project': FREE},
     ('tokens',): {'project': FREE}, ('export',): {'project': FREE, 'since': STAMP}, ('snapshot',): {'folder': FREE},
+    ('role', 'show'): {'role': HANDLE}, ('role', 'join'): {'role': HANDLE, 'label': FREE, 'harness': CHOICE},
+    ('role', 'claim'): {'role': HANDLE, 'because': FREE, 'to': HANDLE},
+    ('role', 'release'): {'role': HANDLE, 'to': HANDLE, 'text': FREE, 'text_file': FREE, 'fence': HANDLE},
+    ('role', 'leave'): {'role': HANDLE}, ('role', 'check'): {'power': HANDLE, 'fence': HANDLE},
 }
 
 # Every other path with free text is 'broadcast' (board text or a Claude reader). 'named': the target resolves only in

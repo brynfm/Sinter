@@ -64,6 +64,7 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py account [list]                        the Claude accounts the board tracks
     sessions.py account track|set|moved|not-now|never|reset|retire WHICH [--plan P] [--size N] [--name TEXT] [--into WHICH]
     sessions.py check                                 does it work on this machine?
+    sessions.py role show|join|claim|release|leave|check|hook [ROLE|POWER]   project roles: holder, members (j508)
     sessions.py worktrees [--clean] [NAME ...] [--brief] [--into BRANCH]   agent worktrees; --clean removes merged,
                                                       clean ones: NAME (its agent done), else those idle a day
     sessions.py updates                               Anthropic's changes that touch Sinter, new since the last look (j18)
@@ -92,6 +93,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_external_store     outside work's rows: names, outside jobs, outbox replies (j478; re-exported by store)
     sessions_notes_store        schema 21's rows: notes, job links (folds, repeats), refused messages (j478)
     sessions_role_store         schema 22's rows: role members, seats, release notes, role log (j508)
+    sessions_role               role: show, join, leave, check, hook; role_check, power_refusal (j508)
     sessions_route              labels (Work:, Note:, Into jN:), label warnings, duplicate checks; pure (j478)
     sessions_labels             labels on queue and backlog add: checks, notes, refused rows, warnings printed (j478)
     sessions_repeat             backlog copies caught, possible-repeat flags set and cleared (j478)
@@ -372,6 +374,7 @@ import sessions_pi_lease
 import sessions_pi_billing
 import sessions_privacy
 import sessions_trust_cli
+from sessions_role import add_role_parser, run_role
 from sessions_busy import run_busy
 from sessions_closed import run_closed
 from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
@@ -448,6 +451,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     """One command, as the command line named it."""
     if args.command != 'busy' and (worker := sessions_pi_identity.worker_refusal(env)):  # j240 D4: Pi worker code
         raise Refusal(worker)
+    if args.command == 'role' and args.role_verb == 'show':  # j508 D8: read-only, before the Pi and AG gates
+        return run_role(root, args, env, now)
     markers = functools.cache(sessions_directory._markers_above)  # one ancestor walk for the Pi and AG gates
     pi = pi_context(env, markers)  # j353 D2: agy above, then Pi, then ANTIGRAVITY_, then Claude Code
     if not pi_allowed(args, pi):
@@ -464,6 +469,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
                 path.unlink()
         print(format_directory(directory))
         return 0
+    if args.command == 'role':
+        return run_role(root, args, env, now)
     if args.command == 'setup':
         return run_setup(root, env, args.user, args.project_part, args.refresh, args.dry_run, args.coordinator,
                          args.state_dir, args.style, args.own_board, staged=args.staged_roles,
@@ -715,6 +722,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog='sessions.py',
         description='The Claude sessions on this project, by name, with the address to message each at today.')
     commands = parser.add_subparsers(dest='command')
+    add_role_parser(commands)
     commands.add_parser('all', help="every project's sessions on this machine")
     commands.add_parser('closed', help='conversations closed in this folder, title only (adopting a project)')
     setup = commands.add_parser('setup', help='set this project up, refresh its agreement, or add or remove its '
