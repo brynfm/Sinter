@@ -140,6 +140,9 @@ def power_refusal(project: Path, power: str, env: Mapping[str, str], fence: str 
     project = main
     if not (project / DATABASE).is_file():
         return None
+    with _reading(project) as conn:  # no binding: no walk read, nothing logged (a project not adopted)
+        if conn is None or roles.binding(conn, role) is None:  # type: ignore[arg-type]
+            return None
     walk = identity.read_walk()
     asked: list[bool] = []
 
@@ -162,6 +165,14 @@ def power_refusal(project: Path, power: str, env: Mapping[str, str], fence: str 
         roles.log(conn, _stamp(), role, seat.revision, _member_of(conn, role, caller), 'power allowed' if refusal is None
                   else 'power refused', {'power': power, 'how': caller.how, 'harness': caller.harness})
     return refusal
+
+
+def fence(root: Path, power: str, env: Mapping[str, str]) -> None:
+    """Spec D7 (P-I5): the role check at grant, coordinator queue and day entry, before the command's own write scope
+    (the mirror check stays; this adds the walk-based identity). `root`: the config root; refused -> Refusal."""
+    refusal = power_refusal(find_caller(root, env, need_records=False).root, power, env)
+    if refusal is not None:
+        raise Refusal(refusal)
 
 
 def fence_installed(project: Path) -> bool:
@@ -335,7 +346,7 @@ def run_role(root: Path, args: argparse.Namespace, env: Mapping[str, str], now: 
     if verb == 'show' and args.agents_line:
         print(AGENTS_LINE)
         return 0
-    if verb not in ('show', 'check', 'hook', 'join', 'leave'):
+    if verb not in ('show', 'check', 'hook', 'join', 'leave', 'claim'):
         print(NOT_BUILT.format(verb=verb))
         return 2
     folder = find_caller(root, env, need_records=False).root
@@ -351,4 +362,7 @@ def run_role(root: Path, args: argparse.Namespace, env: Mapping[str, str], now: 
         return _hook(root, project, env, _stamp(now))
     if verb == 'join':
         return _join(root, project, args, env, _stamp(now))
+    if verb == 'claim':
+        import sessions_role_seat as seat  # it imports this module
+        return (seat.takeover if args.takeover else seat.claim)(root, project, args, env, _stamp(now))
     return _leave(root, project, args.role, env, _stamp(now))

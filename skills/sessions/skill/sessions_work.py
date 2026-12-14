@@ -85,6 +85,7 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     if proven is False or holder is None:
         return _queue_for_peer(root, env, now, caller, coordinator, holder, session, job, text_file, drop, state_of,
                                project, phase, text, labels, replaces)
+    __import__('sessions_role').fence(root, 'queue', env)  # j508 D7: coordinator forms (shares the command's scope)
     directory = build_directory(root, env, now, state_of, caller=caller)
     files = load_session_files(caller.root)
     who = resolve_session(directory, session or '', files=files, antigravity=True,

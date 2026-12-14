@@ -65,6 +65,9 @@ def run_register(root: Path, env: Mapping[str, str], now: datetime, note_text: s
         print(f"The {role} role is a session of its own, never this project's coordinator: "
               + FIX_ROLE.format(role=role) + '.')
         return 2
+    if coordinator and _bound(caller.root):  # j508 D6: once bound the seat moves by role claim only
+        print("This project's coordinator is a bound role now: use role claim coordinator.")
+        return 1
     if coordinator:
         refusal = _coordinator_refusal(root, caller, state_of)
         if refusal:
@@ -104,6 +107,12 @@ def run_register(root: Path, env: Mapping[str, str], now: datetime, note_text: s
               f'No space lists {name}: with the user\'s OK, sessions.py space move "{name}" <space>.' if name else
               'No space: this session has no name yet; ask the user to /rename it.')
     return 0
+
+
+def _bound(project: Path) -> bool:
+    import sessions_role_store as roles  # lazy: it imports sessions_store
+    with _reading(project) as conn:
+        return conn is not None and roles.binding(conn, roles.COORDINATOR) is not None
 
 
 def _git(folder: Path, *args: str, timeout: float = 30) -> str | None:

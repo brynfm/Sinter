@@ -96,6 +96,7 @@ def run_day(root: Path, env: Mapping[str, str], now: datetime, action: str, at_o
             raise Refusal(f'{label} must be 1 or more.')
     if action == 'pause':
         until, reason = _stamp(_until_moment(now, until or '')), _line('--reason', reason)
+    __import__('sessions_role').fence(root, 'grant', env)  # j508 D7: day hands out grants; before the write scope
     with _coordinating(root, env, state_of) as (caller, coordinator):
         return _change_day(caller, coordinator, now, action, at_once, total, unlimited, auto, until, reason, pace, env)
 
@@ -383,6 +384,7 @@ def run_grant(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     day's sessions working at once are full."""
     if not 0 <= count <= GRANT_MAX:
         raise Refusal(f'--count must be 0 to {GRANT_MAX}: the next tasks to clear, through one that delivers.')
+    __import__('sessions_role').fence(root, 'grant', env)  # j508 D7: role check before the write scope
     with _coordinating(root, env, state_of) as (caller, coordinator):
         return _grant_to(root, env, now, session, count, tasks, state_of, caller, coordinator)
 
@@ -751,6 +753,7 @@ def run_day_roll(root: Path, env: Mapping[str, str], now: datetime, as_json: boo
     project = find_caller(root, env, need_records=False).root
     rolled: tuple[str, int, list[str]] | str = NO_ROLL
     if read_mode(project) == AUTONOMOUS and f'{_local_moment(now):%H:%M}' >= read_day_start(project):
+        __import__('sessions_role').fence(root, 'grant', env)  # j508 D7: role check before the write scope
         with _coordinating(root, env, state_of) as (caller, coordinator):
             rolled = _roll(caller, coordinator, now)
     if as_json:

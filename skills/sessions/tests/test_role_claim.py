@@ -1,0 +1,190 @@
+"""j508 Task 4: role claim, owner takeover, the coordinator mirror kept whole, register refused once bound, and the
+entry fence of grant and day (spec D3, D4, D6, D7; T3, T4, T6, T12)."""
+import threading
+
+import pytest
+
+import role_identity as identity
+import sessions
+import sessions_role as role
+import sessions_role_seat as seat_mod
+import sessions_role_store as roles
+import sessions_store as store
+from helpers import NOW, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, me, project
+from sessions_base import Refusal, State
+from sessions_files import _writing
+from test_role_commands import CLAUDE_WALK, UNDER_CLAUDE, Console, env, log_rows, run, seat
+
+CODEX_WALK = [identity.Proc(10, 1, 'codex.exe', 5, '')]
+REAL_GONE = seat_mod.holder_gone  # the fixture fakes it for claim tests
+
+
+@pytest.fixture
+def folder(tmp_path, monkeypatch):
+    found = project(tmp_path)
+    coordinated(tmp_path)
+    monkeypatch.chdir(found)
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: CLAUDE_WALK)
+    monkeypatch.setattr(identity, 'open_console', lambda: None)
+    monkeypatch.setattr(seat_mod, 'holder_gone', lambda conn, held, records, state_of: False)
+    with _writing(found) as conn:
+        for sid, name in ((SID_A, 'acme-a'), (SID_B, 'acme-b')):
+            conn.execute('INSERT INTO sessions (conversation_id, name) VALUES (?, ?)', (sid, name))
+    return found
+
+
+def holder(folder):
+    with _writing(folder) as conn:
+        return roles.binding(conn, 'coordinator')
+
+
+def claim(tmp_path, sid=SID_A, *more):
+    return run(tmp_path, 'claim', 'coordinator', '--because', 'the user said so', *more, sid=sid)
+
+
+def test_two_racing_claims_one_wins(folder, tmp_path, monkeypatch):
+    seat(folder, holder=None, member_rows=((1, 'claude'), (2, 'claude')))
+    barrier, codes = threading.Barrier(2), {}
+    real = roles.binding
+
+    def waits(conn, name):  # both read the seat, then both race for the write lock
+        found = real(conn, name)
+        if threading.current_thread().name in ('1', '2') and not getattr(threading.current_thread(), 'met', False):
+            threading.current_thread().met = True
+            barrier.wait(5)
+        return found
+    monkeypatch.setattr(roles, 'binding', waits)
+    threads = [threading.Thread(target=lambda sid=sid, name=name: codes.__setitem__(name, claim(tmp_path, sid)),
+                                name=name) for name, sid in (('1', SID_A), ('2', SID_B))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    assert sorted(codes.values()) == [0, 1]
+    winner = holder(folder).holder
+    assert winner in ('1', '2') and holder(folder).revision == 2
+
+
+def test_claim_vacant_member_wins_and_mirror_keeps_day_and_grants(folder, tmp_path, capsys):
+    coordinator_file(tmp_path, SID_B, 5, 6, day={'id': 'd1'}, grants={SID_B: {'count': 1}})
+    seat(folder, holder=None, member_rows=((1, 'claude'), (2, 'claude')))
+    assert claim(tmp_path) == 0
+    seat_now = holder(folder)
+    assert (seat_now.holder, seat_now.revision, seat_now.fence_hash) == ('1', 2, None)
+    with _writing(folder) as conn:
+        data = store.read_coordinator(conn)
+    assert data['holder'] == SID_A and data['day'] == {'id': 'd1'} and SID_B in data['grants']
+    assert ('claim', '1') in log_rows(folder)
+    assert 'role hook' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('state', ['held by another', 'reserved for another', 'not a member'])
+def test_claim_refused(folder, tmp_path, capsys, state):
+    rows = ((1, 'claude'), (2, 'claude')) if state != 'not a member' else ((2, 'claude'),)
+    seat(folder, holder='2' if state == 'held by another' else None, member_rows=rows,
+         reserved='2' if state == 'reserved for another' else None)
+    before = holder(folder)
+    assert claim(tmp_path) == 1
+    out = capsys.readouterr().out
+    assert ('held by 2' in out) if state == 'held by another' else True
+    assert holder(folder) == before
+
+
+def test_claim_replaces_gone_claude_holder(folder, tmp_path, monkeypatch):
+    seat(folder, holder='2', member_rows=((1, 'claude'), (2, 'claude')))
+    monkeypatch.setattr(seat_mod, 'holder_gone', lambda conn, held, records, state_of: True)
+    assert claim(tmp_path) == 0 and holder(folder).holder == '1'
+
+
+def test_claim_reserved_for_caller_wins_and_held_by_caller_is_noop(folder, tmp_path, capsys):
+    seat(folder, holder=None, member_rows=((1, 'claude'), (2, 'claude')), reserved='1')
+    assert claim(tmp_path) == 0 and holder(folder).revision == 2
+    assert claim(tmp_path) == 0 and holder(folder).revision == 2
+    assert 'already hold' in capsys.readouterr().out
+
+
+def test_claim_without_coordinator_section_names_setup_dry_run(folder, tmp_path, capsys):
+    (folder / '.claude' / 'rules' / 'sessions.md').write_text('# Working with the other sessions\n', encoding='utf-8')
+    seat(folder, holder=None)
+    assert claim(tmp_path) == 1
+    assert 'sessions.py setup --coordinator --dry-run' in capsys.readouterr().out
+
+
+def test_holder_gone_never_for_codex_or_unreadable_records(folder):
+    seat(folder, holder='codex-1a2b3c4d', member_rows=((1, 'claude'), ('codex-1a2b3c4d', 'codex')))
+    with _writing(folder) as conn:
+        held = roles.binding(conn, 'coordinator')
+        assert REAL_GONE(conn, held, [], alive) is False  # Codex: never GONE in S1-min
+        assert REAL_GONE(conn, held._replace(holder='1') if hasattr(held, '_replace') else
+                         roles.Binding('coordinator', '1', None, held.since, 1, None, None), None, alive) is False
+        assert REAL_GONE(conn, roles.Binding('coordinator', '1', None, held.since, 1, None, None), [], alive) is True
+
+
+def test_owner_takeover_wins_and_codex_token_printed_once(folder, tmp_path, monkeypatch, capsys):
+    seat(folder, holder='1', member_rows=((1, 'claude'), ('codex-1a2b3c4d', 'codex')))
+    assert run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', 'codex-1a2b3c4d') == 1
+    assert capsys.readouterr().out.strip() == role.OWNER_ONLY and holder(folder).holder == '1'
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: [identity.Proc(10, 1, 'pwsh.exe', 5, '')])
+    monkeypatch.setattr(identity, 'open_console', lambda: Console())
+    assert run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', 'codex-1a2b3c4d', sid=None) == 0
+    first = capsys.readouterr().out.strip().splitlines()[-1]
+    assert holder(folder).fence_hash == role.fence_hash(first) and holder(folder).holder == 'codex-1a2b3c4d'
+    assert run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', 'codex-1a2b3c4d', sid=None) == 0
+    second = capsys.readouterr().out.strip().splitlines()[-1]
+    assert second != first and holder(folder).revision == 3
+    with _writing(folder) as conn:
+        assert role.role_check('push', identity.Caller('codex', 'anonymous', (), True), first, conn, lambda: False)
+        assert role.role_check('push', identity.Caller('codex', 'anonymous', (), True), second, conn,
+                               lambda: False) is None
+        assert store.read_coordinator(conn).get('holder') is None  # Codex holder: no coordinator for readers
+
+
+def test_register_both_forms_refused_once_bound(folder, tmp_path, capsys):
+    coordinator_file(tmp_path, SID_B, 5, 6, day={'id': 'd1'})
+    seat(folder, holder=None)
+    for flags in ({'coordinator': True}, {'role': 'coordinator'}):
+        assert sessions.run_register(tmp_path, me(tmp_path, sid=SID_A, pid=100), NOW, 'lead', **flags) == 1
+        assert 'use role claim coordinator' in capsys.readouterr().out
+    with _writing(folder) as conn:
+        assert store.read_coordinator(conn)['day'] == {'id': 'd1'}
+
+
+def test_grant_and_day_refused_for_inherited_env_worker_allowed_for_holder(tmp_path, monkeypatch):
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102)
+    folder = project(tmp_path)
+    with _writing(folder) as conn:
+        conn.execute('INSERT OR IGNORE INTO sessions (conversation_id, name) VALUES (?, ?)', (SID_C, 'terrain'))
+        row = conn.execute('SELECT id FROM sessions WHERE conversation_id = ?', (SID_C,)).fetchone()[0]
+    seat(folder, holder=str(row), member_rows=((row, 'claude'),))
+    monkeypatch.setattr(identity, 'open_console', lambda: None)
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: UNDER_CLAUDE)  # a Codex worker under the holder
+    before = holder(folder)
+    for call in (lambda: sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'guns', 1, 'x',
+                                            state_of=alive),
+                 lambda: sessions.run_day(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'open', unlimited=True,
+                                          state_of=alive)):
+        with pytest.raises(Refusal) as refused:
+            call()
+        assert str(refused.value).startswith('coordinator is held by')  # the role check, not the mirror
+    with _writing(folder) as conn:
+        assert store.read_coordinator(conn).get('day') is None and roles.binding(conn, 'coordinator') == before
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: CLAUDE_WALK)
+    assert sessions.run_day(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'open', unlimited=True,
+                            state_of=alive) == 0
+
+
+def test_stale_codex_chat_cannot_join_take_over_or_claim(folder, tmp_path, monkeypatch, capsys):
+    seat(folder, holder='1')
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: CODEX_WALK)
+    assert run(tmp_path, 'join', 'coordinator', '--harness', 'codex', '--label', 'c', sid=None) == 1  # owner proof
+    assert run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', '1', sid=None) == 1  # owner proof
+    assert run(tmp_path, 'check', 'push', sid=None, extra={role.FENCE_ENV: '1@1'}) == 1  # display form: no token
+    assert claim(tmp_path, None) == 1  # not a Claude member
+    assert run(tmp_path, 'show', 'coordinator', sid=None) == 0
+    out = capsys.readouterr().out
+    assert out.count(role.OWNER_ONLY) == 2 and 'held by 1 (claude)' in out
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: [identity.Proc(10, 1, 'pwsh.exe', 5, '')])
+    assert run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', '1', sid=None) == 1  # console None
+    assert holder(folder).revision == 1
