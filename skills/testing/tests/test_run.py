@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 import testing
+import testing_records
 import testing_argv
 
 WINDOWS = os.name == 'nt'
@@ -1195,8 +1196,17 @@ def test_status_says_how_much_of_a_full_record_was_reused(project):
     project.at(3)
     assert project.run('--full').code == 0
     assert 'PASS' in (text := project.repo.cli('status').out) and '(1 ran, 1 reused, oldest 3 h)' in text, text
+    last = json.loads(project.repo.cli('status', '--json').out)['last_full']
+    assert (last['ran'], last['reused'], last['oldest_hours']) == (1, 1, 3.0), last
     assert project.run('--full', '--fresh').code == 0  # everything ran: no counts
     assert ' reused, oldest' not in project.repo.cli('status').out
+
+
+def test_reuse_counts_of_old_records_and_uncovered_targets():
+    at = '2026-10-01T12:00:00Z'
+    assert testing_records._reuse_counts({'time': at, 'reused': ['a']}) == {}  # a line from before covers_ids
+    line = {'time': at, 'reused': ['a', 'gone'], 'covers_ids': {'a': {}, 'b': {}}}  # `gone` had no id
+    assert testing_records._reuse_counts(line) == {'ran': 1, 'reused': 1}
 
 
 def test_a_rerun_after_one_failing_target_runs_only_that_one(project):

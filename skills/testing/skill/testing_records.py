@@ -185,7 +185,8 @@ def _reuse_counts(record: Mapping[str, Any]) -> dict[str, Any]:
     at = parse_time(record.get('time'))
     passes = [moment for name in reused if isinstance(name, str)
               and (entry := _cover(record, name)) is not None and (moment := parse_time(entry.get('time'))) is not None]
-    return {'ran': len(set(covers) - set(reused)), 'reused': len(reused),
+    covered = set(covers)
+    return {'ran': len(covered - set(reused)), 'reused': len(covered & set(reused)),  # no id: not covered
             **({'oldest_hours': round((at - min(passes)).total_seconds() / 3600, 1)} if at and passes else {})}
 
 
