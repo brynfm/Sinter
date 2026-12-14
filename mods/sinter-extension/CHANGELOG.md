@@ -13,6 +13,8 @@ Versions 1.2.0 to 1.10.0 were written up afterwards from the commit history, so 
   date.
 - Coming back to a role shows a few of its live jobs.
 - A link to one request opens that request. The list of everything unanswered is shown separately.
+- Requests on the Workspace page and the terminal board say to answer in the asking chat, and the Workspace page opens
+  that chat. (j526)
 
 ## 1.10.0 (2026-12-14, reconstructed)
 

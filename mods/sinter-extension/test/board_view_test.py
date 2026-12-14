@@ -211,6 +211,19 @@ class ViewTests(unittest.TestCase):
             self.assertIn("Enter less", expanded)
             self.check_frame(expanded, width, 24, False)
 
+    def test_request_detail_says_to_answer_in_the_asking_chat(self):
+        line = "Answer in Review's chat."
+        for width in (54, 80, 120):
+            expanded = frame(section="needs", selected=0, width=width, detail=True)
+            self.assertIn(line, expanded)
+            self.assertIn("Use the short version.", expanded)
+            self.check_frame(expanded, width, 24, False)
+        self.assertNotIn(line, frame(section="needs", selected=0))
+        self.assertNotIn("Answer in", frame(selected=0, detail=True))
+        data = sample()
+        data["needs"][0]["source"] = ""
+        self.assertIn("Answer in the chat that asked.", frame(data, section="needs", selected=0, detail=True))
+
     def test_plan_count_is_whole_or_absent_without_displacing_job_titles(self):
         job = dict(id=4, title="Map", stage="build", current=True, held=True, closedAt=None,
                    owner=dict(id="owner", name="Team"), plan=dict(done=123456, total=999999, file="PRIVATE"))

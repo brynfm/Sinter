@@ -160,7 +160,11 @@ function markup(v: Host, web: vs.Webview, assets: vs.Uri, style = 'workspace.css
   return html.replace(/\{\{(nonce|styleUri|scriptUri|artUri|cspSource)\}\}/g, (_, key: string) => tokens[key])
 }
 
-function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleService?: RoleService): void {
+// A role row's title and source -> its chat brought forward; false: nothing opened (j526).
+type ChatOpener = (title: string, source: string) => boolean
+
+function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleService?: RoleService,
+  openChat?: ChatOpener): void {
   const subscriptions = context.subscriptions
   const changes = new v.EventEmitter<Entry | undefined>()
   let folder: Folder | undefined, status: Status | undefined, token: string | undefined
@@ -175,6 +179,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
   let owners: OwnerInfo | undefined
   let handoffs: Brief[] = [], note: { item: Brief; text: string } | undefined
   let briefNotice = ''
+  let pageBoard: Snapshot | null = null // the board last posted to the page: a chat request names one of its roles
   function loadHandoffs(bound?: Folder): void {
     handoffs = []
     briefNotice = ''
@@ -287,6 +292,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     const art = choice && { revision: choice.revision, image: choice.image,
       accent: choice.editor?.['--vscode-textLink-foreground'] }
     if (roleService && (editor !== panel || revision !== at || !current(folder))) return
+    pageBoard = snapshot?.board ?? null
     void editor.webview.postMessage({
       kind: 'state', revision, folder: path.basename(folder.root), status: snapshot, error: failure || roleError, select: selected,
       ...(roleControls ? { roleControls } : {}),
@@ -667,6 +673,14 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
         if (target && present(target)) target.terminal.show()
         break
       }
+      case 'chat': {
+        // Requests are answered in the asking chat. The page names a role row; it never holds a session id.
+        if (Object.keys(msg).length !== 3 || typeof msg.key !== 'string') break
+        const row = pageBoard?.sessions.find(item => item.key === msg.key)
+        if (row && !openChat?.(row.title, row.source))
+          v.window.setStatusBarMessage(row.title + ': open its chat in ' + row.source + '.', 5000)
+        break
+      }
     }
   }
 
@@ -764,9 +778,11 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
   connect()
 }
 
-function activate(v: Host, context: vs.ExtensionContext): void {
-  if (process.platform === 'win32' && v.env.remoteName === undefined) mount(v, context, runtime(v, context.extensionPath))
+function activate(v: Host, context: vs.ExtensionContext, openChat?: ChatOpener): void {
+  if (process.platform === 'win32' && v.env.remoteName === undefined)
+    mount(v, context, runtime(v, context.extensionPath), undefined, openChat)
 }
 
+export type { ChatOpener }
 export type WorkspaceApi = { activate: typeof activate }
 module.exports = { activate, mount, numbered, markup, ownerInfo }

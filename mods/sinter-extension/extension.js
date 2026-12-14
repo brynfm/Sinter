@@ -29,7 +29,7 @@ const {
   parseData, pageHtml, themeScript, findFolder, requestBody, requestName, terminalFor, sessionOf, askMatches, printable,
   projectFolder, tabNames, sessionsScript, closeAllowed, terminalOptions, openAllTargets, clearLineKeys, noOpenCommand,
   noOpenCommandAll, targetFolder, sameFolder, FOCUS_ASK_SECONDS, findFolderAbove, boardIn, freshBoard, autoCloseMarked,
-  capCommand, capWarning, CAP_TERMINAL,
+  capCommand, capWarning, CAP_TERMINAL, chatOpener,
 }           = require('./board.js')
 const { parseReady, setUpChildren, waitingHtml }             = require('./waiting.js')
 const { OpenRequests, runFile }                  = require('./openrequests.js')
@@ -704,8 +704,8 @@ function followClaudeCode(context                     , route           )       
   }
 }
 
-// `stopAbove`: VS Code passes none (home); a test passes its own temp folder.
-function activate(context                     , stopAbove         = os.homedir())       {
+// `stopAbove`: VS Code passes none (home); a test passes its own temp folder. Returns the Workspace's chat opener (j526).
+function activate(context                     , stopAbove         = os.homedir())                                {
   const preferences = appearance(vscode, context)
   const board = new BoardView(stopAbove, preferences, () => themeRoots(vscode, context))
   followClaudeCode(context, board.route)
@@ -798,6 +798,7 @@ function activate(context                     , stopAbove         = os.homedir()
     { dispose: () => seen.stop() },
     { dispose: () => opens.stop() },
   )
+  return chatOpener(board)
 }
 
 function deactivate()       {}

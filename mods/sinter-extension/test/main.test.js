@@ -25,16 +25,18 @@ const stub = (file, exports) => {
   const filename = require.resolve(file)
   require.cache[filename] = { id: filename, filename, loaded: true, exports }
 }
+const openChat = () => true // the board's chat opener: handed to the workspace as is
 stub('../extension.js', {
   activate: () => {
     calls.push('board')
     if (fake.boardThrows) throw new Error('board failed')
+    return openChat
   },
   deactivate() {},
 })
 stub('../look.js', { activate: () => { calls.push('look'); return Promise.resolve() }, deactivate() {} })
 const sessions = []
-stub('../workspace.js', { activate: (v, context) => sessions.push({v, context}) })
+stub('../workspace.js', { activate: (v, context, opener) => sessions.push({v, context, opener}) })
 const main = require('../main.js')
 
 beforeEach(() => {
@@ -58,7 +60,26 @@ test('a local window starts the board, then the look', async () => {
   assert.deepEqual(calls, ['board', 'look'])
   assert.equal(sessions.length, 1)
   assert.equal(sessions[0].v, vscode)
+  assert.equal(sessions[0].opener, openChat)
   assert.deepEqual(contextKeys, [])
+})
+
+test('no board here: the workspace gets no chat opener', async () => {
+  fake.remoteName = 'ssh-remote'
+  await main.activate({ extension: { extensionKind: UI }, subscriptions: [] })
+  fake.remoteName = undefined
+  fake.installed = ['cide.claude-board']
+  await main.activate({ extension: { extensionKind: UI }, subscriptions: [] })
+  fake.installed = []
+  fake.boardThrows = true
+  const error = console.error
+  console.error = () => {}
+  try {
+    await main.activate({ extension: { extensionKind: UI }, subscriptions: [] })
+  } finally {
+    console.error = error
+  }
+  assert.deepEqual(sessions.map(s => s.opener), [undefined, undefined, undefined])
 })
 
 test('on the remote host: the board, then the look', async () => {

@@ -513,6 +513,15 @@
     return view
   }
 
+  // Requests are answered in the asking chat, never here. The host opens it from the row key alone.
+  function chatButton(target) {
+    const button = element('button', 'Open ' + nameOf(target) + "'s chat", 'chat-action')
+    button.onclick = () => {
+      if (rows.get(target.key) === target) host.postMessage({ kind: 'chat', revision, key: target.key })
+    }
+    return button
+  }
+
   function inspect(read) {
     controlView = undefined
     if (selection) {
@@ -559,9 +568,16 @@
       detail.append(element('p', help + ' Resuming a chat leaves ownership unchanged.', 'description'))
     }
     if (row.detail) detail.append(element('p', row.detail, 'description'))
+    if (section === 'needs') {
+      const asker = rows.get(requester(row))
+      const where = asker ? 'Answer in ' + nameOf(asker) + "'s chat." : 'Answer in the chat that asked.'
+      detail.append(element('p', where + ' Nothing is answered on this page.', 'description'))
+      if (asker) detail.append(chatButton(asker))
+    }
     if (role) detail.append(roleControl(row))
     for (const [label, group] of related(row)) {
       if (!group.length) continue
+      if (section === 'sessions' && label === 'Requests') detail.append(chatButton(row))
       detail.append(element('h4', label))
       for (const target of group) detail.append(item(target, true))
     }

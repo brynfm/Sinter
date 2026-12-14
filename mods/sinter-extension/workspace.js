@@ -161,7 +161,11 @@ function markup(v      , web            , assets        , style = 'workspace.css
   return html.replace(/\{\{(nonce|styleUri|scriptUri|artUri|cspSource)\}\}/g, (_, key        ) => tokens[key])
 }
 
-function mount(v      , context                     , client         , roleService              )       {
+// A role row's title and source -> its chat brought forward; false: nothing opened (j526).
+
+
+function mount(v      , context                     , client         , roleService              ,
+  openChat             )       {
   const subscriptions = context.subscriptions
   const changes = new v.EventEmitter                   ()
   let folder                    , status                    , token
@@ -176,6 +180,7 @@ function mount(v      , context                     , client         , roleServi
   let owners
   let handoffs          = [], note
   let briefNotice = ''
+  let pageBoard                  = null // the board last posted to the page: a chat request names one of its roles
   function loadHandoffs(bound         )       {
     handoffs = []
     briefNotice = ''
@@ -288,6 +293,7 @@ function mount(v      , context                     , client         , roleServi
     const art = choice && { revision: choice.revision, image: choice.image,
       accent: choice.editor?.['--vscode-textLink-foreground'] }
     if (roleService && (editor !== panel || revision !== at || !current(folder))) return
+    pageBoard = snapshot?.board ?? null
     void editor.webview.postMessage({
       kind: 'state', revision, folder: path.basename(folder.root), status: snapshot, error: failure || roleError, select: selected,
       ...(roleControls ? { roleControls } : {}),
@@ -668,6 +674,14 @@ function mount(v      , context                     , client         , roleServi
         if (target && present(target)) target.terminal.show()
         break
       }
+      case 'chat': {
+        // Requests are answered in the asking chat. The page names a role row; it never holds a session id.
+        if (Object.keys(msg).length !== 3 || typeof msg.key !== 'string') break
+        const row = pageBoard?.sessions.find(item => item.key === msg.key)
+        if (row && !openChat?.(row.title, row.source))
+          v.window.setStatusBarMessage(row.title + ': open its chat in ' + row.source + '.', 5000)
+        break
+      }
     }
   }
 
@@ -765,9 +779,11 @@ function mount(v      , context                     , client         , roleServi
   connect()
 }
 
-function activate(v      , context                     )       {
-  if (process.platform === 'win32' && v.env.remoteName === undefined) mount(v, context, runtime(v, context.extensionPath))
+function activate(v      , context                     , openChat             )       {
+  if (process.platform === 'win32' && v.env.remoteName === undefined)
+    mount(v, context, runtime(v, context.extensionPath), undefined, openChat)
 }
+
 
 
 module.exports = { activate, mount, numbered, markup, ownerInfo }

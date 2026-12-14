@@ -48,7 +48,8 @@ function client(SinterProjectArt) {
     setInterval(fn) { tick = fn },
     acquireVsCodeApi: () => ({ postMessage: m => messages.push(structuredClone(m)) }),
     window: { addEventListener(type, handler) { if (type === 'message') receive = handler } },
-    document: { documentElement: get('root'), getElementById: get, createElementNS: () => new Node(), createElement: () => new Node(), addEventListener() {} },
+    document: { documentElement: get('root'), getElementById: get, createElementNS: () => new Node(),
+      createElement: tag => Object.assign(new Node(), { tagName: tag }), addEventListener() {} },
     matchMedia: () => ({ matches: false }),
   })
   return { get, messages, send: data => receive({ data }), advance(minutes) { now += minutes * 60000; tick() } }
@@ -511,4 +512,49 @@ test('a handoff heading cannot swallow the next line, and only local open jobs a
   assert(!get('work-view').hidden && get('handoffs').hidden)
   send({...state,revision:3,status:{...state.status,live:true},handoffs})
   assert(!get('work-view').hidden && get('handoffs').hidden)
+})
+
+test('a request names the asking chat, opens it through the host and offers no way to answer here', () => {
+  const { get, send, messages } = client()
+  const state = saved()
+  const board = state.status.board
+  const [asker, quiet] = board.sessions
+  asker.title = 'Review'
+  const need = asker.key + ':a8'
+  const orphan = 's' + '9'.repeat(24) + ':a9'
+  board.needs = [
+    { key: need, ref: 'a8', title: 'Which scale?', source: 'Review', state: 'Now', detail: 'Pick one.' },
+    { key: orphan, ref: 'a9', title: 'Which hill?', source: 'Gone', state: 'Now', detail: '' },
+  ]
+  board.open = 2
+  const chats = () => tree(get('detail')).filter(n => n.className === 'chat-action')
+  const fields = () => tree(get('detail')).filter(n => ['input', 'textarea', 'form'].includes(n.tagName))
+  send({ ...state, select: need })
+  assert(content(get('detail')).includes("Pick one. Answer in Review's chat. Nothing is answered on this page. Open Review's chat"))
+  assert.equal(chats().length, 1)
+  assert.equal(chats()[0].tagName, 'button')
+  chats()[0].onclick()
+  assert.deepEqual(messages.at(-1), { kind: 'chat', revision: 1, key: asker.key })
+  assert.deepEqual(fields(), [])
+  send({ ...state, revision: 2, select: orphan })
+  assert(content(get('detail')).includes('Answer in the chat that asked. Nothing is answered on this page.'))
+  assert.equal(chats().length, 0)
+  assert.deepEqual(fields(), [])
+  // A role with requests: the same button once, above its Requests list.
+  send({ ...state, revision: 3, select: asker.key })
+  const parts = get('detail').children
+  const at = parts.findIndex(n => n.className === 'chat-action')
+  assert.equal(chats().length, 1)
+  assert.equal(parts[at + 1].textContent, 'Requests')
+  parts[at].onclick()
+  assert.deepEqual(messages.at(-1), { kind: 'chat', revision: 3, key: asker.key })
+  send({ ...state, revision: 4, select: quiet.key })
+  assert.equal(chats().length, 0)
+  // A button left from a board that no longer holds its row posts nothing.
+  send({ ...state, revision: 5, select: need })
+  const stale = chats()[0]
+  send({ ...state, revision: 6, status: { ...state.status, board: { ...board, sessions: [quiet] } } })
+  const before = messages.length
+  stale.onclick()
+  assert.equal(messages.length, before)
 })

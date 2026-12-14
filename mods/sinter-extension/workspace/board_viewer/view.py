@@ -181,14 +181,19 @@ def _inspector(data, row, section, width, height, detail, paint):
         elif detail:
             lines[0] = paint("text", _clip(note or progress, width))
         return lines
+    # Requests are answered in the asking chat; the board only points there.
+    answer = "" if not (detail and section == "needs") else (
+        f"Answer in {source}'s chat." if source else "Answer in the chat that asked.")
     titles = _wrap(title, width, min(height - 2, 4 if detail else 2))
     lines = [paint("title", line) for line in titles]
     if meta:
         lines.append(paint("key", _clip(meta, width)))
     if len(lines) + 2 < height:
         lines.append("")
-    budget = height - len(lines)
+    budget = height - len(lines) - (1 if answer else 0)
     lines.extend(paint("text", line) for line in _wrap(note, width, budget if detail else min(3, budget)))
+    if answer and len(lines) < height:
+        lines.append(paint("key", _clip(answer, width)))
     if progress and len(lines) < height:
         lines.append(paint("dim", progress))
     if jobs and len(lines) < height and lines[-1]:

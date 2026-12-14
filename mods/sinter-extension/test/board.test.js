@@ -905,3 +905,42 @@ test('claimedRefusal: the claim of that id kept, its reason and moment added on 
   assert.equal(claimedRefusal('{"id": "', LOCK_ID, 'why', now), null)
   assert.equal(claimedRefusal('null', LOCK_ID, 'why', now), null)
 })
+
+const { chatTarget, chatOpener } = require('../board.js')
+
+test('chatTarget: one Claude session or the coordinator by the exact Workspace title, else nothing', () => {
+  const sessions = [{ id: 's1', name: 'Review' }, { id: 's2', name: 'Design' }, { id: 's3', name: 'Design' }, { id: 's4', name: null }]
+  const latest = { board: { coordinator: { id: 'c1', name: 'Lead' }, sessions } }
+  assert.deepEqual(chatTarget(latest, 'Review', 'Claude Code'), { id: 's1', name: 'Review' })
+  assert.equal(chatTarget(latest, 'review', 'Claude Code'), null) // exact only
+  assert.equal(chatTarget(latest, 'Design', 'Claude Code'), null) // two sessions share it
+  assert.equal(chatTarget(latest, 'Session', 'Claude Code'), null) // an unnamed session's fallback title
+  assert.equal(chatTarget(latest, 'Gone', 'Claude Code'), null)
+  for (const source of ['Pi', 'Codex', 'Antigravity', '']) assert.equal(chatTarget(latest, 'Review', source), null)
+  assert.deepEqual(chatTarget(latest, 'Coordinator · Lead', 'Claude Code'), { id: 'c1', name: 'Lead' })
+  assert.deepEqual(chatTarget(latest, 'Coordinator', 'Claude Code'), { id: 'c1', name: 'Lead' })
+  assert.equal(chatTarget(latest, 'Coordinator · Other', 'Claude Code'), null)
+  assert.equal(chatTarget(latest, 'Lead', 'Claude Code'), null) // the coordinator is titled as one
+  const named = { board: { coordinator: { id: 'c1', name: 'Coordinator' }, sessions } }
+  assert.deepEqual(chatTarget(named, 'Coordinator', 'Claude Code'), { id: 'c1', name: 'Coordinator' })
+  const clash = { board: { coordinator: { id: 'c1', name: null }, sessions: [...sessions, { id: 's5', name: 'Coordinator' }] } }
+  assert.equal(chatTarget(clash, 'Coordinator', 'Claude Code'), null)
+  assert.equal(chatTarget({ board: { coordinator: null, sessions } }, 'Coordinator', 'Claude Code'), null)
+  assert.equal(chatTarget({ board: null }, 'Review', 'Claude Code'), null)
+  assert.equal(chatTarget(null, 'Review', 'Claude Code'), null)
+  assert.equal(chatTarget(latest, '', 'Claude Code'), null)
+})
+
+test('chatOpener opens a match through the board on its latest data and says when it did not', () => {
+  const clicks = []
+  const board = { latest: { board: { coordinator: null, sessions: [{ id: 's1', name: 'Review' }] } },
+    openClicked: (id, name) => { clicks.push([id, name]) } }
+  const open = chatOpener(board)
+  assert.equal(open('Review', 'Claude Code'), true)
+  assert.deepEqual(clicks, [['s1', 'Review']])
+  assert.equal(open('Review', 'Codex'), false)
+  assert.equal(open('Design', 'Claude Code'), false)
+  board.latest = null
+  assert.equal(open('Review', 'Claude Code'), false)
+  assert.deepEqual(clicks, [['s1', 'Review']])
+})

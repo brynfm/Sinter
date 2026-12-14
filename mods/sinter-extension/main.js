@@ -11,8 +11,10 @@
 const vscode                          = require('vscode')
 
 
+// The board's activate returns the Workspace's chat opener (j526).
 
-const board       = require('./extension.js')
+
+const board            = require('./extension.js')
 const look       = require('./look.js')
 const sessions               = require('./workspace.js')
 
@@ -27,23 +29,25 @@ const boardRunsHere = (kind                    , remoteName                    )
 // same view container and view ids, so this one starts no board and sets no context key; the look still runs.
 const OLD_BOARD = 'cide.claude-board'
 
-function startBoard(context                     )       {
-  if (vscode.extensions.getExtension(OLD_BOARD)) return
+// No board here: undefined, and the Workspace only says where each chat is.
+function startBoard(context                     )                         {
+  if (vscode.extensions.getExtension(OLD_BOARD)) return undefined
   if (!boardRunsHere(context.extension?.extensionKind, vscode.env.remoteName)) {
     void vscode.commands.executeCommand('setContext', 'sinter.boardElsewhere', true)
-    return
+    return undefined
   }
   try {
-    board.activate(context)
+    return board.activate(context)
   } catch (error) {
     console.error('Sinter: the session board did not start', error) // the look runs anyway
+    return undefined
   }
 }
 
 async function activate(context                     )                {
-  startBoard(context)
+  const openChat = startBoard(context)
   try {
-    sessions.activate(vscode, context)
+    sessions.activate(vscode, context, openChat)
   } catch {
     console.error('Sinter: the workspace could not start. The session board remains available.')
   }

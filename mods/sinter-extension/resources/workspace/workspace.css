@@ -141,8 +141,9 @@ input::placeholder { color: var(--vscode-input-placeholderForeground, var(--mute
 }
 .role-choice > :first-child { flex: 1 1 215px; min-width: 0 }
 .role-tag { margin-inline-end: 8px; color: var(--accent) }
-.role-action { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); font-size: .94em }
-.role-action:hover:enabled { background: var(--vscode-button-secondaryHoverBackground, var(--hover)) }
+.role-action, .chat-action { background: var(--vscode-button-secondaryBackground); color: var(--vscode-button-secondaryForeground); font-size: .94em }
+.role-action:hover:enabled, .chat-action:hover:enabled { background: var(--vscode-button-secondaryHoverBackground, var(--hover)) }
+.chat-action { margin-top: 10px }
 .back { padding: 3px 8px; min-height: 26px; border-color: var(--line) }
 .mobile { display: none }
 .description { line-height: 1.6 }

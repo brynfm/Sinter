@@ -114,7 +114,7 @@ const deferred = () => {
   const promise = new Promise(r => {resolve=r})
   return {promise,resolve}
 }
-function windowFixture(service) {
+function windowFixture(service, openChat) {
   class Events {
     listeners = new Set()
     event = fn => {
@@ -189,7 +189,7 @@ function windowFixture(service) {
   }
   fake.window=v.window
   fake.host=v
-  mount(v,context,client,service)
+  mount(v,context,client,service,openChat)
   fake.run=(name,...args)=>commands.get('sinter.workspace.'+name)(...args)
   fake.get=id=>provider.getChildren().find(row=>row.id===id)
   fake.item=row=>provider.getTreeItem(row)
@@ -829,4 +829,45 @@ test('handoffs in one project can be reviewed and copied but cannot transfer a r
   assert.equal(copied.length,1)
   assert.equal(routed.length,1)
   assert.equal(w.tabs.length,0)
+})
+
+test('a chat request names only a role row on the page and hands its title and source to the opener', async () => {
+  const opened=[], statuses=[]
+  const roles=[{...board.sessions[0],title:'Review',source:'Claude Code'},board.sessions[1]]
+  const a=windowFixture(undefined,(title,source)=>{opened.push([title,source]);return source==='Claude Code'})
+  a.window.setStatusBarMessage=(text,ms)=>{statuses.push([text,ms])}
+  a.snapshot=data({...board,sessions:roles})
+  await a.run('refresh')
+  await a.run('open')
+  a.on.receive.fire({kind:'ready'})
+  const revision=a.pushes.at(-1).revision
+  const ask=(body,at=revision)=>a.on.receive.fire({kind:'chat',revision:at,...body})
+  ask({key,extra:1})
+  ask({key},revision-1)
+  ask({key:'s'+'9'.repeat(24)})
+  ask({key:'j5'})
+  ask({key:key+':a4'})
+  ask({id:key})
+  assert.deepEqual(opened,[])
+  assert.deepEqual(statuses,[])
+  ask({key},a.pushes.at(-1).revision)
+  assert.deepEqual(opened,[['Review','Claude Code']])
+  assert.deepEqual(statuses,[])
+  ask({key:other},a.pushes.at(-1).revision)
+  assert.deepEqual(opened.at(-1),['Studio','Pi'])
+  assert.deepEqual(statuses,[['Studio: open its chat in Pi.',5000]])
+  assert.equal(a.tabs.length,0)
+  a.done()
+  // No side board to open with: the same status line, nothing else.
+  const b=windowFixture()
+  const seen=[]
+  b.window.setStatusBarMessage=text=>{seen.push(text)}
+  b.snapshot=data({...board,sessions:roles})
+  await b.run('refresh')
+  await b.run('open')
+  b.on.receive.fire({kind:'ready'})
+  b.on.receive.fire({kind:'chat',revision:b.pushes.at(-1).revision,key})
+  assert.deepEqual(seen,['Review: open its chat in Claude Code.'])
+  assert.equal(b.tabs.length,0)
+  b.done()
 })

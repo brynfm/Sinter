@@ -283,6 +283,27 @@ const sessionOf = (data: DashboardData | null | undefined, id: unknown): Session
     : null
 }
 
+// A Workspace role row -> its chat on this board's data (j526): the one running session named exactly the row's title,
+// or the coordinator (Workspace titles it `Coordinator`, or `Coordinator · <name>`); null when the row is another
+// tool's, or none or several match.
+type ChatTarget = { id: string; name: string | null }
+const chatTarget = (data: DashboardData | null | undefined, title: unknown, source: unknown): ChatTarget | null => {
+  const board = data && data.board
+  if (!board || source !== 'Claude Code' || typeof title !== 'string' || !title) return null
+  const found: ChatTarget[] = (board.sessions || []).filter(s => Boolean(s) && s.name === title)
+  const lead = board.coordinator
+  if (lead && (title === 'Coordinator' || (lead.name && title === 'Coordinator · ' + lead.name))) found.push(lead)
+  return found.length === 1 ? { id: found[0].id, name: found[0].name || null } : null
+}
+
+// Opens a Workspace row's chat through the board's own Open (id and window checks there); false: nothing opened.
+const chatOpener = (board: { latest: DashboardData | null; openClicked(id: string, name: string | null): void }) =>
+  (title: string, source: string): boolean => {
+    const target = chatTarget(board.latest, title, source)
+    if (target) board.openClicked(target.id, target.name)
+    return Boolean(target)
+  }
+
 // A run click types only what the latest data still holds (S12): the session when it has an ask equal in id, time and
 // command, else null (the ask was done or replaced since the page drew it).
 const askMatches = (data: DashboardData | null | undefined, id: unknown, ask: AskRef | null | undefined): SessionRef | null => {
@@ -636,7 +657,7 @@ const api = {
   terminalAsk, droppedAsk, openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
   noOpenCommandAll, contributesCommand, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove, boardIn,
   freshBoard, autoCloseMarked, REOPEN_HOLD_MS, takeReopenLock, dropReopenLock, claimedRefusal, capCommand, capWarning,
-  CAP_USD_MOST, CAP_TERMINAL,
+  CAP_USD_MOST, CAP_TERMINAL, chatTarget, chatOpener,
 }
 module.exports = api
 export type BoardApi = typeof api
