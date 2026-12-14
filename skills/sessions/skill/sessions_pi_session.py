@@ -144,9 +144,10 @@ def join_own_tree(caller: outside.OutsideCaller, name: str, now: datetime, harne
 
 def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harness: outside.Harness, folder: Path,
                  role: str, add: bool = False, nonce: str | None = None) -> tuple[Path, list[str]]:
-    """join_own_tree's work under its lock: the tree, and after a takeover its current job's pickup lines. A failure after the tree removes what this join made, unless another row
-    won the name (its tree) or the row reads as committed (an error after the commit, T4b-M3). A takeover: the
-    holder's `bound` put back too; after the commit its wake file deleted. `add`: the intent taken first (review M5),
+    """join_own_tree's work under its lock: the tree, and after a takeover its current job's pickup lines. A failure
+    after the tree removes what this join made, unless another row won the name (its tree) or the row reads as
+    committed (an error after the commit, T4b-M3). A takeover: the holder's `bound` put back too; after the commit its
+    wake file deleted. `add`: the intent taken first (review M5),
     then the add's checks on the read (plan review I2), all before the tree."""
     taken = join_intent.take_intent(folder, caller.row_id, role, nonce, now) if add else False
     with _reading(caller.project) as conn:
