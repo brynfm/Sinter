@@ -239,7 +239,7 @@ LOW = {'cpu': 10.0, 'memory': 40.0, 'gpu': 3.0}
 
 def busy(tmp_path, strays, as_json=False):
     return sessions.run_busy({'CLAUDE_CONFIG_DIR': str(tmp_path)}, as_json, processes=lambda: [], load=lambda: dict(LOW),
-                             machine=lambda: (strays, None))
+                             machine=lambda: (strays, None), processes_top=dict)
 
 
 def test_busy_names_a_stray_and_stays_free(tmp_path, capsys):
@@ -251,11 +251,11 @@ def test_busy_names_a_stray_and_stays_free(tmp_path, capsys):
 
 def test_busy_says_the_machine_is_full_of_handles_and_stays_free(tmp_path, capsys):
     code = sessions.run_busy({'CLAUDE_CONFIG_DIR': str(tmp_path)}, False, processes=lambda: [], load=lambda: dict(LOW),
-                             machine=lambda: ([], 9_000_000))
+                             machine=lambda: ([], 9_000_000), processes_top=dict)
     assert code == 0
     assert 'across the machine' in capsys.readouterr().out
     sessions.run_busy({'CLAUDE_CONFIG_DIR': str(tmp_path)}, True, processes=lambda: [], load=lambda: dict(LOW),
-                      machine=lambda: ([], 9_000_000))
+                      machine=lambda: ([], 9_000_000), processes_top=dict)
     assert json.loads(capsys.readouterr().out)['handles'] == 9_000_000
 
 

@@ -339,7 +339,8 @@ def test_busy_reasons_matches_run_busy(tmp_path, capsys):
     for running, load in cases:
         reasons = sessions_busy.busy_reasons(env, processes=lambda: list(running), load=lambda: dict(load))
         assert capsys.readouterr().out == ''
-        sessions_busy.run_busy(env, True, processes=lambda: list(running), load=lambda: dict(load))
+        sessions_busy.run_busy(env, True, processes=lambda: list(running), load=lambda: dict(load),
+                               processes_top=dict)
         assert json.loads(capsys.readouterr().out)['reasons'] == reasons
     assert reasons == []
 

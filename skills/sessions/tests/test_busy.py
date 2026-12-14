@@ -1,11 +1,15 @@
 """Tests for `busy` (j208): is the machine free for costly work? A heavy program running (the coordinator mod's
 `heavyPrograms` option), or CPU, memory or GPU loaded, says busy (exit 75)."""
+import os
+import sys
 import json
 
 import pytest
 
 import sessions
 import sessions_busy
+import sessions_busy_top
+from sessions_busy_top import Proc
 
 LOW = {'cpu': 10.0, 'memory': 40.0, 'gpu': 3.0}
 
@@ -16,9 +20,11 @@ def settings(root, programs=None, text=None):
     (root / 'settings.json').write_text(body, encoding='utf-8')
 
 
-def busy(root, running=(), load=LOW, as_json=False):
+def busy(root, running=(), load=LOW, as_json=False, tables=({}, {}), seconds=1.0):
+    shots, ticks = iter(tables), iter((0.0, seconds))
     return sessions.run_busy({'CLAUDE_CONFIG_DIR': str(root)}, as_json, processes=lambda: list(running),
-                             load=lambda: dict(load), machine=lambda: ([], None))
+                             load=lambda: dict(load), machine=lambda: ([], None),
+                             processes_top=lambda: next(shots, {}), clock=lambda: next(ticks, seconds))
 
 
 def test_a_heavy_program_running_is_busy_and_named(tmp_path, capsys):
@@ -48,7 +54,7 @@ def test_no_heavy_programs_named_reads_no_process_list(tmp_path):
         raise AssertionError('the process list was read')
 
     assert sessions.run_busy({'CLAUDE_CONFIG_DIR': str(tmp_path)}, False, processes=refused,
-                             load=lambda: dict(LOW), machine=lambda: ([], None)) == 0
+                             load=lambda: dict(LOW), machine=lambda: ([], None), processes_top=dict) == 0
 
 
 def test_unreadable_settings_or_load_unknown_still_answer(tmp_path, capsys):
@@ -64,7 +70,7 @@ def test_json_says_why(tmp_path, capsys):
     assert busy(tmp_path, running=['blender'], load={'cpu': 91.0, 'memory': 40.0, 'gpu': None}, as_json=True) == 75
     assert json.loads(capsys.readouterr().out) == {
         'busy': True, 'running': ['blender'], 'cpu': 91.0, 'memory': 40.0, 'gpu': None,
-        'reasons': ['blender runs', 'CPU at 91%'], 'strays': [], 'handles': None}
+        'reasons': ['blender runs', 'CPU at 91%'], 'top': [], 'strays': [], 'handles': None}
 
 
 def test_this_machine_reads_its_own_load_and_processes():
@@ -259,3 +265,65 @@ def test_gpu_cards_none_when_any_card_cannot_be_read():
     assert sessions_busy.gpu_cards(run=_smi('24564, 565\n', code=9), which=which) is None
     assert sessions_busy.gpu_cards(run=_smi(''), which=which) == []
     assert sessions_busy.gpu_cards(run=_smi('x'), which=lambda name: None) is None
+
+
+CPUS = os.cpu_count() or 1
+
+
+def tables():
+    """One second apart: two pythons (one of them new), a scanner, a reused pid, and this test's own process."""
+    cpu = CPUS / 100  # CPU seconds in one second that make 1% of the machine
+    before = {(5, 1): Proc('python', 1.0, 100.0), (7, 1): Proc('MsMpEng', 10.0, 300.0),
+              (9, 1): Proc('old', 500.0, 1.0), (os.getpid(), 1): Proc('me', 0.0, 1.0)}
+    after = {(5, 1): Proc('python', 1.0 + 30 * cpu, 100.0), (6, 2): Proc('python', 8 * cpu, 60.0),
+             (7, 1): Proc('MsMpEng', 10.0 + 22 * cpu, 300.0), (9, 2): Proc('node', 9 * cpu, 40.0),
+             (os.getpid(), 1): Proc('me', 50.0 * cpu, 1.0)}
+    return before, after
+
+
+def test_busy_line_names_the_top_processes_when_cpu_is_high(tmp_path, capsys):
+    assert busy(tmp_path, load={'cpu': 91.0, 'memory': 10.0, 'gpu': None}, tables=tables()) == 75
+    assert capsys.readouterr().out.splitlines()[1] == 'Using it: python x2 (38%), MsMpEng (22%), node (9%).'
+
+
+def test_busy_memory_names_by_memory(tmp_path, capsys):
+    before, after = tables()
+    after[7, 1] = Proc('MsMpEng', 10.0, 2048.0)
+    assert busy(tmp_path, load={'cpu': 10.0, 'memory': 96.0, 'gpu': None}, tables=(before, after)) == 75
+    assert capsys.readouterr().out.splitlines()[1].startswith('Using it: MsMpEng (2.0 GB), python x2 (0.2 GB)')
+
+
+def test_busy_json_has_top(tmp_path, capsys):
+    busy(tmp_path, load={'cpu': 91.0, 'memory': 10.0, 'gpu': None}, tables=tables(), as_json=True)
+    first = json.loads(capsys.readouterr().out)['top'][0]
+    assert (first['name'], first['count'], first['cpu']) == ('python', 2, 38.0)
+
+
+def test_free_machine_prints_no_using_line(tmp_path, capsys):
+    assert busy(tmp_path, tables=tables()) == 0
+    assert 'Using it' not in capsys.readouterr().out
+
+
+def test_busy_stands_when_the_snapshot_fails(tmp_path, capsys, monkeypatch):
+    def broken():
+        raise OSError('no process table')
+
+    monkeypatch.setattr(sessions_busy_top.sys, 'platform', 'win32')
+    monkeypatch.setattr(sessions_busy_top, '_windows', broken)
+    assert sessions_busy_top.snapshot() == {}
+    assert busy(tmp_path, load={'cpu': 91.0, 'memory': 10.0, 'gpu': None}) == 75
+    assert 'Using it' not in capsys.readouterr().out
+
+
+def test_linux_and_mac_rows_are_read():
+    stat = '42 (my tool) S 1 1 1 0 -1 0 0 0 0 0 250 50 0 0 20 0 1 0 9999 0 0'
+    assert sessions_busy_top.linux_row(stat, '100 512 0', 100, 4096) == ('9999', Proc('my tool', 3.0, 2.0))
+    text = '  42 Mon Dec 14 09:00:00 2026   1:02.50 2048 /usr/local/bin/python3\njunk\n'
+    assert sessions_busy_top.darwin_table(text) == {(42, 'Mon Dec 14 09:00:00 2026'): Proc('python3', 62.5, 2.0)}
+
+
+@pytest.mark.skipif(sys.platform not in ('win32', 'linux', 'darwin'), reason='no process table reader')
+@pytest.mark.real_machine_readers
+def test_snapshot_sees_this_process():
+    mine = [proc for (pid, _), proc in sessions_busy_top.snapshot().items() if pid == os.getpid()]
+    assert len(mine) == 1 and mine[0].name.lower().startswith('python') and mine[0].memory_mb > 1

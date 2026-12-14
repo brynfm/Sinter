@@ -5,6 +5,7 @@ Part of sessions.py, one module per area (j207)."""
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from sessions_base import config_root, NO_WINDOW
+from sessions_busy_top import Table, snapshot, top, top_line
 from sessions_setup import read_settings
 from sessions_strays import Stray, machine_lines, machine_state, stray_json, stray_lines
 
@@ -290,19 +292,27 @@ def busy_reasons(env: Mapping[str, str], processes: Callable[[], list[str] | Non
 def run_busy(env: Mapping[str, str], as_json: bool = False,
              processes: Callable[[], list[str] | None] = running_programs,
              load: Callable[[], dict[str, float | None]] = machine_load,
-             machine: Callable[[], tuple[list[Stray], int | None]] = machine_state) -> int:
+             machine: Callable[[], tuple[list[Stray], int | None]] = machine_state,
+             processes_top: Callable[[], Table] = snapshot, clock: Callable[[], float] = time.monotonic) -> int:
     """`busy`: 0 and `Free: ...` when the machine has room for costly work; MACHINE_BUSY and why when a heavy
     program runs or CPU, memory or GPU is at its limit. Names tool calls still running long (sessions_strays); those
     never make it busy: a wrong guess there would hold every session's work until someone stopped it."""
+    before, started = processes_top(), clock()
     running, measured, reasons = _measure(env, processes, load)
+    full = [key for key in ('cpu', 'memory') if (measured.get(key) or 0) >= BUSY_AT[key]]
+    using: list[dict[str, Any]] = []
+    if full:  # before machine(): its own queries must not count
+        using = top(before, processes_top(), clock() - started, os.cpu_count() or 1, full[0])
     long_running, handles = machine()
     if as_json:
         print(json.dumps({'busy': bool(reasons), 'running': running, **{key: measured.get(key) for key in BUSY_AT},
-                          'reasons': reasons, 'strays': stray_json(long_running), 'handles': handles}))
+                          'reasons': reasons, 'top': using, 'strays': stray_json(long_running), 'handles': handles}))
         return MACHINE_BUSY if reasons else 0
     if reasons:
         print(f'Busy: {", ".join(reasons)}. Hold costly work (a full build, a whole test suite, a render, a large '
               'download): do lighter work, tell the user once.')
+        if using:
+            print(top_line(using, full[0]))
     else:
         known = [f'{LOAD_NAMES[key]} {measured[key]:g}%' for key in BUSY_AT if measured.get(key) is not None]
         print(f'Free: {", ".join(known)}.' if known else 'Free: load unknown.')
