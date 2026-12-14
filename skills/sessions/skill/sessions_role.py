@@ -16,12 +16,12 @@ import role_identity as identity
 import sessions_claude_md as claude_md
 import sessions_role_store as roles
 from role_identity import Caller
-from sessions_base import DATABASE, Refusal
+from sessions_base import DATABASE, Refusal, config_root
 from sessions_directory import find_caller
 from sessions_files import _reading, _writing
 
 ROLE_POWERS = {'coordinator': ('push', 'grant', 'queue', 'land', 'publish')}  # one place; docs name it
-AGENTS_LINE = ('Before acting for a project role run `python \\"$HOME/.claude/skills/sessions/sessions.py\\" role show '
+AGENTS_LINE = ('Before acting for a project role run `python "$HOME/.claude/skills/sessions/sessions.py" role show '
                '<role>` (`$CLAUDE_CONFIG_DIR/skills/...` when set). Act for it only while it names you as holder. '
                'Otherwise read and discuss only. A worker sent for one job holds no role.')
 OWNER_ONLY = 'Only the user runs this; it asks them to type a code. Tell the user.'
@@ -33,6 +33,10 @@ PI_AG_JOIN = 'Pi/Antigravity membership is a later job'
 NOT_SESSION = 'Only a Claude session registered in this project joins itself; the user joins a Codex chat.'
 NOT_MEMBER = 'not a member of {role}'
 HOLDER_LEAVES = 'you hold {role}: release it first (role release {role})'
+ALREADY_LEFT = 'already left {role} at {at}: nothing changed'
+NO_PROJECT = 'cannot tell which project this is (git did not answer): refused; run it again'
+HOOK_MEMBERS = 'only a Claude member of a role installs the push fence (role join <role> first)'
+HOOK_ALREADY = 'push fence already installed'
 NOT_BUILT = 'role {verb} is not built yet'
 UNKNOWN_POWER = 'unknown power {power}: one of {powers}'
 NO_HOOK = 'push fence not installed: run `role hook`'
@@ -49,7 +53,7 @@ def add_role_parser(commands: argparse._SubParsersAction) -> None:
     show.add_argument('--json', action='store_true')
     show.add_argument('--agents-line', action='store_true')
     join = verbs.add_parser('join')
-    join.add_argument('role')
+    join.add_argument('role', choices=tuple(ROLE_POWERS))
     join.add_argument('--harness', choices=('codex',))
     join.add_argument('--label')
     claim = verbs.add_parser('claim')
@@ -106,15 +110,34 @@ def role_check(power: str, caller: Caller, fence: str | None, conn: sqlite3.Conn
     return None if owner() else _refused(role, seat, conn)
 
 
-def _member_of(conn: sqlite3.Connection, role: str, caller: Caller) -> str | None:
+def _member_of(conn: sqlite3.Connection, role: str, caller: Caller, joined: bool = False) -> str | None:
+    """The caller's member id in `role`, left rows too unless `joined`."""
     rows = [str(row) for row in caller.session_rows] if caller.how in ('env', 'bridge') else []
-    return next((row for row in rows if roles.member(conn, role, row) is not None), None)  # type: ignore[arg-type]
+    return next((row for row in rows if (found := roles.member(conn, role, row)) is not None  # type: ignore[arg-type]
+                 and not (joined and found.left_at)), None)
+
+
+def main_tree(folder: Path) -> Path | None:
+    """The project holding the role db for `folder` (spec D7): the main tree through git's common dir, so a worktree
+    reads and writes its main tree's db; `folder` itself outside git; None when git cannot say (callers refuse)."""
+    try:
+        db = identity.project_db(folder)
+    except Exception:  # git failed or timed out: never read as 'no db, not adopted'
+        return None
+    if db is None:
+        return folder
+    return db.parents[len(DATABASE.parts) - 1] if isinstance(db, Path) else None
 
 
 def power_refusal(project: Path, power: str, env: Mapping[str, str], fence: str | None = None) -> str | None:
-    """`role_check` for this process's caller in `project`; logs 'power allowed' / 'power refused' when bound."""
+    """`role_check` for this process's caller in `project`'s main tree; when bound logs 'power allowed' / 'power
+    refused' and refreshes a Claude member's process (spec D1). git cannot name the main tree -> refused."""
     role = role_of(power)
     fence = fence if fence is not None else (env.get(FENCE_ENV) or None)
+    main = main_tree(project)
+    if main is None:
+        return NO_PROJECT
+    project = main
     if not (project / DATABASE).is_file():
         return None
     walk = identity.read_walk()
@@ -133,7 +156,9 @@ def power_refusal(project: Path, power: str, env: Mapping[str, str], fence: str 
         return None
     if refusal is not None and asked and identity.owner_at_console(env, walk, identity.open_console(), f'use {power}'):
         refusal = None
+    process = _own_process(config_root(env), env)
     with _writing(project) as conn:
+        _refresh(conn, process, caller)
         roles.log(conn, _stamp(), role, seat.revision, _member_of(conn, role, caller), 'power allowed' if refusal is None
                   else 'power refused', {'power': power, 'how': caller.how, 'harness': caller.harness})
     return refusal
@@ -154,8 +179,8 @@ def _own_process(root: Path, env: Mapping[str, str]) -> tuple[int | None, str | 
     return own.pid, str(own.proc_start) if own.proc_start is not None else None
 
 
-def _refresh(conn: sqlite3.Connection, root: Path, env: Mapping[str, str], caller: Caller) -> None:
-    pid, start = _own_process(root, env)
+def _refresh(conn: sqlite3.Connection, process: tuple[int | None, str | None], caller: Caller) -> None:
+    pid, start = process
     if pid is not None and start is not None and caller.how in ('env', 'bridge'):
         for row in caller.session_rows:
             roles.refresh_process(conn, str(row), pid, start)  # type: ignore[arg-type]
@@ -200,50 +225,69 @@ def _seat_view(conn: sqlite3.Connection | None, role: str) -> dict:
                          'leftAt': m.left_at} for m in members]}
 
 
+def _join_refusal(caller: Caller, harness: str | None) -> str | None:
+    if caller.how == 'worker':
+        return WORKER_REFUSED
+    if caller.harness in ('pi', 'antigravity'):
+        return PI_AG_JOIN
+    if harness != 'codex' and (caller.how not in ('env', 'bridge') or not caller.session_rows):
+        return NOT_SESSION
+    return None
+
+
 def _join(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str, str], stamp: str) -> int:
+    if args.harness == 'codex' and not args.label:
+        raise Refusal('role join --harness codex needs --label "<chat>"')
     walk = identity.read_walk()
+    process = _own_process(root, env) if args.harness != 'codex' else (None, None)
     with _writing(project) as conn:
         caller = identity.resolve(env, project, walk, conn)  # type: ignore[arg-type]
-    if caller.how == 'worker':
-        return _say(WORKER_REFUSED)
-    if caller.harness in ('pi', 'antigravity'):
-        return _say(PI_AG_JOIN)
-    if args.harness == 'codex':
-        if not args.label:
-            raise Refusal('role join --harness codex needs --label "<chat>"')
-        if not identity.owner_at_console(env, walk, identity.open_console(), f'join a Codex chat to {args.role}'):
-            return _say(OWNER_ONLY)
-        member_id = f'codex-{secrets.token_hex(4)}'
-        with _writing(project) as conn:
+        refusal = _join_refusal(caller, args.harness)
+        if refusal is not None:
+            _log(conn, stamp, args.role, None, 'join refused', {'refusal': refusal, 'how': caller.how,
+                                                                'harness': caller.harness})
+            return _say(refusal)
+        if args.harness != 'codex':
+            row = caller.session_rows[-1]
+            name = conn.execute('SELECT name FROM sessions WHERE id = ?', (row,)).fetchone()
+            roles.add_member(conn, roles.Member(args.role, str(row), row, 'claude', *process,
+                                                str(name[0]) if name and name[0] else str(row), stamp, 'session', None))
+            _refresh(conn, process, caller)
+            _log(conn, stamp, args.role, str(row), 'join', {'harness': 'claude', 'how': caller.how})
+    if args.harness != 'codex':
+        print(f'joined {args.role} as member {row}')
+        return 0
+    proven = identity.owner_at_console(env, walk, identity.open_console(), f'join a Codex chat to {args.role}')
+    member_id = f'codex-{secrets.token_hex(4)}'
+    with _writing(project) as conn:
+        if proven:
             roles.add_member(conn, roles.Member(args.role, member_id, None, 'codex', None, None, args.label, stamp,
                                                 'owner', None))
-            _log(conn, stamp, args.role, member_id, 'join', {'harness': 'codex'})
-        print(member_id)
-        return 0
-    if caller.how not in ('env', 'bridge') or not caller.session_rows:
-        return _say(NOT_SESSION)
-    pid, start = _own_process(root, env)
-    with _writing(project) as conn:
-        row = caller.session_rows[-1]
-        name = conn.execute('SELECT name FROM sessions WHERE id = ?', (row,)).fetchone()
-        roles.add_member(conn, roles.Member(args.role, str(row), row, 'claude', pid, start,
-                                            str(name[0]) if name and name[0] else str(row), stamp, 'session', None))
-        _refresh(conn, root, env, caller)
-        _log(conn, stamp, args.role, str(row), 'join', {'harness': 'claude', 'how': caller.how})
-    print(f'joined {args.role} as member {row}')
+        _log(conn, stamp, args.role, member_id if proven else None, 'join' if proven else 'join refused',
+             {'harness': 'codex'} if proven else {'refusal': 'owner proof', 'harness': 'codex'})
+    if not proven:
+        return _say(OWNER_ONLY)
+    print(member_id)
     return 0
 
 
 def _leave(root: Path, project: Path, role: str, env: Mapping[str, str], stamp: str) -> int:
     walk = identity.read_walk()
+    process = _own_process(root, env)
     with _writing(project) as conn:
         caller = identity.resolve(env, project, walk, conn)  # type: ignore[arg-type]
-        member = _member_of(conn, role, caller)
+        member = _member_of(conn, role, caller, joined=True)
         if member is None:
+            former = _member_of(conn, role, caller)
+            if former is not None:  # left already: a no-op, left_at kept
+                print(ALREADY_LEFT.format(role=role, at=roles.member(conn, role, former).left_at))  # type: ignore
+                return 0
+            _log(conn, stamp, role, None, 'leave refused', {'refusal': 'not a member', 'how': caller.how})
             return _say(NOT_MEMBER.format(role=role))
-        _refresh(conn, root, env, caller)
+        _refresh(conn, process, caller)
         seat = roles.binding(conn, role)  # type: ignore[arg-type]
         if seat is not None and seat.holder == member:
+            _log(conn, stamp, role, member, 'leave refused', {'refusal': 'holder'})
             return _say(HOLDER_LEAVES.format(role=role))
         roles.set_left(conn, role, member, stamp)  # type: ignore[arg-type]
         _log(conn, stamp, role, member, 'leave', {})
@@ -261,10 +305,25 @@ def _say(line: str) -> int:
     return 1
 
 
-def _hook(project: Path) -> int:
+def _hook(root: Path, project: Path, env: Mapping[str, str], stamp: str) -> int:
+    """Spec D3: any Claude member (a joined row in any role); logged under push's role (the hook fences push). Our
+    shim already run (as the hook or chained) -> already installed; an existing file is never rewritten here."""
+    role = role_of('push')
+    walk = identity.read_walk()
+    with _writing(project) as conn:
+        caller = identity.resolve(env, project, walk, conn)  # type: ignore[arg-type]
+        names = [name for (name,) in conn.execute('SELECT DISTINCT role FROM role_members ORDER BY role')]
+        member = next((found for name in names if (found := _member_of(conn, name, caller, joined=True))), None)
+        if member is None:
+            _log(conn, stamp, role, None, 'hook refused', {'refusal': 'not a member', 'how': caller.how})
+            return _say(HOOK_MEMBERS)
+    before = claude_md.hook_state(project)
     said = claude_md.install_hook(project)
-    if said == 'installed':
-        print('push fence installed')
+    with _writing(project) as conn:
+        _log(conn, stamp, role, member, 'hook', {'said': said, 'before': before})
+    if said == 'installed' or before == 'ours':
+        print(('push fence installed' if before != 'ours' else HOOK_ALREADY) + (
+            '' if said == 'installed' else f': {claude_md.hook_file(project).as_posix()} runs it; kept as it is'))
         return 0
     print(f'{claude_md.hook_file(project).as_posix()} is not ours: kept. Put these lines in it right after its shebang '
           f'line, then run role hook again:\n{claude_md.chain_line(project)}')
@@ -276,17 +335,20 @@ def run_role(root: Path, args: argparse.Namespace, env: Mapping[str, str], now: 
     if verb == 'show' and args.agents_line:
         print(AGENTS_LINE)
         return 0
-    project = find_caller(root, env, need_records=False).root
+    if verb not in ('show', 'check', 'hook', 'join', 'leave'):
+        print(NOT_BUILT.format(verb=verb))
+        return 2
+    folder = find_caller(root, env, need_records=False).root
+    if verb == 'check':
+        refusal = power_refusal(folder, args.power, env, args.fence)
+        return _say(refusal) if refusal else 0
+    project = main_tree(folder)
+    if project is None:
+        return _say(NO_PROJECT)
     if verb == 'show':
         return _show(project, args.role, args.json)
-    if verb == 'check':
-        refusal = power_refusal(project, args.power, env, args.fence)
-        return _say(refusal) if refusal else 0
     if verb == 'hook':
-        return _hook(project)
+        return _hook(root, project, env, _stamp(now))
     if verb == 'join':
         return _join(root, project, args, env, _stamp(now))
-    if verb == 'leave':
-        return _leave(root, project, args.role, env, _stamp(now))
-    print(NOT_BUILT.format(verb=verb))
-    return 2
+    return _leave(root, project, args.role, env, _stamp(now))
