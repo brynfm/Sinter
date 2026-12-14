@@ -76,8 +76,9 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
         raise Refusal('--replaces goes with --job: the new work the old jobs fold under.')
     _link_words(project, phase)
     as_coordinator = job is None or not SESSION_ID.fullmatch(env.get('CLAUDE_CODE_SESSION_ID', ''))
+    import sessions_role
     if as_coordinator:  # j508 D7: listing, --drop, a filing from no session: role check before the write scope
-        __import__('sessions_role').fence(root, 'queue', env)
+        sessions_role.fence(root, 'queue', env)
     caller = _session_caller(root, env, unreadable=ROLE_UNREADABLE, writes=job is not None or drop is not None)
     coordinator = project_coordinator(caller.root)
     if coordinator is None:
@@ -90,7 +91,7 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
         return _queue_for_peer(root, env, now, caller, coordinator, holder, session, job, text_file, drop, state_of,
                                project, phase, text, labels, replaces)
     if not as_coordinator:  # j508 D7: a session's filing as holder; the fence reuses the scope's connection
-        __import__('sessions_role').fence(root, 'queue', env)
+        sessions_role.fence(root, 'queue', env)
     directory = build_directory(root, env, now, state_of, caller=caller)
     files = load_session_files(caller.root)
     who = resolve_session(directory, session or '', files=files, antigravity=True,

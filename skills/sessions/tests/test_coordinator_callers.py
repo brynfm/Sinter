@@ -93,6 +93,22 @@ def test_forged_pid_refused(tmp_path, monkeypatch, call, refusal):
     assert refusal in str(refused.value)
 
 
+@pytest.mark.parametrize('call', [case[1] for case in FORGED[:2]], ids=[case[0] for case in FORGED[:2]])
+def test_forged_pid_refused_by_the_mirror_before_the_role_fence(tmp_path, monkeypatch, call):
+    """j508 D7: grant and day check the mirror (read only) before the role fence: a forged pid is refused as before even
+    when git cannot name the main tree (a slow git under load once answered NO_PROJECT first)."""
+    import role_identity
+
+    def git_silent(folder, timeout_s=5.0):
+        raise role_identity.ProjectUnknown('git: timed out')
+    setting(tmp_path, autonomous=True)
+    chain(monkeypatch, False)
+    monkeypatch.setattr(role_identity, 'project_db', git_silent)
+    with pytest.raises(Refusal) as refused:
+        call(tmp_path)
+    assert COORDINATORS_ONLY in str(refused.value)
+
+
 def honest_grant(root):
     assert sessions_day.run_day(root, terrain(root), NOW, 'open', unlimited=True, state_of=alive) == 0
     return sessions_day.run_grant(root, terrain(root), NOW, 'guns', 1, 'attachments tasks 5-7', state_of=alive)

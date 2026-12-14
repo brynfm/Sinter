@@ -77,6 +77,14 @@ def _coordinating(root: Path, env: Mapping[str, str],
     yield _as_coordinator(root, env, state_of, writes)
 
 
+def _fenced(root: Path, env: Mapping[str, str], state_of: Callable[[int, int | None], State]) -> None:
+    """j508 D7 at grant and day: the mirror's refusals first, read only (no session, a forged pid: never an owner code
+    asked for a command that refuses anyway), then the role check; both before the command's write scope."""
+    _as_coordinator(root, env, state_of, writes=False)
+    import sessions_role
+    sessions_role.fence(root, 'grant', env)  # day hands out the day's grants: power grant
+
+
 def _day_text(day: Day) -> str:
     """Says `auto day` or `normal day`: `autonomous` names the project's mode (j68 D2), never the day's."""
     return (f'{"auto" if day.auto else "normal"} day, {day.at_once} working at once'
@@ -96,7 +104,7 @@ def run_day(root: Path, env: Mapping[str, str], now: datetime, action: str, at_o
             raise Refusal(f'{label} must be 1 or more.')
     if action == 'pause':
         until, reason = _stamp(_until_moment(now, until or '')), _line('--reason', reason)
-    __import__('sessions_role').fence(root, 'grant', env)  # j508 D7: day hands out grants; before the write scope
+    _fenced(root, env, state_of)
     with _coordinating(root, env, state_of) as (caller, coordinator):
         return _change_day(caller, coordinator, now, action, at_once, total, unlimited, auto, until, reason, pace, env)
 
@@ -384,7 +392,7 @@ def run_grant(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     day's sessions working at once are full."""
     if not 0 <= count <= GRANT_MAX:
         raise Refusal(f'--count must be 0 to {GRANT_MAX}: the next tasks to clear, through one that delivers.')
-    __import__('sessions_role').fence(root, 'grant', env)  # j508 D7: role check before the write scope
+    _fenced(root, env, state_of)
     with _coordinating(root, env, state_of) as (caller, coordinator):
         return _grant_to(root, env, now, session, count, tasks, state_of, caller, coordinator)
 
@@ -761,7 +769,8 @@ def run_day_roll(root: Path, env: Mapping[str, str], now: datetime, as_json: boo
     if read_mode(project) == AUTONOMOUS and f'{_local_moment(now):%H:%M}' >= read_day_start(project):
         held = project_coordinator(project)  # j508 D1/D7: checked when a roll writes; a quiet tick logs nothing
         if held is not None and _no_roll(held.day, now) is None:
-            __import__('sessions_role').fence(root, 'grant', env)
+            import sessions_role
+            sessions_role.fence(root, 'grant', env)
         with _coordinating(root, env, state_of) as (caller, coordinator):
             rolled = _roll(caller, coordinator, now)
     if as_json:
