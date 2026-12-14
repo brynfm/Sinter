@@ -904,3 +904,31 @@ def test_role_line_silent_outside_git_and_without_db(tmp_path, where):
     assert (done.returncode, done.stdout.decode('utf-8')) == (0, named(tmp_path) + '\n')
     assert time.monotonic() - began < 10
     assert not (repo / '.claude').exists()
+
+
+START_MARGIN_SECONDS = 2.0  # Python start and a loaded test machine, on top of the hook's role deadline
+SLOW_LOOKUP = 'import time\n\n\ndef project_db(cwd, timeout_s=0):\n    time.sleep(8)\n'
+
+
+def start_bound():
+    """How long a start with a role lookup may take: the hook's ROLE_DEADLINE_SECONDS + START_MARGIN_SECONDS, itself
+    under the startup and resume hook timeouts in settings/shared.json (past them Claude Code kills the hook)."""
+    bound = hook_module().ROLE_DEADLINE_SECONDS + START_MARGIN_SECONDS
+    shared = json.loads((ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8'))['hooks']['SessionStart']
+    for group in shared:
+        for hook in group['hooks']:
+            if 'compact-handoff.py' in hook['command'] and group.get('matcher') in ('startup', 'resume'):
+                assert bound < hook['timeout']
+    return bound
+
+
+def test_a_slow_role_lookup_is_skipped_at_the_deadline(tmp_path):
+    """T6-M1: a lookup that stalls (git on Windows can outlive its own timeout) costs the start no more than the
+    deadline: the path line comes alone and in time."""
+    _, hooks, env, repo = role_scene(tmp_path)
+    (tmp_path / 'config' / 'skills' / 'sessions' / 'role_identity.py').write_text(SLOW_LOOKUP, encoding='utf-8')
+    began = time.monotonic()
+    done = run_hook(tmp_path, hooks, role_payload('startup', repo), env)
+    elapsed = time.monotonic() - began
+    assert (done.returncode, done.stdout.decode('utf-8')) == (0, named(tmp_path) + '\n')
+    assert elapsed < start_bound(), elapsed

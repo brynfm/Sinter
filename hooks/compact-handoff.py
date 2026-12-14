@@ -5,11 +5,11 @@ A session compacts on a bare /compact, or by itself at autoCompactWindow (settin
 prompt in handoff.md, rewritten at every task boundary (rules/compacting.md). j143 (d112): Claude Code 2.1.325 lets
 cleanup clear the scratchpad, so the note moved to {config root}/sinter/handoffs/<session id>/handoff.md: permanent, one
 per session, outside any repo. Claude does not know its session id, so every SessionStart prints PATH_LINE + that path
-(startup and resume: that line and role_line only, no log, no search: it runs on every start). j508 D8: after the path
-line, the session's role lines for the payload cwd's project (role_line; fail open, bounded by ROLE_DB_SECONDS). A note still in the scratchpad (a
-session started before the move) is read when the new file is absent. Runs on every SessionStart and on SessionEnd
-clear; compact and clear feed the note. settings/shared.json allows Edit on ~/.claude/sinter/handoffs (the scratchpad's
-writes never asked).
+(startup and resume: that line and role_line only, no log, no search: it runs on every start). j508 D8: after the
+path line, the session's role lines for the payload cwd's project (role_line: fail open, ROLE_DEADLINE_SECONDS at
+most). A note still in the scratchpad (a session started before the move) is read when the new file is absent. Runs
+on every SessionStart and on SessionEnd clear; compact and clear feed the note. settings/shared.json allows Edit on
+~/.claude/sinter/handoffs (the scratchpad's writes never asked).
 
 Why a subagent's compaction is skipped: it fires this hook with its parent's session id. Until 2026-10-11 the hook fed
 the parent's note to the subagent and renamed it, so the parent lost it (8 times in this project's transcripts). The
@@ -36,6 +36,7 @@ import sqlite3
 import stat
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Iterator
 from datetime import datetime
@@ -72,6 +73,7 @@ IDLE_DAYS = 30  # a session folder untouched this long is over: its used notes g
 IDLE_SCAN_LIMIT = 200  # session folders examined per run: a huge handoffs folder cannot stall a compaction
 USED_NOTE = re.compile(r'handoff\.used-[0-9]{8}-[0-9]{6}\.md')  # the rename's name in main(), no other file
 ROLE_DB_SECONDS = 0.3  # j508 D8: git lookup and db open each; every Claude start pays it
+ROLE_DEADLINE_SECONDS = 1.0  # the whole role lookup; later -> no role line (Windows git can outlive its timeout)
 
 
 STATE_NAME = 'sinter'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
@@ -95,9 +97,19 @@ def config_root(env) -> Path:
 
 
 def role_line(cwd: str, session: str, env) -> str:
-    """j508 D8: this conversation's role lines for the project at `cwd` ('' = none). Loads role_identity and
-    role_note_text (stdlib only) from the installed sessions skill; db read-only, never made. Any failure -> '' (fail
-    open: no repo, no db, no skill, git error, corrupt db): a start never breaks or waits on roles."""
+    """j508 D8: role_lines in a daemon thread, waited for ROLE_DEADLINE_SECONDS; still running -> '' and the hook ends
+    without it (a git launcher's child on Windows keeps subprocess.run past its timeout: T6-M1)."""
+    found: list[str] = []
+    worker = threading.Thread(target=lambda: found.append(role_lines(cwd, session, env)), daemon=True)
+    worker.start()
+    worker.join(ROLE_DEADLINE_SECONDS)
+    return found[0] if found else ''
+
+
+def role_lines(cwd: str, session: str, env) -> str:
+    """This conversation's role lines for the project at `cwd` ('' = none). Loads role_identity and role_note_text
+    (stdlib only) from the installed sessions skill; db read-only, never made. Any failure -> '' (fail open: no repo,
+    no db, no skill, git error, corrupt db): a start never breaks on roles."""
     try:
         skill = config_root(env) / 'skills' / 'sessions'
         if not cwd or not (skill / 'role_identity.py').is_file():
