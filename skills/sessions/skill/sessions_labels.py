@@ -14,7 +14,7 @@ import sqlite3
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, TYPE_CHECKING
+from typing import Literal, TYPE_CHECKING, TypedDict
 
 import sessions_fold as fold
 import sessions_notes_store as notes_store
@@ -61,6 +61,13 @@ class Filing:
         return self.labelled.label
 
 
+class LabelFlags(TypedDict):
+    """run_queue's and run_backlog's label keywords."""
+    work: bool
+    note: bool
+    into: int | None
+
+
 # -- the command line -----------------------------------------------------------------------------------------------
 
 def into_job(text: str) -> int:
@@ -81,7 +88,7 @@ def add_label_flags(parser: argparse.ArgumentParser) -> None:
                                                                       'start the title with Into j<N>:)')
 
 
-def flags_of(args: argparse.Namespace) -> dict[str, bool | int | None]:
+def flags_of(args: argparse.Namespace) -> LabelFlags:
     """The label flags a parsed command carries, as run_queue and run_backlog take them."""
     return {'work': getattr(args, 'work', False), 'note': getattr(args, 'note', False),
             'into': getattr(args, 'into', None)}

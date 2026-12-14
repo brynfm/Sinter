@@ -71,7 +71,7 @@ def coordinated_crew(root, **fields):
 
 def queue(root, session, job=None, drop=None, sid=SID_C, pid=102):
     return sessions.run_queue(root, me(root, sid=sid, pid=pid), NOW, session, job=job, drop=drop,
-                              state_of=alive, work=True)
+                              state_of=alive, work=job is not None)
 
 
 def held(root):
