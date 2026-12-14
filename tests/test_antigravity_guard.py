@@ -1494,7 +1494,45 @@ def test_g11_j472_whole_request_paths_across_alternatives(line, refused):
     if refused:
         assert 'request folder' in (reason or '')
     else:
-        assert reason is None
+        assert 'request folder' not in (reason or '')  # j509 G5: `@(a|x)/@(b|x)` as `*/*`: the budget clause's
+
+
+# j509 G5 (review part 2): extglob groups as braces. Keep paired with extglob.test.ts.
+@pytest.mark.parametrize('line,reason', [
+    ('cp x $R/@(dashboard|x)/./@(requests|x)/a.json', 'guard G11'),
+    ('cp x $R/@(dashbo~1|x)/@(reques~2|x)/a.json', 'guard G11'),
+    ('cp x $R/@(d*|x)/@(r*s|x)/a.json', 'guard G11'),
+    ('cp x $R/@(d[a]shboard|x)/@(r[e]quests|x)/a.json', 'guard G11'),
+    ('cp x .claude/@(sess|x)ion-roles/@(dash|x)board/@(req|x)uests/a.json', 'request folder'),
+    ('cp x .claude/?(sess|x)ion-roles/?(dash|x)board/?(req|x)uests/a.json', 'request folder'),
+    ('cp x .claude/*(sess|x)ion-roles/*(dash|x)board/*(req|x)uests/a.json', 'request folder'),
+    ('cp x .claude/+(sess|x)ion-roles/+(dash|x)board/+(req|x)uests/a.json', 'request folder'),
+    ('cp x .claude/@(sess)ion-roles/@(dash)board/+(req)uests/a.json', 'request folder'),
+    ('cp x .claude/s!(x)ssion-roles/d!(x)shboard/r!(x)quests/a.json', 'request folder'),
+    ('cp x $R/@(@(dash|x)board|y)/@(req|x)uests/a.json', 'request folder'),
+    ('cp x $R/@(dash|x)board/./@(req|x)uests/a.json', 'request folder'),
+    ('cp x $R/@(dash|x)board/z/../@(req|x)uests/a.json', 'request folder'),
+    ('cp x $R/@(dash|x)board./@(req|x)uests./a.json', 'request folder'),
+    ('cp x .claude/@(sessio~1|x)/@(dashbo~1|x)/@(reques~1|x)/a.json', 'request folder'),
+    ('cp x $R/d@(ashbo~1|x)/r@(eques~2|x)/a.json', 'request folder'),
+    ('cp x $R/d@(a*|x)/r@(e*s|x)/a.json', 'request folder'),
+    ('cp x $R/d@([a]shboard|x)/r@([e]quests|x)/a.json', 'request folder'),
+])
+def test_g11_j509_extglob_groups_count(line, reason):
+    assert reason in (guard.requests_line_refusal(line, 'C:/Dev/Acme') or '')
+
+
+@pytest.mark.parametrize('line', ['cp x @(dash|x)board/@(req|x)uests/a.json', 'cp x dashboard/@(x|y)/a.json',
+                                  'cp x dashboard/!(x)/a.json'])
+def test_g11_j509_extglob_inside_session_roles(line):
+    assert 'request folder' in (guard.requests_line_refusal(line, 'C:/Dev/Acme/.claude/session-roles') or '')
+
+
+@pytest.mark.parametrize('line', ['cat .claude/session-roles/dashboard/requests/a.json', 'ls @(src|lib)',
+                                  'cp @(a|b).txt out/', 'cp x src/@(dashboard|x)/notes/a.json',
+                                  'cp x src/!(requests)/a.json', 'git status', '$items = @(Get-ChildItem src)'])
+def test_g11_j509_extglob_ordinary_lines_run(line):
+    assert guard.requests_line_refusal(line, 'C:/Dev/Acme') is None
 
 
 G11_J452_CRAFTED = [

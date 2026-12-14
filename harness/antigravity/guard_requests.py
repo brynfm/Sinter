@@ -51,7 +51,7 @@ _LIST_STOPS = re.compile(r'[\[\]{},]+')
 _MAYBE_MODELS = re.compile(r'models|[*?\[{]', re.I)  # no unit can be `models.json` without one
 _PARTS = re.compile(rf'''[{_JS_SPACE}\x85'"`=:/\\(),;|&<>{{}}+\[\]]+''')  # where a program's text or an option ends a path
 # A path built at run time: a variable, a substitution, a brace, a join, a glob, a cmd `%VAR%` (V3: a lone `%` is not).
-_RUN_TIME = re.compile(rf'[$`{{+*?[]|%[^%{_JS_SPACE}]+%')
+_RUN_TIME = re.compile(rf'[$`{{+*?[]|[@!]\(|%[^%{_JS_SPACE}]+%')  # G5: an extglob group too
 _PATH_WORD = re.compile(r'[/\\]|[A-Za-z]:')  # a separator or a drive colon (V1, V2)
 _READERS = frozenset({
     'cat', 'head', 'tail', 'less', 'more', 'ls', 'dir', 'wc', 'stat', 'du', 'grep', 'egrep', 'fgrep', 'zgrep', 'jq',
@@ -222,11 +222,18 @@ def _spells_by(part, name, brace_roles):
     return bool(run(states, len(part)) & whole)
 
 
+def _spells_short(lower, name, short):
+    """G5: an 8.3 name spelled with classes or braces (`{dashbo~1,x}`), any `~digits` read as `~1`."""
+    short_name = name[:6] + '~1'
+    return '~' in lower and bool(short.match(short_name)) and _spells(re.sub(r'~\d+', '~1', lower), short_name)
+
+
 def _request_named(segment, name, short, spelled=False):
     """spelled (j452): a segment holding a class or brace may spell the name."""
     lower = segment.lower()
     return (lower == name or bool(short.match(lower))
-            or (spelled and bool(_SPELLING.search(lower)) and _spells(lower, name))
+            or (spelled and bool(_SPELLING.search(lower))
+                and (_spells(lower, name) or _spells_short(lower, name, short)))
             or (bool(_WILDCARD.search(lower)) and lower[:1] == name[0] and _glob_matches(lower, name)))
 
 
@@ -601,9 +608,63 @@ def _spelled_readings(joined):
     return texts
 
 
+def _close_group(pieces, kind, at, bars):
+    """requests.ts closeGroup: `!` -> `*`; else braces (`?`, `*`: an empty arm first; `+`, `*`: a `*` after)."""
+    if kind == '!':
+        del pieces[at:]
+        pieces.append('*')
+        return
+    optional = kind in '?*'
+    braced = optional or bool(bars)
+    for bar in bars:
+        pieces[bar] = ','
+    pieces[at] = '{,' if optional else '{' if braced else ''
+    pieces.append(('}' if braced else '') + ('*' if kind in '+*' else ''))
+
+
+def _extglob_as_braces(text):
+    """requests.ts extglobAsBraces (review part 2 G5): Bash's extglob groups as braces, nested too, one pass."""
+    if '(' not in text:
+        return text
+    pieces, groups = [], []  # groups: [kind ('' = a plain paren), opening piece, bar pieces]
+    at = 0
+    while at < len(text):
+        char = text[at]
+        group = groups[-1] if groups else None
+        if char == '(' or (char in '?*+@!' and text[at + 1:at + 2] == '('):
+            kind = '' if char == '(' else char
+            groups.append((kind, len(pieces), []))
+            pieces.append('(' if kind == '' else kind + '(')
+            at += 0 if kind == '' else 1
+        elif char == '|' and group is not None and group[0] != '':
+            group[2].append(len(pieces))
+            pieces.append(char)
+        elif char == ')' and group is not None:
+            groups.pop()
+            if group[0] == '':
+                pieces.append(char)
+            else:
+                _close_group(pieces, *group)
+        else:
+            pieces.append(char)
+        at += 1
+    return ''.join(pieces)
+
+
 def requests_line_refusal(command, cwd):
-    """G11 for a shell line (requests.ts requestsLine): needs no parse. cwd: the session's folder, None if unknown."""
-    joined = _CONTINUATION.sub('', command)
+    """G11 for a shell line (requests.ts requestsLine): needs no parse. cwd: the session's folder, None if unknown.
+    G5: again with extglob groups as braces; only adds refusals."""
+    said = _line_verdict(command, command, cwd)
+    if said is not None:
+        return said
+    braced = _extglob_as_braces(command)
+    return None if braced == command else _line_verdict(command, braced, cwd)
+
+
+def _line_verdict(command, text, cwd):
+    """`text`: the line as read (the command, or _extglob_as_braces's); the refusal shows `command`, plain reads judge
+    it."""
+    joined = _CONTINUATION.sub('', text)
     visible = _HIDDEN.sub('', joined)
     budget = _budget_run(visible)
     if budget:

@@ -45,7 +45,9 @@
 // `${q%=}`; as `tr -d X` on `sessXion-roles` before j449); j452: a name's first letter as `?` or a class holding other
 // letters (`?equests`, `[a-z]equests`) or a POSIX member class (`[[=s=]]ession-roles`); a list's first item with its
 // opening bracket left on (`['s[e]ssion-roles'`). j472 additionally checks literal dashboard/requests runs across
-// brace alternatives and simple @(a|b) groups (alternativeRun). No general shell expansion.
+// brace alternatives and simple @(a|b) groups (alternativeRun). No general shell expansion. Review part 2 G5: the
+// whole line judged again with Bash's extglob groups as braces (extglobAsBraces); `@(`, `!(` are RUN_TIME; an 8.3 name
+// spelled with classes or braces counts (`{dashbo~1,x}`). Ruled: `!(x)` at a name's first letter (as `*`, above).
 // Since j438 no request file sets a cap: the folder clauses guard no money path (narrowing them: follow-up job).
 // Pi's budget file (j437): `{pi_state}/models.json` holds each provider's paid monthly cap. {pi_state}: env
 // SINTER_PI_STATE, else %LOCALAPPDATA%/sinter/pi (Windows), else ~/.local/state/sinter/pi (outside_hook_core.py
@@ -250,11 +252,17 @@ const spellsBy = (part: string, name: string, [roles, closeAt]: [Uint8Array, Int
   return (states & whole) !== 0
 }
 
+// G5: an 8.3 name spelled with classes or braces (`{dashbo~1,x}`), any `~digits` read as `~1`.
+const SHORT_TAIL = /~\d+/g
+const spellsShort = (lower: string, name: string, short: RegExp): boolean => {
+  const shortName = `${name.slice(0, 6)}~1`
+  return lower.includes('~') && short.test(shortName) && spells(lower.replace(SHORT_TAIL, '~1'), shortName)
+}
 // `spelled` (j452): a segment holding a class or brace may spell the name.
 const named = (segment: string, [name, short]: Name, spelled = false): boolean => {
   const lower = segment.toLowerCase()
   if (lower === name || short.test(lower)) return true
-  if (spelled && SPELLING.test(lower) && spells(lower, name)) return true
+  if (spelled && SPELLING.test(lower) && (spells(lower, name) || spellsShort(lower, name, short))) return true
   return WILDCARD.test(lower) && lower[0] === name[0] && globMatches(lower, name)
 }
 const segmentsOf = (text: string): string[] =>
@@ -311,8 +319,9 @@ const budgetRun = (visible: string): string | null => {
 
 const MAX_LINE = 64 * 1024
 const BACKSLASHES = /\\/g
-// A path built at run time: a variable, a substitution, a brace, a join, a glob, a cmd `%VAR%` (V3: a lone `%` is not).
-const RUN_TIME = /[$`{+*?[]|%[^%\s]+%/
+// A path built at run time: a variable, a substitution, a brace, a join, a glob, a cmd `%VAR%` (V3: a lone `%` is not),
+// an extglob group (G5; `?(` `*(` `+(` hold a glob character already).
+const RUN_TIME = /[$`{+*?[]|[@!]\(|%[^%\s]+%/
 
 // A word's segments onto `into`, `.` and `..` folded within the word by a stack.
 const pushSegments = (word: string, into: string[]): void => {
@@ -401,6 +410,47 @@ const alternativeRun = (visible: string): boolean => {
     if (states & RUN_END) return true
   }
   return false
+}
+// Review part 2 G5: Bash's extglob groups as braces, nested ones too, in one pass: `@(a|b)` -> `{a,b}` (one arm: `a`),
+// `?(a|b)` -> `{,a,b}`, `+(a|b)` -> `{a,b}*` (one arm: `a*`), `*(a|b)` -> `{,a,b}*`, `!(a|b)` -> `*`: each the same or
+// more. Any other `(` kept with its `|` and `)`; an unclosed group left as written. Linear: each piece written once,
+// an `!` group's dropped once.
+const EXTGLOB = '?*+@!'
+type Group = { kind: string; at: number; bars: number[] } // kind '': a plain `(`; at: its opening piece
+const closeGroup = (pieces: string[], { kind, at, bars }: Group): void => {
+  if (kind === '!') {
+    pieces.length = at
+    pieces.push('*')
+    return
+  }
+  const optional = kind === '?' || kind === '*'
+  const braced = optional || bars.length > 0
+  for (const bar of bars) pieces[bar] = ','
+  pieces[at] = optional ? '{,' : braced ? '{' : ''
+  pieces.push((braced ? '}' : '') + (kind === '+' || kind === '*' ? '*' : ''))
+}
+const extglobAsBraces = (text: string): string => {
+  if (!text.includes('(')) return text
+  const pieces: string[] = []
+  const groups: Group[] = []
+  for (let at = 0; at < text.length; at++) {
+    const char = text.charAt(at)
+    const group = groups[groups.length - 1]
+    if (char === '(' || (EXTGLOB.includes(char) && text.charAt(at + 1) === '(')) {
+      const kind = char === '(' ? '' : char
+      groups.push({ kind, at: pieces.length, bars: [] })
+      pieces.push(kind === '' ? '(' : `${kind}(`)
+      if (kind !== '') at++
+    } else if (char === '|' && group !== undefined && group.kind !== '') {
+      group.bars.push(pieces.length)
+      pieces.push(char)
+    } else if (char === ')' && group !== undefined) {
+      groups.pop()
+      if (group.kind === '') pieces.push(char)
+      else closeGroup(pieces, group)
+    } else pieces.push(char)
+  }
+  return pieces.join('')
 }
 
 // Where a program's text or an option would end a path: `of=requests/a`, `-Path:requests\a`, `open('requests/a')`.
@@ -679,9 +729,16 @@ const spelledReadings = (joined: string): string[] => {
 }
 
 // G11 for a shell line (header): needs no parse, so judgeCommand runs it before one. cwd: the session's folder
-// (command.ts folder), null when unknown.
+// (command.ts folder), null when unknown. G5: again with extglob groups as braces; only adds refusals.
 export const requestsLine = (raw: string, cwd: string | null): string | null => {
-  const joined = raw.replace(CONTINUATION, '')
+  const said = lineVerdict(raw, raw, cwd)
+  if (said !== null) return said
+  const braced = extglobAsBraces(raw)
+  return braced === raw ? null : lineVerdict(raw, braced, cwd)
+}
+// `text`: the line as read (raw, or extglobAsBraces's); the refusal shows `raw` and plain reads judge it.
+const lineVerdict = (raw: string, text: string, cwd: string | null): string | null => {
+  const joined = text.replace(CONTINUATION, '')
   const visible = joined.replace(HIDDEN, '')
   const budget = budgetRun(visible)
   if (budget) return budget
