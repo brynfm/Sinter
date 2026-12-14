@@ -24,11 +24,10 @@ import sessions_relabel  # beside this script: a reopen undoing a relabel marks 
 import sessions_repeat  # beside this script: possible repeats, flagged and cleared (j478)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 import sessions_triage  # beside this script: each session triages its own list (j478 T)
-from sessions_base import SESSION_ID
 from sessions_base import (
     _age, _clock, EVENTS_DIR, FILES_DIR, JOB_ACTIONS, JOB_HANDLE, KEPT_NOTE, KEPT_QUIET_DAYS, _line, MERGE_NOTE,
     _cut_text, _one_line,
-    ORIGIN_WORDS, process_state, _queue_items, Queued, Record, Refusal, ROLE_UNREADABLE, _stamp,
+    ORIGIN_WORDS, process_state, _queue_items, Queued, Record, Refusal, ROLE_UNREADABLE, SESSION_ID, _stamp,
     State, TEMP_MAX_AGE, _trim_job)
 from sessions_files import (
     asks_on_user, once_saved, stuck_on_user, _input_text, last_job_id, load_session_files, _own_key, _reading,
