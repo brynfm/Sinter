@@ -117,7 +117,28 @@ const deferred = () => {
   const promise = new Promise(r => {resolve=r})
   return {promise,resolve}
 }
-function windowFixture(service, openChat) {
+// Timers run only when a test advances this clock: no real waits.
+function fakeClock() {
+  let now=0, timers=[]
+  return {
+    now:()=>now,
+    set(run,ms) {const timer={at:now+ms,run};timers.push(timer);return timer},
+    clear(timer) {timers=timers.filter(t=>t!==timer)},
+    get pending() {return timers.length},
+    async advance(ms) {
+      const end=now+ms
+      for (let due; (due=timers.filter(t=>t.at<=end).sort((x,y)=>x.at-y.at)[0]);) {
+        timers=timers.filter(t=>t!==due)
+        now=due.at
+        due.run()
+        await turn()
+      }
+      now=end
+      await turn()
+    },
+  }
+}
+function windowFixture(service, openChat, {hidden=false}={}) {
   class Events {
     listeners = new Set()
     event = fn => {
@@ -130,10 +151,12 @@ function windowFixture(service, openChat) {
   const on = Object.fromEntries(['folder','close','active','focus','trust','visible','data','receive','dispose','panelVisible'].map(k=>[k,new Events()]))
   const scope = {root:'C:\\Fictional\\Ridge',folder:{uri:{fsPath:'C:\\Fictional\\Ridge'}}}
   const messages=[], tabs=[], pushes=[], commands=new Map(), windows=[]
-  const fake = { scope, snapshot:data(), on, commands, messages,tabs,pushes,windows,confirm:false,inputs:0,reads:0 }
+  const fake = { scope, snapshot:data(), on, commands, messages,tabs,pushes,windows,confirm:false,inputs:0,reads:0,clock:fakeClock() }
   let provider
   const context={ extensionUri:path.join(__dirname,'..'), subscriptions:[] }
-  const view = {onDidChangeVisibility:on.visible.event,visible:true,dispose(){}}
+  const view = {onDidChangeVisibility:on.visible.event,visible:!hidden,dispose(){}}
+  fake.view=view
+  fake.show=visible=>{view.visible=visible;on.visible.fire({visible})}
   const v={
     EventEmitter:Events, TreeItem:class {constructor(label){this.label=label}}, ThemeIcon:class {},
     TreeItemCollapsibleState:{Expanded:2,Collapsed:1,None:0}, RelativePattern:class {},ViewColumn:{One:1},
@@ -192,7 +215,7 @@ function windowFixture(service, openChat) {
   }
   fake.window=v.window
   fake.host=v
-  mount(v,context,client,service,openChat)
+  mount(v,context,client,service,openChat,fake.clock)
   fake.run=(name,...args)=>commands.get('sinter.workspace.'+name)(...args)
   fake.get=id=>provider.getChildren().find(row=>row.id===id)
   fake.item=row=>provider.getTreeItem(row)
@@ -903,4 +926,135 @@ test('a chat request for a role the page no longer shows, or with a non-string k
   a.on.receive.fire({kind:'chat',revision:a.pushes.at(-1).revision,key:other})
   assert.deepEqual(opened,[['Studio','Pi']])
   a.done()
+})
+
+test('a hidden view starts no session read on a file change, also after time passes', async () => {
+  const a=windowFixture()
+  await turn()
+  const reads=a.reads
+  a.show(false)
+  a.on.data.fire()
+  a.on.data.fire()
+  a.on.focus.fire({focused:true})
+  await a.clock.advance(60000)
+  await new Promise(resolve=>setTimeout(resolve,400)) // no real timer either
+  assert.equal(a.reads,reads)
+  assert.equal(a.clock.pending,0)
+  a.done()
+})
+
+test('a hidden view that missed a change reads once when shown', async () => {
+  const a=windowFixture()
+  await turn()
+  a.show(false)
+  a.on.data.fire()
+  await a.clock.advance(10000)
+  const reads=a.reads
+  a.show(true)
+  await turn()
+  assert.equal(a.reads,reads+1)
+  await a.clock.advance(10000)
+  assert.equal(a.reads,reads+1)
+  a.done()
+})
+
+test('showing a view with nothing changed since its last read starts no read', async () => {
+  const a=windowFixture()
+  await turn()
+  const reads=a.reads
+  a.show(false)
+  a.show(true)
+  await a.clock.advance(10000)
+  assert.equal(a.reads,reads)
+  a.done()
+})
+
+test('while a view shows, a burst reads once when it settles, then at most once per five seconds, the last change kept', async () => {
+  const a=windowFixture()
+  await turn()
+  await a.clock.advance(6000)
+  const reads=a.reads
+  a.on.data.fire()
+  a.on.data.fire()
+  a.on.data.fire()
+  await a.clock.advance(349)
+  assert.equal(a.reads,reads)
+  await a.clock.advance(1)
+  assert.equal(a.reads,reads+1)
+  await a.clock.advance(50)
+  a.on.data.fire()
+  await a.clock.advance(1000)
+  a.on.focus.fire({focused:true})
+  await a.clock.advance(3949) // 1 ms before five seconds after the last read's start
+  assert.equal(a.reads,reads+1)
+  await a.clock.advance(1)
+  assert.equal(a.reads,reads+2)
+  await a.clock.advance(60000)
+  assert.equal(a.reads,reads+2)
+  a.done()
+})
+
+test('the refresh command and the page refresh read at once inside the five-second gap', async () => {
+  const a=windowFixture()
+  await turn()
+  a.on.data.fire()
+  const reads=a.reads
+  await a.run('refresh')
+  assert.equal(a.reads,reads+1)
+  await a.run('open')
+  a.on.receive.fire({kind:'ready'})
+  a.on.data.fire()
+  a.on.receive.fire({kind:'refresh',revision:a.pushes.at(-1).revision})
+  assert.equal(a.reads,reads+2)
+  await a.clock.advance(60000)
+  assert.equal(a.reads,reads+2)
+  a.done()
+})
+
+test('a command run while the view is hidden and stale reads before it acts', async () => {
+  const a=windowFixture()
+  await turn()
+  a.show(false)
+  a.on.data.fire()
+  const reads=a.reads
+  let tabsAtRead
+  a.read=()=>{tabsAtRead=a.tabs.length;return a.snapshot}
+  await a.run('board')
+  assert.equal(a.reads,reads+1)
+  assert.equal(tabsAtRead,0)
+  assert.equal(a.tabs.length,1)
+  a.done()
+})
+
+test('the Workspace editor on screen counts as visible with the chats list hidden', async () => {
+  const a=windowFixture(undefined,undefined,{hidden:true})
+  assert.equal(a.reads,0)
+  await a.run('open')
+  await turn()
+  assert.equal(a.reads,1)
+  await a.clock.advance(6000)
+  a.on.data.fire()
+  await a.clock.advance(350)
+  assert.equal(a.reads,2)
+  a.windows[0].visible=false
+  a.on.data.fire()
+  await a.clock.advance(6000)
+  assert.equal(a.reads,2)
+  a.windows[0].visible=true
+  a.on.panelVisible.fire({webviewPanel:a.windows[0]})
+  await turn()
+  assert.equal(a.reads,3)
+  a.done()
+})
+
+test('closing the extension with a read waiting starts no read after', async () => {
+  const a=windowFixture()
+  await turn()
+  a.on.data.fire()
+  const reads=a.reads
+  assert.equal(a.clock.pending,1)
+  a.done()
+  assert.equal(a.clock.pending,0)
+  await a.clock.advance(60000)
+  assert.equal(a.reads,reads)
 })

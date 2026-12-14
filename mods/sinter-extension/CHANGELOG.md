@@ -14,6 +14,8 @@ Versions 1.2.0 to 1.10.0 were written up afterwards from the commit history, so 
 
 ### Changed
 
+- The chats list and Workspace re-read sessions only while one of them is on screen, and at most once every five
+  seconds. A hidden view catches up when you open it.
 - Continue a Role checks that you are in the right project before it resumes, and ignores role notes that are out of
   date.
 - Coming back to a role shows a few of its live jobs.

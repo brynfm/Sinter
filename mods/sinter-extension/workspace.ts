@@ -13,6 +13,7 @@ import type { AppearanceApi } from './appearance'
 import type { StudioApi } from './themeStudio'
 import type { SurfacesApi } from './themeSurfaces'
 import type { Brief, BriefApi } from './roleBriefs'
+import type { Clock, RefreshPacingApi } from './refreshPacing'
 const fs: typeof import('node:fs') = require('node:fs')
 const path: typeof import('node:path') = require('node:path')
 const crypto: typeof import('node:crypto') = require('node:crypto')
@@ -25,6 +26,7 @@ const { appearance }: AppearanceApi = require('./appearance.js')
 const { studio }: StudioApi = require('./themeStudio.js')
 const { surfaces }: SurfacesApi = require('./themeSurfaces.js')
 const briefs: BriefApi = require('./roleBriefs.js')
+const { pacing }: RefreshPacingApi = require('./refreshPacing.js')
 
 type Host = typeof vs
 type RoleScope = { folder: Folder; project: string; board: Snapshot; panel: vs.WebviewPanel; revision: number }
@@ -165,7 +167,7 @@ function markup(v: Host, web: vs.Webview, assets: vs.Uri, style = 'workspace.css
 type ChatOpener = (title: string, source: string) => boolean
 
 function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleService?: RoleService,
-  openChat?: ChatOpener): void {
+  openChat?: ChatOpener, clock?: Clock): void {
   const subscriptions = context.subscriptions
   const changes = new v.EventEmitter<Entry | undefined>()
   let folder: Folder | undefined, status: Status | undefined, token: string | undefined
@@ -174,9 +176,9 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
   let failure = '', roots: Entry[] = []
   let live: Live[] = []
   let watcher: vs.FileSystemWatcher | undefined, noteWatcher: vs.FileSystemWatcher | undefined
-  let pending: Promise<void> | undefined
-  let read: AbortController | undefined, timer: ReturnType<typeof setTimeout> | undefined
+  let pending: Promise<void> | undefined, read: AbortController | undefined
   let editor: vs.WebviewPanel | undefined, selected: string | undefined, panelReady = false
+  const readPacing = pacing(() => view.visible || !!editor?.visible, () => { if (!closed) void refresh() }, clock)
   let owners: OwnerInfo | undefined
   let handoffs: Brief[] = [], note: { item: Brief; text: string } | undefined
   let briefNotice = ''
@@ -228,7 +230,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     return undefined
   }
   const roles = new RoleHost(v.window, roleService, () => {
-    if (!editor || !panelReady || pending || timer || !current(folder) || !status?.board ||
+    if (!editor || !panelReady || pending || readPacing.waiting() || !current(folder) || !status?.board ||
         isLocal() || unavailable() || token !== status.project) return
     return { folder, project: status.project, board: status.board, panel: editor, revision }
   })
@@ -346,8 +348,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     panelReady = false
     read?.abort()
     read = pending = undefined
-    clearTimeout(timer)
-    timer = undefined
+    readPacing.stop()
     watcher?.dispose()
     noteWatcher?.dispose()
     watcher = noteWatcher = undefined
@@ -363,6 +364,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
 
   function refresh(): Promise<void> {
     roles.reset()
+    readPacing.started()
     readNumber++
     const bound = folder
     if (!current(bound)) {
@@ -398,11 +400,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     return nextRead
   }
 
-  function schedule(): void {
-    roles.reset()
-    clearTimeout(timer)
-    timer = setTimeout(() => { timer = undefined; if (!closed) void refresh() }, 350)
-  }
+  const changed = () => { roles.reset(); readPacing.changed() } // the role frame may no longer match the files
 
   function connect(): void {
     detach()
@@ -410,16 +408,17 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     if (folder) {
       watcher = v.workspace.createFileSystemWatcher(new v.RelativePattern(folder.folder,
         '.claude/session-roles/{dashboard/board-data.js,sessions.db,sessions.db-journal,sessions.db-wal,sessions.db-shm}'))
-      watcher.onDidChange(schedule)
-      watcher.onDidCreate(schedule)
-      watcher.onDidDelete(schedule)
+      watcher.onDidChange(changed)
+      watcher.onDidCreate(changed)
+      watcher.onDidDelete(changed)
       // Invalidating a handoff needs neither a new database read nor a chat wake.
       noteWatcher = v.workspace.createFileSystemWatcher(new v.RelativePattern(folder.folder,
         '{temp/sinter-resume/*.md,Saved/SinterResume/*.md}'))
       noteWatcher.onDidChange(recheckHandoffs)
       noteWatcher.onDidCreate(recheckHandoffs)
       noteWatcher.onDidDelete(recheckHandoffs)
-      if (view.visible) void refresh()
+      if (view.visible || editor?.visible) void refresh()
+      else readPacing.changed() // hidden: marks stale only
     }
     publish()
   }
@@ -429,7 +428,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
       void v.window.showWarningMessage(message)
       return false
     }
-    if (pending || !status) await (pending || refresh())
+    if (pending || !status || readPacing.isStale()) await (pending || refresh()) // stale: changed while hidden
     if (!status || pending || !current(folder)) {
       void v.window.showWarningMessage(failure || message)
       return false
@@ -705,6 +704,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
       editor = panel
       const subscription = panel.webview.onDidReceiveMessage((input: unknown) => receive(panel, input))
       const visible = panel.onDidChangeViewState(() => {
+        if (editor === panel && panel.visible) readPacing.shown(!status && !pending)
         if (editor === panel && panel.visible && panel.active) recheckHandoffs()
       })
       panel.onDidDispose(() => {
@@ -729,7 +729,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
       editor.reveal(v.ViewColumn.One)
       send()
     }
-    if (!status && !pending) void refresh()
+    readPacing.shown(!status && !pending)
   }
 
   function problem(): void {
@@ -760,10 +760,10 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
   register('end', entry => change(entry, true))
   register('rename', entry => change(entry, false))
   subscriptions.push(changes, view,
-    view.onDidChangeVisibility(e => { if (e.visible && current(folder) && !pending) void refresh() }),
+    view.onDidChangeVisibility(e => { if (e.visible && current(folder)) readPacing.shown(!status && !pending) }),
     v.workspace.onDidChangeWorkspaceFolders(connect),
     v.workspace.onDidGrantWorkspaceTrust(connect),
-    v.window.onDidChangeWindowState(state => { if (state.focused && (view.visible || editor) && folder) schedule() }),
+    v.window.onDidChangeWindowState(state => { if (state.focused && folder) changed() }),
     v.window.onDidChangeActiveTerminal(() => { if (editor) send() }),
     v.window.onDidCloseTerminal(terminal => {
       const ended = live.find(t => t.terminal === terminal)
