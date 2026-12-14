@@ -3,7 +3,8 @@
 // As bash 5.2 (probed): braces paired by one stack (`${` opens no group); a group whose own level holds a `,` gives
 // each part, a sequence `{x..y[..step]}` (integers, or single letters) each item; any other group stays literal, its
 // inner groups still expanded (`{x{a,b}}` -> `{xa}` `{xb}`); an unpaired `{` stays literal.
-// Quotes are gone from the parser's words: a quoted group is expanded too (fail closed).
+// Quotes are gone from the parser's words: a quoted group is expanded too (fail closed); quoted brace characters
+// change bash's pairing: every reading judged (literalReadings, FR-I2).
 // Bounds: SPELLINGS_MAX spellings, `budget` characters summed, NEST_MAX levels; past one -> null (caller decides).
 // Linear in the word plus the output: pairs found once, each spelling built once.
 
@@ -17,12 +18,13 @@ class OverBound {}
 
 type Structure = { closeOf: Map<number, number>; commasOf: Map<number, number[]> }
 
-const structureOf = (word: string): Structure => {
+// literal: positions bash reads as plain text (a quoted or escaped `{`, `}`, `,`; FR-I2), none paired or cut at.
+const structureOf = (word: string, literal: ReadonlySet<number>): Structure => {
   const closeOf = new Map<number, number>()
   const commasOf = new Map<number, number[]>()
   const opens: number[] = []
   for (let at = 0; at < word.length; at++) {
-    const char = word[at]
+    const char = literal.has(at) ? '' : word[at]
     if (char === '{') opens.push(at)
     else if (char === '}' && opens.length > 0) closeOf.set(opens.pop() as number, at)
     else if (char === ',' && opens.length > 0) {
@@ -100,12 +102,26 @@ const spell = (word: string, structure: Structure, start: number, end: number, b
 }
 
 // The words bash makes of `word` by brace expansion (the word itself when it has no group); null: past a bound.
-export const braceSpellings = (word: string, budget: number): string[] | null => {
+export const braceSpellings = (word: string, budget: number, literal: ReadonlySet<number> = new Set()): string[] | null => {
   if (!word.includes('{')) return [word]
   try {
-    return spell(word, structureOf(word), 0, word.length, budget, 0)
+    return spell(word, structureOf(word, literal), 0, word.length, budget, 0)
   } catch (error) {
     if (error instanceof OverBound) return null
     throw error
   }
+}
+
+// FR-I2: the parser's words have lost their quotes, and a quoted or escaped `{`, `}`, `,` is plain text to bash, which
+// pairs the rest (probed, bash 5.2: `{data,x'}'}` -> `data`, `x}`). Each set of the word's brace characters that could
+// be literal, as position sets (the empty one first); null: over `max` brace characters (2^max sets).
+export const literalReadings = (word: string, max: number): ReadonlySet<number>[] | null => {
+  const marks: number[] = []
+  for (let at = 0; at < word.length; at++) if ('{},'.includes(word[at])) marks.push(at)
+  if (marks.length > max) return null
+  const readings: ReadonlySet<number>[] = []
+  for (let subset = 0; subset < 1 << marks.length; subset++) {
+    readings.push(new Set(marks.filter((_, bit) => (subset >> bit) & 1)))
+  }
+  return readings
 }

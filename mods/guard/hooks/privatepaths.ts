@@ -32,7 +32,7 @@
 import { cmdName, parse, resolvePath, type Command, type Parsed, type Shell } from './shell.ts'
 import { WILDCARD } from './claudefiles.ts'
 import { cmdCommands, redirectTargets, scanScript, scriptOf } from './privateredirects.ts'
-import { braceSpellings } from './braces.ts'
+import { braceSpellings, literalReadings } from './braces.ts'
 import { privacyVerb } from './privacyverb.ts'
 
 export { redirectTargets } from './privateredirects.ts'
@@ -50,6 +50,8 @@ const MAX_PAIR_CHARS = 200_000 // relative redirect files x the line's folders, 
 const MAX_LISTED = 32 // folders listed for wildcard words, per line
 const MAX_GLOB_WORK = 4_000_000 // wildcard x listed name characters matched, per line
 const MAX_BRACE_CHARS = 200_000 // brace expansion spellings, per line (braces.ts)
+const READINGS_MAX = 8 // a word's brace characters whose every quoting is judged (2^8 readings; FR-I2)
+const UNQUOTED_LINE = /^[^'"\\`$]*$/ // no character of the line quoted, escaped or substituted
 
 const SHOWN_MAX = 200
 const shown = (text: string) => (text.length > SHOWN_MAX ? `${text.slice(0, SHOWN_MAX)}...` : text)
@@ -67,6 +69,9 @@ export const expandedRefusal = (word: string, name: string, marked: boolean): st
 export const unlistedRefusal = (word: string): string =>
   `guard G12: the wildcard in \`${shown(word)}\` could match a path marked private and its folder could not be listed ` +
   `(or holds over ${LIST_MAX} names) to check: name the files you need instead of a wildcard.`
+export const unpairedRefusal = (word: string): string =>
+  `guard G12: \`${shown(word)}\` has too many braces and commas to tell how bash pairs them on a line with quotes, ` +
+  'escapes or substitutions: write the names out, or split the brace group.'
 export const TOO_MANY =
   'guard G12: this line has too many folders, redirects or wildcard folders to check for marked paths; split it into shorter commands.'
 
@@ -319,6 +324,7 @@ type Context = {
   folderChars: number
   globWork: number
   braceChars: number
+  plain: boolean // UNQUOTED_LINE: no reading but the plain one (FR-I2)
 }
 
 const spotOf = (context: Context, dir: string | null): Spot | null => {
@@ -550,15 +556,23 @@ const piecesOf = (word: string, before: string | undefined): { texts: string[]; 
 // j509 G3: a bash word as written (a group read as a wildcard) and in each spelling brace expansion makes (braces.ts).
 // Past a bound: TOO_MANY when a group comes before a `/` or `\` (a folder name: its wildcard goes unjudged); else the
 // word as written alone.
+// FR-I2: a line holding a quote, backslash or `$`/backtick substitution may have quoted brace characters in a word:
+// every reading of which are literal is judged (literalReadings); over READINGS_MAX brace characters -> refused.
 const spellingsOf = (context: Context, word: string, bash: boolean): string[] => {
   if (!bash || !word.includes('{')) return [word]
-  const spellings = braceSpellings(word, MAX_BRACE_CHARS - context.braceChars)
-  if (spellings === null) {
-    if (SEPARATOR.test(word.slice(word.indexOf('{')))) throw new Refused(TOO_MANY)
-    return [word]
+  const readings = context.plain || !word.includes('}') ? [new Set<number>()] : literalReadings(word, READINGS_MAX)
+  if (readings === null) throw new Refused(unpairedRefusal(word))
+  const texts = new Set([word])
+  for (const literal of readings) {
+    const spellings = braceSpellings(word, MAX_BRACE_CHARS - context.braceChars, literal)
+    if (spellings === null) {
+      if (readings.length > 1 || SEPARATOR.test(word.slice(word.indexOf('{')))) throw new Refused(TOO_MANY)
+      return [word]
+    }
+    for (const spelling of spellings) context.braceChars += spelling.length
+    for (const spelling of spellings) texts.add(spelling)
   }
-  for (const spelling of spellings) context.braceChars += spelling.length
-  return [word, ...spellings.filter(spelling => spelling !== word)]
+  return [...texts]
 }
 
 const wordsRefusal = (context: Context, argv: string[], reads: boolean, destroys: boolean, spots: (Spot | null)[], bash: boolean) => {
@@ -662,6 +676,7 @@ export function judgePrivatePaths(parsed: Parsed, command: string, paths: GuardP
     folderChars: 0,
     globWork: 0,
     braceChars: 0,
+    plain: UNQUOTED_LINE.test(command),
   }
   try {
     const commands = commandsOf(parsed, command, options.shell)
@@ -687,7 +702,7 @@ export function judgePrivatePaths(parsed: Parsed, command: string, paths: GuardP
 export const protectedPath = (path: string, paths: GuardPaths, fold = false): boolean => {
   const machine = machineOf({ marked: [], writeProtected: paths.writeProtected }, fold)
   if (machine.names.length === 0 || path.length > MAX_PATH_CHARS) return false
-  const context: Context = { machine, posix: path.startsWith('/'), fold, wanted: new Set(), spots: new Map(), folderChars: 0, globWork: 0, braceChars: 0 }
+  const context: Context = { machine, posix: path.startsWith('/'), fold, wanted: new Set(), spots: new Map(), folderChars: 0, globWork: 0, braceChars: 0, plain: true }
   const spot = spotFrom(context, path)
   return spot !== null && (spot.states[spot.states.length - 1].hits & GUARDED) !== 0
 }
