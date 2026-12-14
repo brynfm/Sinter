@@ -4,7 +4,8 @@ import { expect, mock, test } from 'claude-code/testing'
 // j509 final review FR-C1, FR-I1: G12's redirect scan and the shell parser. A `#` mid-word (after `$(...)`, `$((...))`,
 // an escaped blank) starts no comment in bash, so the redirect after it is read; an unquoted heredoc delimiter runs the
 // body's `$(...)` and backticks, so both halves judge them. End to end through tool.call. Harness from register.test.ts,
-// trimmed to what G12 reads. Fake paths only. No backslash in this text (codes instead).
+// trimmed to what G12 reads. Fake paths only. No backslash in this text (codes instead). j545 (j509 verification V1):
+// bash decodes `$'...'` and drops the `$` of `$"..."` in a redirect file and a heredoc delimiter.
 const IS_POSIX_HOST = !/^file:[/][/][/][A-Za-z]:/.test(import.meta.url)
 const BACKSLASH = String.fromCharCode(92)
 const NL = String.fromCharCode(10)
@@ -24,7 +25,7 @@ const slashes = (path: string) => path.split(BACKSLASH).join('/')
 const CONFIG = `${ROBIN_HOME}/cfg`
 const GUARD_LIST = JSON.stringify({
   marked: [`${ACME}/data/salary.xlsx`, `${ACME}/private`],
-  writeProtected: [`${ACME}/.claude/privacy.json`],
+  writeProtected: [`${ACME}/.claude/privacy.json`, `${ACME}/2026-ledger.txt`, `${ACME}/-ledger.txt`],
 })
 
 const world = (on: On) => {
@@ -43,19 +44,21 @@ const world = (on: On) => {
   })
   on('fs.write', () => ({ value: undefined }))
   on('fs.list', () => ({ deny: 'ENOENT' }))
-  on('tool.call', { tool: 'Bash' }, ($, e) => {
-    reached.push((e as { command?: string }).command ?? '(no command)')
-    return { deny: 'reached the tool' }
-  })
+  for (const tool of ['Bash', 'PowerShell'] as const) {
+    on('tool.call', { tool }, ($, e) => {
+      reached.push((e as { command?: string }).command ?? '(no command)')
+      return { deny: 'reached the tool' }
+    })
+  }
   return reached
 }
 
 type Caller = { tool: { call: (e: never) => Promise<unknown> } }
 // The commands G12 did not refuse.
-const unrefused = async ($: Caller, commands: string[]): Promise<string[]> => {
+const unrefused = async ($: Caller, commands: string[], tool = 'Bash'): Promise<string[]> => {
   const passed: string[] = []
   for (const command of commands) {
-    const result = (await $.tool.call({ tool: 'Bash', command } as never)) as { deny?: string }
+    const result = (await $.tool.call({ tool, command } as never)) as { deny?: string }
     if (!(result.deny ?? '').includes('guard G12')) passed.push(command)
   }
   return passed
@@ -135,5 +138,60 @@ test('G12 j509 FR-I1: ordinary backtick substitutions with redirects still pass'
     'x=`cat README.md`',
     'echo `cat < README.md`',
     'echo `sort < notes.txt > sorted.txt`',
+  ])
+})
+
+const HEX_PRIVACY = `.claude/$'priv${B}x61cy.json'`
+
+test('G12 j545 V1: a redirect file in ANSI-C or locale quotes is read as bash decodes it: judged', async ($, on) => {
+  world(on)
+  expect(await unrefused($, [
+    `echo x > ${HEX_PRIVACY}`,
+    `echo x >> ${HEX_PRIVACY}`,
+    `echo x 2> ${HEX_PRIVACY}`,
+    `echo x &> ${HEX_PRIVACY}`,
+    `echo x >| ${HEX_PRIVACY}`,
+    `echo x > $'.claude/privacy.json'`,
+    `echo x > .claude/$"privacy.json"`,
+    `cat < $'data/sal${B}x61ry.xlsx'`,
+    `cat < $'data/salary.xlsx'`,
+    `cat < data/$'sal${B}141ry.xlsx'`,
+    `cat < $'priv${B}u0061te'/notes.txt`,
+    `cat <> $'data/salary.xlsx'`,
+    `echo x >&$'2026-ledger.txt'`,
+    `echo x >&$'-ledger.txt'`,
+    `echo x > $'a${B}'' > .claude/privacy.json`, // an escaped quote closes nothing: the second redirect is code
+    `echo $(cat < $'data/salary.xlsx')`,
+  ])).toEqual([])
+})
+
+test('G12 j545 V1: a heredoc delimiter in ANSI-C or locale quotes ends where bash ends it: judged', async ($, on) => {
+  world(on)
+  expect(await unrefused($, [
+    [heredoc(`<<$'EOF'`, 'one'), 'echo x > .claude/privacy.json'].join(NL),
+    [heredoc(`<<$'E${B}x4fF'`, 'one'), 'cat < data/salary.xlsx'].join(NL),
+    [heredoc('<<$"EOF"', 'one'), 'echo x > .claude/privacy.json'].join(NL),
+  ])).toEqual([])
+})
+
+test('G12 j545 V1: a bash script inside PowerShell decodes the same: judged', async ($, on) => {
+  world(on)
+  expect(await unrefused($, [
+    `bash -c "echo x > ${HEX_PRIVACY}"`,
+    `bash -c 'cat < $''data/salary.xlsx'''`,
+  ], 'PowerShell')).toEqual([])
+})
+
+test('G12 j545 V1: ordinary ANSI-C and locale quoting still passes', async ($, on) => {
+  const reached = world(on)
+  await reachesTheTool($, reached, [
+    `printf $'a${B}tb' > out.txt`,
+    `echo $'> .claude/privacy.json'`,
+    `echo $'a${B}' > .claude/privacy.json'`,
+    `echo x > $'out${B}x2etxt'`,
+    `echo x >&$'2'`,
+    `echo x > $"out.txt"`,
+    heredoc(`<<$'EOF'`, 'see > .claude/privacy.json'),
+    `cat <<< $'a${B}'b' > out.txt`,
   ])
 })

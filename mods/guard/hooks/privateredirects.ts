@@ -6,6 +6,7 @@
 // nesting private (Pi copies it). A `cmd /c` script is read by cmd's rules and as bash, both judged (j509 G2). Pure.
 // Past MAX_DEPTH nested regions the scan stops (`tooDeep`: the line is refused).
 
+import { ansiC } from './ansic.ts'
 import { cmdName, type Command, type Shell } from './shell.ts'
 
 export type Redirects = { reads: string[]; writes: string[]; tooDeep: boolean }
@@ -60,6 +61,8 @@ const ansiClose = (text: string, from: number): number => {
 // A redirect's file from `from`: blanks skipped, quotes dropped (their text kept), to a blank or operator. Code inside
 // (`$(...)`) is scanned and leaves `$` in the word (a word built at run time: unresolved). `until` = the scan's own
 // close: a backtick there ends the file, never opens a substitution (`` `cat < file` ``; j509 FR-I1 sibling).
+// Bash `$'...'` is decoded and `$"..."` read as `"..."`, as bash does (j545, j509 verification V1): the file, the word
+// after `>&` and a heredoc delimiter all come from here.
 const targetAt = (
   text: string, from: number, shell: Shell, depth: number, found: Redirects, until = '',
 ): [string, number] => {
@@ -68,14 +71,20 @@ const targetAt = (
   let word = ''
   while (at < text.length && !TARGET_END[shell].test(text[at])) {
     const char = text[at]
+    const bashQuote = shell === 'bash' && char === '$' ? text[at + 1] : '' // `'` or `"` after a bash `$`
     if (char === '`' && until === '`') break
-    if (char === "'") {
+    if (bashQuote === "'") {
+      const close = ansiClose(text, at + 2)
+      word += ansiC(text.slice(at + 2, close))
+      at = close + 1
+    } else if (char === "'") {
       const close = shell === 'bash' ? singleClose(text, at + 1) : psSingleClose(text, at + 1)
       word += text.slice(at + 1, close)
       at = close + 1
-    } else if (char === '"') {
-      const end = shell === 'bash' ? scanDouble(text, at + 1, depth, found) : scanPsDouble(text, at + 1, depth, found)
-      word += text.slice(at + 1, end - 1)
+    } else if (char === '"' || bashQuote === '"') {
+      const open = char === '"' ? at + 1 : at + 2
+      const end = shell === 'bash' ? scanDouble(text, open, depth, found) : scanPsDouble(text, open, depth, found)
+      word += text.slice(open, end - 1)
       at = end
     } else if (char === (shell === 'bash' ? BACKSLASH : '`')) {
       word += text[at + 1] ?? ''
