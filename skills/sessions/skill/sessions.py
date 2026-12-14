@@ -91,6 +91,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_coordinator_store  the coordinator's record: data, queue as queued jobs, triage stamps (j478; re-exported by store)
     sessions_external_store     outside work's rows: names, outside jobs, outbox replies (j478; re-exported by store)
     sessions_notes_store        schema 21's rows: notes, job links (folds, repeats), refused messages (j478)
+    sessions_foreign_store      another project's database, read only as it is: `all`, the board (j552)
     sessions_route              labels (Work:, Note:, Into jN:), label warnings, duplicate checks; pure (j478)
     sessions_labels             labels on queue and backlog add: checks, notes, refused rows, warnings printed (j478)
     sessions_repeat             backlog copies caught, possible-repeat flags set and cleared (j478)

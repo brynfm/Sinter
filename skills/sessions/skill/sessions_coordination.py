@@ -269,9 +269,10 @@ def _coordinator_from(data: object, *, legacy_queue: bool = False) -> Coordinato
                                     if grant is not None))
 
 
-def load_coordinator(project: Path) -> Coordinator | None:
-    """The project's coordinator: its database's record, else its _coordinator.json (no database yet)."""
-    with _reading(project) as conn:
+def load_coordinator(project: Path, foreign: bool = False) -> Coordinator | None:
+    """The project's coordinator: its database's record, else its _coordinator.json (no database yet). `foreign`:
+    another project's database, read only (_reading)."""
+    with _reading(project, foreign) as conn:
         if conn is not None:
             return _coordinator_from(store.read_coordinator(conn))
     try:
@@ -524,14 +525,14 @@ def _holds_role(session_id: str, file: SessionFile | None, coordinator: Coordina
                                         or (file is not None and coordinator.holder in file.former_ids))
 
 
-def project_coordinator(project: Path) -> Coordinator | None:
+def project_coordinator(project: Path, foreign: bool = False) -> Coordinator | None:
     """The project's coordinator: its role file, while the project's agreement has the coordinator section.
-    Without the section the role does not count, so setup --no-coordinator ends it."""
+    Without the section the role does not count, so setup --no-coordinator ends it. `foreign`: load_coordinator's."""
     try:
         text = (project / AGREEMENT).read_text(encoding='utf-8')
     except OSError:
         return None
-    return load_coordinator(project) if _coordinator_part(text) else None
+    return load_coordinator(project, foreign) if _coordinator_part(text) else None
 
 
 def _queued_of(coordinator: Coordinator | None, session_id: str, file: SessionFile | None) -> list[Queued]:
