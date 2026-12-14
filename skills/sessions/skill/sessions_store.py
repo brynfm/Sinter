@@ -1852,8 +1852,11 @@ def __getattr__(name: str) -> Any:
     """A re-exported name from its module, bound here at first use."""
     if name not in _REEXPORTS:
         raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
-    import importlib
-    value = globals()[name] = getattr(importlib.import_module(_REEXPORTS[name]), name)
+    import sessions_coordinator_store  # lazy: both import this module
+    import sessions_external_store
+    module = (sessions_coordinator_store if _REEXPORTS[name] == 'sessions_coordinator_store'
+              else sessions_external_store)
+    value = globals()[name] = getattr(module, name)
     return value
 
 
