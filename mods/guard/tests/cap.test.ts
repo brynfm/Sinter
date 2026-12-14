@@ -27,6 +27,13 @@ const world = (on: On) => {
 
 const SPAWN = { tool_use_id: 'u1', description: 'build', subagentType: 'general-purpose', provider: { plugin: 'engine', tier: 'core' }, parentModel: 'opus', background: true, fork: false } as const
 
+// The manifest default (plugin.json userConfig agentContextCap), in thousand tokens: every test of the default cap
+// reads it here, so a new default changes this line only. NEAR: past the 80% warn line, under the cap.
+const DEFAULT_CAP = 300
+const NEAR = DEFAULT_CAP - 40
+const k = (thousands: number) => thousands * 1000
+const told = (thousands: number) => `${thousands}k of your ${DEFAULT_CAP}k context cap`
+
 // One model step of agent `agentId` (main when undefined) at `tokens` of context, read to its end.
 const step = async ($: Parameters<Parameters<typeof test>[1]>[0], agentId: string | undefined, tokens: number, setContext: (n: number) => void) => {
   setContext(tokens)
@@ -52,21 +59,21 @@ test('an agent under its warn line hears nothing', async ($, on) => {
 test('an agent past 80% of the default cap is told its context once', async ($, on) => {
   const { reached, setContext } = world(on)
   await $.agent.spawn({ ...SPAWN, prompt: 'Build task 1.' })
-  await step($, 'a1', 205_000, setContext)
+  await step($, 'a1', k(NEAR), setContext)
   const first = await grep($, 'x', 'a1')
   const second = await grep($, 'y', 'a1')
   expect(reached).toEqual(['x', 'y'])
-  expect(first.context?.join('\n')).toContain('205k of your 250k context cap')
+  expect(first.context?.join('\n')).toContain(told(NEAR))
   expect(second.context ?? []).toEqual([])
 })
 
 test('an agent at its cap has every tool call refused, with what to do instead', async ($, on) => {
   const { reached, setContext } = world(on)
   await $.agent.spawn({ ...SPAWN, prompt: 'Build task 1.' })
-  await step($, 'a1', 251_000, setContext)
+  await step($, 'a1', k(DEFAULT_CAP + 1), setContext)
   const result = await grep($, 'x', 'a1')
   expect(reached).toEqual([])
-  expect(result.deny).toContain('251k of your 250k context cap')
+  expect(result.deny).toContain(told(DEFAULT_CAP + 1))
   expect(result.deny).toContain('deliver your report now')
 })
 
@@ -74,7 +81,7 @@ test("past its cap an agent's leftover commands can still be stopped (CIDE #23)"
   const { setContext } = world(on)
   on('tool.call', { tool: 'TaskStop' as never }, () => ({ result: 'stopped' as never }))
   await $.agent.spawn({ ...SPAWN, prompt: 'Build task 1.' })
-  await step($, 'a1', 300_000, setContext)
+  await step($, 'a1', k(DEFAULT_CAP + 50), setContext)
   const result = (await $.tool.call({ tool: 'TaskStop', task_id: 'b1', agentId: 'a1' } as never)) as { deny?: string }
   expect(result.deny).toBeUndefined()
 })
@@ -88,7 +95,7 @@ test('an agent past its cap can still deliver its report', async ($, on) => {
     return { result: 'delivered' as never }
   })
   await $.agent.spawn({ ...SPAWN, prompt: 'Build task 1.' })
-  await step($, 'a1', 300_000, setContext)
+  await step($, 'a1', k(DEFAULT_CAP + 50), setContext)
   const result = (await $.tool.call({ tool: 'SubagentHandback', message: 'my report', agentId: 'a1' } as never)) as { deny?: string }
   expect(result.deny).toBeUndefined()
   expect(delivered).toEqual(['my report'])
@@ -128,14 +135,14 @@ test('the cap option sets the default', { options: { agentContextCap: 100 } }, a
 })
 
 // CIDE #2: `claude plugin install` leaves the option unset; the engine fills in plugin.json's default.
-// (`plugin configure --values-stdin` stores "250" as the number; a stored string would stop the module loading.)
+// (`plugin configure --values-stdin` stores "300" as the number; a stored string would stop the module loading.)
 test('an unset cap option is the manifest default', async ($, on) => {
   const { reached, setContext } = world(on)
   await $.agent.spawn({ ...SPAWN, prompt: 'Build.' })
-  await step($, 'a1', 251_000, setContext)
+  await step($, 'a1', k(DEFAULT_CAP + 1), setContext)
   const result = await grep($, 'x', 'a1')
   expect(reached).toEqual([])
-  expect(result.deny).toContain('251k of your 250k context cap')
+  expect(result.deny).toContain(told(DEFAULT_CAP + 1))
 })
 
 test('a cap of 0 refuses nothing', { options: { agentContextCap: 0 } }, async ($, on) => {
@@ -182,13 +189,13 @@ test('the main loop is never capped', async ($, on) => {
 test('an agent that compacted below its warn line is warned again on the way back up', async ($, on) => {
   const { setContext } = world(on)
   await $.agent.spawn({ ...SPAWN, prompt: 'Build.' })
-  await step($, 'a1', 210_000, setContext)
+  await step($, 'a1', k(NEAR), setContext)
   await grep($, 'x', 'a1')
   await step($, 'a1', 60_000, setContext)
   await grep($, 'y', 'a1')
-  await step($, 'a1', 220_000, setContext)
+  await step($, 'a1', k(NEAR + 10), setContext)
   const again = await grep($, 'z', 'a1')
-  expect(again.context?.join('\n')).toContain('220k of your 250k context cap')
+  expect(again.context?.join('\n')).toContain(told(NEAR + 10))
 })
 
 // The main loop's compaction warning: autoCompactWindow (tokens) is read from the settings, the one source.
@@ -247,7 +254,7 @@ test('calls made at once in one step get one note between them, main loop and ag
   await step($, undefined, 361_000, setContext)
   const main = await Promise.all([grep($, 'x'), grep($, 'y')])
   await $.agent.spawn({ ...SPAWN, prompt: 'Build.' })
-  await step($, 'a1', 210_000, setContext)
+  await step($, 'a1', k(NEAR), setContext)
   const agent = await Promise.all([grep($, 'x', 'a1'), grep($, 'y', 'a1')])
   expect(main.filter(result => (result.context ?? []).length > 0).length).toBe(1)
   expect(agent.filter(result => (result.context ?? []).length > 0).length).toBe(1)
@@ -262,9 +269,9 @@ test('a call refused elsewhere carries no note: the next call gets it', async ($
   expect((await glob()).deny).toBe('not here')
   expect((await grep($, 'x')).context?.join('\n')).toContain('Context 361k of the 400k compact window')
   await $.agent.spawn({ ...SPAWN, prompt: 'Build.' })
-  await step($, 'a1', 210_000, setContext)
+  await step($, 'a1', k(NEAR), setContext)
   expect((await glob('a1')).deny).toBe('not here')
-  expect((await grep($, 'y', 'a1')).context?.join('\n')).toContain('210k of your 250k context cap')
+  expect((await grep($, 'y', 'a1')).context?.join('\n')).toContain(told(NEAR))
 })
 
 test('the compact window is read once a session: the engine reads it only at start', async ($, on) => {

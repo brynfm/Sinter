@@ -1,5 +1,5 @@
 // The agent context cap (j296): a subagent cannot see its own context, and builders ran to 313k-335k against a
-// 250k cap written in their briefs. Each model step reports usage; context = input + cache read + cache write +
+// cap written in their briefs. Each model step reports usage; context = input + cache read + cache write +
 // output, what the next request carries. Past WARN_FRACTION of the cap the agent's next tool result tells it its
 // context, once per climb; at the cap every tool call is refused with what to do instead. The main loop is never
 // capped or refused (autoCompactWindow governs it), but at MAIN_WARN_FRACTION of that window its next tool result
