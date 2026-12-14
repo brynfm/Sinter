@@ -51,7 +51,7 @@ def log_details(folder):
                 conn.execute('SELECT action, member_id, detail FROM role_log')]
 
 
-def test_two_racing_claims_one_wins(folder, tmp_path, monkeypatch):
+def test_two_racing_claims_one_wins(folder, tmp_path, monkeypatch, capsys):
     seat(folder, holder=None, member_rows=((1, 'claude'), (2, 'claude')))
     barrier, codes = threading.Barrier(2), {}
     real = roles.binding
@@ -71,7 +71,9 @@ def test_two_racing_claims_one_wins(folder, tmp_path, monkeypatch):
         thread.join(30)
     assert sorted(codes.values()) == [0, 1]
     winner = holder(folder).holder
-    assert winner in ('1', '2') and holder(folder).revision == 2
+    assert winner in ('1', '2') and holder(folder).revision == 2 and codes[winner] == 0
+    loser_said = seat_mod.HELD.format(role='coordinator', member=winner, harness='claude')  # T4-M1: the loser's line
+    assert capsys.readouterr().out.splitlines().count(loser_said) == 1
 
 
 def test_claim_vacant_member_wins_and_mirror_keeps_day_and_grants(folder, tmp_path, capsys):
@@ -94,8 +96,10 @@ def test_claim_refused(folder, tmp_path, capsys, state):
          reserved='2' if state == 'reserved for another' else None)
     before = holder(folder)
     assert claim(tmp_path) == 1
-    out = capsys.readouterr().out
-    assert ('held by 2' in out) if state == 'held by another' else True
+    said = {'held by another': seat_mod.HELD.format(role='coordinator', member='2', harness='claude'),
+            'reserved for another': seat_mod.RESERVED.format(role='coordinator', member='2'),
+            'not a member': seat_mod.NOT_CLAUDE_MEMBER.format(role='coordinator')}[state]
+    assert capsys.readouterr().out.strip() == said  # T4-M1: each state its own refusal
     assert holder(folder) == before
 
 
