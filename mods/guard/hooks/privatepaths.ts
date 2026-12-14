@@ -33,7 +33,7 @@ import { cmdName, parse, resolvePath, type Command, type Parsed, type Shell } fr
 import { WILDCARD } from './claudefiles.ts'
 import { cmdCommands, redirectTargets, scanScript, scriptOf } from './privateredirects.ts'
 import { braceSpellings, literalReadings } from './braces.ts'
-import { privacyVerb } from './privacyverb.ts'
+import { privacyHint, privacyVerb } from './privacyverb.ts'
 
 export { redirectTargets } from './privateredirects.ts'
 export type GuardPaths = { marked: string[]; writeProtected: string[] }
@@ -687,7 +687,7 @@ export function judgePrivatePaths(parsed: Parsed, command: string, paths: GuardP
     for (const [at, cmd] of commands.entries()) {
       if (privacyVerb(cmd, trusted)) continue
       const refusal = commandRefusal(context, cmd, spots[at], session)
-      if (refusal) return refusal
+      if (refusal) return refusal + privacyHint(cmd, trusted)
     }
     const refusal = redirectRefusal(context, commands, command, options.shell, [session, ...spots])
     if (refusal) return refusal

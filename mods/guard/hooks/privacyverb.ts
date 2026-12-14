@@ -4,7 +4,7 @@
 // repo's `skills/sessions/skill/sessions.py`; any other file named sessions.py could print the marked file it is given.
 // The script resolved in the command's folder; a drive path, or every path when `fold` (macOS), in any case. Fails
 // closed: no folder, a variable, a UNC path, or a `~` word whose literal reading (quoted; PowerShell hands it on as
-// written) is not trusted too.
+// written) is not trusted too; such a line's refusal names the installed path (privacyHint, FR-M4).
 
 import { cmdName, resolvePath, type Command } from './shell.ts'
 
@@ -51,11 +51,25 @@ const trustedScript = (word: string, dir: string | null, where: Trusted): boolea
   })
 }
 
-export const privacyVerb = (cmd: Command, where: Trusted): boolean => {
-  const argv = cmd.argv
+// argv's index of the sessions.py a `sessions.py privacy ...` line runs; -1: no such line.
+const privacyScriptAt = (argv: string[]): number => {
   const program = cmdName(argv[0] ?? '') === SESSIONS
-  if (program && !SEPARATOR.test(argv[0])) return false
+  if (program && !SEPARATOR.test(argv[0])) return -1
   const at = program ? 0 : scriptAt(argv)
-  if (at < 0 || cmdName(argv[at] ?? '') !== SESSIONS || argv[at + 1] !== 'privacy') return false
-  return trustedScript(argv[at], cmd.dir, where)
+  return at < 0 || cmdName(argv[at] ?? '') !== SESSIONS || argv[at + 1] !== 'privacy' ? -1 : at
+}
+
+export const privacyVerb = (cmd: Command, where: Trusted): boolean => {
+  const at = privacyScriptAt(cmd.argv)
+  return at >= 0 && trustedScript(cmd.argv[at], cmd.dir, where)
+}
+
+// FR-M4: added to a refusal of a `sessions.py privacy` line whose script is spelled with `~` or a variable (never
+// exempt); '' for any other line.
+const HOME_SPELLING = /^~|\$/
+export const privacyHint = (cmd: Command, where: Trusted): string => {
+  const at = privacyScriptAt(cmd.argv)
+  if (at < 0 || !HOME_SPELLING.test(cmd.argv[at])) return ''
+  const installed = where.config ? `${where.config.replace(TRAILING_SLASHES, '')}${INSTALLED}` : `<config>${INSTALLED}`
+  return ` A \`sessions.py privacy\` line is exempt only with sessions.py named by its literal installed path: \`${installed}\`.`
 }
