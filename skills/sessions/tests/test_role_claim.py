@@ -442,3 +442,24 @@ def test_claim_allowed_when_the_holder_is_verified_gone(folder, tmp_path, monkey
     assert holder(folder).holder == '1'
     with _writing(folder) as conn:
         assert store.read_coordinator(conn)['holder'] == SID_A
+
+
+@pytest.mark.parametrize('cleared', [False, True], ids=['same conversation', 'after a clear'])
+def test_legacy_holder_own_process_claims_after_join(folder, tmp_path, capsys, cleared):
+    """Review Focus 3 (spec D3): no binding; the legacy record names guns' own running session (after a /clear: its
+    former id); guns joins, then claims: it wins, never 'held by' itself; day kept."""
+    from helpers import SID_D
+    crew(tmp_path)
+    coordinator_file(tmp_path, SID_A, 100, START + 100, day={'id': 'd1'})
+    sid = SID_D if cleared else SID_A
+    if cleared:
+        with _writing(folder) as conn:
+            conn.execute('UPDATE sessions SET conversation_id = ? WHERE id = 1', (SID_D,))
+            conn.execute('INSERT INTO former_ids (conversation_id, session, position) VALUES (?, 1, 0)', (SID_A,))
+        write_record(tmp_path, 100, SID_D)
+    assert run(tmp_path, 'join', 'coordinator', sid=sid, extra={'CLAUDE_PID': '100'}) == 0
+    args = sessions.build_parser().parse_args(['role', 'claim', 'coordinator', '--because', 'x'])
+    assert seat_mod.claim(tmp_path, folder, args, me(tmp_path, sid=sid), sessions._stamp(NOW), state_of=alive) == 0
+    assert 'held by' not in capsys.readouterr().out and holder(folder).holder == '1'
+    with _writing(folder) as conn:
+        assert store.read_coordinator(conn)['holder'] == sid and store.read_coordinator(conn)['day'] == {'id': 'd1'}
