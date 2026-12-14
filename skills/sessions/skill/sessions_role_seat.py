@@ -124,6 +124,7 @@ def claim(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str,
             role._log(conn, stamp, name, mine, 'claim refused', {'refusal': refusal, 'how': caller.how})
             return role._say(refusal)
         if now is not None and now.holder == mine:
+            role._log(conn, stamp, name, mine, 'claim', {'kept': True})
             note = ALREADY.format(role=name, revision=now.revision)
         else:
             revision = roles.move_seat(conn, name, now.revision if now else None, holder=mine, reserved_for=None,
@@ -174,6 +175,7 @@ def takeover(root: Path, project: Path, args: argparse.Namespace, env: Mapping[s
     with _writing(project) as conn:
         target = roles.member(conn, name, args.to)  # type: ignore[arg-type]
         if target is None or target.left_at is not None:
+            role._log(conn, stamp, name, None, 'takeover refused', {'refusal': 'not a member', 'to': args.to})
             return role._say(NOT_TARGET.format(member=args.to, role=name))
         now = roles.binding(conn, name)  # type: ignore[arg-type]
         token = secrets.token_hex(24) if target.harness == 'codex' else None

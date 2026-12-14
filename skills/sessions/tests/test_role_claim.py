@@ -1,5 +1,6 @@
 """j508 Task 4: role claim, owner takeover, the coordinator mirror kept whole, register refused once bound, and the
 entry fence of grant and day (spec D3, D4, D6, D7; T3, T4, T6, T12)."""
+import json
 import threading
 
 import pytest
@@ -41,6 +42,13 @@ def holder(folder):
 
 def claim(tmp_path, sid=SID_A, *more):
     return run(tmp_path, 'claim', 'coordinator', '--because', 'the user said so', *more, sid=sid)
+
+
+def log_details(folder):
+    """role_log rows as (action, member, detail dict)."""
+    with _writing(folder) as conn:
+        return [(action, member, json.loads(detail)) for action, member, detail in
+                conn.execute('SELECT action, member_id, detail FROM role_log')]
 
 
 def test_two_racing_claims_one_wins(folder, tmp_path, monkeypatch):
@@ -102,6 +110,30 @@ def test_claim_reserved_for_caller_wins_and_held_by_caller_is_noop(folder, tmp_p
     assert claim(tmp_path) == 0 and holder(folder).revision == 2
     assert claim(tmp_path) == 0 and holder(folder).revision == 2
     assert 'already hold' in capsys.readouterr().out
+
+
+def test_claim_held_by_caller_logs_kept(folder, tmp_path, capsys):
+    """T4-I4: the no-op claim writes its role_log row ('claim', {'kept': True}); the seat stays as it was."""
+    seat(folder, holder='1', member_rows=((1, 'claude'), (2, 'claude')))
+    before = holder(folder)
+    assert claim(tmp_path) == 0 and holder(folder) == before
+    assert 'already hold' in capsys.readouterr().out
+    assert log_details(folder) == [('claim', '1', {'kept': True})]
+
+
+@pytest.mark.parametrize('left', [False, True], ids=['never joined', 'left'])
+def test_takeover_to_a_non_member_refused_and_logged(folder, tmp_path, monkeypatch, capsys, left):
+    """T4-I4: owner proof passed, --to names no member (or one that left): NOT_TARGET, seat unchanged, one
+    'takeover refused' row {'refusal': 'not a member', 'to': <member>}."""
+    seat(folder, holder='1', member_rows=((1, 'claude'), (2, 'claude')), left=('2',) if left else ())
+    target = '2' if left else '9'
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: [identity.Proc(10, 1, 'pwsh.exe', 5, '')])
+    monkeypatch.setattr(identity, 'open_console', lambda: Console())
+    before = holder(folder)
+    assert run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', target, sid=None) == 1
+    assert capsys.readouterr().out.strip() == seat_mod.NOT_TARGET.format(member=target, role='coordinator')
+    assert holder(folder) == before
+    assert log_details(folder) == [('takeover refused', None, {'refusal': 'not a member', 'to': target})]
 
 
 def test_claim_without_coordinator_section_names_setup_dry_run(folder, tmp_path, capsys):
