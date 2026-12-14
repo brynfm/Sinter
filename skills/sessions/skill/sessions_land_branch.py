@@ -55,7 +55,7 @@ ALREADY = '{commit} from {branch} is landed already ({path}): land a later commi
 ON_MAIN = '{commit} is on {target} already: nothing to land.'
 NO_COMMON = '{commit} and {target} share no history: nothing to rebase onto.'
 PROTECTED = ('{branch} up to {commit} changes protected paths: land again with --protected-ok only after the owner '
-             'says yes to each of these:')
+             'says yes to each of these (autonomous project: or the coordinator\'s recorded OK, where its decision allows):')
 NOTHING_LEFT = '{commit} rebased onto {head} leaves nothing to land: its changes are on {target} already.'
 MAIN_MOVED = 'Main moved during the landing ({head} -> {now}): land again.'
 MAIN_CHANGED = 'Main tree changed while the tests ran (git status): land again once it is as wanted.'

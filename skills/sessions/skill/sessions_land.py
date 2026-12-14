@@ -52,7 +52,8 @@ def add_land_parser(commands: argparse._SubParsersAction) -> None:
     landing.add_argument('--branch', help="land a Pi session's branch pi/<role> up to --commit (no batch open)")
     landing.add_argument('--commit', help='with --branch: the full sha of the last commit to land')
     landing.add_argument('--protected-ok', action='store_true', dest='protected_ok',
-                         help='with --branch: protected paths allowed, after the owner said yes to each')
+                         help='with --branch: protected paths allowed, after the owner said yes to each '
+                              "(autonomous project: or the coordinator's recorded OK, where its decision allows)")
 
 
 def run_land(folder: Path, args: argparse.Namespace, env: Mapping[str, str], now: datetime) -> int:

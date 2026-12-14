@@ -33,7 +33,8 @@ from sessions_store import sanitize
 VERDICTS = ('accepted', 'rejected')
 # pi land RUN and land --branch alike (ruling j380-7: the workers spec D6 set predates Pi sessions and project Pi
 # extensions; the sessions spec :129 superset); a folder (/) from the top, `*` one part; a file name anywhere. Each
-# needs the owner's typed yes in dev's window (dev note 2).
+# needs the owner's yes (dev note 2); an autonomous project: the coordinator's recorded OK where the project's own
+# decision lets it stand in (Sinter: code paths that tighten a guard; settings, rules, CLAUDE.md stay the owner's).
 PROTECTED_BRANCH = ('.claude/', 'CLAUDE.md', 'hooks/', 'settings/', 'rules/', 'mods/*/hooks/', '.agents/', '.gemini/',
                     '.pi/', 'AGENTS.md')
 GIT_PREFIX = '.git'  # any path part starting so: .gitattributes, .gitignore, .gitmodules, .github/
