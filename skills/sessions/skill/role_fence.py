@@ -22,9 +22,8 @@ FENCE_ENV = 'SINTER_ROLE_FENCE'  # a Codex holder's token by env (spec D2); neve
 ROLE_FENCE_DB_SECONDS = 5  # a writer's lock waited for, per read
 HOT_JOURNAL_LINE = 'The role store has an unfinished write: run any sessions.py command, then push again.'
 UNREADABLE_LINE = 'Push refused: cannot read role holder.'
+UNREADABLE_CAUSE = 'Cause: {kind}.'  # the error's class only: its message may hold a path or identity value (D20)
 PUSH = 'push'
-# a read-only open over a killed writer's journal (probe 2026-12-14); stdlib names it from 3.11
-READONLY_ROLLBACK: int = getattr(sqlite3, 'SQLITE_READONLY_ROLLBACK', 776)
 
 Walk = list[identity.Proc] | None
 Read = TypeVar('Read')
@@ -92,6 +91,17 @@ def _read(db: Path, read: Callable[[sqlite3.Connection], Read]) -> Read:
         conn.close()
 
 
+def unreadable(error: BaseException) -> str:
+    """UNREADABLE_LINE, then the cause's class on its own line (diagnosis without the message)."""
+    return f'{UNREADABLE_LINE}\n{UNREADABLE_CAUSE.format(kind=type(error).__name__)}'
+
+
+def _hot_journal(error: sqlite3.Error, db: Path) -> bool:
+    """A killed writer's journal a read-only open cannot roll back (probe 2026-12-14: SQLITE_READONLY_ROLLBACK). By
+    the error's text and the journal file, never sqlite_errorcode: Python 3.10, the floor, has none."""
+    return 'readonly' in str(error).lower() and Path(f'{os.path.abspath(db)}-journal').is_file()
+
+
 def _bound(conn: sqlite3.Connection, role: str) -> bool:
     """The role's binding row is there (role tables absent: an older schema, not adopted)."""
     if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'role_bindings'").fetchone() is None:
@@ -126,7 +136,7 @@ def _refusal(cwd: Path, env: Mapping[str, str], walk_of: Callable[[], Walk],
         walk = walk_of()
         refusal = _read(db, ruled)
     except sqlite3.Error as error:
-        return HOT_JOURNAL_LINE if getattr(error, 'sqlite_errorcode', None) == READONLY_ROLLBACK else UNREADABLE_LINE
+        return HOT_JOURNAL_LINE if _hot_journal(error, db) else unreadable(error)
     if refusal is not None and asked and identity.owner_at_console(env, walk, _LazyConsole(console), f'use {PUSH}'):
         return None
     return refusal
@@ -136,18 +146,19 @@ def push_refusal(cwd: Path, env: Mapping[str, str], walk: Walk,
                  console: Callable[[], identity.Console | None]) -> str | None:
     """The push power for the caller `env` and `walk` describe, in `cwd`'s main tree db. None = allowed: db absent,
     role tables absent, no binding, the holder, the current token (FENCE_ENV) or the owner's proof; a vacant seat is
-    refused; else POWER_REFUSED; HOT_JOURNAL_LINE / UNREADABLE_LINE when the db cannot be read. `console`: a factory,
-    called only to ask the owner's code."""
+    refused; else POWER_REFUSED; HOT_JOURNAL_LINE when a killed writer's journal blocks the read; UNREADABLE_LINE
+    when git cannot name the project, plus the error's class (`unreadable`) when sqlite cannot read the db. `console`:
+    a factory, called only to ask the owner's code."""
     return _refusal(cwd, env, lambda: walk, console)
 
 
 def push_gate(root: Path, env: Mapping[str, str]) -> int:
     """The one entry both pre-push routes call, once per push: refused -> the line on stderr, 1; else 0. Any failure
-    refuses (a gate never lets an error through)."""
+    refuses (a gate never lets an error through), naming the error's class."""
     try:
         refusal = _refusal(root, env, lambda: identity.read_walk(), lambda: identity.open_console())
-    except Exception:
-        refusal = UNREADABLE_LINE
+    except Exception as error:
+        refusal = unreadable(error)
     if refusal is None:
         return 0
     print(refusal, file=sys.stderr)

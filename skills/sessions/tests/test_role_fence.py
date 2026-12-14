@@ -284,6 +284,33 @@ def test_prepush_hot_journal_message(pushed, tmp_path, monkeypatch):
     assert push_as(pushed, CLAUDE_A, CLAUDE_WALK) == role_fence.HOT_JOURNAL_LINE
 
 
+def test_prepush_hot_journal_named_without_sqlite_errorcode(pushed, monkeypatch):
+    """T5-M4: Python 3.10 (the floor) raises sqlite3 errors with no sqlite_errorcode: a read-only error over a journal
+    file still names the fix; with no journal it is a read error, its class named."""
+    seat(pushed)
+    error = sqlite3.OperationalError('attempt to write a readonly database')  # SQLITE_READONLY_ROLLBACK's text
+    assert not hasattr(error, 'sqlite_errorcode')  # as 3.10 raises it
+
+    def read(db, ruled):
+        raise error
+    monkeypatch.setattr(role_fence, '_read', read)
+    journal = Path(f'{pushed / DATABASE}-journal')
+    journal.write_bytes(b'')
+    assert push_as(pushed, CLAUDE_A, CLAUDE_WALK) == role_fence.HOT_JOURNAL_LINE
+    journal.unlink()
+    assert push_as(pushed, CLAUDE_A, CLAUDE_WALK) == f'{role_fence.UNREADABLE_LINE}\nCause: OperationalError.'
+
+
+def test_prepush_read_error_names_its_class(tmp_path, monkeypatch):
+    """T5-M3: a db sqlite cannot read refuses with UNREADABLE_LINE and the error's class (never its message: D20)."""
+    found = project(tmp_path)
+    bad = found / DATABASE
+    bad.parent.mkdir(parents=True)
+    bad.write_bytes(b'not a database ' * 300)
+    db_at(monkeypatch, bad)
+    assert push_as(found, CLAUDE_A, CLAUDE_WALK) == f'{role_fence.UNREADABLE_LINE}\nCause: DatabaseError.'
+
+
 def test_prepush_waits_for_writer_holding_lock_two_seconds(pushed):
     """A writer holds the db 2 s (BEGIN EXCLUSIVE: in the db's DELETE journal mode IMMEDIATE never makes a reader
     wait) while it moves the seat 1 -> 2: the push waits and answers from the committed seat."""
@@ -414,3 +441,14 @@ def test_push_gate_prints_the_refusal_and_exits_1(pushed, monkeypatch, capsys):
     monkeypatch.setattr(identity, 'read_walk', lambda pid=None: CLAUDE_WALK)
     assert role_fence.push_gate(pushed, CLAUDE_A) == 0
     assert capsys.readouterr().err == ''
+
+
+def test_push_gate_refuses_any_error_and_names_its_class(pushed, monkeypatch, capsys):
+    """T5-M3: a fault inside the gate (here a code bug in project_db) refuses: UNREADABLE_LINE and the error's class
+    on stderr, never its message (it may hold a path or an identity value: D20)."""
+    def broken(cwd, timeout_s=5.0):
+        raise TypeError(f'bad value {SID_A}')
+    monkeypatch.setattr(identity, 'project_db', broken)
+    assert role_fence.push_gate(pushed, CLAUDE_A) == 1
+    said = capsys.readouterr().err
+    assert said.strip() == f'{role_fence.UNREADABLE_LINE}\nCause: TypeError.' and SID_A not in said
