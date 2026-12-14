@@ -94,13 +94,14 @@ def repoint_sessions(conn: sqlite3.Connection, gone: int, into: int) -> None:
         conn.execute(statement, (into, gone))
 
 
-def _cut(title: str, text: str) -> tuple[str, str]:
+def _cut(title: str, text: str, rest: str = CUT_REST) -> tuple[str, str]:
     """As a queued job's (sessions_base._trim_job, _cut_text), saying nothing: the title one line, over LINE_MAX cut
-    to LINE_MAX - 1 + '…' with the whole line heading the text; the text kept to TEXT_MAX."""
+    to LINE_MAX - 1 + '…' with the whole line heading the text; the text kept to TEXT_MAX (`rest`: where the cut
+    part is)."""
     whole = _one_line(title)
     if len(whole) > LINE_MAX:
         whole, text = whole[:LINE_MAX - 1] + '…', f'{whole}\n\n{text}' if text else whole
-    return whole, _cut_text(text, CUT_REST)
+    return whole, _cut_text(text, rest)
 
 
 def _keys(numbers: Iterable[int]) -> tuple[list[int], str]:
@@ -112,10 +113,11 @@ def _keys(numbers: Iterable[int]) -> tuple[list[int], str]:
 # -- notes -----------------------------------------------------------------------------------------------------------
 
 def add_note(conn: Connection, owner: int, title: str, text: str, reason: str, origin: str, stamp: str,
-             origin_from: int | None = None, origin_name: str = '', job: int | None = None) -> int:
+             origin_from: int | None = None, origin_name: str = '', job: int | None = None,
+             rest: str = CUT_REST) -> int:
     """A note for row `owner`, unread, in the open write transaction; its id (printed `n<id>`). `reason`: `label`,
     `into jN`, `relabelled`, `copy of jN`, `notice` (spec P1); `origin` outside the table's three: IntegrityError."""
-    title, text = _cut(title, text)
+    title, text = _cut(title, text, rest)
     with classified(conn.path):
         number = conn.execute('INSERT INTO notes (owner, job, origin, origin_from, origin_name, title, text, reason, '
                               'created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',

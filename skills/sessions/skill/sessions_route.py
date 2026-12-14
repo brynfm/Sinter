@@ -20,8 +20,9 @@ NO_LABEL = ('Not filed: no label. Resend starting with Work:, Note: or Into j<N>
 # non-work caught, 10% of real work misfiled: warnings only, never routing.
 FYI_WORDS = re.compile(r'\bFYI\b|for your notes|no action|no reply needed|nothing to (do|build)|heads up|'
                        r'no work needed', re.I)
-# `<Word> Tell` case-sensitive (R7): the sound-event shape is capitalised; `please tell the team` is a request
-REPORT_SHAPE = re.compile(r'Done for |Tell from |(?-i:\b\w+ Tell\b)|\bj\d+ (done|built|landed)\b|landed [0-9a-f]{7,}'
+# `Tell from`, `<Word> Tell` case-sensitive (R7): the sound-event shape is capitalised; `please tell the team`, `tell
+# from the logs` are requests
+REPORT_SHAPE = re.compile(r'Done for |(?-i:Tell from )|(?-i:\b\w+ Tell\b)|\bj\d+ (done|built|landed)\b|landed [0-9a-f]{7,}'
                           r'|(?<!\S)(?!not )[\w.-]+ landed \([\w.:-]{1,64} j[1-9][0-9]*\):', re.I)
 ADD_ON = re.compile(r'\b(add to|add-on to|addition to|joins|input (for|to)|for|with|follow-up to|ruling for) j(\d+)\b',
                     re.I)
@@ -32,7 +33,8 @@ REPEAT_SIMILARITY = 0.4
 
 FOLLOW_UP = 'follow up: '  # the mod's hand-back prefix (mods/coordinator/hooks/send.ts FOLLOW_UP)
 _FOLLOW_UP = re.compile(re.escape(FOLLOW_UP), re.I)
-_FIRST_WORD = re.compile(r'(work|note|into j(\d+)):\s*', re.I)
+# ASCII only (final review F3): re.I alone folds U+0130/U+0131 to i and U+212A to k
+_FIRST_WORD = re.compile(r'(?:(?P<work>work)|note|into j(?P<job>\d+)):\s*', re.I | re.A)
 _BARE = re.compile(r'(?:(?:close|cancel|drop)\s+)?j(\d+)', re.I)
 _WORDS = re.compile(r'\w+')
 
@@ -72,18 +74,19 @@ def bare_reference_line(number: int) -> str:
 
 
 def _first_word(title: str) -> Label | None:
-    """The label a title's first word gives (a leading follow-up prefix skipped, kept in the title), else None."""
+    """The label a title's first word gives (leading blanks stripped as comparable() strips them; a leading
+    follow-up prefix skipped, kept in the title), else None. The kind by which group matched, never by case folding."""
+    title = title.lstrip()
     prefix_match = _FOLLOW_UP.match(title)
     prefix = prefix_match.group(0) if prefix_match else ''
     rest = title[len(prefix):]
     found = _FIRST_WORD.match(rest)
     if not found:
         return None
-    word = found.group(1).lower()
     cut = prefix + rest[found.end():]
-    if word.startswith('into'):
-        return Label('into', cut, int(found.group(2)))
-    return Label('work' if word == 'work' else 'note', cut)
+    if found.group('job') is not None:
+        return Label('into', cut, int(found.group('job')))
+    return Label('work' if found.group('work') is not None else 'note', cut)
 
 
 def _flag_name(kind: str, job: int | None) -> str:

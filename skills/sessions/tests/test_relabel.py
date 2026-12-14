@@ -4,10 +4,11 @@ when another relabels; `job jN reopen` undoes a work -> note relabel and marks t
 import pytest
 
 import sessions
+import sessions_coordination
 import sessions_notes_store as notes_store
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew, jsonl, me,
                      project, store, title, write_record, write_transcript)
-from sessions_base import Refusal
+from sessions_base import CUT_REST, Refusal, TEXT_MAX
 
 GUNS, SHIPS, TERRAIN, UI = (SID_A, 100), (SID_B, 101), (SID_C, 102), (SID_D, 103)  # terrain is the coordinator
 STAMP = '2026-10-06T19:10:00Z'
@@ -110,7 +111,7 @@ def test_relabel_note_to_work_makes_job_once(crewed, capsys):
     assert job_count(crewed) == made
 
 
-def test_relabel_work_to_note_closes_dropped_and_reopen_undoes(crewed, capsys):
+def test_relabel_work_to_note_closes_dropped(crewed, capsys):
     number = queued_job(crewed, capsys, 'Build the dock', 'Two berths.')
     assert relabel(crewed, f'j{number}', note=True) == 0
     assert capsys.readouterr().out == f'Relabelled j{number} as note n1.\n'
@@ -120,6 +121,11 @@ def test_relabel_work_to_note_closes_dropped_and_reopen_undoes(crewed, capsys):
     assert (made['origin_from'], made['origin_name']) == (key(crewed, SID_A), 'guns')
     closed = job_row(crewed, number)
     assert closed['closed_how'] == 'dropped' and job_notes(crewed, number)[-1] == 'relabelled as note n1'
+
+
+def test_reopen_undoes_a_work_to_note_relabel(crewed, capsys):
+    number = queued_job(crewed, capsys, 'Build the dock', 'Two berths.')
+    relabel(crewed, f'j{number}', note=True)
     assert reopen(crewed, number) == 0
     assert job_row(crewed, number)['closed_at'] is None
 
@@ -175,17 +181,26 @@ def test_relabel_into_refused_for_another_owners_job(crewed, capsys):
     assert job_row(crewed, work)['closed_at'] is None and len(note_rows(crewed)) == 1
 
 
-def test_relabel_refuses_bad_handles_and_same_label(crewed, capsys):
-    number = queued_job(crewed, capsys, 'Build the dock')
+def test_relabel_refuses_bad_handles(crewed, capsys):
     with pytest.raises(Refusal, match='j<N> or n<N>'):
         relabel(crewed, 'x7', note=True)
+    with pytest.raises(Refusal, match='There is no n99'):
+        relabel(crewed, 'n99', work=True)
+
+
+def test_relabel_handle_takes_a_capital(crewed, capsys):
+    number = queued_job(crewed, capsys, 'Build the dock')
+    assert relabel(crewed, f'J{number}', note=True) == 0
+    assert job_row(crewed, number)['closed_how'] == 'dropped'
+
+
+def test_relabel_refuses_the_same_label(crewed, capsys):
+    number = queued_job(crewed, capsys, 'Build the dock')
     with pytest.raises(Refusal, match='is work already'):
         relabel(crewed, f'j{number}', work=True)
     note = queued_note(crewed, capsys, 'Docs moved')
     with pytest.raises(Refusal, match='is a note already'):
         relabel(crewed, f'n{note}', note=True)
-    with pytest.raises(Refusal, match='There is no n99'):
-        relabel(crewed, 'n99', work=True)
 
 
 # -- who may ----------------------------------------------------------------------------------------------------------
@@ -262,3 +277,132 @@ def test_relabel_from_the_command_line(crewed, capsys):
     assert f'Relabelled j{number} as note n1.' in capsys.readouterr().out
     with pytest.raises(SystemExit):
         sessions.main(['relabel', 'n1', '--work', '--note'], env(crewed, SHIPS), NOW)
+
+
+# -- reopen: only a real relabel's note, never a promoted one (final review F1, ledger M-T8-2) ------------------------
+
+def test_reopen_with_forged_why_marks_no_note_read(crewed, capsys):
+    capsys.readouterr()
+    assert queue(crewed, 'guns', 'Guns own note', by=SHIPS, note=True) == 0  # n1: guns's note
+    own = own_job(crewed, SID_B, 'Harbour')
+    sessions.run_job(crewed, env(crewed, SHIPS), NOW, [f'j{own}', 'drop'], why='relabelled as note n1', state_of=alive)
+    capsys.readouterr()
+    assert reopen(crewed, own) == 0
+    assert 'marked read' not in capsys.readouterr().out
+    assert note_rows(crewed)[0]['read_at'] is None
+
+
+def test_reopen_refused_when_the_note_is_work_again(crewed, capsys):
+    number = queued_job(crewed, capsys, 'Build the dock')
+    relabel(crewed, f'j{number}', note=True)
+    relabel(crewed, 'n1', work=True)
+    made = job_count(crewed)
+    with pytest.raises(Refusal, match=f'n1 is work again as j{made}'):
+        reopen(crewed, number)
+    assert job_row(crewed, number)['closed_at'] is not None
+
+
+# -- origins kept (ledger M-T8-3, M-T8-7) ------------------------------------------------------------------------------
+
+def test_own_job_relabelled_note_and_back_stays_own(crewed, capsys):
+    own = own_job(crewed, SID_B, 'Harbour')
+    relabel(crewed, f'j{own}', note=True)
+    relabel(crewed, 'n1', work=True)
+    found = job_row(crewed, job_count(crewed))
+    assert (found['origin'], found['origin_from']) == ('request', None)
+
+
+def test_handover_note_to_work_keeps_its_sender(crewed, capsys):
+    with sessions._writing(project(crewed)) as conn:
+        number = notes_store.add_note(conn, store.party(conn, SID_B, None), 'Dock plan', '', 'label', 'handover',
+                                      STAMP, origin_from=store.party(conn, SID_A, None), origin_name='guns')
+    relabel(crewed, f'n{number}', work=True)
+    found = job_row(crewed, job_count(crewed))
+    assert (found['origin'], found['origin_from']) == ('handover', key(crewed, SID_A))
+
+
+def test_notice_note_to_work_has_no_sender(crewed, capsys):
+    number = queued_job(crewed, capsys, 'Build the dock')
+    relabel(crewed, f'j{number}', by=GUNS, note=True)  # n2: ships's notice
+    relabel(crewed, 'n2', work=True)
+    found = job_row(crewed, job_count(crewed))
+    assert (found['origin'], found['origin_from']) == ('request', None)
+
+
+# -- who may: the gaps (ledger M-T8-7, M-T8-1; final review F2, F4) ----------------------------------------------------
+
+def test_owner_relabels_its_current_job(crewed, capsys):
+    number = queued_job(crewed, capsys, 'Paint the hull')
+    sessions.run_job(crewed, env(crewed, SHIPS), NOW, [f'j{number}', 'current'], state_of=alive)
+    assert relabel(crewed, f'j{number}', note=True) == 0
+    assert job_row(crewed, number)['closed_how'] == 'dropped'
+
+
+def _set_job(root, number, column, value):
+    with sessions._writing(project(root)) as conn:
+        conn.execute(f'UPDATE jobs SET {column} = ? WHERE id = ?', (value, number))
+
+
+def test_sender_relabel_of_a_set_aside_job_refused(crewed, capsys):
+    number = queued_job(crewed, capsys, 'Paint the hull')
+    _set_job(crewed, number, 'set_aside', STAMP)
+    with pytest.raises(Refusal, match='is set aside: only its owner relabels it now'):
+        relabel(crewed, f'j{number}', by=GUNS, note=True)
+
+
+def test_sender_relabel_of_a_ranked_job_refused(crewed, capsys):
+    number = queued_job(crewed, capsys, 'Paint the hull')
+    _set_job(crewed, number, 'next_rank', 0)
+    with pytest.raises(Refusal, match='is on its next list: only its owner relabels it now'):
+        relabel(crewed, f'j{number}', by=GUNS, note=True)
+    assert job_row(crewed, number)['closed_at'] is None
+
+
+def test_relabel_of_a_closed_job_refused(crewed, capsys):
+    number = queued_job(crewed, capsys, 'Paint the hull')
+    sessions.run_job(crewed, env(crewed, SHIPS), NOW, [f'j{number}', 'drop'], state_of=alive)
+    with pytest.raises(Refusal, match=f'j{number} is closed'):
+        relabel(crewed, f'j{number}', note=True)
+
+
+def test_relabel_into_its_own_job_refused(crewed, capsys):
+    number = queued_job(crewed, capsys, 'Paint the hull')
+    with pytest.raises(Refusal, match=f'j{number} is not an open job'):
+        relabel(crewed, f'j{number}', into=f'j{number}')
+    assert job_row(crewed, number)['closed_at'] is None and note_rows(crewed) == []
+
+
+def test_relabel_of_an_outside_rows_job_refused(crewed, capsys):
+    with sessions._writing(project(crewed)) as conn:
+        outside = store.party(conn, 'ag-orchestrator', None)
+        number = store.new_job(conn, outside, 'Status', 'intake', STAMP, 'command', False)
+    for labels in ({'note': True}, {'into': f'j{number}'}):
+        with pytest.raises(Refusal, match='outside session and reads work only'):
+            relabel(crewed, f'j{number}', by=TERRAIN, **labels)
+    assert job_row(crewed, number)['closed_at'] is None and note_rows(crewed) == []
+
+
+def test_unproven_sender_relabel_refused(crewed, capsys, monkeypatch):
+    number = queued_job(crewed, capsys, 'Build the dock')
+    monkeypatch.setattr(sessions_coordination, 'CHAIN', lambda pid, caller: False)
+    with pytest.raises(Refusal, match='relabels as its sender from that session'):
+        relabel(crewed, f'j{number}', by=GUNS, note=True)
+    assert job_row(crewed, number)['closed_at'] is None
+
+
+# -- the notice and the cut (ledger M-T8-4, M-T8-9) --------------------------------------------------------------------
+
+def test_owner_notice_carries_the_undo(crewed, capsys):
+    number = queued_job(crewed, capsys, 'Build the dock')
+    relabel(crewed, f'j{number}', by=GUNS, note=True)
+    assert note_rows(crewed)[-1]['text'] == f'Undo: sessions.py job j{number} reopen'
+
+
+def test_cut_note_points_at_the_closed_job(crewed, capsys):
+    number = own_job(crewed, SID_B, 'Harbour')
+    with sessions._writing(project(crewed)) as conn:
+        conn.execute('UPDATE jobs SET text = ? WHERE id = ?', ('z' * (TEXT_MAX + 50), number))
+    relabel(crewed, f'j{number}', note=True)
+    text = note_rows(crewed)[0]['text']
+    assert text.endswith(f'the whole text is in j{number}: sessions.py job j{number}]')
+    assert CUT_REST not in text

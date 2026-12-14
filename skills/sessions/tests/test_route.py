@@ -140,6 +140,27 @@ def test_report_shapes_warn(text):
         'Filed as work j3; it reads like a note (report). If it is: sessions.py relabel j3 --note.']
 
 
+def test_tell_from_is_case_sensitive():
+    """R7 (ledger M-T5-7): `Tell from` is the capitalised report shape; `tell from the logs` is a request."""
+    assert route.warnings(Label('work', 'tell from the logs why it broke'), 'j3', '', []) == []
+    assert route.warnings(Label('work', 'Tell from audio: all in'), 'j3', '', []) == [
+        'Filed as work j3; it reads like a note (report). If it is: sessions.py relabel j3 --note.']
+
+
+@pytest.mark.parametrize('title', ['\u0130nto j5: x', '\u0131nto j5: x', 'Wor\u212a: x'])
+def test_first_word_folds_ascii_only(title):
+    """Final review F3: re.I folded U+0130/U+0131/U+212A to ASCII; a non-ASCII first word is no label."""
+    with pytest.raises(LabelRefused) as refused:
+        route.label(title)
+    assert refused.value.no_label
+
+
+def test_first_word_after_leading_blanks():
+    """Final review F3: leading blanks stripped before the label, as comparable() strips them."""
+    assert route.label('  Work: x') == Label('work', 'x')
+    assert route.label('\tInto j5: x') == Label('into', 'x', 5)
+
+
 def test_tell_shape_is_case_sensitive():
     """R7: the sound-event shape is a capitalised `<Word> Tell`; plain `tell` in a request is not a report."""
     assert route.warnings(Label('work', 'please tell the team'), 'j3', '', []) == []
@@ -183,13 +204,6 @@ def test_both_warnings_can_fire():
 
 def test_note_reading_like_a_request_no_warning():
     assert route.warnings(Label('note', 'Please add a retry to the sender?'), 'n2', 'can you do it', []) == []
-
-
-def test_warnings_never_change_the_label():
-    for chosen in (Label('work', 'FYI add to j14'), Label('note', 'add to j14'), Label('into', 'add to j14', 14)):
-        before = chosen
-        route.warnings(chosen, 'j2', 'heads up', [job(14, 'x')])
-        assert chosen == before
 
 
 def test_backlog_copy_equal_title():

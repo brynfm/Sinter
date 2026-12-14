@@ -166,6 +166,15 @@ def test_filer_cannot_fold_current_or_set_aside_job(crewed, capsys):
     assert links(crewed) == [] and row(crewed, new)['closed_at'] is None
 
 
+def test_filer_cannot_fold_a_ranked_job(crewed, capsys):
+    ranked, _ = queued(crewed, capsys, 'Dock lights')
+    with sessions._writing(project(crewed)) as conn:  # final review F4: its owner ranked it on its next list
+        conn.execute('UPDATE jobs SET next_rank = 0 WHERE id = ?', (ranked,))
+    new, out = queued(crewed, capsys, 'Harbour rework', replaces=[ranked])
+    assert f'j{ranked} not folded: it is on its next list: only its owner folds it now.' in out
+    assert links(crewed) == [] and row(crewed, ranked)['closed_at'] is None
+
+
 def test_owner_cannot_fold_its_current_job(crewed, capsys):
     current, _ = new_job(crewed, capsys, 'Dock lights', None)
     capsys.readouterr()

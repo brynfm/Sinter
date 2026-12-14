@@ -335,7 +335,10 @@ def _reopen(conn: store.Connection, key: int | None, number: int | None, stamp: 
         raise Refusal(f'j{number} came from your next list: the next status write would drop it again. Reopen it '
                       f'without --keep-current, or list it: sessions.py status --next j{number}.')
     former = found['owner'] != key  # ledger M-T12-3: current under that row = a second current job
-    undone = sessions_relabel.relabelled_note(conn, number)  # read before the reopen writes its own row
+    undone = sessions_relabel.relabelled_note(conn, number, [*keys, *([key] if key is not None else [])])
+    if undone is not None and undone['promoted'] is not None:  # ledger M-T8-2: one open job per piece of work
+        raise Refusal(f"j{number} was relabelled as note n{undone['id']}, and n{undone['id']} is work again as "
+                      f"j{undone['promoted']}: that job carries it (sessions.py job j{undone['promoted']}).")
     stage = store.reopen_job(conn, number, stamp, 'session', make_current=not (keep_current or former))
     print(f"Reopened j{number} at {stage}, " + ('under a former id of yours, not made current' if former
                                                 else 'not made current' if keep_current else 'your current job')
@@ -343,8 +346,8 @@ def _reopen(conn: store.Connection, key: int | None, number: int | None, stamp: 
     _say(sessions_fold.reopen_closed_with(conn, number, stamp, 'session', key))  # j478 S: what closed with it
     _say(sessions_fold.pickup(conn, number) if not (keep_current or former) else [])
     if undone is not None:  # spec P1: the relabel undone, its note is not news
-        notes_store.mark_notes_read(conn, [undone], stamp, key)
-        print(f'n{undone} marked read: j{number} is work again.')
+        notes_store.mark_notes_read(conn, [undone['id']], stamp, key)
+        print(f"n{undone['id']} marked read: j{number} is work again.")
     return 0
 
 
