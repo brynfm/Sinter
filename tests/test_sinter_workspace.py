@@ -17,6 +17,7 @@ SPEC.loader.exec_module(setup)
 def core_drift():
     """Files under SOURCE versus FILES entries sourced there: (on disk but unlisted, listed but absent)."""
     present = set()
+    # Deliberately stricter than install.packed_files: any file here must be listed, even one the pack would skip.
     for path in setup.SOURCE.rglob("*"):
         relative = path.relative_to(setup.SOURCE)
         if path.is_file() and not any(part.startswith(".") or part == "__pycache__" for part in relative.parts):
