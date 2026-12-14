@@ -45,7 +45,7 @@ def invoke(*args):
 
 class SnapshotTests(unittest.TestCase):
     def setUp(self):
-        context = TemporaryDirectory(dir=Path(__file__).resolve().parent)
+        context = TemporaryDirectory()
         self.addCleanup(context.cleanup)
         self.container = Path(context.name).resolve()
         self.root = self.container / "North" / "Ridge"
