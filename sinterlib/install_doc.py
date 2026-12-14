@@ -27,8 +27,8 @@ REASONS = {
     'permissions.allow': 'sessions write their handoff notes without a prompt',
     'permissions.additionalDirectories': 'sessions may edit the Claude config folder, where handoff notes and '
                                          "Sinter's state live",
-    'permissions.deny': 'protect login files, prompt history, Pi sessions, private runs, handoffs, high-water records '
-                        "and the guard's path list. Windows also denies high-water reads and edits to privacy metadata",
+    'permissions.deny': 'protect login files, prompt history, Pi sessions, private runs, handoffs and high-water records. '
+                        "Windows also denies high-water reads and edits to privacy metadata and the guard's path list",
     'modelSettings': 'the conversation size at which a session compacts, per model',
     'outputStyle': 'shorter answers, so fewer output tokens',
     'skillOverrides': 'off: a skill another installed skill duplicates; name-only: a skill used now and then, listed '
