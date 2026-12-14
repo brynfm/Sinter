@@ -105,3 +105,30 @@ def test_the_default_clock_ignores_sleep():
 def test_a_sleeping_judge_is_refused():
     with pytest.raises(ValueError, match='waits or spawns'):
         growth.growth(shape, lambda text: time.sleep(0.05))
+
+
+def test_a_busy_judge_starved_by_load_is_not_refused():
+    cpu, wall = [0.0], [0.0]
+
+    def judged(text):  # 0.1 ms per character of CPU, a hundred times that on the wall: under 2% of it
+        cpu[0] += 1e-4 * len(text)
+        wall[0] += 1e-2 * len(text)
+
+    assert growth.growth(shape, judged, 4, lambda: cpu[0], lambda: wall[0])[2] == pytest.approx(4.0)
+
+
+def test_the_clock_is_called_before_the_first_timed_round():
+    calls, cpu, wall = [], [0.0], [0.0]
+
+    def clock():
+        if not calls:
+            wall[0] += 100.0  # calibration
+        calls.append(None)
+        return cpu[0]
+
+    def judged(text):
+        assert calls, 'timed before the clock was warm'
+        cpu[0] += 1e-7 * len(text)
+        wall[0] += 1e-7 * len(text)
+
+    assert growth.growth(shape, judged, 4, clock, lambda: wall[0])[2] == pytest.approx(4.0)

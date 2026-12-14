@@ -37,7 +37,7 @@ def _choose():
         try:
             return _windows()
         except (OSError, AttributeError):
-            pass
+            return time.perf_counter  # thread_time here ticks in 15.6 ms: worse than the wall clock
     return getattr(time, 'thread_time', time.perf_counter)
 
 

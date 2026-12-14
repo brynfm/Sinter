@@ -254,7 +254,7 @@ def _status_from(records: Sequence[Mapping[str, Any]], config: Config | None, ro
             if allowed is not None:
                 if count <= allowed:
                     continue
-                flag, names, bound = 'over processes', over_processes, {'limit_processes': allowed}
+                flag, flagged, bound = 'over processes', over_processes, {'limit_processes': allowed}
             else:
                 earlier = [found for _, past in own[:index] if past.get('passed') is True
                            if (found := _number(past.get('processes'))) is not None][-SLOWER_HISTORY:]
@@ -262,9 +262,9 @@ def _status_from(records: Sequence[Mapping[str, Any]], config: Config | None, ro
                 if record.get('passed') is not True or median is None \
                         or count <= PROCESS_RATIO * median or count - median < PROCESS_EXTRA:
                     continue
-                flag, names, bound = 'more processes', more_processes, {'median_processes': median}
+                flag, flagged, bound = 'more processes', more_processes, {'median_processes': median}
             if last_one:
-                names.append(name)
+                flagged.append(name)
             if unseen(moment):  # judged under load too: a count does not move with it
                 spikes.append({'target': name, 'flag': flag, 'time': stamp(moment), 'processes': count, **bound})
                 raised.append(moment)

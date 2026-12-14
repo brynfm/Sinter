@@ -121,7 +121,7 @@ def no_real_gpu_or_server(request, tmp_path, monkeypatch):
         monkeypatch.setattr(sessions_busy, 'free_vram_gb', _refuse('sessions_busy.free_vram_gb'))
         monkeypatch.setattr(sessions_busy, 'available_ram_gb', _refuse('sessions_busy.available_ram_gb'))
         monkeypatch.setattr(sessions_busy, 'gpu_cards', _refuse('sessions_busy.gpu_cards'))  # j374 fit
-        for seam in ('_windows', '_linux', '_darwin'):  # j547: snapshot() then answers {}
+        for seam in ('_windows', '_linux', '_darwin'):  # snapshot() then answers {}
             monkeypatch.setattr(sessions_busy_top, seam, _refuse(f'sessions_busy_top.{seam}'))
     for module, seam in ((sessions_pi_server, 'SPAWN'), (sessions_pi_server, 'HTTP_GET'),
                          (sessions_pi_server_stop, 'KILL_TREE'), (sessions_pi_server_stop, 'PROCESS_ARGUMENTS')):

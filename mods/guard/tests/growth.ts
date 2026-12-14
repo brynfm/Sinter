@@ -4,7 +4,7 @@
 // three; scale `factor`, fastest of two: a pause for garbage collection is no growth. Linear = factor; fails at
 // growthBound(factor). Default factor 4; a shape whose quadratic code shows under about 12 at 4 uses 8: a scale-1 time
 // slowed by load cannot pull it under the bound. Each test has 5000 ms in the runner: the scaled run stays well under.
-// Timed on the wall clock, unlike growth.py (CPU time, j547): the plugin runner has no `process`, so no CPU clock.
+// Timed on the wall clock, unlike growth.py (CPU time): the plugin runner has no `process`, so no CPU clock.
 export const GROWTH_BOUND = 6 // at factor 4
 const BASE = 1 / 8
 const FLOOR_MS = 20 // a scale-1 time under this is mostly noise (5 ms: a [ run in backups/ hit 6x): size doubles, up to full

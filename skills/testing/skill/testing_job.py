@@ -1,5 +1,6 @@
 """How many processes a test command started (Windows): it starts suspended, joins a Job Object, resumes. The job
-never kills (no kill-on-close) and lets a child break away. Any step failing -> the command runs, not counted.
+lets a child break away, and kills on close only until the command is resumed (a runner that dies in between would
+leave it suspended for good). Any step failing -> the command runs, not counted.
 Inside a Pi run (SINTER_PI_RUN) no job: a nested one would hide orphans from the Pi runner."""
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ from typing import Any
 
 CREATE_SUSPENDED = 0x4
 BREAKAWAY_OK = 0x800                       # JOB_OBJECT_LIMIT_BREAKAWAY_OK
+KILL_ON_CLOSE = 0x2000                     # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
 EXTENDED_LIMITS, BASIC_ACCOUNTING = 9, 1   # JOBOBJECTINFOCLASS
 
 
@@ -56,7 +58,7 @@ class ProcessCount:
         self._kernel, self._accounting, self._job = kernel, accounting, job
 
     def total(self) -> int | None:
-        """Every process that ever ran in the job, the command itself included."""
+        """Every process that ever ran in the job: the command itself, and a conhost.exe per console it opened."""
         import ctypes
         if not self._job:
             return None
@@ -72,14 +74,18 @@ class ProcessCount:
             self._job = 0
 
 
-def _new_job(kernel: Any, limits_type: Any, process: int) -> int:
+def _limit(kernel: Any, limits_type: Any, job: int, flags: int) -> bool:
     import ctypes
+    limits = limits_type()
+    limits.BasicLimitInformation.LimitFlags = flags
+    return bool(kernel.SetInformationJobObject(job, EXTENDED_LIMITS, ctypes.byref(limits), ctypes.sizeof(limits)))
+
+
+def _new_job(kernel: Any, limits_type: Any, process: int) -> int:
     job = kernel.CreateJobObjectW(None, None)
     if not job:
         raise OSError('CreateJobObjectW failed')
-    limits = limits_type()
-    limits.BasicLimitInformation.LimitFlags = BREAKAWAY_OK
-    if not (kernel.SetInformationJobObject(job, EXTENDED_LIMITS, ctypes.byref(limits), ctypes.sizeof(limits))
+    if not (_limit(kernel, limits_type, job, BREAKAWAY_OK | KILL_ON_CLOSE)
             and kernel.AssignProcessToJobObject(job, process)):
         kernel.CloseHandle(job)
         raise OSError('the process could not join the job')
@@ -110,4 +116,6 @@ def start(argv: list[str], **popen: Any) -> tuple[subprocess.Popen[Any], Process
         pass
     finally:  # also on Ctrl+C: never leave it suspended
         _resume(ntdll, proc)
+    if count:  # failing leaves kill-on-close: closing after the command only ends what it left behind
+        _limit(kernel, limits, count._job, BREAKAWAY_OK)
     return proc, count

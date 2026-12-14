@@ -1,4 +1,4 @@
-"""j547: how many processes a target's command starts, its budget and its flags."""
+"""How many processes a target's command starts, its budget and its flags."""
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -26,6 +26,19 @@ CHILDREN = ('import subprocess, sys\n'
 def test_counts_every_process_the_target_started(tmp_path):
     outcome = run(tmp_path, CHILDREN)
     assert outcome.word == 'PASS' and outcome.processes >= 4, outcome
+
+
+@WINDOWS
+def test_the_job_does_not_kill_on_close_once_resumed(tmp_path):
+    proc, count = testing_job.start([sys.executable, '-c', 'pass'])
+    import ctypes
+    kernel, _, limits_type, _ = testing_job._windows()
+    limits = limits_type()
+    assert kernel.QueryInformationJobObject(count._job, testing_job.EXTENDED_LIMITS, ctypes.byref(limits),
+                                            ctypes.sizeof(limits), None)
+    proc.wait(timeout=30)
+    count.close()
+    assert limits.BasicLimitInformation.LimitFlags == testing_job.BREAKAWAY_OK
 
 
 def test_timeout_still_kills_the_tree_and_records_no_count(tmp_path):

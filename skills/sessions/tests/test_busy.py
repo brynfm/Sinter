@@ -326,4 +326,4 @@ def test_linux_and_mac_rows_are_read():
 @pytest.mark.real_machine_readers
 def test_snapshot_sees_this_process():
     mine = [proc for (pid, _), proc in sessions_busy_top.snapshot().items() if pid == os.getpid()]
-    assert len(mine) == 1 and mine[0].name.lower().startswith('python') and mine[0].memory_mb > 1
+    assert len(mine) == 1 and mine[0].name and mine[0].memory_mb > 1

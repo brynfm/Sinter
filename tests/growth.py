@@ -11,7 +11,9 @@ import cpu_clock
 
 GROWTH_BOUND = 6  # at factor 4
 BASE = 1 / 8
-CPU_SHARE = 0.02  # CPU seconds under this share of wall seconds: the judge waits, the CPU clock cannot time it
+# A judge waits, so the CPU clock cannot time it: almost no CPU at all AND a small share of wall. Share alone would refuse
+# a busy judge starved by load (testing runs below normal priority).
+CPU_SHARE, IDLE_SECONDS = 0.02, 0.001
 RETRIES = 3  # re-measures while at or over the bound: one was not enough under parallel root runs (j482)
 FLOOR_SECONDS = 0.02  # as growth.ts (20 ms); a scale-1 time under this is mostly noise: the size doubles until over it, up to full
 
@@ -38,7 +40,7 @@ def _fastest(text, judge, rounds, clock, wall):
             spent, waited = clock() - started, wall() - began
         finally:
             gc.enable()
-        if spent < CPU_SHARE * waited:
+        if spent < IDLE_SECONDS and spent < CPU_SHARE * waited:
             raise ValueError('judge waits or spawns: pass clock=time.perf_counter')
         best = min(best, spent)
     return best
@@ -50,6 +52,7 @@ def growth(shape, judge, factor=4, clock=cpu_clock.thread_seconds, wall=time.per
     noise only adds time, so the lower of two ratios would favour a slow scale-1 time (parallel load hit x6.26 on linear
     code); quadratic code stays over the bound on every retry. Order per measurement: scaled, scale 1, scaled, so a
     change in the machine's speed falls on both. clock, wall: seconds, injected by tests/test_growth.py."""
+    clock()  # the first call calibrates (cpu_clock): never inside a timed round
     size = BASE
     single = _fastest(shape(size), judge, 3, clock, wall)
     while single < FLOOR_SECONDS and size < 1:
