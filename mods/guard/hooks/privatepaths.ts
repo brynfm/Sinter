@@ -461,8 +461,8 @@ const routeOf = (context: Context, spot: Spot | null, raw: string): Route | null
 const refusalOf = (kind: 'marked' | 'guarded' | null, word: string): string | null =>
   kind === 'marked' ? markedRefusal(word) : kind === 'guarded' ? protectedRefusal(word) : null
 
-// A wildcard that could meet an entry: its folder's names decide (Bash: `*` and `?` skip a leading dot).
-const expansionRefusal = (context: Context, route: Route, state: State, tokens: Token[], word: string, mode: Mode, bash: boolean) => {
+// A wildcard that could meet an entry: its folder's names decide (skipsDots: Bash's `*` and `?` skip a leading dot).
+const expansionRefusal = (context: Context, route: Route, state: State, tokens: Token[], word: string, mode: Mode, skipsDots: boolean) => {
   const folder = route.where()
   if (context.listings === undefined) {
     context.wanted.add(folder)
@@ -473,7 +473,7 @@ const expansionRefusal = (context: Context, route: Route, state: State, tokens: 
   if (listing === null || listing.length > LIST_MAX) return unlistedRefusal(word)
   const dotted = (route.last ?? '').startsWith('.')
   for (const entry of listing) {
-    if (entry === '.' || entry === '..' || (bash && !dotted && entry.startsWith('.'))) continue
+    if (entry === '.' || entry === '..' || (skipsDots && !dotted && entry.startsWith('.'))) continue
     const name = literalTokens(nameOf(entry, 1, route.fold, route.windows))
     const kind = coverOf(context.machine, step(context.machine, state, name), mode)
     if (kind === null) continue
@@ -484,7 +484,7 @@ const expansionRefusal = (context: Context, route: Route, state: State, tokens: 
   return null
 }
 
-const judgeRoute = (context: Context, route: Route, word: string, mode: Mode, bash: boolean): string | null => {
+const judgeRoute = (context: Context, route: Route, word: string, mode: Mode, skipsDots: boolean): string | null => {
   const { machine } = context
   let state = route.start
   for (const name of route.folder) {
@@ -498,7 +498,7 @@ const judgeRoute = (context: Context, route: Route, word: string, mode: Mode, ba
   }
   const tokens = globTokens(route.last)
   if (coverOf(machine, step(machine, state, tokens), mode) === null) return null
-  return expansionRefusal(context, route, state, tokens, word, mode, bash)
+  return expansionRefusal(context, route, state, tokens, word, mode, skipsDots)
 }
 
 // ---- The rule.
@@ -555,11 +555,11 @@ const piecesOf = (word: string, before: string | undefined): { texts: string[]; 
 
 // j509 G3: a bash word as written (a group read as a wildcard) and in each spelling brace expansion makes (braces.ts).
 // Past a bound: TOO_MANY when a group comes before a `/` or `\` (a folder name: its wildcard goes unjudged); else the
-// word as written alone.
+// word as written alone, `collapsed`: its `*` judged with the dot skip off (bash spells `{.env,x}` -> `.env`).
 // FR-I2: a line holding a quote, backslash or `$`/backtick substitution may have quoted brace characters in a word:
 // every reading of which are literal is judged (literalReadings); over READINGS_MAX brace characters -> refused.
-const spellingsOf = (context: Context, word: string, bash: boolean): string[] => {
-  if (!bash || !word.includes('{')) return [word]
+const spellingsOf = (context: Context, word: string, bash: boolean): { spellings: string[]; collapsed: boolean } => {
+  if (!bash || !word.includes('{')) return { spellings: [word], collapsed: false }
   const readings = context.plain || !word.includes('}') ? [new Set<number>()] : literalReadings(word, READINGS_MAX)
   if (readings === null) throw new Refused(unpairedRefusal(word))
   const texts = new Set([word])
@@ -567,25 +567,26 @@ const spellingsOf = (context: Context, word: string, bash: boolean): string[] =>
     const spellings = braceSpellings(word, MAX_BRACE_CHARS - context.braceChars, literal)
     if (spellings === null) {
       if (readings.length > 1 || SEPARATOR.test(word.slice(word.indexOf('{')))) throw new Refused(TOO_MANY)
-      return [word]
+      return { spellings: [word], collapsed: true }
     }
     for (const spelling of spellings) context.braceChars += spelling.length
     for (const spelling of spellings) texts.add(spelling)
   }
-  return [...texts]
+  return { spellings: [...texts], collapsed: false }
 }
 
 const wordsRefusal = (context: Context, argv: string[], reads: boolean, destroys: boolean, spots: (Spot | null)[], bash: boolean) => {
   for (const [index, word] of argv.entries()) {
     if (index === 0 && !SEPARATOR.test(word)) continue
-    for (const spelling of spellingsOf(context, word, bash)) {
+    const { spellings, collapsed } = spellingsOf(context, word, bash)
+    for (const spelling of spellings) {
       const { texts, written } = piecesOf(spelling, argv[index - 1])
       const mode = { guard: !reads || written, destroys }
       for (const text of texts) {
         for (const spot of spots) {
           const route = routeOf(context, spot, text)
           if (route === null) continue
-          const refusal = judgeRoute(context, route, word, mode, bash)
+          const refusal = judgeRoute(context, route, word, mode, bash && !collapsed)
           if (refusal) return refusal
           if (route.absolute) break
         }
