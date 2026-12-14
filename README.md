@@ -173,7 +173,7 @@ From the Sinter folder, run `python sinter.py new` to list templates. Try `pytho
 to see the proposed roles and first check. Choose Empty to decide the stack with the Coordinator.
 See [Project templates](skills/new-project/skill/project-templates.md) for the folder preview and handoff.
 
-A template prepares a Coordinator brief. It opens no chats. Plan Security and Backup now. Bring them
+A template starts with one Coordinator brief. It opens no chats. Plan Security and Backup now. Bring them
 in before sensitive work or when there's something worth protecting. Tests joins for the first checkable
 result. Add a Project Manager if the scope calls for one. At the first milestone, review the roster together.
 
