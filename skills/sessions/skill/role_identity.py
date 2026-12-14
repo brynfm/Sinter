@@ -29,6 +29,7 @@ PS = '/bin/ps'  # full path, fixed env: a PATH `ps` could forge the chain
 PS_ENV = {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C', 'TZ': 'UTC'}
 PS_SECONDS = 0.8  # inside the 1 s identity budget
 PROC_ROOT = Path('/proc')  # Linux process files (tests point it at a temp folder)
+PROJECT_DB = Path('.claude', 'session-roles', 'sessions.db')  # the role db under a main tree: sessions_base.DATABASE
 # git from a windowless hook flashes no console; stdlib's constant (this module imports no sessions_base)
 NO_WINDOW: int = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 HARNESSES = ('claude', 'pi', 'antigravity', 'codex')
@@ -578,4 +579,9 @@ def project_db(cwd: Path, timeout_s: float = 5.0) -> Path | None:
     if ran.returncode != 0 or not found:
         raise ProjectUnknown(f'git rev-parse exit {ran.returncode}')
     common = Path(found) if Path(found).is_absolute() else Path(cwd) / found
-    return common.resolve().parent / '.claude' / 'session-roles' / 'sessions.db'
+    return common.resolve().parent / PROJECT_DB
+
+
+def project_main(db: Path) -> Path:
+    """The main tree holding `db`, a project_db answer."""
+    return db.parents[len(PROJECT_DB.parts) - 1]

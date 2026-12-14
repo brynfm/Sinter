@@ -1,21 +1,33 @@
 """j508 Task 4 fix round 1: the entry fence of grant, day, a due day roll and the coordinator queue forms (spec D7).
-git silent -> the command's own database decides (T4-I1)."""
+git silent -> the command's own database decides (T4-I1). Task 5: the push fence (role_fence: spec D7 push, spec
+test six rule parity, T8), no git push here (test_role_fence_git.py pushes)."""
 import json
+import shutil
+import sqlite3
+import subprocess
+import threading
+import time
+from contextlib import closing
+from pathlib import Path
 
 import pytest
 
+import prepush_scan
+import privacy_hooks
+import role_fence
 import role_identity as identity
 import sessions
 import sessions_day
 import sessions_role as role
 import sessions_role_store as roles
 import sessions_work
-from helpers import NOW, SID_B, SID_C, alive, me, project
-from sessions_base import Refusal
+import test_role_commands as commands
+from helpers import NOW, SID_A, SID_B, SID_C, alive, me, project
+from sessions_base import DATABASE, Refusal
 from sessions_files import _writing
 from test_day_roll import PLUS_TWO, ROLL, setting as day_setting
 from test_role_claim import CODEX_WALK, add_guns, holder_c
-from test_role_commands import CLAUDE_WALK, SHELL_WALK, UNDER_CLAUDE, Console, log_rows, move
+from test_role_commands import CLAUDE_WALK, SHELL_WALK, UNDER_CLAUDE, Console, log_rows, move, never_opened, seat
 
 
 def git_silent(monkeypatch):
@@ -159,3 +171,284 @@ def test_queue_coordinator_forms_power_refused_for_inherited_env_worker_and_form
     with _writing(found) as conn:
         assert roles.binding(conn, 'coordinator') == seat_before
     assert sessions.load_coordinator(found).data == before
+
+
+# -- the push fence (Task 5) ---------------------------------------------------------------------------------------------
+
+CLAUDE_A = {identity.SESSION_ENV: SID_A}  # sessions row 1 in `pushed`
+CLAUDE_B = {identity.SESSION_ENV: SID_B}  # row 2
+SEATED = '2026-12-14T10:00'  # seat()'s since
+MOVED = '2026-12-14T12:00'  # move()'s since
+
+
+def db_at(monkeypatch, path):
+    """project_db faked to name `path` (no git here; the space-and-hash test runs real git)."""
+    monkeypatch.setattr(identity, 'project_db', lambda cwd, timeout_s=5.0: path)
+
+
+@pytest.fixture
+def pushed(tmp_path, monkeypatch):
+    """The project whose db the push reads: sessions rows SID_A = 1, SID_B = 2; no role rows yet."""
+    found = project(tmp_path)
+    db_at(monkeypatch, found / DATABASE)
+    with _writing(found) as conn:
+        for sid, name in ((SID_A, 'acme-a'), (SID_B, 'acme-b')):
+            conn.execute('INSERT INTO sessions (conversation_id, name) VALUES (?, ?)', (sid, name))
+    return found
+
+
+def push_as(folder, env, walk, console=never_opened):
+    return role_fence.push_refusal(folder, env, walk, console)
+
+
+def held_by(holder, since=SEATED, harness='claude'):
+    return role.POWER_REFUSED.format(role='coordinator', member=holder, harness=harness, time=since)
+
+
+def test_role_table_and_refusal_text_live_in_role_fence():
+    """One source (ruling): sessions_role reads the role table, the refusal text and the token's env name from
+    role_fence; no refusal names the hook bypass, the token variable or a terminal."""
+    assert role.ROLE_POWERS is role_fence.ROLE_POWERS and role.POWER_REFUSED is role_fence.POWER_REFUSED
+    assert role.FENCE_ENV is role_fence.FENCE_ENV
+    assert identity.PROJECT_DB == DATABASE  # the role db's place, as the hook and sessions.py name it
+    for line in (role_fence.HOT_JOURNAL_LINE, role_fence.UNREADABLE_LINE, role_fence.POWER_REFUSED):
+        assert not any(word in line for word in ('--no-verify', 'SINTER_ROLE_FENCE', 'terminal')), line
+
+
+def test_prepush_db_absent_allows(tmp_path, monkeypatch):
+    found = project(tmp_path)
+    db_at(monkeypatch, found / DATABASE)
+    assert push_as(found, {}, CODEX_WALK) is None
+    db_at(monkeypatch, None)  # git: no repository here
+    assert push_as(found, {}, CODEX_WALK) is None
+
+
+def test_prepush_tables_absent_allows(tmp_path, monkeypatch):
+    found = project(tmp_path)
+    db = found / DATABASE
+    db.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute('CREATE TABLE sessions (id INTEGER PRIMARY KEY)')  # an older schema: no role tables
+        conn.commit()
+    db_at(monkeypatch, db)
+    assert push_as(found, {}, CODEX_WALK) is None
+
+
+def test_prepush_no_binding_allows(pushed):
+    assert push_as(pushed, {}, CODEX_WALK) is None
+
+
+def test_prepush_git_silent_refuses_unreadable(pushed, monkeypatch):
+    """git cannot name the project: fail closed, never read as 'no db'."""
+    seat(pushed)
+    git_silent(monkeypatch)
+    assert push_as(pushed, CLAUDE_A, CLAUDE_WALK) == role_fence.UNREADABLE_LINE
+
+
+def test_prepush_vacant_refuses(pushed):
+    seat(pushed)
+    move(pushed, None)  # released: the binding stays, no holder
+    assert push_as(pushed, CLAUDE_A, CLAUDE_WALK) == held_by('nobody', MOVED, 'vacant')
+    assert push_as(pushed, {}, CODEX_WALK) == held_by('nobody', MOVED, 'vacant')
+
+
+def test_prepush_holder_token_owner_allow_others_refused(pushed):
+    seat(pushed, fence='tok-new', member_rows=((1, 'claude'), (2, 'claude')))
+    assert push_as(pushed, CLAUDE_A, CLAUDE_WALK) is None  # the holder
+    assert push_as(pushed, {role_fence.FENCE_ENV: 'tok-new'}, CODEX_WALK) is None  # the current token
+    assert push_as(pushed, {}, SHELL_WALK, lambda: Console()) is None  # the owner types the code
+    assert push_as(pushed, CLAUDE_B, CLAUDE_WALK) == held_by('1')  # a member not holding
+    assert push_as(pushed, {role_fence.FENCE_ENV: '1@1'}, CODEX_WALK) == held_by('1')  # display form: no proof
+    assert push_as(pushed, {role_fence.FENCE_ENV: 'tok-old'}, CODEX_WALK) == held_by('1')
+    assert push_as(pushed, {}, SHELL_WALK, lambda: Console(right=False)) == held_by('1')
+    move(pushed, '2')  # 1 -> 2: row 1 a former holder, the old token cleared with the move
+    assert push_as(pushed, CLAUDE_A, CLAUDE_WALK) == held_by('2', MOVED)
+    assert push_as(pushed, {role_fence.FENCE_ENV: 'tok-new'}, CODEX_WALK) == held_by('2', MOVED)
+
+
+def test_prepush_hot_journal_message(pushed, tmp_path, monkeypatch):
+    """A writer killed mid-transaction leaves a hot journal that a read-only open cannot roll back (probe 2026-12-14:
+    sqlite's SQLITE_READONLY_ROLLBACK, 776): the push names the fix, never 'cannot read'."""
+    seat(pushed)
+    db, copy = pushed / DATABASE, tmp_path / 'copy' / DATABASE
+    copy.parent.mkdir(parents=True)
+    with closing(sqlite3.connect(db, isolation_level=None)) as writer:
+        writer.execute('PRAGMA cache_size = 1')  # changed pages spill: the db file changes under a synced journal
+        writer.execute('BEGIN IMMEDIATE')
+        for _ in range(200):
+            writer.execute("INSERT INTO role_log VALUES ('t', 'coordinator', 1, NULL, 'x', ?)", ('d' * 500,))
+        shutil.copyfile(db, copy)
+        shutil.copyfile(f'{db}-journal', f'{copy}-journal')  # the pair as a killed writer leaves it
+        writer.execute('ROLLBACK')
+    db_at(monkeypatch, copy)
+    assert push_as(pushed, CLAUDE_A, CLAUDE_WALK) == role_fence.HOT_JOURNAL_LINE
+
+
+def test_prepush_hot_journal_named_without_sqlite_errorcode(pushed, monkeypatch):
+    """T5-M4: Python 3.10 (the floor) raises sqlite3 errors with no sqlite_errorcode: a read-only error over a journal
+    file still names the fix; with no journal it is a read error, its class named."""
+    seat(pushed)
+    error = sqlite3.OperationalError('attempt to write a readonly database')  # SQLITE_READONLY_ROLLBACK's text
+    assert not hasattr(error, 'sqlite_errorcode')  # as 3.10 raises it
+
+    def read(db, ruled):
+        raise error
+    monkeypatch.setattr(role_fence, '_read', read)
+    journal = Path(f'{pushed / DATABASE}-journal')
+    journal.write_bytes(b'')
+    assert push_as(pushed, CLAUDE_A, CLAUDE_WALK) == role_fence.HOT_JOURNAL_LINE
+    journal.unlink()
+    assert push_as(pushed, CLAUDE_A, CLAUDE_WALK) == f'{role_fence.UNREADABLE_LINE}\nCause: OperationalError.'
+
+
+def test_prepush_read_error_names_its_class(tmp_path, monkeypatch):
+    """T5-M3: a db sqlite cannot read refuses with UNREADABLE_LINE and the error's class (never its message: D20)."""
+    found = project(tmp_path)
+    bad = found / DATABASE
+    bad.parent.mkdir(parents=True)
+    bad.write_bytes(b'not a database ' * 300)
+    db_at(monkeypatch, bad)
+    assert push_as(found, CLAUDE_A, CLAUDE_WALK) == f'{role_fence.UNREADABLE_LINE}\nCause: DatabaseError.'
+
+
+def test_prepush_waits_for_writer_holding_lock_two_seconds(pushed):
+    """A writer holds the db 2 s (BEGIN EXCLUSIVE: in the db's DELETE journal mode IMMEDIATE never makes a reader
+    wait) while it moves the seat 1 -> 2: the push waits and answers from the committed seat."""
+    seat(pushed, member_rows=((1, 'claude'), (2, 'claude')))
+    locked = threading.Event()
+
+    def writer():
+        with closing(sqlite3.connect(pushed / DATABASE, isolation_level=None)) as conn:
+            conn.execute('BEGIN EXCLUSIVE')
+            conn.execute(f"UPDATE role_bindings SET holder = '2', revision = revision + 1, since = '{MOVED}'")
+            locked.set()
+            time.sleep(2)
+            conn.execute('COMMIT')
+    thread = threading.Thread(target=writer)
+    thread.start()
+    try:
+        assert locked.wait(10)
+        began = time.monotonic()
+        said = push_as(pushed, CLAUDE_A, CLAUDE_WALK)
+        waited = time.monotonic() - began
+    finally:
+        thread.join()
+    assert said == held_by('2', MOVED) and waited >= 1.5
+
+
+VACANT = 'released'  # moved_to: the seat released (binding kept, no holder)
+PARITY_RULES = [*commands.RULE_TABLE,  # Task 3's table, plus fence_rule's land and vacant branches
+                ('registered non-member lands', identity.Caller('claude', 'env', (3,), True), None, 'land', False, None,
+                 True),
+                ('vacant seat', commands.HOLDER, None, 'publish', False, VACANT, False)]
+
+
+@pytest.mark.parametrize(commands.RULE_COLUMNS, PARITY_RULES)
+def test_fence_rule_matches_role_check(pushed, name, caller, fence, power, owner, moved_to, allowed):
+    """Spec test six: the push fence's plain read gives role_check's answers, refusal text included."""
+    seat(pushed, fence='tok-new', member_rows=((1, 'claude'), (2, 'claude')))
+    if moved_to:
+        move(pushed, None if moved_to == VACANT else moved_to)
+    with _writing(pushed) as conn:
+        expected = role.role_check(power, caller, fence, conn, lambda: owner)
+    with closing(sqlite3.connect(f'{(pushed / DATABASE).as_uri()}?mode=ro', uri=True)) as conn:
+        assert role_fence.fence_rule(power, caller, fence, conn, lambda: owner) == expected, name
+    assert (expected is None) == allowed, name
+
+
+def test_fence_reads_db_under_path_with_space_and_hash(tmp_path, privacy_git):
+    """Review Focus 1: the read-only URI escapes a space and '#' in the project path (real git names the db)."""
+    found = project(tmp_path / 'a b#c')
+    subprocess.run(['git', 'init', '-q'], cwd=found, check=True, capture_output=True)
+    with _writing(found) as conn:
+        for sid, name in ((SID_A, 'acme-a'), (SID_B, 'acme-b')):
+            conn.execute('INSERT INTO sessions (conversation_id, name) VALUES (?, ?)', (sid, name))
+    seat(found)
+    assert push_as(found, CLAUDE_A, CLAUDE_WALK) is None
+    assert push_as(found, CLAUDE_B, CLAUDE_WALK) == held_by('1')
+
+
+def gate_spy(monkeypatch, answer):
+    calls = []
+    monkeypatch.setattr(role_fence, 'push_gate', lambda root, env: calls.append(root) or answer)
+    return calls
+
+
+def scan_spy(monkeypatch):
+    scans = []
+    monkeypatch.setattr(prepush_scan, 'run_today', lambda root, remote, url, lines: scans.append(root) or 0)
+    return scans
+
+
+def via_privacy_hooks(root, monkeypatch):
+    return privacy_hooks.pre_push(root, 'origin', 'url', [])
+
+
+def via_prepush_scan(root, monkeypatch):
+    monkeypatch.setattr(prepush_scan, 'top_level', lambda: root)
+    monkeypatch.setattr(prepush_scan, 'stdin_lines', lambda: [])
+    return prepush_scan.main(['prepush_scan.py', 'origin', 'url'])
+
+
+ENTRIES = {'privacy_hooks.pre_push': via_privacy_hooks, 'prepush_scan.main, privacy off': via_prepush_scan}
+
+
+@pytest.mark.parametrize('entry', list(ENTRIES))
+def test_prepush_runs_fence_before_scan(tmp_path, monkeypatch, entry):
+    root = project(tmp_path)  # no privacy.json: privacy off, the scan is prepush_scan's run_today
+    calls, scans = gate_spy(monkeypatch, 1), scan_spy(monkeypatch)
+    assert ENTRIES[entry](root, monkeypatch) == 1
+    assert calls == [root] and scans == []
+    calls, scans = gate_spy(monkeypatch, 0), scan_spy(monkeypatch)
+    assert ENTRIES[entry](root, monkeypatch) == 0
+    assert calls == [root] and scans == [root]
+
+
+def test_prepush_gate_runs_once_when_privacy_on(tmp_path, monkeypatch):
+    """prepush_scan.main hands a privacy-on push to privacy_hooks.pre_push, which runs the gate: never twice."""
+    root = project(tmp_path)
+    monkeypatch.setattr(prepush_scan, 'read_config', lambda folder: {'mode': True})
+    monkeypatch.setattr(privacy_hooks, 'mode_of', lambda config: False)  # then prepush_scan's scan: no lists needed
+    calls, scans = gate_spy(monkeypatch, 0), scan_spy(monkeypatch)
+    assert via_prepush_scan(root, monkeypatch) == 0
+    assert calls == [root] and scans == [root]
+    calls = gate_spy(monkeypatch, 1)
+    assert via_prepush_scan(root, monkeypatch) == 1
+    assert calls == [root]
+
+
+def test_prepush_console_opened_only_for_owner_proof(pushed):
+    seat(pushed, fence='tok-new')
+    opened = []
+
+    def console():
+        opened.append(True)
+        return Console()
+    assert push_as(pushed, CLAUDE_A, CLAUDE_WALK, console) is None  # holder
+    assert push_as(pushed, {role_fence.FENCE_ENV: 'tok-new'}, CODEX_WALK, console) is None  # token
+    assert push_as(pushed, CLAUDE_B, CLAUDE_WALK, console) == held_by('1')  # a chat: no owner proof to ask
+    assert opened == []
+    assert push_as(pushed, {}, SHELL_WALK, console) is None
+    assert opened == [True]
+
+
+def test_push_gate_prints_the_refusal_and_exits_1(pushed, monkeypatch, capsys):
+    """The gate both pre-push routes call: walk and console read through role_identity, refusal -> stderr, exit 1."""
+    seat(pushed)
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: CODEX_WALK)
+    assert role_fence.push_gate(pushed, {}) == 1
+    assert capsys.readouterr().err.strip() == held_by('1')
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: CLAUDE_WALK)
+    assert role_fence.push_gate(pushed, CLAUDE_A) == 0
+    assert capsys.readouterr().err == ''
+
+
+def test_push_gate_refuses_any_error_and_names_its_class(pushed, monkeypatch, capsys):
+    """T5-M3: a fault inside the gate (here a code bug in project_db) refuses: UNREADABLE_LINE and the error's class
+    on stderr, never its message (it may hold a path or an identity value: D20)."""
+    def broken(cwd, timeout_s=5.0):
+        raise TypeError(f'bad value {SID_A}')
+    monkeypatch.setattr(identity, 'project_db', broken)
+    assert role_fence.push_gate(pushed, CLAUDE_A) == 1
+    said = capsys.readouterr().err
+    assert said.strip() == f'{role_fence.UNREADABLE_LINE}\nCause: TypeError.' and SID_A not in said

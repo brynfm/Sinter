@@ -20,7 +20,7 @@ import sessions_store as store
 from sessions_external import valid_name
 from sessions_files import _reading
 from sessions_land_run import (Prepared, Runner, Wording, _dirty, _git_line, _listed_at, _messages_checked, _rebase,
-                               _tested, _tip, read_names, run_tests)
+                               _tested, _tip, land_power, read_names, run_tests)
 from sessions_land_state import (NL, LandError, _discard, _retried, _text, common_dir, land_lock, read_record, run_git,
                                  write_whole)
 from sessions_outside import PI_BRANCH
@@ -173,6 +173,7 @@ def _landed(main: Path, common: Path, role: str, branch: str, commit: str, at: t
             raise LandError(1, MAIN_MOVED.format(head=head, now=moved[1]))
         if _dirty(main) != before:  # read before the pending write: its failure leaves no record (review M3)
             raise LandError(1, MAIN_CHANGED)
+        land_power(main, env)  # spec D7: again before the pending write; a seat moved during the tests refuses
         pending = record.pending = Pending(commit, tip, head, now.isoformat(timespec='seconds'))
         write_branch_record(common, role, record)
         line = _merged(main, common, (role, branch, target), record, pending, existed, before)

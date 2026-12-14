@@ -4,7 +4,6 @@ of sessions.py, one module per area."""
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import secrets
@@ -13,21 +12,21 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 
+import role_fence
 import role_identity as identity
 import sessions_claude_md as claude_md
 import sessions_role_store as roles
+from role_fence import FENCE_ENV, POWER_REFUSED, ROLE_POWERS, fence_hash  # one source: the push fence's stdlib module
 from role_identity import Caller
 from sessions_base import DATABASE, Refusal, config_root
 from sessions_directory import find_caller
 from sessions_files import _reading, _writing
+from sessions_store import Connection, classified
 
-ROLE_POWERS = {'coordinator': ('push', 'grant', 'queue', 'land', 'publish')}  # one place; docs name it
 AGENTS_LINE = ('Before acting for a project role run `python "$HOME/.claude/skills/sessions/sessions.py" role show '
                '<role>` (`$CLAUDE_CONFIG_DIR/skills/...` when set). Act for it only while it names you as holder. '
                'Otherwise read and discuss only. A worker sent for one job holds no role.')
 OWNER_ONLY = 'Only the user runs this; it asks them to type a code. Tell the user.'
-POWER_REFUSED = ('{role} is held by {member} ({harness}) since {time}. You may read and discuss only (role show {role}). '
-                 'Ask the user if you think you should hold it.')
 S1_LIMIT = 'grant, queue, day, Pi/AG board work and the external inbox need a Claude holder in S1-min'
 WORKER_REFUSED = 'workers carry no role; report to the holder'
 PI_AG_JOIN = 'Pi/Antigravity membership is a later job'
@@ -42,7 +41,6 @@ NOT_BUILT = 'role {verb} is not built yet'
 UNKNOWN_POWER = 'unknown power {power}: one of {powers}'
 NO_HOOK = 'push fence not installed: run `role hook`'
 CODEX_HOLDER = 'holder pushes with its token'
-FENCE_ENV = 'SINTER_ROLE_FENCE'  # a Codex holder's token by env (spec D2); never printed
 SEAT_CHANGES = ('claim', 'release', 'takeover')
 
 
@@ -76,39 +74,22 @@ def add_role_parser(commands: argparse._SubParsersAction) -> None:
     verbs.add_parser('hook')
 
 
-def fence_hash(token: str) -> str:
-    return hashlib.sha256(token.encode('utf-8')).hexdigest()
-
-
 def role_of(power: str) -> str:
-    found = [role for role, powers in ROLE_POWERS.items() if power in powers]
-    if not found:
-        raise Refusal(UNKNOWN_POWER.format(power=power, powers=', '.join(sorted({p for ps in ROLE_POWERS.values()
-                                                                                for p in ps}))))
-    return found[0]
+    """The role holding `power` (role_fence's table); an unknown power -> Refusal naming the known ones."""
+    try:
+        return role_fence.role_of(power)
+    except KeyError:
+        raise Refusal(UNKNOWN_POWER.format(power=power, powers=', '.join(sorted(
+            {known for held in ROLE_POWERS.values() for known in held})))) from None
 
 
-def _refused(role: str, seat: roles.Binding, conn: sqlite3.Connection) -> str:
-    holder = roles.member(conn, role, seat.holder) if seat.holder else None  # type: ignore[arg-type]
-    return POWER_REFUSED.format(role=role, member=seat.holder or 'nobody',
-                                harness=holder.harness if holder else 'vacant', time=seat.since)
-
-
-def role_check(power: str, caller: Caller, fence: str | None, conn: sqlite3.Connection,
+def role_check(power: str, caller: Caller, fence: str | None, conn: Connection,
                owner: Callable[[], bool]) -> str | None:
-    """Spec D7: None = allowed, else the refusal line. Owner proof asked last (it waits on the console)."""
-    role = role_of(power)
-    seat = roles.binding(conn, role)  # type: ignore[arg-type]
-    if seat is None:
-        return None
-    rows = {str(row) for row in caller.session_rows} if caller.how in ('env', 'bridge') else set()
-    if seat.holder is not None and seat.holder in rows:
-        return None
-    if fence and seat.fence_hash and secrets.compare_digest(fence_hash(fence), seat.fence_hash):
-        return None
-    if power == 'land' and rows and not any(roles.member(conn, role, row) for row in rows):  # type: ignore[arg-type]
-        return None
-    return None if owner() else _refused(role, seat, conn)
+    """Spec D7: None = allowed, else the refusal line. One rule for every power: role_fence.fence_rule (the push
+    fence's own), its sqlite errors as the store's. Owner proof asked last (it waits on the console)."""
+    role_of(power)  # an unknown power refused before any read
+    with classified(conn.path):
+        return role_fence.fence_rule(power, caller, fence, conn, owner)
 
 
 def _member_of(conn: sqlite3.Connection, role: str, caller: Caller, joined: bool = False) -> str | None:
@@ -127,7 +108,7 @@ def main_tree(folder: Path) -> Path | None:
         return None
     if db is None:
         return folder
-    return db.parents[len(DATABASE.parts) - 1] if isinstance(db, Path) else None
+    return identity.project_main(db) if isinstance(db, Path) else None
 
 
 def power_refusal(project: Path, power: str, env: Mapping[str, str], fence: str | None = None,

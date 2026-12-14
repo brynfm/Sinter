@@ -9,11 +9,13 @@ Exit 1 = findings (push refused), 0 = clean, 2 = anything failed (push refused: 
 file by absolute path: the skill moved -> file not found -> push refused until `mode autonomous` is run again.
 Three `git show` calls per pushed commit (diff, message, names), no timeout: a push of many commits takes its time; a git that hangs hangs
 the push (Ctrl+C stops it, refused). Stdlib plus its sibling privacy_scan (keys, line readings, URL form, the
-P15 list-read rule: one source; and what that imports): runs outside the skill's imports, from the pushing repo's
-root, its own folder first on the path. A list present but unreadable refuses the push (exit 2, the path named).
+P15 list-read rule: one source; and what that imports) and role_fence with role_identity (the role fence, j508 D7):
+runs outside the skill's imports, from the pushing repo's root, its own folder first on the path. A list present but
+unreadable refuses the push (exit 2, the path named).
 
 j277: `main` is a thin entry: privacy.json `mode` true -> privacy_hooks.pre_push; else this file's own scan
-(`run_today`), which also reads the user and project lists when present (P15) and scans ref names."""
+(`run_today`), which also reads the user and project lists when present (P15) and scans ref names. Each push runs
+the role fence once: privacy_hooks.pre_push on, here before run_today off."""
 from __future__ import annotations
 
 import os
@@ -22,6 +24,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import role_fence
 from outside_hook_privacy import read_config
 from privacy_scan import KEYS, ListsUnreadable, line_readings, load_lists, normalise_url, read_list
 
@@ -286,7 +289,10 @@ def main(argv: list[str]) -> int:
         lines = stdin_lines()
         if (read_config(root) or {}).get('mode', False) is not False:  # on, or not a bool: privacy_hooks decides
             import privacy_hooks  # only then: a copy of this file with its scan siblings alone runs mode off
-            return privacy_hooks.pre_push(root, remote, url, lines)
+            return privacy_hooks.pre_push(root, remote, url, lines)  # the role fence runs there
+        refused = role_fence.push_gate(root, os.environ)
+        if refused:
+            return refused
     except Exception as error:  # any failure refuses the push
         print(f'pre-push scan failed, push refused: {error}', file=sys.stderr)
         return 2
