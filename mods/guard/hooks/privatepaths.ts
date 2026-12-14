@@ -22,10 +22,11 @@
 // Linear (fix 1, I2): each folder's match states are worked out once (Spot), a word walks only its own names. Bounds
 // fail closed (TOO_MANY): folders summed per line, redirect files x folders, wildcard folders listed, glob work.
 // A name past 255 characters or a path past 32767 exists on no disk: unjudged.
+// A line holding a CR is judged again with every CR dropped (Git Bash drops them; j509).
 // Best effort (spec D3 Reach): a word built at run time (`$X/...`), a wildcard before the last name (`**`), a recursive
 // search, words in a heredoc body, an 8.3 name, a copy into a folder holding a guarded file pass.
 
-import { cmdName, resolvePath, type Command, type Parsed, type Shell } from './shell.ts'
+import { cmdName, parse, resolvePath, type Command, type Parsed, type Shell } from './shell.ts'
 import { WILDCARD } from './claudefiles.ts'
 import { redirectTargets, scanScript, scriptOf } from './privateredirects.ts'
 
@@ -583,9 +584,9 @@ const commandRefusal = (context: Context, cmd: Command, own: Spot | null, sessio
 }
 
 // Each redirect file (read or written, once) in every folder the line runs in.
-const redirectRefusal = (context: Context, parsed: Parsed, command: string, shell: Shell, spots: (Spot | null)[]) => {
+const redirectRefusal = (context: Context, commands: Command[], command: string, shell: Shell, spots: (Spot | null)[]) => {
   const found = redirectTargets(command, shell)
-  for (const cmd of parsed.commands) {
+  for (const cmd of commands) {
     const script = scriptOf(cmd)
     if (script !== null) scanScript(script.text, script.shell, found)
   }
@@ -609,6 +610,15 @@ const redirectRefusal = (context: Context, parsed: Parsed, command: string, shel
   return null
 }
 
+// j509 (CR): Git Bash drops every CR from its input; shell.ts reads one as a line break (`cat data/sal<CR>ary.xlsx`:
+// two commands). A line holding one is parsed again with them dropped, both judged (any shell: fail closed).
+const CR = String.fromCharCode(13)
+const commandsOf = (parsed: Parsed, command: string, shell: Shell): Command[] => {
+  if (!command.includes(CR)) return parsed.commands
+  const where = { cwd: parsed.fallbackDir, home: parsed.home }
+  return [...parsed.commands, ...parse(command.split(CR).join(''), shell, where).commands]
+}
+
 // G12's refusal for a parsed line, or null; `{ list }` when wildcards need folders listed (no `listings` given: a
 // folder missing from `listings` could not be listed). `command`: the raw line the parse read (redirect files).
 export function judgePrivatePaths(parsed: Parsed, command: string, paths: GuardPaths, options: Options & { listings: ReadonlyMap<string, Listing> }): string | null
@@ -629,14 +639,15 @@ export function judgePrivatePaths(parsed: Parsed, command: string, paths: GuardP
     globWork: 0,
   }
   try {
+    const commands = commandsOf(parsed, command, options.shell)
     const session = spotOf(context, parsed.fallbackDir)
-    const spots = parsed.commands.map(cmd => spotOf(context, cmd.dir))
-    for (const [at, cmd] of parsed.commands.entries()) {
+    const spots = commands.map(cmd => spotOf(context, cmd.dir))
+    for (const [at, cmd] of commands.entries()) {
       if (privacyVerb(cmd.argv)) continue
       const refusal = commandRefusal(context, cmd, spots[at], session)
       if (refusal) return refusal
     }
-    const refusal = redirectRefusal(context, parsed, command, options.shell, [session, ...spots])
+    const refusal = redirectRefusal(context, commands, command, options.shell, [session, ...spots])
     if (refusal) return refusal
   } catch (error) {
     if (error instanceof Refused) return error.reason

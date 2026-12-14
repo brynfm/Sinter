@@ -72,6 +72,18 @@ const unrefused = async ($: Caller, calls: (readonly [string, Call])[]): Promise
 const bash = (command: string): Call => ({ tool: 'Bash', command })
 const powershell = (command: string): Call => ({ tool: 'PowerShell', command })
 
+// Found by reading: Git Bash drops every CR from its input, so a CR inside a word is gone when the file opens.
+test('G12 j509 CR: a CR inside a word is dropped before the word is judged', async ($, on) => {
+  const { seen } = world(on)
+  const passed = await unrefused($, [
+    ['read', bash(`cat data/sal${CR}ary.xlsx`)],
+    ['written', bash(`cp x .claude/priv${CR}acy.json`)],
+    ['nested', bash(`bash -c "cat data/sal${CR}ary.xlsx"`)],
+  ])
+  expect(passed).toEqual([])
+  expect(seen).toEqual([])
+})
+
 // G4: bash copies a descriptor after `>&` only when the word is all digits (or `-` alone); any other word is a file.
 test('G12 j509 G4: `>&` before a word that is no descriptor writes that file', async ($, on) => {
   const { seen } = world(on)
