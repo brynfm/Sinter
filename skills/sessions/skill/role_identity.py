@@ -29,7 +29,8 @@ PS = '/bin/ps'  # full path, fixed env: a PATH `ps` could forge the chain
 PS_ENV = {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C', 'TZ': 'UTC'}
 PS_SECONDS = 0.8  # inside the 1 s identity budget
 PROC_ROOT = Path('/proc')  # Linux process files (tests point it at a temp folder)
-NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW: git from a windowless hook flashes no console
+# git from a windowless hook flashes no console; stdlib's constant (this module imports no sessions_base)
+NO_WINDOW: int = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 HARNESSES = ('claude', 'pi', 'antigravity', 'codex')
 # Pi's entry script as node's script argument (as sessions_strays.PI_CLI); Codex CLI's npm package in node's command
 PI_CLI = re.compile(r'pi-coding-agent[\\/]dist[\\/](?:[^\\/]+[\\/])*cli\.js\Z', re.IGNORECASE)
