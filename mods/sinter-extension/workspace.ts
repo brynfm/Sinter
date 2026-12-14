@@ -417,7 +417,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
       noteWatcher.onDidChange(recheckHandoffs)
       noteWatcher.onDidCreate(recheckHandoffs)
       noteWatcher.onDidDelete(recheckHandoffs)
-      if (view.visible || editor?.visible) void refresh()
+      if (view.visible) void refresh() // detach() closed the editor
       else readPacing.changed() // hidden: marks stale only
     }
     publish()
@@ -428,7 +428,8 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
       void v.window.showWarningMessage(message)
       return false
     }
-    if (pending || !status || readPacing.isStale()) await (pending || refresh()) // stale: changed while hidden
+    if (readPacing.isStale()) await refresh() // a change came while hidden, after any read in flight began
+    else if (pending || !status) await (pending || refresh())
     if (!status || pending || !current(folder)) {
       void v.window.showWarningMessage(failure || message)
       return false
@@ -621,6 +622,8 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
       return
     }
     if (msg.kind === 'roleHandoff' || msg.kind === 'rolePolicy') {
+      // A change dropped the role frame; this click fails, a read now (no gap) makes the next one work.
+      if (panel.visible && readPacing.waiting()) void refresh()
       void roles.review(input).then(ok => {
         if (!editor || !panelReady || !current(folder)) return
         // A different panel may have opened while the old review kept controls unavailable.

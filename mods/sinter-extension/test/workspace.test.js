@@ -1058,3 +1058,58 @@ test('closing the extension with a read waiting starts no read after', async () 
   await a.clock.advance(60000)
   assert.equal(a.reads,reads)
 })
+
+test('a command after a change seen while hidden during a read waits for a newer read', async () => {
+  const a=windowFixture()
+  await turn()
+  const first=deferred()
+  a.read=()=>first.promise
+  void a.run('refresh')
+  const reads=a.reads
+  a.show(false)
+  a.on.data.fire()
+  let tabsAtRead
+  a.read=()=>{tabsAtRead=a.tabs.length;return a.snapshot}
+  const command=a.run('board')
+  await turn()
+  first.resolve(a.snapshot)
+  await command
+  assert.equal(a.reads,reads+1)
+  assert.equal(tabsAtRead,0)
+  assert.equal(a.tabs.length,1)
+  a.done()
+})
+
+test('a change during a hidden read in flight is read once when shown', async () => {
+  const a=windowFixture(undefined,undefined,{hidden:true})
+  const first=deferred()
+  a.read=()=>first.promise
+  void a.run('refresh')
+  a.on.data.fire()
+  first.resolve(a.snapshot)
+  await turn()
+  a.read=undefined
+  const reads=a.reads
+  a.show(true)
+  await turn()
+  assert.equal(a.reads,reads+1)
+  await a.clock.advance(60000)
+  assert.equal(a.reads,reads+1)
+  a.done()
+})
+
+test('a role request after a database change inside the gap reads at once, so the next request works', async () => {
+  const a=await roleFixture()
+  await a.clock.advance(1000)
+  a.on.data.fire()
+  const reads=a.reads
+  await a.submit(a.intent())
+  assert.equal(a.reads,reads+1)
+  assert.equal(a.reviews.length,0)
+  await turn()
+  assert.ok(a.controls())
+  await a.submit(a.intent())
+  assert.equal(a.reviews.length,1)
+  assert.equal(a.calls.length,1)
+  a.done()
+})

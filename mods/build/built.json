@@ -66,7 +66,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -104,7 +104,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -142,7 +142,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -180,7 +180,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -218,7 +218,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -256,7 +256,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -294,7 +294,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -332,7 +332,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -370,7 +370,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -408,7 +408,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -446,7 +446,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -484,7 +484,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -522,7 +522,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -560,7 +560,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -598,7 +598,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -636,7 +636,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -674,7 +674,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -712,7 +712,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -750,7 +750,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -788,7 +788,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -826,7 +826,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -864,7 +864,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -902,7 +902,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -940,7 +940,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -978,12 +978,12 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
     "sinter-extension/workspace.js": {
-      "sha256": "3f5012112857dec83ec20f85834df928bb93323d4c7ce6269523b58441081f1b",
+      "sha256": "9a6e4a1ef79c75bd2a81e4714383f9dbe23b456383fb0713e9b0a8d0a1d570de",
       "inputs": {
         "build/build.mts": "fb704713e3c331bec7bb51c3a8184de8df397c87950d44528b89a9c03355ce11",
         "build/lib.mts": "5a0aad737f84e8b5a1cd1fa087f57882581e9703258fd75b19ce0216f2787f6a",
@@ -1016,7 +1016,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     },
@@ -1054,7 +1054,7 @@
         "sinter-extension/tsconfig.json": "de68f73798268dbcf0525499ad00fccdcabe4781ff59cb0f2ec81012961a20f9",
         "sinter-extension/viewPlaces.ts": "a8eafb76ccaddda2b25d4a2c3622fca4eb09602890ad8b014cd1663ef051a3ff",
         "sinter-extension/waiting.ts": "2fe307af45c4d6517e9f9e37f925c2ce9391d538e8213b39158fb781e81347f7",
-        "sinter-extension/workspace.ts": "ef092703c4d5f06921d77164d032cda16eb602aeccd318d301eba2f610aad159",
+        "sinter-extension/workspace.ts": "c12286bee9a03ee0728021c32ee601fdea1ddafaf8c56f714a33f48a818d46b7",
         "sinter-extension/workspaceRuntime.ts": "2895a058fad020f9dae3b98d0a3209588e19aa0a12b7abd95313e8c246ad886e"
       }
     }
