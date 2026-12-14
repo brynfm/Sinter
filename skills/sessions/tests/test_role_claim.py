@@ -213,18 +213,25 @@ def test_grant_and_day_refused_for_inherited_env_worker_allowed_for_holder(tmp_p
 
 
 def test_stale_codex_chat_cannot_join_take_over_or_claim(folder, tmp_path, monkeypatch, capsys):
+    """T7 (b, c, d, f, h, j): each command's own output names the check that refused it (T4-M2: `role show` alone
+    names the Claude holder)."""
     seat(folder, holder='1')
+    held = holder(folder)
     monkeypatch.setattr(identity, 'read_walk', lambda pid=None: CODEX_WALK)
-    assert run(tmp_path, 'join', 'coordinator', '--harness', 'codex', '--label', 'c', sid=None) == 1  # owner proof
-    assert run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', '1', sid=None) == 1  # owner proof
-    assert run(tmp_path, 'check', 'push', sid=None, extra={role.FENCE_ENV: '1@1'}) == 1  # display form: no token
-    assert claim(tmp_path, None) == 1  # not a Claude member
-    assert run(tmp_path, 'show', 'coordinator', sid=None) == 0
-    out = capsys.readouterr().out
-    assert out.count(role.OWNER_ONLY) == 2 and 'held by 1 (claude)' in out
+
+    def said(code, *argv, **named):
+        assert run(tmp_path, *argv, sid=None, **named) == code
+        return capsys.readouterr().out.strip()
+    assert said(1, 'join', 'coordinator', '--harness', 'codex', '--label', 'c') == role.OWNER_ONLY  # owner proof
+    assert said(1, 'claim', 'coordinator', '--takeover', '--to', '1') == role.OWNER_ONLY  # owner proof
+    refused = role.POWER_REFUSED.format(role='coordinator', member='1', harness='claude', time=held.since)
+    assert said(1, 'check', 'push', extra={role.FENCE_ENV: '1@1'}) == refused  # display form, no token: role check
+    assert said(1, 'claim', 'coordinator', '--because', 'x') == seat_mod.NOT_CLAUDE_MEMBER.format(role='coordinator')
+    shown = said(0, 'show', 'coordinator').splitlines()
+    assert shown[0] == f'coordinator: held by 1 (claude) since {held.since}, revision 1'
     monkeypatch.setattr(identity, 'read_walk', lambda pid=None: [identity.Proc(10, 1, 'pwsh.exe', 5, '')])
-    assert run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', '1', sid=None) == 1  # console None
-    assert holder(folder).revision == 1
+    assert said(1, 'claim', 'coordinator', '--takeover', '--to', '1') == role.OWNER_ONLY  # console None
+    assert holder(folder) == held
 
 
 def holder_c(tmp_path, monkeypatch, walk=CLAUDE_WALK, record=True):
