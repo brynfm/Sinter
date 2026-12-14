@@ -26,7 +26,7 @@ import sessions_store as store  # beside this script: the project's sessions dat
 import sessions_triage  # beside this script: each session triages its own list (j478 T)
 from sessions_base import (
     _age, _clock, EVENTS_DIR, FILES_DIR, JOB_ACTIONS, JOB_HANDLE, KEPT_NOTE, KEPT_QUIET_DAYS, _line, MERGE_NOTE,
-    _cut_text, _one_line,
+    CUT_REST, _cut_text, _one_line,
     ORIGIN_WORDS, process_state, _queue_items, Queued, Record, Refusal, ROLE_UNREADABLE, _stamp,
     State, TEMP_MAX_AGE, _trim_job)
 from sessions_files import (
@@ -199,7 +199,7 @@ def _queue_for_peer(root: Path, env: Mapping[str, str], now: datetime, caller: C
             _unlink_text_file_once_saved(Path(text_file))
         return 0
     line, text = _trim_job(filing.label.title, text)
-    text = _cut_text(text, "the rest is in the sender's conversation")
+    text = _cut_text(text, CUT_REST)
     with _writing(caller.root) as conn:
         number = store.queue_work(conn, key, who.name, _own_key(conn, caller, mine), caller.session_id, sender_name,
                                   line, text, _stamp(now))

@@ -222,18 +222,18 @@ Note object:
 | `id` | int | | Never reused. |
 | `handle` | text | `n<id>` | |
 | `owner` | text or null | | The receiving session's stored name. |
-| `job` | int or null | | The job it is a note on; null when none or a job the export leaves out. |
+| `job` | int or null | | The job it is a note on; null when none or a job hidden from every export (uncleared outside work). |
 | `origin` | text | `queued`, `handover`, `notice` | How it arrived. |
 | `sender` | text or null | | The sender's stored name, else the name kept on the note; null when neither. |
 | `reason` | text | `label`, `into j<id>`, `relabelled`, `copy of j<id>`, `notice` | Why it is a note. |
 | `created_at` | stamp or null | | |
 | `read_at` | stamp or null | | Null = unread. |
 | `read_by` | text or null | | The reading session's stored name. |
-| `promoted` | int or null | | The job made from it. |
+| `promoted` | int or null | | The job made from it; null when none or a hidden job, as `job`. |
 | `title` | text | | Text only. |
 | `text` | text | | Text only. |
 
-Link object (a row naming a job the export leaves out is left out):
+Link object (a row naming a job hidden from every export, uncleared outside work, is left out; filters drop none):
 
 | Key | Type | Values | Meaning |
 |---|---|---|---|
@@ -252,6 +252,7 @@ Refused object:
 | `sender` | text or null | | The sender's stored name, else the name kept on the row; null when neither. |
 | `at` | stamp or null | | |
 | `resent` | int or null | | The job or note id a matching labelled resend filed; null = not resent. |
+| `resent_kind` | text or null | `job`, `note` | Which `resent` is: job and note ids overlap. Null = not resent. |
 | `title` | text | | Text only. |
 | `text` | text | | Text only. |
 
@@ -260,8 +261,9 @@ Refused object:
 - Stamps are UTC `YYYY-MM-DDTHH:MM:SSZ`. A stored stamp that is empty or malformed prints null. Dates (`start`, `due`)
   are local `YYYY-MM-DD`.
 - A null stamp never matches `--since`.
-- Names (`lead`, `owner`, `name`, `target`, `party`) are the stored name or null. A stored name that is only the
-  start of the session's id counts as none. No session or conversation ids are exported.
+- Names (`lead`, `owner`, `name`, `target`, `party`, `read_by`, `by`) are the stored name or null. A `sender` is the
+  stored name, else the name kept on the record, else null. A stored or kept name that is only the start of the
+  session's id counts as none. No session or conversation ids are exported.
 - Text only keys (`due_why`, `docs`, `change`, `text`, `note`, `doing`, `stuck`, `wait`; a note's and a refused
   row's `title`) appear only with
   `--with-text`, at the end of their object. All of them are cleaned: line breaks normalised; characters that could

@@ -44,7 +44,7 @@ MERGED_SESSION_KEYS = ['name', 'target', 'merge_id']
 NOTE_KEYS = ['id', 'handle', 'owner', 'job', 'origin', 'sender', 'reason', 'created_at', 'read_at', 'read_by',
              'promoted']  # j478 schema 21
 LINK_KEYS = ['job', 'other', 'kind', 'at', 'by']
-REFUSED_KEYS = ['id', 'target', 'sender', 'at', 'resent']
+REFUSED_KEYS = ['id', 'target', 'sender', 'at', 'resent', 'resent_kind']  # resent_kind: ledger M-T5-2
 TITLE_TEXT_KEYS = ['title', 'text']  # notes' and refused rows' text keys: as a job's text, --with-text only
 
 NULL = type(None)
@@ -450,8 +450,8 @@ def test_export_carries_notes_links_and_refused(tmp_path, capsys):
          'reason': 'label', 'created_at': FILED_AT, 'read_at': None, 'read_by': None, 'promoted': None}]
     assert found['job_links'] == [{'job': 2, 'other': 1, 'kind': 'folds', 'at': FILED_AT, 'by': 'Gun crew'}]
     assert found['refused'] == [
-        {'id': resent, 'target': 'Gun crew', 'sender': 'Fleet', 'at': READ_AT, 'resent': 2},
-        {'id': anonymous, 'target': 'Gun crew', 'sender': None, 'at': READ_AT, 'resent': None}]
+        {'id': resent, 'target': 'Gun crew', 'sender': 'Fleet', 'at': READ_AT, 'resent': 2, 'resent_kind': 'job'},
+        {'id': anonymous, 'target': 'Gun crew', 'sender': None, 'at': READ_AT, 'resent': None, 'resent_kind': None}]
     assert [list(item) for item in found['notes']] == [NOTE_KEYS] * 2
     assert [list(item) for item in found['refused']] == [REFUSED_KEYS] * 2
     assert [list(item) for item in found['job_links']] == [LINK_KEYS]

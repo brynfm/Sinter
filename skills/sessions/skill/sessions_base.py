@@ -148,6 +148,7 @@ AGREEMENT_MARK = re.compile(r'^<!-- /sessions agreement for: (.+?) -->$', re.MUL
 NOTE_MAX = 300
 LINE_MAX = 200
 TEXT_MAX = 8000
+CUT_REST = "the rest is in the sender's conversation"  # _cut_text's `rest` for a queued job's or a note's text
 STATUS_NEXT_MAX = 5
 FORMER_IDS_MAX = 10  # the ids a conversation had before /clear (or adopted) that its session file remembers
 NO_DAY_STARTS_MAX = 5  # starts kept while no day is on file: no new day would ever clear them

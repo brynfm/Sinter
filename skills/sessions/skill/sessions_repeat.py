@@ -71,7 +71,8 @@ def clear_repeat(conn: store.Connection, job: int, stamp: str, by: int) -> list[
         raise Refusal(f'j{job} is not flagged as a possible repeat: nothing to clear.')
     for other in earlier:
         notes_store.add_link(conn, job, other, 'not_repeat', stamp, by)
-        store._history(conn, job, found['stage'], stamp, 'session', f'not a repeat of j{other}')
+        with store.classified(conn.path):  # a busy or read-only database: the store's error, as its neighbours'
+            store._history(conn, job, found['stage'], stamp, 'session', f'not a repeat of j{other}')
     return earlier
 
 

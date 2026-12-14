@@ -330,3 +330,18 @@ def test_the_old_name_is_removed_only_when_it_holds_our_marker(tmp_path, capsys,
     assert set(data) == set(sessions_export.EXPORT_KEYS)
     (folder / 'oldname-export.json').write_text(json.dumps(data), encoding='utf-8')
     assert sessions_export.remove_old_snapshot(folder) is True and not (folder / 'oldname-export.json').exists()
+
+
+def test_an_older_v2_snapshot_without_the_schema_21_keys_is_ours(tmp_path, monkeypatch):
+    # Ledger M-T2-4: a snapshot written before notes, job_links and refused joined version 2 is still removed
+    monkeypatch.setattr(sessions_export, 'OLD_SNAPSHOT_NAME', 'oldname-export.json')
+    folder = tmp_path / 'out'
+    folder.mkdir()
+    data = sessions_export.export_data(None, NOW, None, None, False)
+    older = {key: value for key, value in data.items() if key not in ('notes', 'job_links', 'refused')}
+    for missing in ('jobs', 'schema_version'):  # an outside file lacking an older key stays
+        (folder / 'oldname-export.json').write_text(json.dumps({key: value for key, value in older.items()
+                                                                if key != missing}), encoding='utf-8')
+        assert sessions_export.remove_old_snapshot(folder) is False
+    (folder / 'oldname-export.json').write_text(json.dumps(older), encoding='utf-8')
+    assert sessions_export.remove_old_snapshot(folder) is True and not (folder / 'oldname-export.json').exists()
