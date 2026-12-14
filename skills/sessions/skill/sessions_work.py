@@ -63,7 +63,8 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     spec 2026-10-17: `_queue_for_peer`). Every filing is labelled (j478 P1: --work, --note, --into jN, or the
     title's first word): a note reserves no queue id."""
     labels = {'work': work, 'note': note, 'into': into}
-    if drop is not None and (job is not None or text_file is not None or text is not None):
+    if drop is not None and (job is not None or text_file is not None or text is not None or work or note
+                             or into is not None):  # a label flag too: never silently ignored (ledger M-T5-4)
         raise Refusal('--drop takes nothing else: drop an item, or queue one.')
     if (text_file is not None or text is not None) and job is None:
         raise Refusal('--text and --text-file need --job: the job in one line, the text for the rest.')

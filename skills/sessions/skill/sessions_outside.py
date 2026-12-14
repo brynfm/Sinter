@@ -513,7 +513,9 @@ def run_status(caller: OutsideCaller, now: datetime, doing: str | None, stuck: s
     stuck_line = _status_line('--stuck', stuck) if stuck is not None else None
     stamp = _stamp(now)
     with _writing(caller.project) as conn:
-        payloads = store.read_sessions(conn)  # read back whole: a stale backlog skips jobs closed since (spec W)
+        # Read whole in this write transaction: the own payload goes back whole with only its status changed, so
+        # nothing another writer set is lost; _stuck_on reads the other rows
+        payloads = store.read_sessions(conn)
         own = _own_payload(payloads, caller.row_id) or _payload(None, caller.row_id)
         status = own.get('status') or {'doing': '', 'next': [], 'stuck': '', 'at': ''}
         if stuck_line is None:

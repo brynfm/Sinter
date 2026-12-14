@@ -111,7 +111,7 @@ def queue(root, session, job=None, text=None, drop=None, sid=SID_C, pid=102):
         path.write_text(text, encoding='utf-8')
         text_file = str(path)
     return sessions.run_queue(root, me(root, sid=sid, pid=pid), NOW, session, job=job, text_file=text_file,
-                              drop=drop, state_of=alive, work=True)
+                              drop=drop, state_of=alive, work=job is not None)
 
 
 def held(root):
