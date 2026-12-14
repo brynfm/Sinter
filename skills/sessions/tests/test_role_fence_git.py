@@ -28,7 +28,7 @@ from land_helpers import NL, commit, edit, git_ok, land_stays_in_tmp, lane_repo
 from sessions_base import EXCLUDES
 from sessions_files import _writing
 from test_pi_land import Rig
-from test_role_commands import CLAUDE_WALK, SHELL_WALK, Console, move, seat
+from test_role_commands import CLAUDE_WALK, SHELL_WALK, Console, move, never_opened, seat
 
 CODEX_WALK = [identity.Proc(10, 1, 'codex.exe', 5, '')]  # as test_role_claim's: a Codex chat, no harness above
 IGNORED = ('.claude/session-roles/', '.claude/worktrees/', 'temp/')  # as test_land_branch's .gitignore
@@ -269,10 +269,6 @@ def test_former_codex_holder_old_token_refused_on_push_and_land(tmp_path, monkey
 
 
 # -- push ------------------------------------------------------------------------------------------------------------
-
-
-def never_opened():
-    raise AssertionError('the console was opened')
 
 
 def git(cwd, *args, env=None):

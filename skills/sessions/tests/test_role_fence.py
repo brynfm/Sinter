@@ -27,7 +27,7 @@ from sessions_base import DATABASE, Refusal
 from sessions_files import _writing
 from test_day_roll import PLUS_TWO, ROLL, setting as day_setting
 from test_role_claim import CODEX_WALK, add_guns, holder_c
-from test_role_commands import CLAUDE_WALK, SHELL_WALK, UNDER_CLAUDE, Console, log_rows, move, seat
+from test_role_commands import CLAUDE_WALK, SHELL_WALK, UNDER_CLAUDE, Console, log_rows, move, never_opened, seat
 
 
 def git_silent(monkeypatch):
@@ -197,10 +197,6 @@ def pushed(tmp_path, monkeypatch):
     return found
 
 
-def never_opened():
-    raise AssertionError('the console was opened')
-
-
 def push_as(folder, env, walk, console=never_opened):
     return role_fence.push_refusal(folder, env, walk, console)
 
@@ -312,15 +308,19 @@ def test_prepush_waits_for_writer_holding_lock_two_seconds(pushed):
     assert said == held_by('2', MOVED) and waited >= 1.5
 
 
-RULES = commands.test_role_check_rule_table.pytestmark[0].args[1]  # Task 3's role_check rule table
+VACANT = 'released'  # moved_to: the seat released (binding kept, no holder)
+PARITY_RULES = [*commands.RULE_TABLE,  # Task 3's table, plus fence_rule's land and vacant branches
+                ('registered non-member lands', identity.Caller('claude', 'env', (3,), True), None, 'land', False, None,
+                 True),
+                ('vacant seat', commands.HOLDER, None, 'publish', False, VACANT, False)]
 
 
-@pytest.mark.parametrize('name, caller, fence, power, owner, moved_to, allowed', RULES)
+@pytest.mark.parametrize(commands.RULE_COLUMNS, PARITY_RULES)
 def test_fence_rule_matches_role_check(pushed, name, caller, fence, power, owner, moved_to, allowed):
-    """Spec test six: the stdlib twin gives role_check's answers, refusal text included."""
+    """Spec test six: the push fence's plain read gives role_check's answers, refusal text included."""
     seat(pushed, fence='tok-new', member_rows=((1, 'claude'), (2, 'claude')))
     if moved_to:
-        move(pushed, moved_to)
+        move(pushed, None if moved_to == VACANT else moved_to)
     with _writing(pushed) as conn:
         expected = role.role_check(power, caller, fence, conn, lambda: owner)
     with closing(sqlite3.connect(f'{(pushed / DATABASE).as_uri()}?mode=ro', uri=True)) as conn:

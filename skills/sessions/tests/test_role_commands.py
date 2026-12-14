@@ -40,6 +40,11 @@ class Console:
         return code if self.right else 'NOPE'
 
 
+def never_opened():
+    """A console factory for a call that must never ask the owner (a holder's, a token's, a chat's)."""
+    raise AssertionError('the console was opened')
+
+
 @pytest.fixture
 def folder(tmp_path, monkeypatch):
     found = project(tmp_path)
@@ -105,9 +110,8 @@ def git(folder, *argv):
 HOLDER = identity.Caller('claude', 'env', (1,), True)
 OTHER = identity.Caller('claude', 'env', (2,), True)
 ANON = identity.Caller('codex', 'anonymous', (), True)
-
-
-@pytest.mark.parametrize('name, caller, fence, power, owner, moved_to, allowed', [
+RULE_COLUMNS = 'name, caller, fence, power, owner, moved_to, allowed'
+RULE_TABLE = [  # members 1 and 2, 1 holds with token 'tok-new'; moved_to: the seat moved there first
     ('holder', HOLDER, None, 'publish', False, None, True),
     ('current token', ANON, 'tok-new', 'publish', False, None, True),
     ('owner proof', ANON, None, 'push', True, None, True),
@@ -116,7 +120,10 @@ ANON = identity.Caller('codex', 'anonymous', (), True)
     ('display form', ANON, '1@1', 'publish', False, None, False),
     ('old token', ANON, 'tok-old', 'publish', False, None, False),
     ('anonymous no token', ANON, None, 'land', False, None, False),
-    ('worker with holder rows', identity.Caller('codex', 'worker', (1,), True), None, 'grant', False, None, False)])
+    ('worker with holder rows', identity.Caller('codex', 'worker', (1,), True), None, 'grant', False, None, False)]
+
+
+@pytest.mark.parametrize(RULE_COLUMNS, RULE_TABLE)
 def test_role_check_rule_table(folder, name, caller, fence, power, owner, moved_to, allowed):
     seat(folder, fence='tok-new', member_rows=((1, 'claude'), (2, 'claude')))
     if moved_to:
