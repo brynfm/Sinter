@@ -150,6 +150,110 @@ def test_walk_stops_at_chain_hops_max():
     assert identity.walk_from(10, {}.get) == []
 
 
+REAL_READ_WALK = identity.read_walk  # taken before conftest swaps it; called only with _walk_here faked
+
+
+def test_read_walk_unreadable_is_none(monkeypatch):
+    def denied(start):
+        raise identity.WalkUnreadable('denied')
+    monkeypatch.setattr(identity, '_walk_here', denied)
+    assert REAL_READ_WALK(10) is None
+    monkeypatch.setattr(identity, '_walk_here', lambda start: [proc(start, 1, 'python.exe', 5)])
+    assert [row.pid for row in REAL_READ_WALK(10)] == [10]
+
+
+CODEX_UNDER_CLAUDE = {10: (11, 'python.exe'), 11: (12, 'codex.exe'), 12: (13, 'bash.exe'), 13: (0, 'claude.exe')}
+
+
+def _windows(monkeypatch, table, unopenable=()):
+    """A Toolhelp snapshot `table` (pid -> (parent, exe)); pids in `unopenable` refuse OpenProcess."""
+    monkeypatch.setattr(identity, '_windows_table', lambda: dict(table))
+    monkeypatch.setattr(identity, '_windows_process',
+                        lambda pid, need_command: None if pid in unopenable else (1000 - pid, ''))
+
+
+def test_windows_listed_parent_unopenable_makes_walk_unreadable(monkeypatch):
+    # T2-I1: codex.exe in the snapshot, OpenProcess denied (another account, a service): never dropped from the walk
+    _windows(monkeypatch, CODEX_UNDER_CLAUDE, unopenable={11})
+    with pytest.raises(identity.WalkUnreadable):
+        identity.walk_from(10, identity._windows_hop())
+
+
+def test_windows_parent_gone_from_snapshot_ends_walk(monkeypatch):
+    _windows(monkeypatch, {10: (11, 'python.exe'), 12: (0, 'claude.exe')})  # 11 exited: a detached start
+    assert [row.name for row in identity.walk_from(10, identity._windows_hop())] == ['python.exe']
+    _windows(monkeypatch, CODEX_UNDER_CLAUDE)
+    assert identity.nearest_harness(identity.walk_from(10, identity._windows_hop())) == 'codex'
+
+
+def _proc_files(root, rows, ns_pids=(10,)):
+    """Fake /proc under `root`: rows pid -> (ppid, comm, starttime); self/status NSpid = `ns_pids` (one per level)."""
+    for pid, (ppid, comm, start) in rows.items():
+        (root / str(pid)).mkdir(parents=True)
+        fields = ['S', str(ppid), *['0'] * 17, str(start)]  # stat fields 3..22: state, ppid, ..., starttime
+        (root / str(pid) / 'stat').write_text(f'{pid} ({comm}) ' + ' '.join(fields), encoding='utf-8')
+    (root / 'self').mkdir(exist_ok=True)
+    (root / 'self' / 'status').write_text('Name:\tpython3\nNSpid:\t' + '\t'.join(map(str, ns_pids)) + '\n',
+                                          encoding='utf-8')
+
+
+def test_linux_parent_unreadable_makes_walk_unreadable(tmp_path, monkeypatch):
+    # T2-I1: an orphan is re-parented, so a parent whose /proc files fail to read is unreadable, never "gone"
+    _proc_files(tmp_path, {10: (11, 'python3', 500)})
+    monkeypatch.setattr(identity, 'PROC_ROOT', tmp_path)
+    with pytest.raises(identity.WalkUnreadable):
+        identity._linux_walk(10)
+
+
+def test_linux_walk_ending_at_nested_namespace_root_is_unreadable(tmp_path, monkeypatch):
+    # T2-M1 (as j260 chain_state): in a sandbox's pid namespace the walk ends at its pid 1, the real parent unseen
+    rows = {10: (11, 'python3', 500), 11: (1, 'bash', 400), 1: (0, 'bwrap', 300)}
+    _proc_files(tmp_path, rows, ns_pids=(4242, 10))
+    monkeypatch.setattr(identity, 'PROC_ROOT', tmp_path)
+    with pytest.raises(identity.WalkUnreadable):
+        identity._linux_walk(10)
+    (tmp_path / 'self' / 'status').write_text('NSpid:\t10\n', encoding='utf-8')  # the root namespace: init ends it
+    assert [row.pid for row in identity._linux_walk(10)] == [10, 11, 1]
+
+
+def _ps_line(pid, parent, comm, epoch=1_797_242_400):
+    return f'{pid:>6} {parent:>6} {time.strftime(identity.LSTART_FORMAT, time.gmtime(epoch))} {comm}'
+
+
+def _ps(monkeypatch, lines, step=0.0, now=None):
+    """Fake /bin/ps: `ps -A` prints `lines`, `ps -o args=` a plain node command; each call moves `now` by `step`."""
+    calls = []
+
+    def run(command, **kwargs):
+        calls.append((command, kwargs['timeout']))
+        if now is not None:
+            now[0] += step
+        text = '\n'.join(lines) if '-A' in command else 'node /srv/app/server.js\n'
+        return subprocess.CompletedProcess(command, 0, text, '')
+    monkeypatch.setattr(identity.subprocess, 'run', run)
+    return calls
+
+
+def test_macos_parent_missing_from_ps_makes_walk_unreadable(monkeypatch):
+    # T2-I1: one `ps -A` table lists every process: a parent missing from it (or its row unparsed) is unreadable
+    _ps(monkeypatch, [_ps_line(10, 11, '/usr/bin/python3')])
+    with pytest.raises(identity.WalkUnreadable):
+        identity._ps_walk(10)
+
+
+def test_macos_walk_shares_one_deadline(monkeypatch):
+    # T2-M2: ps -A then one args read per node row: one deadline for all, never PS_SECONDS each
+    lines = [_ps_line(10, 11, '/usr/bin/python3'), _ps_line(11, 12, 'node'), _ps_line(12, 13, 'node'),
+             _ps_line(13, 1, 'node'), _ps_line(1, 0, '/sbin/launchd')]
+    now = [0.0]
+    calls = _ps(monkeypatch, lines, step=0.3, now=now)
+    with pytest.raises(identity.WalkUnreadable):
+        identity._ps_walk(10, clock=lambda: now[0])
+    assert [round(seconds, 6) for _, seconds in calls] == [0.8, 0.5, 0.2]  # each call gets what is left
+    _ps(monkeypatch, lines)  # a quick ps: the whole walk fits
+    assert [row.pid for row in identity._ps_walk(10)] == [10, 11, 12, 13, 1]
+
+
 # -- Claude identity: env and the /clear bridge (T10) ----------------------------------------------------------------
 
 def test_env_identity_from_conversation_and_former_ids(conn, tmp_path):
@@ -162,10 +266,19 @@ def test_env_identity_from_conversation_and_former_ids(conn, tmp_path):
         assert found == identity.Caller(harness='claude', how='env', session_rows=(row,), walk_readable=True)
 
 
-def test_walk_unreadable_keeps_env_identity(conn, tmp_path):
+@pytest.mark.parametrize('walk', [chain('python.exe', 'git.exe'), None], ids=['no harness in walk', 'unreadable'])
+def test_env_identity_needs_claude_nearest_in_readable_walk(conn, tmp_path, walk):
+    # T2-I3: a detached retry (parent gone) or an unreadable walk carries the holder's env: anonymous, never 'env'
     session(conn, 7, SID_A)
-    found = identity.resolve(env_of(tmp_path, CLAUDE_CODE_SESSION_ID=SID_A), tmp_path, None, conn)
-    assert found == identity.Caller(harness='claude', how='env', session_rows=(7,), walk_readable=False)
+    found = identity.resolve(env_of(tmp_path, CLAUDE_CODE_SESSION_ID=SID_A), tmp_path, walk, conn)
+    assert found == identity.Caller(harness=None, how='anonymous', session_rows=(), walk_readable=walk is not None)
+
+
+def test_clear_bridge_refused_without_claude_marker_in_walk(conn, tmp_path):
+    # T2-I3: the member's pid in the walk but no Claude Code marker there: no bridge
+    walk = chain('python.exe', 'bash.exe', top=proc(CLAUDE_PID, 1, 'node.exe', CLAUDE_START))
+    found = identity.resolve(_bridge_case(conn, tmp_path), tmp_path, walk, conn)
+    assert (found.how, found.session_rows) == ('anonymous', ())
 
 
 def _bridge_case(conn, tmp_path):
@@ -270,6 +383,71 @@ def test_owner_at_console_false(case, asks):
     assert bool(console.asked) is asks
 
 
+class RawTtyFile:
+    def __init__(self):
+        self.written = []
+
+    def write(self, text):
+        self.written.append(text)
+
+    def flush(self):
+        pass
+
+    def readline(self):
+        raise AssertionError('readline waits for a newline: a raw tty never sends one, the hook hangs')
+
+
+class RawTty(identity._TtyConsole):
+    """/dev/tty a TUI left raw (no line discipline): keys arrive as typed, Enter is '\\r'."""
+
+    def __init__(self, chunks):
+        super().__init__(RawTtyFile())
+        self.chunks = list(chunks)
+
+    def _flush_input(self):
+        pass
+
+    def _wait(self, seconds):
+        if self.chunks:
+            return True
+        time.sleep(min(seconds, 0.01))
+        return False
+
+    def _read(self):
+        return self.chunks.pop(0)
+
+
+@pytest.mark.parametrize('chunks, expected', [(['A', 'B'], None), (['A', 'b', 'C', 'D', '\r'], 'AbCD'),
+                                              (['ABCD\n'], 'ABCD'), (['AB', 'X', '\x7f', 'CD\r', 'EF'], 'ABCD'),
+                                              (['AB', '\x03', 'CD\r'], None)])
+def test_tty_console_reads_under_the_deadline(chunks, expected):
+    # T2-M5: keys read as they come under the deadline; no Enter in time -> None, never a wait past it
+    began = time.monotonic()
+    assert RawTty(chunks).ask('Type ABCD to go:', 0.3) == expected
+    assert time.monotonic() - began < 2
+
+
+def _conftest(request):
+    here = Path(__file__).with_name('conftest.py').resolve()
+    return next(plugin for plugin in request.config.pluginmanager.get_plugins()
+                if getattr(plugin, '__file__', None) and Path(plugin.__file__).resolve() == here)
+
+
+def test_confinement_reaches_every_sessions_test(request):
+    # T2-I2: grant/queue/day/land tests reach role checks: the real walk and console raise there too; the env scrub
+    # stays on test_role_*.py
+    with pytest.MonkeyPatch.context() as inner:
+        inner.setattr(identity, 'read_walk', lambda pid=None: 'the real walk')
+        inner.setattr(identity, 'open_console', lambda: 'the real console')
+        inner.setenv('CLAUDE_CODE_SESSION_ID', SID_A)
+        _conftest(request).confine_role_identity(inner, Path('test_day.py'))
+        with pytest.raises(AssertionError, match='read_walk'):
+            identity.read_walk()
+        with pytest.raises(AssertionError, match='open_console'):
+            identity.open_console()
+        assert os.environ['CLAUDE_CODE_SESSION_ID'] == SID_A
+
+
 def test_owner_prompt_names_no_bypass():
     for word in ('--no-verify', 'SINTER_ROLE_FENCE', 'terminal'):
         assert word not in identity.OWNER_PROMPT
@@ -296,11 +474,32 @@ def test_project_db_from_worktree_points_at_main_tree(tmp_path, privacy_git):
     assert identity.project_db(tmp_path / 'plain') is None
 
 
-def test_project_db_none_when_git_times_out(tmp_path, monkeypatch):
-    def slow(*args, **kwargs):
-        raise subprocess.TimeoutExpired(args[0], kwargs.get('timeout'))
-    monkeypatch.setattr(identity.subprocess, 'run', slow)
-    assert identity.project_db(tmp_path, timeout_s=0.1) is None
+@pytest.mark.parametrize('case', ['times out', 'missing', 'refuses the repo', 'says nothing'])
+def test_project_db_raises_when_git_cannot_tell(tmp_path, monkeypatch, case):
+    # T2-M4: a failed git is no "not a repo": the fence must refuse on it, never read it as "no db, allow"
+    def run(command, **kwargs):
+        if case == 'times out':
+            raise subprocess.TimeoutExpired(command, kwargs.get('timeout'))
+        if case == 'missing':
+            raise FileNotFoundError('git')
+        if case == 'refuses the repo':
+            return subprocess.CompletedProcess(command, 128, '', "fatal: detected dubious ownership in repository\n")
+        return subprocess.CompletedProcess(command, 0, '\n', '')
+    monkeypatch.setattr(identity.subprocess, 'run', run)
+    with pytest.raises(identity.ProjectUnknown):
+        identity.project_db(tmp_path, timeout_s=0.1)
+
+
+def test_project_db_none_only_when_git_says_not_a_repo(tmp_path, monkeypatch):
+    seen = []
+
+    def run(command, **kwargs):
+        seen.append(kwargs.get('env') or {})
+        return subprocess.CompletedProcess(command, 128, '', 'fatal: not a git repository (or any of the parent '
+                                                             'directories): .git\n')
+    monkeypatch.setattr(identity.subprocess, 'run', run)
+    assert identity.project_db(tmp_path) is None
+    assert seen[0].get('LC_ALL') == 'C'  # git's own words, never a translation the check misses
 
 
 # -- budget (T8) -----------------------------------------------------------------------------------------------------

@@ -151,19 +151,24 @@ ROLE_SCRUB_NAMES = ('CLAUDE_PID', 'PI_SESSION_ID', 'PI_CODING_AGENT', 'AI_AGENT'
 ROLE_SCRUB_KEEP = ('CLAUDE_CONFIG_DIR', 'SINTER_PI_STATE')  # temp roots set above: deleting one reads the real home
 
 
-@pytest.fixture(autouse=True)
-def role_identity_scrubbed(request, monkeypatch, privacy_roots, pi_state_in_the_temp_folder):
-    """j508 (spec D9), test_role_*.py only: no caller identity leaks in from the session running the tests (Claude
-    Code's, Pi's and Antigravity's env marks, a fence token), the temp roots kept; the process walk and the console
-    raise unless the test sets its own."""
-    if not request.path.name.startswith('test_role_'):
+def confine_role_identity(monkeypatch, path):
+    """j508 (spec D9): every test here (T2-I2): the process walk and the console raise unless the test sets its own (a
+    role check reached from grant, queue, day or land never reads the real ones). test_role_*.py also: no caller
+    identity leaks in from the session running the tests (Claude Code's, Pi's and Antigravity's env marks, a fence
+    token), the temp roots kept."""
+    monkeypatch.setattr(role_identity, 'read_walk', _refuse('role_identity.read_walk'))
+    monkeypatch.setattr(role_identity, 'open_console', _refuse('role_identity.open_console'))
+    if not path.name.startswith('test_role_'):
         return
     for key in list(os.environ):
         upper = key.upper()
         if upper not in ROLE_SCRUB_KEEP and (upper.startswith(ROLE_SCRUB_PREFIXES) or upper in ROLE_SCRUB_NAMES):
             monkeypatch.delenv(key, raising=False)
-    monkeypatch.setattr(role_identity, 'read_walk', _refuse('role_identity.read_walk'))
-    monkeypatch.setattr(role_identity, 'open_console', _refuse('role_identity.open_console'))
+
+
+@pytest.fixture(autouse=True)
+def role_identity_scrubbed(request, monkeypatch, privacy_roots, pi_state_in_the_temp_folder):
+    confine_role_identity(monkeypatch, request.path)
 
 
 @pytest.fixture(autouse=True)

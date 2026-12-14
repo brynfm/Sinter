@@ -28,6 +28,7 @@ LSTART_FORMAT = '%a %b %d %H:%M:%S %Y'  # macOS `ps -o lstart` in UTC: Claude Co
 PS = '/bin/ps'  # full path, fixed env: a PATH `ps` could forge the chain
 PS_ENV = {'PATH': '/usr/bin:/bin', 'LC_ALL': 'C', 'TZ': 'UTC'}
 PS_SECONDS = 0.8  # inside the 1 s identity budget
+PROC_ROOT = Path('/proc')  # Linux process files (tests point it at a temp folder)
 NO_WINDOW = 0x08000000  # CREATE_NO_WINDOW: git from a windowless hook flashes no console
 HARNESSES = ('claude', 'pi', 'antigravity', 'codex')
 # Pi's entry script as node's script argument (as sessions_strays.PI_CLI); Codex CLI's npm package in node's command
@@ -63,11 +64,21 @@ class Console(Protocol):
     def ask(self, prompt: str, seconds: int) -> str | None: ...
 
 
+class WalkUnreadable(Exception):
+    """A row of the chain cannot be read here (denied, a listed parent unopenable, past the deadline): read_walk ->
+    None, never a shorter walk that drops a harness."""
+
+
+class ProjectUnknown(Exception):
+    """git cannot say which project `cwd` is in (failed, timed out, missing): a fence refuses, never reads 'no db'."""
+
+
 # -- the walk ----------------------------------------------------------------------------------------------------------
 
 def walk_from(start: int, hop: Callable[[int], Proc | None]) -> list[Proc]:
-    """`start` and its ancestors, nearest first. Ends at an unreadable or gone parent, a parent created after its child
-    (a reused pid), a loop, pid <= 0, or CHAIN_HOPS_MAX rows. `start` unreadable -> []."""
+    """`start` and its ancestors, nearest first. `hop` -> None = that pid is gone; raises (WalkUnreadable) = it cannot
+    be read here, and so does the walk (T2-I1: never a shorter walk). Ends at a gone parent, a parent created after
+    its child (a reused pid), a loop, pid <= 0, or CHAIN_HOPS_MAX rows. `start` gone -> []."""
     walk: list[Proc] = []
     current = hop(start)
     while current is not None and len(walk) < CHAIN_HOPS_MAX:
@@ -126,7 +137,8 @@ def _windows_table() -> dict[int, tuple[int, str]]:
 
 
 def _windows_process(pid: int, need_command: bool) -> tuple[int, str] | None:
-    """(creation FILETIME, command line or '') of `pid`; unopenable or unreadable -> None."""
+    """(creation FILETIME, command line or '') of `pid`; unopenable, unreadable, or a needed command line unread ->
+    None (a node row's marker is its command: never read as none)."""
     import ctypes
     from ctypes import wintypes
 
@@ -155,10 +167,10 @@ def _windows_process(pid: int, need_command: bool) -> tuple[int, str] | None:
         size = wintypes.ULONG()
         ntdll.NtQueryInformationProcess(handle, 60, None, 0, ctypes.byref(size))  # 60: the command line
         if not size.value:
-            return created, ''
+            return None
         buffer = ctypes.create_string_buffer(size.value)
         if ntdll.NtQueryInformationProcess(handle, 60, buffer, size, ctypes.byref(size)) != 0:
-            return created, ''
+            return None
         text = UnicodeString.from_buffer(buffer)
         return created, ctypes.wstring_at(text.Buffer, text.Length // 2) if text.Buffer else ''
     finally:
@@ -170,32 +182,43 @@ def _windows_hop() -> Callable[[int], Proc | None]:
 
     def hop(pid: int) -> Proc | None:
         if pid not in table:
-            return None
+            return None  # exited: the chain ends (a detached start)
         parent, name = table[pid]
         read = _windows_process(pid, _short_name(name) == 'node')
-        return None if read is None else Proc(pid, parent, name, read[0], read[1])
+        if read is None:  # listed but denied (another account, a service): its marker unknown
+            raise WalkUnreadable(f'{name} ({pid}) listed, not readable')
+        return Proc(pid, parent, name, read[0], read[1])
     return hop
 
 
 def _linux_hop(pid: int) -> Proc | None:
     """/proc/<pid>/stat: comm (field 2, may hold spaces or ')'), ppid (4), starttime (22); cmdline for node only."""
     try:
-        text = Path(f'/proc/{pid}/stat').read_text(encoding='utf-8', errors='replace')
+        text = (PROC_ROOT / str(pid) / 'stat').read_text(encoding='utf-8', errors='replace')
         head, tail = text.rsplit(')', 1)
         fields = tail.split()
         name = head.split('(', 1)[1]
         command = ''
         if _short_name(name) == 'node':
-            command = ' '.join(Path(f'/proc/{pid}/cmdline').read_bytes().decode(errors='replace').split('\0')).strip()
+            command = ' '.join((PROC_ROOT / str(pid) / 'cmdline').read_bytes().decode(errors='replace').split('\0')).strip()
         return Proc(pid, int(fields[1]), name, int(fields[19]), command)
-    except (OSError, ValueError, IndexError):
-        return None
+    except (OSError, ValueError, IndexError) as error:  # an orphan is re-parented: a failed read is never "gone"
+        raise WalkUnreadable(f'/proc/{pid} unreadable') from error
 
 
-def _ps_hop() -> Callable[[int], Proc | None]:
-    """One `ps -A` table (macOS, other POSIX): pid, ppid, lstart (5 words, UTC), comm; args for node only."""
+def _ps_walk(start: int, clock: Callable[[], float] = time.monotonic) -> list[Proc]:
+    """One `ps -A` table (macOS, other POSIX): pid, ppid, lstart (5 words, UTC), comm; args for node only. Every ps
+    call shares one PS_SECONDS deadline (T2-M2); past it, a pid missing from the table or an args read failing ->
+    WalkUnreadable (T2-I1)."""
+    deadline = clock() + PS_SECONDS
+
+    def left() -> float:
+        remaining = deadline - clock()
+        if remaining <= 0:
+            raise WalkUnreadable('ps past the walk deadline')
+        return remaining
     ran = subprocess.run([PS, '-A', '-o', 'pid=,ppid=,lstart=,comm='], capture_output=True, text=True,
-                         timeout=PS_SECONDS, env=PS_ENV, stdin=subprocess.DEVNULL)
+                         timeout=left(), env=PS_ENV, stdin=subprocess.DEVNULL)
     if ran.returncode != 0:
         raise OSError('ps failed')
     table: dict[int, tuple[int, int, str]] = {}
@@ -206,29 +229,48 @@ def _ps_hop() -> Callable[[int], Proc | None]:
             table[int(parts[0])] = (int(parts[1]), started, parts[7])
 
     def hop(pid: int) -> Proc | None:
-        if pid not in table:
-            return None
+        if pid not in table:  # ps -A lists every process: missing or unparsed = unreadable
+            raise WalkUnreadable(f'pid {pid} not in the ps table')
         parent, started, name = table[pid]
         command = ''
         if _short_name(name) == 'node':
             args = subprocess.run([PS, '-o', 'args=', '-p', str(pid)], capture_output=True, text=True,
-                                  timeout=PS_SECONDS, env=PS_ENV, stdin=subprocess.DEVNULL)
-            command = args.stdout.strip() if args.returncode == 0 else ''
+                                  timeout=left(), env=PS_ENV, stdin=subprocess.DEVNULL)
+            if args.returncode != 0:
+                raise WalkUnreadable(f'node {pid} args unread')
+            command = args.stdout.strip()
         return Proc(pid, parent, name, started, command)
-    return hop
+    return walk_from(start, hop)
+
+
+def _ns_levels() -> int:
+    """NSpid values in /proc/self/status (as sessions_process_chain._ns_levels): over 1 = a nested pid namespace."""
+    status = (PROC_ROOT / 'self' / 'status').read_text(encoding='utf-8', errors='replace')
+    return next((len(line.split()) - 1 for line in status.splitlines() if line.startswith('NSpid:')), 1)
+
+
+def _linux_walk(start: int) -> list[Proc]:
+    """T2-M1 (as j260 chain_state): a walk ending at a root (parent <= 0) inside a nested pid namespace ended at the
+    namespace's root, its real parent unseen -> WalkUnreadable."""
+    walk = walk_from(start, _linux_hop)
+    if walk and walk[-1].parent <= 0 and _ns_levels() > 1:
+        raise WalkUnreadable('walk ends at a nested pid namespace root')
+    return walk
+
+
+def _walk_here(start: int) -> list[Proc]:
+    if sys.platform == 'win32':
+        return walk_from(start, _windows_hop())
+    if sys.platform.startswith('linux'):
+        return _linux_walk(start)
+    return _ps_walk(start)
 
 
 def read_walk(pid: int | None = None) -> list[Proc] | None:
     """This process's chain upward (`pid` None = this process), nearest first; None = unreadable here (any read
     error, unknown start). Never raises: a gate never crashes."""
     try:
-        if sys.platform == 'win32':
-            hop = _windows_hop()
-        elif sys.platform.startswith('linux'):
-            hop = _linux_hop
-        else:
-            hop = _ps_hop()
-        return walk_from(os.getpid() if pid is None else pid, hop) or None
+        return _walk_here(os.getpid() if pid is None else pid) or None
     except Exception:  # ruling: any read error = unreadable, never a crash
         return None
 
@@ -347,7 +389,8 @@ def resolve(env: Mapping[str, str], project: Path, walk: list[Proc] | None,
             conn: sqlite3.Connection | None) -> Caller:
     """Who calls (spec D2). Nearest non-Claude harness -> that harness, no Claude env read; another harness marker
     above it -> 'worker', else 'anonymous'. Claude: CLAUDE_CODE_SESSION_ID -> sessions or former_ids rows ('env');
-    else the /clear bridge ('bridge', walk readable only). Nothing proven -> 'anonymous'. `project`: the caller's
+    else the /clear bridge ('bridge'). Claude env counts only when the readable walk's nearest harness is claude
+    (T2-I3): no harness in the walk (a detached retry) or an unreadable walk -> 'anonymous'. `project`: the caller's
     project folder (`conn` is its db)."""
     readable = walk is not None
     nearest = nearest_harness(walk) if walk is not None else None
@@ -355,12 +398,12 @@ def resolve(env: Mapping[str, str], project: Path, walk: list[Proc] | None,
         at = next(index for index, proc in enumerate(walk) if marker(proc) == nearest)
         above = any(marker(proc) is not None for proc in walk[at + 1:])
         return Caller(nearest, 'worker' if above else 'anonymous', (), readable)
-    if conn is not None:
+    if conn is not None and walk is not None and nearest == 'claude':
         try:
             rows = _env_rows(conn, env[SESSION_ENV]) if env.get(SESSION_ENV) else ()
             if rows:
                 return Caller('claude', 'env', rows, readable)
-            rows = _bridge_rows(conn, env, walk) if walk is not None else ()
+            rows = _bridge_rows(conn, env, walk)
             if rows:
                 return Caller('claude', 'bridge', rows, readable)
         except sqlite3.Error:  # no such table (older schema), a locked or damaged file: nothing proven
@@ -446,18 +489,45 @@ class _TtyConsole:
         self.tty = tty
 
     def ask(self, prompt: str, seconds: int) -> str | None:
-        import select
-        import termios
-        termios.tcflush(self.tty.fileno(), termios.TCIFLUSH)  # type: ignore[attr-defined,unused-ignore]  # no type-ahead
+        self._flush_input()
         self.tty.write(prompt + ' ')
         self.tty.flush()
-        ready, _, _ = select.select([self.tty], [], [], seconds)
-        if not ready:
-            self.tty.write('\n')
-            self.tty.flush()
-            return None
-        line = self.tty.readline()
-        return line.rstrip('\r\n') if line else None
+        typed: list[str] = []
+        deadline = time.monotonic() + seconds
+        while (remaining := deadline - time.monotonic()) > 0:  # T2-M5: keys as they come; a raw tty never blocks
+            if not self._wait(remaining):
+                continue
+            chunk = self._read()
+            if not chunk:  # the tty closed
+                break
+            for char in chunk:
+                if char in '\r\n':
+                    self.tty.write('\n')
+                    self.tty.flush()
+                    return ''.join(typed)
+                if char in ('\x7f', '\b'):
+                    typed = typed[:-1]
+                elif char == '\x03':
+                    remaining = 0
+                    break
+                elif char.isprintable():
+                    typed.append(char)
+            if remaining <= 0:
+                break
+        self.tty.write('\n')
+        self.tty.flush()
+        return None
+
+    def _flush_input(self) -> None:
+        import termios
+        termios.tcflush(self.tty.fileno(), termios.TCIFLUSH)  # type: ignore[attr-defined,unused-ignore]  # no type-ahead
+
+    def _wait(self, seconds: float) -> bool:
+        import select
+        return bool(select.select([self.tty], [], [], seconds)[0])
+
+    def _read(self) -> str:
+        return os.read(self.tty.fileno(), 64).decode('utf-8', errors='replace')
 
 
 def open_console() -> Console | None:
@@ -477,15 +547,19 @@ def open_console() -> Console | None:
 
 def project_db(cwd: Path, timeout_s: float = 5.0) -> Path | None:
     """The main tree's sessions.db for `cwd` (a worktree too): `git rev-parse --git-common-dir` -> its parent ->
-    .claude/session-roles/sessions.db. Not checked to exist. None when git fails or times out."""
+    .claude/session-roles/sessions.db. Not checked to exist. None = git says cwd is in no repo (no db: a fence
+    allows). Raises ProjectUnknown when git fails, times out, is missing, refuses the repo or prints nothing
+    (T2-M4): a fence refuses on it, never reads it as None."""
     try:
         ran = subprocess.run(['git', 'rev-parse', '--git-common-dir'], cwd=cwd, capture_output=True, text=True,
-                             timeout=timeout_s, stdin=subprocess.DEVNULL,
+                             timeout=timeout_s, stdin=subprocess.DEVNULL, env={**os.environ, 'LC_ALL': 'C'},
                              creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
-    except (OSError, subprocess.SubprocessError):
-        return None
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ProjectUnknown(f'git: {error}') from error
     found = ran.stdout.strip()
-    if ran.returncode != 0 or not found:
+    if ran.returncode != 0 and 'not a git repository' in ran.stderr:  # LC_ALL=C: git's own words
         return None
+    if ran.returncode != 0 or not found:
+        raise ProjectUnknown(f'git rev-parse exit {ran.returncode}')
     common = Path(found) if Path(found).is_absolute() else Path(cwd) / found
     return common.resolve().parent / '.claude' / 'session-roles' / 'sessions.db'
