@@ -8,6 +8,7 @@ import re
 import sqlite3
 import textwrap
 from collections.abc import Callable, Iterable, Mapping
+from typing import TypedDict
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -205,7 +206,16 @@ def closed_note_needs(project: Path, directory: Directory, files: Mapping[str, S
     return needs
 
 
-def refused_rows(root: Path, project: Path, directory: Directory, now: datetime) -> list[dict[str, str | bool]]:
+class RefusedRow(TypedDict):
+    """One row of the board's `refused` (JSON as is; the text board's line from it)."""
+    sender: str
+    target: str
+    title: str
+    at: str
+    resent: bool
+
+
+def refused_rows(root: Path, project: Path, directory: Directory, now: datetime) -> list[RefusedRow]:
     """The board's `refused`: unlabelled messages turned away in the last REFUSED_SHOWN_HOURS, oldest first;
     `resent` when a labelled resend matched one."""
     with _reading(project) as conn:
@@ -219,7 +229,7 @@ def refused_rows(root: Path, project: Path, directory: Directory, now: datetime)
              'at': row['at'], 'resent': row['resent'] is not None} for row in found]
 
 
-def refused_lines(rows: Iterable[Mapping[str, str | bool]]) -> list[str]:
+def refused_lines(rows: Iterable[RefusedRow]) -> list[str]:
     """The text board's refused lines, one per row of refused_rows."""
     return [f"refused: {_clock(row['at'])}{' resent' if row['resent'] else ''} | "
             f"{row['sender']} -> {row['target']}: {row['title']}" for row in rows]
