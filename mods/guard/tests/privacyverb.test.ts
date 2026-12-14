@@ -74,3 +74,18 @@ test('FR-M4: other refusals carry no hint; the literal installed path still runs
   }
   expect(await refusal($, `python ${INSTALLED} privacy mark data/salary.xlsx`)).toBe('')
 })
+
+// FR-M5: the guard knows no session git top or project folder (its Options: shell, fold, listings, config), so a
+// repo's `skills/sessions/skill/sessions.py` is no longer exempt; any tree could end so.
+const ELSEWHERE = IS_POSIX_HOST ? '/tmp/x' : 'C:/tmp/x'
+test('FR-M5: a repo sessions.py is not exempt, in another tree or in the session folder', async ($, on) => {
+  world(on)
+  for (const command of [
+    `python ${ELSEWHERE}/skills/sessions/skill/sessions.py privacy ${ACME}/data/salary.xlsx`,
+    'python skills/sessions/skill/sessions.py privacy mark data/salary.xlsx',
+    `python ${ACME}/skills/sessions/skill/sessions.py privacy confirm data/salary.xlsx`,
+  ]) {
+    expect(await refusal($, command)).toContain('guard G12')
+  }
+  expect(await refusal($, `python ${INSTALLED} privacy confirm data/salary.xlsx`)).toBe('')
+})

@@ -1,7 +1,8 @@
 // G12's one exemption (privatepaths.ts): `sessions.py privacy ...`, run as the program (a path, never a bare name:
 // PATH decides that one) or as python's script (python's options, `-W`/`-X` values skipped; `-c`, `-m` run something
-// else); its first word `privacy`. Review F4: only the installed `<config>/skills/sessions/sessions.py` or a Sinter
-// repo's `skills/sessions/skill/sessions.py`; any other file named sessions.py could print the marked file it is given.
+// else); its first word `privacy`. Review F4: only the installed `<config>/skills/sessions/sessions.py`; any other
+// file named sessions.py could print the marked file it is given. FR-M5: a Sinter repo's
+// `skills/sessions/skill/sessions.py` is not exempt: any tree can end so, and Options gives no session git top.
 // The script resolved in the command's folder; a drive path, or every path when `fold` (macOS), in any case. Fails
 // closed: no folder, a variable, a UNC path, or a `~` word whose literal reading (quoted; PowerShell hands it on as
 // written) is not trusted too; such a line's refusal names the installed path (privacyHint, FR-M4).
@@ -13,7 +14,6 @@ export type Trusted = { home?: string; posix: boolean; fold: boolean; config?: s
 const PYTHON = /^((python|pypy)[\d.]*w?|py)$/
 const SESSIONS = 'sessions.py'
 const INSTALLED = '/skills/sessions/sessions.py'
-const REPO = '/skills/sessions/skill/sessions.py'
 const DRIVE = /^[A-Za-z]:/
 const SEPARATOR = /[\\/]/
 const TRAILING_SLASHES = /\/+$/
@@ -39,7 +39,7 @@ const scriptAt = (argv: string[]): number => {
   return at
 }
 
-// Whether `word`, resolved in `dir`, is the installed or a repo's sessions.py.
+// Whether `word`, resolved in `dir`, is the installed sessions.py; no config folder: never.
 const trustedScript = (word: string, dir: string | null, where: Trusted): boolean => {
   const readings = word.startsWith('~') ? [word, `./${word}`] : [word]
   return readings.every(reading => {
@@ -47,7 +47,7 @@ const trustedScript = (word: string, dir: string | null, where: Trusted): boolea
     if (path === null) return false
     const form = (text: string) => (where.fold || DRIVE.test(path) ? text.toLowerCase() : text)
     const config = where.config ? `${where.config.replace(TRAILING_SLASHES, '')}${INSTALLED}` : null
-    return (config !== null && form(path) === form(config)) || form(path).endsWith(form(REPO))
+    return config !== null && form(path) === form(config)
   })
 }
 

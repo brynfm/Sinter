@@ -170,7 +170,7 @@ describe('allows_sessions_privacy_mark', () => {
   allowedAll([
     [`python ${INSTALLED} privacy mark data/salary.xlsx`],
     [`python3 -X utf8 ${INSTALLED} privacy confirm data/salary.xlsx`],
-    [`py -3 -B ${REPO} privacy lower data/salary.xlsx --level personal`],
+    [`py -3 -B ${INSTALLED} privacy lower data/salary.xlsx --level personal`],
     [`${INSTALLED} privacy mark secrets/`],
     [`python ${REPO} privacy guard-paths`],
     ['& python C:@Users@Robin@.claude@skills@sessions@sessions.py privacy mark data@salary.xlsx', 'powershell'],
@@ -202,8 +202,8 @@ describe('refuses_cat_after_privacy_mark_in_same_line', () => {
   refusedAll([[`python ${INSTALLED} privacy mark x > .claude/privacy.json`]], WRITES)
 })
 
-// review F4: only the installed `<config>/skills/sessions/sessions.py` or a repo's `skills/sessions/skill/sessions.py`
-// is exempt; any other file named sessions.py could print the marked file it is given.
+// review F4: only the installed `<config>/skills/sessions/sessions.py` is exempt; any other file named sessions.py
+// could print the marked file it is given (FR-M5: a repo's `skills/sessions/skill/sessions.py` too).
 describe('F4: a sessions.py elsewhere is not exempt', () => {
   refusedAll(
     [
@@ -219,6 +219,8 @@ describe('F4: a sessions.py elsewhere is not exempt', () => {
       ['sessions.py privacy mark data/salary.xlsx'], // a bare program name: PATH picks the file
       ['python ~/.claude/skills/sessions/sessions.py privacy mark data/salary.xlsx'], // quoted or in PowerShell, `~` is a folder
       ['python "$HOME/.claude/skills/sessions/sessions.py" privacy mark data/salary.xlsx'], // a variable: unresolved
+      ['python ../Sinter/skills/sessions/skill/sessions.py privacy mark data/salary.xlsx'], // FR-M5: a repo's copy
+      [`py -3 -B ${REPO} privacy lower data/salary.xlsx --level personal`],
     ],
     MARKED,
   )
@@ -226,15 +228,14 @@ describe('F4: a sessions.py elsewhere is not exempt', () => {
     ['cd C:/Users/Robin/.claude/skills/sessions && python sessions.py privacy mark C:/Dev/Acme/data/salary.xlsx'],
     ['python c:/users/robin/.CLAUDE/skills/Sessions/sessions.py privacy mark data/salary.xlsx'], // a drive path: any case
     ['python /c/Users/Robin/.claude/skills/sessions/sessions.py privacy mark data/salary.xlsx'],
-    ['python ../Sinter/skills/sessions/skill/sessions.py privacy mark data/salary.xlsx'],
     ['& python C:@Users@Robin@.claude@skills@sessions@sessions.py privacy mark data@salary.xlsx', 'powershell'],
   ])
-  test('without a config folder only a repo script is exempt', () => {
-    const line = `python ${INSTALLED} privacy mark data/salary.xlsx`
-    const parsed = parse(line, 'bash', { cwd: ROOT, home: HOME })
-    expect(judgePrivatePaths(parsed, line, PATHS, { shell: 'bash' }) ?? '').toContain(MARKED)
-    const repo = `python ${REPO} privacy mark data/salary.xlsx`
-    expect(judgePrivatePaths(parse(repo, 'bash', { cwd: ROOT, home: HOME }), repo, PATHS, { shell: 'bash' })).toBe(null)
+  test('without a config folder no script is exempt', () => {
+    for (const script of [INSTALLED, REPO]) {
+      const line = `python ${script} privacy mark data/salary.xlsx`
+      const parsed = parse(line, 'bash', { cwd: ROOT, home: HOME })
+      expect(judgePrivatePaths(parsed, line, PATHS, { shell: 'bash' }) ?? '').toContain(MARKED)
+    }
   })
   test('on Linux a path keeps its case', () => {
     const paths: GuardPaths = { marked: ['/home/robin/acme/data/salary.xlsx'], writeProtected: [] }
