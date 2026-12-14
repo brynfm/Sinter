@@ -161,7 +161,8 @@ def power_refusal(project: Path, power: str, env: Mapping[str, str], fence: str 
         seat = roles.binding(conn, role)
     if seat is None:
         return None
-    if refusal is not None and asked and identity.owner_at_console(env, walk, identity.open_console(), f'use {power}'):
+    if refusal is not None and asked and not entry and identity.owner_at_console(env, walk, identity.open_console(),
+                                                                                 f'use {power}'):  # T4-I2: never at entry
         refusal = None
     process = _own_process(config_root(env), env)
     with _writing(project) as conn:

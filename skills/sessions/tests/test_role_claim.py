@@ -260,24 +260,7 @@ def test_day_roll_checks_the_role_only_when_a_roll_writes(tmp_path, monkeypatch,
     assert len([row for row in log_rows(found) if row[0].startswith('power')]) == 1
 
 
-def test_grant_and_day_from_a_plain_terminal_refused_before_the_console(tmp_path, monkeypatch):
-    """j508 D7 order: no Claude session (a plain terminal): grant, day and a due day roll are refused by the session
-    check before the role fence; the owner is never asked a code for a command that refuses anyway."""
-    import sessions_day
-    from test_day_roll import PLUS_TWO, ROLL, setting
-    monkeypatch.setattr(sessions_day, 'LOCAL_ZONE', PLUS_TWO)
-    setting(tmp_path)
-    found = holder_c(tmp_path, monkeypatch, walk=SHELL_WALK, record=False)
-    opened = []
-    monkeypatch.setattr(identity, 'open_console', lambda: opened.append(True) or Console())
-    terminal = {'CLAUDE_CONFIG_DIR': str(tmp_path)}
-    for call in (lambda: sessions.run_grant(tmp_path, terminal, ROLL, 'guns', 1, 'x', state_of=alive),
-                 lambda: sessions.run_day(tmp_path, terminal, ROLL, 'open', unlimited=True, state_of=alive),
-                 lambda: sessions.run_day_roll(tmp_path, terminal, ROLL, as_json=True, state_of=alive)):
-        with pytest.raises(Refusal) as refused:
-            call()
-        assert 'CLAUDE_CODE_SESSION_ID is missing' in str(refused.value)
-    assert opened == [] and [row for row in log_rows(found) if row[0].startswith('power')] == []
+# T4-I2: a plain terminal at grant, day and a due day roll: test_role_fence.py (POWER_REFUSED, no console).
 
 
 CODEX_MEMBER = 'codex-1a2b3c4d'

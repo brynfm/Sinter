@@ -7,10 +7,14 @@ import pytest
 import role_identity as identity
 import sessions
 import sessions_day
+import sessions_role as role
+import sessions_role_store as roles
 from helpers import NOW, SID_C, alive, me, project
 from sessions_base import Refusal
-from test_role_claim import holder_c
-from test_role_commands import CLAUDE_WALK, UNDER_CLAUDE, log_rows
+from sessions_files import _writing
+from test_day_roll import PLUS_TWO, ROLL, setting as day_setting
+from test_role_claim import CODEX_WALK, holder_c
+from test_role_commands import CLAUDE_WALK, SHELL_WALK, UNDER_CLAUDE, Console, log_rows
 
 
 def git_silent(monkeypatch):
@@ -23,9 +27,8 @@ def git_silent(monkeypatch):
 def test_unbound_project_entry_powers_allowed_when_git_cannot_name_the_project(tmp_path, monkeypatch, capsys):
     """T4-I1, brief "no binding -> no-op": a due day roll, grant, day and the coordinator queue forms pass; nothing
     logged."""
-    from test_day_roll import PLUS_TWO, ROLL, setting
     monkeypatch.setattr(sessions_day, 'LOCAL_ZONE', PLUS_TWO)
-    setting(tmp_path)  # autonomous, a closed yesterday; terrain (SID_C, 102) holds the coordinator record, no binding
+    day_setting(tmp_path)  # autonomous, a closed yesterday; terrain (SID_C, 102) holds the coordinator record, no binding
     git_silent(monkeypatch)
     terrain = me(tmp_path, sid=SID_C, pid=102)
     capsys.readouterr()
@@ -53,3 +56,51 @@ def test_bound_project_role_check_applies_when_git_cannot_name_the_project(tmp_p
         sessions.run_grant(tmp_path, terrain, NOW, 'guns', 1, 'x', state_of=alive)
     assert str(refused.value).startswith('coordinator is held by')
     assert [row[0] for row in log_rows(found) if row[0].startswith('power')] == ['power allowed', 'power refused']
+
+
+ENTRY = {'grant': lambda root, env: sessions.run_grant(root, env, ROLL, 'guns', 1, 'x', state_of=alive),
+         'day': lambda root, env: sessions.run_day(root, env, ROLL, 'open', unlimited=True, state_of=alive),
+         'day roll': lambda root, env: sessions.run_day_roll(root, env, ROLL, as_json=True, state_of=alive),
+         'queue listing': lambda root, env: sessions.run_queue(root, env, ROLL, 'guns', state_of=alive)}
+
+
+def bound_due_roll(tmp_path, monkeypatch, walk):
+    """terrain (SID_C, 102) holds coordinator (binding and record) in an autonomous project whose day roll is due."""
+    monkeypatch.setattr(sessions_day, 'LOCAL_ZONE', PLUS_TWO)
+    day_setting(tmp_path)
+    return holder_c(tmp_path, monkeypatch, walk=walk, record=False)
+
+
+def refused_text(found):
+    with _writing(found) as conn:
+        held = roles.binding(conn, 'coordinator')
+    return role.POWER_REFUSED.format(role='coordinator', member=held.holder, harness='claude', time=held.since)
+
+
+def powers(found):
+    return [row[0] for row in log_rows(found) if row[0].startswith('power')]
+
+
+@pytest.mark.parametrize('call', list(ENTRY)[:3])
+def test_stale_codex_chat_grant_day_and_day_roll_power_refused(tmp_path, monkeypatch, call):
+    """T4-I2 (brief T6): walk [codex], no Claude env, no member row: the role fence answers first, as at queue
+    (POWER_REFUSED and a 'power refused' row), never the session check's env line; nothing written."""
+    found = bound_due_roll(tmp_path, monkeypatch, CODEX_WALK)
+    before = sessions.load_coordinator(found).data
+    with pytest.raises(Refusal) as refused:
+        ENTRY[call](tmp_path, {'CLAUDE_CONFIG_DIR': str(tmp_path)})
+    assert str(refused.value) == refused_text(found)
+    assert powers(found) == ['power refused'] and sessions.load_coordinator(found).data == before
+
+
+def test_entry_fences_never_ask_the_owner_for_a_code(tmp_path, monkeypatch):
+    """T4-I2: owner proof is for owner commands only. A plain terminal whose console would type the right code: grant,
+    day, a due day roll and the queue listing are refused (POWER_REFUSED, logged); the console is never opened."""
+    found = bound_due_roll(tmp_path, monkeypatch, SHELL_WALK)
+    opened = []
+    monkeypatch.setattr(identity, 'open_console', lambda: opened.append(True) or Console())
+    for call in ENTRY.values():
+        with pytest.raises(Refusal) as refused:
+            call(tmp_path, {'CLAUDE_CONFIG_DIR': str(tmp_path)})
+        assert str(refused.value) == refused_text(found)
+    assert opened == [] and powers(found) == ['power refused'] * len(ENTRY)
