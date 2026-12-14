@@ -5,6 +5,7 @@ it); `forget` leaves them. Every check runs before the first write; `notes` mark
 from __future__ import annotations
 
 import re
+import sqlite3
 import textwrap
 from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta
@@ -54,7 +55,7 @@ def _session_ids(directory: Directory, files: Mapping[str, SessionFile], session
     return [session_id, *sorted((_ids_of(directory, session_id) | known) - {session_id})]
 
 
-def _head(row) -> str:
+def _head(row: sqlite3.Row) -> str:
     return f"n{row['id']} {row['reason']} from {row['origin_name'] or 'unknown'}: {row['title']}"
 
 
@@ -63,11 +64,11 @@ def _text(text: str) -> str:
     return textwrap.indent(text.rstrip(), '   ', lambda line: True)
 
 
-def _relabel(row) -> str:
+def _relabel(row: sqlite3.Row) -> str:
     return f"  relabel: sessions.py relabel n{row['id']} --work, or --into j<N>"
 
 
-def _block(row, whole: bool = False) -> list[str]:
+def _block(row: sqlite3.Row, whole: bool = False) -> list[str]:
     """One note: its head line, its text (the first NOTE_PREVIEW characters unless `whole`), the relabel command."""
     text = row['text'] if whole or len(row['text']) <= NOTE_PREVIEW else row['text'][:NOTE_PREVIEW] + '…'
     read = f" (read {row['read_at'][:10]})" if row['read_at'] is not None and not whole else ''
@@ -86,11 +87,12 @@ def run_notes(root: Path, env: Mapping[str, str], now: datetime, all_: bool, for
         directory = build_directory(root, env, now, state_of, caller=caller)
         who = resolve_session(directory, for_session, include_closed=True, follow_merged=True)
         ids = _session_ids(directory, files, who.session_id)
+        mine, _ = _mine(caller, files)
     else:
         caller = _session_caller(root, env)
         files = load_session_files(caller.root)
-        ids = _own_ids(caller, _mine(caller, files)[0])
-    mine, _ = _mine(caller, files)
+        mine, _ = _mine(caller, files)  # once (ledger M-T7-4)
+        ids = _own_ids(caller, mine)
     lines: list[str] = []
     with _writing(caller.root) as conn:
         keys = _keys(conn, ids)
@@ -119,12 +121,14 @@ def run_note(root: Path, env: Mapping[str, str], now: datetime, number: int) -> 
         found = notes_store.note(conn, number)
         if found is None:
             raise Refusal(f'There is no n{number} (sessions.py notes --all lists yours).')
+        if found['read_at'] is None and found['owner'] in _keys(conn, _own_ids(caller, mine)):
+            notes_store.mark_notes_read(conn, [number], _stamp(now), _own_key(conn, caller, mine))
+            found = notes_store.note(conn, number)  # the facts say the state this call left (ledger M-T7-3)
+            assert found is not None  # read in this transaction a moment ago
         facts = (([f"on j{found['job']}"] if found['job'] is not None else [])
                  + [f"filed {found['created_at'][:10]}"]
                  + ([f"read {found['read_at'][:10]}"] if found['read_at'] is not None else ['unread'])
                  + ([f"made j{found['promoted']}"] if found['promoted'] is not None else []))
-        if found['read_at'] is None and found['owner'] in _keys(conn, _own_ids(caller, mine)):
-            notes_store.mark_notes_read(conn, [number], _stamp(now), _own_key(conn, caller, mine))
     block = _block(found, whole=True)
     print('\n'.join([block[0], f"  {'; '.join(facts)}", *block[1:]]))
     return 0
@@ -154,9 +158,9 @@ def _board_sessions(directory: Directory) -> list[str]:
 
 
 def unread_by_session(project: Path, directory: Directory,
-                      files: Mapping[str, SessionFile]) -> dict[str, list]:
+                      files: Mapping[str, SessionFile]) -> dict[str, list[sqlite3.Row]]:
     """Each running or closed session's unread notes, oldest first; one read."""
-    out: dict[str, list] = {}
+    out: dict[str, list[sqlite3.Row]] = {}
     with _reading(project) as conn:
         if conn is None:
             return out
@@ -183,15 +187,16 @@ def closed_block(name: str, block: list[str], count: int) -> list[str]:
 
 
 def closed_note_needs(project: Path, directory: Directory, files: Mapping[str, SessionFile],
-                      now: datetime) -> list[dict]:
+                      now: datetime) -> list[dict[str, str]]:
     """advance's needs: a closed session holding a note unread over NOTES_CLOSED_DAYS -> the coordinator reads them
-    (`notes --for`). Its key changes with its unread notes, so the mod wakes once per change."""
+    (`notes --for`). Its key changes with its unread notes, so the mod wakes once per change. The closed coordinator's
+    own row is skipped: no session reads notes for it (ledger M-T7-1)."""
     before = _stamp(now - timedelta(days=NOTES_CLOSED_DAYS))
     closed = {entry.session_id: entry for entry in (*directory.dormant, *directory.old)}
-    needs = []
+    needs: list[dict[str, str]] = []
     for session_id, found in unread_by_session(project, directory, files).items():
         entry = closed.get(session_id)
-        if entry is None or session_id in directory.aliases or not any(row['created_at'] <= before for row in found):
+        if entry is None or entry.coordinator or session_id in directory.aliases or not any(row['created_at'] <= before for row in found):
             continue
         name = entry.name or entry.short_id
         handles = ','.join(f"n{row['id']}" for row in found)
@@ -200,7 +205,7 @@ def closed_note_needs(project: Path, directory: Directory, files: Mapping[str, S
     return needs
 
 
-def refused_rows(root: Path, project: Path, directory: Directory, now: datetime) -> list[dict]:
+def refused_rows(root: Path, project: Path, directory: Directory, now: datetime) -> list[dict[str, str | bool]]:
     """The board's `refused`: unlabelled messages turned away in the last REFUSED_SHOWN_HOURS, oldest first;
     `resent` when a labelled resend matched one."""
     with _reading(project) as conn:
@@ -214,7 +219,7 @@ def refused_rows(root: Path, project: Path, directory: Directory, now: datetime)
              'at': row['at'], 'resent': row['resent'] is not None} for row in found]
 
 
-def refused_lines(rows: Iterable[Mapping]) -> list[str]:
+def refused_lines(rows: Iterable[Mapping[str, str | bool]]) -> list[str]:
     """The text board's refused lines, one per row of refused_rows."""
     return [f"refused: {_clock(row['at'])}{' resent' if row['resent'] else ''} | "
             f"{row['sender']} -> {row['target']}: {row['title']}" for row in rows]

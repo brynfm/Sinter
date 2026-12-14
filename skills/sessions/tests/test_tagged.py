@@ -522,3 +522,22 @@ def sessions_board_text(root):
 def board_data(root):
     from test_board_json import board_json
     return board_json(root)
+
+
+def test_transcript_gone_session_counts_tagged_jobs_to_triage_not_as_work(crewed):
+    # RR-2: a closed session whose transcript is gone counts tagged jobs `N to triage`, as the live rows do; the
+    # real run (487a2633) listed every queued title there, the tagged one as work
+    put_file(crewed, SID_D, 'UI.', name='ui')  # closed, no transcript: gone
+    assert sessions.run_queue(crewed, env(crewed, TERRAIN), OLD, 'ui', job='Dock lights', text='', work=True,
+                              state_of=alive) == 0  # queued a month ago, untouched since: tagged
+    assert sessions.run_queue(crewed, env(crewed, TERRAIN), RECENT, 'ui', job='Harbour', text='', work=True,
+                              state_of=alive) == 0
+    found = work(crewed, SID_D)
+    assert (found.ready, found.to_triage) == (1, 1)
+    text = sessions_board_text(crewed)
+    assert 'Dock lights' not in text
+    start = text.splitlines().index('not running: ui')
+    assert text.splitlines()[start:start + 4] == ['not running: ui', '  transcript gone: recover-prompt',
+                                                  '  1 to triage', '  1 other job']
+    entry = next(item for item in board_data(crewed)['notRunning'] if item['id'] == SID_D)
+    assert (entry['transcriptGone'], entry['work'], entry['ready'], entry['toTriage']) == (True, 1, 1, 1)
