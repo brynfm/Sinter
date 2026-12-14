@@ -475,6 +475,17 @@
       "one": ["{python}", "-I", "-B", "{test}"]
     },
     {
+      "name": "extension-smoke",
+      "budget_seconds": 30,
+      "tier": "full",
+      "paths": ["mods/sinter-extension/test/smoke/**"],
+      "inputs": ["mods/sinter-extension/**", "mods/coordinator/dashboard/**", "mods/build/palette.json",
+                 "mods/build/theme-template.json", "scripts/sinter_starter_files.py", "skills/stacks/skill/**",
+                 "skills/new-project/skill/project_folder.py", "skills/new-project/skill/project_templates.py"],
+      "command": ["{node}", "--test", "mods/sinter-extension/test/smoke/launch.test.js"],
+      "one": ["{node}", "--test", "{test}"]
+    },
+    {
       "name": "sinter-extension-install",
       "budget_seconds": 10,
       "paths": ["mods/sinter-extension/**"],
