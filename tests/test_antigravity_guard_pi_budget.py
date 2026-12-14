@@ -205,3 +205,22 @@ def test_g11_pi_budget_file_texts_are_the_mods():
     source = (ROOT / 'mods' / 'guard' / 'hooks' / 'requests.ts').read_text(encoding='utf-8')
     for text in (guard.BUDGET_FILE_LINE_TEXT, guard.PI_CAP_TAIL):
         assert f'"{text}"' in source, text
+
+
+# j509 final review FR-I3: Git Bash makes `\\` a `\` and `\d` a `d`: a third reading as bash unescapes the line.
+# pibudget.test.ts FR_I3_REFUSED, verbatim; `@` = a backslash.
+FR_I3_REFUSED = [
+    'cp x sinter@@pi/mo@dels.json',
+    'cp x sinter@@pi@@mo@dels.json',
+    "cp x 'sinter@pi'/mo@dels.json",
+    'cp x "sinter@@pi"/mo@dels.json',
+    'cp x "sinter@@pi@@mo"@dels.json',
+    'cp x sinter@pi@models.json',
+    'cp x sinter/pi/mod@els.json',
+]
+
+
+@pytest.mark.parametrize('command', FR_I3_REFUSED)
+def test_g11_j509_fr_i3_the_line_as_bash_unescapes_it(command):
+    said = guard.requests_line_refusal(command.replace('@', chr(92)), 'C:/Work/App') or ''
+    assert 'guard G11' in said and 'Pi budget file' in said, said

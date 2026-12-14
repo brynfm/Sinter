@@ -5,7 +5,8 @@ import bisect
 import re
 
 from guard_claudefiles import (
-    _CONTINUATION, _HIDDEN, _WILDCARD, _class_ends, _folded, _glob_matches, _program, _tokens_match, _tokens_of)
+    _CONTINUATION, _HIDDEN, _WILDCARD, _class_ends, _folded, _glob_matches, _program, _tokens_match, _tokens_of,
+    ansi_c, end_of_ansi_c)
 
 
 # G11 (j422): only the user raises a paid cap. Port of mods/guard/hooks/requests.ts (its header holds the rule): same
@@ -35,6 +36,7 @@ _ROLES_NAME = ('session-roles', re.compile(r'^sessio~\d+\Z'))
 _REQUESTS_NAME = ('requests', re.compile(r'^reques~\d+\Z'))
 _REQUEST_NAMES = (_ROLES_NAME, ('dashboard', re.compile(r'^dashbo~\d+\Z')), _REQUESTS_NAME)  # each with its 8.3 name
 _PATH_STOPS = re.compile(r'[/\\=:]+')
+_BACKSLASH = chr(92)
 _COMMAND_STOPS = re.compile(r'[;|&\r\n]+')
 _WORD_CHAR = re.compile(r'\w', re.ASCII)
 _SESSIONS_SHORT = re.compile(r'(?:^|[/\\])sessio~\d+\.py\Z')
@@ -609,13 +611,40 @@ def _names_state_run(reading):
     return _list_run(whole, whole_count, pieces_count) or _list_run(pieces, pieces_count, whole_count)
 
 
-def _names_budget_file(visible, unslashed, cwd):
+def _bash_unquoted(text):
+    """ansic.ts unquoted (j509 FR-I3): quotes removed as bash does, `$'...'` decoded; outside quotes `\\x` -> `x`;
+    in `"..."` only `\\$ \\` \\" \\\\` lose the backslash."""
+    out = []
+    at = 0
+    while at < len(text):
+        char, following = text[at], text[at + 1:at + 2]
+        if char == "'" or (char == '$' and following == "'"):
+            end = text.find("'", at + 1) if char == "'" else end_of_ansi_c(text, at + 2)
+            stop = len(text) if end < 0 else end
+            body = text[at + 1 if char == "'" else at + 2:stop]
+            out.append(body if char == "'" else ansi_c(body))
+            at = stop + 1
+        elif char == '"' or (char == '$' and following == '"'):
+            at += 1 if char == '"' else 2
+            while at < len(text) and text[at] != '"':
+                pair = text[at] == _BACKSLASH and text[at + 1:at + 2] in ('$', '`', '"', _BACKSLASH)
+                out.append(text[at + 1 if pair else at])
+                at += 2 if pair else 1
+            at += 1
+        else:
+            out.append(following if char == _BACKSLASH else char)
+            at += 2 if char == _BACKSLASH else 1
+    return ''.join(out)
+
+
+def _names_budget_file(visible, unslashed, bash, cwd):
     """j437 (requests.ts namesBudgetFile): a unit that can be `models.json` and the state folder (a run, judged per
-    reading, `\\` kept or dropped; a {pi_state} variable or the session's folder inside a state folder, anywhere in the
-    line). Linear."""
-    if not _MAYBE_MODELS.search(visible) and not _MAYBE_MODELS.search(unslashed):
+    reading, `\\` kept, dropped or as bash unescapes; a {pi_state} variable or the session's folder in a state
+    folder, anywhere in the line). Linear."""
+    texts = list(dict.fromkeys((visible, unslashed, bash)))
+    if not any(_MAYBE_MODELS.search(text) for text in texts):
         return False
-    readings = [_budget_units(visible)] if unslashed == visible else [_budget_units(visible), _budget_units(unslashed)]
+    readings = [_budget_units(text) for text in texts]
     if not any(unit[4] for reading in readings for units in reading for unit in units):
         return False
     if _PI_STATE_WORD.search(visible) or any(_names_state_run(reading) for reading in readings):
@@ -697,7 +726,7 @@ def _line_verdict(command, text, cwd):
     if budget:
         return budget
     unslashed = visible.replace('\\', '')
-    if _names_budget_file(visible, unslashed, cwd) and not _plain_read(command, False):
+    if _names_budget_file(visible, unslashed, _bash_unquoted(joined), cwd) and not _plain_read(command, False):
         return f'guard G11: `{_shown_line(command)}` {BUDGET_FILE_LINE_TEXT} {PI_CAP_TAIL}'
     marked = _globs_before_stops_marked(joined)  # the folder's clauses (j449)
     names = visible if marked is joined else _HIDDEN.sub('', marked)

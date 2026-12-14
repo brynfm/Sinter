@@ -322,3 +322,20 @@ describe('G11 j509 F5: a wildcard unit stands for one name', () => {
     expect(seen).toEqual([])
   })
 })
+
+// j509 final review FR-I3: Git Bash makes `\\` a `\` (a Windows separator) and `\d` a `d`; neither the `\`-kept nor
+// the `\`-dropped reading is that. A third reading as bash unescapes the line. `@` = a backslash.
+const FR_I3_REFUSED = [
+  'cp x sinter@@pi/mo@dels.json',
+  'cp x sinter@@pi@@mo@dels.json',
+  "cp x 'sinter@pi'/mo@dels.json",
+  'cp x "sinter@@pi"/mo@dels.json',
+  'cp x "sinter@@pi@@mo"@dels.json',
+  'cp x sinter@pi@models.json',
+  'cp x sinter/pi/mod@els.json',
+]
+describe('G11 j509 FR-I3: the line as bash unescapes it', () => {
+  for (const command of FR_I3_REFUSED) {
+    test(`refuses ${JSON.stringify(command)}`, () => refusedText(requestsLine(win(command), 'C:/Work/App') ?? ''))
+  }
+})

@@ -66,8 +66,9 @@
 //   matching it (claudefiles.ts globMatcher: `*`, `?`, classes). The folder: `sinter` or `cide` then `pi` (one word;
 //   across words both plain names, a join's string parts); SINTER_PI_STATE or CIDE_PI_STATE anywhere
 //   (`$X`, `${X}`, `%X%`, `$env:X`, `os.environ['X']`); a session's folder inside a `sinter/pi` or `cide/pi` folder.
-//   The run judged per reading (`\` kept, dropped: Bash's escape), counted only with a unit that can be `models.json`
-//   elsewhere in it (j509 F5: a wildcard stands for one name; `src/{a,b}/{c,d}`, `src/*/*` run).
+//   The run judged per reading (`\` kept; dropped; as bash unescapes, FR-I3: `\\` a `\`, quotes followed, ansic.ts
+//   unquoted), counted only with a unit that can be `models.json` elsewhere in it (j509 F5: a wildcard stands for
+//   one name; `src/{a,b}/{c,d}`, `src/*/*` run).
 // Accepted false refusals: any line but a plain read naming a `sinter/pi` folder (or `*/pi`, `{a,b}/pi`) and
 // `models.json` or another unit that can be it (`*`, a brace group with a comma): a project's own path (`code
 // src/sinter/pi/models.json`), a commit message saying so, a write of another file there with `*.json`; the same from
@@ -79,6 +80,7 @@
 // an old name: tests/test_sinter_data_dir.py); deleting or moving the whole state folder (`rm -rf <state>`,
 // `Remove-Item -Recurse`, `mv <state> x`, `ls | xargs rm` from inside it).
 
+import { unquoted } from './ansic.ts'
 import { cmdName, resolvePath } from './shell.ts'
 import {
   CONTINUATION,
@@ -729,10 +731,11 @@ const namesStateRun = ([whole, pieces]: readonly [Unit[], Unit[]]): boolean => {
   return listRun(whole, wholeCount, piecesCount) || listRun(pieces, piecesCount, wholeCount)
 }
 // A line naming the budget file: a unit that can be `models.json` and the state folder (a run, judged per reading,
-// `\` kept or dropped; a PI_STATE_ENV name or the session's folder inside a state folder, anywhere in the line). Linear.
-const namesBudgetFile = (visible: string, unslashed: string, cwd: string | null): boolean => {
-  if (!MAYBE_MODELS.test(visible) && !MAYBE_MODELS.test(unslashed)) return false
-  const readings = unslashed === visible ? [unitsOf(visible)] : [unitsOf(visible), unitsOf(unslashed)]
+// `\` kept, dropped or as bash unescapes; PI_STATE_ENV or the session's folder in a state folder: anywhere). Linear.
+const namesBudgetFile = (visible: string, unslashed: string, bash: string, cwd: string | null): boolean => {
+  const texts = [...new Set([visible, unslashed, bash])]
+  if (!texts.some(text => MAYBE_MODELS.test(text))) return false
+  const readings = texts.map(unitsOf)
   if (!readings.some(reading => reading.some(units => units.some(unit => unit.models)))) return false
   if (PI_STATE_WORD.test(visible) || readings.some(namesStateRun)) return true
   return cwd !== null && STATE_ROWS.some(row => mentionEnds(segmentsOf(cwd), row).length > 0)
@@ -766,7 +769,8 @@ const lineVerdict = (raw: string, text: string, cwd: string | null): string | nu
   const budget = budgetRun(visible)
   if (budget) return budget
   const unslashed = visible.replace(BACKSLASHES, '')
-  if (namesBudgetFile(visible, unslashed, cwd) && !plainRead(raw, false)) return budgetFileLineRefusal(raw)
+  const budgetNamed = namesBudgetFile(visible, unslashed, unquoted(joined), cwd)
+  if (budgetNamed && !plainRead(raw, false)) return budgetFileLineRefusal(raw)
   const marked = globsBeforeStopsMarked(joined) // the folder's clauses (j449)
   const names = marked === joined ? visible : marked.replace(HIDDEN, '')
   const namesUnslashed = marked === joined ? unslashed : names.replace(BACKSLASHES, '')
