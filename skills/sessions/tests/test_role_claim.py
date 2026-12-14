@@ -480,6 +480,55 @@ def test_legacy_holder_own_process_claims_after_join(folder, tmp_path, capsys, c
         assert store.read_coordinator(conn)['holder'] == sid and store.read_coordinator(conn)['day'] == {'id': 'd1'}
 
 
+def unlinked_guns(tmp_path, folder, monkeypatch, start):
+    """guns (session row 1) runs as process 100 started at `start` under a new conversation SID_D, no former_ids row;
+    the walk holds that process. The legacy record names SID_A in process 100 started at START + 100. guns joins."""
+    from helpers import SID_D
+    crew(tmp_path)
+    coordinator_file(tmp_path, SID_A, 100, START + 100, day={'id': 'd1'})
+    with _writing(folder) as conn:
+        conn.execute('UPDATE sessions SET conversation_id = ? WHERE id = 1', (SID_D,))
+    write_record(tmp_path, 100, SID_D, procStart=str(start))
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: [identity.Proc(100, 1, 'claude.exe', start, '')])
+    assert run(tmp_path, 'join', 'coordinator', sid=SID_D, extra={'CLAUDE_PID': '100'}) == 0
+    return me(tmp_path, sid=SID_D)
+
+
+def test_legacy_holder_own_process_under_an_unlinked_conversation_claims(folder, tmp_path, monkeypatch, capsys):
+    """T4-I3 (Review Focus 3, spec D3): the legacy record's pid AND start are guns' own running process, now under a
+    new conversation id no former_ids row links: the claim wins, never 'held by' itself; logged, day kept."""
+    from helpers import SID_D
+    guns = unlinked_guns(tmp_path, folder, monkeypatch, START + 100)
+    args = sessions.build_parser().parse_args(['role', 'claim', 'coordinator', '--because', 'x'])
+    assert seat_mod.claim(tmp_path, folder, args, guns, sessions._stamp(NOW), state_of=alive) == 0
+    assert 'held by' not in capsys.readouterr().out and holder(folder).holder == '1'
+    assert ('claim', '1', {'from': SID_A, 'to': '1', 'because': 'x'}) in log_details(folder)
+    with _writing(folder) as conn:
+        assert store.read_coordinator(conn)['holder'] == SID_D and store.read_coordinator(conn)['day'] == {'id': 'd1'}
+
+
+@pytest.mark.parametrize('case', ['pid reused, another start', 'forged CLAUDE_PID'])
+def test_legacy_holder_not_the_callers_process_refused(folder, tmp_path, monkeypatch, capsys, case):
+    """T4-I3: only the same pid AND start, proven by the walk, make the legacy holder the caller's own. Process 100
+    reused with another start while SID_A runs on as 103; or a CLAUDE_PID naming ships' running record (101), not in
+    the walk: refused 'held by' the legacy holder, nothing bound."""
+    if case == 'pid reused, another start':
+        guns, held = unlinked_guns(tmp_path, folder, monkeypatch, START + 100 + 600 * 10**7), SID_A  # 10 min later
+        write_record(tmp_path, 103, SID_A)
+    else:
+        crew(tmp_path)
+        coordinator_file(tmp_path, SID_B, 101, START + 101)
+        assert run(tmp_path, 'join', 'coordinator', sid=SID_A, extra={'CLAUDE_PID': '100'}) == 0
+        guns, held = me(tmp_path, sid=SID_A, pid=101), SID_B
+    before = holder(folder)
+    capsys.readouterr()
+    args = sessions.build_parser().parse_args(['role', 'claim', 'coordinator', '--because', 'x'])
+    assert seat_mod.claim(tmp_path, folder, args, guns, sessions._stamp(NOW), state_of=alive) == 1
+    assert capsys.readouterr().out.strip() == seat_mod.HELD.format(role='coordinator', member=held[:8],
+                                                                   harness='claude')
+    assert holder(folder) == before and ('claim refused', '1') in log_rows(folder)
+
+
 def test_non_holder_member_files_peer_queue_job_coordinator_forms_refused(tmp_path, monkeypatch):
     """T6: guns, a Claude member not holding coordinator, files work for ships (peer queue --job, as today); its
     listing and --drop are refused by the role check (POWER_REFUSED); the filed item stays. T4-M3, ruled: the text is

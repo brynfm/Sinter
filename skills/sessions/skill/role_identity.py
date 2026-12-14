@@ -371,15 +371,30 @@ def _env_rows(conn: sqlite3.Connection, session_id: str) -> tuple[int, ...]:
     return tuple(sorted({int(row[0]) for row in found}))
 
 
-def _bridge_rows(conn: sqlite3.Connection, env: Mapping[str, str], walk: list[Proc]) -> tuple[int, ...]:
-    """/clear bridge: the CLAUDE_PID record's pid+start == an active Claude member's stored pid/proc_start, and that
-    pid in this walk with the same creation time (an ancestor: running, never a reused pid)."""
+def _running_record(env: Mapping[str, str], walk: list[Proc] | None) -> tuple[int, int] | None:
+    """(pid, start) of the CLAUDE_PID record when that pid is in this walk with the same creation time (an ancestor:
+    running; never a reused pid or a forged CLAUDE_PID)."""
     record = _record(env)
+    if record is None or walk is None:
+        return None
+    pid, start = record
+    return record if any(proc.pid == pid and _same_start(proc.created, start) for proc in walk) else None
+
+
+def runs_as(env: Mapping[str, str], walk: list[Proc] | None, pid: int | None, start: int | None) -> bool:
+    """The caller is process pid+start, proven as the /clear bridge proves it (spec D3: a legacy holder that is the
+    caller's own running session under a new conversation id)."""
+    own = _running_record(env, walk)
+    return own is not None and pid == own[0] and start is not None and _same_start(start, own[1])
+
+
+def _bridge_rows(conn: sqlite3.Connection, env: Mapping[str, str], walk: list[Proc]) -> tuple[int, ...]:
+    """/clear bridge: the running CLAUDE_PID record's pid+start (_running_record) == an active Claude member's stored
+    pid/proc_start."""
+    record = _running_record(env, walk)
     if record is None:
         return ()
     pid, start = record
-    if not any(proc.pid == pid and _same_start(proc.created, start) for proc in walk):
-        return ()
     found = conn.execute("SELECT session_row, proc_start FROM role_members WHERE harness = 'claude' AND pid = ? "
                          'AND left_at IS NULL AND session_row IS NOT NULL', (pid,))
     return tuple(sorted({int(row[0]) for row in found

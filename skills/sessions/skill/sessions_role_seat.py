@@ -112,14 +112,16 @@ def claim(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str,
         mine = role._member_of(conn, name, caller, joined=True) if conn else None  # type: ignore[arg-type]
         gone = (holder_gone(conn, seen, _records(root, env), state_of)  # type: ignore[arg-type]
                 if seen is not None and seen.holder not in (None, mine) else False)
-    if legacy is not None and legacy.holder not in own_ids:
+    own_legacy = legacy is not None and (legacy.holder in own_ids
+                                         or identity.runs_as(env, walk, legacy.pid, legacy.proc_start))
+    if legacy is not None and not own_legacy:
         records = _records(root, env)
         gone = records is not None and holder_record(legacy, records, state_of) is None
     tip = _main_tip(project)
     with _writing(project) as conn:
         now = roles.binding(conn, name)  # type: ignore[arg-type]
         mine = role._member_of(conn, name, caller, joined=True)
-        refusal = _claim_refusal(conn, name, mine, seen, now, legacy, own_ids, gone)
+        refusal = _claim_refusal(conn, name, mine, seen, now, legacy, own_legacy, gone)
         if refusal is not None:
             role._log(conn, stamp, name, mine, 'claim refused', {'refusal': refusal, 'how': caller.how})
             return role._say(refusal)
@@ -142,8 +144,9 @@ def claim(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str,
 
 
 def _claim_refusal(conn: sqlite3.Connection, name: str, mine: str | None, seen: roles.Binding | None,
-                   now: roles.Binding | None, legacy: Coordinator | None, own_ids: set, gone: bool) -> str | None:
-    """Spec D3's rules on the seat as it stands inside the write transaction."""
+                   now: roles.Binding | None, legacy: Coordinator | None, own_legacy: bool, gone: bool) -> str | None:
+    """Spec D3's rules on the seat as it stands inside the write transaction. `own_legacy`: the legacy holder is one
+    of the caller's conversation ids or its own running process (same pid and start, proven by the walk)."""
     if mine is None:
         return NOT_CLAUDE_MEMBER.format(role=name)
     if now is not None and now.holder == mine:
@@ -155,7 +158,7 @@ def _claim_refusal(conn: sqlite3.Connection, name: str, mine: str | None, seen: 
         return CHANGED
     if now is not None and now.reserved_for not in (None, mine):
         return RESERVED.format(role=name, member=now.reserved_for)
-    if now is None and legacy is not None and legacy.holder not in own_ids and not gone:
+    if now is None and legacy is not None and not own_legacy and not gone:
         return HELD.format(role=name, member=legacy.holder[:8], harness='claude')
     return None
 
