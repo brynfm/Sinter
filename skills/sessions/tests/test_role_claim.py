@@ -343,3 +343,43 @@ def test_mirror_per_binding_state(tmp_path, monkeypatch, state):
     assert data['day'] == {'id': 'd1'} and SID_A in data['grants']
     seen = SID_C if state in ('claude holder', 'no binding') else None
     assert mirror_readers(tmp_path, found) == (seen, *(4 * [seen is not None]))
+
+
+DAY = {'id': '2026-10-06T09:00:00Z', 'closed': None, 'mode': 'normal', 'atOnce': 3, 'total': None}
+
+
+def add_guns(found):
+    """guns (SID_A, process 100) as a Claude member of coordinator, not holding it; returns its member id."""
+    with _writing(found) as conn:
+        conn.execute('INSERT OR IGNORE INTO sessions (conversation_id, name) VALUES (?, ?)', (SID_A, 'guns'))
+        row = conn.execute('SELECT id FROM sessions WHERE conversation_id = ?', (SID_A,)).fetchone()[0]
+        roles.add_member(conn, roles.Member('coordinator', str(row), row, 'claude', None, None, 'guns',
+                                            '2026-12-14T10:00', 'session', None))
+    return str(row)
+
+
+def test_claim_then_stale_grant_writer_keeps_binding_holder(tmp_path, monkeypatch):
+    """T3 (spec D6 writer rule), the _save_coordinator form: terrain's grant reads the record as holder; before it
+    writes, guns claims the seat (terrain judged gone); the grant then writes its pre-claim dict: the binding keeps
+    guns, the mirror names guns, the grant itself is kept."""
+    import sessions_day
+    from helpers import triaged
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY, triage=triaged())
+    found = holder_c(tmp_path, monkeypatch, record=False)
+    guns = add_guns(found)
+    real, claimed = sessions_day._save_coordinator, []
+
+    def stale_writer(caller, data, what, now, *more, **named):
+        assert data['holder'] == SID_C  # the writer's view: read before the claim
+        monkeypatch.setattr(seat_mod, 'holder_gone', lambda conn, held, records, state_of: True)
+        claimed.append(run(tmp_path, 'claim', 'coordinator', '--because', 'x', sid=SID_A, extra={'CLAUDE_PID': '100'}))
+        return real(caller, data, what, now, *more, **named)
+    monkeypatch.setattr(sessions_day, '_save_coordinator', stale_writer)
+    assert sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'ships', 1, 'j1', state_of=alive) == 0
+    assert claimed == [0]
+    with _writing(found) as conn:
+        seat_now, data = roles.binding(conn, 'coordinator'), store.read_coordinator(conn)
+    assert (seat_now.holder, seat_now.revision) == (guns, 2)
+    assert data['holder'] == SID_A and SID_B in data['grants'] and data['day'] == DAY
