@@ -719,16 +719,22 @@ def _dropped(data: Mapping) -> list[str]:
     return list(dict.fromkeys(dropped))
 
 
+def _no_roll(last: Day | None, now: datetime) -> str | None:
+    """Why a roll does nothing now: no day to carry, or one already carries today's local date. None: due."""
+    if last is None:
+        return NO_FIRST_DAY
+    opened = _parse_stamp(last.id)
+    return NO_ROLL if opened is not None and _local_moment(opened).date() == _local_moment(now).date() else None
+
+
 def _roll(caller: Caller, coordinator: Coordinator, now: datetime) -> tuple[str, int, list[str]] | str:
     """Today's auto day from the last one, in one write: (its id, grants carried, items dropped). Else why not:
     a day (open or closed) already carries today's local date (a day closed today stays closed), or no day to carry
     (none ever opened, or its record unreadable: the first day's numbers are the user's, j364)."""
     last = coordinator.day
-    if last is None:
-        return NO_FIRST_DAY
-    opened = _parse_stamp(last.id)
-    if opened is not None and _local_moment(opened).date() == _local_moment(now).date():
-        return NO_ROLL
+    why = _no_roll(last, now)
+    if why is not None or last is None:
+        return why or NO_FIRST_DAY
     # The record holds one day: today's replaces the last, closed or open (a close and an open, as one write).
     day = _new_day(None, now, 'open', at_once=last.at_once, total=last.total, unlimited=last.total is None,
                    auto=True, pace=last.pace)  # D6: always auto, even after a `day set --normal`
@@ -753,7 +759,9 @@ def run_day_roll(root: Path, env: Mapping[str, str], now: datetime, as_json: boo
     project = find_caller(root, env, need_records=False).root
     rolled: tuple[str, int, list[str]] | str = NO_ROLL
     if read_mode(project) == AUTONOMOUS and f'{_local_moment(now):%H:%M}' >= read_day_start(project):
-        __import__('sessions_role').fence(root, 'grant', env)  # j508 D7: role check before the write scope
+        held = project_coordinator(project)  # j508 D1/D7: checked when a roll writes; a quiet tick logs nothing
+        if held is not None and _no_roll(held.day, now) is None:
+            __import__('sessions_role').fence(root, 'grant', env)
         with _coordinating(root, env, state_of) as (caller, coordinator):
             rolled = _roll(caller, coordinator, now)
     if as_json:

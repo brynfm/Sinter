@@ -188,3 +188,72 @@ def test_stale_codex_chat_cannot_join_take_over_or_claim(folder, tmp_path, monke
     monkeypatch.setattr(identity, 'read_walk', lambda pid=None: [identity.Proc(10, 1, 'pwsh.exe', 5, '')])
     assert run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', '1', sid=None) == 1  # console None
     assert holder(folder).revision == 1
+
+
+def holder_c(tmp_path, monkeypatch, walk=CLAUDE_WALK, record=True):
+    """terrain (SID_C, process 102) holds coordinator: binding and mirror; returns its project."""
+    if record:
+        crew(tmp_path)
+        coordinated(tmp_path)
+        coordinator_file(tmp_path, SID_C, 102, START + 102)
+    found = project(tmp_path)
+    with _writing(found) as conn:
+        conn.execute('INSERT OR IGNORE INTO sessions (conversation_id, name) VALUES (?, ?)', (SID_C, 'terrain'))
+        row = conn.execute('SELECT id FROM sessions WHERE conversation_id = ?', (SID_C,)).fetchone()[0]
+    seat(found, holder=str(row), member_rows=((row, 'claude'),))
+    monkeypatch.setattr(identity, 'open_console', lambda: None)
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: walk)
+    return found
+
+
+@pytest.mark.parametrize('form', [{}, {'drop': 'j1'}, {'job': 'Fit the gun'}])
+def test_queue_coordinator_forms_refused_for_stale_codex_chat(tmp_path, monkeypatch, form):
+    """Concern (b): no CLAUDE env, walk [codex]: the role check answers before the session check (POWER_REFUSED)."""
+    found = holder_c(tmp_path, monkeypatch, walk=CODEX_WALK)
+    with pytest.raises(Refusal) as refused:
+        sessions.run_queue(tmp_path, {'CLAUDE_CONFIG_DIR': str(tmp_path)}, NOW, 'guns', state_of=alive, **form)
+    assert str(refused.value).startswith('coordinator is held by')
+    assert ('power refused', None) in log_rows(found)
+
+
+def test_queue_fence_inside_scope_reuses_its_connection(tmp_path, monkeypatch):
+    """Concern (a): the holder's filing runs its fence inside the command's write scope; the main tree spelled another
+    way (a junction) must share the scope's connection, never open a second write that waits on its lock."""
+    import os
+    import sys
+    import sessions_files
+    found = holder_c(tmp_path, monkeypatch)
+    alias = tmp_path / 'alias'
+    if sys.platform == 'win32':
+        import _winapi
+        _winapi.CreateJunction(str(found), str(alias))
+    else:
+        alias.symlink_to(found, target_is_directory=True)
+    monkeypatch.setattr(role, 'main_tree', lambda folder: alias)
+    real = sessions_files._open_write
+
+    def one_writer(folder):
+        assert sessions_files._WRITES is None or sessions_files._WRITES.conn is None, 'second write connection'
+        return real(folder)
+    monkeypatch.setattr(sessions_files, '_open_write', one_writer)
+    try:
+        code = sessions_files._in_scope(lambda: sessions.run_queue(
+            tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'guns', job='Fit the gun', state_of=alive, work=True))
+    finally:
+        os.rmdir(alias)
+    assert code == 0 and [row[0] for row in log_rows(found) if row[0].startswith('power')] == ['power allowed']
+
+
+def test_day_roll_checks_the_role_only_when_a_roll_writes(tmp_path, monkeypatch, capsys):
+    """Concern (c), spec D1/D7: 'power allowed' is logged where the command writes: one row for the roll, none for each
+    quiet tick after it (the mod runs day roll every tick)."""
+    import sessions_day
+    from test_day_roll import PLUS_TWO, roll, setting
+    monkeypatch.setattr(sessions_day, 'LOCAL_ZONE', PLUS_TWO)
+    setting(tmp_path)
+    found = holder_c(tmp_path, monkeypatch, record=False)
+    assert roll(tmp_path, capsys)['rolled'] is True
+    assert [row[0] for row in log_rows(found) if row[0].startswith('power')] == ['power allowed']
+    for _ in range(2):
+        assert roll(tmp_path, capsys)['rolled'] is False
+    assert len([row for row in log_rows(found) if row[0].startswith('power')]) == 1

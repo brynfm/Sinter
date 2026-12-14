@@ -24,6 +24,7 @@ import sessions_relabel  # beside this script: a reopen undoing a relabel marks 
 import sessions_repeat  # beside this script: possible repeats, flagged and cleared (j478)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 import sessions_triage  # beside this script: each session triages its own list (j478 T)
+from sessions_base import SESSION_ID
 from sessions_base import (
     _age, _clock, EVENTS_DIR, FILES_DIR, JOB_ACTIONS, JOB_HANDLE, KEPT_NOTE, KEPT_QUIET_DAYS, _line, MERGE_NOTE,
     _cut_text, _one_line,
@@ -74,6 +75,9 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     if replaces is not None and (job is None or drop is not None):
         raise Refusal('--replaces goes with --job: the new work the old jobs fold under.')
     _link_words(project, phase)
+    as_coordinator = job is None or not SESSION_ID.fullmatch(env.get('CLAUDE_CODE_SESSION_ID', ''))
+    if as_coordinator:  # j508 D7: listing, --drop, a filing from no session: role check before the write scope
+        __import__('sessions_role').fence(root, 'queue', env)
     caller = _session_caller(root, env, unreadable=ROLE_UNREADABLE, writes=job is not None or drop is not None)
     coordinator = project_coordinator(caller.root)
     if coordinator is None:
@@ -85,7 +89,8 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     if proven is False or holder is None:
         return _queue_for_peer(root, env, now, caller, coordinator, holder, session, job, text_file, drop, state_of,
                                project, phase, text, labels, replaces)
-    __import__('sessions_role').fence(root, 'queue', env)  # j508 D7: coordinator forms (shares the command's scope)
+    if not as_coordinator:  # j508 D7: a session's filing as holder; the fence reuses the scope's connection
+        __import__('sessions_role').fence(root, 'queue', env)
     directory = build_directory(root, env, now, state_of, caller=caller)
     files = load_session_files(caller.root)
     who = resolve_session(directory, session or '', files=files, antigravity=True,

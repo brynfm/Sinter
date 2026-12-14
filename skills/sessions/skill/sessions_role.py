@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import secrets
 import sqlite3
 from collections.abc import Callable, Mapping
@@ -140,6 +141,7 @@ def power_refusal(project: Path, power: str, env: Mapping[str, str], fence: str 
     project = main
     if not (project / DATABASE).is_file():
         return None
+    project = _scope_spelling(project)
     with _reading(project) as conn:  # no binding: no walk read, nothing logged (a project not adopted)
         if conn is None or roles.binding(conn, role) is None:  # type: ignore[arg-type]
             return None
@@ -165,6 +167,18 @@ def power_refusal(project: Path, power: str, env: Mapping[str, str], fence: str 
         roles.log(conn, _stamp(), role, seat.revision, _member_of(conn, role, caller), 'power allowed' if refusal is None
                   else 'power refused', {'power': power, 'how': caller.how, 'harness': caller.harness})
     return refusal
+
+
+def _scope_spelling(main: Path) -> Path:
+    """`main` as the running command's write scope spells it when both name one database (junction, short name):
+    reads and writes share the scope's connection, never a second write waiting on its lock (run_queue's fence)."""
+    import sessions_files
+    scope = sessions_files._WRITES
+    folder = scope.folder if scope is not None else None
+    try:
+        return folder if folder is not None and os.path.samefile(folder / DATABASE, main / DATABASE) else main
+    except OSError:
+        return main
 
 
 def fence(root: Path, power: str, env: Mapping[str, str]) -> None:
