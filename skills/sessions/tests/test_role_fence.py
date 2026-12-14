@@ -9,12 +9,13 @@ import sessions
 import sessions_day
 import sessions_role as role
 import sessions_role_store as roles
-from helpers import NOW, SID_C, alive, me, project
+import sessions_work
+from helpers import NOW, SID_B, SID_C, alive, me, project
 from sessions_base import Refusal
 from sessions_files import _writing
 from test_day_roll import PLUS_TWO, ROLL, setting as day_setting
-from test_role_claim import CODEX_WALK, holder_c
-from test_role_commands import CLAUDE_WALK, SHELL_WALK, UNDER_CLAUDE, Console, log_rows
+from test_role_claim import CODEX_WALK, add_guns, holder_c
+from test_role_commands import CLAUDE_WALK, SHELL_WALK, UNDER_CLAUDE, Console, log_rows, move
 
 
 def git_silent(monkeypatch):
@@ -104,3 +105,57 @@ def test_entry_fences_never_ask_the_owner_for_a_code(tmp_path, monkeypatch):
             call(tmp_path, {'CLAUDE_CONFIG_DIR': str(tmp_path)})
         assert str(refused.value) == refused_text(found)
     assert opened == [] and powers(found) == ['power refused'] * len(ENTRY)
+
+
+QUEUE_FORMS = {'listing': {}, '--drop': {'drop': 'j1'}, 'filing for a session': {'job': 'Fit the gun', 'work': True}}
+
+
+def worker_under_the_holder(tmp_path, monkeypatch, found, form):
+    """P-I5: a Codex worker under the Claude holder (walk [codex, claude]) with the holder's inherited
+    CLAUDE_CODE_SESSION_ID and CLAUDE_PID: the mirror passes."""
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: UNDER_CLAUDE)
+    return me(tmp_path, sid=SID_C, pid=102)
+
+
+def former_holder(tmp_path, monkeypatch, found, form):
+    """terrain after the seat moved to guns. Its filing under its own session id is a peer filing (D3: filed as
+    today); the coordinator filing form is the one from no session."""
+    move(found, add_guns(found))
+    terrain = me(tmp_path, sid=SID_C, pid=102)
+    if 'job' in form:
+        del terrain['CLAUDE_CODE_SESSION_ID']
+    return terrain
+
+
+QUEUE_CALLERS = {'inherited-env worker': worker_under_the_holder, 'former holder': former_holder}
+
+
+@pytest.mark.parametrize('form', list(QUEUE_FORMS))
+@pytest.mark.parametrize('who', list(QUEUE_CALLERS))
+def test_queue_coordinator_forms_power_refused_for_inherited_env_worker_and_former_holder(tmp_path, monkeypatch,
+                                                                                        who, form):
+    """T4-I5 (brief T6, P-I5): the holder files j1 for ships (allowed); then the caller's listing, --drop or filing for
+    a session: exact POWER_REFUSED, a 'power refused' row, nothing written. The worker's filing passes the mirror
+    (coordinator_process proves the holder's process): only the late queue fence refuses it."""
+    found = holder_c(tmp_path, monkeypatch)
+    terrain = me(tmp_path, sid=SID_C, pid=102)
+    assert sessions.run_queue(tmp_path, terrain, NOW, 'ships', job='Sights', state_of=alive, work=True) == 0
+    real, proven = sessions_work.coordinator_process, []
+
+    def spied(*args, **named):
+        proven.append(real(*args, **named))
+        return proven[-1]
+    monkeypatch.setattr(sessions_work, 'coordinator_process', spied)
+    env = QUEUE_CALLERS[who](tmp_path, monkeypatch, found, QUEUE_FORMS[form])
+    before = sessions.load_coordinator(found).data
+    assert [item['id'] for item in before['queue'][SID_B]['items']] == [1]
+    with _writing(found) as conn:
+        seat_before = roles.binding(conn, 'coordinator')
+    with pytest.raises(Refusal) as refused:
+        sessions.run_queue(tmp_path, env, NOW, 'ships', state_of=alive, **QUEUE_FORMS[form])
+    assert str(refused.value) == refused_text(found)
+    assert powers(found) == ['power allowed', 'power refused']
+    assert proven == ([True] if (who, form) == ('inherited-env worker', 'filing for a session') else [])
+    with _writing(found) as conn:
+        assert roles.binding(conn, 'coordinator') == seat_before
+    assert sessions.load_coordinator(found).data == before
