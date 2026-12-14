@@ -5,8 +5,8 @@ path (its fix needs it).
 
 The shim (T6, privacy_hooks_install: installed there, its names re-exported here) runs `python privacy_hooks.py <hook>
 [git's arguments]` in the repo; prepush_scan's entry calls pre_push. privacy.json absent or `mode` false: the commit
-hooks pass, pre-push runs prepush_scan's path (P15). Stdlib plus privacy_* / outside_hook_privacy / prepush_scan only:
-never a sessions module."""
+hooks pass, pre-push runs prepush_scan's path (P15). pre-push runs the role fence first (j508 D7: role_fence). Stdlib
+plus privacy_* / outside_hook_privacy / prepush_scan / role_fence / role_identity only: never a sessions module."""
 from __future__ import annotations
 
 import os
@@ -16,6 +16,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import prepush_scan
+import role_fence
 from outside_hook_privacy import read_config
 from privacy_commits import (EMAIL_KIND, WARNING_KINDS, ZERO_SHA, GitFailed, Scope, git, mode_of, objects,
                              path_kinds, run_git, scan_commits, scope_of, staged, tag_findings)
@@ -70,7 +71,11 @@ def commit_msg(root: Path, message_file: Path) -> int:
 
 def pre_push(root: Path, remote: str, url: str, stdin_lines: list[str]) -> int:
     """Checks row 7: each commit the remote lacks (lines, message, paths, author + committer), tags, blobs and
-    trees pushed, ref names. Mode off: prepush_scan's path, lists when present (P15)."""
+    trees pushed, ref names. Mode off: prepush_scan's path, lists when present (P15). The role fence first: refused
+    -> its exit, nothing scanned."""
+    refused = role_fence.push_gate(root, os.environ)
+    if refused:
+        return refused
     scope = None
     try:
         if not mode_of(read_config(root)):

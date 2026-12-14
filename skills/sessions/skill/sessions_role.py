@@ -4,7 +4,6 @@ of sessions.py, one module per area."""
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import secrets
@@ -16,18 +15,16 @@ from pathlib import Path
 import role_identity as identity
 import sessions_claude_md as claude_md
 import sessions_role_store as roles
+from role_fence import FENCE_ENV, POWER_REFUSED, ROLE_POWERS, fence_hash  # one source: the push fence's stdlib module
 from role_identity import Caller
 from sessions_base import DATABASE, Refusal, config_root
 from sessions_directory import find_caller
 from sessions_files import _reading, _writing
 
-ROLE_POWERS = {'coordinator': ('push', 'grant', 'queue', 'land', 'publish')}  # one place; docs name it
 AGENTS_LINE = ('Before acting for a project role run `python "$HOME/.claude/skills/sessions/sessions.py" role show '
                '<role>` (`$CLAUDE_CONFIG_DIR/skills/...` when set). Act for it only while it names you as holder. '
                'Otherwise read and discuss only. A worker sent for one job holds no role.')
 OWNER_ONLY = 'Only the user runs this; it asks them to type a code. Tell the user.'
-POWER_REFUSED = ('{role} is held by {member} ({harness}) since {time}. You may read and discuss only (role show {role}). '
-                 'Ask the user if you think you should hold it.')
 S1_LIMIT = 'grant, queue, day, Pi/AG board work and the external inbox need a Claude holder in S1-min'
 WORKER_REFUSED = 'workers carry no role; report to the holder'
 PI_AG_JOIN = 'Pi/Antigravity membership is a later job'
@@ -42,7 +39,6 @@ NOT_BUILT = 'role {verb} is not built yet'
 UNKNOWN_POWER = 'unknown power {power}: one of {powers}'
 NO_HOOK = 'push fence not installed: run `role hook`'
 CODEX_HOLDER = 'holder pushes with its token'
-FENCE_ENV = 'SINTER_ROLE_FENCE'  # a Codex holder's token by env (spec D2); never printed
 SEAT_CHANGES = ('claim', 'release', 'takeover')
 
 
@@ -74,10 +70,6 @@ def add_role_parser(commands: argparse._SubParsersAction) -> None:
     check.add_argument('power')
     check.add_argument('--fence')
     verbs.add_parser('hook')
-
-
-def fence_hash(token: str) -> str:
-    return hashlib.sha256(token.encode('utf-8')).hexdigest()
 
 
 def role_of(power: str) -> str:
