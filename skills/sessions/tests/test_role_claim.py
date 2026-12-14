@@ -10,7 +10,8 @@ import sessions_role as role
 import sessions_role_seat as seat_mod
 import sessions_role_store as roles
 import sessions_store as store
-from helpers import NOW, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, me, project
+from helpers import NOW, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, me, project, \
+    write_record
 from sessions_base import Refusal, State
 from sessions_files import _writing
 from test_role_commands import CLAUDE_WALK, SHELL_WALK, UNDER_CLAUDE, Console, env, log_rows, run, seat
@@ -383,3 +384,61 @@ def test_claim_then_stale_grant_writer_keeps_binding_holder(tmp_path, monkeypatc
         seat_now, data = roles.binding(conn, 'coordinator'), store.read_coordinator(conn)
     assert (seat_now.holder, seat_now.revision) == (guns, 2)
     assert data['holder'] == SID_A and SID_B in data['grants'] and data['day'] == DAY
+
+
+def judged_claim(tmp_path, found, state_of):
+    """guns' claim (SID_A, process 100) judged by the real holder_gone with `state_of`, never the machine's processes."""
+    args = sessions.build_parser().parse_args(['role', 'claim', 'coordinator', '--because', 'x'])
+    return seat_mod.claim(tmp_path, found, args, me(tmp_path), sessions._stamp(NOW), state_of=state_of)
+
+
+def ships_holds(folder, tmp_path, monkeypatch, held):
+    """ships (SID_B, process 101) holds coordinator: a binding to `held` (member 2 stores process 101), or None: no
+    binding, the legacy record names ships. guns (member 1) claims; the fixture's holder_gone stub is put back."""
+    monkeypatch.setattr(seat_mod, 'holder_gone', REAL_GONE)
+    crew(tmp_path)
+    if held is None:
+        coordinator_file(tmp_path, SID_B, 101, START + 101)
+        with _writing(folder) as conn:
+            roles.add_member(conn, roles.Member('coordinator', '1', 1, 'claude', None, None, 'guns',
+                                                '2026-12-14T10:00', 'session', None))
+        return
+    seat(folder, holder=held, member_rows=((1, 'claude'), (2, 'claude'), (CODEX_MEMBER, 'codex')))
+    with _writing(folder) as conn:
+        roles.refresh_process(conn, '2', 101, str(START + 101))
+
+
+def gone(pid, start):
+    return State.GONE
+
+
+REFUSED = {'live': ('2', alive, 'held by 2 (claude)'),
+           'unverified': ('2', lambda pid, start: State.UNVERIFIED, 'held by 2 (claude)'),
+           'codex holder': (CODEX_MEMBER, gone, f'held by {CODEX_MEMBER} (codex)'),
+           'resumed in a new process': ('2', lambda pid, start: State.GONE if pid == 101 else State.RUNNING,
+                                        'held by 2 (claude)'),
+           'legacy holder running': (None, alive, f'held by {SID_B[:8]} (claude)')}
+
+
+@pytest.mark.parametrize('state', list(REFUSED))
+def test_claim_refused_by_the_real_holder_gone(folder, tmp_path, monkeypatch, capsys, state):
+    """T4 over the real holder_gone (spec D4): a live, unverified or Codex holder, ships resumed in a new process
+    (its old process gone, the same conversation running as 103), a legacy holder running: refused, seat unchanged."""
+    held, state_of, said = REFUSED[state]
+    ships_holds(folder, tmp_path, monkeypatch, held)
+    if state == 'resumed in a new process':
+        write_record(tmp_path, 103, SID_B)
+    before = holder(folder)
+    assert judged_claim(tmp_path, folder, state_of) == 1
+    assert said in capsys.readouterr().out and holder(folder) == before
+    assert ('claim refused', '1') in log_rows(folder)
+
+
+@pytest.mark.parametrize('held', ['2', None], ids=['claude holder', 'legacy holder'])
+def test_claim_allowed_when_the_holder_is_verified_gone(folder, tmp_path, monkeypatch, held):
+    """T4 (spec D4): every process of ships' conversation verified gone -> guns' claim wins, the mirror names guns."""
+    ships_holds(folder, tmp_path, monkeypatch, held)
+    assert judged_claim(tmp_path, folder, gone) == 0
+    assert holder(folder).holder == '1'
+    with _writing(folder) as conn:
+        assert store.read_coordinator(conn)['holder'] == SID_A
