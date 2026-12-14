@@ -4,6 +4,7 @@
 // `uncertain`; the guard still judges the commands read (D-F8: Bash runs the lines before a parse error, and a
 // command whose heredoc never closes). Text a quote or heredoc swallowed is never read as commands.
 
+import { ansiC, endOfAnsiC, unquoted } from './ansic.ts'
 import { CD, changeDir, folderAt, stepPath, UNKNOWN, type Folder } from './folders.ts'
 // Importers read these from shell.ts; they live in folders.ts.
 export { colonOf, fileHint, flagValue, POWERSHELL_PATH, resolvePath, VARIABLE } from './folders.ts'
@@ -66,7 +67,8 @@ const run = (
   }
   st.depth++
   try {
-    const src = text.replace(/\r\n?/g, '\n')
+    // j510: Git Bash drops every CR (ansic.ts); PowerShell ends a line at one
+    const src = shell === 'bash' ? text.split('\r').join('') : text.replace(/\r\n?/g, '\n')
     const toks = shell === 'bash' ? tokenizeBash(stripHeredocs(src, st), st) : tokenizePs(src, st)
     return build(toks, shell, cwd, home, stdin, st)
   } finally {
@@ -76,7 +78,9 @@ const run = (
 
 // ---- Bash heredocs: bodies out first, over the whole text, so no later pass reads them (design §4.1 step 1).
 
-const HEREDOC = /<<(-?)[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|\\?([^\s;&|<>()'"\\\u0001]+))/g // unquoted word: what bash reads as one (`END-MSG`, D-F8), never HEREDOC_MARK
+// The delimiter: a word bash reads as one (`END-MSG`, D-F8), never HEREDOC_MARK; j510: of plain, `'...'`, `"..."`,
+// `$'...'`, `$"..."` and `\x` parts (`<<E"O"F` waits for `EOF`).
+const HEREDOC = /<<(-?)[ \t]*((?:'[^'\n]*'|\$'(?:[^'\\\n]|\\.)*'|\$?"(?:[^"\\\n]|\\.)*"|\\.|[^\s;&|<>()'"\\\u0001])+)/g
 
 type HeredocOp = { start: number; end: number; strip: boolean; word: string }
 
@@ -100,6 +104,11 @@ const heredocOps = (line: string): HeredocOp[] => {
       i++
     } else if (single) {
       if (c === "'") single = false
+    } else if (c === '$' && line[i + 1] === "'" && !double) {
+      const end = endOfAnsiC(line, i + 2) // j510: a backslash escapes its quote (`$'\''`)
+      const stop = end < 0 ? line.length - 1 : end
+      for (let k = i + 1; k <= stop; k++) quoted[k] = true
+      i = stop
     } else if (c === '$' && line[i + 1] === '(' && line[i + 2] === '(') {
       opens.push({ start: i, depth: 0 })
       i += 2
@@ -131,7 +140,7 @@ const heredocOps = (line: string): HeredocOp[] => {
   for (const m of line.matchAll(HEREDOC)) {
     const at = m.index ?? 0
     if (quoted[at] || line[at - 1] === '<' || line[at + 2] === '<') continue
-    found.push({ start: at, end: at + m[0].length, strip: m[1] === '-', word: m[2] ?? m[3] ?? m[4] ?? '' })
+    found.push({ start: at, end: at + m[0].length, strip: m[1] === '-', word: unquoted(m[2] ?? '') })
   }
   return found
 }
@@ -179,8 +188,8 @@ const closeOf = (s: string, i: number, open: string, close: string, shell: Shell
       i += 2
       continue
     }
-    if (c === "'") {
-      const j = s.indexOf("'", i + 1)
+    if (c === "'" || (shell === 'bash' && c === '$' && s[i + 1] === "'")) {
+      const j = c === "'" ? s.indexOf("'", i + 1) : endOfAnsiC(s, i + 2) // j510: `$'...'` escapes its quote
       if (j < 0) return -1
       i = j + 1
       continue
@@ -344,13 +353,12 @@ const tokenizeBash = (s: string, st: State): Tok[] => {
       add(s.slice(i + 1, j < 0 ? s.length : j))
       i = j < 0 ? s.length : j + 1
     } else if (c === '$' && n === "'") {
-      let j = i + 2
-      while (j < s.length && s[j] !== "'") j += s[j] === '\\' ? 2 : 1
-      if (j >= s.length) st.uncertain = true
-      add(s.slice(i + 2, j).replace(/\\(.)/g, '$1'))
-      i = j + 1
-    } else if (c === '"') {
-      i = readDouble(s, i + 1, 'bash', add, subs, st)
+      const j = endOfAnsiC(s, i + 2)
+      if (j < 0) st.uncertain = true
+      add(ansiC(s.slice(i + 2, j < 0 ? s.length : j))) // j510: decoded as bash does
+      i = j < 0 ? s.length : j + 1
+    } else if (c === '"' || (c === '$' && n === '"')) {
+      i = readDouble(s, i + (c === '"' ? 1 : 2), 'bash', add, subs, st) // `$"..."`: its text (ansic.ts)
     } else if (c === '$' && n === '(' && s[i + 2] === '(') {
       const j = closeOf(s, i + 3, '(', ')', 'bash')
       if (j < 0 || s[j + 1] !== ')') {

@@ -562,3 +562,65 @@ test('G12 j509 G1: a redirect after a `#` that an odd blank precedes is still ju
   expect(passed).toEqual([])
   expect(seen).toEqual([])
 })
+
+// j510 (review P1): bash decodes `$'...'` (ANSI-C quoting) and reads `$"..."` as its text; Git Bash drops every CR
+// before it reads a line. G10 judges the name bash opens, by the raw half and by the words half (a relative walk into
+// the config folder names no home: only the words half knows it). No backslash in this text: `@` stands for one.
+const CR = String.fromCharCode(13)
+const NL = String.fromCharCode(10)
+const bashText = (text: string) => text.split('@').join(BACKSLASH)
+const WALK = `../../${ROBIN_HOME.split('/').slice(1).join('/')}/.claude` // from ACME to the home config folder
+const lines = (...parts: string[]) => parts.join(NL)
+test('G10 j510 P1: a login file named through ANSI-C or locale quotes is refused', async ($, on) => {
+  const { seen } = world(on)
+  const commands = [
+    "cd ~/.claude; cat $'@x2ecredentials.json'",
+    "cat ~/.claude/$'@x2e'cr$'@x65'dentials.json",
+    `cd ${WALK} && cat $'@x2ecredentials.json'`,
+    `cd ${WALK} && cat $'@056credentials.json'`,
+    `cd ${WALK} && cat $'@u002ecredentials.json'`,
+    'cd ~/.claude; cat $".credentials.json"',
+    `cd ${WALK} && cat $".credentials.json"`,
+    `cd ${WALK}; echo $(cat $'@x2ecredentials.json' $'@'')`, // a quote bash escapes ends no substitution
+    lines("echo $'@'' x '<<EOF'", `cd ${WALK}`, 'cat .credentials.json', 'EOF'), // nor starts a heredoc
+    lines("cat <<$'E@x4fF'", 'body', 'EOF', `cd ${WALK}`, 'cat .credentials.json'), // the delimiter decoded
+    lines('cat <<E"O"F', 'body', 'EOF', `cd ${WALK}`, 'cat .credentials.json'), // quotes removed from it
+  ]
+  const passed: string[] = []
+  for (const command of commands) {
+    const result = (await $.tool.call({ tool: 'Bash', command: bashText(command) })) as { deny?: string }
+    if (!(result.deny ?? '').includes('guard G10')) passed.push(command)
+  }
+  expect(passed).toEqual([])
+  expect(seen).toEqual([])
+})
+
+test('G10 j510: a CR that Git Bash drops cannot split the login file name', async ($, on) => {
+  const { seen } = world(on)
+  const commands = [
+    `cat ~/.claude/.cred${CR}entials.json`,
+    `cd ${WALK} && cat .cred${CR}entials.json`,
+    `cd ${WALK} && cat .cred@${CR}entials.json`,
+    `cd ${WALK}${CR}${NL}cat .credentials.json${CR}${NL}`,
+  ]
+  const passed: string[] = []
+  for (const command of commands) {
+    const result = (await $.tool.call({ tool: 'Bash', command: bashText(command) })) as { deny?: string }
+    if (!(result.deny ?? '').includes('guard G10')) passed.push(JSON.stringify(command))
+  }
+  expect(passed).toEqual([])
+  expect(seen).toEqual([])
+})
+
+test('G10 j510: ordinary ANSI-C quotes, locale quotes and CRLF text still reach the tool', async ($, on) => {
+  const { seen } = world(on)
+  const commands = [
+    "echo $'hello@n'",
+    "printf $'a@tb'",
+    'echo $"hello"',
+    `cat > notes.txt <<'EOF'${CR}${NL}line one${CR}${NL}EOF${CR}${NL}`,
+    `ls${CR}${NL}echo done${CR}${NL}`,
+  ].map(bashText)
+  for (const command of commands) await $.tool.call({ tool: 'Bash', command })
+  expect(seen).toEqual(commands)
+})
