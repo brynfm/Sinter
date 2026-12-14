@@ -470,8 +470,8 @@ def run_job(root: Path, env: Mapping[str, str], now: datetime, words: Iterable[s
     stamp = _stamp(now)
     directory = build_directory(root, env, now, state_of, caller=caller) if replaces or action == 'reopen' else None
     with _writing(caller.root) as conn:
-        if action == 'keep' and handle is not None:  # j478 M4: owner check before any write (a Refusal commits them)
-            _own_open(conn, _own_key(conn, caller, mine, make=False), handle)
+        if handle is not None and action not in ('new', 'reopen') and not unfold:  # j478 M4, M-T11-4: owner check
+            _own_open(conn, _own_key(conn, caller, mine, make=False), handle)  # before any write (a Refusal commits)
         key = _own_key(conn, caller, mine)
         assert key is not None  # make=True always gives a row
         if action == 'new':
@@ -623,7 +623,7 @@ def _job_event(root: Path, env: Mapping[str, str], now: datetime, event_file: st
 
 
 def run_jobs(root: Path, env: Mapping[str, str], now: datetime, everyone: bool = False, closed: bool = False,
-             since: str | None = None) -> int:
+             since: str | None = None, state_of: Callable[[int, int | None], State] = process_state) -> int:
     """`jobs`: open jobs, this session's or (--all) every session's; --closed: the last 50 closed, --since a local
     date (R28)."""
     since_stamp = None
@@ -637,7 +637,7 @@ def run_jobs(root: Path, env: Mapping[str, str], now: datetime, everyone: bool =
         since_stamp = _stamp(day.astimezone())  # that local midnight
     caller = _session_caller(root, env, writes=False)
     if not everyone and not closed:  # j478 T: a session looking for its next task triages first when due
-        sessions_triage.print_first(root, env, now, caller)
+        sessions_triage.print_first(root, env, now, caller, state_of)
     files = load_session_files(caller.root)
     mine, _ = _mine(caller, files)
     with _reading(caller.root) as conn:

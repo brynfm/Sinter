@@ -410,7 +410,7 @@ def test_a_tagged_queued_job_makes_no_session_ready_for_a_held_place(tmp_path, q
     assert (HOLDING in board(tmp_path, sid=SID_C, pid=102, brief=True).splitlines()) is holding
     assert bool(holds_place(tmp_path)) is holding
     assert session(board_json(tmp_path, sid=SID_C, pid=102), 'ships')['notReady'] == (
-        None if holding else 'no next line')
+        None if holding else 'only to triage')  # M-T11-1: not the empty queue's `no next line`
 
 
 def test_closed_session_with_only_tagged_jobs_shows_no_open_me(crewed):
@@ -467,6 +467,18 @@ def test_keep_refused_for_non_owner(crewed):
         keep(crewed, number, why='  ')
     with pytest.raises(Refusal, match='job keep takes the job'):
         sessions.run_job(crewed, env(crewed, SHIPS), NOW, ['keep'], why='still wanted', state_of=alive)
+    assert database(crewed) == before
+
+
+@pytest.mark.parametrize('action', ['drop', 'done', 'current'])
+def test_drop_done_current_refused_for_non_owner_write_nothing(crewed, action):
+    # M-T11-4: as keep (review M4): the non-owner refusal comes before any write, a party row included
+    number = made(crewed, SID_B, 'Dock lights')
+    before = database(crewed)
+    assert GUNS[0] not in {row[1] for row in before['sessions']}  # column 1: conversation_id
+    with pytest.raises(Refusal):
+        sessions._in_scope(lambda: sessions.run_job(crewed, env(crewed, GUNS), NOW, [f'j{number}', action],
+                                                    state_of=alive))
     assert database(crewed) == before
 
 

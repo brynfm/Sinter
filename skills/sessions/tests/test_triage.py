@@ -502,6 +502,17 @@ def test_triage_close_of_a_job_under_a_former_id_reopens(tmp_path, capsys):
     assert jobs_of(tmp_path)[0]['closed_at'] is None
 
 
+def test_jobs_top_line_reads_through_the_injected_state_of(tmp_path, capsys, monkeypatch):
+    """M-T12-2: jobs' Triage first line uses the state_of run_jobs is given, as backlog's does."""
+    setup_project(tmp_path)
+    passed = []
+    monkeypatch.setattr(sessions_triage, 'caller_due', lambda root, env, now, caller, state_of: passed.append(
+        state_of) or True)
+    capsys.readouterr()
+    assert sessions.run_jobs(tmp_path, me(tmp_path, sid=SID_A, pid=100), NOW, state_of=alive) == 0
+    assert passed == [alive] and capsys.readouterr().out.splitlines()[0] == FIRST
+
+
 def test_backlog_top_line_reads_through_the_injected_state_of(tmp_path, capsys, monkeypatch):
     """Task 12 review m5: backlog's Triage first line uses the state_of run_backlog is given."""
     setup_project(tmp_path)

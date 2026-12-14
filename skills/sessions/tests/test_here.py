@@ -16,27 +16,28 @@ def status(doing='', stuck='', on=''):
 
 
 def test_a_working_session_shows_its_job_clearance_and_next():
-    assert sessions._here_line(JOB, (2, 3), (54, 60, 61), status('Task 4')) == (
+    assert sessions._here_line(JOB, (2, 3), (54, 60, 61), status('Task 4'), now=NOW) == (
         'j51 build 3/7 · cleared 2 of 3 · next j54 +2')
-    assert sessions._here_line({**JOB, 'plan_file': None}, None, (54,), status()) == 'j51 build · next j54'
+    assert sessions._here_line({**JOB, 'plan_file': None}, None, (54,), status(), now=NOW) == 'j51 build · next j54'
 
 
 def test_with_no_current_job_it_shows_what_it_is_doing_or_says_so():
-    assert sessions._here_line(None, None, (), status('Reading the board')) == 'Reading the board'
-    assert sessions._here_line(None, None, (), None) == 'no current task'
-    assert sessions._here_line(None, None, (7,), status('x' * 60)) == 'x' * 37 + '... · next j7'
+    assert sessions._here_line(None, None, (), status('Reading the board'), now=NOW) == 'Reading the board'
+    assert sessions._here_line(None, None, (), None, now=NOW) == 'no current task'
+    assert sessions._here_line(None, None, (7,), status('x' * 60), now=NOW) == 'x' * 37 + '... · next j7'
 
 
 def test_a_question_for_the_user_is_the_whole_line():
-    assert sessions._here_line(JOB, (2, 3), (54,), status(stuck='Which hull?', on='user')) == (
+    assert sessions._here_line(JOB, (2, 3), (54,), status(stuck='Which hull?', on='user'), now=NOW) == (
         'waiting on you: Which hull?')
-    assert len(sessions._here_line(JOB, None, (), status(stuck='q' * 300, on='user'))) == sessions.BOARD_LINE_MAX
+    assert len(sessions._here_line(JOB, None, (), status(stuck='q' * 300, on='user'), now=NOW)) == (
+        sessions.BOARD_LINE_MAX)
 
 
 def test_a_wait_on_a_session_or_a_block_comes_last():
-    assert sessions._here_line(JOB, None, (), status(stuck='ships to land the hull', on=SID_B)) == (
+    assert sessions._here_line(JOB, None, (), status(stuck='ships to land the hull', on=SID_B), now=NOW) == (
         'j51 build 3/7 · waits: ships to land the hull')
-    assert sessions._here_line(JOB, None, (), status(stuck='the tree does not build', on='blocked')) == (
+    assert sessions._here_line(JOB, None, (), status(stuck='the tree does not build', on='blocked'), now=NOW) == (
         'j51 build 3/7 · blocked: the tree does not build')
 
 
@@ -138,7 +139,7 @@ def test_here_shows_own_park(tmp_path, capsys):
     assert capsys.readouterr().out == f'parked until {until}: review · Reading the board\n'
     found = here_json(tmp_path, capsys)
     assert found['session']['park']['reason'] == 'review' and matches_the_mods_here_type(found)
-    assert sessions._here_line(None, None, (), None, sessions.Park('self', NOW, None, 'usage')) == (
+    assert sessions._here_line(None, None, (), None, sessions.Park('self', NOW, None, 'usage'), now=NOW) == (
         'parked: usage · no current task')
 
 
