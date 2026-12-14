@@ -23,6 +23,7 @@ import sessions_high_water as high_water
 import sessions_coordination
 import sessions_day
 import sessions_files
+import sessions_fold
 import sessions_outside_rows as outside_rows
 import sessions_outside_takeover as takeover
 import sessions_pi_session
@@ -183,6 +184,23 @@ def test_new_session_takes_over_after_shutdown_mark(board, tmp_path, capsys):
     assert capsys.readouterr().out.startswith("You joined this project's board as pi:mapper")
     assert named(board, NEW) == NAME and named(board, OLD) is None
     assert payload(board, OLD) is not None  # the old row stays, for its jobs' history
+
+
+def test_takeover_of_a_current_job_holding_folds_lists_them(board, tmp_path, capsys):
+    """Ledger M-T9-4: the holder's current job current again under the new row: its pickup lines said at the join,
+    as a Claude row's make-current says them."""
+    with sessions._writing(board) as conn:
+        key = store.key_of(conn, row(OLD))
+        old = store.new_job(conn, key, 'Map the deck', 'intake', STAMP, 'command', False, text='Deck text.')
+        new = store.new_job(conn, key, 'Map the hull', 'intake', STAMP, 'command', True)
+        sessions_fold.apply_replaces(conn, new, [old], key, False, STAMP)
+        said = sessions_fold.pickup(conn, new)
+    assert said == [f'folded: j{old} Map the deck -- Deck text.. Separate work? sessions.py job j{old} --unfold.']
+    mark()
+    capsys.readouterr()
+    assert pi(tmp_path, 'join', '--role', ROLE) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[-len(said):] == said
 
 
 def test_takeover_moves_the_status_line(board, tmp_path):

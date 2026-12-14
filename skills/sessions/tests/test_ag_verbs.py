@@ -390,6 +390,20 @@ def test_done_unfolds_what_folded_under_it(harness, joined, tmp_path, capsys):
         assert store.history(conn, old)[-1]['note'] == f'unfolded: j{new} closed by outside done'
 
 
+def test_go_on_a_job_holding_folds_lists_them(harness, joined, tmp_path, capsys):
+    """Ledger M-T9-4: an outside go makes the job current and says its pickup lines, as a Claude row's go does."""
+    old, new = ag_job(harness, joined, 'Map the hull', 'Hull text.'), ag_job(harness, joined, 'Test the hull')
+    with sessions._writing(joined) as conn:
+        sessions_fold.apply_replaces(conn, new, [old], store.key_of(conn, harness.row(CHAT_A)), False, STAMP)
+        said = sessions_fold.pickup(conn, new)
+    assert said == [f'folded: j{old} Map the hull -- Hull text.. Separate work? sessions.py job j{old} --unfold.']
+    opened(tmp_path, grants={harness.row(CHAT_A): ag_grant(harness, 1, f'j{new}')})
+    capsys.readouterr()
+    assert ag(harness, tmp_path, 'go', '--entry', f'j{new}') == 0
+    assert capsys.readouterr().out.splitlines()[1:] == said
+    assert job_row(joined, new)['current'] == 1
+
+
 def test_done_prints_next_cleared(harness, joined, tmp_path, capsys):
     first, second = ag_job(harness, joined, 'Map the hull'), ag_job(harness, joined, 'Test the hull')
     opened(tmp_path, grants={harness.row(CHAT_A): ag_grant(harness, 2, f'j{first}, j{second}')})
