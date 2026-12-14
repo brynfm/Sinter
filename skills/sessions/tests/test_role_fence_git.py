@@ -27,11 +27,11 @@ from helpers import NOW, SID_A, SID_B, SID_C, patch_all, project
 from land_helpers import NL, commit, edit, git_ok, land_stays_in_tmp, lane_repo
 from sessions_base import EXCLUDES
 from sessions_files import _writing
-from test_land_branch import IGNORED
 from test_pi_land import Rig
-from test_role_claim import CODEX_WALK
 from test_role_commands import CLAUDE_WALK, SHELL_WALK, Console, move, seat
 
+CODEX_WALK = [identity.Proc(10, 1, 'codex.exe', 5, '')]  # as test_role_claim's: a Codex chat, no harness above
+IGNORED = ('.claude/session-roles/', '.claude/worktrees/', 'temp/')  # as test_land_branch's .gitignore
 PASSED = 'total 3 passed'
 PI_ROLE = 'builder'
 CODEX_MEMBER = 'codex-1a2b3c4d'
