@@ -490,12 +490,34 @@ test('a board tab restored after a window reload is adopted: painted, hears post
   assert.equal(restored.revealed, 1)
 })
 
-test('the board tab closes when the extension stops', () => {
+test('the board tab stays open when the extension stops: a reload must still find it to save and restore', () => {
   writeBoard()
   openTab()
   for (const s of context.subscriptions) s.dispose()
-  assert.equal(fake.panels[0].disposed, 1)
-  assert.equal(boardView().watched.length, 0)
+  assert.equal(fake.panels[0].disposed, 0)
+})
+
+test('a restored tab while one is live is closed; a later open brings the live one forward', async () => {
+  writeBoard()
+  openTab()
+  const restored = makePanel()
+  await fake.serializers.get('sinter.board').deserializeWebviewPanel(restored.view, undefined)
+  assert.equal(restored.disposed, 1)
+  assert.equal(fake.panels.length, 1)
+  openTab()
+  assert.equal(fake.panels[0].revealed, 1)
+  assert.equal(restored.revealed, 0)
+})
+
+test('a tab restored before the board exists shows the waiting note, then the page once the board appears', async () => {
+  const restored = makePanel()
+  await fake.serializers.get('sinter.board').deserializeWebviewPanel(restored.view, undefined)
+  assert.equal(restored.view.webview.options.enableScripts, false)
+  assert.match(restored.view.webview.html, /No session board yet/)
+  writeBoard()
+  boardView().show()
+  assert.equal(restored.view.webview.options.enableScripts, true)
+  assert.ok(restored.view.webview.html.includes('src="https://webview/app.js"'))
 })
 
 test('two board hosts: both hear each post, one handler serves both, polling stops with the last', t => {

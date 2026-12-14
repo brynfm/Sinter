@@ -25,7 +25,7 @@ const tabIcon = (vscode: Vscode): { light: vs.Uri; dark: vs.Uri } => ({
 
 // The board page in an editor tab. The board fills the page and answers its messages (`attach`); the tab only exists.
 // Options at creation are the panel's own (kept while hidden); the board sets the webview's, as for the side bar view.
-// Disposed with the extension: the tab closes.
+// Never closed on deactivation: a reload disposes the extension first, and a closed tab is not saved to restore.
 class BoardTab {
   declare vscode: Vscode
   declare attach: (host: BoardHost) => void
@@ -66,10 +66,6 @@ class BoardTab {
     return this.vscode.window.registerWebviewPanelSerializer(BOARD_TAB, {
       deserializeWebviewPanel: async panel => this.adopt(panel),
     })
-  }
-
-  dispose(): void {
-    this.panel?.dispose()
   }
 }
 

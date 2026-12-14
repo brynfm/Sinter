@@ -759,8 +759,7 @@ function activate(context                     , stopAbove         = os.homedir()
     vscode.window.registerWebviewViewProvider('claudeBoard.view', board),
     vscode.commands.registerCommand('claudeBoard.openInBrowser', () => board.openInBrowser()),
     vscode.commands.registerCommand('claudeBoard.openInEditor', () => tab.open()),
-    tab.restoring(),
-    tab, // closes the tab with the extension
+    tab.restoring(), // the tab itself is not disposed here: a reload would drop it before VS Code saves it
     vscode.commands.registerCommand('claudeBoard.openRoadmap', () => board.openRoadmap()),
     vscode.commands.registerCommand('claudeBoard.openGuide', () => board.openGuide()),
     vscode.workspace.onDidChangeConfiguration(e => {
