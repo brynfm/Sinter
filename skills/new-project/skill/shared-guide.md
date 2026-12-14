@@ -35,6 +35,7 @@ Check applicable project rules and access limits before acting. If unclear, stop
 A project role may span chats. Only one session acts for that role at a time.
 Confirm registration, the active writer and the current handoff before resuming.
 Opening a chat or reading this guide never transfers ownership or approval.
+Before acting for a project role run `python "$HOME/.claude/skills/sessions/sessions.py" role show <role>` (`$CLAUDE_CONFIG_DIR/skills/...` when set). Act for it only while it names you as holder. Otherwise read and discuss only. A worker sent for one job holds no role.
 
 ## Names
 

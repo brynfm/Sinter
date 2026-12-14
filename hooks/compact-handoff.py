@@ -5,7 +5,8 @@ A session compacts on a bare /compact, or by itself at autoCompactWindow (settin
 prompt in handoff.md, rewritten at every task boundary (rules/compacting.md). j143 (d112): Claude Code 2.1.325 lets
 cleanup clear the scratchpad, so the note moved to {config root}/sinter/handoffs/<session id>/handoff.md: permanent, one
 per session, outside any repo. Claude does not know its session id, so every SessionStart prints PATH_LINE + that path
-(startup and resume: that line only, no log, no search: it runs on every start). A note still in the scratchpad (a
+(startup and resume: that line and role_line only, no log, no search: it runs on every start). j508 D8: after the path
+line, the session's role lines for the payload cwd's project (role_line; fail open, bounded by ROLE_DB_SECONDS). A note still in the scratchpad (a
 session started before the move) is read when the new file is absent. Runs on every SessionStart and on SessionEnd
 clear; compact and clear feed the note. settings/shared.json allows Edit on ~/.claude/sinter/handoffs (the scratchpad's
 writes never asked).
@@ -31,6 +32,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sqlite3
 import stat
 import sys
 import tempfile
@@ -69,6 +71,7 @@ KEEP_USED = 5  # used notes a session folder keeps: recent notes to look back on
 IDLE_DAYS = 30  # a session folder untouched this long is over: its used notes go
 IDLE_SCAN_LIMIT = 200  # session folders examined per run: a huge handoffs folder cannot stall a compaction
 USED_NOTE = re.compile(r'handoff\.used-[0-9]{8}-[0-9]{6}\.md')  # the rename's name in main(), no other file
+ROLE_DB_SECONDS = 0.3  # j508 D8: git lookup and db open each; every Claude start pays it
 
 
 STATE_NAME = 'sinter'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
@@ -89,6 +92,36 @@ def state_dir(parent: Path, name: str = STATE_NAME, old: str = OLD_STATE_NAME) -
 
 def config_root(env) -> Path:
     return Path(env['CLAUDE_CONFIG_DIR']) if env.get('CLAUDE_CONFIG_DIR') else Path.home() / '.claude'
+
+
+def role_line(cwd: str, session: str, env) -> str:
+    """j508 D8: this conversation's role lines for the project at `cwd` ('' = none). Loads role_identity and
+    role_note_text (stdlib only) from the installed sessions skill; db read-only, never made. Any failure -> '' (fail
+    open: no repo, no db, no skill, git error, corrupt db): a start never breaks or waits on roles."""
+    try:
+        skill = config_root(env) / 'skills' / 'sessions'
+        if not cwd or not (skill / 'role_identity.py').is_file():
+            return ''
+        if str(skill) not in sys.path:
+            sys.path.append(str(skill))  # after stdlib and this folder: shadows nothing
+        import role_identity
+        import role_note_text
+        database = role_identity.project_db(Path(cwd), timeout_s=ROLE_DB_SECONDS)
+        if database is None or not database.is_file():
+            return ''
+        conn = sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True, timeout=ROLE_DB_SECONDS)
+        try:
+            return '\n'.join(role_note_text.session_role_lines(conn, session))
+        finally:
+            conn.close()
+    except Exception:
+        return ''
+
+
+def with_role(named: str, cwd: str, session: str, env) -> str:
+    """The path line, then the role lines when there are any."""
+    role = role_line(cwd, session, env)
+    return named + '\n' + role if role else named
 
 
 def handoffs_root(env) -> Path:
@@ -388,14 +421,15 @@ def main() -> int:
         subagent_path = bool(re.search(r'[\\/]subagents[\\/]', transcript))
         subagent = has_agent or subagent_path
         named = PATH_LINE + str(handoff_file(session, os.environ))  # after a clear: the new conversation's own file
-        if source not in ('compact', 'clear'):  # startup, resume: every start pays this, so the line alone
+        cwd = str(payload.get('cwd') or '')
+        if source not in ('compact', 'clear'):  # startup, resume: every start pays this, so the lines alone
             if not subagent:  # a subagent would take its parent's file for its own
-                say(named + '\n')
+                say(with_role(named, cwd, session, os.environ) + '\n')
             return 0
         previous = recall_clear(os.environ, time.time()) if cleared else None
         if cleared and previous is None:
             if not subagent:
-                say(named + '\n')
+                say(with_role(named, cwd, session, os.environ) + '\n')
             return 0
         maybe_subagent = not cleared and recent_subagent(session, transcript, os.environ, time.time())
         try:
@@ -410,7 +444,8 @@ def main() -> int:
         if subagent:
             return 0
         # The parent may be the one compacting: the warning covers the path line and the note alike.
-        opening = (SUBAGENT_WARNING + '\n\n' if maybe_subagent else '') + named
+        opening = (SUBAGENT_WARNING + '\n\n' if maybe_subagent else '') + with_role(named, cwd, previous or session,
+                                                                                    os.environ)
         note = find_note(previous or session, os.environ)
         own = read_own_note(note) if note is not None else None
         if own is None:

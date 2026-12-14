@@ -28,9 +28,13 @@ def test_shared_guide_is_explicit_and_never_an_upgrade():
 def test_exact_import_precedes_all_managed_writers():
     shared, wrapper = re.findall(r'^```markdown\n(.*?)^```$', read('shared-guide.md'), re.M | re.S)
     assert wrapper == '@AGENTS.md\n\n<!-- design-system:begin -->\n<!-- design-system:end -->\n'
+    # j508 D8: the role line (AGENTS_LINE, test_agents_line.py) is the one deliberate `$HOME` path: checked without it
+    role_lines = [line for line in shared.splitlines() if line.startswith('Before acting for a project role run ')]
+    assert len(role_lines) == 1
+    checked = shared.replace(role_lines[0], '')
     for reserved in ('@', 'CLAUDE.md', 'Confidential paths', '## Private paths', '## Privacy mode',
                      '## Decisions: autonomous project', '<!-- design-system:', '~/', '$HOME'):
-        assert reserved not in shared, reserved
+        assert reserved not in checked, reserved
     assert shared.startswith('# <code name>\n')
     assert re.findall('^## .*$', shared, re.M) == ['## What it is', '## Names', '## How work is checked',
                                                   '## Done means', '## Architecture rules', '## Areas']

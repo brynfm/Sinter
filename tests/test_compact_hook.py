@@ -762,3 +762,140 @@ def test_handoff_fallback_skipped_when_migrated(tmp_path, monkeypatch):
     assert module.find_note(SESSION, env) is None
     mark.unlink()
     assert module.find_note(SESSION, env) == old
+
+
+# -- j508 D8: the role line after the path line (hook role_line) -------------------------------------------------------
+
+SESSIONS_SKILL = ROOT / 'skills' / 'sessions' / 'skill'
+HOLDER_LINE = 'You hold coordinator (revision'
+ROLE_TEXT = 'Next: land j9.'
+
+
+def role_db(path, holder_session=SESSION, other=OTHER, former=False):
+    """A schema-22 db made by the repo's own store in a tmp repo: member 1 = holder_session, member 2 = other; seat
+    held by 1 with a release note, or (former) moved from 1 to 2 by a logged claim."""
+    if str(SESSIONS_SKILL) not in sys.path:
+        sys.path.insert(0, str(SESSIONS_SKILL))
+    import sessions_role_store as roles
+    import sessions_store as store
+    conn = store.connect(path)
+    try:
+        store.begin_write(conn)
+        store.create(conn)
+        for conversation, name in ((holder_session, 'acme-a'), (other, 'acme-b')):
+            conn.execute('INSERT INTO sessions (conversation_id, name) VALUES (?, ?)', (conversation, name))
+        rows = {str(conversation): row for conversation, row in conn.execute('SELECT conversation_id, id FROM sessions')}
+        for conversation in (holder_session, other):
+            row = rows[conversation]
+            roles.add_member(conn, roles.Member('coordinator', str(row), row, 'claude', None, None, 'x',
+                                                '2026-12-14T10:00', 'session', None))
+        first, second = str(rows[holder_session]), str(rows[other])
+        roles.move_seat(conn, 'coordinator', None, holder=first, reserved_for=None, fence_hash=None, claim_tip=None,
+                        since='2026-12-14T10:00')
+        roles.log(conn, '2026-12-14T10:00', 'coordinator', 1, first, 'claim', {'from': None, 'to': first})
+        roles.write_note(conn, 'coordinator', 1, first, '2026-12-14T10:00', {'tips': 'main abc'}, ROLE_TEXT)
+        if former:
+            roles.move_seat(conn, 'coordinator', 1, holder=second, reserved_for=None, fence_hash=None, claim_tip=None,
+                            since='2026-12-14T12:00')
+            roles.log(conn, '2026-12-14T12:00', 'coordinator', 2, second, 'claim', {'from': first, 'to': second})
+        store.commit(conn)
+    finally:
+        conn.close()
+
+
+def git_repo(folder):
+    """A tmp git repo (git init only: no real repo touched)."""
+    folder.mkdir(parents=True)
+    subprocess.run(['git', 'init', '-q', str(folder)], check=True, capture_output=True, timeout=30)
+    return folder
+
+
+def role_scene(tmp, with_db=True, **db):
+    """scene() plus copies of the two stdlib role modules under the tmp config root, a tmp repo and its db; git never
+    climbs out of tmp (GIT_CEILING_DIRECTORIES)."""
+    note, hooks, env = scene(tmp, where=None)
+    shutil.copy(ROOT / 'hooks' / 'compact-handoff.py', hooks)
+    skill = tmp / 'config' / 'skills' / 'sessions'
+    skill.mkdir(parents=True)
+    for name in ('role_identity.py', 'role_note_text.py'):
+        shutil.copy(SESSIONS_SKILL / name, skill)
+    repo = git_repo(tmp / 'repo')
+    if with_db:
+        role_db(repo / '.claude' / 'session-roles' / 'sessions.db', **db)
+    env = {**env, 'GIT_CEILING_DIRECTORIES': str(tmp), 'CLAUDE_PID': '4242'}
+    return note, hooks, env, repo
+
+
+def role_payload(source, cwd, session=SESSION):
+    """No transcript: none of these branches reads one (startup, resume, clear, compact with no note)."""
+    return json.dumps({'session_id': session, 'hook_event_name': 'SessionStart', 'source': source,
+                       'cwd': str(cwd)}).encode()
+
+
+def start_with_role(tmp, source, **db):
+    """One hook call for `source` against a bound repo; 'clear-record' = SessionEnd clear of SESSION then a clear start
+    of NEW_SESSION; 'clear-note' the same with SESSION's note; 'compact' with no note."""
+    note, hooks, env, repo = role_scene(tmp, **db)
+    if source.startswith('clear'):
+        if source == 'clear-note':
+            write_note(note, 5)
+        run_hook(tmp, hooks, with_transcript(tmp, session_end(), note), env)
+        data = role_payload('clear', repo, NEW_SESSION)
+    else:
+        data = role_payload(source, repo)
+    return run_hook(tmp, hooks, data, env)
+
+
+@pytest.mark.parametrize('source', ['startup', 'resume', 'clear-record', 'clear-note', 'compact'])
+def test_role_line_holder_on_each_source(tmp_path, source):
+    done = start_with_role(tmp_path, source)
+    text = done.stdout.decode('utf-8')
+    assert done.returncode == 0
+    lines = text.splitlines()
+    assert lines[0].startswith(PATH_LINE)
+    assert lines[1].startswith(HOLDER_LINE) and 'since 2026-12-14T10:00' in lines[1]
+    assert 'tips: main abc' in text and ROLE_TEXT in text
+
+
+def test_role_line_member_not_holding(tmp_path):
+    done = start_with_role(tmp_path, 'startup', holder_session=OTHER, other=SESSION)
+    lines = done.stdout.decode('utf-8').splitlines()
+    assert lines[1:] == ['member of coordinator; held by 1 (claude): read and discuss only']
+
+
+def test_role_line_former_holder(tmp_path):
+    done = start_with_role(tmp_path, 'startup', former=True)
+    lines = done.stdout.decode('utf-8').splitlines()
+    assert lines[1:] == ['you no longer hold coordinator since 2026-12-14T12:00 (revision 2)']
+
+
+def test_clear_uses_previous_id(tmp_path):
+    """The holder is the conversation before the /clear (SESSION); the new id (NEW_SESSION) is in no db row."""
+    done = start_with_role(tmp_path, 'clear-record')
+    lines = done.stdout.decode('utf-8').splitlines()
+    assert lines[0] == named(tmp_path, NEW_SESSION) and lines[1].startswith(HOLDER_LINE)
+
+
+def test_role_line_error_is_silent(tmp_path):
+    _, hooks, env, repo = role_scene(tmp_path, with_db=False)
+    database = repo / '.claude' / 'session-roles' / 'sessions.db'
+    database.parent.mkdir(parents=True)
+    database.write_bytes(b'not a database' * 100)
+    done = run_hook(tmp_path, hooks, role_payload('startup', repo), env)
+    assert (done.returncode, done.stdout.decode('utf-8')) == (0, named(tmp_path) + '\n')
+
+
+@pytest.mark.parametrize('where', ['not-git', 'no-db'])
+def test_role_line_silent_outside_git_and_without_db(tmp_path, where):
+    """Review Focus 5: a folder in no repo, or a repo with no db: the path line only, no db made, well inside the
+    hook's timeout."""
+    _, hooks, env, repo = role_scene(tmp_path, with_db=False)
+    cwd = repo
+    if where == 'not-git':
+        cwd = tmp_path / 'plain'
+        cwd.mkdir()
+    began = time.monotonic()
+    done = run_hook(tmp_path, hooks, role_payload('startup', cwd), env)
+    assert (done.returncode, done.stdout.decode('utf-8')) == (0, named(tmp_path) + '\n')
+    assert time.monotonic() - began < 10
+    assert not (repo / '.claude').exists()
