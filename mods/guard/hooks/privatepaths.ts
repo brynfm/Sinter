@@ -9,7 +9,8 @@
 // Each simple command is judged on its own (parse: `bash -c`, `$(...)` too): its words past the program, and the pieces
 // a quote, bracket, `=`, `@` or blank splits a word into (`python -c "open('x')"`), an option's attached value
 // (`-ofile`), resolved in its folder and, as a `cd` may fail, in the session's (fix 1, M2). A command running
-// `sessions.py privacy ...` is exempt; its neighbours are not.
+// `sessions.py privacy ...` is exempt when it is the installed or a repo's sessions.py (privacyverb.ts); its neighbours
+// are not.
 // - marked: a word naming a covered path, whatever the program.
 // - writeProtected: a word naming a covered path, unless the program only reads (READERS, git's GIT_READS) and the
 //   word is no option's value; a delete or move (DESTROYERS) of a folder holding one.
@@ -32,12 +33,14 @@ import { cmdName, parse, resolvePath, type Command, type Parsed, type Shell } fr
 import { WILDCARD } from './claudefiles.ts'
 import { cmdCommands, redirectTargets, scanScript, scriptOf } from './privateredirects.ts'
 import { braceSpellings } from './braces.ts'
+import { privacyVerb } from './privacyverb.ts'
 
 export { redirectTargets } from './privateredirects.ts'
 export type GuardPaths = { marked: string[]; writeProtected: string[] }
 export type Listing = readonly string[] | null // a folder's entry names; null: it could not be listed
 export type Wanted = { list: string[] } // folders whose names the judgement needs
-export type Options = { shell: Shell; fold?: boolean; listings?: ReadonlyMap<string, Listing> }
+// config: the Claude config folder, absolute (configDirOf): its skills/sessions/sessions.py is exempt.
+export type Options = { shell: Shell; fold?: boolean; listings?: ReadonlyMap<string, Listing>; config?: string | null }
 
 export const LIST_MAX = 10_000
 const MAX_NAME_CHARS = 255 // NTFS, ext4, APFS: no longer name
@@ -78,12 +81,18 @@ const TRAILING_SLASHES = /\/+$/
 const absolute = (raw: string, home?: string) =>
   resolvePath(null, raw, home, (raw.startsWith('~') ? (home ?? '') : raw).startsWith('/'))
 
-// Ruling F8: `<CLAUDE_CONFIG_DIR or home/.claude>/sinter/guard-paths.json`, raw values as the host gives them; null:
-// no home either.
-export const guardPathsFile = (config: string | null | undefined, home: string | null | undefined): string | null => {
+// Ruling F8: `<CLAUDE_CONFIG_DIR or home/.claude>`, no trailing `/`, from raw values as the host gives them; null: no
+// home either.
+export const configDirOf = (config: string | null | undefined, home: string | null | undefined): string | null => {
   const at = home ? absolute(home) : null
   const root = (config ? absolute(config, at ?? undefined) : null) ?? (at === null ? null : `${at.replace(TRAILING_SLASHES, '')}/.claude`)
-  return root === null ? null : `${root.replace(TRAILING_SLASHES, '')}/${GUARD_PATHS}`
+  return root === null ? null : root.replace(TRAILING_SLASHES, '')
+}
+
+// The guard list: `<config>/sinter/guard-paths.json`.
+export const guardPathsFile = (config: string | null | undefined, home: string | null | undefined): string | null => {
+  const root = configDirOf(config, home)
+  return root === null ? null : `${root}/${GUARD_PATHS}`
 }
 
 // The list's two arrays, strings only; null: no JSON object (register.ts: off, logged).
@@ -503,7 +512,6 @@ const DESTROYERS = new Set([
   'rename-item', 'ren', 'rni',
 ])
 const GIT_MOVES = new Set(['rm', 'mv'])
-const PYTHON = /^((python|pypy)[\d.]*w?|py)$/
 
 // git's verb: the first word past its options (`-C <dir>`, `-c <name=value>` take the next word).
 const gitVerb = (argv: string[]): string => {
@@ -512,35 +520,6 @@ const gitVerb = (argv: string[]): string => {
     else if (!argv[at].startsWith('-')) return argv[at]
   }
   return ''
-}
-
-// `sessions.py privacy ...`: sessions.py run as the program, or as python's script (python's options, `-W`/`-X`
-// values skipped; `-c`, `-m` run something else); its first word `privacy`.
-const privacyVerb = (argv: string[]): boolean => {
-  let at = 0 // the script's index
-  if (cmdName(argv[0] ?? '') !== 'sessions.py') {
-    const name = cmdName(argv[0] ?? '')
-    if (!PYTHON.test(name)) return false
-    at = 1
-    if (name === 'py') while (at < argv.length && (/^-\d/.test(argv[at]) || argv[at].startsWith('-V:'))) at++
-    for (; at < argv.length && argv[at].startsWith('-') && argv[at] !== '-'; at++) {
-      const flag = argv[at]
-      if (flag === '--') {
-        at++
-        break
-      }
-      if (flag.startsWith('--')) return false
-      for (let letter = 1; letter < flag.length; letter++) {
-        if (flag[letter] === 'c' || flag[letter] === 'm') return false
-        if (flag[letter] === 'W' || flag[letter] === 'X') {
-          if (letter === flag.length - 1) at++
-          break
-        }
-      }
-    }
-    if (cmdName(argv[at] ?? '') !== 'sessions.py') return false
-  }
-  return argv[at + 1] === 'privacy'
 }
 
 // The texts a word names a path by: the word and its pieces; an option's value after `=`/`:` (counted as written) and
@@ -685,8 +664,9 @@ export function judgePrivatePaths(parsed: Parsed, command: string, paths: GuardP
     const commands = commandsOf(parsed, command, options.shell)
     const session = spotOf(context, parsed.fallbackDir)
     const spots = commands.map(cmd => spotOf(context, cmd.dir))
+    const trusted = { home: parsed.home, posix: context.posix, fold, config: options.config }
     for (const [at, cmd] of commands.entries()) {
-      if (privacyVerb(cmd.argv)) continue
+      if (privacyVerb(cmd, trusted)) continue
       const refusal = commandRefusal(context, cmd, spots[at], session)
       if (refusal) return refusal
     }

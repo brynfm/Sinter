@@ -11,7 +11,7 @@ import { registerCap } from './cap.ts'
 import { registerWorktrees } from './worktrees.ts'
 import { registerLeftovers } from './leftovers.ts'
 import { commandOf, crashStreaks, shellCatch } from './crash.ts'
-import { guardPathsFile, guardPathsOf, judgePrivatePaths, type Listing } from './privatepaths.ts'
+import { configDirOf, guardPathsFile, guardPathsOf, judgePrivatePaths, type Listing } from './privatepaths.ts'
 import { judgePrivateWrite } from './privatewrites.ts'
 
 const LOG_LINES = 50
@@ -78,7 +78,8 @@ const listing = async ($: EngineInterface, folder: string): Promise<Listing> => 
 // folds case (fix 1, M6). A throw in the judgement itself reaches verdict's CRASH.
 let malformedLogged = ''
 const privateVerdict = async ($: EngineInterface, cwd: string | null, where: string | undefined, command: string, shell: Shell) => {
-  const file = guardPathsFile(await $.env.get('CLAUDE_CONFIG_DIR').catch(() => undefined), where)
+  const configEnv = await $.env.get('CLAUDE_CONFIG_DIR').catch(() => undefined)
+  const file = guardPathsFile(configEnv, where)
   if (file === null) return null
   let text: string
   try {
@@ -98,11 +99,12 @@ const privateVerdict = async ($: EngineInterface, cwd: string | null, where: str
   const at = (raw: string | null | undefined) => (raw ? (absolute(raw) ?? undefined) : undefined)
   const parsed = parse(command, shell, { cwd: at(cwd) ?? null, home: at(where) })
   const fold = (await $.session.info().catch(() => undefined))?.platform === 'macos'
-  const first = judgePrivatePaths(parsed, command, paths, { shell, fold })
+  const config = configDirOf(configEnv, where)
+  const first = judgePrivatePaths(parsed, command, paths, { shell, fold, config })
   if (first === null || typeof first === 'string') return first
   const listings = new Map<string, Listing>()
   for (const folder of first.list) listings.set(folder, await listing($, folder))
-  return judgePrivatePaths(parsed, command, paths, { shell, fold, listings })
+  return judgePrivatePaths(parsed, command, paths, { shell, fold, config, listings })
 }
 
 // Each disk piece fails open on its own (command.ts): no directory or no disk turns the git rules off, never the

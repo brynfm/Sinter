@@ -500,6 +500,16 @@ test('G12: a command naming a marked path, or writing privacy.json, is refused w
   expect(seen).toEqual(['cat data/report.xlsx'])
 })
 
+// Review F4: the exempt sessions.py is the one under CLAUDE_CONFIG_DIR, not home's.
+test('G12: only the config folder\'s sessions.py privacy command is exempt', async ($, on) => {
+  const { seen } = world(on, { env: CONFIG_ENV, texts: { [`${CONFIG}/sinter/guard-paths.json`]: GUARD_LIST } })
+  const installed = `python ${CONFIG}/skills/sessions/sessions.py privacy mark data/salary.xlsx`
+  const other = await $.tool.call({ tool: 'Bash', command: `python ${ROBIN_HOME}/.claude/skills/sessions/sessions.py privacy mark data/salary.xlsx` })
+  await $.tool.call({ tool: 'Bash', command: installed })
+  expect(other.deny).toContain('guard G12')
+  expect(seen).toEqual([installed])
+})
+
 test('G12: a guard list under home is not read when CLAUDE_CONFIG_DIR is set: off', async ($, on) => {
   const { seen, writes } = world(on, { env: CONFIG_ENV, texts: { [`${ROBIN_HOME}/.claude/sinter/guard-paths.json`]: GUARD_LIST } })
   await $.tool.call({ tool: 'Bash', command: 'cat data/salary.xlsx' }) // the list sits under CLAUDE_CONFIG_DIR, not home
