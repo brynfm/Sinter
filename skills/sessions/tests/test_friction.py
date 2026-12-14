@@ -14,8 +14,8 @@ from test_auto_close import scene
 from test_board_json import closed_session
 from test_budget import DAY, paced, role
 from test_park import out_of, park, setting
-from test_tagged import crewed, database, history, made, tags  # noqa: F401 -- crewed: a fixture
-from test_triage import setup_project
+from job_helpers import crewed, database, history, made, setup_project, tags  # noqa: F401 -- a fixture
+
 
 def job(root, words, sid=SID_A, pid=100, **options):
     return sessions.run_job(root, me(root, sid=sid, pid=pid), NOW, words, state_of=alive, **options)

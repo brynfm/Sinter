@@ -16,8 +16,7 @@ from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, alive, cli, jsonl, me, pro
                      write_transcript)
 from sessions_base import CLOSED_LONG_DAYS, CURRENT_NOTE, _stamp
 from test_plan_advance import advance, plan, role, send, setting
-from test_tagged import database, history, tags
-from test_triage import due, setup_project, stamped
+from job_helpers import database, due, history, setup_project, stamped, tags
 
 GUNS, SHIPS, TERRAIN = (SID_A, 100), (SID_B, 101), (SID_C, 102)  # terrain is the coordinator
 OLD = NOW - timedelta(days=40)

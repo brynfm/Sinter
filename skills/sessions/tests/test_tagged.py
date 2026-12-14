@@ -14,7 +14,7 @@ import sessions_fold as fold
 import sessions_notes_store as notes_store
 import sessions_tagged as tagged
 import sessions_workload as workload
-from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew, directory,
+from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinator_file, directory,
                      me, project, put_file, store)
 from sessions_base import (CLEARED_NOTE, CURRENT_NOTE, KEPT_NOTE, KEPT_QUIET_DAYS, LINK_BY, MERGE_MOVED, MERGE_NOTE,
                            MOVE_NOTE, MOVED_NOTE, MOVED_TO, NEW_NOTE, QUEUED_TO, Refusal, STAGE_2_NOTE, _stamp,
@@ -23,18 +23,10 @@ from sessions_fold import (CARRIED, CLOSED_WITH, FOLDED_UNDER, REOPENED_WITH, UN
                            UNFOLDED_FROM, UNFOLDED_LEFT)
 from sessions_relabel import RELABELLED
 from sessions_owner import RETITLED
+from job_helpers import crewed, database, history, made, OLD, tags  # noqa: F401 -- crewed: a fixture
 
-OLD = NOW - timedelta(days=UNTOUCHED_DAYS + 1)  # untouched past the window
 RECENT = NOW - timedelta(days=1)
 GUNS, SHIPS, TERRAIN = (SID_A, 100), (SID_B, 101), (SID_C, 102)  # terrain is the coordinator
-
-
-@pytest.fixture
-def crewed(tmp_path):
-    crew(tmp_path)
-    coordinated(tmp_path)
-    coordinator_file(tmp_path, SID_C, 102, START + 102)
-    return tmp_path
 
 
 def env(root, by):
@@ -42,20 +34,9 @@ def env(root, by):
     return me(root, sid=sid, pid=pid)
 
 
-def made(root, sid, title, when=OLD, stage='intake'):
-    """A job of the session's own, not current, made at `when` (one `new` history row then)."""
-    with sessions._writing(project(root)) as conn:
-        return store.new_job(conn, store.party(conn, sid, None), title, stage, _stamp(when), 'command', False)
-
-
 def write(root, action):
     with sessions._writing(project(root)) as conn:
         return action(conn)
-
-
-def tags(root, sid=SID_B, now=NOW, held=(), next_listed=()):
-    with sessions._reading(project(root)) as conn:
-        return tagged.tagged_jobs(conn, [store.key_of(conn, sid)], now, set(held), set(next_listed))
 
 
 def work(root, sid=SID_B, now=NOW, states=None):
@@ -63,23 +44,10 @@ def work(root, sid=SID_B, now=NOW, states=None):
                                  sessions.load_coordinator(project(root)), now)[sid]
 
 
-def history(root, number):
-    with sessions._reading(project(root)) as conn:
-        return [(row['stage'], row['by'], row['note']) for row in store.history(conn, number)]
-
-
 def snapshot(root):
     with sessions._reading(project(root)) as conn:
         return ([tuple(row) for row in conn.execute('SELECT * FROM jobs ORDER BY id')],
                 [tuple(row) for row in conn.execute('SELECT rowid, * FROM job_history ORDER BY rowid')])
-
-
-def database(root):
-    """Every table's rows: a refused command leaves the whole database as it was (a Refusal commits earlier writes)."""
-    with sessions._reading(project(root)) as conn:
-        names = [row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")]
-        return {name: sorted((tuple(row) for row in conn.execute(f'SELECT * FROM "{name}"')), key=repr)
-                for name in names}
 
 
 # -- every history note the skill writes, admin or activity ----------------------------------------------------------

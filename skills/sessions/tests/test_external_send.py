@@ -8,7 +8,7 @@ import pytest
 import sessions_external as external
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, alive, cli, coordinated, coordinator_file, crew, drop_coordinator, jsonl,
                      me, project, put_file, sessions, stamp_triage, store, title, write_record, write_transcript)
-from test_triage import snapshot
+from job_helpers import snapshot
 
 STAMP = '2026-10-06T20:00:00Z'
 NAME = 'antigravity:builder'
