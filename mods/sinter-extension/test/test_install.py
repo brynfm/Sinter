@@ -2,6 +2,7 @@
 
     python -m pytest sinter-extension/test/test_install.py
 """
+import importlib.util
 import json
 import os
 import re
@@ -26,23 +27,37 @@ REAL_INSTALL_FONTS = install.install_fonts if hasattr(install, 'install_fonts') 
 THEMES = json.loads((BOARD.parent / 'build' / 'palette.json').read_text(encoding='utf-8'))['themes']
 THEME_FILES = sorted('themes/sinter' + ('' if key == 'sinter' else '-' + key) + '-color-theme.json' for key in THEMES)
 VSIX = '{http://schemas.microsoft.com/developer/vsx-schema/2011}'
-WORKSPACE_FILES = ['workspace.js', 'refreshPacing.js', 'roleBriefs.js', 'roleControls.js', 'workspace/start.py', 'workspace/tools.py', 'workspace/starter_menu.py', 'workspaceRuntime.js',
-                   'workspace/board_viewer/live.py',
+# One core file list: scripts/sinter_workspace.py FILES (tests/test_sinter_workspace.py ties it to the folder).
+ZED_SPEC = importlib.util.spec_from_file_location('sinter_workspace_for_pack', BOARD.parents[1] / 'scripts/sinter_workspace.py')
+zed_copy = importlib.util.module_from_spec(ZED_SPEC)
+ZED_SPEC.loader.exec_module(zed_copy)
+CORE_FILES = ['workspace/' + name for name in zed_copy.FILES if name not in zed_copy.STARTERS]
+WORKSPACE_FILES = ['workspace.js', 'refreshPacing.js', 'roleBriefs.js', 'roleControls.js', 'workspaceRuntime.js',
+                   *CORE_FILES,
                    'themeColors.js', 'projectArtHost.js', 'appearance.js', 'themeFiles.js', 'themeStudio.js', 'themeSurfaces.js',
                    'resources/workspace/lightside.svg', 'resources/workspace/darkside.svg',
                    'resources/workspace/projectArt.js', 'resources/studio/index.html', 'resources/studio/client.js',
                    'resources/studio/studio.css',
                    'projectPicker.js', 'resources/project/index.html', 'resources/project/client.js', 'resources/project/starter.css',
-                   'workspace/connectors.py', 'workspace/connection_plan.py', 'connections.js',
-                   'workspace/sinter_capacity.py', 'workspace/sinter_capacity_read.py',
-                   'workspace/sinter_capacity_report.py', 'workspace/apu-families.json',
-                   'workspace/machine.py', 'machine.js', 'resources/machine/index.html',
+                   'connections.js',
+                   'machine.js', 'resources/machine/index.html',
                    'resources/machine/client.js', 'resources/machine/machine.css',
                    'resources/connections/index.html', 'resources/connections/client.js', 'resources/connections/connections.css',
                    'gallery.js', 'resources/gallery/index.html', 'resources/gallery/client.js', 'resources/gallery/gallery.css',
-                   'resources/workspace/index.html', 'resources/workspace/client.js', 'resources/workspace/workspace.css',
-                   *('workspace/board_viewer/' + name + '.py' for name in
-                     ('__init__', 'cli', 'demo', 'display_text', 'keyboard', 'projection', 'snapshot', 'timestamps', 'view'))]
+                   'resources/workspace/index.html', 'resources/workspace/client.js', 'resources/workspace/workspace.css']
+
+
+def test_the_core_list_has_the_shipped_core_files():
+    # Guards the derived list against an emptied or duplicated FILES: these core files must ship in both routes.
+    assert len(CORE_FILES) == len(set(CORE_FILES))
+    assert {'workspace/start.py', 'workspace/tools.py', 'workspace/starter_menu.py', 'workspace/machine.py',
+            'workspace/board_viewer/live.py', 'workspace/apu-families.json'} <= set(CORE_FILES)
+
+
+def test_extension_and_zed_copy_ship_the_same_starters():
+    """Both routes take starters from scripts/sinter_starter_files.py; the extension adds a workspace/ prefix."""
+    assert install.starter_inputs() == {
+        'workspace/' + name: zed_copy.source_for(name) for name in zed_copy.FILES if name in zed_copy.STARTERS}
 
 
 @pytest.fixture(autouse=True)

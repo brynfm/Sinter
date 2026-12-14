@@ -14,6 +14,48 @@ setup = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(setup)
 
 
+def core_drift():
+    """Files under SOURCE versus FILES entries sourced there: (on disk but unlisted, listed but absent)."""
+    present = set()
+    for path in setup.SOURCE.rglob("*"):
+        relative = path.relative_to(setup.SOURCE)
+        if path.is_file() and not any(part.startswith(".") or part == "__pycache__" for part in relative.parts):
+            present.add(relative.as_posix())
+    listed = {name for name in setup.FILES if setup.source_for(name) == setup.SOURCE / name}
+    return sorted(present - listed), sorted(listed - present)
+
+
+class CoreFileList(unittest.TestCase):
+    """FILES is the one core file list: the extension packs the folder, Zed copies FILES."""
+
+    def assert_no_drift(self):
+        unlisted, absent = core_drift()
+        if unlisted or absent:
+            self.fail(f"Workspace core and FILES differ. In the folder but not in FILES: {unlisted}; "
+                      f"in FILES but not in the folder: {absent}. "
+                      "Add it to FILES in scripts/sinter_workspace.py (or remove the stale name).")
+
+    def test_every_core_file_in_the_folder_is_in_files_and_back(self):
+        self.assert_no_drift()
+
+    def test_the_check_names_an_unlisted_and_a_missing_file(self):
+        with TemporaryDirectory(dir=Path(__file__).resolve().parent) as trial:
+            copy = Path(trial) / "workspace"
+            for name in setup.FILES:
+                if name not in setup.STARTERS:
+                    (copy / name).parent.mkdir(parents=True, exist_ok=True)
+                    (copy / name).write_bytes(b"")
+            (copy / "new_core.py").write_bytes(b"")
+            (copy / "machine.py").unlink()
+            (copy / "__pycache__").mkdir()
+            (copy / "__pycache__/start.cpython-313.pyc").write_bytes(b"")
+            (copy / ".DS_Store").write_bytes(b"")
+            with patch.object(setup, "SOURCE", copy):
+                self.assertEqual(core_drift(), (["new_core.py"], ["machine.py"]))
+                with self.assertRaisesRegex(AssertionError, "new_core.py.*machine.py.*Add it to FILES"):
+                    self.assert_no_drift()
+
+
 @unittest.skipUnless(os.name == "nt", "Windows local tasks")
 class Installer(unittest.TestCase):
     def setUp(self):
@@ -155,6 +197,25 @@ class Installer(unittest.TestCase):
         with self.assertRaises((ValueError, OSError)):
             self.run_setup("verify")
         self.assertEqual(unexpected.read_bytes(), b"example")
+
+    def test_apply_writes_exactly_files_and_verify_rejects_a_missing_or_extra_file(self):
+        folder = self.run_setup("apply").parent
+        written = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
+        self.assertEqual(written, set(setup.FILES))
+        for name in setup.FILES:
+            self.assertEqual((folder / name).read_bytes(), setup.source_for(name).read_bytes())
+        extra = folder / "extra.py"
+        extra.write_bytes(b"example")
+        with self.assertRaises((ValueError, OSError)):
+            self.run_setup("verify")
+        extra.unlink()
+        self.run_setup("verify")
+        missing = folder / "board_viewer/view.py"
+        missing.unlink()
+        for mode in ("apply", "verify"):
+            with self.assertRaises((ValueError, OSError)):
+                self.run_setup(mode)
+        self.assertFalse(missing.exists())
 
     def test_edited_previous_runtime_cannot_authorize_an_upgrade(self):
         with patch.object(setup, "FILES", setup.LEGACY):
