@@ -41,6 +41,9 @@ Sinter has three places to look, each with its own job:
 
 * The session board is the live board you keep beside a chat. It shows each session, what it is doing and
   what needs you. It starts in the secondary side bar on the right.
+  In VS Code older than 1.106, and in editors built on an older VS Code, extensions cannot add to the right
+  side bar, so the board starts in the Explorer view on the left. It works the same there, and you can
+  move it as described below.
 * The Chats and roles list is where you find, open or resume a chat or a role. It starts under the Sinter
   icon in the Activity Bar on the left.
 * The Workspace tab is the wide view in the editor area. It holds the roles, jobs, requests and terminals,
