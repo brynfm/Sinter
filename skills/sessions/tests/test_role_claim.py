@@ -277,3 +277,69 @@ def test_grant_and_day_from_a_plain_terminal_refused_before_the_console(tmp_path
             call()
         assert 'CLAUDE_CODE_SESSION_ID is missing' in str(refused.value)
     assert opened == [] and [row for row in log_rows(found) if row[0].startswith('power')] == []
+
+
+CODEX_MEMBER = 'codex-1a2b3c4d'
+BOUND_STATES = {'claude holder': ('claude', None), 'codex holder': (CODEX_MEMBER, None), 'vacant': (None, None),
+                'reserved': (None, CODEX_MEMBER)}
+
+
+def mirror_readers(tmp_path, found):
+    """What each reader of the coordinator mirror makes of it for terrain (SID_C, 102): the mirror's holder,
+    board isCoordinator, _as_coordinator, run_queue listing, an Antigravity chat's outside_caller."""
+    import sessions_day
+    import sessions_outside as outside
+    from sessions_coordination import load_coordinator
+    terrain = me(tmp_path, sid=SID_C, pid=102)
+    found_holder = load_coordinator(found)
+    caller = sessions.find_caller(tmp_path, terrain)
+    directory = sessions.build_directory(tmp_path, terrain, NOW, alive, caller=caller)
+    board = sessions.board_data(tmp_path, caller, directory, sessions.load_session_files(found), NOW, alive)
+
+    def passes(call):
+        try:
+            call()
+        except Refusal:
+            return False
+        return True
+    return (found_holder.holder if found_holder else None, board['caller']['isCoordinator'],
+            passes(lambda: sessions_day._as_coordinator(tmp_path, terrain, alive, writes=False)),
+            passes(lambda: sessions.run_queue(tmp_path, terrain, NOW, 'guns', state_of=alive)),
+            passes(lambda: outside.outside_caller({'ANTIGRAVITY_CONVERSATION_ID': 'ag-chat-1'}, outside.AG,
+                                                  markers=lambda: set(), cwd=found)))
+
+
+@pytest.mark.parametrize('state', [*BOUND_STATES, 'no binding'])
+def test_mirror_per_binding_state(tmp_path, monkeypatch, state):
+    """T12 (spec D6): a claim by terrain over ships' stale legacy record, the binding then moved to `state`, then a
+    writer holding the record it read before the claim writes it back (write_coordinator): every reader sees the
+    binding's holder (a Claude holder: terrain; Codex, vacant, reserved: no coordinator); day and grants kept. No
+    binding: the legacy holder stands."""
+    from sessions_coordination import write_coordinator
+    crew(tmp_path)
+    coordinated(tmp_path)
+    legacy = SID_C if state == 'no binding' else SID_B
+    coordinator_file(tmp_path, legacy, 102 if legacy == SID_C else 101, START + (102 if legacy == SID_C else 101),
+                     day={'id': 'd1'}, grants={SID_A: {'count': 1}})
+    found = project(tmp_path)
+    monkeypatch.setattr(identity, 'open_console', lambda: None)
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: CLAUDE_WALK)
+    with _writing(found) as conn:
+        stale = dict(store.read_coordinator(conn))
+    if state != 'no binding':
+        with _writing(found) as conn:
+            conn.execute('INSERT OR IGNORE INTO sessions (conversation_id, name) VALUES (?, ?)', (SID_C, 'terrain'))
+            row = conn.execute('SELECT id FROM sessions WHERE conversation_id = ?', (SID_C,)).fetchone()[0]
+        seat(found, holder=None, member_rows=((row, 'claude'), (CODEX_MEMBER, 'codex')))
+        assert run(tmp_path, 'claim', 'coordinator', '--because', 'x', sid=SID_C, extra={'CLAUDE_PID': '102'}) == 0
+        holder_id, reserved = BOUND_STATES[state]
+        if holder_id != 'claude':
+            with _writing(found) as conn:
+                roles.move_seat(conn, 'coordinator', roles.binding(conn, 'coordinator').revision, holder=holder_id,
+                                reserved_for=reserved, fence_hash=None, claim_tip=None, since='2026-12-14T12:00')
+    write_coordinator(found, stale, '2026-12-14T12:30:00Z')  # a writer that read before the claim
+    with _writing(found) as conn:
+        data = store.read_coordinator(conn)
+    assert data['day'] == {'id': 'd1'} and SID_A in data['grants']
+    seen = SID_C if state in ('claude holder', 'no binding') else None
+    assert mirror_readers(tmp_path, found) == (seen, *(4 * [seen is not None]))
