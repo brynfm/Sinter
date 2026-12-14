@@ -5,6 +5,7 @@
 // command whose heredoc never closes). Text a quote or heredoc swallowed is never read as commands.
 
 import { ansiC, endOfAnsiC, unquoted } from './ansic.ts'
+import { closeOf, endOfBacktick, endOfDouble, requoted } from './brackets.ts'
 import { CD, changeDir, folderAt, stepPath, UNKNOWN, type Folder } from './folders.ts'
 // Importers read these from shell.ts; they live in folders.ts.
 export { colonOf, fileHint, flagValue, POWERSHELL_PATH, resolvePath, VARIABLE } from './folders.ts'
@@ -82,7 +83,7 @@ const run = (
 // `$'...'`, `$"..."` and `\x` parts (`<<E"O"F` waits for `EOF`).
 const HEREDOC = /<<(-?)[ \t]*((?:'[^'\n]*'|\$'(?:[^'\\\n]|\\.)*'|\$?"(?:[^"\\\n]|\\.)*"|\\.|[^\s;&|<>()'"\\\u0001])+)/g
 
-type HeredocOp = { start: number; end: number; strip: boolean; word: string }
+type HeredocOp = { start: number; end: number; strip: boolean; word: string; quoted: boolean }
 
 const heredocOps = (line: string): HeredocOp[] => {
   // `<<` is text inside single quotes, inside double quotes (M6: `python -c "print(1<<20)"`) and inside `((...))`
@@ -140,7 +141,9 @@ const heredocOps = (line: string): HeredocOp[] => {
   for (const m of line.matchAll(HEREDOC)) {
     const at = m.index ?? 0
     if (quoted[at] || line[at - 1] === '<' || line[at + 2] === '<') continue
-    found.push({ start: at, end: at + m[0].length, strip: m[1] === '-', word: unquoted(m[2] ?? '') })
+    const written = m[2] ?? ''
+    const textBody = /['"\\]/.test(written) // j509 FR-I1: else the body's substitutions run
+    found.push({ start: at, end: at + m[0].length, strip: m[1] === '-', word: unquoted(written), quoted: textBody })
   }
   return found
 }
@@ -159,97 +162,26 @@ const stripHeredocs = (text: string, st: State): string => {
     let kept = ''
     let from = 0
     for (const op of ops) {
-      kept += line.slice(from, op.start) + HEREDOC_MARK
-      from = op.end
-    }
-    out.push(kept + line.slice(from))
-    for (const op of ops) {
+      let body = ''
       let closed = false
       while (i < lines.length) {
-        const body = lines[i++]
-        if ((op.strip ? body.replace(/^\t+/, '') : body).replace(/[ \t]+$/, '') === op.word) {
+        const bodyLine = lines[i++]
+        if ((op.strip ? bodyLine.replace(/^\t+/, '') : bodyLine).replace(/[ \t]+$/, '') === op.word) {
           closed = true
           break
         }
+        body += bodyLine + '\n'
       }
       if (!closed) st.uncertain = true
+      // j509 FR-I1: an unquoted delimiter runs the body's substitutions: they ride the mark (build runs a target's)
+      const code = op.quoted ? { word: '', whole: true } : requoted(body)
+      if (!code.whole) st.uncertain = true
+      kept += line.slice(from, op.start) + HEREDOC_MARK + code.word
+      from = op.end
     }
+    out.push(kept + line.slice(from))
   }
   return out.join('\n')
-}
-
-// ---- Bracket matching shared by both shells: index of the bracket that closes the one before `i`, or -1.
-
-const closeOf = (s: string, i: number, open: string, close: string, shell: Shell): number => {
-  let depth = 1
-  while (i < s.length) {
-    const c = s[i]
-    if ((shell === 'bash' && c === '\\') || (shell === 'powershell' && c === '`')) {
-      i += 2
-      continue
-    }
-    if (c === "'" || (shell === 'bash' && c === '$' && s[i + 1] === "'")) {
-      const j = c === "'" ? s.indexOf("'", i + 1) : endOfAnsiC(s, i + 2) // j510: `$'...'` escapes its quote
-      if (j < 0) return -1
-      i = j + 1
-      continue
-    }
-    if (c === '"') {
-      const j = endOfDouble(s, i + 1, shell)
-      if (j < 0) return -1
-      i = j + 1
-      continue
-    }
-    if (shell === 'bash' && c === '`') {
-      const j = endOfBacktick(s, i + 1)
-      if (j < 0) return -1
-      i = j + 1
-      continue
-    }
-    if (c === open) depth++
-    else if (c === close && --depth === 0) return i
-    i++
-  }
-  return -1
-}
-
-// Index of the `"` that ends a double-quoted string opened before `i`, or -1.
-const endOfDouble = (s: string, i: number, shell: Shell): number => {
-  while (i < s.length) {
-    const c = s[i]
-    if ((shell === 'bash' && c === '\\') || (shell === 'powershell' && c === '`')) {
-      i += 2
-      continue
-    }
-    if (shell === 'powershell' && c === '"' && s[i + 1] === '"') {
-      i += 2
-      continue
-    }
-    if (c === '"') return i
-    if (c === '$' && s[i + 1] === '(') {
-      const j = closeOf(s, i + 2, '(', ')', shell)
-      if (j < 0) return -1
-      i = j + 1
-      continue
-    }
-    if (shell === 'bash' && c === '`') {
-      const j = endOfBacktick(s, i + 1)
-      if (j < 0) return -1
-      i = j + 1
-      continue
-    }
-    i++
-  }
-  return -1
-}
-
-const endOfBacktick = (s: string, i: number): number => {
-  while (i < s.length) {
-    if (s[i] === '\\') i += 2
-    else if (s[i] === '`') return i
-    else i++
-  }
-  return -1
 }
 
 // Reads a double-quoted string whose opening quote is before `i`; returns the index after its closing quote.
@@ -574,14 +506,17 @@ const build = (
   let pipedIn = stdinIn
   let redirectedIn = false
   let target: string | null = null
+  let targetSubs: string[] = [] // j509 FR-I1: a redirect word's substitutions run too (a heredoc mark: its body's)
 
   const finish = () => {
     const ws = words
+    const subs = [...ws.flatMap(w => w.subs), ...targetSubs]
     const stdin = pipedIn || redirectedIn
     words = []
+    targetSubs = []
     redirectedIn = false
     target = null
-    for (const w of ws) for (const body of w.subs) out.push(...run(body, shell, dir, home, false, st))
+    for (const body of subs) out.push(...run(body, shell, dir, home, false, st))
     const env: string[] = []
     const argv = normalize(
       ws.map(w => w.v),
@@ -603,6 +538,7 @@ const build = (
       if (target === null) words.push(tok.w)
       else {
         if (target === '<' || target === '<<' || target === '<<<') redirectedIn = true
+        targetSubs.push(...tok.w.subs)
         target = null
       }
       continue

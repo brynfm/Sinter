@@ -1,6 +1,7 @@
 // G12's redirect files (privatepaths.ts): the parser drops them, so the raw line is scanned. Quoted text, comments and
 // heredoc bodies are data, never read (fix 1, M3: a commit message naming a protected file runs); `$(...)` and
-// backticks inside double quotes are code, and so is a heredoc fed to a shell (`bash <<EOF`). A nested shell's script
+// backticks inside double quotes or an unquoted-delimiter heredoc body are code, and so is a heredoc fed to a shell
+// (`bash <<EOF`). A nested shell's script
 // (`bash -c '...'`, `powershell -Command ...`) is scanned from its parsed command (scriptOf): shell.ts keeps its own
 // nesting private (Pi copies it). A `cmd /c` script is read by cmd's rules and as bash, both judged (j509 G2). Pure.
 // Past MAX_DEPTH nested regions the scan stops (`tooDeep`: the line is refused).
@@ -31,7 +32,8 @@ const PREFIXES = new Set([
   'do', 'while', 'until',
 ])
 
-type Heredoc = { delimiter: string; strip: boolean; code: boolean }
+// expands: the delimiter holds no quote or backslash, so bash runs the body's `$(...)` and backticks (j509 FR-I1)
+type Heredoc = { delimiter: string; strip: boolean; code: boolean; expands: boolean }
 
 // Index of the quote closing a `'...'` from `from`, or the end.
 const singleClose = (text: string, from: number): number => {
@@ -130,6 +132,7 @@ const pastBodies = (text: string, from: number, heredocs: Heredoc[], depth: numb
       at = newline < 0 ? text.length : newline + 1
     }
     if (doc.code) scanBash(text.slice(start, bodyEnd), 0, '', depth + 1, found)
+    else if (doc.expands) scanDouble(text.slice(start, bodyEnd), 0, depth + 1, found, '')
     at = after
   }
   return at
@@ -173,8 +176,11 @@ const scanBash = (text: string, from: number, until: string, depth: number, foun
       if (text[at + 2] === '<') at = targetAt(text, at + 3, 'bash', depth, found)[1] // a here-string's text
       else {
         const strip = text[at + 2] === '-'
-        const [delimiter, end] = targetAt(text, at + (strip ? 3 : 2), 'bash', depth, found)
-        if (delimiter !== '') heredocs.push({ delimiter, strip, code: SHELLS.has(program) })
+        const opener = at + (strip ? 3 : 2)
+        const [delimiter, end] = targetAt(text, opener, 'bash', depth, found)
+        const written = text.slice(opener, end)
+        const expands = !written.includes("'") && !written.includes('"') && !written.includes(BACKSLASH)
+        if (delimiter !== '') heredocs.push({ delimiter, strip, code: SHELLS.has(program), expands })
         at = end
       }
     } else if (char === '>' || char === '<' || (char === '&' && next === '>')) at = redirectAt(text, at, 'bash', depth, found)
@@ -202,12 +208,13 @@ const scanBash = (text: string, from: number, until: string, depth: number, foun
   return at
 }
 
-// Bash `"..."` from `from`: `$(...)` and backticks are code; the index past the closing quote.
-const scanDouble = (text: string, from: number, depth: number, found: Redirects): number => {
+// Bash `"..."` from `from`: `$(...)` and backticks are code; the index past the closing quote. A heredoc body read so
+// passes `quote` '': no quote ends it.
+const scanDouble = (text: string, from: number, depth: number, found: Redirects, quote = '"'): number => {
   let at = from
   while (at < text.length) {
     const char = text[at]
-    if (char === '"') return at + 1
+    if (char === quote) return at + 1
     if (char === BACKSLASH) at += 2
     else if (char === '$' && text[at + 1] === '(') at = scanBash(text, at + 2, ')', depth + 1, found)
     else if (char === '`') at = scanBash(text, at + 1, '`', depth + 1, found)

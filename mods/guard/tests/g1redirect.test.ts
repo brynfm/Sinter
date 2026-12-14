@@ -1,12 +1,14 @@
 import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 
-// j509 final review FR-C1: G12's redirect scan. A `#` mid-word (after `$(...)`, `$((...))`, an escaped blank) starts
-// no comment in bash, so the redirect after it is read. End to end through tool.call. Harness from register.test.ts,
+// j509 final review FR-C1, FR-I1: G12's redirect scan and the shell parser. A `#` mid-word (after `$(...)`, `$((...))`,
+// an escaped blank) starts no comment in bash, so the redirect after it is read; an unquoted heredoc delimiter runs the
+// body's `$(...)` and backticks, so both halves judge them. End to end through tool.call. Harness from register.test.ts,
 // trimmed to what G12 reads. Fake paths only. No backslash in this text (codes instead).
 const IS_POSIX_HOST = !/^file:[/][/][/][A-Za-z]:/.test(import.meta.url)
 const BACKSLASH = String.fromCharCode(92)
 const NL = String.fromCharCode(10)
+const TAB = String.fromCharCode(9)
 const B = BACKSLASH
 const SEP = IS_POSIX_HOST ? '/' : BACKSLASH // the engine's own separator
 const ACME = IS_POSIX_HOST ? '/dev/Acme' : 'C:/Dev/Acme'
@@ -62,13 +64,14 @@ const reachesTheTool = async ($: Caller, reached: string[], commands: string[]):
   for (const command of commands) await $.tool.call({ tool: 'Bash', command } as never)
   expect(reached).toEqual(commands)
 }
+const heredoc = (opener: string, ...body: string[]) => [`cat ${opener}`, ...body, 'EOF'].join(NL)
 
 test('G12 j509 FR-C1: a `#` mid-word after a substitution or an escaped blank hides no redirect', async ($, on) => {
   world(on)
   const commands: string[] = []
   for (const redirect of ['> .claude/privacy.json', '< data/salary.xlsx']) {
     commands.push(`echo $(true)# ${redirect}`, `echo ${B} # ${redirect}`, `echo $((1))# ${redirect}`)
-    commands.push('echo `true`' + `# ${redirect}`,`echo <(true)# ${redirect}`, `echo ${B}${B}${B} # ${redirect}`)
+    commands.push('echo `true`' + `# ${redirect}`, `echo <(true)# ${redirect}`, `echo ${B}${B}${B} # ${redirect}`)
   }
   expect(await unrefused($, commands)).toEqual([])
 })
@@ -82,5 +85,31 @@ test('G12 j509 FR-C1: a comment at a word start still hides its text', async ($,
     `echo $(true) # < data/salary.xlsx`,
     `echo ${B}${B} # > .claude/privacy.json`,
     `echo hi ${B}${NL}# > .claude/privacy.json`,
+  ])
+})
+
+test('G12 j509 FR-I1: an unquoted heredoc delimiter runs the body substitutions: judged', async ($, on) => {
+  world(on)
+  expect(await unrefused($, [
+    heredoc('<<EOF', '$(cat data/salary.xlsx)'),
+    heredoc('<<EOF', '$(cat < data/salary.xlsx)'),
+    heredoc('<<EOF', 'pay: `cat data/salary.xlsx`'),
+    heredoc('<<EOF', 'x "$(echo hi > .claude/privacy.json)" y'),
+    heredoc('<<-EOF', `${TAB}'$(cat data/salary.xlsx)'`).replace(/EOF$/, `${TAB}EOF`),
+    heredoc('<<EOF', 'one', `$(cat ${B}`, 'data/salary.xlsx)'),
+    `cd docs && ${heredoc('<<EOF', '$(cat ../data/salary.xlsx)')}`,
+  ])).toEqual([])
+})
+
+test('G12 j509 FR-I1: a quoted delimiter keeps the body as text; plain bodies still pass', async ($, on) => {
+  const reached = world(on)
+  await reachesTheTool($, reached, [
+    heredoc(`<<'EOF'`, '$(cat data/salary.xlsx)'),
+    heredoc('<<"EOF"', '$(cat < data/salary.xlsx)'),
+    heredoc('<<E"O"F', '`cat data/salary.xlsx`'),
+    heredoc(`<<${B}EOF`, '$(echo hi > .claude/privacy.json)'),
+    heredoc('<<EOF', 'see data/salary.xlsx > .claude/privacy.json'),
+    heredoc('<<EOF', `price ${B}$(cat data/salary.xlsx) and ${B}` + '`' + `cat data/salary.xlsx${B}` + '`'),
+    heredoc('<<EOF', 'today $(date) and `whoami`'),
   ])
 })

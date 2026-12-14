@@ -16,7 +16,7 @@ def test_the_copies_are_the_mod_sources_byte_for_byte():
 def test_the_copy_list_is_command_ts_crash_ts_and_their_imports():
     """crash.ts joins as a second root (j363 D2: the Pi side counts check failures as the guard does)."""
     assert copies.ROOTS == ('command.ts', 'crash.ts')
-    assert copies.copy_list() == ['ansic.ts', 'claudefiles.ts', 'command.ts', 'crash.ts', 'dbwrite.ts', 'drivesearch.ts',
+    assert copies.copy_list() == ['ansic.ts', 'brackets.ts', 'claudefiles.ts', 'command.ts', 'crash.ts', 'dbwrite.ts', 'drivesearch.ts',
                                   'envforge.ts', 'folders.ts', 'requests.ts', 'rules.ts', 'sessionsmode.ts', 'shell.ts']
 
 
