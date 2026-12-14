@@ -495,8 +495,47 @@ def test_move_refused_while_a_plan_item_names_another_open_job_too(tmp_path):
     with pytest.raises(sessions.Refusal) as refused:
         job(tmp_path, ['j1'], by=GUNS, owner='ships')
     assert str(refused.value) == ('j1 is in plan item p1 with j2: the coordinator splits it first (sessions.py plan '
-                                  'drop p1, then plan add), then move j1.')
+                                  'drop p1, then sessions.py plan add guns --count 1 --tasks "j2"), then move j1.')
     assert database(tmp_path) == before
+
+
+def test_move_undo_refused_while_a_plan_item_names_another_open_job_too(tmp_path):
+    """Ledger M-T14-4: the coordinator's own undo, refused the same way: the item, the commands, said to it."""
+    setting(tmp_path)  # guns j1 j2, ships j3
+    closed_owner(tmp_path)
+    number = made(tmp_path, SID_D, 'Dock lamps')
+    assert job(tmp_path, [f'j{number}'], for_owner=True, owner='ships', why='ships builds the docks') == 0
+    plan(tmp_path, 'add', 'ships', 2, f'j{number}, j3')
+    before = database(tmp_path)
+    with pytest.raises(sessions.Refusal) as refused:
+        job(tmp_path, [f'j{number}'], for_owner=True, owner='UI', why='undo')
+    assert str(refused.value) == (f'j{number} is in plan item p1 with j3: split it first (sessions.py plan drop p1, '
+                                  f'then sessions.py plan add ships --count 1 --tasks "j3"), then move j{number}.')
+    assert database(tmp_path) == before
+
+
+def test_title_undo_refused_once_the_job_moved_since(tmp_path):
+    """Ledger M-T14-2: the coordinator's retitle, then its move to a running session: the old title back is a new
+    act on that session's job, F1 checks it."""
+    scene(tmp_path)
+    number = made(tmp_path, SID_D, 'Dock lights')
+    assert job(tmp_path, [f'j{number}'], for_owner=True, title='Dock lamps', why='a clearer name') == 0
+    assert job(tmp_path, [f'j{number}'], for_owner=True, owner='ships', why='ships builds the docks') == 0
+    before = database(tmp_path)
+    with pytest.raises(sessions.Refusal) as refused:
+        job(tmp_path, [f'j{number}'], for_owner=True, title='Dock lights', why='undo')
+    assert str(refused.value) == refusal('ships', number)
+    assert database(tmp_path) == before
+
+
+def test_a_new_move_after_the_coordinators_move_says_no_undo(tmp_path):
+    """Ledger M-T14-3: a move to a third session is no undo attempt: the plain refusal, no "Not an undo" lead."""
+    scene(tmp_path)
+    number = made(tmp_path, SID_D, 'Dock lamps')
+    assert job(tmp_path, [f'j{number}'], for_owner=True, owner='ships', why='ships builds the docks') == 0
+    with pytest.raises(sessions.Refusal) as refused:
+        job(tmp_path, [f'j{number}'], for_owner=True, owner='guns', why='guns builds them')
+    assert str(refused.value) == refusal('ships', number)
 
 
 def test_own_move_takes_no_why(tmp_path):

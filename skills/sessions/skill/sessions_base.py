@@ -941,6 +941,7 @@ NEW_NOTE, MOVED_TO, MOVED_NOTE, QUEUED_TO = store.NEW_NOTE, store.MOVED_TO, stor
 CLEARED_NOTE, STAGE_2_NOTE, CURRENT_NOTE = store.CLEARED_NOTE, store.STAGE_2_NOTE, store.CURRENT_NOTE
 MERGE_MOVED = 'moved from {source} (merge)'  # a job from a merged database (sessions_merge_fold), by 'command'
 MOVE_NOTE = 'moved from {source} to {target}'  # a job moved between sessions (j478 F2)
+RETITLED = 'retitled from "{old}"'  # activity, never admin (sessions_tagged.ADMIN_NOTES): an edit is work on it
 LINK_PROJECT = 'project {old} -> {new}'  # `job --project`: the parts of a link change (_link_change), joined ', '
 LINK_PHASE = 'phase {old} -> {new}'
 LINK_PHASE_SET = 'phase {phase}'

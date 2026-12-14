@@ -254,6 +254,21 @@ def test_a_queued_job_listed_under_another_session_leaves_both_current_jobs_whol
     assert history(conn, 50)[-1] == ('intake', 'command', 'queued to ships')
 
 
+def test_a_queued_job_retitled_by_its_command_writes_the_retitle_row(tmp_path):
+    # Ledger M-T13-3: the command's own edit of a queued job's title leaves the row `job --title` writes; same title
+    # again: no row.
+    conn = made(tmp_path)
+    item = {'id': 50, 'job': 'Queued', 'text': '', 'queued': STAMP}
+    store.write_coordinator(conn, {'holder': SID_B, 'queue': {SID_A: {'name': 'guns', 'items': [item]}}}, STAMP)
+    renamed = {'holder': SID_B, 'queue': {SID_A: {'name': 'guns', 'items': [{**item, 'job': 'Queued work'}]}}}
+    store.write_coordinator(conn, renamed, LATER, changed=[50])
+    assert row(conn, 50)['title'] == 'Queued work'
+    assert history(conn, 50)[-1] == ('intake', 'command', 'retitled from "Queued"')
+    rows = len(history(conn, 50))
+    store.write_coordinator(conn, renamed, LATER, changed=[50])
+    assert len(history(conn, 50)) == rows
+
+
 # Kept for ever (j383; j478 schema 21): no row of these goes, job_history and job_links are append-only, a note's
 # title and text never change. Read off the AST (ledger M-T2-1): each string expression whole (adjacent literals, a
 # comment between them, a `+` chain); an f-string's {...} or a + operand not a string read as {?}: any column.

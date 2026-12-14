@@ -209,6 +209,21 @@ def test_close_ask_names_each_close_ask_and_no_other(tmp_path):
                                   '--done a3. A close ask on record: sessions.py ask --for UI --done a4.')
 
 
+def test_close_ask_by_its_run_text_and_never_a_pull_request_close(tmp_path):
+    """Ledger M-T13-4, M-T13-6: a command closing the tab is a close ask; `gh pr close`, `gh issue close` and a
+    question about something closed are not."""
+    scene(tmp_path)
+    closed_session(tmp_path, asks=[{'id': 2, 'run': 'gh pr close 12', 'why': 'Merge done?', 'at': _stamp(NOW)},
+                                   {'id': 3, 'run': 'gh issue close 7', 'why': 'Is the issue closed?',
+                                    'at': _stamp(NOW)},
+                                   {'id': 4, 'run': 'close this tab', 'why': 'Done here?', 'at': _stamp(NOW)}],
+                   askLast=4)
+    with pytest.raises(sessions.Refusal) as refused:
+        sessions.run_close_ask(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'UI', state_of=alive)
+    assert str(refused.value) == ('UI is closed: nothing to close. A close ask on record: sessions.py ask --for UI '
+                                  '--done a4.')
+
+
 def test_same_title_writes_nothing(crewed, capsys):  # noqa: F811 -- the fixture imported above
     """m4: `job --title` with the title it has: no history row, the untouched clock not restarted."""
     number = made(crewed, SID_B, 'Dock lights')

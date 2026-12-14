@@ -109,6 +109,8 @@ NOTES = {
     ('sessions_coordinator_store.py', 'NEW_NOTE'): ('admin', (NEW_NOTE,)),
     ('sessions_coordinator_store.py', 'QUEUED_TO.format(name=name)'): ('admin', (_sample(QUEUED_TO, name='ships'),)),
     ('sessions_coordinator_store.py', "'dropped'"): ('activity', ('dropped',)),
+    ('sessions_coordinator_store.py', "RETITLED.format(old=found['title'] or '')"):
+        ('activity', (_sample(RETITLED, old='Queued'),)),  # ledger M-T13-3: as `job --title` writes
     ('sessions_external_store.py', 'NEW_NOTE'): ('admin', (NEW_NOTE,)),
     ('sessions_external_store.py', 'CLEARED_NOTE'): ('admin', (CLEARED_NOTE,)),
     ('sessions_external_store.py', "'dropped by the coordinator'"): ('activity', ('dropped by the coordinator',)),
