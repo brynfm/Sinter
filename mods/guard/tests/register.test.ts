@@ -69,8 +69,8 @@ const GIT_FILES: Record<string, string> = {
   [`${UNDER}/Lib/.git`]: `gitdir: ${UNDER}/.git/modules/Lib\n`,
 }
 
-// texts: files fs.read finds, by path, beside GIT_FILES. failsAbove: fs.exists fails for paths outside that folder only.
-// env: variables beside the home one.
+// texts: files fs.read finds, by path, beside GIT_FILES and an empty G12 list under home (review F3: a missing one is
+// logged). failsAbove: fs.exists fails for paths outside that folder only. env: variables beside the home one.
 type World = {
   cwd?: string
   diskFails?: boolean
@@ -103,7 +103,9 @@ const world = (on: On, { linux = false, cwd = linux ? '/home/robin/proj' : ACME,
     if (diskFails || kind === undefined) return { deny: 'ENOENT' }
     return { value: { kind, size: 0, mtimeMs: 0, isLink: false } }
   })
-  const files = { ...GIT_FILES, ...texts }
+  const emptyList = JSON.stringify({ marked: [], writeProtected: [] })
+  const lists = { [`${ROBIN_HOME}/.claude/sinter/guard-paths.json`]: emptyList, ['/home/robin/.claude/sinter/guard-paths.json']: emptyList }
+  const files = { ...GIT_FILES, ...lists, ...texts }
   on('fs.read', ($, e) => {
     const text = files[onDisk(e.path)]
     return text === undefined ? { deny: 'ENOENT' } : { value: text }
@@ -510,11 +512,38 @@ test('G12: only the config folder\'s sessions.py privacy command is exempt', asy
   expect(seen).toEqual([installed])
 })
 
-test('G12: a guard list under home is not read when CLAUDE_CONFIG_DIR is set: off', async ($, on) => {
+// Review F3: G12 off for a missing list is logged, once per session.
+test('G12: a guard list under home is not read when CLAUDE_CONFIG_DIR is set: off, logged once', async ($, on) => {
   const { seen, writes } = world(on, { env: CONFIG_ENV, texts: { [`${ROBIN_HOME}/.claude/sinter/guard-paths.json`]: GUARD_LIST } })
   await $.tool.call({ tool: 'Bash', command: 'cat data/salary.xlsx' }) // the list sits under CLAUDE_CONFIG_DIR, not home
+  await $.tool.call({ tool: 'Bash', command: 'cat data/report.xlsx' })
+  expect(seen).toEqual(['cat data/salary.xlsx', 'cat data/report.xlsx'])
+  expect(writes.map(w => w.path)).toEqual([`${ROBIN_HOME}/.claude/mods/guard-errors.log`])
+  expect(writes[0].text).toContain(`guard G12: ${CONFIG}/sinter/guard-paths.json missing or unreadable; G12 off`)
+})
+
+// Review F3: a field that is not an array is off, logged once per session; the other field still guards.
+test('G12: a list field that is not an array is logged once; the other still guards', async ($, on) => {
+  const odd = JSON.stringify({ marked: `${ACME}/data/salary.xlsx`, writeProtected: [`${ACME}/.claude/privacy.json`] })
+  const { seen, writes } = world(on, { env: CONFIG_ENV, texts: { [`${CONFIG}/sinter/guard-paths.json`]: odd } })
+  await $.tool.call({ tool: 'Bash', command: 'cat data/salary.xlsx' })
+  const written = await $.tool.call({ tool: 'PowerShell', command: 'echo x > .claude/privacy.json' })
   expect(seen).toEqual(['cat data/salary.xlsx'])
-  expect(writes).toEqual([])
+  expect(written.deny).toContain('guard G12')
+  expect(writes.length).toBe(1)
+  expect(writes[0].text).toContain('marked is not an array')
+})
+
+// Review F3: the file tools read the same list; a missing one is logged once for the session, not again by the shell.
+test('G12: a missing list is logged once whether a file tool or the shell reads it first', async ($, on) => {
+  const { seen, writes } = world(on, { env: CONFIG_ENV })
+  const reached = fileTools(on)
+  await $.tool.call({ tool: 'Write', file_path: `${ACME}/notes.txt`, content: 'x' })
+  await $.tool.call({ tool: 'Bash', command: 'cat data/report.xlsx' })
+  expect(reached).toEqual([`Write ${ACME}/notes.txt`])
+  expect(seen).toEqual(['cat data/report.xlsx'])
+  expect(writes.length).toBe(1)
+  expect(writes[0].text).toContain('missing or unreadable')
 })
 
 test('G12: a guard list that is no JSON object is off and logged', async ($, on) => {

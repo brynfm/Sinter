@@ -124,16 +124,21 @@ def fable_line(claude: Path, model: object) -> str | None:
         return None
 
 
-def guard_paths(claude: Path) -> None:
+def guard_paths(claude: Path) -> str | None:
     """R14: the guard's marked and write-protected paths rewritten at session start, in the session's folder (its repo
-    listed). Says nothing; a failure or a slow run leaves the list as it was (written by temp + replace)."""
+    listed). A failure or a slow run leaves the list as it was (written by temp + replace); a slow run (review F3:
+    marks typed in by hand stay unguarded) returns one line saying so, else None."""
+    script = claude / 'skills' / 'sessions' / 'sessions.py'
     try:
-        script = claude / 'skills' / 'sessions' / 'sessions.py'
         if script.is_file():
             subprocess.run([sys.executable, str(script), 'privacy', 'guard-paths'], capture_output=True,
                            timeout=GUARD_PATHS_SECONDS, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except subprocess.TimeoutExpired:
+        return (f"Sinter: the guard's private-path list was not refreshed (over {GUARD_PATHS_SECONDS:g} s); marks added "
+                f'by hand may be unguarded until `python "{script.as_posix()}" privacy guard-paths` runs.')
     except Exception:
         pass
+    return None
 
 
 def emit(line: str) -> None:
@@ -168,7 +173,9 @@ def main() -> int:
         line = project_nudge(Path(os.getcwd()), home, projects_root(claude, home, record) if record else None)
         if line:
             emit(line)
-        guard_paths(claude)
+        line = guard_paths(claude)
+        if line:
+            emit(line)
         line = fable_line(claude, started.get('model'))
         if line:
             emit(line)

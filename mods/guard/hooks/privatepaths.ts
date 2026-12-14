@@ -95,8 +95,9 @@ export const guardPathsFile = (config: string | null | undefined, home: string |
   return root === null ? null : `${root}/${GUARD_PATHS}`
 }
 
-// The list's two arrays, strings only; null: no JSON object (register.ts: off, logged).
-export const guardPathsOf = (text: string): GuardPaths | null => {
+// The list's two arrays, strings only, and the fields that are no array (read as empty; review F3: register.ts logs
+// them); null: no JSON object (register.ts: off, logged).
+export const guardListOf = (text: string): { paths: GuardPaths; odd: string[] } | null => {
   let data: unknown
   try {
     data = JSON.parse(text)
@@ -107,8 +108,10 @@ export const guardPathsOf = (text: string): GuardPaths | null => {
   const fields = data as Record<string, unknown>
   const strings = (value: unknown) =>
     Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && item !== '') : []
-  return { marked: strings(fields.marked), writeProtected: strings(fields.writeProtected) }
+  const odd = (['marked', 'writeProtected'] as const).filter(name => !Array.isArray(fields[name]))
+  return { paths: { marked: strings(fields.marked), writeProtected: strings(fields.writeProtected) }, odd }
 }
+export const guardPathsOf = (text: string): GuardPaths | null => guardListOf(text)?.paths ?? null
 
 // ---- Names as tokens: a character test, or `*` (any run of characters).
 

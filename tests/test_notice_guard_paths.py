@@ -47,3 +47,22 @@ def test_guard_paths_refreshed_by_session_start_hook(tmp_path):
     written = json.loads((claude / 'sinter' / 'guard-paths.json').read_text(encoding='utf-8'))
     assert written['argv'] == ['privacy', 'guard-paths']
     assert os.path.normcase(written['cwd']) == os.path.normcase(str(cwd))  # the session's folder: its repo is listed
+
+
+def test_guard_paths_timeout_says_one_line(tmp_path):
+    """Review F3: a refresh past its budget leaves the list as it was (marks typed in by hand unguarded): one line says so."""
+    claude, home = tmp_path / 'claude', tmp_path / 'home'
+    script = claude / 'skills' / 'sessions' / 'sessions.py'
+    script.parent.mkdir(parents=True)
+    script.write_text('import time\ntime.sleep(30)\n', encoding='utf-8')
+    cwd = home / 'project'
+    (cwd / '.git').mkdir(parents=True)
+    (cwd / '.sinter').mkdir()  # a marked git tree: no nudge line
+    env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(claude), 'USERPROFILE': str(home), 'HOME': str(home)}
+    loader = LOADER.replace('GUARD_PATHS_SECONDS = 25', 'GUARD_PATHS_SECONDS = 0.001')  # never enough to start Python
+    done = subprocess.run([sys.executable, '-I', '-c', loader, str(HOOK)], input=b'{}', capture_output=True, env=env,
+                          cwd=cwd, timeout=60)
+    lines = done.stdout.decode('utf-8').splitlines()
+    assert done.returncode == 0
+    assert len(lines) == 1, lines
+    assert 'privacy guard-paths' in lines[0] and 'not refreshed' in lines[0]

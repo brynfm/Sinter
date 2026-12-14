@@ -3,6 +3,7 @@ import { GROWTH_BOUND, growth, type Shape } from './growth.ts'
 import { parse, type Shell } from '../hooks/shell.ts'
 import {
   guardPathsFile,
+  guardListOf,
   guardPathsOf,
   expandedRefusal,
   judgePrivatePaths,
@@ -276,6 +277,11 @@ describe('off_without_list', () => {
     expect(guardPathsOf('[]')).toBe(null)
     expect(guardPathsOf('null')).toBe(null)
     expect(guardPathsOf('{"marked": ["C:/a", 3, ""], "writeProtected": "C:/b"}')).toEqual({ marked: ['C:/a'], writeProtected: [] })
+  })
+  test('review F3: the fields that are no array are named (register.ts logs them)', () => {
+    expect(guardListOf('{"marked": ["C:/a"], "writeProtected": "C:/b"}')?.odd).toEqual(['writeProtected'])
+    expect(guardListOf('{"writeProtected": []}')?.odd).toEqual(['marked'])
+    expect(guardListOf('{"marked": [], "writeProtected": []}')?.odd).toEqual([])
   })
   test('the list sits at <CLAUDE_CONFIG_DIR or ~/.claude>/sinter/guard-paths.json (Ruling F8)', () => {
     expect(guardPathsFile(undefined, win('C:@Users@Robin'))).toBe('C:/Users/Robin/.claude/sinter/guard-paths.json')
