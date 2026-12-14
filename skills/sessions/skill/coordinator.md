@@ -33,7 +33,7 @@ Keep fewer running at once (the set stays). Prioritise delivery and unblocking.
   `register --coordinator`. Heartbeat: the mod's (§7); only without the mod: CronList still
   shows the /loop? Else ask the user to restart it. Without the mod, `dashboard/board-data.js` over five minutes
   old: restart `sessions.py board --publish --loop` (background).
-- On resume or explicit harness change, reconcile dated notes with current jobs, requests, holds and evidence
+- On resume or explicit harness change (`takeover.md` first), reconcile dated notes with current jobs, requests, holds and evidence
   before acting. Flag conflicts.
   Continue unaffected work. Current owner instructions and decisions stand.
   Chat titles or notes alone grant no authority.
