@@ -20,6 +20,11 @@ Versions 1.2.0 to 1.10.0 were written up afterwards from the commit history, so 
 
 - Continue a Role: pick a project role in the Workspace and carry on from its handover note, with its open jobs
   linked. It copies the prompt for you to paste into a chat. It does not hand the role over.
+- The commands "Show Claude Sessions" and "Show Codex Sidebar".
+
+### Changed
+
+- "New Chat" is now "New Terminal Chat", and "Resume in Tool…" is now "Resume in Terminal…".
 
 ## 1.9.0 (2026-12-13, reconstructed)
 
