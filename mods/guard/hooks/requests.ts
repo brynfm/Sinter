@@ -56,7 +56,7 @@
 // - File tools (budgetFile): a path, raw or against the session's folder, whose segments hold `sinter` or `cide`, `pi`,
 //   `models.json` in a row (any case, 8.3 name `models~1.jso`, trailing dots, `.` and `..` folded: as the request
 //   folder), or that is `models.json` directly in the folder PI_STATE_ENV names (the caller reads it). Path and folder
-//   first as plain paths (plainPath): `\\?\`, `\\?\UNC\`, `//?/`, `\\.\` dropped; `\\localhost\D$\`, `\\127.0.0.1\D$\`
+//   first as plain paths (plainPath): `\\?\`, `\\?\UNC\`, `//?/`, `\\.\` dropped; any host's admin share (`\\host\D$\`)
 //   as `D:\`; a stream after the last name (`:x`, `::$DATA`) dropped.
 // - Shell (requestsLine, namesBudgetFile): the whole line, as the request folder: a line but a plain read is refused
 //   when it holds a unit that can be `models.json` and names the state folder, anywhere. Units: its own word split
@@ -76,9 +76,9 @@
 // Blind to: paths built at run time (a variable holding the path, a script file, names a pipe hands on: `gci $X |
 // Remove-Item`); a shell line naming a moved {pi_state} by its plain path (the file tools know it); a `**` standing for
 // the folders (`~/.local/**/models.json`); the 8.3 name of a long-named SINTER_PI_STATE folder (`D:/state/PI-TES~1`);
-// an admin share by the machine's own name; a folder only the old CIDE_PI_STATE names, to the file tools (no mod reads
-// an old name: tests/test_sinter_data_dir.py); deleting or moving the whole state folder (`rm -rf <state>`,
-// `Remove-Item -Recurse`, `mv <state> x`, `ls | xargs rm` from inside it).
+// a folder only the old CIDE_PI_STATE names, to the file tools (no mod reads an old name:
+// tests/test_sinter_data_dir.py); deleting or moving the whole state folder (`rm -rf <state>`, `Remove-Item -Recurse`,
+// `mv <state> x`, `ls | xargs rm` from inside it).
 
 import { unquoted } from './ansic.ts'
 import { cmdName, resolvePath } from './shell.ts'
@@ -555,12 +555,13 @@ const inStateFolder = (path: readonly string[], folder: readonly string[]): bool
 }
 
 const given = (value: string | null | undefined): value is string => typeof value === 'string' && value !== ''
-// I1: a path as the plain one Windows opens: a `\\?\`, `\\?\UNC\`, `//?/` or `\\.\` prefix dropped; this machine's
-// admin share (`\\localhost\D$\`, `\\127.0.0.1\D$\`) as `D:\`; an NTFS stream after the last name (`:x`, `::$DATA`)
-// dropped.
+// I1: a path as the plain one Windows opens: a `\\?\`, `\\?\UNC\`, `//?/` or `\\.\` prefix dropped (`\\?\UNC\` a
+// share); any host's admin share (`\\host\D$\`) as `D:\` (j509, G12 FR-M1's gap: the loopback range, `::1`,
+// this machine's name; no host list to miss one; another machine's: a false refusal only); an NTFS stream after
+// the last name (`:x`, `::$DATA`) dropped.
 const DEVICE_PREFIX = /^[/\\]{2}[?.][/\\]/
 const UNC_PREFIX = /^unc[/\\]/i
-const LOCAL_SHARE = /^[/\\]{2}(?:localhost|127\.0\.0\.1)[/\\]([a-z])\$(?=[/\\]|$)/i
+const ADMIN_SHARE = /^[/\\]{2}[^/\\]+[/\\]([a-z])\$(?=[/\\]|$)/i
 const DRIVE = /^[a-z]:/i
 const plainPath = (path: string): string => {
   let text = path
@@ -570,7 +571,7 @@ const plainPath = (path: string): string => {
     const unc = UNC_PREFIX.exec(text)
     if (unc) text = `//${text.slice(unc[0].length)}`
   }
-  text = text.replace(LOCAL_SHARE, '$1:')
+  text = text.replace(ADMIN_SHARE, '$1:')
   const nameAt = Math.max(text.lastIndexOf('/'), text.lastIndexOf('\\')) + 1
   const stream = text.indexOf(':', nameAt === 0 && DRIVE.test(text) ? 2 : nameAt)
   return stream >= 0 ? text.slice(0, stream) : text

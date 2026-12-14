@@ -230,6 +230,13 @@ describe("G11: Pi's budget file and the file tools", () => {
       win('@@localhost@D$@state@pi-test@models.json'),
       'D:/state/pi-test/models.json::$DATA',
       win('@@?@UNC@127.0.0.1@d$@state@pi-test@models.json'),
+      // j509: any host's admin share is that drive (G12 FR-M1's gap): the loopback range, `::1`, this machine's name
+      win('@@127.0.0.2@D$@state@pi-test@models.json'),
+      win('@@[::1]@D$@state@pi-test@models.json'),
+      win('@@::1@D$@state@pi-test@models.json'),
+      win('@@MYPC@D$@state@pi-test@models.json'),
+      '//MYPC/d$/state/pi-test/models.json',
+      win('@@?@UNC@MYPC@D$@state@pi-test@models.json'),
       win('@@.@D:@state@pi-test@models.json'),
       'D:/state/pi-test/models.json:x',
     ]) {
@@ -242,6 +249,12 @@ describe("G11: Pi's budget file and the file tools", () => {
     const seen = world(on, { SINTER_PI_STATE: win('@@?@D:@state@pi-test') })
     await refusing($)('D:/state/pi-test/models.json')
     await refusing($)(win('@@localhost@d$@state@pi-test@models.json'))
+    expect(seen).toEqual([])
+  })
+
+  test('SINTER_PI_STATE on an admin share by the machine name: compared as the drive', async ($, on) => {
+    const seen = world(on, { SINTER_PI_STATE: win('@@MYPC@D$@state@pi-test') })
+    await refusing($)('D:/state/pi-test/models.json')
     expect(seen).toEqual([])
   })
 
@@ -269,7 +282,7 @@ describe("G11: Pi's budget file and the file tools", () => {
       ['Write', 'D:/state/models.json'],
       ['Write', 'D:/state/pi-test/sub/models.json'],
       ['Write', 'D:/state/pi-test/models.json.bak:x'],
-      ['Write', '//otherpc/D$/state/pi-test/models.json'], // another machine's share
+      ['Write', '//otherpc/share/state/pi-test/models.json'], // a share but an admin one
       ['Read', `${LOCAL}/sinter/pi/models.json`],
       ['Read', 'D:/state/pi-test/models.json'],
     ]
