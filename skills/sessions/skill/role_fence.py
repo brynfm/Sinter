@@ -1,7 +1,7 @@
 """Push fence (j508 spec D7): the push power's check the git pre-push hook runs before any scan, read-only. Home of
-the role table, the power refusal text and the token's env name (sessions_role imports them: one source); fence_rule
-is the stdlib twin of sessions_role.role_check (same answers: test_fence_rule_matches_role_check). Stdlib plus
-role_identity only, no sessions import: the hook loads it through privacy_hooks.py or prepush_scan.py."""
+the role table, the power refusal text, the token's env name and the power rule fence_rule (sessions_role imports
+them; its role_check runs fence_rule: one source). Stdlib plus role_identity only, no sessions import: the hook loads
+it through privacy_hooks.py or prepush_scan.py."""
 from __future__ import annotations
 
 import hashlib
@@ -49,8 +49,9 @@ def _harness(conn: sqlite3.Connection, role: str, member: str) -> str | None:
 
 def fence_rule(power: str, caller: identity.Caller, fence: str | None, conn: sqlite3.Connection,
                owner: Callable[[], bool]) -> str | None:
-    """sessions_role.role_check's rule on a plain connection: None = allowed, else the refusal line. Owner proof asked
-    last (it waits on the console)."""
+    """The power rule (spec D7), every power: None = allowed, else the refusal line. Plain sqlite3 errors (the
+    pre-push hook reads them; sessions_role.role_check wraps it for the store's). Owner proof asked last (it waits on
+    the console)."""
     role = role_of(power)
     seat = conn.execute('SELECT holder, since, fence_hash FROM role_bindings WHERE role = ?', (role,)).fetchone()
     if seat is None:
