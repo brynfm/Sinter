@@ -57,6 +57,10 @@ const SUSPECT_WINDOW_MS = 10 * MIN // an API error this soon after a wake: a usa
 const BEAT_MS = 10_000 // how often the coordinator session looks for changed session files
 const POKE_MS = 3_000 // a message's sender may write its status just after sending
 const TICK_STALE_MS = 5 * MIN // a tick this old never finished: a callback died
+// A change the beat sees starts a tick no sooner than this after the last one began: two a minute at most from
+// changes, the cycle's own write's one follow-up included (owner: "30 s is fine for the board"). Requests, messages
+// and set-up calls keep their own, sooner times.
+const CHANGE_GAP_MS = 30_000
 const REQUESTS_KEPT = 5
 const REQUESTS_RETRY_MS = MIN // after a failed `requests` run: not every beat
 const EVENT_RETRY_MS = 2_000
@@ -260,8 +264,10 @@ const applyRequests = async ($: EngineInterface) => {
 }
 
 // Every ten seconds, in the coordinator session only: waiting side-bar requests are applied; a changed sessions
-// database or this project's Claude Code session file (busy/idle; changes.ts) starts the next tick now; a tick running
-// five minutes is given up (its callback died) and another started.
+// database or this project's Claude Code session file (busy/idle; changes.ts) starts the next tick, at once or
+// CHANGE_GAP_MS after the last began; a tick running five minutes is given up (its callback died) and another started.
+// No change is lost: a listing showing one is taken in only once a tick not yet begun is due (it reads the board after
+// the change); none while a tick runs, so the next beat compares with the older listing and sees the change again.
 const beat = async ($: EngineInterface) => {
   await applyRequests($).catch(error => note($, `requests failed: ${String(error).slice(0, 160)}`))
   const now = await $.clock.now()
@@ -275,10 +281,10 @@ const beat = async ($: EngineInterface) => {
   }
   if (!live.roles) return
   const stamps = await listStamps($, live.roles, live.claudeSessions)
-  if (stamps === null) return
-  const changed = live.stamps !== null && changedFor(live.stamps, stamps, live.pids)
+  if (stamps === null || live.tickRunning) return // one begun meanwhile may have read the board before the change
+  if (live.stamps !== null && changedFor(live.stamps, stamps, live.pids))
+    await schedule($, Math.max(0, live.tickStartedAt + CHANGE_GAP_MS - now))
   live.stamps = stamps
-  if (changed) await schedule($, 0)
 }
 
 // A message for the coordinator: the board again in a few seconds, its sender's status written by then.

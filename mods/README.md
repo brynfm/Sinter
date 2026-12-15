@@ -364,7 +364,8 @@ Every session's mod also reports the workflow skills, plan scripts and gate comm
 its stages. `sessions.py gates` holds the project's gate patterns.
 
 Every session's record, the coordinator's included, is in `.claude/session-roles/sessions.db`. The mod redraws the
-board within seconds of a write to it, and backs it up once a day to `session-roles/backup/`.
+board within half a minute of a write to it, and backs it up once a day to `session-roles/backup/`. A click on the
+page or a message to the coordinator redraws it within seconds.
 
 Each session row has `term`: a terminal of its own, named `<name> [<short id>]`, opened in the project folder (bold
 while open). A command a session asks you to run (`sessions.py ask`, when its sandbox refused it) shows under Needs
