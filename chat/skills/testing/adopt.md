@@ -54,6 +54,8 @@ Goal: `.claude/tests.json` committed, `check-map` clean, the full run measured, 
    A check every change needs (secret scan, licence header) takes `"always": true`: any changed path it reads
    (`paths`, default all, plus `inputs`) selects it; it never counts as mapping a path, so check-map still lists
    unmapped files. Never `paths: ["**"]` for this.
+   Seams first: a target per module seam (its interface tests); internals' tests in their own target with
+   `tier: full` once stable.
 9. CLAUDE.md "Done" and gates lines: targeted per task (the testing skill's `run --since <BASE>`), full at key gates
    (its `run --full`); a REUSED line replaces a re-run.
 10. A project with its own router (a gate script that picks gates from the change) keeps it: the map names its gate

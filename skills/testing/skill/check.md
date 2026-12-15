@@ -23,17 +23,25 @@ over-budget, slower or process-count runs it names). The testing role runs it; f
 5. Dependents re-derived (manifests, `.uplugin`, `cargo metadata`); tests' outside reads re-grepped into `inputs`.
 6. Tests checking nothing (no assert, assert on a fixture) or the same thing twice: name them to the owner.
 7. Whole-system tests (real editor, real server, full app) in the targeted tier: move to the full tier.
-8. Compare the project guide's gates with the scripts and map. Use CLAUDE.md by default. Use AGENTS.md
+8. Seams first: a module's interface tests (its seam) stay targeted; tests of its internals whose `paths` and
+   `inputs` are unchanged 30 days and pass every run move to `tier: full` (one target per module's internals), unless
+   they guard important behaviour (keep targeted, say why in the target's `note`). The moved target's `paths` = its
+   test files only; the internals' source goes in its `inputs` (a `tier: full` target's own `paths` still select it).
+   A seam target failing: run its internals' target by name (`--target`). A moved target whose internals fail a push
+   batch, or change weekly, returns to targeted. Every file keeps a target. Record moved targets in the check's line.
+9. Reuse misses: `status` runs of a target on a content id that passed earlier the same day, same head -> find why
+   (an input hashed from a changing file, the age cap) and fix it in the runner or map.
+10. Compare the project guide's gates with the scripts and map. Use CLAUDE.md by default. Use AGENTS.md
    only for an intact, owner-approved new-project pair verified against the original setup. If unclear, pause
    guide edits. Check CI rules too (full suite before merge, never only after).
-9. Line endings: `git ls-files --eol | grep i/crlf` -> any hit: `git add --renormalize .` on those paths, commit by
+11. Line endings: `git ls-files --eol | grep i/crlf` -> any hit: `git add --renormalize .` on those paths, commit by
    pathspec (a CRLF blob in the index hashes differently from the worktree: reuse misses).
-10. Tests' leftovers: the temp folder grows run by run -> the gate's run folder (adopt step 6), the helper to its owner.
-11. Escapes: `python "${CLAUDE_SKILL_DIR}/testing.py" escapes` (fixes to landed work per month, by the stage that
+12. Tests' leftovers: the temp folder grows run by run -> the gate's run folder (adopt step 6), the helper to its owner.
+13. Escapes: `python "${CLAUDE_SKILL_DIR}/testing.py" escapes` (fixes to landed work per month, by the stage that
    should have caught them). A stage with 2+ in a month -> one proposed change to that stage (brief, prompt, gate)
    sent to its owner (`/sessions`), never applied by the check. 0 over the window while commits land -> say so in
    one line.
-12. `testing.py checked`: records the check, clears CHECK DUE.
+14. `testing.py checked`: records the check, clears CHECK DUE.
 
 Shared tree (several sessions, one working tree):
 - A gate script edit is live for every session at once, and content ids hash the working tree: another session's run
