@@ -431,9 +431,8 @@ PRIVATE_NAMES = 'private-names.local.txt'  # the owner's list in the project roo
 
 def private_names(project: Path) -> list[str]:
     """The project's private names, stdlib only (the installed skill never imports sinterlib). Format source:
-    sinterlib/pack.py `_names` and `private_pattern`: one a line, `name = what text says instead`, `#` a comment; a
-    leading `~` (any case, inside words) or `!` (exact case) dropped here: every name matches any case, inside words
-    too, stricter than pack and safe for text going outside."""
+    sinterlib/pack.py `_names` and `private_pattern`: one a line, `name = what text says instead`, `#` a comment;
+    prefix kept for holds_private (`~name`, `!name`, privacy_scan's `-phrase`); a line empty past its prefix dropped."""
     try:
         lines = (project / PRIVATE_NAMES).read_text(encoding='utf-8').splitlines()
     except FileNotFoundError:  # no list: nothing is private
@@ -443,24 +442,35 @@ def private_names(project: Path) -> list[str]:
     except UnicodeDecodeError as error:
         raise Refusal(PRIVATE_NOT_UTF8) from error
     names = (line.split('#', 1)[0].split('=', 1)[0].strip() for line in lines)
-    return [kept for kept in (name[1:] if name[:1] in ('~', '!') else name for name in names) if kept.strip()]
+    return [name for name in names if (name[1:] if name[:1] in ('~', '!', '-') else name).strip()]
 
 
 # blank-rendering letters NFKC keeps (Hangul fillers) and marks that join nothing visible (CGJ, variation selectors)
 _BLANK = frozenset([0x3164, 0x115F, 0x1160, 0x034F, *range(0xFE00, 0xFE10)])
 
 
-def _comparable(text: str) -> str:
+def _visible(text: str) -> str:
     """A copy for the private-name check only (stored text unchanged): NFKC folds fullwidth and other look-alike
-    forms; marks (Mn), formats (Cf) and _BLANK dropped, so nothing invisible splits a name; casefolded."""
+    forms; marks (Mn), formats (Cf) and _BLANK dropped, so nothing invisible splits a name (privacy_scan keeps Hangul
+    fillers). Case kept: `!name` is exact case."""
     normal = unicodedata.normalize('NFKC', text)
     return ''.join(char for char in normal
-                   if ord(char) not in _BLANK and unicodedata.category(char) not in ('Mn', 'Cf')).casefold()
+                   if ord(char) not in _BLANK and unicodedata.category(char) not in ('Mn', 'Cf'))
+
+
+def holds_private(names: Iterable[str], text: str) -> bool:
+    """`text` holds a listed name by the list's rules, through privacy_scan's matcher (the pre-push scan's): `name`
+    whole word any case, `~name` inside words too, `!name` exact case; text and names through _visible first. Lazy
+    import: no list, no load."""
+    listed = tuple(_visible(name) for name in names)
+    if not listed:
+        return False
+    from privacy_scan import matcher_of
+    return bool(matcher_of(listed).findings(_visible(text)))
 
 
 def _holds_private(project: Path, text: str) -> bool:
-    folded = _comparable(text)
-    return any(name and name in folded for name in map(_comparable, private_names(project)))
+    return holds_private(private_names(project), text)
 
 
 def _shown_outside(project: Path, name: str, session_id: str) -> str:

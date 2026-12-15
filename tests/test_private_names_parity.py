@@ -1,5 +1,5 @@
-"""j58 T6 (R8): the sessions skill's stdlib private-names reader keeps sinterlib/pack.py's list format, and its check
-holds every name pack's pattern holds."""
+"""j58 T6 (R8): the sessions skill's stdlib private-names reader keeps sinterlib/pack.py's list format, prefixes
+included, and its check agrees with pack's pattern on the list's rules."""
 import importlib
 from pathlib import Path
 
@@ -9,6 +9,10 @@ from sinterlib import pack
 
 SKILL = Path(__file__).resolve().parent.parent / 'skills' / 'sessions' / 'skill'
 LINES = ['# the owner list', '~Alpha', '!Beta = what text says instead', 'Gamma # a note', '   ', 'Delta=x', '']
+RULES = [  # (list line, text, hit): `name` whole word any case, `~name` inside words too, `!name` exact case
+    ('Vex', 'a convex shape', False), ('Vex', 'ask VEX about it', True), ('~Zorb', 'the Zorbtastic build', True),
+    ('!Quim', 'QUIM said so', False), ('!Quim', 'Quim said so', True),
+    ('Acme Widgets', 'shipped for acme widgets today', True), ('Acme Widgets', 'acme widgetsmith', False)]
 
 
 @pytest.fixture
@@ -20,10 +24,7 @@ def sessions_external(monkeypatch):
 
 def test_the_skill_reads_the_names_pack_reads(tmp_path, sessions_external):
     (tmp_path / pack.PRIVATE_NAMES).write_text(chr(10).join(LINES), encoding='utf-8')
-    from_pack = [name[1:] if name[:1] in ('~', '!') else name for name in pack._names(tmp_path)]
-    from_skill = sessions_external.private_names(tmp_path)
-    assert [name.casefold() for name in from_skill] == [name.casefold() for name in from_pack]
-    assert from_skill == ['Alpha', 'Beta', 'Gamma', 'Delta']
+    assert sessions_external.private_names(tmp_path) == pack._names(tmp_path) == ['~Alpha', '!Beta', 'Gamma', 'Delta']
     assert sessions_external.PRIVATE_NAMES == pack.PRIVATE_NAMES
 
 
@@ -31,8 +32,13 @@ def test_the_skill_check_holds_every_name_pack_holds(tmp_path, sessions_external
     # a pack format change (a new prefix) breaks this before a name slips past the skill
     (tmp_path / pack.PRIVATE_NAMES).write_text(chr(10).join(LINES), encoding='utf-8')
     pattern = pack.private_pattern(pack._names(tmp_path))
-    names = sessions_external.private_names(tmp_path)
-    assert all(pattern.search(name) for name in names)
     for text in ('alphabet soup', 'ask Beta', 'gamma ray', 'DELTA wing', 'see Alpha', 'nothing here'):
         if pattern.search(text):
             assert sessions_external._holds_private(tmp_path, text), text
+
+
+@pytest.mark.parametrize('entry, text, hit', RULES)
+def test_the_skill_check_agrees_with_pack(tmp_path, sessions_external, entry, text, hit):
+    (tmp_path / pack.PRIVATE_NAMES).write_text(entry + chr(10), encoding='utf-8')
+    assert bool(pack.private_pattern(pack._names(tmp_path)).search(text)) is hit
+    assert sessions_external._holds_private(tmp_path, text) is hit

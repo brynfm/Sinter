@@ -123,7 +123,7 @@ def test_a_reply_holding_a_private_name_is_refused(crewed):
     registered(crewed)
     private_names(crewed, LF.join(['# the owner list', '~Zorblax # inside words', '!Quimby = a colleague',
                                    'plainname', '']))
-    for text in ('ask zorblaxian about it', 'QUIMBY said so', 'Plainname too'):
+    for text in ('ask zorblaxian about it', 'Quimby said so', 'Plainname too'):
         words = refused(reply, crewed, text)
         assert 'private' in words and 'zorblax' not in words.lower() and 'quimby' not in words.lower()
     assert rows(crewed) == []
@@ -139,8 +139,24 @@ def test_the_private_names_reader_keeps_the_pack_format(tmp_path):
     path = tmp_path / 'private-names.local.txt'
     path.write_text(LF.join(['# comment', '~Alpha', '!Beta = said instead', 'Gamma # note', '  ', '~', '']),
                     encoding='utf-8')
-    assert external.private_names(tmp_path) == ['Alpha', 'Beta', 'Gamma']
+    assert external.private_names(tmp_path) == ['~Alpha', '!Beta', 'Gamma']
     assert external.private_names(tmp_path / 'none') == []
+
+
+@pytest.mark.parametrize('entry, text, holds', [
+    ('Vex', 'a convex shape', False),  # `name`: whole word, any case
+    ('Vex', 'ask VEX about it', True),
+    ('~Zorb', 'the Zorbtastic build', True),  # `~name`: inside a longer word too
+    ('!Quim', 'QUIM said so', False),  # `!name`: exact case, whole word
+    ('!Quim', 'Quim said so', True)])
+def test_the_private_check_keeps_the_list_rules(tmp_path, entry, text, holds):
+    (tmp_path / external.PRIVATE_NAMES).write_text(entry + LF, encoding='utf-8')
+    assert external._holds_private(tmp_path, text) is holds
+
+
+def test_a_zero_width_character_hides_no_whole_word_name(tmp_path):
+    (tmp_path / external.PRIVATE_NAMES).write_text('Vex' + LF, encoding='utf-8')
+    assert external._holds_private(tmp_path, 'ask V' + chr(0x200b) + 'ex about it') is True
 
 
 def test_a_session_named_after_a_private_name_replies_under_its_id(crewed):

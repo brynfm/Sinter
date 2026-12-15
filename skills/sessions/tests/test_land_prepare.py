@@ -382,10 +382,35 @@ def test_message_name_hit_names_sha_not_name(repo, capsys):
                       message='lane tests' + NL + NL + 'about ' + WORD.lower() + ' here')
     lane_commit(repo, message='lane work' + NL + NL + 'nothing listed')  # newer: the hit is log's second entry
     text = refused(repo)
-    assert text == (f'Task 1: commit {hit} line 3 holds a private name (substring match, any case): reword it in '
-                    'the lane (resume the builder).')
+    assert text == f'Task 1: commit {hit} line 3 holds a private name: reword it in the lane (resume the builder).'
     captured = capsys.readouterr()
     assert WORD.casefold() not in (text + captured.out + captured.err).casefold(), 'the listed word was printed'
+
+
+@pytest.mark.parametrize('entry, line', [('Vex', 'ask VEX about it'), ('~Zorb', 'the Zorbtastic build'),
+                                         ('!Quim', 'Quim said so')])
+def test_message_scan_refuses_by_the_list_rules(repo, capsys, entry, line):
+    """`name` whole word any case; `~name` inside a longer word too; `!name` exact case, whole word."""
+    names_list(repo, (entry + NL).encode('utf-8'))
+    opened(repo, capsys)
+    hit = lane_commit(repo, message='lane work' + NL + NL + line)
+    assert refused(repo) == (f'Task 1: commit {hit} line 3 holds a private name: reword it in the lane (resume the '
+                             'builder).')
+
+
+@pytest.mark.parametrize('entry, line', [('Vex', 'a convex shape'), ('!Quim', 'QUIM said so')])
+def test_message_scan_passes_by_the_list_rules(repo, capsys, entry, line):
+    """A short plain name inside an ordinary word, a `!name` in another case: no hit."""
+    names_list(repo, (entry + NL).encode('utf-8'))
+    opened(repo, capsys)
+    lane_commit(repo, message='lane work' + NL + NL + line)
+    assert prepare(repo).notes == ()
+
+
+def test_git_words_keep_a_line_with_a_plain_name_inside_a_word(tmp_path):
+    (tmp_path / NAMES).write_text('Vex' + NL, encoding='utf-8')
+    raw = NL.join(['error: could not apply 1234567... a convex shape', 'hint: resolve it']).encode('utf-8')
+    assert land_run.scrubbed(raw, land_run.read_names(tmp_path)) == raw.decode('utf-8')
 
 
 def test_names_list_without_hit_passes(repo, capsys):

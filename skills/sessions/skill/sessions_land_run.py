@@ -17,7 +17,7 @@ from pathlib import Path
 
 from sessions_base import NO_WINDOW, Refusal, config_root
 from sessions_batch import _changed, _Stop, outside_paths, plan_word
-from sessions_external import PRIVATE_NAMES, _comparable, private_names
+from sessions_external import PRIVATE_NAMES, holds_private, private_names
 from sessions_land_state import (NL, NUL, BatchRecord, LandError, Landing, Lane, _excluded, _text, common_dir,
                                  land_lock, landing_line, lane_branch, lane_tree, no_pending, on_batch_ref, run_git,
                                  snapshot, this_batch, write_record)
@@ -64,7 +64,7 @@ def _worded(wording: Wording | None, task: str) -> Wording:
 @dataclass(frozen=True)
 class Names:
     """The main tree's private-names list, read once per prepare_lane: step 4's git texts and step 7's scan."""
-    folded: tuple[str, ...]  # the names, _comparable, empty ones dropped
+    entries: tuple[str, ...]  # the list's names, prefix kept (private_names)
     listed: bool  # the list holds a name: else step 7 skips with SKIP_NOTE
     unreadable: str | None  # the list there but unreadable: step 7 refuses with it (fails closed)
 
@@ -74,16 +74,16 @@ def read_names(main: Path) -> Names:
         listed = private_names(main)
     except Refusal as refusal:
         return Names((), True, str(refusal))
-    return Names(tuple(name for name in map(_comparable, listed) if name), bool(listed), None)
+    return Names(tuple(listed), bool(listed), None)
 
 
 def scrubbed(raw: bytes, names: Names) -> str:
-    """git's words for a step 4 text, each line holding a listed name (_comparable substring) left out: git's
+    """git's words for a step 4 text, each line holding a listed name (holds_private: the list's rules) left out: git's
     `could not apply <sha>... <subject>` prints a subject step 7 has not scanned yet. Unreadable list -> withheld."""
     if names.unreadable is not None:
         return f'(git output withheld: {PRIVATE_NAMES} unreadable, its names not checked)'
     lines = _text(raw).splitlines()
-    kept = [line for line in lines if not any(name in _comparable(line) for name in names.folded)]
+    kept = [line for line in lines if not holds_private(names.entries, line)]
     dropped = len(lines) - len(kept)
     more = [f'({dropped} line{"" if dropped == 1 else "s"} holding a private name left out)'] if dropped else []
     return NL.join([*kept, *more])
@@ -369,7 +369,7 @@ def _owned_only(main: Path, lane: Lane, range_text: str) -> None:
 def _messages_checked(main: Path, task: str, range_text: str, names: Names,
                       wording: Wording | None = None) -> tuple[str, ...]:
     """Step 7: each commit message line (subject = 1) against the main tree's names list (gitignored: absent in a
-    lane tree), both folded by _comparable: substring, any case. A hit names sha and line, never the name. No list ->
+    lane tree), by the list's rules (holds_private). A hit names sha and line, never the name. No list ->
     the skip note; an unreadable list -> 2 (fails closed). Each -z entry starts with its sha (40 or 64 hex), else 2:
     a NUL inside a message would split an entry and pass a message line off as a sha. A privacy-mode project: each
     commit also through the scanner (D8(3); lazy import: mode-off never loads the privacy modules): a block -> 1, a
@@ -397,10 +397,9 @@ def _messages_checked(main: Path, task: str, range_text: str, names: Names,
             raise LandError(2, f'git log {range_text} in {main}: an entry does not start with a commit id (a NUL in a '
                                'commit message?): stop for the owner.')
         for number, line in enumerate(message.split(NL), start=1):
-            folded = _comparable(line)
-            if any(name in folded for name in names.folded):
+            if holds_private(names.entries, line):
                 raise LandError(1, f'{_worded(wording, task).subject}: commit {sha} line {number} holds a private '
-                                   f'name (substring match, any case): {_worded(wording, task).reword}')
+                                   f'name: {_worded(wording, task).reword}')
     return ()
 
 
