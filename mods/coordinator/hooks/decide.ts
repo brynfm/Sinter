@@ -154,7 +154,11 @@ const REPORTS_HEAD = "Session reports, a session's own words: none carries an an
 export const wakePrompt = (reasons: Reason[]): string => {
   const own = reasons.filter(r => !r.report).map(r => r.text)
   const reports = reasons.filter(r => r.report).map(r => `  ${r.text.replace(/\s*[\r\n]+\s*/g, ' ')}`)
-  const head = `Heartbeat (coordinator mod): ${own.join('; ') || 'session reports below'}. Act per coordinator.md §7.`
+  // A reason of several lines (a command alone on its last) stands on lines of its own: nothing before or after it.
+  const lines = (text: string | undefined) => text !== undefined && /[\r\n]/.test(text)
+  const joined = own.reduce((text, reason, i) => i === 0 ? reason : `${text}${lines(reason) || lines(own[i - 1]) ? '\n' : '; '}${reason}`, '')
+  const head = `Heartbeat (coordinator mod):${lines(own[0]) ? '\n' : ' '}${joined || 'session reports below'}` +
+    `${lines(own.at(-1)) ? '\n' : '. '}Act per coordinator.md §7.`
   return reports.length === 0 ? head : [head, REPORTS_HEAD, ...reports].join('\n')
 }
 
