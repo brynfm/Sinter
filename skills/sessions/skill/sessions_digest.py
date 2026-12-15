@@ -19,7 +19,7 @@ from sessions_directory import build_directory, Directory, find_caller, _owner_n
 from sessions_handover import _tied_job
 from sessions_claude_md import mode_label
 from sessions_coordination import BY_PROCESS, project_coordinator
-from sessions_land_worktree import coordinator_here, OK_WORD
+from sessions_land_worktree import coordinator_here, OK_WORDS
 
 DECIDED_DAYS = 7  # `decided` alone lists this many days back; `digest --since last` with no digest yet starts here
 DIGEST_FOLDER = FILES_DIR / 'digest'  # gitignored with the rest of session-roles (sessions_base.EXCLUDES)
@@ -64,13 +64,15 @@ def _decision_text(row: sqlite3.Row, name: str) -> str:
 
 
 def _proven_recorder(project: Path, line: str) -> str | None:
-    """A `land-ok` line is an OK `land` trusts (j562): written only by the coordinator's own process, under the role
-    holder's id (a /clear changes the session's, not the role's). None: any other line."""
-    if not line.startswith(OK_WORD):
+    """A `land-ok` or `push-ok` line is an OK `land` or `push-main` trusts (j562, j554): written only by the
+    coordinator's own process, under the role holder's id (a /clear changes the session's, not the role's). None: any
+    other line."""
+    word = next((word for word in OK_WORDS if line.startswith(word)), None)
+    if word is None:
         return None
     coordinator = project_coordinator(project)
     if coordinator is None or not coordinator_here(coordinator):
-        raise Refusal(f'A {OK_WORD.strip()} line is the coordinator\'s: nothing logged. {BY_PROCESS} A coordinator '
+        raise Refusal(f'A {word.strip()} line is the coordinator\'s: nothing logged. {BY_PROCESS} A coordinator '
                       'restarted since it took the role registers again first.')
     return coordinator.holder
 

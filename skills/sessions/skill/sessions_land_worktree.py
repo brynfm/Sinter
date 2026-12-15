@@ -1,5 +1,6 @@
 """`land --branch` for a worktree session's own branch, j<N>[-slug] or worktree-agent-<id> (j562): the name rules, the
-refusal of merge commits, and the recorded OK a protected path needs, since here the author lands its own work.
+refusal of merge commits, and the recorded OK a protected path needs, since here the author lands its own work; that
+OK's check push-main shares (j554).
 Part of sessions.py, one module per area (j203)."""
 
 from __future__ import annotations
@@ -22,6 +23,8 @@ NAME = re.compile(r'j[0-9]{1,9}(-[a-z0-9-]{1,32})?|worktree-agent-[a-z0-9]{1,32}
 OK_ID = re.compile(r'd([0-9]{1,9})')
 OK_WORD = 'land-ok '  # `decided` writes a line starting so only for the coordinator's own process
 OK_TEXT = OK_WORD + '{branch} {commit}'  # the whole line, so a refusal or a remark never reads as an OK
+PUSH_OK_WORD = 'push-ok '  # push-main's OK (j554): `push-ok <full sha>`, the coordinator's own line too
+OK_WORDS = (OK_WORD, PUSH_OK_WORD)  # every line `decided` logs only for the coordinator's own process
 
 MERGES = ('{branch}: {base}..{commit} holds merge commits, and a rebase would drop what was fixed in one: rebase '
           '{branch} onto {target} in its own tree and land again.')
@@ -52,6 +55,16 @@ def checked_ok(main: Path, env: Mapping[str, str], ok: str | None, branch: str, 
     wanted = OK_TEXT.format(branch=branch, commit=commit)
     if ok is None:
         raise LandError(1, NEEDS_OK.format(text=wanted))
+    why = ok_refusal(main, env, ok, wanted, own_refused=True)
+    if why is not None:
+        raise LandError(1, NO_OK.format(ok=sanitize(ok), why=why))
+    return ok
+
+
+def ok_refusal(main: Path, env: Mapping[str, str], ok: str, wanted: str, own_refused: bool) -> str | None:
+    """Why the decided id `ok` is no OK for `wanted`, else None: it must be in the log, recorded by the coordinator
+    (its earlier ids too), text exactly `wanted`. `own_refused`: the caller may not be the coordinator (land, where the
+    author lands its own work); push-main passes False, the coordinator being the pusher."""
     found = OK_ID.fullmatch(ok)
     with _reading(main) as conn:
         rows = [] if conn is None or found is None else store.decisions_since(conn, '')
@@ -67,13 +80,11 @@ def checked_ok(main: Path, env: Mapping[str, str], ok: str | None, branch: str, 
         for file in load_session_files(main).values():
             if coordinator.holder == file.session_id or coordinator.holder in file.former_ids:
                 ids |= {file.session_id, *file.former_ids}
-        caller = find_caller(config_root(env), env, need_records=False)
-        if caller.session_id in ids or coordinator_here(coordinator):
+        if own_refused and (find_caller(config_root(env), env, need_records=False).session_id in ids
+                            or coordinator_here(coordinator)):
             why = 'the coordinator cannot OK its own landing'
         elif row['session'] not in ids:
             why = 'it was not recorded by the coordinator'
         elif row['text'] != wanted:
             why = f'its text is not "{wanted}"'
-    if why is not None:
-        raise LandError(1, NO_OK.format(ok=sanitize(ok), why=why))
-    return ok
+    return why

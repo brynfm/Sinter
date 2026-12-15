@@ -41,6 +41,7 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py batch <plan.md>                       prove a plan's `Batch:` mark (tasks run at once), print the steps (j207)
     sessions.py land --open <plan.md> <n> | land --agents <plan.md> <n> <task id>=<agent id> ...  a batch's lanes (j208)
     sessions.py land <plan.md> <task id>              land one lane on main: rebase, test, merge (j208)
+    sessions.py push-main [--protected-ok d<N>] [--dry-run]  the coordinator: main to origin, fast-forward only (j554)
     sessions.py merge --suggest                       merge candidates for the coordinator: busy pairs, idle sessions
     sessions.py land (--accept | --snapshot | --close [--given-up <task id>]...) <plan.md> <n> | land --status
     sessions.py roadmap                               the project's roadmap page, a static file; prints its path
@@ -229,6 +230,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_pi_land            pi verdict, land, clean: the track record line, the merge under the landing lock (j240)
     sessions_land_branch        land --branch: a Pi session's commit landed on main from a temp tree, per-role record (j353)
     sessions_land_worktree      land --branch for a worktree branch: names, no merge commits, the recorded OK (j562)
+    sessions_push_main          push-main: main to origin, fast-forward, protected paths on the push-ok OK (j554)
     sessions_pi_tree            a Pi session branch beyond the target: tree holds landed commits, branch tip, rebase line
     sessions_pi_board           Pi runs on the board and in agent counts: the pi line, the board key, live runs per dispatcher (j240)
     sessions_pi                 pi: the parser; run, status, stop, report, the wait (j240)
@@ -373,6 +375,7 @@ import sessions_outside_takeover
 import sessions_pi_session
 import sessions_pi_land
 import sessions_land_branch
+import sessions_push_main
 import sessions_pi_tree
 import sessions_pi_board
 import sessions_pi
@@ -654,6 +657,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_batch_command(Path.cwd(), Path(args.plan), args.lane_paths, args.task, args.range, args.repo)
     if args.command == 'land':
         return run_land(Path.cwd(), args, env, now)
+    if args.command == 'push-main':
+        return sessions_push_main.run_push_main(Path.cwd(), env, args.protected_ok, args.dry_run)
     if args.command == 'project':
         return run_project(root, env, now, args.words, args.name, args.due, args.why, args.start, args.lead,
                            args.anyway, docs=args.docs, note=args.note, as_json=args.json, rank=args.rank)
@@ -1076,6 +1081,11 @@ def build_parser() -> argparse.ArgumentParser:
     batching.add_argument('range', nargs='?', help='with --lane-paths: <base>..<head>')
     batching.add_argument('--repo', help='with --lane-paths: the repo (default: the current one)')
     sessions_land.add_land_parser(commands)
+    pushing = commands.add_parser('push-main', help="the coordinator: push main to origin, a fast-forward only; "
+                                                    "protected paths need its recorded OK")
+    pushing.add_argument('--protected-ok', dest='protected_ok', metavar='d<N>',
+                         help='the decided id the coordinator logged: "push-ok <full sha>"')
+    pushing.add_argument('--dry-run', action='store_true', dest='dry_run', help='check and report, push nothing')
     projecting = commands.add_parser('project', help='a delivery date and its tasks: new "<name>", or p<id> to show, '
                                                      'change, close or reopen it')
     projecting.add_argument('words', nargs='*', help='new "<name>" | p<id> [done | drop | reopen]')
@@ -1405,7 +1415,7 @@ _PARTS = (outside_hook_process, sessions_base, sessions_process_chain, sessions_
           sessions_board, sessions_reach, sessions_publish, sessions_decline, sessions_ready, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_check, sessions_worktrees,
           sessions_rename, sessions_rename_names, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,
           sessions_merge, sessions_merge_fold, sessions_merge_check, sessions_merge_text, sessions_merge_apply,
-          sessions_pi_state, sessions_pi_identity, sessions_pi_models, sessions_pi_job, sessions_pi_runner, sessions_pi_clone, sessions_room, sessions_outside_takeover, sessions_pi_session, sessions_pi_land, sessions_land_branch, sessions_pi_tree, sessions_pi_board, sessions_pi, sessions_worktrees_pi,
+          sessions_pi_state, sessions_pi_identity, sessions_pi_models, sessions_pi_job, sessions_pi_runner, sessions_pi_clone, sessions_room, sessions_outside_takeover, sessions_pi_session, sessions_pi_land, sessions_land_branch, sessions_push_main, sessions_pi_tree, sessions_pi_board, sessions_pi, sessions_worktrees_pi,
           sessions_pi_server_stop, sessions_pi_lease, sessions_pi_billing)
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
 
