@@ -9,12 +9,19 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import unicodedata
 
 
 # Native lists can extend beyond this folder. Only the user chooses a session.
 _PICKERS = {"pi": "--resume", "claude": "--resume", "codex": "resume"}
 RESUMABLE = frozenset(_PICKERS)
 _TOOLS = (*_PICKERS, "agy")
+# The only parent settings a child sees, each when set and checked. Proxies and certificates
+# reach the API behind an inspecting proxy; config folders keep the user's login and hooks.
+_PROXIES = ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY")
+_FOLDERS = ("NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR")
+_NAMES = ("SystemDrive", "ProgramData", "USERNAME", "COMPUTERNAME", "PATHEXT")
+_VALUE_LIMIT = 4096
 
 
 def _folders() -> tuple[Path, Path, Path]:
@@ -52,7 +59,10 @@ def _command(tool: str, folders: tuple[Path, Path, Path], root: Path | None) -> 
         return str(path)
 
     if tool == "claude":
-        return [installed(home / ".local/bin/claude.exe")]
+        native = home / ".local/bin/claude.exe"
+        if os.path.lexists(native):
+            return [installed(native)]  # present but odd: refused, never passed over
+        # No native install: its npm package, under the same checks as Pi and Codex.
     if tool == "agy":
         return [installed(home / "AppData/Local/agy/bin/agy.exe")]
 
@@ -68,7 +78,8 @@ def _command(tool: str, folders: tuple[Path, Path, Path], root: Path | None) -> 
 
     node = installed(programs / "nodejs/node.exe")
     name, entry = {"pi": ("@earendil-works/pi-coding-agent", "dist/bundle/cli.js"),
-                   "codex": ("@openai/codex", "bin/codex.js")}[tool]
+                   "codex": ("@openai/codex", "bin/codex.js"),
+                   "claude": ("@anthropic-ai/claude-code", "cli.js")}[tool]
     directory = home / "AppData/Roaming/npm/node_modules" / name
     metadata = package(directory, name)
     if metadata.get("bin") != {tool: entry}:
@@ -103,8 +114,39 @@ def discover() -> dict[str, bool]:
     return found
 
 
+def _text(value: str | None) -> bool:
+    return (isinstance(value, str) and 0 < len(value) <= _VALUE_LIMIT
+            and not any(unicodedata.category(c).startswith("C") for c in value))
+
+
+def _outside(value: str, root: Path) -> bool:
+    """An absolute local path, outside the project, with no links. Missing or relative fails."""
+    try:
+        path = Path(value)
+        return os.pathsep not in value and not path.is_relative_to(root) and _local(path)
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
+def _inherited(root: Path) -> dict[str, str]:
+    """The listed parent settings that pass their checks. A failing value is dropped, never repaired."""
+    # Windows names ignore case: one entry each. Elsewhere lower-case proxies are their own names.
+    proxies = _PROXIES if os.name == "nt" else (*_PROXIES, *(name.lower() for name in _PROXIES))
+    passed = {}
+    for name in (*proxies, *_NAMES, *_FOLDERS):
+        value = os.environ.get(name)
+        if not _text(value):
+            continue
+        if name not in _FOLDERS:
+            passed[name] = value
+        elif _outside(value, root):
+            passed[name] = str(Path(value))
+    return passed
+
+
 def _environment(folders: tuple[Path, Path, Path], root: Path) -> dict[str, str]:
-    # Start fresh. No parent session identity, credentials, provider overrides or Node preload.
+    # Start fresh: only _inherited's checked names. No parent session identity, credentials,
+    # provider overrides or Node preload.
     home, programs, windows = folders
     system = windows / "System32"
     tmp = home / "AppData/Local/Temp"
@@ -115,11 +157,13 @@ def _environment(folders: tuple[Path, Path, Path], root: Path) -> dict[str, str]
     if not python.is_file() or (os.name == "nt" and python.name.lower() != "python.exe"):
         raise OSError("Unsupported interpreter")
     paths = [python.parent, system, windows, system / "WindowsPowerShell/v1.0",
-             programs / "Git/cmd", programs / "Git/bin", programs / "nodejs"]
+             programs / "Git/cmd", programs / "Git/bin", programs / "nodejs",
+             home / ".local/bin", home / "AppData/Roaming/npm"]  # user bins last: hooks call claude, gh, npm tools
     paths = [p for p in paths if p.is_dir()]
     if any(os.pathsep in str(p) or p.is_relative_to(root) or not _local(p) for p in paths):
         raise OSError("Unsafe child search path")
     return {
+        **_inherited(root),
         "SystemRoot": str(windows), "WINDIR": str(windows), "ComSpec": str(system / "cmd.exe"),
         "USERPROFILE": str(home), "HOME": str(home), "ProgramFiles": str(programs),
         "APPDATA": str(home / "AppData/Roaming"), "LOCALAPPDATA": str(home / "AppData/Local"),

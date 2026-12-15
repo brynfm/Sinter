@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import sys
 import tempfile
@@ -96,6 +97,78 @@ class WorkspaceTools(unittest.TestCase):
         self.assertEqual(env["PYTHONUTF8"], "1")
         self.assertEqual(env["TERM"], "xterm-256color")
         self.assertEqual(env["NO_COLOR"], "1")
+
+    def test_listed_parent_settings_reach_the_child_and_nothing_else(self):
+        config = self.home / "claude-config"
+        config.mkdir()
+        certs = self.home / "corporate.pem"
+        certs.write_bytes(b"stub")
+        inside = self.root / "codex-home"
+        inside.mkdir()
+        kept = {"HTTPS_PROXY": "http://proxy.example:8080", "NO_PROXY": "localhost,.example",
+                "CLAUDE_CONFIG_DIR": str(config), "NODE_EXTRA_CA_CERTS": str(certs),
+                "USERNAME": "Fictional", "PATHEXT": ".COM;.EXE"}
+        dropped = {"CODEX_HOME": str(inside),            # inside the project
+                   "PI_CODING_AGENT_DIR": "\\pi-agent",  # root-relative: no drive
+                   "SSL_CERT_FILE": "corporate.pem",     # relative
+                   "HTTP_PROXY": "http://proxy.example\n:8080",
+                   "FOO_SECRET": "marker"}
+        with patch.dict(os.environ, {**kept, **dropped}):
+            self.assertEqual(tools.launch("claude", False, self.root), 7)
+            env = self.popen.call_args.kwargs["env"]
+            self.assertEqual({name: env.get(name) for name in kept}, kept)
+            self.assertFalse(set(dropped).intersection(env))
+            self.assertNotIn("marker", json.dumps(env))
+            os.environ["HTTPS_PROXY"] = "http://" + "p" * 5000
+            self.assertEqual(tools.launch("claude", False, self.root), 7)
+            self.assertNotIn("HTTPS_PROXY", self.popen.call_args.kwargs["env"])
+        fixed = {"SystemRoot", "WINDIR", "ComSpec", "USERPROFILE", "HOME", "ProgramFiles", "APPDATA",
+                 "LOCALAPPDATA", "TMP", "TEMP", "NoDefaultCurrentDirectoryInExePath", "PATH", "PYTHONUTF8",
+                 "TERM", "NO_COLOR", "COLORTERM"}
+        self.assertLessEqual(set(env) - fixed, set(tools._PROXIES) | set(tools._FOLDERS) | set(tools._NAMES)
+                             | {name.lower() for name in tools._PROXIES})
+
+    def test_lower_case_proxy_reaches_the_child_once(self):
+        with patch.dict(os.environ, {"https_proxy": "http://proxy.example:8080"}):
+            self.assertEqual(tools.launch("pi", False, self.root), 7)
+        env = self.popen.call_args.kwargs["env"]
+        found = {name: value for name, value in env.items() if name.upper() == "HTTPS_PROXY"}
+        name = "HTTPS_PROXY" if os.name == "nt" else "https_proxy"
+        self.assertEqual(found, {name: "http://proxy.example:8080"})
+
+    def test_child_path_adds_user_and_npm_bins_only_when_present(self):
+        self.assertEqual(tools.launch("claude", False, self.root), 7)
+        paths = self.popen.call_args.kwargs["env"]["PATH"].split(os.pathsep)
+        self.assertEqual(paths[-2:], [str(self.home / ".local/bin"), str(self.home / "AppData/Roaming/npm")])
+        self.claude.unlink()
+        self.claude.parent.rmdir()
+        shutil.rmtree(self.npm.parent)
+        self.assertEqual(tools.launch("agy", False, self.root), 7)
+        paths = self.popen.call_args.kwargs["env"]["PATH"].split(os.pathsep)
+        self.assertNotIn(str(self.home / ".local/bin"), paths)
+        self.assertNotIn(str(self.home / "AppData/Roaming/npm"), paths)
+
+    def test_claude_from_its_npm_package_only_without_a_native_install(self):
+        package = self.npm / "@anthropic-ai/claude-code"
+        entry = package / "cli.js"
+        entry.parent.mkdir(parents=True)
+        entry.write_bytes(b"stub")
+        self.metadata(package, name="@anthropic-ai/claude-code", bin={"claude": "cli.js"})
+        self.claude.unlink()
+        self.assertTrue(tools.discover()["claude"])
+        self.assertEqual(tools.launch("claude", True, self.root), 7)
+        self.assertEqual(self.popen.call_args.args[0], [str(self.node), str(entry), "--resume"])
+        for fields in (dict(name="@anthropic-ai/claude-code", bin={"claude": "../elsewhere.js"}),
+                       dict(name="@anthropic-ai/claude-code", bin="cli.js"),
+                       dict(name="claude-code", bin={"claude": "cli.js"})):
+            self.metadata(package, **fields)
+            self.assertFalse(tools.discover()["claude"])
+        self.metadata(package, name="@anthropic-ai/claude-code", bin={"claude": "cli.js"})
+        self.claude.mkdir()  # a native path that is not a file is refused, never passed over
+        self.assertFalse(tools.discover()["claude"])
+        self.popen.reset_mock()
+        self.assertNotEqual(tools.launch("claude", False, self.root), 0)
+        self.popen.assert_not_called()
 
     def test_interpreter_inside_project_is_refused(self):
         python = self.root / "python.exe"
