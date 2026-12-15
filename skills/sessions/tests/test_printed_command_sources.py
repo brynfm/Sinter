@@ -5,6 +5,8 @@ import re
 import string
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[3]
 SKILL = ROOT / 'skills' / 'sessions' / 'skill'
 MODS = ROOT / 'mods'
@@ -94,10 +96,17 @@ def typescript_strings(path):
 
 
 # Fields that may stand in a command: an id key or bare word by construction, a handle, a count, a constant.
-SAFE_CALLS = re.compile(r'^(command_word|session_word|_named|short_id|commandId|goneCommandId|commandName)\(')
-SAFE_NAMES = re.compile(r"""(^|[._'])(id|ids|key|number|count|handle|handles)'?\]?\)?$""")
+# Each judges the WHOLE field (fullmatch); a compound field or one naming a name or title is never safe by pattern
+SAFE_CALLS = re.compile(r'(command_word|session_word|_named|short_id|commandId|goneCommandId|commandName)\([^()]*'
+                        r'(\([^()]*\)[^()]*)*\)')  # one call, its arguments nesting one level
+SAFE_NAMES = re.compile(r"""(?:[A-Za-z_]\w*\.)*(?:\w*_)?(?:id|ids|key|number|count|handle|handles)"""
+                        r"""|[A-Za-z_][\w.]*(?:\[['"]id['"]\]|\.get\(['"]id['"]\))""")
 SAFE_CONSTANT = re.compile('[A-Z][A-Z0-9_]*')
-SAFE_SLICE = re.compile(r"(uuid|session_id|id)(\[:[\w.]+\]| \?\? ''\)\.slice\(0, \d+\))$")  # an id's start
+SAFE_SLICE = re.compile(r"(?:[A-Za-z_]\w*\.)*(?:uuid|session_id|id)\[:[\w.]+\]"  # an id's start
+                        r"|\((?:[A-Za-z_]\w*\.)*id \?\? ''\)\.slice\(0, \d+\)")
+COMPOUND = (' or ', ' if ', ' and ', '||', '&&', ' ? ', ' + ')
+NAME_WORDS = ('name', 'title')  # outside a safe call: a field so named is free text
+SIMPLE_FIELD = re.compile(r"[A-Za-z_][\w.]*(?:\[['\"]?\w+['\"]?\])?")  # a handle's number: a name, one subscript
 HANDLE_BEFORE = re.compile(r'(^|[\s"(])[jnap]$')  # j{number}, n{id}, a{id}, p{id}
 SCRIPT = 'not a session name or job title'
 # (file, the text just before, field, why it may stand there): reviewed one by one; a new site is reviewed the same way
@@ -146,11 +155,13 @@ ALLOWED = (
     ('sessions_owner.py', 'the grant to ', 'name', 'prose: "the grant to NAME", the command follows apart'),
     ('sessions_owner.py', 'The grant to ', 'name', 'prose: "The grant to NAME ... is taken back"'),
     ('sessions_notes.py', 'notes --for ', 'word', 'command_word(name, short_id(...)): bare name, else its key'),
-    ('sessions_day.py', ' to park ', 'who.name', 'prose: "ask the coordinator to park NAME", no command'),
-    ('sessions_day.py', 'unpark ', 'who.name', "history label of the coordinator's record, never printed"),
-    ('sessions_day.py', 'park ', 'who.name', "history label of the coordinator's record, never printed"),
-    ('sessions_work.py', 'queue the work for ', 'who.name', "history label of the coordinator's record"),
-    ('sessions_adopt.py', 'adopt ', 'who.name', 'history label of the session file, never printed'),
+    # '=': the whole text before the field, so the entry covers its one site and no new line in the same file
+    ('sessions_day.py', '=Only the coordinator parks another session: `park --reason` parks this one; ask '
+                        '{coordinator_name} to park ', 'who.name', 'prose: "ask the coordinator to park NAME"'),
+    ('sessions_day.py', '=unpark ', 'who.name', "history label of the coordinator's record, never printed"),
+    ('sessions_day.py', '=park ', 'who.name', "history label of the coordinator's record, never printed"),
+    ('sessions_work.py', '=queue the work for ', 'who.name', "history label of the coordinator's record"),
+    ('sessions_adopt.py', '=adopt ', 'who.name', 'history label of the session file, never printed'),
 )
 
 
@@ -172,11 +183,21 @@ def command_fields(parts):
         line += '{' + expression + '}'
 
 
+def allowed(path, before, expression):
+    """An ALLOWED entry: its text ends `before`; a text starting '=' must equal `before` whole (one exact site)."""
+    return any(path.name == name and expression == field
+               and (before == text[1:] if text.startswith('=') else before.endswith(text))
+               for name, text, field, _ in ALLOWED)
+
+
 def unsafe(path, before, expression):
-    return not (SAFE_CALLS.match(expression) or SAFE_NAMES.search(expression) or SAFE_CONSTANT.fullmatch(expression)
-                or SAFE_SLICE.search(expression) or HANDLE_BEFORE.search(before)
-                or any(path.name == name and before.endswith(text) and expression == field
-                       for name, text, field, _ in ALLOWED))
+    if allowed(path, before, expression) or SAFE_CALLS.fullmatch(expression):
+        return False
+    if any(word in expression for word in COMPOUND + NAME_WORDS):
+        return True
+    return not (SAFE_NAMES.fullmatch(expression) or SAFE_CONSTANT.fullmatch(expression)
+                or SAFE_SLICE.fullmatch(expression)
+                or (HANDLE_BEFORE.search(before) and SIMPLE_FIELD.fullmatch(expression)))
 
 
 def sources():
@@ -205,6 +226,25 @@ def test_the_guard_catches_a_raw_name_after_any_command_form():
     assert [field for _, field in command_fields(prose_after)] == ['key']
     found = typescript_strings_of('const line = `run sessions.py forget ${row.name} first`')
     assert [field for _, parts in found for _, field in command_fields(parts)] == ['row.name']
+
+
+@pytest.mark.parametrize('field', ['row.name or row.short_id', 'who.name or session_id[:8]', 'name_or_id',
+                                   "row['name'] or row['id']", 'name if bare else key', 'shown and key',
+                                   "row.name || (row.id ?? '').slice(0, 8)", 'command_word(name, key) + name',
+                                   'title_key_text', 'session_id[:8] + name'])
+def test_the_guard_judges_the_whole_field_never_a_safe_looking_end(field):
+    """Re-review R1-1: a field ending in a safe-looking name or slice is still a name when it is compound."""
+    assert unsafe(Path('sessions_new.py'), 'sessions.py park ', field)
+    assert unsafe(Path('sessions_new.py'), 'sessions.py job j', field) or field == 'name_or_id'
+
+
+def test_an_allowed_history_label_covers_its_own_site_only():
+    """Re-review R1-2: `park {who.name}` as the record's label is allowed; a printed `park {who.name} --off` is not."""
+    assert not unsafe(Path('sessions_day.py'), 'park ', 'who.name')
+    assert not unsafe(Path('sessions_adopt.py'), 'adopt ', 'who.name')
+    for before in ('Run `park ', 'sessions.py park ', 'then unpark '):
+        assert unsafe(Path('sessions_day.py'), before, 'who.name')
+    assert unsafe(Path('sessions_adopt.py'), 'sessions.py adopt ', 'who.name')
 
 
 def typescript_strings_of(text):
