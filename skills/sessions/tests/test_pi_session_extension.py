@@ -1288,8 +1288,8 @@ import time
 from pathlib import Path
 
 here = Path(__file__).resolve().parent
-# the grandchild beats a file for 10 s at most and holds none of the runner's pipes; its pid is written for the test
-beat = ('import sys, time' + chr(10) + 'for _ in range(200):' + chr(10) + '    open(sys.argv[1], "a").write("x")' + chr(10)
+# the grandchild beats a file for 30 s at most and holds none of the runner's pipes; its pid is written for the test
+beat = ('import sys, time' + chr(10) + 'for _ in range(600):' + chr(10) + '    open(sys.argv[1], "a").write("x")' + chr(10)
         + '    time.sleep(0.05)')
 grandchild = subprocess.Popen([sys.executable, '-c', beat, str(here / 'beat.txt')], stdin=subprocess.DEVNULL,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -1323,7 +1323,7 @@ def test_spawn_timeout_kills_the_tree_and_says_so(tmp_path):
         if sys.platform == 'win32':
             assert beat.exists() and beat.stat().st_size > 0  # the grandchild ran before the kill
             # and stops with it: the tree kill returns before the grandchild is gone (j538: one more beat under load), so
-            # wait for a quiet 0.6 s, well inside the 10 s a surviving grandchild would keep beating
+            # wait for a quiet 0.6 s, well inside the 30 s a surviving grandchild would keep beating
             deadline = time.monotonic() + 4
             while True:
                 size = beat.stat().st_size
