@@ -36,3 +36,12 @@ def test_every_local_import_of_a_split_group_selects_it():
         missing += [f'{target.name}: {relative}' for path in sorted(seen)
                     if not testing.matches(target.inputs, relative := path.relative_to(ROOT).as_posix())]
     assert missing == [], 'add these to the group in .claude/tests.json'
+
+
+def test_the_rest_group_leaves_out_exactly_what_the_parts_run():
+    targets = {t.name: t for t in testing.load_config(ROOT).targets}
+    for rest in ('sessions', 'root'):
+        parts = [t for n, t in targets.items() if n.startswith(rest + '-') and t.keys]
+        run = {p for t in parts for w in t.command if w.startswith('python_files=') for p in w.split('=', 1)[1].split()}
+        left_out = {w.split('=*/', 1)[1] for w in targets[rest].command if w.startswith('--ignore-glob=*/')}
+        assert run == left_out, f'{rest}: its --ignore-glob list and its parts\' python_files differ'
