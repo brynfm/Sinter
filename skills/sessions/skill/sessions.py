@@ -84,7 +84,7 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
 Run it from the Bash tool, as `python` on Windows and `python3` elsewhere.
 
 Code: one module per area beside this file (j207); lower parts never import higher ones, in _PARTS order. This file
-keeps check, the parser and dispatch. Find a part by this map (tests/test_types.py keeps it whole), then grep in it:
+keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it whole), then grep in it:
 
     sessions_base               constants, errors, time stamps; Claude Code's records: processes
     sessions_transcript         a conversation's transcript: find it, its title, its last request; warmth
