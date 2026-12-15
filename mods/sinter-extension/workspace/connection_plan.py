@@ -57,10 +57,12 @@ def _change(local, path, token, pair, expected, check):
         _require(prior == expected)
         chosen.symmetric_difference_update([pair])
         desired = _encode(token, chosen)
-        with NamedTemporaryFile(dir=path.parent, delete=False, prefix=".setup-") as staging:
-            staging.write(desired)
+        # Name taken before the write, so a failed write (disk full) is removed too.
+        staging = NamedTemporaryFile(dir=path.parent, delete=False, prefix=".setup-")
         tmp = Path(staging.name)
         try:
+            with staging:
+                staging.write(desired)
             check()
             _require(chain == tuple(snapshot._walk(path.parent)) and _read(path, token)[1] == prior)
             _require(_read(tmp, token)[0] == chosen)

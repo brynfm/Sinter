@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "workspace"))
 import start
@@ -101,6 +101,21 @@ class Connections(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.get(change=("pi", tag))
         self.assertFalse(self.folder.exists())
+
+    def test_failed_staging_write_leaves_no_file_behind(self):
+        tag = self.get()["etag"]
+        real = plan.NamedTemporaryFile
+
+        def disk_full(*args, **kwargs):
+            staging = real(*args, **kwargs)
+            staging.write = Mock(side_effect=OSError(28, "No space left on device"))
+            return staging
+
+        with patch.object(plan, "NamedTemporaryFile", disk_full):
+            with self.assertRaises(OSError):
+                self.get(change=("pi", tag))
+        self.assertEqual(list(self.folder.iterdir()), [])
+        self.assertEqual(self.get()["etag"], tag)
 
     def test_unbound_writes_and_implicit_changes_refused(self):
         with patch.object(Path, "cwd", return_value=self.project):
