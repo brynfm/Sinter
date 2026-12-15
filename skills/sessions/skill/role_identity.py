@@ -589,3 +589,12 @@ def project_db(cwd: Path, timeout_s: float = 5.0) -> Path | None:
 def project_main(db: Path) -> Path:
     """The main tree holding `db`, a project_db answer."""
     return db.parents[len(PROJECT_DB.parts) - 1]
+
+
+def db_uri(db: Path) -> str:
+    """`db`'s read-only SQLite URI (absolute; a space or '#' escaped). A UNC path (a share, or a mapped drive
+    resolve() names by its share) gets an empty authority: SQLite refuses `file://server/...` (F-M1)."""
+    uri = Path(os.path.abspath(db)).as_uri()
+    if not uri.startswith('file:///'):
+        uri = 'file:////' + uri[len('file://'):]
+    return uri + '?mode=ro'

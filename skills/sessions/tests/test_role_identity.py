@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -499,6 +500,14 @@ def test_project_db_raises_when_git_output_is_not_utf8(tmp_path, monkeypatch):
     monkeypatch.setattr(identity.subprocess, 'run', run)
     with pytest.raises(identity.ProjectUnknown):
         identity.project_db(tmp_path)
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='UNC paths: Windows')
+def test_db_uri_gives_a_unc_path_an_empty_authority():
+    """F-M1: SQLite refuses `file://server/...` ('invalid uri authority'); `file:////server/share/...` opens a UNC path
+    (a share, or a mapped drive resolve() names by its share). A local path keeps `file:///`, space and '#' escaped."""
+    assert identity.db_uri(Path('//server/share/work/x.db')) == 'file:////server/share/work/x.db?mode=ro'
+    assert identity.db_uri(Path('C:/work/a b#c.db')) == 'file:///C:/work/a%20b%23c.db?mode=ro'
 
 
 @pytest.mark.parametrize('case', ['times out', 'missing', 'refuses the repo', 'says nothing'])

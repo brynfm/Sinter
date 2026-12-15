@@ -946,6 +946,22 @@ def test_a_slow_role_lookup_is_skipped_at_the_deadline(tmp_path):
     assert elapsed < start_bound(), elapsed
 
 
+def test_role_lines_open_the_db_through_db_uri(tmp_path, monkeypatch):
+    """F-M1: the hook's read-only URI is role_identity.db_uri's (a UNC path, a share or a mapped drive, gets the empty
+    authority SQLite needs), never a bare as_uri() SQLite refuses there."""
+    _, _, env, repo = role_scene(tmp_path)
+    monkeypatch.setattr(sys, 'path', [str(SESSIONS_SKILL), *sys.path])
+    import role_identity  # the module the hook's own import finds in this process
+    built = []
+
+    def spy(path):
+        built.append(path)
+        return role_identity.Path(path).resolve().as_uri() + '?mode=ro'
+    monkeypatch.setattr(role_identity, 'db_uri', spy, raising=False)
+    assert hook_module().role_lines(str(repo), SESSION, env).startswith(HOLDER_LINE)
+    assert built == [repo.resolve() / ROLE_DB]
+
+
 def test_role_line_from_worktree_of_a_non_ascii_main_tree(tmp_path):
     """F-I1, the hook route: a start in a linked worktree of a main tree under `Jørg` finds the main tree's db (git's
     UTF-8 output read as UTF-8) and prints the role line."""

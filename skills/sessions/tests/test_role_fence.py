@@ -2,9 +2,11 @@
 git silent -> the command's own database decides (T4-I1). Task 5: the push fence (role_fence: spec D7 push, spec
 test six rule parity, T8), no git push here (test_role_fence_git.py pushes)."""
 import json
+import os
 import shutil
 import sqlite3
 import subprocess
+import sys
 import threading
 import time
 from contextlib import closing
@@ -263,6 +265,17 @@ def test_prepush_tables_absent_allows(tmp_path, monkeypatch):
 
 def test_prepush_no_binding_allows(pushed):
     assert push_as(pushed, {}, CODEX_WALK) is None
+
+
+@pytest.mark.skipif(sys.platform != 'win32', reason='UNC-shaped paths: Windows')
+def test_prepush_reads_a_db_named_by_a_unc_shaped_path(pushed, monkeypatch):
+    """F-M1: a project on a share or a mapped drive (git's common dir resolves to //server/share/...) is read, never
+    refused 'cannot read role holder'. The local device form //./C:/... takes the same URI branch, no network."""
+    db_at(monkeypatch, Path('//./' + os.path.abspath(pushed / DATABASE)))
+    assert push_as(pushed, {}, CODEX_WALK) is None  # not adopted: allowed
+    seat(pushed, member_rows=((1, 'claude'), (2, 'claude')))
+    assert push_as(pushed, CLAUDE_A, CLAUDE_WALK) is None
+    assert push_as(pushed, CLAUDE_B, CLAUDE_WALK) == held_by('1')
 
 
 def test_prepush_git_silent_refuses_unreadable(pushed, monkeypatch):

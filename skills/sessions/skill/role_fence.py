@@ -81,9 +81,8 @@ class _LazyConsole:
 
 
 def _read(db: Path, read: Callable[[sqlite3.Connection], Read]) -> Read:
-    """`read` in one read transaction on a read-only URI (a space or '#' in the path escaped), closed after."""
-    conn = sqlite3.connect(Path(os.path.abspath(db)).as_uri() + '?mode=ro', uri=True, timeout=ROLE_FENCE_DB_SECONDS,
-                           isolation_level=None)
+    """`read` in one read transaction on identity.db_uri's read-only URI (UNC paths too), closed after."""
+    conn = sqlite3.connect(identity.db_uri(db), uri=True, timeout=ROLE_FENCE_DB_SECONDS, isolation_level=None)
     try:
         conn.execute('BEGIN')
         return read(conn)

@@ -121,7 +121,7 @@ def role_lines(cwd: str, session: str, env) -> str:
         database = role_identity.project_db(Path(cwd), timeout_s=ROLE_DB_SECONDS)
         if database is None or not database.is_file():
             return ''
-        conn = sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True, timeout=ROLE_DB_SECONDS)
+        conn = sqlite3.connect(role_identity.db_uri(database.resolve()), uri=True, timeout=ROLE_DB_SECONDS)
         try:
             return '\n'.join(role_note_text.session_role_lines(conn, session))
         finally:
