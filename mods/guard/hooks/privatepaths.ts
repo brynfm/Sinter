@@ -9,12 +9,14 @@
 // Each simple command is judged on its own (parse: `bash -c`, `$(...)` too): its words past the program, and the pieces
 // a quote, bracket, `=`, `@` or blank splits a word into (`python -c "open('x')"`), an option's attached value
 // (`-ofile`), resolved in its folder and, as a `cd` may fail, in the session's (fix 1, M2). A command running
-// `sessions.py privacy ...` is exempt; its neighbours are not.
+// `sessions.py privacy ...` is exempt when it is the installed or a repo's sessions.py (privacyverb.ts); its neighbours
+// are not.
 // - marked: a word naming a covered path, whatever the program.
 // - writeProtected: a word naming a covered path, unless the program only reads (READERS, git's GIT_READS) and the
 //   word is no option's value; a delete or move (DESTROYERS) of a folder holding one.
 // - Redirects (privateredirects.ts): files outside quotes, comments and heredoc bodies, and in nested shell scripts;
 //   each resolved in every folder the line runs in.
+// - A `cmd /c` script's words as cmd hands them on (`^` dropped; j509), judged as `cmd`'s own.
 // - A wildcard in a word's last name (fix 1, I3): when it could meet an entry, the folder's names are needed; the
 //   judgement answers `{ list }`, register.ts lists those folders and judges again with `listings`. Refused only when
 //   a listed name the wildcard matches is covered (Bash's `*` skips dot names), or the folder could not be listed or
@@ -22,18 +24,23 @@
 // Linear (fix 1, I2): each folder's match states are worked out once (Spot), a word walks only its own names. Bounds
 // fail closed (TOO_MANY): folders summed per line, redirect files x folders, wildcard folders listed, glob work.
 // A name past 255 characters or a path past 32767 exists on no disk: unjudged.
+// A line holding a CR is judged again with every CR dropped (Git Bash drops them; j509).
+// A bash word is judged also in each spelling its brace groups make (braces.ts; j509 G3).
 // Best effort (spec D3 Reach): a word built at run time (`$X/...`), a wildcard before the last name (`**`), a recursive
 // search, words in a heredoc body, an 8.3 name, a copy into a folder holding a guarded file pass.
 
-import { cmdName, resolvePath, type Command, type Parsed, type Shell } from './shell.ts'
+import { cmdName, parse, resolvePath, type Command, type Parsed, type Shell } from './shell.ts'
 import { WILDCARD } from './claudefiles.ts'
-import { redirectTargets, scanScript, scriptOf } from './privateredirects.ts'
+import { cmdCommands, redirectTargets, scanScript, scriptOf } from './privateredirects.ts'
+import { braceSpellings, literalReadings } from './braces.ts'
+import { privacyHint, privacyVerb } from './privacyverb.ts'
 
 export { redirectTargets } from './privateredirects.ts'
 export type GuardPaths = { marked: string[]; writeProtected: string[] }
 export type Listing = readonly string[] | null // a folder's entry names; null: it could not be listed
 export type Wanted = { list: string[] } // folders whose names the judgement needs
-export type Options = { shell: Shell; fold?: boolean; listings?: ReadonlyMap<string, Listing> }
+// config: the Claude config folder, absolute (configDirOf): its skills/sessions/sessions.py is exempt.
+export type Options = { shell: Shell; fold?: boolean; listings?: ReadonlyMap<string, Listing>; config?: string | null }
 
 export const LIST_MAX = 10_000
 const MAX_NAME_CHARS = 255 // NTFS, ext4, APFS: no longer name
@@ -42,6 +49,9 @@ const MAX_FOLDER_CHARS = 200_000 // each command's folder, summed over a line
 const MAX_PAIR_CHARS = 200_000 // relative redirect files x the line's folders, in characters, when there are several
 const MAX_LISTED = 32 // folders listed for wildcard words, per line
 const MAX_GLOB_WORK = 4_000_000 // wildcard x listed name characters matched, per line
+const MAX_BRACE_CHARS = 200_000 // brace expansion spellings, per line (braces.ts)
+const READINGS_MAX = 8 // a word's brace characters whose every quoting is judged (2^8 readings; FR-I2)
+const UNQUOTED_LINE = /^[^'"\\`$]*$/ // no character of the line quoted, escaped or substituted
 
 const SHOWN_MAX = 200
 const shown = (text: string) => (text.length > SHOWN_MAX ? `${text.slice(0, SHOWN_MAX)}...` : text)
@@ -59,6 +69,9 @@ export const expandedRefusal = (word: string, name: string, marked: boolean): st
 export const unlistedRefusal = (word: string): string =>
   `guard G12: the wildcard in \`${shown(word)}\` could match a path marked private and its folder could not be listed ` +
   `(or holds over ${LIST_MAX} names) to check: name the files you need instead of a wildcard.`
+export const unpairedRefusal = (word: string): string =>
+  `guard G12: \`${shown(word)}\` has too many braces and commas to tell how bash pairs them on a line with quotes, ` +
+  'escapes or substitutions: write the names out, or split the brace group.'
 export const TOO_MANY =
   'guard G12: this line has too many folders, redirects or wildcard folders to check for marked paths; split it into shorter commands.'
 
@@ -73,16 +86,23 @@ const TRAILING_SLASHES = /\/+$/
 const absolute = (raw: string, home?: string) =>
   resolvePath(null, raw, home, (raw.startsWith('~') ? (home ?? '') : raw).startsWith('/'))
 
-// Ruling F8: `<CLAUDE_CONFIG_DIR or home/.claude>/sinter/guard-paths.json`, raw values as the host gives them; null:
-// no home either.
-export const guardPathsFile = (config: string | null | undefined, home: string | null | undefined): string | null => {
+// Ruling F8: `<CLAUDE_CONFIG_DIR or home/.claude>`, no trailing `/`, from raw values as the host gives them; null: no
+// home either.
+export const configDirOf = (config: string | null | undefined, home: string | null | undefined): string | null => {
   const at = home ? absolute(home) : null
   const root = (config ? absolute(config, at ?? undefined) : null) ?? (at === null ? null : `${at.replace(TRAILING_SLASHES, '')}/.claude`)
-  return root === null ? null : `${root.replace(TRAILING_SLASHES, '')}/${GUARD_PATHS}`
+  return root === null ? null : root.replace(TRAILING_SLASHES, '')
 }
 
-// The list's two arrays, strings only; null: no JSON object (register.ts: off, logged).
-export const guardPathsOf = (text: string): GuardPaths | null => {
+// The guard list: `<config>/sinter/guard-paths.json`.
+export const guardPathsFile = (config: string | null | undefined, home: string | null | undefined): string | null => {
+  const root = configDirOf(config, home)
+  return root === null ? null : `${root}/${GUARD_PATHS}`
+}
+
+// The list's two arrays, strings only, and the fields that are no array (read as empty; review F3: register.ts logs
+// them); null: no JSON object (register.ts: off, logged).
+export const guardListOf = (text: string): { paths: GuardPaths; odd: string[] } | null => {
   let data: unknown
   try {
     data = JSON.parse(text)
@@ -93,8 +113,10 @@ export const guardPathsOf = (text: string): GuardPaths | null => {
   const fields = data as Record<string, unknown>
   const strings = (value: unknown) =>
     Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string' && item !== '') : []
-  return { marked: strings(fields.marked), writeProtected: strings(fields.writeProtected) }
+  const odd = (['marked', 'writeProtected'] as const).filter(name => !Array.isArray(fields[name]))
+  return { paths: { marked: strings(fields.marked), writeProtected: strings(fields.writeProtected) }, odd }
 }
+export const guardPathsOf = (text: string): GuardPaths | null => guardListOf(text)?.paths ?? null
 
 // ---- Names as tokens: a character test, or `*` (any run of characters).
 
@@ -180,30 +202,31 @@ const DRIVE_PREFIX = /^[a-z]:/i
 const TRAILING_DOTS = /[. ]+$/
 const BACKSLASH = String.fromCharCode(92)
 
-// Bash's `{a,b}`, `{1..3}` read as a wildcard: each `{...}` holding no brace and a `,` or `..` becomes `*`. One pass
-// (fix 2, N1: the regex it replaces backtracked quadratically on `{,,,` with no `}`). Runs before the path length
-// bound: `data/{salary.xlsx,<40 000 x>}` names `data/salary.xlsx`.
+// Bash's `{a,b}`, `{1..3}` read as a wildcard: the outermost `{...}` holding a `,` or `..` at any depth becomes `*`
+// whole (j509 G3: collapsing only the inner group left `{salary.xlsx,*}` literal, naming nothing). Linear: braces
+// paired by one stack, marks counted by prefix (fix 2, N1: the regex it replaces backtracked quadratically on `{,,,`
+// with no `}`); an unpaired `{` stays literal. Runs before the path length bound: `data/{salary.xlsx,<40 000 x>}`
+// names `data/salary.xlsx`.
 const bracesAsWildcards = (word: string): string => {
-  let at = word.indexOf('{')
-  if (at < 0) return word
-  let out = ''
-  let copied = 0
-  while (at >= 0) {
-    let close = at + 1
-    while (close < word.length && word[close] !== '{' && word[close] !== '}') close++
-    if (close >= word.length) break
-    if (word[close] === '{') {
-      at = close
-      continue
-    }
-    const inner = word.slice(at + 1, close)
-    if (inner.includes(',') || inner.includes('..')) {
-      out += `${word.slice(copied, at)}*`
-      copied = close + 1
-    }
-    at = word.indexOf('{', close + 1)
+  if (!word.includes('{')) return word
+  const closeOf = new Map<number, number>()
+  const opens: number[] = []
+  const marks = [0] // marks[at]: the `,` and `..` starting before `at`
+  for (let at = 0; at < word.length; at++) {
+    const char = word[at]
+    if (char === '{') opens.push(at)
+    else if (char === '}' && opens.length > 0) closeOf.set(opens.pop() as number, at)
+    marks.push(marks[at] + (char === ',' || (char === '.' && word[at + 1] === '.') ? 1 : 0))
   }
-  return out + word.slice(copied)
+  let out = ''
+  for (let at = 0; at < word.length; at++) {
+    const close = word[at] === '{' ? closeOf.get(at) : undefined
+    if (close !== undefined && marks[close] > marks[at + 1]) {
+      out += '*'
+      at = close
+    } else out += word[at]
+  }
+  return out
 }
 
 const stripSlashes = (path: string) => {
@@ -300,6 +323,8 @@ type Context = {
   spots: Map<string, Spot | null>
   folderChars: number
   globWork: number
+  braceChars: number
+  plain: boolean // UNQUOTED_LINE: no reading but the plain one (FR-I2)
 }
 
 const spotOf = (context: Context, dir: string | null): Spot | null => {
@@ -436,8 +461,8 @@ const routeOf = (context: Context, spot: Spot | null, raw: string): Route | null
 const refusalOf = (kind: 'marked' | 'guarded' | null, word: string): string | null =>
   kind === 'marked' ? markedRefusal(word) : kind === 'guarded' ? protectedRefusal(word) : null
 
-// A wildcard that could meet an entry: its folder's names decide (Bash: `*` and `?` skip a leading dot).
-const expansionRefusal = (context: Context, route: Route, state: State, tokens: Token[], word: string, mode: Mode, bash: boolean) => {
+// A wildcard that could meet an entry: its folder's names decide (skipsDots: Bash's `*` and `?` skip a leading dot).
+const expansionRefusal = (context: Context, route: Route, state: State, tokens: Token[], word: string, mode: Mode, skipsDots: boolean) => {
   const folder = route.where()
   if (context.listings === undefined) {
     context.wanted.add(folder)
@@ -448,7 +473,7 @@ const expansionRefusal = (context: Context, route: Route, state: State, tokens: 
   if (listing === null || listing.length > LIST_MAX) return unlistedRefusal(word)
   const dotted = (route.last ?? '').startsWith('.')
   for (const entry of listing) {
-    if (entry === '.' || entry === '..' || (bash && !dotted && entry.startsWith('.'))) continue
+    if (entry === '.' || entry === '..' || (skipsDots && !dotted && entry.startsWith('.'))) continue
     const name = literalTokens(nameOf(entry, 1, route.fold, route.windows))
     const kind = coverOf(context.machine, step(context.machine, state, name), mode)
     if (kind === null) continue
@@ -459,7 +484,7 @@ const expansionRefusal = (context: Context, route: Route, state: State, tokens: 
   return null
 }
 
-const judgeRoute = (context: Context, route: Route, word: string, mode: Mode, bash: boolean): string | null => {
+const judgeRoute = (context: Context, route: Route, word: string, mode: Mode, skipsDots: boolean): string | null => {
   const { machine } = context
   let state = route.start
   for (const name of route.folder) {
@@ -473,7 +498,7 @@ const judgeRoute = (context: Context, route: Route, word: string, mode: Mode, ba
   }
   const tokens = globTokens(route.last)
   if (coverOf(machine, step(machine, state, tokens), mode) === null) return null
-  return expansionRefusal(context, route, state, tokens, word, mode, bash)
+  return expansionRefusal(context, route, state, tokens, word, mode, skipsDots)
 }
 
 // ---- The rule.
@@ -496,7 +521,6 @@ const DESTROYERS = new Set([
   'rename-item', 'ren', 'rni',
 ])
 const GIT_MOVES = new Set(['rm', 'mv'])
-const PYTHON = /^((python|pypy)[\d.]*w?|py)$/
 
 // git's verb: the first word past its options (`-C <dir>`, `-c <name=value>` take the next word).
 const gitVerb = (argv: string[]): string => {
@@ -505,35 +529,6 @@ const gitVerb = (argv: string[]): string => {
     else if (!argv[at].startsWith('-')) return argv[at]
   }
   return ''
-}
-
-// `sessions.py privacy ...`: sessions.py run as the program, or as python's script (python's options, `-W`/`-X`
-// values skipped; `-c`, `-m` run something else); its first word `privacy`.
-const privacyVerb = (argv: string[]): boolean => {
-  let at = 0 // the script's index
-  if (cmdName(argv[0] ?? '') !== 'sessions.py') {
-    const name = cmdName(argv[0] ?? '')
-    if (!PYTHON.test(name)) return false
-    at = 1
-    if (name === 'py') while (at < argv.length && (/^-\d/.test(argv[at]) || argv[at].startsWith('-V:'))) at++
-    for (; at < argv.length && argv[at].startsWith('-') && argv[at] !== '-'; at++) {
-      const flag = argv[at]
-      if (flag === '--') {
-        at++
-        break
-      }
-      if (flag.startsWith('--')) return false
-      for (let letter = 1; letter < flag.length; letter++) {
-        if (flag[letter] === 'c' || flag[letter] === 'm') return false
-        if (flag[letter] === 'W' || flag[letter] === 'X') {
-          if (letter === flag.length - 1) at++
-          break
-        }
-      }
-    }
-    if (cmdName(argv[at] ?? '') !== 'sessions.py') return false
-  }
-  return argv[at + 1] === 'privacy'
 }
 
 // The texts a word names a path by: the word and its pieces; an option's value after `=`/`:` (counted as written) and
@@ -558,33 +553,79 @@ const piecesOf = (word: string, before: string | undefined): { texts: string[]; 
   return { texts: [...texts], written }
 }
 
-const commandRefusal = (context: Context, cmd: Command, own: Spot | null, session: Spot | null): string | null => {
-  const program = cmdName(cmd.argv[0] ?? '')
-  const verb = program === 'git' ? gitVerb(cmd.argv) : ''
-  const reads = READERS.has(program) || GIT_READS.has(verb)
-  const destroys = DESTROYERS.has(program) || GIT_MOVES.has(verb)
-  const spots = session !== null && session !== own ? [own, session] : [own]
-  for (const [index, word] of cmd.argv.entries()) {
+// j509 G3: a bash word as written (a group read as a wildcard) and in each spelling brace expansion makes (braces.ts).
+// Past a bound: TOO_MANY when a group comes before a `/` or `\` (a folder name: its wildcard goes unjudged); else the
+// word as written alone, `collapsed`: its `*` judged with the dot skip off (bash spells `{.env,x}` -> `.env`).
+// FR-I2: a line holding a quote, backslash or `$`/backtick substitution may have quoted brace characters in a word:
+// every reading of which are literal is judged (literalReadings); over READINGS_MAX brace characters -> refused.
+const spellingsOf = (context: Context, word: string, bash: boolean): { spellings: string[]; collapsed: boolean } => {
+  if (!bash || !word.includes('{')) return { spellings: [word], collapsed: false }
+  const readings = context.plain || !word.includes('}') ? [new Set<number>()] : literalReadings(word, READINGS_MAX)
+  if (readings === null) throw new Refused(unpairedRefusal(word))
+  const texts = new Set([word])
+  for (const literal of readings) {
+    const spellings = braceSpellings(word, MAX_BRACE_CHARS - context.braceChars, literal)
+    if (spellings === null) {
+      if (readings.length > 1 || SEPARATOR.test(word.slice(word.indexOf('{')))) throw new Refused(TOO_MANY)
+      return { spellings: [word], collapsed: true }
+    }
+    for (const spelling of spellings) context.braceChars += spelling.length
+    for (const spelling of spellings) texts.add(spelling)
+  }
+  return { spellings: [...texts], collapsed: false }
+}
+
+const wordsRefusal = (context: Context, argv: string[], reads: boolean, destroys: boolean, spots: (Spot | null)[], bash: boolean) => {
+  for (const [index, word] of argv.entries()) {
     if (index === 0 && !SEPARATOR.test(word)) continue
-    const { texts, written } = piecesOf(word, cmd.argv[index - 1])
-    const mode = { guard: !reads || written, destroys }
-    for (const text of texts) {
-      for (const spot of spots) {
-        const route = routeOf(context, spot, text)
-        if (route === null) continue
-        const refusal = judgeRoute(context, route, word, mode, cmd.shell === 'bash')
-        if (refusal) return refusal
-        if (route.absolute) break
+    const { spellings, collapsed } = spellingsOf(context, word, bash)
+    for (const spelling of spellings) {
+      const { texts, written } = piecesOf(spelling, argv[index - 1])
+      const mode = { guard: !reads || written, destroys }
+      for (const text of texts) {
+        for (const spot of spots) {
+          const route = routeOf(context, spot, text)
+          if (route === null) continue
+          const refusal = judgeRoute(context, route, word, mode, bash && !collapsed)
+          if (refusal) return refusal
+          if (route.absolute) break
+        }
       }
     }
   }
   return null
 }
 
+// j509 (caret): shell.ts reads a cmd script as bash, where `^` is a plain character; cmd drops it. The script's words
+// as cmd hands them on (cmdCommands) are judged as the `cmd` command's own (no reader); a command naming a destroyer
+// anywhere (`rd/s/q` too) also guards folders holding a protected file.
+const CMD_MARKS = /^[@(]+/
+const destroyerIn = (words: string[]) =>
+  words.some(word => {
+    const bare = word.replace(CMD_MARKS, '')
+    return DESTROYERS.has(cmdName(bare)) || DESTROYERS.has(bare.split('/')[0].toLowerCase())
+  })
+
+const commandRefusal = (context: Context, cmd: Command, own: Spot | null, session: Spot | null): string | null => {
+  const program = cmdName(cmd.argv[0] ?? '')
+  const verb = program === 'git' ? gitVerb(cmd.argv) : ''
+  const reads = READERS.has(program) || GIT_READS.has(verb)
+  const destroys = DESTROYERS.has(program) || GIT_MOVES.has(verb)
+  const spots = session !== null && session !== own ? [own, session] : [own]
+  const refusal = wordsRefusal(context, cmd.argv, reads, destroys, spots, cmd.shell === 'bash')
+  const script = refusal === null ? scriptOf(cmd) : null
+  if (script === null || script.shell !== 'cmd') return refusal
+  for (const words of cmdCommands(script.text)) {
+    const found = wordsRefusal(context, ['cmd', ...words], false, destroyerIn(words), spots, false)
+    if (found) return found
+  }
+  return null
+}
+
 // Each redirect file (read or written, once) in every folder the line runs in.
-const redirectRefusal = (context: Context, parsed: Parsed, command: string, shell: Shell, spots: (Spot | null)[]) => {
+const redirectRefusal = (context: Context, commands: Command[], command: string, shell: Shell, spots: (Spot | null)[]) => {
   const found = redirectTargets(command, shell)
-  for (const cmd of parsed.commands) {
+  for (const cmd of commands) {
     const script = scriptOf(cmd)
     if (script !== null) scanScript(script.text, script.shell, found)
   }
@@ -608,6 +649,15 @@ const redirectRefusal = (context: Context, parsed: Parsed, command: string, shel
   return null
 }
 
+// j509 (CR): Git Bash drops every CR from its input; shell.ts reads one as a line break (`cat data/sal<CR>ary.xlsx`:
+// two commands). A line holding one is parsed again with them dropped, both judged (any shell: fail closed).
+const CR = String.fromCharCode(13)
+const commandsOf = (parsed: Parsed, command: string, shell: Shell): Command[] => {
+  if (!command.includes(CR)) return parsed.commands
+  const where = { cwd: parsed.fallbackDir, home: parsed.home }
+  return [...parsed.commands, ...parse(command.split(CR).join(''), shell, where).commands]
+}
+
 // G12's refusal for a parsed line, or null; `{ list }` when wildcards need folders listed (no `listings` given: a
 // folder missing from `listings` could not be listed). `command`: the raw line the parse read (redirect files).
 export function judgePrivatePaths(parsed: Parsed, command: string, paths: GuardPaths, options: Options & { listings: ReadonlyMap<string, Listing> }): string | null
@@ -626,20 +676,34 @@ export function judgePrivatePaths(parsed: Parsed, command: string, paths: GuardP
     spots: new Map(),
     folderChars: 0,
     globWork: 0,
+    braceChars: 0,
+    plain: UNQUOTED_LINE.test(command),
   }
   try {
+    const commands = commandsOf(parsed, command, options.shell)
     const session = spotOf(context, parsed.fallbackDir)
-    const spots = parsed.commands.map(cmd => spotOf(context, cmd.dir))
-    for (const [at, cmd] of parsed.commands.entries()) {
-      if (privacyVerb(cmd.argv)) continue
+    const spots = commands.map(cmd => spotOf(context, cmd.dir))
+    const trusted = { home: parsed.home, posix: context.posix, fold, config: options.config }
+    for (const [at, cmd] of commands.entries()) {
+      if (privacyVerb(cmd, trusted)) continue
       const refusal = commandRefusal(context, cmd, spots[at], session)
-      if (refusal) return refusal
+      if (refusal) return refusal + privacyHint(cmd, trusted)
     }
-    const refusal = redirectRefusal(context, parsed, command, options.shell, [session, ...spots])
+    const refusal = redirectRefusal(context, commands, command, options.shell, [session, ...spots])
     if (refusal) return refusal
   } catch (error) {
     if (error instanceof Refused) return error.reason
     throw error
   }
   return context.wanted.size > 0 ? { list: [...context.wanted] } : null
+}
+
+// The file tools (privatewrites.ts, review F2): whether an absolute `/` path, each name literal, is covered by a
+// writeProtected entry (marks left out: a write names no mark's content).
+export const protectedPath = (path: string, paths: GuardPaths, fold = false): boolean => {
+  const machine = machineOf({ marked: [], writeProtected: paths.writeProtected }, fold)
+  if (machine.names.length === 0 || path.length > MAX_PATH_CHARS) return false
+  const context: Context = { machine, posix: path.startsWith('/'), fold, wanted: new Set(), spots: new Map(), folderChars: 0, globWork: 0, braceChars: 0, plain: true }
+  const spot = spotFrom(context, path)
+  return spot !== null && (spot.states[spot.states.length - 1].hits & GUARDED) !== 0
 }

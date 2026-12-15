@@ -10,8 +10,8 @@ then **Open Workspace**. You can also press **Ctrl+Shift+P** and run **Sinter: O
 2. Read the handoff. If it mentions an open job in **Local jobs**, choose the job number
    to see the recorded work. The read time shows how fresh the counts are. Use **Refresh**
    for another check. Choose **Handoffs** to return.
-3. Choose **Copy prompt**, then **Claude sessions** or **Codex sidebar** when available.
-   Check the project before pasting the prompt into the original chat or a fresh one.
+3. Choose **Copy prompt**, then **Claude sessions** when available, or open your chat tool's
+   own panel. Check the project before pasting the prompt into the original chat or a fresh one.
    Some tools show chats from several projects.
 
 The prompt contains the folder name, a short check of the full folder path, the role
@@ -24,13 +24,45 @@ jobs and harness history in place. Check with the active writer before taking ov
 
 * **Project work** shows recorded owners, jobs and requests. **Other records** includes
   owners with no visible work.
-* **Terminals** is for command-line sessions. **New terminal chat** starts Pi, Claude Code,
-  Codex or Antigravity CLI. **Resume in terminal…** opens the tool's picker for Pi,
-  Claude Code or Codex. The terminal is separate from the editor's chat extensions.
-* **Board** shows the coordinator’s saved board on the right. **Terminal board** opens a keyboard
-  view in the editor. **Local jobs** reads the project database when available.
+* **Terminals** is for command-line sessions. **Start a chat in a terminal** starts Pi, Claude Code,
+  Codex or Antigravity CLI. **Continue a past chat in a terminal…** opens the tool's picker for Pi,
+  Claude Code or Codex. The terminal is separate from the editor's chat extensions: a chat in a
+  tool's own panel is started from that panel.
+* The **Tools** row at the foot of the page holds **Board**, **Terminal board**, **Machine**,
+  **Connections**, **Images**, **Theme Studio** and **New project**. **Board** shows the
+  coordinator’s saved board on the right. **Terminal board** opens a keyboard view in the editor.
+  **Local jobs** reads the project database when available.
 * **Theme Studio** changes this project’s appearance in Sinter. Choose **Follow editor** to go
   back to the editor colours.
+
+## Where Sinter sits
+
+Sinter has three places to look, each with its own job:
+
+* The session board is the live board you keep beside a chat. It shows each session, what it is doing and
+  what needs you. It starts in the secondary side bar on the right.
+  In VS Code older than 1.106, and in editors built on an older VS Code, extensions cannot add to the right
+  side bar, so the board starts in the Explorer view on the left. It works the same there, and you can
+  move it as described below.
+* The Chats and roles list is where you find, open or resume a chat or a role. It starts under the Sinter
+  icon in the Activity Bar on the left.
+* The Workspace tab is the wide view in the editor area. It holds the roles, jobs, requests and terminals,
+  and opens the other pages.
+
+You can move the board and the list. Drag the view's title to the left side bar, the right side bar or
+the bottom panel, or run **Sinter: Move Board…** or **Sinter: Move Chats and Roles…** and pick a place.
+VS Code remembers where you put each one. **Sinter: Reset Sinter View Places** puts the board and the
+Chats and roles list back in their original places and shows both. It moves only these two views: a whole
+side bar section you dragged elsewhere stays where you put it.
+
+The board can also open as an editor tab: choose the editor tab button on the board's title bar, or run
+**Sinter: Open Board in Editor Tab**. The tab shows the same board and stays live.
+
+If another tool's chat fills the left bar and a second one the right bar, move the board to the bottom
+panel or open it in an editor tab.
+
+Machine, Connections, Images and Theme Studio each open as their own editor tab, as the Workspace does.
+Drag one to split the editor or into its own window, as with any other tab.
 
 ## Local handoff notes
 

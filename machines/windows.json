@@ -52,6 +52,9 @@
         "Read({handoff_rule}/**)",
         "Edit({high_water_rule}/**)",
         "Read({high_water_rule}/**)",
+        "Edit({claude_rule}/sinter/guard-paths.json)",
+        "Edit(//**/.claude/privacy.json)",
+        "Edit(//**/.sinter-project)",
         "Edit(**/.claude/privacy.json)",
         "Edit(**/.sinter-project)"
       ]

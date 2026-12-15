@@ -187,7 +187,7 @@ def _here_part(text: str) -> str:
 
 
 def _here_line(job, left: tuple[int, int] | None, next_jobs: Sequence[int], status: Status | None,
-               park: Park | None = None, asks: Sequence[Ask] = (), now: datetime | None = None) -> str:
+               park: Park | None = None, asks: Sequence[Ask] = (), *, now: datetime) -> str:
     """A session's own line: its park first (j55), its current job (stage, plan progress) or what it says it is doing,
     what is left of its grant, its next job; a wait last. A question for the user is the whole line; one with its
     answer recorded (`asks`, j145) waits on this session: `answered:` last, never `waiting on you`."""
@@ -197,8 +197,7 @@ def _here_line(job, left: tuple[int, int] | None, next_jobs: Sequence[int], stat
         return _cut(f'waiting on you: {status.stuck}')
     parts = []
     if park is not None:
-        until = ((f' until {when_text(_stamp(park.until), now) if now is not None else _clock(_stamp(park.until))}')
-                 if park.until is not None else '')
+        until = f' until {when_text(_stamp(park.until), now)}' if park.until is not None else ''
         parts.append(f'parked{until}: {_here_part(park.reason)}')
     if job is not None:
         parts.append(f"j{job['id']} {_job_progress(job)}")

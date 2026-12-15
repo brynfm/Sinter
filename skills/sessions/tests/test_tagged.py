@@ -14,7 +14,7 @@ import sessions_fold as fold
 import sessions_notes_store as notes_store
 import sessions_tagged as tagged
 import sessions_workload as workload
-from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew, directory,
+from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinator_file, directory,
                      me, project, put_file, store)
 from sessions_base import (CLEARED_NOTE, CURRENT_NOTE, KEPT_NOTE, KEPT_QUIET_DAYS, LINK_BY, MERGE_MOVED, MERGE_NOTE,
                            MOVE_NOTE, MOVED_NOTE, MOVED_TO, NEW_NOTE, QUEUED_TO, Refusal, STAGE_2_NOTE, _stamp,
@@ -23,18 +23,10 @@ from sessions_fold import (CARRIED, CLOSED_WITH, FOLDED_UNDER, REOPENED_WITH, UN
                            UNFOLDED_FROM, UNFOLDED_LEFT)
 from sessions_relabel import RELABELLED
 from sessions_owner import RETITLED
+from job_helpers import crewed, database, history, made, OLD, tags  # noqa: F401 -- crewed: a fixture
 
-OLD = NOW - timedelta(days=UNTOUCHED_DAYS + 1)  # untouched past the window
 RECENT = NOW - timedelta(days=1)
 GUNS, SHIPS, TERRAIN = (SID_A, 100), (SID_B, 101), (SID_C, 102)  # terrain is the coordinator
-
-
-@pytest.fixture
-def crewed(tmp_path):
-    crew(tmp_path)
-    coordinated(tmp_path)
-    coordinator_file(tmp_path, SID_C, 102, START + 102)
-    return tmp_path
 
 
 def env(root, by):
@@ -42,20 +34,9 @@ def env(root, by):
     return me(root, sid=sid, pid=pid)
 
 
-def made(root, sid, title, when=OLD, stage='intake'):
-    """A job of the session's own, not current, made at `when` (one `new` history row then)."""
-    with sessions._writing(project(root)) as conn:
-        return store.new_job(conn, store.party(conn, sid, None), title, stage, _stamp(when), 'command', False)
-
-
 def write(root, action):
     with sessions._writing(project(root)) as conn:
         return action(conn)
-
-
-def tags(root, sid=SID_B, now=NOW, held=(), next_listed=()):
-    with sessions._reading(project(root)) as conn:
-        return tagged.tagged_jobs(conn, [store.key_of(conn, sid)], now, set(held), set(next_listed))
 
 
 def work(root, sid=SID_B, now=NOW, states=None):
@@ -63,23 +44,10 @@ def work(root, sid=SID_B, now=NOW, states=None):
                                  sessions.load_coordinator(project(root)), now)[sid]
 
 
-def history(root, number):
-    with sessions._reading(project(root)) as conn:
-        return [(row['stage'], row['by'], row['note']) for row in store.history(conn, number)]
-
-
 def snapshot(root):
     with sessions._reading(project(root)) as conn:
         return ([tuple(row) for row in conn.execute('SELECT * FROM jobs ORDER BY id')],
                 [tuple(row) for row in conn.execute('SELECT rowid, * FROM job_history ORDER BY rowid')])
-
-
-def database(root):
-    """Every table's rows: a refused command leaves the whole database as it was (a Refusal commits earlier writes)."""
-    with sessions._reading(project(root)) as conn:
-        names = [row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")]
-        return {name: sorted((tuple(row) for row in conn.execute(f'SELECT * FROM "{name}"')), key=repr)
-                for name in names}
 
 
 # -- every history note the skill writes, admin or activity ----------------------------------------------------------
@@ -109,6 +77,8 @@ NOTES = {
     ('sessions_coordinator_store.py', 'NEW_NOTE'): ('admin', (NEW_NOTE,)),
     ('sessions_coordinator_store.py', 'QUEUED_TO.format(name=name)'): ('admin', (_sample(QUEUED_TO, name='ships'),)),
     ('sessions_coordinator_store.py', "'dropped'"): ('activity', ('dropped',)),
+    ('sessions_coordinator_store.py', "RETITLED.format(old=found['title'] or '')"):
+        ('activity', (_sample(RETITLED, old='Queued'),)),  # ledger M-T13-3: as `job --title` writes
     ('sessions_external_store.py', 'NEW_NOTE'): ('admin', (NEW_NOTE,)),
     ('sessions_external_store.py', 'CLEARED_NOTE'): ('admin', (CLEARED_NOTE,)),
     ('sessions_external_store.py', "'dropped by the coordinator'"): ('activity', ('dropped by the coordinator',)),
@@ -408,7 +378,7 @@ def test_a_tagged_queued_job_makes_no_session_ready_for_a_held_place(tmp_path, q
     assert (HOLDING in board(tmp_path, sid=SID_C, pid=102, brief=True).splitlines()) is holding
     assert bool(holds_place(tmp_path)) is holding
     assert session(board_json(tmp_path, sid=SID_C, pid=102), 'ships')['notReady'] == (
-        None if holding else 'no next line')
+        None if holding else 'only to triage')  # M-T11-1: not the empty queue's `no next line`
 
 
 def test_closed_session_with_only_tagged_jobs_shows_no_open_me(crewed):
@@ -468,6 +438,18 @@ def test_keep_refused_for_non_owner(crewed):
     assert database(crewed) == before
 
 
+@pytest.mark.parametrize('action', ['drop', 'done', 'current'])
+def test_drop_done_current_refused_for_non_owner_write_nothing(crewed, action):
+    # M-T11-4: as keep (review M4): the non-owner refusal comes before any write, a party row included
+    number = made(crewed, SID_B, 'Dock lights')
+    before = database(crewed)
+    assert GUNS[0] not in {row[1] for row in before['sessions']}  # column 1: conversation_id
+    with pytest.raises(Refusal):
+        sessions._in_scope(lambda: sessions.run_job(crewed, env(crewed, GUNS), NOW, [f'j{number}', action],
+                                                    state_of=alive))
+    assert database(crewed) == before
+
+
 def test_stage_change_restarts_the_clock(crewed):
     other = made(crewed, SID_A, 'Recoil')
     write(crewed, lambda conn: store.make_current(conn, other, _stamp(OLD)))  # schema 21: current rows written
@@ -520,3 +502,22 @@ def sessions_board_text(root):
 def board_data(root):
     from test_board_json import board_json
     return board_json(root)
+
+
+def test_transcript_gone_session_counts_tagged_jobs_to_triage_not_as_work(crewed):
+    # RR-2: a closed session whose transcript is gone counts tagged jobs `N to triage`, as the live rows do; the
+    # real run (487a2633) listed every queued title there, the tagged one as work
+    put_file(crewed, SID_D, 'UI.', name='ui')  # closed, no transcript: gone
+    assert sessions.run_queue(crewed, env(crewed, TERRAIN), OLD, 'ui', job='Dock lights', text='', work=True,
+                              state_of=alive) == 0  # queued a month ago, untouched since: tagged
+    assert sessions.run_queue(crewed, env(crewed, TERRAIN), RECENT, 'ui', job='Harbour', text='', work=True,
+                              state_of=alive) == 0
+    found = work(crewed, SID_D)
+    assert (found.ready, found.to_triage) == (1, 1)
+    text = sessions_board_text(crewed)
+    assert 'Dock lights' not in text
+    start = text.splitlines().index('not running: ui')
+    assert text.splitlines()[start:start + 4] == ['not running: ui', '  transcript gone: recover-prompt',
+                                                  '  1 to triage', '  1 other job']
+    entry = next(item for item in board_data(crewed)['notRunning'] if item['id'] == SID_D)
+    assert (entry['transcriptGone'], entry['work'], entry['ready'], entry['toTriage']) == (True, 1, 1, 1)

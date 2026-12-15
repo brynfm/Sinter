@@ -7,6 +7,7 @@ import json
 import sqlite3
 from collections.abc import Iterable, Mapping
 
+from sessions_base import RETITLED
 from sessions_store import (CONVERSATION_ID, Connection, NEW_NOTE, QUEUED_TO, _after_targets, _history, _promote,
                             _queue_ids, _sender_name, _VISIBLE_JOB, classified, close_job, party, sanitize)
 
@@ -49,7 +50,7 @@ def write_coordinator(conn: Connection, data: Mapping, stamp: str, changed: Iter
                 if not isinstance(entry, Mapping) or not _queue_ids([entry.get('id')]):
                     continue
                 number = entry['id']
-                found = conn.execute('SELECT origin, closed_at, owner, current, stage FROM jobs WHERE id = ?',
+                found = conn.execute('SELECT origin, closed_at, owner, current, stage, title FROM jobs WHERE id = ?',
                                      (number,)).fetchone()
                 if found is None:
                     closed = number in finished
@@ -68,10 +69,14 @@ def write_coordinator(conn: Connection, data: Mapping, stamp: str, changed: Iter
                                      'coordinator before any backlog in a fixture)')
                 elif found['closed_at'] is None and number in edits:
                     if found['owner'] != owner:  # re-queued to another session: never its current job (one a session)
-                        conn.execute('UPDATE jobs SET current = 0, set_aside = NULL, next_rank = NULL WHERE id = ?', (number,))
+                        conn.execute('UPDATE jobs SET current = 0, set_aside = NULL, next_rank = NULL WHERE id = ?',
+                                     (number,))
                         if found['current']:
                             _promote(conn, found['owner'], stamp)
                         _history(conn, number, found['stage'], stamp, 'command', QUEUED_TO.format(name=name))
+                    if (entry.get('job') or '') != (found['title'] or ''):  # ledger M-T13-3: as `job --title` writes
+                        _history(conn, number, found['stage'], stamp, 'command',
+                                 RETITLED.format(old=found['title'] or ''))
                     conn.execute('UPDATE jobs SET owner = ?, owner_name = ?, title = ?, text = ?, created_at = ? '
                                  'WHERE id = ?', (owner, name, entry.get('job') or '', entry.get('text') or '',
                                                  entry.get('queued') or '', number))

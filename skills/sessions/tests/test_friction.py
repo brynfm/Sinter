@@ -14,8 +14,8 @@ from test_auto_close import scene
 from test_board_json import closed_session
 from test_budget import DAY, paced, role
 from test_park import out_of, park, setting
-from test_tagged import crewed, database, history, made, tags  # noqa: F401 -- crewed: a fixture
-from test_triage import setup_project
+from job_helpers import crewed, database, history, made, setup_project, tags  # noqa: F401 -- a fixture
+
 
 def job(root, words, sid=SID_A, pid=100, **options):
     return sessions.run_job(root, me(root, sid=sid, pid=pid), NOW, words, state_of=alive, **options)
@@ -207,6 +207,24 @@ def test_close_ask_names_each_close_ask_and_no_other(tmp_path):
         sessions.run_close_ask(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'UI', state_of=alive)
     assert str(refused.value) == ('UI is closed: nothing to close. A close ask on record: sessions.py ask --for UI '
                                   '--done a3. A close ask on record: sessions.py ask --for UI --done a4.')
+
+
+def test_close_ask_by_its_run_text_and_never_a_pull_request_close(tmp_path):
+    """Ledger M-T13-4, M-T13-6: a command closing the tab is a close ask; `gh pr close`, `gh issue close` and a
+    question about something closed are not."""
+    scene(tmp_path)
+    closed_session(tmp_path, asks=[{'id': 2, 'run': 'gh pr close 12', 'why': 'Merge done?', 'at': _stamp(NOW)},
+                                   {'id': 3, 'run': 'gh issue close 7', 'why': 'Is the issue closed?',
+                                    'at': _stamp(NOW)},
+                                   {'id': 4, 'run': 'close this tab', 'why': 'Done here?', 'at': _stamp(NOW)},
+                                   {'id': 5, 'run': '', 'why': 'OK to close UI?', 'at': _stamp(NOW)},
+                                   {'id': 6, 'run': '', 'why': 'Can I close the UI session?', 'at': _stamp(NOW)},
+                                   {'id': 7, 'run': '', 'why': 'Shall I close the idle UI tab?', 'at': _stamp(NOW)}],
+                   askLast=7)
+    with pytest.raises(sessions.Refusal) as refused:
+        sessions.run_close_ask(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'UI', state_of=alive)
+    assert str(refused.value) == 'UI is closed: nothing to close. ' + ' '.join(
+        f'A close ask on record: sessions.py ask --for UI --done a{number}.' for number in (4, 5, 6, 7))
 
 
 def test_same_title_writes_nothing(crewed, capsys):  # noqa: F811 -- the fixture imported above

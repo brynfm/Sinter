@@ -132,10 +132,12 @@ def _stored_names(conn: store.Connection) -> Callable[[str], str]:
 
 
 def _touched(found: sqlite3.Row) -> str | None:
-    """Why a job is past its filer's reach (spec S: intake, not set aside; current: refused for every caller), or
-    None."""
+    """Why a job is past its filer's reach (spec S: intake, not set aside, not on its owner's next list; current:
+    refused for every caller), or None."""
     if found['set_aside']:
         return 'is set aside'
+    if found['next_rank'] is not None:  # its owner ranked it (final review F4, decision d208)
+        return 'is on its next list'
     return None if found['stage'] == 'intake' else f"is at {found['stage']}"
 
 

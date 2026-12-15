@@ -14,6 +14,7 @@
 
 
 
+
 const fs                           = require('node:fs')
 const path                             = require('node:path')
 const crypto                               = require('node:crypto')
@@ -26,6 +27,7 @@ const { appearance }                = require('./appearance.js')
 const { studio }            = require('./themeStudio.js')
 const { surfaces }              = require('./themeSurfaces.js')
 const briefs           = require('./roleBriefs.js')
+const { pacing }                   = require('./refreshPacing.js')
 
 
 
@@ -108,8 +110,8 @@ function tree(board                 , live        , error        , owners       
   const database = !!owners
   const items          = [
     { id: 'home', label: 'Open Workspace', icon: 'layout', action: 'open' },
-    { id: 'new', label: 'New terminal chat', icon: 'add', action: 'new' },
-    { id: 'resume', label: 'Resume in terminal…', icon: 'history', action: 'resume' },
+    { id: 'new', label: 'Start a chat in a terminal', icon: 'add', action: 'new' },
+    { id: 'resume', label: 'Continue a past chat in a terminal…', icon: 'history', action: 'resume' },
     { id: 'studio', label: 'Theme Studio', icon: 'symbol-color', action: 'studio' },
   ]
   if (live.length) items.push({
@@ -161,7 +163,12 @@ function markup(v      , web            , assets        , style = 'workspace.css
   return html.replace(/\{\{(nonce|styleUri|scriptUri|artUri|cspSource)\}\}/g, (_, key        ) => tokens[key])
 }
 
-function mount(v      , context                     , client         , roleService              )       {
+// A role row's title and source -> true: one chat matched, the board brings its tab forward or says why not; false: no
+// match, this host says where to open it (j526).
+
+
+function mount(v      , context                     , client         , roleService              ,
+  openChat             , clock        )       {
   const subscriptions = context.subscriptions
   const changes = new v.EventEmitter                   ()
   let folder                    , status                    , token
@@ -170,12 +177,13 @@ function mount(v      , context                     , client         , roleServi
   let failure = '', roots          = []
   let live         = []
   let watcher                                  , noteWatcher
-  let pending
-  let read                             , timer
+  let pending                           , read
   let editor                             , selected                    , panelReady = false
+  const readPacing = pacing(() => view.visible || !!editor?.visible, () => { if (!closed) void refresh() }, clock)
   let owners
   let handoffs          = [], note
   let briefNotice = ''
+  let pageBoard                  = null // the board last posted to the page: a chat request names one of its roles
   function loadHandoffs(bound         )       {
     handoffs = []
     briefNotice = ''
@@ -223,7 +231,7 @@ function mount(v      , context                     , client         , roleServi
     return undefined
   }
   const roles = new RoleHost(v.window, roleService, () => {
-    if (!editor || !panelReady || pending || timer || !current(folder) || !status?.board ||
+    if (!editor || !panelReady || pending || readPacing.waiting() || !current(folder) || !status?.board ||
         isLocal() || unavailable() || token !== status.project) return
     return { folder, project: status.project, board: status.board, panel: editor, revision }
   })
@@ -288,6 +296,7 @@ function mount(v      , context                     , client         , roleServi
     const art = choice && { revision: choice.revision, image: choice.image,
       accent: choice.editor?.['--vscode-textLink-foreground'] }
     if (roleService && (editor !== panel || revision !== at || !current(folder))) return
+    pageBoard = snapshot?.board ?? null
     void editor.webview.postMessage({
       kind: 'state', revision, folder: path.basename(folder.root), status: snapshot, error: failure || roleError, select: selected,
       ...(roleControls ? { roleControls } : {}),
@@ -316,7 +325,6 @@ function mount(v      , context                     , client         , roleServi
         children: handoffs.map(brief => ({id: 'brief-' + brief.slug, label: brief.label, icon: 'note', brief})),
       })
       if (apps.claude) links.push({ id: 'claude', label: 'Claude sessions', icon: 'comment-discussion', action: 'claude' })
-      if (apps.codex) links.push({ id: 'codex', label: 'Codex sidebar', icon: 'comment-discussion', action: 'codex' })
       roots.splice(1, 0, ...links)
       if (handoffs.length) for (const root of roots) if (root.id === 'jobs' || root.id === 'sessions') root.expanded = false
     }
@@ -341,8 +349,7 @@ function mount(v      , context                     , client         , roleServi
     panelReady = false
     read?.abort()
     read = pending = undefined
-    clearTimeout(timer)
-    timer = undefined
+    readPacing.stop()
     watcher?.dispose()
     noteWatcher?.dispose()
     watcher = noteWatcher = undefined
@@ -358,6 +365,7 @@ function mount(v      , context                     , client         , roleServi
 
   function refresh()                {
     roles.reset()
+    readPacing.started()
     readNumber++
     const bound = folder
     if (!current(bound)) {
@@ -393,11 +401,7 @@ function mount(v      , context                     , client         , roleServi
     return nextRead
   }
 
-  function schedule()       {
-    roles.reset()
-    clearTimeout(timer)
-    timer = setTimeout(() => { timer = undefined; if (!closed) void refresh() }, 350)
-  }
+  const changed = () => { roles.reset(); readPacing.changed() } // the role frame may no longer match the files
 
   function connect()       {
     detach()
@@ -405,16 +409,17 @@ function mount(v      , context                     , client         , roleServi
     if (folder) {
       watcher = v.workspace.createFileSystemWatcher(new v.RelativePattern(folder.folder,
         '.claude/session-roles/{dashboard/board-data.js,sessions.db,sessions.db-journal,sessions.db-wal,sessions.db-shm}'))
-      watcher.onDidChange(schedule)
-      watcher.onDidCreate(schedule)
-      watcher.onDidDelete(schedule)
+      watcher.onDidChange(changed)
+      watcher.onDidCreate(changed)
+      watcher.onDidDelete(changed)
       // Invalidating a handoff needs neither a new database read nor a chat wake.
       noteWatcher = v.workspace.createFileSystemWatcher(new v.RelativePattern(folder.folder,
         '{temp/sinter-resume/*.md,Saved/SinterResume/*.md}'))
       noteWatcher.onDidChange(recheckHandoffs)
       noteWatcher.onDidCreate(recheckHandoffs)
       noteWatcher.onDidDelete(recheckHandoffs)
-      if (view.visible) void refresh()
+      if (view.visible) void refresh() // detach() closed the editor
+      else readPacing.changed() // hidden: marks stale only
     }
     publish()
   }
@@ -424,7 +429,8 @@ function mount(v      , context                     , client         , roleServi
       void v.window.showWarningMessage(message)
       return false
     }
-    if (pending || !status) await (pending || refresh())
+    if (readPacing.isStale()) await refresh() // a change came while hidden, after any read in flight began
+    else if (pending || !status) await (pending || refresh())
     if (!status || pending || !current(folder)) {
       void v.window.showWarningMessage(failure || message)
       return false
@@ -465,7 +471,7 @@ function mount(v      , context                     , client         , roleServi
         return
       }
       const choice = await v.window.showQuickPick(choices, {
-        title: (resume ? 'Resume in terminal' : 'New terminal chat') + ' · ' + display(bound.root),
+        title: (resume ? 'Continue a past chat in a terminal' : 'Start a chat in a terminal') + ' · ' + display(bound.root),
         placeHolder: resume
           ? 'Choose a tool, then select the chat in its terminal. Check the project. Role ownership stays unchanged.'
           : 'Choose a tool to start in this folder. Joining a Sinter role is separate.',
@@ -599,7 +605,7 @@ function mount(v      , context                     , client         , roleServi
   }
 
   async function nativeView(tool         )                {
-    if (!current(folder) || !status || pending || (tool !== 'claude' && tool !== 'codex')) return
+    if (!current(folder) || !status || pending || tool !== 'claude') return
     try { await briefs.openNative(v, tool) } catch {
       if (!closed) void v.window.showWarningMessage('Cannot show that view. Check the extension in this VS Code profile.')
     }
@@ -617,6 +623,8 @@ function mount(v      , context                     , client         , roleServi
       return
     }
     if (msg.kind === 'roleHandoff' || msg.kind === 'rolePolicy') {
+      // A change dropped the role frame; this click fails, a read now (no gap) makes the next one work.
+      if (panel.visible && readPacing.waiting()) void refresh()
       void roles.review(input).then(ok => {
         if (!editor || !panelReady || !current(folder)) return
         // A different panel may have opened while the old review kept controls unavailable.
@@ -668,6 +676,14 @@ function mount(v      , context                     , client         , roleServi
         if (target && present(target)) target.terminal.show()
         break
       }
+      case 'chat': {
+        // Requests are answered in the asking chat. The page names a role row; it never holds a session id.
+        if (Object.keys(msg).length !== 3 || typeof msg.key !== 'string') break
+        const row = pageBoard?.sessions.find(item => item.key === msg.key)
+        if (row && !openChat?.(row.title, row.source))
+          v.window.setStatusBarMessage(row.title + ': open its chat in ' + row.source + '.', 5000)
+        break
+      }
     }
   }
 
@@ -692,6 +708,7 @@ function mount(v      , context                     , client         , roleServi
       editor = panel
       const subscription = panel.webview.onDidReceiveMessage((input         ) => receive(panel, input))
       const visible = panel.onDidChangeViewState(() => {
+        if (editor === panel && panel.visible) readPacing.shown(!status && !pending)
         if (editor === panel && panel.visible && panel.active) recheckHandoffs()
       })
       panel.onDidDispose(() => {
@@ -716,7 +733,7 @@ function mount(v      , context                     , client         , roleServi
       editor.reveal(v.ViewColumn.One)
       send()
     }
-    if (!status && !pending) void refresh()
+    readPacing.shown(!status && !pending)
   }
 
   function problem()       {
@@ -732,7 +749,6 @@ function mount(v      , context                     , client         , roleServi
     if (await ready()) open('handoffs')
   })
   register('claude', async () => { if (await ready()) await nativeView('claude') })
-  register('codex', async () => { if (await ready()) await nativeView('codex') })
   register('new', () => choose(false))
   register('resume', () => choose(true))
   register('refresh', () => refresh())
@@ -748,10 +764,10 @@ function mount(v      , context                     , client         , roleServi
   register('end', entry => change(entry, true))
   register('rename', entry => change(entry, false))
   subscriptions.push(changes, view,
-    view.onDidChangeVisibility(e => { if (e.visible && current(folder) && !pending) void refresh() }),
+    view.onDidChangeVisibility(e => { if (e.visible && current(folder)) readPacing.shown(!status && !pending) }),
     v.workspace.onDidChangeWorkspaceFolders(connect),
     v.workspace.onDidGrantWorkspaceTrust(connect),
-    v.window.onDidChangeWindowState(state => { if (state.focused && (view.visible || editor) && folder) schedule() }),
+    v.window.onDidChangeWindowState(state => { if (state.focused && folder) changed() }),
     v.window.onDidChangeActiveTerminal(() => { if (editor) send() }),
     v.window.onDidCloseTerminal(terminal => {
       const ended = live.find(t => t.terminal === terminal)
@@ -765,9 +781,11 @@ function mount(v      , context                     , client         , roleServi
   connect()
 }
 
-function activate(v      , context                     )       {
-  if (process.platform === 'win32' && v.env.remoteName === undefined) mount(v, context, runtime(v, context.extensionPath))
+function activate(v      , context                     , openChat             )       {
+  if (process.platform === 'win32' && v.env.remoteName === undefined)
+    mount(v, context, runtime(v, context.extensionPath), undefined, openChat)
 }
+
 
 
 module.exports = { activate, mount, numbered, markup, ownerInfo }

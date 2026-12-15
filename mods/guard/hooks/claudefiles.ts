@@ -38,6 +38,7 @@
 // config folder and the history name joined with no home named (`open('.claude' + '/history.jsonl')`). The raw half
 // cuts a quoted home path holding a space (`"/home/robin smith/.claude.json"`); the words half refuses it on POSIX hosts.
 
+import { bashSpelling } from './ansic.ts'
 import { cmdName, fileHint, resolvePath, type Command, type Parsed } from './shell.ts'
 
 export type ClaudeFile = 'login' | 'history' | 'account'
@@ -360,8 +361,14 @@ export const claudeFile = (path: string, home?: string): ClaudeFile | null => {
   return globbed(text, patterns)
 }
 
-// G10's raw half (M4): needs no parse, so judgeCommand runs it before one. `home`: the session's, as a folder.
+// G10's raw half (M4): needs no parse, so judgeCommand runs it before one. `home`: the session's, as a folder. j510: the
+// text as written, then bash's spelling (CRs dropped, `$'...'` decoded: ansic.ts); either naming the file refuses.
 export const claudeText = (raw: string, home?: string): string | null => {
+  const spelled = bashSpelling(raw)
+  return textRefusal(raw, home) ?? (spelled === raw ? null : textRefusal(spelled, home))
+}
+
+const textRefusal = (raw: string, home?: string): string | null => {
   // T1: bash's `[^...]` class kept as `[!...]` before the caret goes
   const visible = raw.replace(CONTINUATION, '').replace(CARET_CLASS, '[!').replace(HIDDEN, '')
   const pieces = visible.split(PIECE_STOPS).filter(piece => piece !== '')

@@ -320,10 +320,161 @@ def claude_file_refusal(shown, kind):
     return f'guard G10: `{shown}` names {CLAUDE_FILE_TEXTS[kind]}'
 
 
+# j510 (review P1): bash's own quoting, read as bash does. Port of mods/guard/hooks/ansic.ts (its header holds the
+# rule): `$'...'` decoded as bash 5.2 does, `$"..."` its text as written, every CR dropped (Git Bash). Linear.
+_BACKSLASH = chr(92)
+_SIMPLE_ESCAPES = {'a': '\a', 'b': '\b', 'e': '\x1b', 'E': '\x1b', 'f': '\f', 'n': '\n', 'r': '\r', 't': '\t',
+                   'v': '\v', _BACKSLASH: _BACKSLASH, "'": "'", '"': '"', '?': '?'}
+_HEX_DIGITS = frozenset('0123456789abcdefABCDEF')
+_OCTAL_DIGITS = frozenset('01234567')
+_HEX_WIDTHS = {'x': 2, 'u': 4, 'U': 8}
+
+
+def _digit_run(body, at, most, accepted):
+    """Up to `most` characters of body from `at` that `accepted` holds."""
+    end = at
+    while end < len(body) and end - at < most and body[end] in accepted:
+        end += 1
+    return body[at:end]
+
+
+def ansi_c(body):
+    """The text bash makes of a `$'...'` body (between the quotes). Kept as written: an unknown escape, `\\x`, `\\u`
+    or `\\U` with no digit, a code point no character has (a surrogate, past U+10FFFF), a trailing `\\c`. A NUL ends
+    the quoted part. A code point past ASCII as a UTF-8 locale reads it (ansic.ts)."""
+    out = []
+    at = 0
+    while at < len(body):
+        char = body[at]
+        if char != _BACKSLASH or at + 1 >= len(body):
+            out.append(char)
+            at += 1
+            continue
+        kind = body[at + 1]
+        code = None  # a character decoded from a number
+        used = 2  # the escape's length
+        if kind in _SIMPLE_ESCAPES:
+            out.append(_SIMPLE_ESCAPES[kind])
+            at += used
+            continue
+        if kind in _OCTAL_DIGITS:
+            run = _digit_run(body, at + 1, 3, _OCTAL_DIGITS)
+            code = int(run, 8) & 0xff
+            used = 1 + len(run)
+        elif kind in _HEX_WIDTHS:
+            run = _digit_run(body, at + 2, _HEX_WIDTHS[kind], _HEX_DIGITS)
+            value = int(run, 16) if run else None
+            if value is not None and not (value > 0x10ffff or 0xd800 <= value <= 0xdfff):
+                code = value
+                used += len(run)
+        elif kind == 'c' and at + 2 < len(body):
+            target = body[at + 2]
+            if target == _BACKSLASH:
+                code = 0x1c
+                used += 2 if body[at + 3:at + 4] == _BACKSLASH else 1
+            else:
+                code = 0x7f if target == '?' else ord(target) & 0x1f
+                used += 1
+        if code == 0:
+            return ''.join(out)  # a NUL ends the quoted part
+        out.append(body[at:at + used] if code is None else chr(code))
+        at += used
+    return ''.join(out)
+
+
+def end_of_ansi_c(text, start):
+    """Index of the quote closing a `$'...'` body that starts at `start` (a backslash escapes the next character),
+    or -1."""
+    at = start
+    while at < len(text):
+        if text[at] == "'":
+            return at
+        at += 2 if text[at] == _BACKSLASH else 1
+    return -1
+
+
+def bash_spelling(text):
+    """G10's raw half reads this spelling too: CRs dropped, each `$'...'` decoded in place (an unclosed one to the
+    end), `$"` read as `"`. Quotes not followed: a `$'` inside other quotes is decoded too, only ever a false
+    refusal."""
+    source = text.replace('\r', '')
+    out = []
+    start = 0
+    at = source.find('$')
+    while at >= 0:
+        following = source[at + 1:at + 2]
+        if following == "'":
+            end = end_of_ansi_c(source, at + 2)
+            out.append(source[start:at])
+            out.append(ansi_c(source[at + 2:len(source) if end < 0 else end]))
+            start = len(source) if end < 0 else end + 1
+        else:
+            out.append(source[start:at if following == '"' else at + 1])
+            start = at + 1
+        at = source.find('$', start)
+    out.append(source[start:])
+    return ''.join(out)
+
+
+def _end_of_double(text, start):
+    """Index after the `"` closing a double-quoted part whose text starts at `start` (a backslash escapes the next
+    character, as shlex reads it); len(text) when none closes it."""
+    at = start
+    while at < len(text):
+        if text[at] == '"':
+            return at + 1
+        at += 2 if text[at] == _BACKSLASH else 1
+    return len(text)
+
+
+def bash_for_shlex(command):
+    """guard.py segments() reads this (j510): CRs dropped; each `$'...'` outside quotes as single-quoted decoded text;
+    `$"` outside quotes read as `"`. Quotes, backslashes and `#` comments followed as shlex follows them. An unclosed
+    `$'` stays as written (shlex fails on it, as before)."""
+    source = command.replace('\r', '')
+    out = []
+    start = 0  # source[start:at] not copied yet
+    at = 0
+    while at < len(source):
+        char = source[at]
+        following = source[at + 1:at + 2]
+        if char == _BACKSLASH:
+            at += 2
+        elif char == "'":
+            end = source.find("'", at + 1)
+            at = len(source) if end < 0 else end + 1
+        elif char == '"':
+            at = _end_of_double(source, at + 1)
+        elif char == '#':  # shlex: a comment to the line's end, wherever outside quotes
+            end = source.find('\n', at)
+            at = len(source) if end < 0 else end
+        elif char == '$' and following == "'":
+            end = end_of_ansi_c(source, at + 2)
+            if end < 0:
+                break
+            decoded = ansi_c(source[at + 2:end]).replace("'", "'" + _BACKSLASH + "''")
+            out.append(source[start:at] + "'" + decoded + "'")
+            at = start = end + 1
+        elif char == '$' and following == '"':
+            out.append(source[start:at])
+            start = at + 1
+            at = _end_of_double(source, at + 2)
+        else:
+            at += 1
+    out.append(source[start:])
+    return ''.join(out)
+
+
 def claude_text_refusal(command, home):
-    """G10's raw half: the text in pieces (continuations joined; quotes, backticks, cmd's `^` deleted; cut at blanks
-    and `;|&<>(),`), then across the pieces (I1: `Join-Path $HOME .claude .credentials.json`). Needs no parse and no
-    guard_windows.py: hook_output runs it first (M4)."""
+    """G10's raw half: the text as written, then as bash spells it (j510: bash_spelling); either naming a file
+    refuses. Needs no parse and no guard_windows.py: hook_output runs it first (M4)."""
+    spelled = bash_spelling(command)
+    return _text_refusal(command, home) or (None if spelled == command else _text_refusal(spelled, home))
+
+
+def _text_refusal(command, home):
+    """One spelling: the text in pieces (continuations joined; quotes, backticks, cmd's `^` deleted; cut at blanks
+    and `;|&<>(),`), then across the pieces (I1: `Join-Path $HOME .claude .credentials.json`)."""
     visible = _HIDDEN.sub('', _CARET_CLASS.sub('[!', _CONTINUATION.sub('', command)))  # T1: `[^...]` kept as `[!...]`
     pieces = [piece for piece in _PIECE_STOPS.split(visible) if piece]
     for piece in pieces:

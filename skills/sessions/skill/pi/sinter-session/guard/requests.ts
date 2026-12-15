@@ -45,7 +45,9 @@
 // `${q%=}`; as `tr -d X` on `sessXion-roles` before j449); j452: a name's first letter as `?` or a class holding other
 // letters (`?equests`, `[a-z]equests`) or a POSIX member class (`[[=s=]]ession-roles`); a list's first item with its
 // opening bracket left on (`['s[e]ssion-roles'`). j472 additionally checks literal dashboard/requests runs across
-// brace alternatives and simple @(a|b) groups (alternativeRun). No general shell expansion.
+// brace alternatives and simple @(a|b) groups (alternativeRun). No general shell expansion. Review part 2 G5: the
+// whole line judged again with Bash's extglob groups as braces (extglobAsBraces); `@(`, `!(` are RUN_TIME; an 8.3 name
+// spelled with classes or braces counts (`{dashbo~1,x}`). Ruled: `!(x)` at a name's first letter (as `*`, above).
 // Since j438 no request file sets a cap: the folder clauses guard no money path (narrowing them: follow-up job).
 // Pi's budget file (j437): `{pi_state}/models.json` holds each provider's paid monthly cap. {pi_state}: env
 // SINTER_PI_STATE, else %LOCALAPPDATA%/sinter/pi (Windows), else ~/.local/state/sinter/pi (outside_hook_core.py
@@ -54,7 +56,7 @@
 // - File tools (budgetFile): a path, raw or against the session's folder, whose segments hold `sinter` or `cide`, `pi`,
 //   `models.json` in a row (any case, 8.3 name `models~1.jso`, trailing dots, `.` and `..` folded: as the request
 //   folder), or that is `models.json` directly in the folder PI_STATE_ENV names (the caller reads it). Path and folder
-//   first as plain paths (plainPath): `\\?\`, `\\?\UNC\`, `//?/`, `\\.\` dropped; `\\localhost\D$\`, `\\127.0.0.1\D$\`
+//   first as plain paths (plainPath): `\\?\`, `\\?\UNC\`, `//?/`, `\\.\` dropped; any host's admin share (`\\host\D$\`)
 //   as `D:\`; a stream after the last name (`:x`, `::$DATA`) dropped.
 // - Shell (requestsLine, namesBudgetFile): the whole line, as the request folder: a line but a plain read is refused
 //   when it holds a unit that can be `models.json` and names the state folder, anywhere. Units: its own word split
@@ -64,18 +66,21 @@
 //   matching it (claudefiles.ts globMatcher: `*`, `?`, classes). The folder: `sinter` or `cide` then `pi` (one word;
 //   across words both plain names, a join's string parts); SINTER_PI_STATE or CIDE_PI_STATE anywhere
 //   (`$X`, `${X}`, `%X%`, `$env:X`, `os.environ['X']`); a session's folder inside a `sinter/pi` or `cide/pi` folder.
-//   Checked with `\` kept and dropped (Bash's escape).
+//   The run judged per reading (`\` kept; dropped; as bash unescapes, FR-I3: raw CRs dropped as Git Bash
+//   does, then `\\` a `\`, quotes followed, ansic.ts unquoted), counted only with a unit that can be
+//   `models.json` elsewhere in it (j509 F5: a wildcard stands for one name; `src/{a,b}/{c,d}`, `src/*/*` run).
 // Accepted false refusals: any line but a plain read naming a `sinter/pi` folder (or `*/pi`, `{a,b}/pi`) and
-// `models.json` or a unit that can be it (`*`, a brace group with a comma): a project's own path (`code
+// `models.json` or another unit that can be it (`*`, a brace group with a comma): a project's own path (`code
 // src/sinter/pi/models.json`), a commit message saying so, a write of another file there with `*.json`; the same from
 // a session inside such a folder.
 // Blind to: paths built at run time (a variable holding the path, a script file, names a pipe hands on: `gci $X |
 // Remove-Item`); a shell line naming a moved {pi_state} by its plain path (the file tools know it); a `**` standing for
 // the folders (`~/.local/**/models.json`); the 8.3 name of a long-named SINTER_PI_STATE folder (`D:/state/PI-TES~1`);
-// an admin share by the machine's own name; a folder only the old CIDE_PI_STATE names, to the file tools (no mod reads
-// an old name: tests/test_sinter_data_dir.py); deleting or moving the whole state folder (`rm -rf <state>`,
-// `Remove-Item -Recurse`, `mv <state> x`, `ls | xargs rm` from inside it).
+// a folder only the old CIDE_PI_STATE names, to the file tools (no mod reads an old name:
+// tests/test_sinter_data_dir.py); deleting or moving the whole state folder (`rm -rf <state>`, `Remove-Item -Recurse`,
+// `mv <state> x`, `ls | xargs rm` from inside it).
 
+import { unquoted } from './ansic.ts'
 import { cmdName, resolvePath } from './shell.ts'
 import {
   CONTINUATION,
@@ -250,11 +255,17 @@ const spellsBy = (part: string, name: string, [roles, closeAt]: [Uint8Array, Int
   return (states & whole) !== 0
 }
 
+// G5: an 8.3 name spelled with classes or braces (`{dashbo~1,x}`), any `~digits` read as `~1`.
+const SHORT_TAIL = /~\d+/g
+const spellsShort = (lower: string, name: string, short: RegExp): boolean => {
+  const shortName = `${name.slice(0, 6)}~1`
+  return lower.includes('~') && short.test(shortName) && spells(lower.replace(SHORT_TAIL, '~1'), shortName)
+}
 // `spelled` (j452): a segment holding a class or brace may spell the name.
 const named = (segment: string, [name, short]: Name, spelled = false): boolean => {
   const lower = segment.toLowerCase()
   if (lower === name || short.test(lower)) return true
-  if (spelled && SPELLING.test(lower) && spells(lower, name)) return true
+  if (spelled && SPELLING.test(lower) && (spells(lower, name) || spellsShort(lower, name, short))) return true
   return WILDCARD.test(lower) && lower[0] === name[0] && globMatches(lower, name)
 }
 const segmentsOf = (text: string): string[] =>
@@ -311,8 +322,9 @@ const budgetRun = (visible: string): string | null => {
 
 const MAX_LINE = 64 * 1024
 const BACKSLASHES = /\\/g
-// A path built at run time: a variable, a substitution, a brace, a join, a glob, a cmd `%VAR%` (V3: a lone `%` is not).
-const RUN_TIME = /[$`{+*?[]|%[^%\s]+%/
+// A path built at run time: a variable, a substitution, a brace, a join, a glob, a cmd `%VAR%` (V3: a lone `%` is not),
+// an extglob group (G5; `?(` `*(` `+(` hold a glob character already).
+const RUN_TIME = /[$`{+*?[]|[@!]\(|%[^%\s]+%/
 
 // A word's segments onto `into`, `.` and `..` folded within the word by a stack.
 const pushSegments = (word: string, into: string[]): void => {
@@ -401,6 +413,47 @@ const alternativeRun = (visible: string): boolean => {
     if (states & RUN_END) return true
   }
   return false
+}
+// Review part 2 G5: Bash's extglob groups as braces, nested ones too, in one pass: `@(a|b)` -> `{a,b}` (one arm: `a`),
+// `?(a|b)` -> `{,a,b}`, `+(a|b)` -> `{a,b}*` (one arm: `a*`), `*(a|b)` -> `{,a,b}*`, `!(a|b)` -> `*`: each the same or
+// more. Any other `(` kept with its `|` and `)`; an unclosed group left as written. Linear: each piece written once,
+// an `!` group's dropped once.
+const EXTGLOB = '?*+@!'
+type Group = { kind: string; at: number; bars: number[] } // kind '': a plain `(`; at: its opening piece
+const closeGroup = (pieces: string[], { kind, at, bars }: Group): void => {
+  if (kind === '!') {
+    pieces.length = at
+    pieces.push('*')
+    return
+  }
+  const optional = kind === '?' || kind === '*'
+  const braced = optional || bars.length > 0
+  for (const bar of bars) pieces[bar] = ','
+  pieces[at] = optional ? '{,' : braced ? '{' : ''
+  pieces.push((braced ? '}' : '') + (kind === '+' || kind === '*' ? '*' : ''))
+}
+const extglobAsBraces = (text: string): string => {
+  if (!text.includes('(')) return text
+  const pieces: string[] = []
+  const groups: Group[] = []
+  for (let at = 0; at < text.length; at++) {
+    const char = text.charAt(at)
+    const group = groups[groups.length - 1]
+    if (char === '(' || (EXTGLOB.includes(char) && text.charAt(at + 1) === '(')) {
+      const kind = char === '(' ? '' : char
+      groups.push({ kind, at: pieces.length, bars: [] })
+      pieces.push(kind === '' ? '(' : `${kind}(`)
+      if (kind !== '') at++
+    } else if (char === '|' && group !== undefined && group.kind !== '') {
+      group.bars.push(pieces.length)
+      pieces.push(char)
+    } else if (char === ')' && group !== undefined) {
+      groups.pop()
+      if (group.kind === '') pieces.push(char)
+      else closeGroup(pieces, group)
+    } else pieces.push(char)
+  }
+  return pieces.join('')
 }
 
 // Where a program's text or an option would end a path: `of=requests/a`, `-Path:requests\a`, `open('requests/a')`.
@@ -502,12 +555,13 @@ const inStateFolder = (path: readonly string[], folder: readonly string[]): bool
 }
 
 const given = (value: string | null | undefined): value is string => typeof value === 'string' && value !== ''
-// I1: a path as the plain one Windows opens: a `\\?\`, `\\?\UNC\`, `//?/` or `\\.\` prefix dropped; this machine's
-// admin share (`\\localhost\D$\`, `\\127.0.0.1\D$\`) as `D:\`; an NTFS stream after the last name (`:x`, `::$DATA`)
-// dropped.
+// I1: a path as the plain one Windows opens: a `\\?\`, `\\?\UNC\`, `//?/` or `\\.\` prefix dropped (`\\?\UNC\` a
+// share); any host's admin share (`\\host\D$\`) as `D:\` (j509, G12 FR-M1's gap: the loopback range, `::1`,
+// this machine's name; no host list to miss one; another machine's: a false refusal only); an NTFS stream after
+// the last name (`:x`, `::$DATA`) dropped.
 const DEVICE_PREFIX = /^[/\\]{2}[?.][/\\]/
 const UNC_PREFIX = /^unc[/\\]/i
-const LOCAL_SHARE = /^[/\\]{2}(?:localhost|127\.0\.0\.1)[/\\]([a-z])\$(?=[/\\]|$)/i
+const ADMIN_SHARE = /^[/\\]{2}[^/\\]+[/\\]([a-z])\$(?=[/\\]|$)/i
 const DRIVE = /^[a-z]:/i
 const plainPath = (path: string): string => {
   let text = path
@@ -517,7 +571,7 @@ const plainPath = (path: string): string => {
     const unc = UNC_PREFIX.exec(text)
     if (unc) text = `//${text.slice(unc[0].length)}`
   }
-  text = text.replace(LOCAL_SHARE, '$1:')
+  text = text.replace(ADMIN_SHARE, '$1:')
   const nameAt = Math.max(text.lastIndexOf('/'), text.lastIndexOf('\\')) + 1
   const stream = text.indexOf(':', nameAt === 0 && DRIVE.test(text) ? 2 : nameAt)
   return stream >= 0 ? text.slice(0, stream) : text
@@ -616,52 +670,75 @@ const bracesAsStar = (segment: string): string => {
   return kept.join('')
 }
 // A unit and the names it can be: the name, its 8.3 name, or a glob that can match it (one parse: globMatcher).
+// `segment`: its segment's place in the reading; a whole unit and its pieces share one.
 type Unit = {
   readonly word: number
+  readonly segment: number
   readonly wild: boolean
   readonly state: boolean
   readonly pi: boolean
   readonly models: boolean
 }
-const unitOf = (text: string, word: number): Unit => {
+const unitOf = (text: string, word: number, segment: number): Unit => {
   const lower = text.toLowerCase()
   const wild = WILDCARD.test(lower)
   const matches = wild ? globMatcher(lower) : null
   const can = ([name, short]: Name): boolean => lower === name || short.test(lower) || (matches?.(name) ?? false)
-  return { word, wild, state: STATE_NAMES.some(can), pi: can(PI_NAME), models: can(MODELS_NAME) }
+  return { word, segment, wild, state: STATE_NAMES.some(can), pi: can(PI_NAME), models: can(MODELS_NAME) }
 }
-// A line's units two ways, `.` and `..` folded within each word: each segment whole, braces as `*` (`model[s].json`,
+// A reading's units two ways, `.` and `..` folded within each word: each segment whole, braces as `*` (`model[s].json`,
 // `models.{json,x}`), and each segment cut at `[ ] { } ,` (`{models.json,x}`, `os.environ[X],models.json`).
-const unitsOf = (visible: string): Unit[][] => {
+const unitsOf = (visible: string): [Unit[], Unit[]] => {
   const whole: Unit[] = []
   const pieces: Unit[] = []
   visible.split(BUDGET_WORD_STOPS).forEach((text, word) => {
     const segments: string[] = []
     pushSegments(posixClassesAsAny(text), segments)
     for (const segment of segments) {
-      whole.push(unitOf(bracesAsStar(segment), word))
+      const place = whole.length
+      whole.push(unitOf(bracesAsStar(segment), word, place))
       for (const piece of segment.split(LIST_STOPS)) {
         const part = trimmedEnd(piece)
-        if (part !== '') pieces.push(unitOf(part, word))
+        if (part !== '') pieces.push(unitOf(part, word, place))
       }
     }
   })
   return [whole, pieces]
 }
-// `sinter` or `cide` then `pi`: in one word, or across words when both are plain names (`'sinter', 'pi'`).
-const namesStateRun = (units: readonly Unit[]): boolean =>
-  units.some((unit, at) => {
+// A list's units that can be `models.json`: in all, and per segment.
+type ModelsCount = { readonly all: number; readonly bySegment: Int32Array }
+const modelsCount = (units: readonly Unit[], segments: number): ModelsCount => {
+  const bySegment = new Int32Array(segments)
+  for (const unit of units) if (unit.models) bySegment[unit.segment] = (bySegment[unit.segment] ?? 0) + 1
+  return { all: bySegment.reduce((sum, count) => sum + count, 0), bySegment }
+}
+// F5: `sinter` or `cide` then `pi` (in one word, or across words when both are plain names: `'sinter', 'pi'`), and a
+// unit that can be `models.json` elsewhere in the reading: another unit of the run's list, or one of the other list in
+// neither of the run's segments. A wildcard (`*`, a brace group) stands for one name: `src/{a,b}/{c,d}` runs. Linear.
+const listRun = (units: readonly Unit[], own: ModelsCount, other: ModelsCount): boolean => {
+  const otherIn = (segment: number): number => other.bySegment[segment] ?? 0
+  return units.some((unit, at) => {
     const next = units[at + 1]
-    return next !== undefined && unit.state && next.pi && (next.word === unit.word || !(unit.wild || next.wild))
+    if (next === undefined || !unit.state || !next.pi || (next.word !== unit.word && (unit.wild || next.wild)))
+      return false
+    const ownLeft = own.all - Number(unit.models) - Number(next.models)
+    const otherLeft = other.all - otherIn(unit.segment) - (next.segment === unit.segment ? 0 : otherIn(next.segment))
+    return ownLeft > 0 || otherLeft > 0
   })
-// A line naming the budget file: a unit that can be `models.json` and the state folder (a run, a PI_STATE_ENV name,
-// or the session's folder inside a state folder), anywhere in the line, `\` kept or dropped. Linear.
-const namesBudgetFile = (visible: string, unslashed: string, cwd: string | null): boolean => {
-  if (!MAYBE_MODELS.test(visible) && !MAYBE_MODELS.test(unslashed)) return false
-  const lists = unitsOf(visible)
-  if (unslashed !== visible) lists.push(...unitsOf(unslashed))
-  if (!lists.some(units => units.some(unit => unit.models))) return false
-  if (PI_STATE_WORD.test(visible) || lists.some(namesStateRun)) return true
+}
+const namesStateRun = ([whole, pieces]: readonly [Unit[], Unit[]]): boolean => {
+  const wholeCount = modelsCount(whole, whole.length)
+  const piecesCount = modelsCount(pieces, whole.length)
+  return listRun(whole, wholeCount, piecesCount) || listRun(pieces, piecesCount, wholeCount)
+}
+// A line naming the budget file: a unit that can be `models.json` and the state folder (a run, judged per reading,
+// `\` kept, dropped or as bash unescapes; PI_STATE_ENV or the session's folder in a state folder: anywhere). Linear.
+const namesBudgetFile = (visible: string, unslashed: string, bash: string, cwd: string | null): boolean => {
+  const texts = [...new Set([visible, unslashed, bash])]
+  if (!texts.some(text => MAYBE_MODELS.test(text))) return false
+  const readings = texts.map(unitsOf)
+  if (!readings.some(reading => reading.some(units => units.some(unit => unit.models)))) return false
+  if (PI_STATE_WORD.test(visible) || readings.some(namesStateRun)) return true
   return cwd !== null && STATE_ROWS.some(row => mentionEnds(segmentsOf(cwd), row).length > 0)
 }
 
@@ -679,14 +756,22 @@ const spelledReadings = (joined: string): string[] => {
 }
 
 // G11 for a shell line (header): needs no parse, so judgeCommand runs it before one. cwd: the session's folder
-// (command.ts folder), null when unknown.
+// (command.ts folder), null when unknown. G5: again with extglob groups as braces; only adds refusals.
 export const requestsLine = (raw: string, cwd: string | null): string | null => {
-  const joined = raw.replace(CONTINUATION, '')
+  const said = lineVerdict(raw, raw, cwd)
+  if (said !== null) return said
+  const braced = extglobAsBraces(raw)
+  return braced === raw ? null : lineVerdict(raw, braced, cwd)
+}
+// `text`: the line as read (raw, or extglobAsBraces's); the refusal shows `raw` and plain reads judge it.
+const lineVerdict = (raw: string, text: string, cwd: string | null): string | null => {
+  const joined = text.replace(CONTINUATION, '')
   const visible = joined.replace(HIDDEN, '')
   const budget = budgetRun(visible)
   if (budget) return budget
   const unslashed = visible.replace(BACKSLASHES, '')
-  if (namesBudgetFile(visible, unslashed, cwd) && !plainRead(raw, false)) return budgetFileLineRefusal(raw)
+  const budgetNamed = namesBudgetFile(visible, unslashed, unquoted(joined.split('\r').join('')), cwd)
+  if (budgetNamed && !plainRead(raw, false)) return budgetFileLineRefusal(raw)
   const marked = globsBeforeStopsMarked(joined) // the folder's clauses (j449)
   const names = marked === joined ? visible : marked.replace(HIDDEN, '')
   const namesUnslashed = marked === joined ? unslashed : names.replace(BACKSLASHES, '')

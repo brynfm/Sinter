@@ -5,14 +5,15 @@ warnings or output (spec R). No row goes; a note's title and text never change (
 sessions_store reaches this module lazily, so either loads first."""
 from __future__ import annotations
 
+import contextlib
+import functools
 import sqlite3
 from collections.abc import Iterable
 
-from sessions_base import LINE_MAX, _cut_text, _one_line
-from sessions_store import Connection, classified
+from sessions_base import CUT_REST, LINE_MAX, _cut_text, _one_line
+from sessions_store import Connection, StoreError, classified
 
 LINK_KINDS = ('folds', 'unfolds', 'possible_repeat', 'not_repeat')  # folds/unfolds old -> new; the rest new -> earlier
-CUT_REST = "the rest is in the sender's conversation"  # a cut text's marker, as a queued job's (sessions_work)
 
 NOTES_DDL: tuple[str, ...] = (
     """CREATE TABLE IF NOT EXISTS notes (
@@ -51,10 +52,41 @@ _NEWEST = ('link.rowid = (SELECT MAX(newer.rowid) FROM job_links AS newer WHERE 
            'AND newer.other = link.other)')
 
 
-def create_tables(conn: sqlite3.Connection) -> None:
-    """Schema 21's tables, for sessions_store's create and its 20 -> 21 upgrade (one source for both)."""
-    for statement in NOTES_DDL:
+TABLES = ('notes', 'job_links', 'refused')
+NOT_SCHEMA_21 = ('table {table} holds columns {found}, not schema 21\'s ({wanted}): an interim build made it; '
+                 'nothing upgraded. Way out: keep its rows aside with `ALTER TABLE {table} RENAME TO {table}_interim` '
+                 '(any sqlite3 tool), then rerun')
+
+
+def _columns(conn: sqlite3.Connection, table: str) -> list[tuple]:
+    """PRAGMA table_info's rows, the column number dropped: name, type, not null, default, key."""
+    return [tuple(found)[1:] for found in conn.execute(f'PRAGMA table_info({table})')]
+
+
+@functools.cache
+def _shapes() -> dict[str, list[tuple]]:
+    """Each table's columns as NOTES_DDL makes them, read off an empty in-memory database (one source: the DDL)."""
+    with contextlib.closing(sqlite3.connect(':memory:')) as model:
+        for statement in NOTES_DDL:
+            model.execute(statement)
+        return {table: _columns(model, table) for table in TABLES}
+
+
+def create_tables(conn: Connection) -> None:
+    """Schema 21's tables, for sessions_store's create and its 20 -> 21 upgrade (one source for both). A table there
+    already of another shape (IF NOT EXISTS keeps it; review F6): StoreError, in the caller's transaction, before
+    user_version moves. Tables first, so the shape is named before an index trips on a missing column."""
+    tables = [statement for statement in NOTES_DDL if statement.startswith('CREATE TABLE')]
+    for statement in tables:
         conn.execute(statement)
+    for table, wanted in _shapes().items():
+        found = _columns(conn, table)
+        if found != wanted:
+            raise StoreError(conn.path, NOT_SCHEMA_21.format(table=table, found=', '.join(row[0] for row in found),
+                                                             wanted=', '.join(row[0] for row in wanted)))
+    for statement in NOTES_DDL:
+        if statement not in tables:
+            conn.execute(statement)
 
 
 def repoint_sessions(conn: sqlite3.Connection, gone: int, into: int) -> None:
@@ -63,13 +95,14 @@ def repoint_sessions(conn: sqlite3.Connection, gone: int, into: int) -> None:
         conn.execute(statement, (into, gone))
 
 
-def _cut(title: str, text: str) -> tuple[str, str]:
+def _cut(title: str, text: str, rest: str = CUT_REST) -> tuple[str, str]:
     """As a queued job's (sessions_base._trim_job, _cut_text), saying nothing: the title one line, over LINE_MAX cut
-    to LINE_MAX - 1 + '…' with the whole line heading the text; the text kept to TEXT_MAX."""
+    to LINE_MAX - 1 + '…' with the whole line heading the text; the text kept to TEXT_MAX (`rest`: where the cut
+    part is)."""
     whole = _one_line(title)
     if len(whole) > LINE_MAX:
         whole, text = whole[:LINE_MAX - 1] + '…', f'{whole}\n\n{text}' if text else whole
-    return whole, _cut_text(text, CUT_REST)
+    return whole, _cut_text(text, rest)
 
 
 def _keys(numbers: Iterable[int]) -> tuple[list[int], str]:
@@ -81,10 +114,11 @@ def _keys(numbers: Iterable[int]) -> tuple[list[int], str]:
 # -- notes -----------------------------------------------------------------------------------------------------------
 
 def add_note(conn: Connection, owner: int, title: str, text: str, reason: str, origin: str, stamp: str,
-             origin_from: int | None = None, origin_name: str = '', job: int | None = None) -> int:
+             origin_from: int | None = None, origin_name: str = '', job: int | None = None,
+             rest: str = CUT_REST) -> int:
     """A note for row `owner`, unread, in the open write transaction; its id (printed `n<id>`). `reason`: `label`,
     `into jN`, `relabelled`, `copy of jN`, `notice` (spec P1); `origin` outside the table's three: IntegrityError."""
-    title, text = _cut(title, text)
+    title, text = _cut(title, text, rest)
     with classified(conn.path):
         number = conn.execute('INSERT INTO notes (owner, job, origin, origin_from, origin_name, title, text, reason, '
                               'created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',

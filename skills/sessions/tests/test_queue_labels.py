@@ -131,7 +131,7 @@ def test_into_refused_for_a_closed_job(crewed):
 
 # -- unlabelled: refused and kept ---------------------------------------------------------------------------------
 
-def test_unlabelled_queue_refused_exit_2_and_recorded(crewed):
+def test_unlabelled_queue_refused_and_recorded(crewed):
     """A Refusal is exit 2 with its line (sessions.main); the command line's exit: the backlog add test below."""
     with pytest.raises(Refusal) as refused:
         scoped(lambda: queue(crewed, 'ships', 'Fit the gun', text='Box reflex.'))
@@ -281,7 +281,7 @@ def test_unlabelled_files_as_work_with_a_warning_when_the_switch_is_off(crewed, 
 # -- bare job reference (P3) ----------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize('title', ['j264', 'close j264', 'Cancel  J264', 'drop j264', 'Work: close j264'])
-def test_bare_job_id_queue_refused_exit_2(crewed, title):
+def test_bare_job_id_queue_refused(crewed, title):
     with pytest.raises(Refusal) as refused:  # a Refusal: exit 2 (sessions.main)
         scoped(lambda: queue(crewed, 'ships', title))
     assert str(refused.value) == route.bare_reference_line(264)
@@ -387,3 +387,58 @@ def test_label_flags_parse_and_exclude_each_other():
         with pytest.raises(SystemExit) as stopped:
             parser.parse_args(argv)
         assert stopped.value.code == 2
+
+
+# -- refused before any row is made; flags where they mean nothing (ledger M-T5-1, M-T5-4) ------------------------------
+
+def session_rows(root):
+    with sessions._reading(project(root)) as conn:
+        return conn.execute('SELECT COUNT(*) FROM sessions').fetchone()[0] if conn is not None else 0
+
+
+def test_label_refusal_adds_no_identity_row(crewed):
+    before = session_rows(crewed)
+    with pytest.raises(Refusal, match='empty title after the label'):
+        scoped(lambda: backlog_add(crewed, 'ships', 'Note: '))
+    assert session_rows(crewed) == before
+
+
+@pytest.mark.parametrize('labels', [{'work': True}, {'note': True}, {'into': 1}])
+def test_label_flag_with_queue_drop_refused(crewed, labels):
+    assert queue(crewed, 'guns', 'Sights', work=True, by=COORDINATOR) == 0
+    with pytest.raises(Refusal, match='--drop takes nothing else'):
+        sessions.run_queue(crewed, me(crewed, sid=SID_C, pid=102), NOW, 'guns', drop='j1', state_of=alive, **labels)
+    assert [row['closed_at'] for row in jobs_of(crewed)] == [None]
+
+
+@pytest.mark.parametrize('labels', [{'work': True}, {'note': True}, {'into': 1}])
+def test_label_flag_with_backlog_add_job_part_refused(crewed, labels):
+    with sessions._writing(project(crewed)) as conn:
+        theirs = store.new_job(conn, store.party(conn, SID_B, None), 'Ships own job', 'intake', STAMP, 'command',
+                               False)
+    with pytest.raises(Refusal, match='--job j<id> takes part of an existing job: leave --work, --note and --into off'):
+        backlog_add(crewed, 'ships', f'j{theirs}', **labels)
+    assert [row['id'] for row in jobs_of(crewed)] == [theirs]
+
+
+# -- the coordinator's branch: resend marking and warnings (ledger M-T5-6) ---------------------------------------------
+
+def test_coordinator_labelled_resend_marks_refused_row_resent(crewed, capsys):
+    with pytest.raises(Refusal):
+        queue(crewed, 'guns', 'Sights', text='Iron ones.', by=COORDINATOR)
+    assert queue(crewed, 'guns', 'Sights', text='Iron ones.', work=True, by=COORDINATOR) == 0
+    [row] = refused_of(crewed)
+    assert (row['resent'], row['resent_kind']) == (1, 'job')
+
+
+def test_coordinator_work_filing_warns(crewed, capsys):
+    assert queue(crewed, 'guns', 'FYI the build is green', work=True, by=COORDINATOR) == 0
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        'Filed as work j1; it reads like a note (fyi). If it is: sessions.py relabel j1 --note.')
+
+
+@pytest.mark.parametrize('labels', [{'work': True}, {'note': True}, {'into': 1}])
+def test_label_flag_with_queue_listing_refused(crewed, capsys, labels):
+    """Re-review B3: listing a queue takes no label flag."""
+    with pytest.raises(Refusal, match='A label flag goes with --job'):
+        sessions.run_queue(crewed, me(crewed, sid=SID_C, pid=102), NOW, 'guns', state_of=alive, **labels)

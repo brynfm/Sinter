@@ -26,15 +26,15 @@ import sessions_store as store  # beside this script: the project's sessions dat
 import sessions_triage  # beside this script: each session triages its own list (j478 T)
 from sessions_base import (
     _age, _clock, EVENTS_DIR, FILES_DIR, JOB_ACTIONS, JOB_HANDLE, KEPT_NOTE, KEPT_QUIET_DAYS, _line, MERGE_NOTE,
-    _cut_text, _one_line,
+    CUT_REST, _cut_text, _one_line,
     ORIGIN_WORDS, process_state, _queue_items, Queued, Record, Refusal, ROLE_UNREADABLE, SESSION_ID, _stamp,
     State, TEMP_MAX_AGE, _trim_job)
 from sessions_files import (
     asks_on_user, once_saved, stuck_on_user, _input_text, last_job_id, load_session_files, _own_key, _reading,
     SessionFile, _unlink_once_saved, _unlink_text_file_once_saved, _writing)
 from sessions_coordination import (
-    BY_PROCESS, Coordinator, coordinator_process, holder_record, _next_queue_id, own_process, project_coordinator, _queue_data,
-    queued_for, _save_coordinator, say_unavailable)
+    BY_PROCESS, Coordinator, coordinator_process, holder_record, _next_queue_id, own_process, project_coordinator,
+    _queue_data, queued_for, _save_coordinator, say_unavailable)
 from sessions_directory import (build_directory, Caller, Directory, _holder_name, _mine, _owner_name,
                                 _session_caller)
 from sessions_resolve import resolve_session
@@ -63,8 +63,11 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     spec 2026-10-17: `_queue_for_peer`). Every filing is labelled (j478 P1: --work, --note, --into jN, or the
     title's first word): a note reserves no queue id."""
     labels = {'work': work, 'note': note, 'into': into}
-    if drop is not None and (job is not None or text_file is not None or text is not None):
+    if drop is not None and (job is not None or text_file is not None or text is not None or work or note
+                             or into is not None):  # a label flag too: never silently ignored (ledger M-T5-4)
         raise Refusal('--drop takes nothing else: drop an item, or queue one.')
+    if job is None and drop is None and (work or note or into is not None):  # re-review B3: listing takes none
+        raise Refusal('A label flag goes with --job: listing a queue takes no --work, --note or --into.')
     if (text_file is not None or text is not None) and job is None:
         raise Refusal('--text and --text-file need --job: the job in one line, the text for the rest.')
     if text_file is not None and text is not None:
@@ -109,7 +112,8 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
             raise Refusal(f'j{number} is outside work: sessions.py external drop j{number} drops it.')
         with _writing(caller.root) as conn:  # D4: a command's drop closes it, after-target or not
             store.close_job(conn, number, 'dropped', _stamp(now), 'command', 'dropped from the queue')
-            unfolded = sessions_fold.unfold_said(conn, number, 'queue --drop', _stamp(now), _own_key(conn, caller, None))
+            unfolded = sessions_fold.unfold_said(conn, number, 'queue --drop', _stamp(now),
+                                                 _own_key(conn, caller, None))
         kept = {key: (name, [item for item in held if item.id != number]) for key, (name, held) in current.items()}
         _save_coordinator(caller, {**coordinator.data, 'queue': _queue_data(kept)}, f'drop j{number}', now)
         print('\n'.join([f'Dropped j{number} for {who.name}: {target.job}.', *unfolded]))
@@ -171,7 +175,8 @@ def _queue_for_peer(root: Path, env: Mapping[str, str], now: datetime, caller: C
     if job is None or drop is not None:
         raise Refusal(f"Listing a queue and --drop are the coordinator's, and "
                       f'{_holder_name(root, coordinator, caller.records)} is the coordinator, not this session. '
-                      f'{BY_PROCESS} To file work for another session: queue SESSION --job "<one line>" (--text-file for the rest).')
+                      f'{BY_PROCESS} To file work for another session: queue SESSION --job "<one line>" '
+                      '(--text-file for the rest).')
     files = load_session_files(caller.root)
     mine, _ = _mine(caller, files)
     own, unavailable = own_process(caller, state_of)
@@ -205,7 +210,7 @@ def _queue_for_peer(root: Path, env: Mapping[str, str], now: datetime, caller: C
             _unlink_text_file_once_saved(Path(text_file))
         return 0
     line, text = _trim_job(filing.label.title, text)
-    text = _cut_text(text, "the rest is in the sender's conversation")
+    text = _cut_text(text, CUT_REST)
     with _writing(caller.root) as conn:
         number = store.queue_work(conn, key, who.name, _own_key(conn, caller, mine), caller.session_id, sender_name,
                                   line, text, _stamp(now))
@@ -259,7 +264,8 @@ def _job_shown(row, block: str) -> str:
     """`job`'s show: an outside job's text (a sender title instead of its body, Q1) framed, then its block."""
     if row['origin'] != 'external':
         return block
-    return frame_external(row['origin_name'] or '', sender_line(row['title']) or row['text'] or row['title'] or '') + '\n' + block
+    shown = sender_line(row['title']) or row['text'] or row['title'] or ''
+    return frame_external(row['origin_name'] or '', shown) + '\n' + block
 
 
 def _job_waiting(row, files: Mapping[str, SessionFile]) -> str | None:
@@ -341,7 +347,10 @@ def _reopen(conn: store.Connection, key: int | None, number: int | None, stamp: 
         raise Refusal(f'j{number} came from your next list: the next status write would drop it again. Reopen it '
                       f'without --keep-current, or list it: sessions.py status --next j{number}.')
     former = found['owner'] != key  # ledger M-T12-3: current under that row = a second current job
-    undone = sessions_relabel.relabelled_note(conn, number)  # read before the reopen writes its own row
+    undone = sessions_relabel.relabelled_note(conn, number, [*keys, *([key] if key is not None else [])])
+    if undone is not None and undone['promoted'] is not None:  # ledger M-T8-2: one open job per piece of work
+        raise Refusal(f"j{number} was relabelled as note n{undone['id']}, and n{undone['id']} is work again as "
+                      f"j{undone['promoted']}: that job carries it (sessions.py job j{undone['promoted']}).")
     stage = store.reopen_job(conn, number, stamp, 'session', make_current=not (keep_current or former))
     print(f"Reopened j{number} at {stage}, " + ('under a former id of yours, not made current' if former
                                                 else 'not made current' if keep_current else 'your current job')
@@ -349,8 +358,8 @@ def _reopen(conn: store.Connection, key: int | None, number: int | None, stamp: 
     _say(sessions_fold.reopen_closed_with(conn, number, stamp, 'session', key))  # j478 S: what closed with it
     _say(sessions_fold.pickup(conn, number) if not (keep_current or former) else [])
     if undone is not None:  # spec P1: the relabel undone, its note is not news
-        notes_store.mark_notes_read(conn, [undone], stamp, key)
-        print(f'n{undone} marked read: j{number} is work again.')
+        notes_store.mark_notes_read(conn, [undone['id']], stamp, key)
+        print(f"n{undone['id']} marked read: j{number} is work again.")
     return 0
 
 
@@ -387,9 +396,9 @@ def run_job(root: Path, env: Mapping[str, str], now: datetime, words: Iterable[s
             unfold: bool = False, keep_current: bool = False, for_owner: bool = False, because: str | None = None,
             to_triage: bool = False, owner: str | None = None, refold: bool = False) -> int:
     """`job`: this session's current job, or one by handle with its history; the session's corrections (spec stage
-    2): --stage (any direction), done, drop, new, current, reopen (CIDE #19), --merge, --title; its project and phase, and what it
-    comes after (projects spec); --not-repeat clears a possible-repeat flag (j478). --event-file, --agent-seen: the
-    mod's reports. --keep-current: with reopen, the current job stays current (j478 F7)."""
+    2): --stage (any direction), done, drop, new, current, reopen (CIDE #19), --merge, --title; its project and
+    phase, and what it comes after (projects spec); --not-repeat clears a possible-repeat flag (j478). --event-file,
+    --agent-seen: the mod's reports. --keep-current: with reopen, the current job stays current (j478 F7)."""
     words = list(words)
     alone = not (words or not_repeat or unfold or keep_current or for_owner or to_triage or refold) and all(
         value is None for value in (stage, title, merge, project, phase, after, why, replaces, because, owner))
@@ -453,7 +462,8 @@ def run_job(root: Path, env: Mapping[str, str], now: datetime, words: Iterable[s
             on_job = sessions_notes.job_note_lines(conn, found['id']) if found is not None and conn is not None else []
             folded = sessions_fold.folded_lines(conn, found['id']) if found is not None and conn is not None else []
             if found is not None and conn is not None:
-                links += sessions_repeat.repeat_tags({found['id']: notes_store.repeats_of(conn, found['id'], True)}, found['id'])
+                repeats = {found['id']: notes_store.repeats_of(conn, found['id'], True)}
+                links += sessions_repeat.repeat_tags(repeats, found['id'])
                 links += sessions_fold.fold_tags(sessions_fold.open_folds(conn), found['id'])
         if history is not None:
             owner = _owner_name(root, build_directory(root, env, now, caller=caller), found['owner_id'])
@@ -466,8 +476,8 @@ def run_job(root: Path, env: Mapping[str, str], now: datetime, words: Iterable[s
     stamp = _stamp(now)
     directory = build_directory(root, env, now, state_of, caller=caller) if replaces or action == 'reopen' else None
     with _writing(caller.root) as conn:
-        if action == 'keep' and handle is not None:  # j478 M4: owner check before any write (a Refusal commits them)
-            _own_open(conn, _own_key(conn, caller, mine, make=False), handle)
+        if handle is not None and action not in ('new', 'reopen') and not unfold:  # j478 M4, M-T11-4: owner check
+            _own_open(conn, _own_key(conn, caller, mine, make=False), handle)  # before any write (a Refusal commits)
         key = _own_key(conn, caller, mine)
         assert key is not None  # make=True always gives a row
         if action == 'new':
@@ -546,7 +556,8 @@ def run_job(root: Path, env: Mapping[str, str], now: datetime, words: Iterable[s
             print(f"Closed j{number} ({how}): {found['title']}."
                   + (f" Current: j{promoted['id']}." if promoted is not None else ''))
             _say(sessions_fold.closed_lines(conn, number, together))
-            _say(sessions_fold.pickup(conn, promoted['id']) if promoted is not None else [])  # the set-aside job back
+            if promoted is not None and found['current']:  # the set-aside job back; not current: no pickup (M-T9-3)
+                _say(sessions_fold.pickup(conn, promoted['id']))
     return 0
 
 
@@ -618,7 +629,7 @@ def _job_event(root: Path, env: Mapping[str, str], now: datetime, event_file: st
 
 
 def run_jobs(root: Path, env: Mapping[str, str], now: datetime, everyone: bool = False, closed: bool = False,
-             since: str | None = None) -> int:
+             since: str | None = None, state_of: Callable[[int, int | None], State] = process_state) -> int:
     """`jobs`: open jobs, this session's or (--all) every session's; --closed: the last 50 closed, --since a local
     date (R28)."""
     since_stamp = None
@@ -632,7 +643,7 @@ def run_jobs(root: Path, env: Mapping[str, str], now: datetime, everyone: bool =
         since_stamp = _stamp(day.astimezone())  # that local midnight
     caller = _session_caller(root, env, writes=False)
     if not everyone and not closed:  # j478 T: a session looking for its next task triages first when due
-        sessions_triage.print_first(root, env, now, caller)
+        sessions_triage.print_first(root, env, now, caller, state_of)
     files = load_session_files(caller.root)
     mine, _ = _mine(caller, files)
     with _reading(caller.root) as conn:

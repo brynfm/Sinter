@@ -5,15 +5,19 @@
 'use strict'
 
 import type * as vs from 'vscode'
-import type { WorkspaceApi } from './workspace'
+import type { WorkspaceApi, ChatOpener } from './workspace'
+import type { ViewPlacesApi } from './viewPlaces'
 
 const vscode: typeof import('vscode') = require('vscode')
 
 type Part = { activate(context: vs.ExtensionContext): void | Promise<void>; deactivate(): void }
+// The board's activate returns the Workspace's chat opener (j526).
+type BoardPart = { activate(context: vs.ExtensionContext): ChatOpener; deactivate(): void }
 
-const board: Part = require('./extension.js')
+const board: BoardPart = require('./extension.js')
 const look: Part = require('./look.js')
 const sessions: WorkspaceApi = require('./workspace.js')
+const { registerViewPlaces, closeRestoredBoardTabs }: ViewPlacesApi = require('./viewPlaces.js')
 
 const UI = 1 // vscode.ExtensionKind.UI, as a number: the tests run without the vscode module's enum
 
@@ -26,23 +30,30 @@ const boardRunsHere = (kind: number | undefined, remoteName: string | undefined)
 // same view container and view ids, so this one starts no board and sets no context key; the look still runs.
 const OLD_BOARD = 'cide.claude-board'
 
-function startBoard(context: vs.ExtensionContext): void {
-  if (vscode.extensions.getExtension(OLD_BOARD)) return
+// No board here: undefined, and the Workspace only says where each chat is; a board tab restored by a reload closes.
+function startBoard(context: vs.ExtensionContext): ChatOpener | undefined {
+  if (vscode.extensions.getExtension(OLD_BOARD)) {
+    closeRestoredBoardTabs(vscode, context)
+    return undefined
+  }
   if (!boardRunsHere(context.extension?.extensionKind, vscode.env.remoteName)) {
     void vscode.commands.executeCommand('setContext', 'sinter.boardElsewhere', true)
-    return
+    closeRestoredBoardTabs(vscode, context)
+    return undefined
   }
   try {
-    board.activate(context)
+    return board.activate(context)
   } catch (error) {
     console.error('Sinter: the session board did not start', error) // the look runs anyway
+    return undefined
   }
 }
 
 async function activate(context: vs.ExtensionContext): Promise<void> {
-  startBoard(context)
+  registerViewPlaces(vscode, context) // the chats list moves even where the board does not run
+  const openChat = startBoard(context)
   try {
-    sessions.activate(vscode, context)
+    sessions.activate(vscode, context, openChat)
   } catch {
     console.error('Sinter: the workspace could not start. The session board remains available.')
   }

@@ -397,7 +397,8 @@ def message_file(root, text):
 
 def add(root, sender, job='Fit the gun', text='The whole message.', env=None):
     return sessions.run_backlog(root, env or me(root), NOW, 'add', sender=sender, job=job,
-                                text_file=str(message_file(root, text)), state_of=alive, work=True)
+                                text_file=str(message_file(root, text)), state_of=alive,
+                                work=sessions.JOB_HANDLE.fullmatch(job.strip()) is None)  # a jN part takes no label
 
 
 # -- the command line -----------------------------------------------------------------------------

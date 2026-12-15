@@ -21,8 +21,8 @@ import sessions_fold  # beside this script: an F1 close unfolds what it holds, i
 import sessions_notes_store as notes_store  # beside this script: notes move with a job; the owner's notice
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 import sessions_tagged  # beside this script: never started (ever_current), the coordinator's prefix
-from sessions_base import (CLOSED_LONG_DAYS, CURRENT_NOTE, grant_job_ids, _line, MOVE_NOTE, _named, Refusal, _stamp,
-                           State, TO_TRIAGE_NOTE, Who)
+from sessions_base import (CLOSED_LONG_DAYS, CURRENT_NOTE, grant_job_ids, _line, MOVE_NOTE, _named, Refusal,
+                           RETITLED, _stamp, State, TO_TRIAGE_NOTE, Who)
 from sessions_coordination import project_coordinator
 from sessions_directory import build_directory, Caller, Directory
 from sessions_files import Ask, _own_key, SessionFile, _writing
@@ -30,9 +30,9 @@ from sessions_project_commands import _is_coordinator
 from sessions_resolve import resolve_session
 from sessions_sender_verbs import sender_line
 
-CLOSE_ASK = re.compile(r'\bclos(?:e|ed|es|ing)\b', re.IGNORECASE)  # an ask about closing a session or tab
-
-RETITLED = 'retitled from "{old}"'  # activity, never admin (sessions_tagged.ADMIN_NOTES): an edit is work on it
+# An ask about closing a session or tab (ledger M-T13-4, re-review C1): close, closes or closing anywhere, but never
+# `gh pr close`, `gh issue close`, and never "closed" ("is it closed?" asks about something else).
+CLOSE_ASK = re.compile(r'(?<!\bpr )(?<!\bissue )\bclos(?:e|es|ing)\b', re.IGNORECASE)
 PREFIX = sessions_tagged.COORDINATOR_PREFIX  # F1: a history note the coordinator writes, classified by the rest
 UNDO = sessions_tagged.UNDO_PREFIX  # F1: an undo's row; an undo matches only a forward act, so a redo is checked
 BY = 'session'  # history's `by`: a session's command (the owner's, or the coordinator's with PREFIX)
@@ -53,7 +53,8 @@ FOR_OWNER_WITH = ('--for-owner goes with job j<id> drop|done|reopen, --title, --
                   'undo), and --why "<line>".')
 NOT_AN_UNDO = ('Not an undo of the coordinator\'s "{row}" (j{number}): an undo names its first session while the job '
                'is unchanged since. ')
-SHARED = 'j{number} is in {where} with {others}: the coordinator splits it first ({how}), then move j{number}.'
+SHARED = 'j{number} is in {where} with {others}: {who} first ({how}), then move j{number}.'  # {who}: SPLITS
+SPLITS = ('the coordinator splits it', 'split it')  # said to the owner, to the coordinator (ledger M-T14-4)
 
 
 def retitle(conn: store.Connection, number: int, title: str, stamp: str, by: str, prefix: str = '') -> bool:
@@ -247,7 +248,8 @@ def _flag(acting: _Acting, change: Change) -> list[str]:
         raise Refusal(f'j{number} is closed: --to-triage flags an open job.')
     if found['owner'] == _own_key(acting.conn, acting.caller, acting.mine, make=False):
         raise Refusal(f"j{number} is your own: --to-triage flags another session's job.")
-    store.add_history(acting.conn, number, found['stage'], acting.stamp, BY, PREFIX + TO_TRIAGE_NOTE.format(why=change.why))
+    store.add_history(acting.conn, number, found['stage'], acting.stamp, BY,
+                      PREFIX + TO_TRIAGE_NOTE.format(why=change.why))
     told = acting.tell(f'coordinator flagged j{number} for triage: {change.why}.')
     return [f'j{number} flagged for triage: {change.why}. {told}']
 
@@ -278,7 +280,7 @@ def _own_move(acting: _Acting, directory: Directory, target: Who | None) -> list
         raise Refusal(f"j{found['id']} is not an open job of yours: only its owner moves it (the coordinator: "
                       '--for-owner, for a long-closed owner).')
     target = _movable(acting, target)
-    replanned = _replanned(acting.conn, directory, found['id'], target)
+    replanned = _replanned(acting.conn, directory, found['id'], target, SPLITS[0])
     move_job(acting.conn, found['id'], store.party(acting.conn, target.session_id, target.name), acting.stamp,
              target.name, acting.owner.name)
     return [f"Moved j{found['id']} from {acting.owner.name} to {target.name}: {found['title']}.",
@@ -297,11 +299,11 @@ class _Replanned:
         return self.lines
 
 
-def _replanned(conn: store.Connection, directory: Directory, number: int, target: Who) -> _Replanned:
+def _replanned(conn: store.Connection, directory: Directory, number: int, target: Who, who: str) -> _Replanned:
     """The day's plan items and grants naming job `number` under a session other than `target`, once it moves there
     (plan add names only a session's own jobs; advance grants an item as it stands): a pending or granted item moves
     to `target`, pending (advance grants it afresh); a grant is taken back. One naming another open job too:
-    Refusal, the coordinator splits it first. Reads only."""
+    Refusal, split first (`who`: SPLITS, by who is told). Reads only."""
     data = store.read_coordinator(conn)
     if data is None:
         return _Replanned(None, [])
@@ -309,11 +311,13 @@ def _replanned(conn: store.Connection, directory: Directory, number: int, target
     def stale(session_id: str, tasks: str) -> bool:
         return number in grant_job_ids(tasks) and directory.aliases.get(session_id, session_id) != target.session_id
 
-    def alone(tasks: str, where: str, how: str) -> None:
+    def alone(tasks: str, where: str, how: Callable[[str, int], str]) -> None:
         others = sorted(other for other in grant_job_ids(tasks) - {number}
                         if (found := store.job(conn, other)) is not None and found['closed_at'] is None)
         if others:
-            raise Refusal(SHARED.format(number=number, where=where, others=', '.join(f'j{n}' for n in others), how=how))
+            named = ', '.join(f'j{n}' for n in others)
+            raise Refusal(SHARED.format(number=number, where=where, others=named, who=who,
+                                        how=how(named, len(others))))
     record = next((row.record for row in directory.running if row.session_id == target.session_id), None)
     changed: dict = dict(data)
     lines: list[str] = []
@@ -322,7 +326,10 @@ def _replanned(conn: store.Connection, directory: Directory, number: int, target
         if (isinstance(item, dict) and item.get('state') in sessions_tagged.LIVE_PLAN
                 and isinstance(item.get('sessionId'), str) and isinstance(item.get('tasks'), str)
                 and stale(item['sessionId'], item['tasks'])):
-            alone(item['tasks'], f"plan item {item.get('id')}", f"sessions.py plan drop {item.get('id')}, then plan add")
+            alone(item['tasks'], f"plan item {item.get('id')}",
+                  lambda named, count: f"sessions.py plan drop {item.get('id')}, then sessions.py plan add "
+                                       f"{item.get('name') or item['sessionId'][:8]} --count {count} "
+                                       f'--tasks "{named}"')
             plan[index] = {**item, 'sessionId': target.session_id, 'name': target.name, 'state': 'pending',
                            'pid': record.pid if record is not None else None,
                            'procStart': str(record.proc_start) if record is not None and record.proc_start else None}
@@ -332,7 +339,8 @@ def _replanned(conn: store.Connection, directory: Directory, number: int, target
     for key, value in list(grants.items()):
         if isinstance(value, dict) and stale(key, str(value.get('tasks') or '')):
             name = value.get('name') or key[:8]
-            alone(str(value.get('tasks')), f'the grant to {name}', f'sessions.py grant {name} --count 0')
+            take_back = f'sessions.py grant {name} --count 0'
+            alone(str(value.get('tasks')), f'the grant to {name}', lambda named, count: take_back)
             del grants[key]
             changed['grants'] = grants
             lines.append(f'The grant to {name} for j{number} is taken back: j{number} moved to {target.name}.')
@@ -380,8 +388,10 @@ def _undoes(acting: _Acting, change: Change, target: Who | None) -> bool:
     if change.refold:
         return True  # checked by _refold_target
     if change.title is not None:
-        retitled = _forward(rows, _RETITLED)
-        return retitled is not None and retitled[1].group(1) == change.title and _untouched(found, rows, retitled[0])
+        retitled = _forward(rows, _RETITLED)  # moved since (ledger M-T14-2): another owner's job, a new act
+        return (retitled is not None and retitled[1].group(1) == change.title and _untouched(found, rows, retitled[0])
+                and not any(_MOVED.fullmatch(sessions_tagged.bare_note(row['note'] or ''))
+                            for row in rows[retitled[0] + 1:]))
     if change.owner is not None and target is not None:
         moved = _forward(rows, _MOVED)
         return (moved is not None and moved[1].group(1) == target.name
@@ -389,13 +399,18 @@ def _undoes(acting: _Acting, change: Change, target: Who | None) -> bool:
     return False
 
 
-def _not_undone(acting: _Acting, change: Change) -> str:
+def _not_undone(acting: _Acting, directory: Directory, change: Change, target: Who | None) -> str:
     """A move refused as a new act while the coordinator's newest move stands: why it was no undo (a session renamed
-    since, or the job changed since), before the refusal."""
+    since, or the job changed since), before the refusal. A move to a third session, its source still a session of
+    that name: no undo attempt, '' (ledger M-T14-3)."""
     rows = store.history(acting.conn, acting.found['id'])
-    moved = _forward(rows, _MOVED) if change.owner is not None else None
-    return '' if moved is None else NOT_AN_UNDO.format(row=sessions_tagged.bare_note(rows[moved[0]]['note']),
-                                                      number=acting.found['id'])
+    moved = _forward(rows, _MOVED) if change.owner is not None and target is not None else None
+    if moved is None or target is None:
+        return ''
+    source = moved[1].group(1)
+    if source != target.name and source in directory.display.values():
+        return ''
+    return NOT_AN_UNDO.format(row=sessions_tagged.bare_note(rows[moved[0]]['note']), number=acting.found['id'])
 
 
 def _refold_target(acting: _Acting, number: int) -> int:
@@ -462,7 +477,7 @@ def _for_owner(acting: _Acting, directory: Directory, change: Change, target: Wh
         refused = for_owner_refusal(directory, found['owner_id'], found, sessions_tagged.ever_current(conn, number),
                                     now)
         if refused is not None:
-            raise Refusal(_not_undone(acting, change) + refused)
+            raise Refusal(_not_undone(acting, directory, change, target) + refused)
     prefix = UNDO if undo and (change.title is not None or change.owner is not None) else PREFIX
     title, stamp = found['title'], acting.stamp
     if change.action in ('drop', 'done'):
@@ -499,7 +514,7 @@ def _for_owner(acting: _Acting, directory: Directory, change: Change, target: Wh
         moving = _movable(acting, target)
         if found['closed_at'] is not None:
             raise Refusal(f'j{number} is closed: --owner moves an open job.')
-        replanned = _replanned(conn, directory, number, moving)
+        replanned = _replanned(conn, directory, number, moving, SPLITS[1])
         move_job(conn, number, store.party(conn, moving.session_id, moving.name), stamp, moving.name, owner.name,
                  prefix)
         told = acting.tell(_notice(number, title, 'moved', change.why, f' to {moving.name}', undo=undo,

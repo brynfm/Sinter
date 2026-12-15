@@ -513,7 +513,9 @@ def run_status(caller: OutsideCaller, now: datetime, doing: str | None, stuck: s
     stuck_line = _status_line('--stuck', stuck) if stuck is not None else None
     stamp = _stamp(now)
     with _writing(caller.project) as conn:
-        payloads = store.read_sessions(conn)  # read back whole: a stale backlog skips jobs closed since (spec W)
+        # Read whole in this write transaction: the own payload goes back whole with only its status changed, so
+        # nothing another writer set is lost; _stuck_on reads the other rows
+        payloads = store.read_sessions(conn)
         own = _own_payload(payloads, caller.row_id) or _payload(None, caller.row_id)
         status = own.get('status') or {'doing': '', 'next': [], 'stuck': '', 'at': ''}
         if stuck_line is None:
@@ -608,6 +610,7 @@ def run_go(caller: OutsideCaller, now: datetime, entry: str, harness: Harness,
         return decision.code
     stamp = _stamp(now)
     day = facts.coordinator.day if facts.coordinator is not None else None
+    picked: list[str] = []  # pickup (ledger M-T9-4): as a Claude row's go, a job made current lists its folds
     with contextlib.ExitStack() as locks, _writing(caller.project) as conn:
         own = _own_payload(store.read_sessions(conn), caller.row_id) or _payload(None, caller.row_id)
         status = own.get('status') or {'doing': '', 'next': [], 'stuck': '', 'at': ''}
@@ -625,7 +628,10 @@ def run_go(caller: OutsideCaller, now: datetime, entry: str, harness: Harness,
         found = store.job(conn, number)
         if found is not None and found['closed_at'] is None and found['owner'] == key:
             store.make_current(conn, number, stamp)
+            picked = sessions_fold.pickup(conn, number)
     print(_go_text(decision, _one_line(line), prefix, harness))
+    for each in picked:
+        print(each)
     if harness.own_tree:
         import sessions_pi_tree as pi_tree  # call time: it sits above this part
         role = name[len(harness.name_prefix):]

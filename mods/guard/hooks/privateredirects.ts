@@ -1,20 +1,31 @@
 // G12's redirect files (privatepaths.ts): the parser drops them, so the raw line is scanned. Quoted text, comments and
 // heredoc bodies are data, never read (fix 1, M3: a commit message naming a protected file runs); `$(...)` and
-// backticks inside double quotes are code, and so is a heredoc fed to a shell (`bash <<EOF`). A nested shell's script
+// backticks inside double quotes or an unquoted-delimiter heredoc body are code, and so is a heredoc fed to a shell
+// (`bash <<EOF`). A nested shell's script
 // (`bash -c '...'`, `powershell -Command ...`) is scanned from its parsed command (scriptOf): shell.ts keeps its own
-// nesting private (Pi copies it). Pure. Past MAX_DEPTH nested regions the scan stops (`tooDeep`: the line is refused).
+// nesting private (Pi copies it). A `cmd /c` script is read by cmd's rules and as bash, both judged (j509 G2). Pure.
+// Past MAX_DEPTH nested regions the scan stops (`tooDeep`: the line is refused).
 
+import { ansiC, endOfAnsiC } from './ansic.ts'
 import { cmdName, type Command, type Shell } from './shell.ts'
 
 export type Redirects = { reads: string[]; writes: string[]; tooDeep: boolean }
+export type ScriptShell = Shell | 'cmd'
 
 const BACKSLASH = String.fromCharCode(92)
 const MAX_DEPTH = 32
-const BLANK = /[ \t\r]/
-const TARGET_END = /[\s;|&<>()]/
-const WORD_STOP = /[\s;|&<>()'"`$#]/
-const DESCRIPTOR = /[\d-]/
-const WORD_START = /[\s;|&()]/ // a `#` after one of these starts a comment
+// j509 G1: bash breaks words on space, tab, newline and its operators only (NBSP, VT, FF, U+2028 are word characters;
+// CR too, on Linux); PowerShell takes every Unicode blank as one. A wider set ends a file early or starts a comment
+// bash never sees: the redirect after it hidden.
+const BLANK: Record<Shell, RegExp> = { bash: /[ \t]/, powershell: /[^\S\n]/ }
+const TARGET_END: Record<Shell, RegExp> = { bash: /[ \t\n;|&<>()]/, powershell: /[\s;|&<>()]/ }
+const BASH_SEPARATOR = /[ \t\n;|&()<>]/ // ends a word: the next character starts one
+const PS_WORD_START = /[\s;|&()]/ // `#` after one: comment
+const WORD_STOP = /[ \t\n;|&<>()'"`$#]/
+// j509 G4: the word after `>&` names a descriptor only when all digits (`N-` moves one, `-` closes); any other word is
+// a file (`>&2name` writes `2name`).
+const DESCRIPTOR = /^(?:\d+-?|-)$/
+const CR = String.fromCharCode(13)
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'pwsh', 'powershell'])
 // Words after which the next word is still the program: prefixes and Bash's reserved words.
 const PREFIXES = new Set([
@@ -22,7 +33,8 @@ const PREFIXES = new Set([
   'do', 'while', 'until',
 ])
 
-type Heredoc = { delimiter: string; strip: boolean; code: boolean }
+// expands: the delimiter holds no quote or backslash, so bash runs the body's `$(...)` and backticks (j509 FR-I1)
+type Heredoc = { delimiter: string; strip: boolean; code: boolean; expands: boolean }
 
 // Index of the quote closing a `'...'` from `from`, or the end.
 const singleClose = (text: string, from: number): number => {
@@ -39,31 +51,72 @@ const psSingleClose = (text: string, from: number): number => {
     at = close + 2
   }
 }
-// Bash `$'...'`: backslash escapes.
+// Bash `$'...'`: backslash escapes; unclosed -> the end, as singleClose.
 const ansiClose = (text: string, from: number): number => {
-  let at = from
-  while (at < text.length && text[at] !== "'") at += text[at] === BACKSLASH ? 2 : 1
-  return Math.min(at, text.length)
+  const close = endOfAnsiC(text, from)
+  return close < 0 ? text.length : close
+}
+// j545: bash drops a backslash-newline (a line continuation) bare and inside `"..."`, never inside `'...'` or `$'...'`.
+const LINE_JOIN = BACKSLASH + '\n'
+// Past any line continuations from `at`: bash joins them before it reads a word (`$\<NL>'...'` is `$'...'`).
+const pastJoins = (text: string, at: number): number => {
+  let next = at
+  while (text.startsWith(LINE_JOIN, next)) next += 2
+  return next
+}
+// A bash `"..."` body as part of a file name: line continuations dropped, other escapes kept as written.
+const joinedLines = (body: string): string => {
+  let out = ''
+  let at = 0
+  while (at < body.length) {
+    const pair = body.slice(at, at + 2)
+    if (pair === LINE_JOIN) at += 2
+    else if (body[at] === BACKSLASH) {
+      out += pair
+      at += 2
+    } else out += body[at++]
+  }
+  return out
 }
 
 // A redirect's file from `from`: blanks skipped, quotes dropped (their text kept), to a blank or operator. Code inside
-// (`$(...)`) is scanned and leaves `$` in the word (a word built at run time: unresolved).
-const targetAt = (text: string, from: number, shell: Shell, depth: number, found: Redirects): [string, number] => {
+// (`$(...)`) is scanned and leaves `$` in the word (a word built at run time: unresolved). `until` = the scan's own
+// close: a backtick there ends the file, never opens a substitution (`` `cat < file` ``; j509 FR-I1 sibling).
+// Bash `$'...'` is decoded, `$"..."` read as `"..."` and line continuations joined, as bash does (j545, j509
+// verification V1): the file, the word after `>&` and a heredoc delimiter all come from here.
+const targetAt = (
+  text: string, from: number, shell: Shell, depth: number, found: Redirects, until = '',
+): [string, number] => {
   let at = from
-  while (at < text.length && BLANK.test(text[at])) at++
+  // j545 I1: blanks and bash line continuations, in any order and number (`> \<NL> file` names `file`)
+  for (;;) {
+    if (at < text.length && BLANK[shell].test(text[at])) at++
+    else if (shell === 'bash' && text.startsWith(LINE_JOIN, at)) at += 2
+    else break
+  }
   let word = ''
-  while (at < text.length && !TARGET_END.test(text[at])) {
+  while (at < text.length && !TARGET_END[shell].test(text[at])) {
     const char = text[at]
-    if (char === "'") {
+    // j545 I2: the quote after a bash `$`, past line continuations (`$\<NL>'...'` decodes as `$'...'`)
+    const quoteAt = shell === 'bash' && char === '$' ? pastJoins(text, at + 1) : -1
+    const bashQuote = quoteAt < 0 ? '' : text[quoteAt] ?? '' // `'` or `"` after a bash `$`
+    if (char === '`' && until === '`') break
+    if (bashQuote === "'") {
+      const close = ansiClose(text, quoteAt + 1)
+      word += ansiC(text.slice(quoteAt + 1, close))
+      at = close + 1
+    } else if (char === "'") {
       const close = shell === 'bash' ? singleClose(text, at + 1) : psSingleClose(text, at + 1)
       word += text.slice(at + 1, close)
       at = close + 1
-    } else if (char === '"') {
-      const end = shell === 'bash' ? scanDouble(text, at + 1, depth, found) : scanPsDouble(text, at + 1, depth, found)
-      word += text.slice(at + 1, end - 1)
+    } else if (char === '"' || bashQuote === '"') {
+      const open = char === '"' ? at + 1 : quoteAt + 1
+      const end = shell === 'bash' ? scanDouble(text, open, depth, found) : scanPsDouble(text, open, depth, found)
+      const body = text.slice(open, end - 1)
+      word += shell === 'bash' ? joinedLines(body) : body
       at = end
     } else if (char === (shell === 'bash' ? BACKSLASH : '`')) {
-      word += text[at + 1] ?? ''
+      if (text.slice(at, at + 2) !== LINE_JOIN) word += text[at + 1] ?? ''
       at += 2
     } else if (char === '$' && text[at + 1] === '(') {
       word += '$'
@@ -79,12 +132,13 @@ const targetAt = (text: string, from: number, shell: Shell, depth: number, found
   return [word, at]
 }
 
-// `>`, `>>`, `>|`, `&>`, `&>>`, `>& file`, `<`, `<>` at `at`; `>&1`, `>&-`, `<&` copy a descriptor: no file.
-const redirectAt = (text: string, at: number, shell: Shell, depth: number, found: Redirects): number => {
+// `>`, `>>`, `>|`, `&>`, `&>>`, `>& file`, `<`, `<>` at `at`; `>&1`, `>&-`, `<&` copy a descriptor: no file. A word
+// after `>&` is read whole, then judged a descriptor or a file.
+const redirectAt = (text: string, at: number, shell: Shell, depth: number, found: Redirects, until = ''): number => {
   if (text[at] === '<') {
     if (text[at + 1] === '&') return at + 2
     const both = text[at + 1] === '>'
-    const [word, end] = targetAt(text, at + (both ? 2 : 1), shell, depth, found)
+    const [word, end] = targetAt(text, at + (both ? 2 : 1), shell, depth, found, until)
     if (word !== '') {
       found.reads.push(word)
       if (both) found.writes.push(word)
@@ -93,14 +147,9 @@ const redirectAt = (text: string, at: number, shell: Shell, depth: number, found
   }
   let next = text[at] === '&' ? at + 2 : at + 1
   if (text[next] === '>' || text[next] === '|') next++
-  if (text[next] === '&') {
-    let after = next + 1
-    while (after < text.length && BLANK.test(text[after])) after++
-    if (DESCRIPTOR.test(text[after] ?? '')) return after + 1
-    next++
-  }
-  const [word, end] = targetAt(text, next, shell, depth, found)
-  if (word !== '') found.writes.push(word)
+  const copy = text[next] === '&'
+  const [word, end] = targetAt(text, copy ? next + 1 : next, shell, depth, found, until)
+  if (word !== '' && !(copy && DESCRIPTOR.test(word))) found.writes.push(word)
   return end
 }
 
@@ -115,9 +164,9 @@ const pastBodies = (text: string, from: number, heredocs: Heredoc[], depth: numb
       const newline = text.indexOf('\n', at)
       const lineEnd = newline < 0 ? text.length : newline
       let line = text.slice(at, lineEnd)
-      if (line.endsWith('\r')) line = line.slice(0, -1)
       if (doc.strip) line = line.replace(/^\t+/, '')
-      if (line === doc.delimiter) {
+      // Exact (bash), or CRs dropped (Git Bash): the earlier end, so no code hides in a body.
+      if (line === doc.delimiter || line.split(CR).join('') === doc.delimiter.split(CR).join('')) {
         bodyEnd = at
         after = newline < 0 ? text.length : newline + 1
         break
@@ -125,6 +174,7 @@ const pastBodies = (text: string, from: number, heredocs: Heredoc[], depth: numb
       at = newline < 0 ? text.length : newline + 1
     }
     if (doc.code) scanBash(text.slice(start, bodyEnd), 0, '', depth + 1, found)
+    else if (doc.expands) scanDouble(text.slice(start, bodyEnd), 0, depth + 1, found, '')
     at = after
   }
   return at
@@ -140,18 +190,25 @@ const scanBash = (text: string, from: number, until: string, depth: number, foun
   let parens = 0
   let expect = true // the next plain word is a command's program
   let program = ''
+  let wordStart = true // a `#` here starts a comment
   const heredocs: Heredoc[] = []
   while (at < text.length) {
     const char = text[at]
     const next = text[at + 1]
     if (char === until && (until !== ')' || parens === 0)) return at + 1
+    const startsWord = wordStart
+    // j509 FR-C1: a word starts past an unquoted blank, newline or operator (`<(`, `>(` open a word); a line
+    // continuation keeps the start; past anything else (word character, quote, escape, substitution) it is mid-word.
+    wordStart = (BASH_SEPARATOR.test(char) && !(next === '(' && (char === '<' || char === '>'))) ||
+      (startsWord && char === BACKSLASH && next === '\n')
+    const quoteAt = char === '$' ? pastJoins(text, at + 1) : -1 // j545 I2: `$\<NL>'...'` is `$'...'`
     if (char === BACKSLASH) at += 2
     else if (char === "'") at = singleClose(text, at + 1) + 1
-    else if (char === '$' && next === "'") at = ansiClose(text, at + 2) + 1
+    else if (quoteAt >= 0 && text[quoteAt] === "'") at = ansiClose(text, quoteAt + 1) + 1
     else if (char === '"') at = scanDouble(text, at + 1, depth, found)
     else if (char === '`') at = scanBash(text, at + 1, '`', depth + 1, found)
     else if ((char === '$' || char === '<' || char === '>') && next === '(') at = scanBash(text, at + 2, ')', depth + 1, found)
-    else if (char === '#' && (at === from || WORD_START.test(text[at - 1]))) {
+    else if (char === '#' && startsWord) {
       const newline = text.indexOf('\n', at)
       at = newline < 0 ? text.length : newline
     } else if (char === '\n') {
@@ -159,27 +216,34 @@ const scanBash = (text: string, from: number, until: string, depth: number, foun
       heredocs.length = 0
       expect = true
     } else if (char === '<' && next === '<') {
-      if (text[at + 2] === '<') at = targetAt(text, at + 3, 'bash', depth, found)[1] // a here-string's text
+      if (text[at + 2] === '<') at = targetAt(text, at + 3, 'bash', depth, found, until)[1] // a here-string's text
       else {
         const strip = text[at + 2] === '-'
-        const [delimiter, end] = targetAt(text, at + (strip ? 3 : 2), 'bash', depth, found)
-        if (delimiter !== '') heredocs.push({ delimiter, strip, code: SHELLS.has(program) })
+        const opener = at + (strip ? 3 : 2)
+        const [delimiter, end] = targetAt(text, opener, 'bash', depth, found, until)
+        const written = text.slice(opener, end).split(LINE_JOIN).join('') // a line continuation quotes nothing
+        const expands = !written.includes("'") && !written.includes('"') && !written.includes(BACKSLASH)
+        if (delimiter !== '') heredocs.push({ delimiter, strip, code: SHELLS.has(program), expands })
         at = end
       }
-    } else if (char === '>' || char === '<' || (char === '&' && next === '>')) at = redirectAt(text, at, 'bash', depth, found)
-    else if (char === ';' || char === '|' || char === '&') {
+    } else if (char === '>' || char === '<' || (char === '&' && next === '>')) {
+      at = redirectAt(text, at, 'bash', depth, found, until)
+    } else if (char === ';' || char === '|' || char === '&') {
       expect = true
       at++
     } else if (char === '(' || char === ')') {
       parens += char === '(' ? 1 : -1
       expect = char === '('
       at++
-    } else if (BLANK.test(char)) at++
+    } else if (BLANK.bash.test(char)) at++
     else {
+      // j545: a backslash escapes the next character, as bash reads a word (`ab\'` opens no quote; `a\<NL>` joins the
+      // line, so no heredoc body starts there)
       let end = at + 1
-      while (end < text.length && !WORD_STOP.test(text[end])) end++
+      while (end < text.length && !WORD_STOP.test(text[end])) end += text[end] === BACKSLASH ? 2 : 1
+      end = Math.min(end, text.length)
       if (expect) {
-        const word = text.slice(at, end)
+        const word = text.slice(at, end).split(LINE_JOIN).join('') // `bas\<NL>h` runs `bash`
         if (!word.includes('=')) {
           program = cmdName(word)
           expect = PREFIXES.has(program)
@@ -191,12 +255,13 @@ const scanBash = (text: string, from: number, until: string, depth: number, foun
   return at
 }
 
-// Bash `"..."` from `from`: `$(...)` and backticks are code; the index past the closing quote.
-const scanDouble = (text: string, from: number, depth: number, found: Redirects): number => {
+// Bash `"..."` from `from`: `$(...)` and backticks are code; the index past the closing quote. A heredoc body read so
+// passes `quote` '': no quote ends it.
+const scanDouble = (text: string, from: number, depth: number, found: Redirects, quote = '"'): number => {
   let at = from
   while (at < text.length) {
     const char = text[at]
-    if (char === '"') return at + 1
+    if (char === quote) return at + 1
     if (char === BACKSLASH) at += 2
     else if (char === '$' && text[at + 1] === '(') at = scanBash(text, at + 2, ')', depth + 1, found)
     else if (char === '`') at = scanBash(text, at + 1, '`', depth + 1, found)
@@ -227,7 +292,7 @@ const scanPowerShell = (text: string, from: number, until: string, depth: number
     else if (char === '<' && next === '#') {
       const close = text.indexOf('#>', at + 2)
       at = close < 0 ? text.length : close + 2
-    } else if (char === '#' && (at === from || WORD_START.test(text[at - 1]))) {
+    } else if (char === '#' && (at === from || PS_WORD_START.test(text[at - 1]))) {
       const newline = text.indexOf('\n', at)
       at = newline < 0 ? text.length : newline
     } else if (char === '(' || char === ')') {
@@ -252,10 +317,96 @@ const scanPsDouble = (text: string, from: number, depth: number, found: Redirect
   return text.length
 }
 
+// ---- cmd.exe's script (`cmd /c ...`; j509 G2), as probed on cmd.exe: `"` toggles a quote (dropped, its text kept);
+// `^` outside one keeps the next character as written (`priv^acy.json` opens `privacy.json`); bash's `\` and `'` are
+// plain there. A redirect (`>`, `>>`, `<`; `>&`/`<&` + all digits: a handle) takes the file after the blanks before
+// it (space, tab, `,`, `;`, `=`, VT), to one of them or `&|<>`; `(` is part of the name, `)` ends it in a block.
+
+const CMD_BLANK = /[ \t,;=\v]/
+const CMD_TARGET_END = /[ \t,;=\v\n&|<>]/
+const CMD_HANDLE = /^\d+$/
+const CMD_SPLITS = /[\s)]+/ // the file also judged split at any JS blank and at `)`: fail closed
+
+// A cmd word from `from` to an unquoted character `ends` holds; the index past it.
+const cmdWordAt = (text: string, from: number, ends: RegExp): [string, number] => {
+  let at = from
+  let word = ''
+  let quoted = false
+  for (; at < text.length; at++) {
+    const char = text[at]
+    if (char === '"') quoted = !quoted
+    else if (quoted) word += char
+    else if (char === '^') word += text[++at] ?? ''
+    else if (ends.test(char)) break
+    else word += char
+  }
+  return [word, at]
+}
+
+// The redirect file at `at` (a `>` or `<`); the index past it.
+const cmdRedirectAt = (text: string, at: number, found: Redirects): number => {
+  let next = at + 1
+  if (text[at] === '>' && text[next] === '>') next++
+  const copy = text[next] === '&'
+  if (copy) next++
+  while (next < text.length && CMD_BLANK.test(text[next])) next++
+  const [word, end] = cmdWordAt(text, next, CMD_TARGET_END)
+  if (word !== '' && !(copy && CMD_HANDLE.test(word))) {
+    const parts = word.split(CMD_SPLITS).filter(part => part !== '' && part !== word)
+    const list = text[at] === '>' ? found.writes : found.reads
+    list.push(word, ...parts)
+  }
+  return end
+}
+
+const scanCmd = (text: string, found: Redirects): void => {
+  let quoted = false
+  let at = 0
+  while (at < text.length) {
+    const char = text[at]
+    if (!quoted && (char === '>' || char === '<')) at = cmdRedirectAt(text, at, found)
+    else {
+      if (char === '"') quoted = !quoted
+      at += !quoted && char === '^' ? 2 : 1
+    }
+  }
+}
+
+// A cmd script's commands (split at `&`, `|`, a line end), each its words as cmd hands them on (quotes dropped, `^`
+// applied; privatepaths judges them). Read twice, fail closed: by cmd's rules, and with every `^` and `"` dropped (a
+// caret inside quotes, a program's own quoting).
+const CMD_WORD_END = /[\s&|<>]/
+export const cmdCommands = (text: string): string[][] => {
+  const commands: string[][] = []
+  for (const script of [text, text.replace(/[\^"]/g, '')]) {
+    let words: string[] = []
+    let at = 0
+    while (at < script.length) {
+      const char = script[at]
+      if (char === '&' || char === '|' || char === '\n') {
+        if (words.length > 0) commands.push(words)
+        words = []
+        at++
+      } else if (CMD_WORD_END.test(char)) at++
+      else {
+        const [word, end] = cmdWordAt(script, at, CMD_WORD_END)
+        if (word !== '') words.push(word)
+        at = end
+      }
+    }
+    if (words.length > 0) commands.push(words)
+  }
+  return commands
+}
+
 // Adds the redirect files of `text`, read as `shell`, to `found`.
-export const scanScript = (text: string, shell: Shell, found: Redirects): void => {
-  if (shell === 'bash') scanBash(text, 0, '', 0, found)
-  else scanPowerShell(text, 0, '', 0, found)
+// Bash read twice when the text holds a CR: as Linux bash (a word character) and as Git Bash (every CR dropped first).
+// A cmd script is read by cmd's rules and as bash (shell.ts's reading of it): either one's files.
+export const scanScript = (text: string, shell: ScriptShell, found: Redirects): void => {
+  if (shell === 'powershell') return void scanPowerShell(text, 0, '', 0, found)
+  if (shell === 'cmd') scanCmd(text, found)
+  scanBash(text, 0, '', 0, found)
+  if (text.includes(CR)) scanBash(text.split(CR).join(''), 0, '', 0, found)
 }
 
 export const redirectTargets = (text: string, shell: Shell = 'bash'): Redirects => {
@@ -283,7 +434,7 @@ const decoded = (base64: string): string => {
   }
 }
 
-export const scriptOf = (cmd: Command): { text: string; shell: Shell } | null => {
+export const scriptOf = (cmd: Command): { text: string; shell: ScriptShell } | null => {
   const { argv } = cmd
   const name = cmdName(argv[0] ?? '')
   if (SH.has(name)) {
@@ -292,7 +443,7 @@ export const scriptOf = (cmd: Command): { text: string; shell: Shell } | null =>
   }
   if (name === 'cmd') {
     const flag = argv.findIndex((arg, at) => at > 0 && CMD_SCRIPT.test(arg))
-    return flag > 0 ? { text: argv.slice(flag + 1).join(' '), shell: 'bash' } : null
+    return flag > 0 ? { text: argv.slice(flag + 1).join(' '), shell: 'cmd' } : null
   }
   if (name === 'eval' && cmd.shell === 'bash') return { text: argv.slice(1).join(' '), shell: 'bash' }
   if (name === 'powershell' || name === 'pwsh') {

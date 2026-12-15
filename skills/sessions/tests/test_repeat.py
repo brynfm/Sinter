@@ -2,6 +2,8 @@
 the existing job); a similar-titled new work job is filed and flagged a possible repeat (a link row), the sender is
 told, the receiver sees it and clears it with `job jN --not-repeat`. Nothing merges or closes by itself. Temp project
 only."""
+import sqlite3
+
 import pytest
 
 import sessions
@@ -243,6 +245,17 @@ def test_not_repeat_refused_for_non_owner(crewed):
         repeat.clear_repeat(conn, 2, STAMP, key(crewed, SID_B))  # the function holds the owner rule itself
     assert [row['kind'] for row in links_of(crewed)] == ['possible_repeat']
     assert history_of(crewed, 2) == [('intake', 'command', 'new')]
+
+
+def test_not_repeat_history_error_is_the_stores(crewed, monkeypatch):
+    # Ledger M-T6-8: the history write's sqlite error comes out classified, as its neighbours' (not a raw traceback)
+    flagged(crewed)
+
+    def read_only(*_):
+        raise sqlite3.OperationalError('attempt to write a readonly database')
+    monkeypatch.setattr(store, '_history', read_only)
+    with sessions._writing(project(crewed)) as conn, pytest.raises(store.StoreReadOnly):
+        repeat.clear_repeat(conn, 2, STAMP, key(crewed, SID_A))
 
 
 def test_flag_never_merges_or_closes(crewed):

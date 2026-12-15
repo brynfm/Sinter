@@ -7,6 +7,7 @@ from datetime import timedelta
 import pytest
 
 import sessions
+import sessions_notes
 import sessions_notes_store as notes_store
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated, coordinator_file, crew, jsonl,
                      me, project, put_file, store, title, write_transcript)
@@ -287,6 +288,90 @@ def test_board_lists_refused_24h_and_marks_resent(crewed):
     assert not any('Too old' in line for line in lines)
     assert board_json(crewed, by=GUNS)['refused'] == []  # the coordinator's only
     assert not any(line.startswith('refused: ') for line in board_text(crewed, by=GUNS).splitlines())
+
+
+def test_a_long_refused_line_is_cut_in_its_title_keeping_time_and_resent(crewed):
+    # RR-1: the board cuts each line at BOARD_LINE_MAX; time and `resent` lead the line, so only the title is cut
+    title = 'Fit the gun ' + 'and the scope ' * 20
+    with pytest.raises(Refusal):
+        queue(crewed, 'ships', title, text='Box reflex.')
+    queue(crewed, 'ships', title, text='Box reflex.', work=True)
+    line = next(line for line in board_text(crewed).splitlines() if line.startswith('refused: '))
+    assert line.startswith(f'refused: {_clock(_stamp(NOW))} resent | guns -> ships: Fit the gun')
+    assert len(line) <= sessions.BOARD_LINE_MAX and title.strip() not in line
+
+
+def test_note_read_by_its_owner_prints_read_not_unread(crewed, capsys):
+    # M-T7-3: the facts line shows the state after this call marked it read
+    queue(crewed, 'ships', 'The build is green', text='All tests pass.', note=True)
+    capsys.readouterr()
+    assert note(crewed, 1) == 0
+    facts = capsys.readouterr().out.splitlines()[1]
+    assert facts == f'  filed {NOW.date()}; read {NOW.date()}'
+    capsys.readouterr()
+    assert note(crewed, 1, by=GUNS) == 0 and 'unread' not in capsys.readouterr().out
+
+
+def test_a_closed_coordinator_raises_no_notes_need(tmp_path):
+    # M-T7-1: the coordinator's own closed row is never a session the coordinator reads notes for
+    crew(tmp_path)
+    coordinated(tmp_path)
+    closed_ui(tmp_path)
+    coordinator_file(tmp_path, SID_D, 999, START + 999)  # UI holds the role, not running
+    put_note(tmp_path, SID_D, 'For the coordinator', NOW - timedelta(days=2))
+    assert closed_needs(tmp_path) == []
+
+
+FORMER = '7d0c5b1e-2a3f-4b6c-9d8e-0f1a2b3c4d5e'  # UI's id before a /clear
+
+
+def closed_needs(root, by=GUNS):
+    environment = env(root, by)
+    caller = sessions.find_caller(root, environment)
+    directory = sessions.build_directory(root, environment, NOW, alive, caller=caller)
+    return sessions_notes.closed_note_needs(caller.root, directory, sessions.load_session_files(caller.root), NOW)
+
+
+def test_closed_session_notes_under_a_former_id_count(crewed):
+    # M-T7-7: a note filed under the id a closed session had before a /clear is its note
+    write_transcript(crewed, SID_D, jsonl(title(SID_D, 'UI')))
+    put_file(crewed, SID_D, 'UI.', formerIds=[FORMER])
+    put_note(crewed, FORMER, 'Before the clear', NOW - timedelta(days=2))
+    assert next(item for item in board_json(crewed)['closedBars'] if item['id'] == SID_D)['notesUnread'] == 1
+    assert [need['text'] for need in closed_needs(crewed)] == [
+        'notes: UI (closed) 1 unread: sessions.py notes --for UI']
+
+
+def test_closed_notes_need_signature_changes_with_a_new_note(crewed):
+    # M-T7-7: the mod wakes once per change: a new unread note changes the need's key
+    closed_ui(crewed)
+    put_note(crewed, SID_D, 'Old one', NOW - timedelta(days=2))
+    assert [need['sig'] for need in closed_needs(crewed)] == [f'notes:{SID_D}:n1']
+    put_note(crewed, SID_D, 'Another', NOW - timedelta(hours=1))
+    assert [need['sig'] for need in closed_needs(crewed)] == [f'notes:{SID_D}:n1,n2']
+
+
+def test_board_of_a_no_session_caller_lists_refused_rows(crewed):
+    # M-T7-7: the user's terminal (no session in the env) sees the refused rows, as the coordinator does
+    with pytest.raises(Refusal):
+        queue(crewed, 'ships', 'Paint the hull', text='Grey.')
+    user = {'CLAUDE_CONFIG_DIR': str(crewed)}
+    caller = sessions.find_caller(crewed, user)
+    directory = sessions.build_directory(crewed, user, NOW, alive, caller=caller)
+    files = sessions.load_session_files(caller.root)
+    assert sessions.board_data(crewed, caller, directory, files, NOW, alive)['refused'] == [
+        {'sender': 'guns', 'target': 'ships', 'title': 'Paint the hull', 'at': _stamp(NOW), 'resent': False}]
+    assert f'refused: {_clock(_stamp(NOW))} | guns -> ships: Paint the hull' in sessions.format_board(
+        crewed, caller, directory, files, NOW, alive).splitlines()
+
+
+def test_an_old_closed_session_shows_its_unread_notes_on_the_text_board(crewed):
+    # M-T7-6: every closed session with unread notes gets its line, as the JSON's closedBars: the old ones too
+    put_file(crewed, SID_D, 'UI.', name='UI')  # no transcript, quiet past NOT_RUNNING_DAYS: old
+    put_note(crewed, SID_D, 'For UI', NOW - timedelta(days=2))
+    assert next(item for item in board_json(crewed)['closedBars'] if item['id'] == SID_D)['notesUnread'] == 1
+    lines = board_text(crewed).splitlines()
+    assert 'UI: closed' in lines and lines[lines.index('UI: closed') + 1] == '  1 unread notes'
 
 
 def test_the_command_line_takes_notes_and_note(tmp_path, monkeypatch):

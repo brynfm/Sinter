@@ -117,6 +117,42 @@ def test_g11_allows_a_plain_read_from_inside_the_state_folder(platform, home):
     assert judged('jq . models.json', home, platform, STATE_CWD) is None
 
 
+# j509 review F5: a pure wildcard unit (`*`, a brace or extglob group read as `*`) counted as the state name, `pi` and
+# `models.json` at once. pibudget.test.ts F5_RUNS / F5_REFUSED, verbatim; `@` is Bash's extglob here, a backslash
+# only in the review's line.
+F5_REVIEW_LINE = ('grep -n "R17@|R18" docs/2026-12-05-workspace-profiles-s1-plan.md | head -8; '
+                  'grep -rn -i "@*@*/@.claude/privacy.json" docs/ --include=*.md | grep -v "plan.md" | head -8'
+                  ).replace('@', chr(92))
+F5_RUNS = [
+    'mkdir -p src/{a,b}/{c,d}',
+    'mkdir -p src/{a,b}/{c,{d,e}}',
+    'cp x src/*/*',
+    F5_REVIEW_LINE,
+    'cp x src/@(a|b)/@(c|d)',
+]
+F5_REFUSED = [
+    'cp x */*/*',
+    'cp x ~/.local/state/*/*/models.json',
+    'cp x ~/.local/state/sinter/pi/*',
+    'cp x {sinter,x}/pi/models.json',
+    'cp x sinter/{pi/models.json,x}',
+    "python -c \"open(os.path.join(x,'sinter','pi','models.json'),'w')\"",  # a join's commas, no space
+    'cp x ~/.local/state/@(sinter|x)/pi/models.json',
+    'cp x ~/.local/state/sinter/pi/@(models.json|x)',
+]
+
+
+@pytest.mark.parametrize('command', F5_RUNS)
+def test_g11_j509_f5_a_wildcard_unit_stands_for_one_name(command):
+    assert guard.requests_line_refusal(command, 'C:/Work/App') is None
+
+
+@pytest.mark.parametrize('command', F5_REFUSED)
+def test_g11_j509_f5_a_wildcard_beside_the_state_folder_or_the_file_is_refused(command):
+    said = guard.requests_line_refusal(command, 'C:/Work/App') or ''
+    assert 'guard G11' in said and 'Pi budget file' in said, said
+
+
 # Growth ratio: tests/growth.py.
 CRAFTED = [
     pytest.param(lambda size: 'cp x ' + times('sinter/pi/', 20000 * size), id='sinter-pi-run'),
@@ -169,3 +205,34 @@ def test_g11_pi_budget_file_texts_are_the_mods():
     source = (ROOT / 'mods' / 'guard' / 'hooks' / 'requests.ts').read_text(encoding='utf-8')
     for text in (guard.BUDGET_FILE_LINE_TEXT, guard.PI_CAP_TAIL):
         assert f'"{text}"' in source, text
+
+
+# j509 final review FR-I3: Git Bash makes `\\` a `\` and `\d` a `d`: a third reading as bash unescapes the line.
+# pibudget.test.ts FR_I3_REFUSED, verbatim; `@` = a backslash.
+FR_I3_REFUSED = [
+    'cp x sinter@@pi/mo@dels.json',
+    'cp x sinter@@pi@@mo@dels.json',
+    "cp x 'sinter@pi'/mo@dels.json",
+    'cp x "sinter@@pi"/mo@dels.json',
+    'cp x "sinter@@pi@@mo"@dels.json',
+    'cp x sinter@pi@models.json',
+    'cp x sinter/pi/mod@els.json',
+]
+
+
+@pytest.mark.parametrize('command', FR_I3_REFUSED)
+def test_g11_j509_fr_i3_the_line_as_bash_unescapes_it(command):
+    said = guard.requests_line_refusal(command.replace('@', chr(92)), 'C:/Work/App') or ''
+    assert 'guard G11' in said and 'Pi budget file' in said, said
+
+
+# j509 FR-I3 follow-up (pibudget.test.ts, raw CRs): Git Bash drops every raw CR before it reads a line; the bash reading
+# drops them before it unescapes. `$'\r'` is decoded after the drop: a real CR, a blank to the reader.
+CR = chr(13)
+
+
+@pytest.mark.parametrize('command', [f'cp x sinter/pi/mo{CR}dels.json', "cp x sinter/pi/x$'@r'models.json"],
+                         ids=['raw-cr-dropped', 'ansi-c-cr-decoded'])
+def test_g11_j509_raw_crs_in_the_bash_reading(command):
+    said = guard.requests_line_refusal(command.replace('@', chr(92)), 'C:/Work/App') or ''
+    assert 'guard G11' in said and 'Pi budget file' in said, said

@@ -3,7 +3,7 @@
   "displayName": "Sinter",
   "description": "Choose Sinter in the Activity Bar to open your workspace, chats, jobs and project themes. Includes the session board and seven VS Code colour themes.",
   "publisher": "sinter",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "private": true,
   "license": "Apache-2.0",
   "icon": "resources/necks.png",
@@ -11,7 +11,7 @@
   "categories": ["Themes", "Other"],
   "main": "./main.js",
   "extensionKind": ["workspace", "ui"],
-  "activationEvents": ["onView:claudeBoard.view", "onView:sinter.sessions", "onStartupFinished"],
+  "activationEvents": ["onView:claudeBoard.view", "onView:sinter.sessions", "onWebviewPanel:sinter.board", "onStartupFinished"],
   "contributes": {
     "themes": [
       { "label": "Sinter", "uiTheme": "vs-dark", "path": "./themes/sinter-color-theme.json" },
@@ -42,10 +42,9 @@
       { "command": "sinter.workspace.open", "title": "Open Workspace", "category": "Sinter", "icon": "$(layout)" },
       { "command": "sinter.workspace.continue", "title": "Continue a Role", "category": "Sinter", "icon": "$(book)" },
       { "command": "sinter.workspace.claude", "title": "Show Claude Sessions", "category": "Sinter", "icon": "$(comment-discussion)" },
-      { "command": "sinter.workspace.codex", "title": "Show Codex Sidebar", "category": "Sinter", "icon": "$(comment-discussion)" },
       { "command": "sinter.workspace.project", "title": "New Project", "category": "Sinter", "icon": "$(new-folder)" },
-      { "command": "sinter.workspace.new", "title": "New Terminal Chat", "category": "Sinter", "icon": "$(add)" },
-      { "command": "sinter.workspace.resume", "title": "Resume in Terminal…", "category": "Sinter", "icon": "$(history)" },
+      { "command": "sinter.workspace.new", "title": "Start a Chat in a Terminal", "category": "Sinter", "icon": "$(add)" },
+      { "command": "sinter.workspace.resume", "title": "Continue a Past Chat in a Terminal…", "category": "Sinter", "icon": "$(history)" },
       { "command": "sinter.workspace.board", "title": "Open Terminal Board", "category": "Sinter", "icon": "$(terminal)" },
       { "command": "sinter.workspace.gallery", "title": "View or Compare Images", "category": "Sinter", "icon": "$(file-media)" },
       { "command": "sinter.workspace.connections", "title": "Open Connections", "category": "Sinter", "icon": "$(plug)" },
@@ -72,7 +71,11 @@
         "title": "Open the Sinter guide in the browser",
         "category": "Session board",
         "icon": "$(book)"
-      }
+      },
+      { "command": "claudeBoard.openInEditor", "title": "Open Board in Editor Tab", "category": "Sinter", "icon": "$(open-preview)" },
+      { "command": "sinter.board.move", "title": "Move Board…", "category": "Sinter" },
+      { "command": "sinter.sessions.move", "title": "Move Chats and Roles…", "category": "Sinter" },
+      { "command": "sinter.views.reset", "title": "Reset Sinter View Places", "category": "Sinter" }
     ],
     "menus": {
       "view/item/context": [
@@ -93,6 +96,7 @@
         { "command": "sinter.workspace.resume", "when": "view == sinter.sessions" },
         { "command": "sinter.workspace.board", "when": "view == sinter.sessions" },
         { "command": "sinter.workspace.open", "when": "view == claudeBoard.view && isWindows && isWorkspaceTrusted && !remoteName && workspaceFolderCount == 1 && !virtualWorkspace", "group": "navigation@1" },
+        { "command": "claudeBoard.openInEditor", "when": "view == claudeBoard.view", "group": "navigation" },
         { "command": "claudeBoard.openInBrowser", "when": "view == claudeBoard.view", "group": "navigation" },
         { "command": "claudeBoard.openRoadmap", "when": "view == claudeBoard.view", "group": "navigation" },
         { "command": "claudeBoard.openGuide", "when": "view == claudeBoard.view", "group": "navigation" }
@@ -101,7 +105,6 @@
         { "command": "sinter.workspace.open", "when": "isWindows && isWorkspaceTrusted && !remoteName && workspaceFolderCount == 1 && !virtualWorkspace" },
         { "command": "sinter.workspace.continue", "when": "isWindows && isWorkspaceTrusted && !remoteName && workspaceFolderCount == 1 && !virtualWorkspace" },
         { "command": "sinter.workspace.claude", "when": "isWindows && isWorkspaceTrusted && !remoteName && workspaceFolderCount == 1 && !virtualWorkspace" },
-        { "command": "sinter.workspace.codex", "when": "isWindows && isWorkspaceTrusted && !remoteName && workspaceFolderCount == 1 && !virtualWorkspace" },
         { "command": "sinter.workspace.new", "when": "isWindows && isWorkspaceTrusted && !remoteName && workspaceFolderCount == 1 && !virtualWorkspace" },
         { "command": "sinter.workspace.resume", "when": "isWindows && isWorkspaceTrusted && !remoteName && workspaceFolderCount == 1 && !virtualWorkspace" },
         { "command": "sinter.workspace.find", "when": "isWindows && isWorkspaceTrusted && !remoteName && workspaceFolderCount == 1 && !virtualWorkspace" },
@@ -116,7 +119,11 @@
         { "command": "sinter.workspace.rename", "when": "false" },
         { "command": "claudeBoard.openInBrowser", "when": "!sinter.boardElsewhere" },
         { "command": "claudeBoard.openRoadmap", "when": "!sinter.boardElsewhere" },
-        { "command": "claudeBoard.openGuide" }
+        { "command": "claudeBoard.openGuide" },
+        { "command": "claudeBoard.openInEditor", "when": "!sinter.boardElsewhere" },
+        { "command": "sinter.board.move", "when": "!sinter.boardElsewhere" },
+        { "command": "sinter.sessions.move", "when": "isWindows && isWorkspaceTrusted && !remoteName && workspaceFolderCount == 1 && !virtualWorkspace" },
+        { "command": "sinter.views.reset" }
       ]
     },
     "configuration": {

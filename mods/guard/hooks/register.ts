@@ -11,7 +11,8 @@ import { registerCap } from './cap.ts'
 import { registerWorktrees } from './worktrees.ts'
 import { registerLeftovers } from './leftovers.ts'
 import { commandOf, crashStreaks, shellCatch } from './crash.ts'
-import { guardPathsFile, guardPathsOf, judgePrivatePaths, type Listing } from './privatepaths.ts'
+import { configDirOf, guardListOf, guardPathsFile, judgePrivatePaths, type GuardPaths, type Listing } from './privatepaths.ts'
+import { judgePrivateWrite } from './privatewrites.ts'
 
 const LOG_LINES = 50
 const streaks = crashStreaks()
@@ -71,47 +72,58 @@ const listing = async ($: EngineInterface, folder: string): Promise<Listing> => 
   }
 }
 
-// G12 (privatepaths.ts, Ruling F8): the list sessions.py writes at `<CLAUDE_CONFIG_DIR or ~/.claude>/sinter/
-// guard-paths.json`. None or unreadable: off (`sessions.py check` says so); no JSON object: off, logged once per text
-// (fix 1, M7: the log keeps LOG_LINES). A wildcard that could meet a mark: its folders listed, judged again. macOS
-// folds case (fix 1, M6). A throw in the judgement itself reaches verdict's CRASH.
-let malformedLogged = ''
-const privateVerdict = async ($: EngineInterface, cwd: string | null, where: string | undefined, command: string, shell: Shell) => {
-  const file = guardPathsFile(await $.env.get('CLAUDE_CONFIG_DIR').catch(() => undefined), where)
-  if (file === null) return null
-  let text: string
-  try {
-    text = await $.fs.read(file)
-  } catch {
-    return null
-  }
-  const paths = guardPathsOf(text)
-  if (paths === null) {
-    if (malformedLogged !== `${file}\n${text}`) {
-      malformedLogged = `${file}\n${text}`
-      await log($, command, `guard G12: ${file} holds no JSON object; G12 off`)
+// G12's list (privatepaths.ts, Ruling F8): `<CLAUDE_CONFIG_DIR or ~/.claude>/sinter/guard-paths.json`, sessions.py
+// writes it; paths null: off. Review F3: off (missing, unreadable, no JSON object) or a field no array (read as empty)
+// is logged once per session (`noted`: the lines logged; fix 1, M7: the log keeps LOG_LINES).
+const guardList = async (
+  $: EngineInterface,
+  where: string | undefined,
+  noted: Set<string>,
+  command: string,
+): Promise<{ config: string | null; paths: GuardPaths | null }> => {
+  const configEnv = await $.env.get('CLAUDE_CONFIG_DIR').catch(() => undefined)
+  const file = guardPathsFile(configEnv, where)
+  const note = async (problem: string): Promise<null> => {
+    const line = `guard G12: ${file} ${problem}`
+    if (!noted.has(line)) {
+      noted.add(line)
+      await log($, command, line)
     }
     return null
   }
-  if (paths.marked.length + paths.writeProtected.length === 0) return null
+  const config = configDirOf(configEnv, where)
+  if (file === null) return { config, paths: null } // no home: no log either
+  const text = await $.fs.read(file).catch(() => null)
+  if (typeof text !== 'string') return { config, paths: await note('missing or unreadable; G12 off') }
+  const list = guardListOf(text)
+  if (list === null) return { config, paths: await note('holds no JSON object; G12 off') }
+  if (list.odd.length > 0) await note(`${list.odd.map(name => `${name} is not an array`).join(', ')}; read as empty`)
+  return { config, paths: list.paths }
+}
+
+// G12 for the shell (privatepaths.ts). A wildcard that could meet a mark: its folders listed, judged again. macOS
+// folds case (fix 1, M6). A throw in the judgement itself reaches verdict's CRASH.
+const privateVerdict = async ($: EngineInterface, cwd: string | null, where: string | undefined, command: string, shell: Shell, noted: Set<string>) => {
+  const { config, paths } = await guardList($, where, noted, command)
+  if (paths === null || paths.marked.length + paths.writeProtected.length === 0) return null
   const at = (raw: string | null | undefined) => (raw ? (absolute(raw) ?? undefined) : undefined)
   const parsed = parse(command, shell, { cwd: at(cwd) ?? null, home: at(where) })
   const fold = (await $.session.info().catch(() => undefined))?.platform === 'macos'
-  const first = judgePrivatePaths(parsed, command, paths, { shell, fold })
+  const first = judgePrivatePaths(parsed, command, paths, { shell, fold, config })
   if (first === null || typeof first === 'string') return first
   const listings = new Map<string, Listing>()
   for (const folder of first.list) listings.set(folder, await listing($, folder))
-  return judgePrivatePaths(parsed, command, paths, { shell, fold, listings })
+  return judgePrivatePaths(parsed, command, paths, { shell, fold, config, listings })
 }
 
 // Each disk piece fails open on its own (command.ts): no directory or no disk turns the git rules off, never the
 // python rule. A throw anywhere else is a bug in the check: CRASH, and the dispatch refuses the command (crash.ts).
-const verdict = async ($: EngineInterface, command: string, shell: Shell): Promise<string | null | typeof CRASH> => {
+const verdict = async ($: EngineInterface, command: string, shell: Shell, noted: Set<string>): Promise<string | null | typeof CRASH> => {
   try {
     const cwd = await sessionCwd($, command)
     const where = await rawHome($).catch(() => undefined)
     const judged = await judgeCommand(guardFs($), cwd, where, command, shell, error => log($, command, error))
-    return judged ?? (await privateVerdict($, cwd, where, command, shell))
+    return judged ?? (await privateVerdict($, cwd, where, command, shell, noted))
   } catch (error) {
     await log($, command, error)
     return CRASH
@@ -150,6 +162,19 @@ const writeVerdict = async ($: EngineInterface, path: string): Promise<string | 
   }
 }
 
+// G12 for the file tools (privatewrites.ts, review F2): the guard list's own file refused whatever the list holds; its
+// writeProtected entries when it reads. Fails open on any other error.
+const privateWriteVerdict = async ($: EngineInterface, path: string, noted: Set<string>): Promise<string | null> => {
+  try {
+    const where = await rawHome($).catch(() => undefined)
+    const { paths } = await guardList($, where, noted, path)
+    const fold = (await $.session.info().catch(() => undefined))?.platform === 'macos'
+    return judgePrivateWrite(path, await $.session.cwd().catch(() => null), where, paths, fold)
+  } catch {
+    return null
+  }
+}
+
 // G9's file form (command.ts judgeFileText, as Pi's write and edit): the texts a file tool puts in a file; one not a
 // string is skipped. Fails open on any error, the folder's read too (logged): a guard error never blocks a write.
 const fileVerdict = async ($: EngineInterface, filePath: unknown, texts: unknown[]): Promise<string | null> => {
@@ -170,6 +195,7 @@ export const register: Register = (on, options) => {
   registerCap(on, typeof options.agentContextCap === 'number' ? options.agentContextCap : 0)
   registerWorktrees(on)
   registerLeftovers(on)
+  const noted = new Set<string>() // G12's list problems logged this session (guardList)
 
   on('tool.call', { tool: 'Glob' }, async ($, e, next) => {
     const deny = await walkVerdict($, 'Glob', e.path, e.pattern)
@@ -185,7 +211,8 @@ export const register: Register = (on, options) => {
     on('tool.call', { tool }, async ($, e, next) => {
       const fields = e as Record<string, unknown>
       const path = fields[key]
-      const deny = (typeof path === 'string' ? await writeVerdict($, path) : null) ?? (await fileVerdict($, path, texts(fields)))
+      const written = typeof path === 'string' ? ((await writeVerdict($, path)) ?? (await privateWriteVerdict($, path, noted))) : null
+      const deny = written ?? (await fileVerdict($, path, texts(fields)))
       return deny ? { deny } : next(e)
     }).catch(($, e, next) => next(e))
   }
@@ -200,7 +227,7 @@ export const register: Register = (on, options) => {
       const certain = shells.filter(shell => !parse(command, shell, { cwd: null }).uncertain)
       // j112: one failed reading makes the whole dispatch a failure; only a dispatch judged whole ends the streak.
       for (const shell of certain.length > 0 ? certain : shells) {
-        const deny = await verdict($, command, shell)
+        const deny = await verdict($, command, shell, noted)
         if (deny === CRASH) {
           const refusal = streaks(tool).failed(command)
           return refusal ? { deny: refusal } : next(e)

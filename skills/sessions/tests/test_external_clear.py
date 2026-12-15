@@ -406,7 +406,7 @@ def test_a_new_coordinator_lists_cleared_rows_for_their_owner_again(crewed):
 def test_the_coordinators_queue_list_marks_outside_work(crewed, capsys):
     number = cleared(crewed)
     capsys.readouterr()
-    assert sessions.run_queue(crewed, me(crewed, sid=SID_C, pid=102), NOW, 'guns', state_of=alive, work=True) == 0
+    assert sessions.run_queue(crewed, me(crewed, sid=SID_C, pid=102), NOW, 'guns', state_of=alive) == 0
     assert capsys.readouterr().out == f'guns:{NL}  j{number}  Fix the gun  (from outside {NAME}, unverified)' + NL
 
 

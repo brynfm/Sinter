@@ -145,6 +145,15 @@ const vscode = {
     },
     setStatusBarMessage: text => { fake.status.push(text); return { dispose() {} } },
     registerWebviewViewProvider: (id, provider) => { fake.providers.set(id, provider); return { dispose() {} } },
+    createWebviewPanel: (viewType, title, column, options) => {
+      const made = Object.assign(makePanel(), { viewType, title, column, options }) // the counters stay live
+      fake.panels.push(made)
+      return made.view
+    },
+    registerWebviewPanelSerializer: (viewType, serializer) => {
+      fake.serializers.set(viewType, serializer)
+      return { dispose() {} }
+    },
     showInformationMessage: text => { fake.told.push(text); return Promise.resolve() },
     showWarningMessage: text => { fake.warnings.push(text); return Promise.resolve() },
     get terminals() { return fake.terminals },
@@ -199,6 +208,7 @@ const vscode = {
           isActive: fake.claudeCode.isActive } : undefined),
     onDidChange: f => { fake.extensionsChanged = f; return { dispose() {} } },
   },
+  ViewColumn: { Active: -1 },
   env: {
     openExternal: target => { fake.opened.push(target.fsPath); return Promise.resolve(true) },
     get remoteName() { return fake.remoteName },
@@ -227,7 +237,7 @@ const makeContext = (globalState = memento(), workspaceState = memento()) => ({ 
 const makeView = () => {
   const posted = []
   let onMessage = () => {}
-  let onDispose = () => {}
+  const onDispose = [] // every listener, as VS Code keeps them (the board tab and the board both listen)
   const view = {
     webview: {
       html: '',
@@ -237,9 +247,17 @@ const makeView = () => {
       postMessage: m => { posted.push(m); return Promise.resolve(true) },
       onDidReceiveMessage: f => { onMessage = f; return { dispose() {} } },
     },
-    onDidDispose: f => { onDispose = f; return { dispose() {} } },
+    onDidDispose: f => { onDispose.push(f); return { dispose() {} } },
   }
-  return { view, posted, say: m => onMessage(m), close: () => onDispose() }
+  return { view, posted, say: m => onMessage(m), close: () => { for (const f of onDispose) f() } }
+}
+
+// A webview panel as VS Code hands one over (j528: the board's editor tab).
+const makePanel = () => {
+  const made = { ...makeView(), revealed: 0, disposed: 0 }
+  made.view.reveal = () => { made.revealed++ }
+  made.view.dispose = () => { made.disposed++; made.close() }
+  return made
 }
 
 const DATA = { board: { projectName: 'Acme', sessions: [] }, error: null, mod: { writtenAt: '2026-10-13T20:00:00.000Z' } }
@@ -255,6 +273,8 @@ beforeEach(() => {
   fake.roots = [root]
   fake.providers.clear()
   fake.commands.clear()
+  fake.panels = []
+  fake.serializers = new Map()
   fake.opened = []
   fake.told = []
   fake.tabs = []
@@ -433,6 +453,102 @@ test('the browser button opens the index page; with no board it says why', () =>
   open()
   fake.commands.get('claudeBoard.openInBrowser')()
   assert.deepEqual(fake.opened, [path.join(dashboard(), 'index.html')])
+})
+
+// j528: the board page in an editor tab, a second host of the side bar view's page and handler.
+const openTab = () => fake.commands.get('claudeBoard.openInEditor')()
+
+test('the board opens in an editor tab with the side bar view page; a second open brings that tab forward', () => {
+  writeBoard()
+  openTab()
+  assert.equal(fake.panels.length, 1)
+  const tab = fake.panels[0]
+  assert.deepEqual([tab.viewType, tab.title, tab.column, tab.options.retainContextWhenHidden],
+    ['sinter.board', 'Sinter · Board', -1, true])
+  assert.equal(tab.view.webview.options.enableScripts, true)
+  assert.equal(tab.view.webview.options.localResourceRoots[0].fsPath, dashboard())
+  assert.ok(tab.view.webview.html.includes('src="https://webview/app.js"'))
+  assert.ok(tab.view.iconPath.light.fsPath.endsWith(path.join('resources', 'necks-light.svg')))
+  assert.ok(tab.view.iconPath.dark.fsPath.endsWith(path.join('resources', 'necks-dark.svg')))
+  for (const icon of Object.values(tab.view.iconPath)) assert.ok(fs.existsSync(icon.fsPath), icon.fsPath)
+  openTab()
+  assert.equal(fake.panels.length, 1)
+  assert.equal(tab.revealed, 1)
+})
+
+test('a board tab restored after a window reload is adopted: painted, hears posts, and a later open reveals it', async () => {
+  writeBoard()
+  const restored = makePanel()
+  await fake.serializers.get('sinter.board').deserializeWebviewPanel(restored.view, undefined)
+  assert.equal(restored.view.webview.options.enableScripts, true)
+  assert.ok(restored.view.webview.html.includes('src="https://webview/app.js"'))
+  assert.ok(restored.view.iconPath.dark.fsPath.endsWith(path.join('resources', 'necks-dark.svg')))
+  restored.say({ type: 'ready' })
+  assert.ok(restored.posted.some(m => m.type === 'board'))
+  openTab()
+  assert.equal(fake.panels.length, 0)
+  assert.equal(restored.revealed, 1)
+})
+
+test('the board tab stays open when the extension stops: a reload must still find it to save and restore', () => {
+  writeBoard()
+  openTab()
+  for (const s of context.subscriptions) s.dispose()
+  assert.equal(fake.panels[0].disposed, 0)
+})
+
+test('a restored tab while one is live is closed; a later open brings the live one forward', async () => {
+  writeBoard()
+  openTab()
+  const restored = makePanel()
+  await fake.serializers.get('sinter.board').deserializeWebviewPanel(restored.view, undefined)
+  assert.equal(restored.disposed, 1)
+  assert.equal(fake.panels.length, 1)
+  openTab()
+  assert.equal(fake.panels[0].revealed, 1)
+  assert.equal(restored.revealed, 0)
+})
+
+test('a tab restored before the board exists shows the waiting note, then the page once the board appears', async () => {
+  const restored = makePanel()
+  await fake.serializers.get('sinter.board').deserializeWebviewPanel(restored.view, undefined)
+  assert.equal(restored.view.webview.options.enableScripts, false)
+  assert.match(restored.view.webview.html, /No session board yet/)
+  writeBoard()
+  boardView().show()
+  assert.equal(restored.view.webview.options.enableScripts, true)
+  assert.ok(restored.view.webview.html.includes('src="https://webview/app.js"'))
+})
+
+test('two board hosts: both hear each post, one handler serves both, polling stops with the last', t => {
+  writeBoard()
+  const side = open()
+  const sideHtml = side.view.webview.html
+  openTab()
+  const tab = fake.panels[0]
+  assert.equal(side.view.webview.html, sideHtml, 'the side bar page is not reloaded')
+  tab.say({ type: 'ready' })
+  assert.ok(side.posted.some(m => m.type === 'board'))
+  assert.ok(tab.posted.some(m => m.type === 'board'))
+  const clicked = t.mock.method(boardView(), 'openClicked', () => {})
+  tab.say({ type: 'open', id: 'S', name: 'Ships' })
+  assert.deepEqual(clicked.mock.calls.map(call => call.arguments), [['S', 'Ships']])
+  side.close()
+  assert.ok(boardView().watched.length > 0, 'the tab keeps the polling')
+  const before = tab.posted.length
+  boardView().send(false)
+  assert.ok(tab.posted.length > before, 'the tab still hears posts')
+  tab.close()
+  assert.equal(boardView().watched.length, 0)
+  openTab()
+  assert.equal(fake.panels.length, 2, 'a closed tab opens anew')
+})
+
+test('the board tab with no board yet: the waiting note, no scripts', () => {
+  openTab()
+  const tab = fake.panels[0]
+  assert.equal(tab.view.webview.options.enableScripts, false)
+  assert.match(tab.view.webview.html, /No session board yet/)
 })
 
 test("the roadmap button opens the page beside the board's folder in the browser", () => {

@@ -20,12 +20,7 @@
           <h1 id="project">Workspace</h1>
         </div>
       </div>
-      <div class="actions" role="group" aria-label="Workspace actions">
-        <button id="gallery" aria-label="Images" title="View or compare images from this project" disabled><span>Images</span></button>
-        <button id="connections" title="Plan connections for this project" disabled>Connections</button>
-        <button id="machine" title="View CPU use and available RAM on this computer" disabled>Machine</button>
-        <button id="board" aria-label="Board" title="Show the right sidebar board" disabled><span>Board</span></button>
-        <button id="terminal" aria-label="Terminal board" title="Open the keyboard board in a terminal" disabled><span>Terminal board</span></button>
+      <div class="actions">
         <button id="refresh" aria-label="Refresh workspace" title="Refresh workspace" disabled></button>
       </div>
     </header>
@@ -48,7 +43,6 @@
       </div>
       <div class="actions" role="group" aria-label="Open an installed extension">
         <button id="go-claude" title="Show Claude Code’s session list in VS Code. Nothing is sent." hidden>Claude sessions ↗</button>
-        <button id="go-codex" title="Show the Codex sidebar in VS Code. Check the project in the chat." hidden>Codex sidebar ↗</button>
       </div>
     </div>
     <p id="brief-notice" role="status" hidden></p>
@@ -75,10 +69,11 @@
           <span id="window-scope" class="muted">This window</span>
         </div>
         <div class="actions">
-          <button id="new" class="primary" title="Start a chat in an editor terminal" disabled>New terminal chat</button>
-          <button id="resume" title="Open a terminal and choose a conversation there. This does not assign a role." disabled>Resume in terminal…</button>
+          <button id="new" class="primary" title="Start a chat in an editor terminal" disabled>Start a chat in a terminal</button>
+          <button id="resume" title="Open a terminal and choose a conversation there. This does not assign a role." disabled>Continue a past chat in a terminal…</button>
         </div>
       </div>
+      <p id="terminal-help" class="muted">These run Claude Code, Codex, Pi or Antigravity in a terminal in this window. A chat in a tool's own panel is started from that panel. Continuing a past chat does not hand over a role.</p>
       <div id="terminals" role="group" aria-label="Focus an open terminal"></div>
       <p id="tools"></p>
     </section>
@@ -119,6 +114,12 @@
     </section>
     </div>
     <div class="actions project-actions" role="group" aria-label="Workspace tools">
+      <span class="caption">Tools</span>
+      <button id="board" aria-label="Board" title="Show the right sidebar board" disabled><span>Board</span></button>
+      <button id="terminal" aria-label="Terminal board" title="Open the keyboard board in a terminal" disabled><span>Terminal board</span></button>
+      <button id="machine" title="View CPU use and available RAM on this computer" disabled>Machine</button>
+      <button id="connections" title="Plan connections for this project" disabled>Connections</button>
+      <button id="gallery" aria-label="Images" title="View or compare images from this project" disabled><span>Images</span></button>
       <button id="studio" hidden>Theme Studio</button>
       <button id="starter" title="Start a separate project from a template" disabled>New project</button>
     </div>

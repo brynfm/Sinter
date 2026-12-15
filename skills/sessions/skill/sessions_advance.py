@@ -440,8 +440,8 @@ def not_ready(row: Row, coordinator: Coordinator, directory: Directory, held: se
     """Why advance would not offer a running session work now, or None: it would (one definition, j191: the board
     shows it beside `N ready`). In order: not one to offer (not running, an empty tab, no file, the coordinator or
     `own_pid`), `parked`, `cleared` (clearance left), `busy` (its ending Done turn apart), `no next line` (no next job
-    of its own nor queued work, held ones apart), `stuck`, `asks the user`, `waiting (<prompt>)`, `released
-    by hand at HH:MM` (within ACTIVE_MINUTES), `waits on <session>`. `per_job` (autonomous, j68 T5): an ask or stuck
+    of its own nor queued work, held ones apart; not_offered: `only to triage` when all are tagged), `stuck`, `asks
+    the user`, `waiting (<prompt>)`, `released by hand at HH:MM` (within ACTIVE_MINUTES), `waits on <session>`. `per_job` (autonomous, j68 T5): an ask or stuck
     line tied to a job holds only that job, so the session is ready for its others."""
     record, file = row.record, directory.files.get(row.session_id)
     if record is None:
@@ -484,7 +484,13 @@ def not_offered(coordinator: Coordinator, directory: Directory, holder_pid: int 
     per_job = read_mode(project) == AUTONOMOUS
     reasons = {row.session_id: not_ready(row, coordinator, directory, held, set(), holder_pid, now, per_job)
                for row in directory.running}
-    return {sid: why for sid, why in reasons.items() if why is not None}
+    return {sid: _only_tagged(why, works.get(sid)) for sid, why in reasons.items() if why is not None}
+
+
+def _only_tagged(why: str, work: Work | None) -> str:
+    """`only to triage` for a session whose only open work is tagged (ledger M-T11-1): never the empty queue's line."""
+    return 'only to triage' if why == 'no next line' and work is not None and work.to_triage and not work.work \
+        else why
 
 
 def place_holders(coordinator: Coordinator, directory: Directory, holder, caller, now: datetime,

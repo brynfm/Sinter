@@ -1,4 +1,5 @@
 """The store's jobs at stage 2 (spec 2026-10-15 "Stage 2"): stage, the current job, history, closing, moving."""
+import ast
 import re
 import sqlite3
 from pathlib import Path
@@ -253,27 +254,113 @@ def test_a_queued_job_listed_under_another_session_leaves_both_current_jobs_whol
     assert history(conn, 50)[-1] == ('intake', 'command', 'queued to ships')
 
 
+def test_a_queued_job_retitled_by_its_command_writes_the_retitle_row(tmp_path):
+    # Ledger M-T13-3: the command's own edit of a queued job's title leaves the row `job --title` writes; same title
+    # again: no row.
+    conn = made(tmp_path)
+    item = {'id': 50, 'job': 'Queued', 'text': '', 'queued': STAMP}
+    store.write_coordinator(conn, {'holder': SID_B, 'queue': {SID_A: {'name': 'guns', 'items': [item]}}}, STAMP)
+    renamed = {'holder': SID_B, 'queue': {SID_A: {'name': 'guns', 'items': [{**item, 'job': 'Queued work'}]}}}
+    store.write_coordinator(conn, renamed, LATER, changed=[50])
+    assert row(conn, 50)['title'] == 'Queued work'
+    assert history(conn, 50)[-1] == ('intake', 'command', 'retitled from "Queued"')
+    rows = len(history(conn, 50))
+    store.write_coordinator(conn, renamed, LATER, changed=[50])
+    assert len(history(conn, 50)) == rows
+
+
 # Kept for ever (j383; j478 schema 21): no row of these goes, job_history and job_links are append-only, a note's
-# title and text never change. Adjacent string literals are joined first, so SQL split across them is read whole.
+# title and text never change. Read off the AST (ledger M-T2-1): each string expression whole (adjacent literals, a
+# comment between them, a `+` chain); an f-string's {...} or a + operand not a string read as {?}: any column.
+# Comments are not code: never read.
+def _table(names):
+    """A table among `names`: bare, quoted ("", ``, []) or schema-qualified (main.notes)."""
+    return r'(?:["`\[]?\w+["`\]]?\s*\.\s*)?["`\[]?(?:' + names + r')["`\]]?(?!\w)'
+
+
 _KEPT_SQL = re.compile(
-    r'(?i)\b(DELETE\s+FROM\s+(jobs|job_history|notes|job_links|refused)\b'
-    r'|UPDATE\s+(OR\s+\w+\s+)?(job_history|job_links)\b'
-    r'|DROP\s+TABLE\s+(IF\s+EXISTS\s+)?(job_history|notes|job_links|refused)\b'
-    r'|REPLACE\s+INTO\s+(job_history|notes|job_links|refused)\b'
-    r'''|UPDATE\s+(OR\s+\w+\s+)?notes\s+SET\s+(?:(?!\bWHERE\b)[^'";])*?\b(title|text)\s*=)''')
-_ADJACENT_LITERALS = re.compile(r'''(['"])\s*[rRbBfFuU]{0,2}(['"])''')  # a literal's close, the next one's open
+    r'(?i)\b(DELETE\s+FROM\s+' + _table('jobs|job_history|notes|job_links|refused')
+    + r'|UPDATE\s+(OR\s+\w+\s+)?' + _table('job_history|job_links')
+    + r'|DROP\s+TABLE\s+(IF\s+EXISTS\s+)?' + _table('job_history|notes|job_links|refused')
+    + r'|REPLACE\s+INTO\s+' + _table('job_history|notes|job_links|refused')
+    + r'|UPDATE\s+(OR\s+\w+\s+)?' + _table('notes')
+    + r'\s+SET\s+(?:(?!\bWHERE\b)[^;])*?(?<![\w.])["`\[]?(title|text|\{\?\})["`\]]?\s*=)')
+_JOBS_DROP = re.compile(r'(?i)\bDROP\s+TABLE\s+(IF\s+EXISTS\s+)?' + _table('jobs'))
 # The one change job_links takes: merge repointing who wrote a link (a sessions key, never the pair's state).
 _LINK_REPOINT = ('sessions_notes_store.py', 'UPDATE job_links SET by = ? WHERE by = ?')
 
 
-def _kept_sql_broken(name, text):
-    joined = _ADJACENT_LITERALS.sub('', text)
-    found = [f'{name}: {m.group(0)}' for m in _KEPT_SQL.finditer(joined)
-             if (name, joined[m.start():m.start() + len(_LINK_REPOINT[1])]) != _LINK_REPOINT
-             or joined.count(_LINK_REPOINT[1]) != 1]
-    found += [f'{name}: {m.group(0)}' for m in re.finditer(r'(?i)\bDROP\s+TABLE\s+(IF\s+EXISTS\s+)?jobs\b', joined)
-              if name != 'sessions_store.py' or joined.count(m.group(0)) != 1]
-    return found
+def _flat(node):
+    """A string expression's text (see _KEPT_SQL), else None."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        return ''.join(part.value if isinstance(part, ast.Constant) else '{?}' for part in node.values)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _flat(node.left), _flat(node.right)
+        if left is not None or right is not None:
+            return (left if left is not None else '{?}') + (right if right is not None else '{?}')
+    return None
+
+
+def _texts(node):
+    """Every string expression under `node`, each whole once (its parts not again)."""
+    flat = _flat(node)
+    if flat is not None:
+        yield flat
+        return
+    for child in ast.iter_child_nodes(node):
+        yield from _texts(child)
+
+
+def _kept_sql_broken(name, source):
+    texts = list(_texts(ast.parse(source)))
+    repoints = sum(text.count(_LINK_REPOINT[1]) for text in texts)
+    found = [f'{name}: {m.group(0)}' for text in texts for m in _KEPT_SQL.finditer(text)
+             if (name, text[m.start():m.start() + len(_LINK_REPOINT[1])]) != _LINK_REPOINT or repoints != 1]
+    drops = [m.group(0) for text in texts for m in _JOBS_DROP.finditer(text)]
+    return found + [f'{name}: {drop}' for drop in drops if name != 'sessions_store.py' or len(drops) != 1]
+
+
+_NL = chr(10)
+_BROKEN = {  # one fixture per form the guard reads (ledger M-T2-1 added the last five groups)
+    'split literals': "'DELETE FROM '" + _NL + "    'notes WHERE id = ?'",
+    'split f-strings': "f'UPDATE notes '" + _NL + "f'SET text = ?'",
+    'links update': "'UPDATE job_links SET kind = ?'", 'drop refused': "'DROP TABLE IF EXISTS refused'",
+    'lower case': "'delete from job_links'", 'title among': "'UPDATE notes SET read_at = ?, title = ? WHERE id = ?'",
+    'replace': "'REPLACE INTO notes VALUES (1)'", 'or replace': "'UPDATE OR REPLACE job_links SET by = ?'",
+    'delete refused': "'DELETE FROM refused'",
+    'quoted column': "'UPDATE notes SET \"title\" = ? WHERE id = ?'",
+    'bracketed column': "'UPDATE notes SET read_at = ?, [text] = ?'",
+    'backticked column': "'UPDATE notes SET `text` = ?'",
+    'f-string column': "f'UPDATE notes SET {column} = ? WHERE id = ?'",
+    'joined column': "'UPDATE notes SET ' + column + ' = ?'",
+    'comment between literals': "'UPDATE notes '  # the note" + _NL + "    'SET text = ?'",
+    'comment between link literals': "'UPDATE '  # links" + _NL + "    'job_links SET kind = ?'",
+    'quoted table': "'UPDATE \"notes\" SET title = ?'", 'qualified table': "'UPDATE main.notes SET text = ?'",
+    'qualified quoted table': "'UPDATE main.\"job_links\" SET kind = ?'",
+    'bracketed table': "'DELETE FROM [refused]'", 'quoted drop': "'DROP TABLE \"notes\"'"}
+_ALLOWED = {
+    'read mark': "'UPDATE notes SET read_at = ? WHERE text = ?'", 'owner': "'UPDATE notes SET owner = ? WHERE owner = ?'",
+    'other table': "'DELETE FROM notes_old'", 'resent': "'UPDATE refused SET resent = ? WHERE id = ?'",
+    'f-string other table': "f'UPDATE relayed_answers SET {column} = ? WHERE {column} = ?'",
+    'quoted where': "'UPDATE notes SET read_at = ? WHERE \"text\" = ?'",
+    'comment': "'UPDATE notes SET read_at = ?'  # never 'UPDATE notes SET title = ?'" + _NL}
+
+
+@pytest.mark.parametrize('form', _BROKEN)
+def test_the_kept_rows_guard_reads_each_form(form):
+    assert _kept_sql_broken('planted.py', f'conn.execute({_BROKEN[form]})'), _BROKEN[form]
+
+
+@pytest.mark.parametrize('form', _ALLOWED)
+def test_the_kept_rows_guard_allows(form):
+    assert _kept_sql_broken('planted.py', f'conn.execute({_ALLOWED[form]})') == [], _ALLOWED[form]
+
+
+def test_the_link_repoint_is_allowed_in_its_one_file_only():
+    assert _kept_sql_broken('planted.py', f'conn.execute({_LINK_REPOINT[1]!r})')
+    assert _kept_sql_broken(_LINK_REPOINT[0], f'conn.execute({_LINK_REPOINT[1]!r})') == []
 
 
 def test_no_code_deletes_a_job_or_rewrites_its_history(tmp_path):
@@ -281,16 +368,6 @@ def test_no_code_deletes_a_job_or_rewrites_its_history(tmp_path):
     change, intake to done) is append-only: a timesheet reads both. A job closes, never goes; the one DROP is the
     jobs rebuild (schemas 3 -> 4 and 16 -> 17), after its rows are copied across. j478: notes, job_links and refused
     rows too (spec P1, S)."""
-    nl = chr(10)
-    for planted in ("'DELETE FROM '" + nl + "    'notes WHERE id = ?'", "f'UPDATE notes '" + nl + "f'SET text = ?'",
-                    "'UPDATE job_links SET kind = ?'", "'DROP TABLE IF EXISTS refused'", "'delete from job_links'",
-                    "'UPDATE notes SET read_at = ?, title = ? WHERE id = ?'", "'REPLACE INTO notes VALUES (1)'",
-                    "'UPDATE OR REPLACE job_links SET by = ?'", "'DELETE FROM refused'"):
-        assert _kept_sql_broken('planted.py', planted), planted
-    for allowed in ("'UPDATE notes SET read_at = ? WHERE text = ?'", "'UPDATE notes SET owner = ? WHERE owner = ?'",
-                    "'DELETE FROM notes_old'", "'UPDATE refused SET resent = ? WHERE id = ?'"):
-        assert _kept_sql_broken('planted.py', allowed) == [], allowed
-    assert _kept_sql_broken('planted.py', repr(_LINK_REPOINT[1]))  # allowed in its one file only
     skill = Path(store.__file__).parent
     found = []
     for path in sorted(skill.glob('*.py')):

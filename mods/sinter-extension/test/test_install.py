@@ -2,6 +2,7 @@
 
     python -m pytest sinter-extension/test/test_install.py
 """
+import importlib.util
 import json
 import os
 import re
@@ -26,23 +27,37 @@ REAL_INSTALL_FONTS = install.install_fonts if hasattr(install, 'install_fonts') 
 THEMES = json.loads((BOARD.parent / 'build' / 'palette.json').read_text(encoding='utf-8'))['themes']
 THEME_FILES = sorted('themes/sinter' + ('' if key == 'sinter' else '-' + key) + '-color-theme.json' for key in THEMES)
 VSIX = '{http://schemas.microsoft.com/developer/vsx-schema/2011}'
-WORKSPACE_FILES = ['workspace.js', 'roleBriefs.js', 'roleControls.js', 'workspace/start.py', 'workspace/tools.py', 'workspace/starter_menu.py', 'workspaceRuntime.js',
-                   'workspace/board_viewer/live.py',
+# One core file list: scripts/sinter_workspace.py FILES (tests/test_sinter_workspace.py ties it to the folder).
+ZED_SPEC = importlib.util.spec_from_file_location('sinter_workspace_for_pack', BOARD.parents[1] / 'scripts/sinter_workspace.py')
+zed_copy = importlib.util.module_from_spec(ZED_SPEC)
+ZED_SPEC.loader.exec_module(zed_copy)
+CORE_FILES = ['workspace/' + name for name in zed_copy.FILES if name not in zed_copy.STARTERS]
+WORKSPACE_FILES = ['workspace.js', 'refreshPacing.js', 'roleBriefs.js', 'roleControls.js', 'workspaceRuntime.js',
+                   *CORE_FILES,
                    'themeColors.js', 'projectArtHost.js', 'appearance.js', 'themeFiles.js', 'themeStudio.js', 'themeSurfaces.js',
                    'resources/workspace/lightside.svg', 'resources/workspace/darkside.svg',
                    'resources/workspace/projectArt.js', 'resources/studio/index.html', 'resources/studio/client.js',
                    'resources/studio/studio.css',
                    'projectPicker.js', 'resources/project/index.html', 'resources/project/client.js', 'resources/project/starter.css',
-                   'workspace/connectors.py', 'workspace/connection_plan.py', 'connections.js',
-                   'workspace/sinter_capacity.py', 'workspace/sinter_capacity_read.py',
-                   'workspace/sinter_capacity_report.py', 'workspace/apu-families.json',
-                   'workspace/machine.py', 'machine.js', 'resources/machine/index.html',
+                   'connections.js',
+                   'machine.js', 'resources/machine/index.html',
                    'resources/machine/client.js', 'resources/machine/machine.css',
                    'resources/connections/index.html', 'resources/connections/client.js', 'resources/connections/connections.css',
                    'gallery.js', 'resources/gallery/index.html', 'resources/gallery/client.js', 'resources/gallery/gallery.css',
-                   'resources/workspace/index.html', 'resources/workspace/client.js', 'resources/workspace/workspace.css',
-                   *('workspace/board_viewer/' + name + '.py' for name in
-                     ('__init__', 'cli', 'demo', 'display_text', 'keyboard', 'projection', 'snapshot', 'timestamps', 'view'))]
+                   'resources/workspace/index.html', 'resources/workspace/client.js', 'resources/workspace/workspace.css']
+
+
+def test_the_core_list_has_the_shipped_core_files():
+    # Guards the derived list against an emptied or duplicated FILES: these core files must ship in both routes.
+    assert len(CORE_FILES) == len(set(CORE_FILES))
+    assert {'workspace/start.py', 'workspace/tools.py', 'workspace/starter_menu.py', 'workspace/machine.py',
+            'workspace/board_viewer/live.py', 'workspace/apu-families.json'} <= set(CORE_FILES)
+
+
+def test_extension_and_zed_copy_ship_the_same_starters():
+    """Both routes take starters from scripts/sinter_starter_files.py; the extension adds a workspace/ prefix."""
+    assert install.starter_inputs() == {
+        'workspace/' + name: zed_copy.source_for(name) for name in zed_copy.FILES if name in zed_copy.STARTERS}
 
 
 @pytest.fixture(autouse=True)
@@ -62,7 +77,7 @@ def names(vsix):
 def test_packs_the_extension_and_nothing_else():
     assert install.packed_files(BOARD) == sorted([
         'CHANGELOG.md', 'README.md', 'asks.js', 'atomic.js', 'board.js', 'extension.js', 'focusback.js', 'look.js', 'main.js', 'openrequests.js', 'package.json',
-        'reopen.js', 'resources/necks-dark.svg',
+        'reopen.js', 'resources/necks-dark.svg', 'viewPlaces.js',
         'resources/necks-light.svg', 'resources/necks-mono.svg', 'resources/necks.png', 'route.js', 'seen.js',
         *THEME_FILES, 'waiting.js', *WORKSPACE_FILES])  # fonts: the system's
 
@@ -84,6 +99,7 @@ def test_the_vsix_holds_the_extension_under_extension(tmp_path):
         '[Content_Types].xml', 'extension.vsixmanifest', 'extension/CHANGELOG.md', 'extension/README.md', 'extension/board.js', 'extension/extension.js',
         'extension/focusback.js', 'extension/look.js', 'extension/main.js', 'extension/openrequests.js', 'extension/package.json', 'extension/waiting.js',
         'extension/asks.js', 'extension/atomic.js', 'extension/reopen.js', 'extension/route.js', 'extension/seen.js',
+        'extension/viewPlaces.js',
         'extension/resources/necks-dark.svg',
         'extension/resources/necks-light.svg', 'extension/resources/necks-mono.svg', 'extension/resources/necks.png',
         *('extension/' + name for name in [*THEME_FILES, *WORKSPACE_FILES, *install.starter_inputs(), *install.palette_inputs()])])
@@ -412,7 +428,9 @@ def test_the_package_is_sinter_sinter_with_the_board_and_the_themes():
     package = json.loads((BOARD / 'package.json').read_text(encoding='utf-8'))
     assert (package['publisher'], package['name']) == ('sinter', 'sinter')
     assert package['main'] == './main.js' and package['extensionKind'] == ['workspace', 'ui']
-    assert package['activationEvents'] == ['onView:claudeBoard.view', 'onView:sinter.sessions', 'onStartupFinished']
+    # j528: onWebviewPanel brings back the board's editor tab after a window reload.
+    assert package['activationEvents'] == ['onView:claudeBoard.view', 'onView:sinter.sessions', 'onWebviewPanel:sinter.board',
+                                           'onStartupFinished']
     assert 'browser' not in package
     contributes = package['contributes']
     assert sorted(entry['path'] for entry in contributes['themes']) == ['./' + name for name in THEME_FILES]
@@ -431,13 +449,25 @@ def test_the_package_is_sinter_sinter_with_the_board_and_the_themes():
         {'id': 'sinter.sessions', 'name': 'Sinter · Chats and roles', 'when': enabled}]
     assert contributes['menus']['commandPalette'] == [
         *({'command': 'sinter.workspace.' + command, 'when': enabled}
-          for command in ('open', 'continue', 'claude', 'codex', 'new', 'resume', 'find', 'board', 'gallery',
+          for command in ('open', 'continue', 'claude', 'new', 'resume', 'find', 'board', 'gallery',
                           'connections', 'machine', 'studio', 'refresh')),
         {'command': 'sinter.workspace.project', 'when': 'isWindows && isWorkspaceTrusted && !remoteName && workspaceFolderCount <= 1 && !virtualWorkspace'},
         *({'command': 'sinter.workspace.' + command, 'when': 'false'} for command in ('end', 'rename')),
         {'command': 'claudeBoard.openInBrowser', 'when': '!sinter.boardElsewhere'},
         {'command': 'claudeBoard.openRoadmap', 'when': '!sinter.boardElsewhere'},
-        {'command': 'claudeBoard.openGuide'}]
+        {'command': 'claudeBoard.openGuide'},
+        {'command': 'claudeBoard.openInEditor', 'when': '!sinter.boardElsewhere'},
+        {'command': 'sinter.board.move', 'when': '!sinter.boardElsewhere'},
+        {'command': 'sinter.sessions.move', 'when': enabled},
+        {'command': 'sinter.views.reset'}]
+    # j528: the board as an editor tab, VS Code's move picker for the board and the chats list, and a reset.
+    assert {'command': 'claudeBoard.openInEditor', 'when': 'view == claudeBoard.view', 'group': 'navigation'} in (
+        contributes['menus']['view/title'])
+    for command, title in (('claudeBoard.openInEditor', 'Open Board in Editor Tab'), ('sinter.board.move', 'Move Board\u2026'),
+                           ('sinter.sessions.move', 'Move Chats and Roles\u2026'),
+                           ('sinter.views.reset', 'Reset Sinter View Places')):
+        entry = next(each for each in contributes['commands'] if each['command'] == command)
+        assert (entry['title'], entry['category']) == (title, 'Sinter')
     assert {'command': 'claudeBoard.openGuide', 'when': 'view == claudeBoard.view', 'group': 'navigation'} in (
         contributes['menus']['view/title'])
     assert {'command': 'claudeBoard.openGuide', 'title': 'Open the Sinter guide in the browser',

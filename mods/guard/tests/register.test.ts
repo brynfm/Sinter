@@ -69,8 +69,8 @@ const GIT_FILES: Record<string, string> = {
   [`${UNDER}/Lib/.git`]: `gitdir: ${UNDER}/.git/modules/Lib\n`,
 }
 
-// texts: files fs.read finds, by path, beside GIT_FILES. failsAbove: fs.exists fails for paths outside that folder only.
-// env: variables beside the home one.
+// texts: files fs.read finds, by path, beside GIT_FILES and an empty G12 list under home (review F3: a missing one is
+// logged). failsAbove: fs.exists fails for paths outside that folder only. env: variables beside the home one.
 type World = {
   cwd?: string
   diskFails?: boolean
@@ -103,7 +103,9 @@ const world = (on: On, { linux = false, cwd = linux ? '/home/robin/proj' : ACME,
     if (diskFails || kind === undefined) return { deny: 'ENOENT' }
     return { value: { kind, size: 0, mtimeMs: 0, isLink: false } }
   })
-  const files = { ...GIT_FILES, ...texts }
+  const emptyList = JSON.stringify({ marked: [], writeProtected: [] })
+  const lists = { [`${ROBIN_HOME}/.claude/sinter/guard-paths.json`]: emptyList, ['/home/robin/.claude/sinter/guard-paths.json']: emptyList }
+  const files = { ...GIT_FILES, ...lists, ...texts }
   on('fs.read', ($, e) => {
     const text = files[onDisk(e.path)]
     return text === undefined ? { deny: 'ENOENT' } : { value: text }
@@ -500,11 +502,48 @@ test('G12: a command naming a marked path, or writing privacy.json, is refused w
   expect(seen).toEqual(['cat data/report.xlsx'])
 })
 
-test('G12: a guard list under home is not read when CLAUDE_CONFIG_DIR is set: off', async ($, on) => {
+// Review F4: the exempt sessions.py is the one under CLAUDE_CONFIG_DIR, not home's.
+test('G12: only the config folder\'s sessions.py privacy command is exempt', async ($, on) => {
+  const { seen } = world(on, { env: CONFIG_ENV, texts: { [`${CONFIG}/sinter/guard-paths.json`]: GUARD_LIST } })
+  const installed = `python ${CONFIG}/skills/sessions/sessions.py privacy mark data/salary.xlsx`
+  const other = await $.tool.call({ tool: 'Bash', command: `python ${ROBIN_HOME}/.claude/skills/sessions/sessions.py privacy mark data/salary.xlsx` })
+  await $.tool.call({ tool: 'Bash', command: installed })
+  expect(other.deny).toContain('guard G12')
+  expect(seen).toEqual([installed])
+})
+
+// Review F3: G12 off for a missing list is logged, once per session.
+test('G12: a guard list under home is not read when CLAUDE_CONFIG_DIR is set: off, logged once', async ($, on) => {
   const { seen, writes } = world(on, { env: CONFIG_ENV, texts: { [`${ROBIN_HOME}/.claude/sinter/guard-paths.json`]: GUARD_LIST } })
   await $.tool.call({ tool: 'Bash', command: 'cat data/salary.xlsx' }) // the list sits under CLAUDE_CONFIG_DIR, not home
+  await $.tool.call({ tool: 'Bash', command: 'cat data/report.xlsx' })
+  expect(seen).toEqual(['cat data/salary.xlsx', 'cat data/report.xlsx'])
+  expect(writes.map(w => w.path)).toEqual([`${ROBIN_HOME}/.claude/mods/guard-errors.log`])
+  expect(writes[0].text).toContain(`guard G12: ${CONFIG}/sinter/guard-paths.json missing or unreadable; G12 off`)
+})
+
+// Review F3: a field that is not an array is off, logged once per session; the other field still guards.
+test('G12: a list field that is not an array is logged once; the other still guards', async ($, on) => {
+  const odd = JSON.stringify({ marked: `${ACME}/data/salary.xlsx`, writeProtected: [`${ACME}/.claude/privacy.json`] })
+  const { seen, writes } = world(on, { env: CONFIG_ENV, texts: { [`${CONFIG}/sinter/guard-paths.json`]: odd } })
+  await $.tool.call({ tool: 'Bash', command: 'cat data/salary.xlsx' })
+  const written = await $.tool.call({ tool: 'PowerShell', command: 'echo x > .claude/privacy.json' })
   expect(seen).toEqual(['cat data/salary.xlsx'])
-  expect(writes).toEqual([])
+  expect(written.deny).toContain('guard G12')
+  expect(writes.length).toBe(1)
+  expect(writes[0].text).toContain('marked is not an array')
+})
+
+// Review F3: the file tools read the same list; a missing one is logged once for the session, not again by the shell.
+test('G12: a missing list is logged once whether a file tool or the shell reads it first', async ($, on) => {
+  const { seen, writes } = world(on, { env: CONFIG_ENV })
+  const reached = fileTools(on)
+  await $.tool.call({ tool: 'Write', file_path: `${ACME}/notes.txt`, content: 'x' })
+  await $.tool.call({ tool: 'Bash', command: 'cat data/report.xlsx' })
+  expect(reached).toEqual([`Write ${ACME}/notes.txt`])
+  expect(seen).toEqual(['cat data/report.xlsx'])
+  expect(writes.length).toBe(1)
+  expect(writes[0].text).toContain('missing or unreadable')
 })
 
 test('G12: a guard list that is no JSON object is off and logged', async ($, on) => {
@@ -538,4 +577,89 @@ test('G12: a wildcard is refused only when its folder holds a marked name it mat
   expect(marked.deny ?? '').toContain('matches `salary.xlsx`')
   expect(unlisted.deny ?? '').toContain('could not be listed')
   expect(seen).toEqual(['cat data/r*'])
+})
+
+// j509 (security review part 2, G1): bash breaks words on space, tab, newline and its operators only (Git Bash drops
+// every CR first), so a `#` after NBSP, VT, FF, CR or U+2028 is no comment there and the redirect after it runs.
+// PowerShell takes those as blanks: one before a redirect's file is skipped. No backslash in this text (codes instead).
+const ODD_BLANKS = [0xa0, 0x0b, 0x0c, 0x0d, 0x2028].map(code => String.fromCharCode(code))
+test('G12 j509 G1: a redirect after a `#` that an odd blank precedes is still judged', async ($, on) => {
+  const { seen } = world(on, { env: CONFIG_ENV, texts: { [`${CONFIG}/sinter/guard-paths.json`]: GUARD_LIST } })
+  const passed: string[] = []
+  for (const blank of ODD_BLANKS) {
+    const code = blank.charCodeAt(0).toString(16)
+    const calls = [
+      ['bash write', { tool: 'Bash', command: `echo x${blank}# > .claude/privacy.json` }],
+      ['bash read', { tool: 'Bash', command: `cat - x${blank}# < data/salary.xlsx` }],
+      ['powershell file', { tool: 'PowerShell', command: `echo x >${blank}.claude/privacy.json` }],
+    ] as const
+    for (const [what, call] of calls) {
+      const result = (await $.tool.call(call)) as { deny?: string }
+      if (!(result.deny ?? '').includes('guard G12')) passed.push(`${what} ${code}`)
+    }
+  }
+  expect(passed).toEqual([])
+  expect(seen).toEqual([])
+})
+
+// j510 (review P1): bash decodes `$'...'` (ANSI-C quoting) and reads `$"..."` as its text; Git Bash drops every CR
+// before it reads a line. G10 judges the name bash opens, by the raw half and by the words half (a relative walk into
+// the config folder names no home: only the words half knows it). No backslash in this text: `@` stands for one.
+const CR = String.fromCharCode(13)
+const NL = String.fromCharCode(10)
+const bashText = (text: string) => text.split('@').join(BACKSLASH)
+const WALK = `../../${ROBIN_HOME.split('/').slice(1).join('/')}/.claude` // from ACME to the home config folder
+const lines = (...parts: string[]) => parts.join(NL)
+test('G10 j510 P1: a login file named through ANSI-C or locale quotes is refused', async ($, on) => {
+  const { seen } = world(on)
+  const commands = [
+    "cd ~/.claude; cat $'@x2ecredentials.json'",
+    "cat ~/.claude/$'@x2e'cr$'@x65'dentials.json",
+    `cd ${WALK} && cat $'@x2ecredentials.json'`,
+    `cd ${WALK} && cat $'@056credentials.json'`,
+    `cd ${WALK} && cat $'@u002ecredentials.json'`,
+    'cd ~/.claude; cat $".credentials.json"',
+    `cd ${WALK} && cat $".credentials.json"`,
+    `cd ${WALK}; echo $(cat $'@x2ecredentials.json' $'@'')`, // a quote bash escapes ends no substitution
+    lines("echo $'@'' x '<<EOF'", `cd ${WALK}`, 'cat .credentials.json', 'EOF'), // nor starts a heredoc
+    lines("cat <<$'E@x4fF'", 'body', 'EOF', `cd ${WALK}`, 'cat .credentials.json'), // the delimiter decoded
+    lines('cat <<E"O"F', 'body', 'EOF', `cd ${WALK}`, 'cat .credentials.json'), // quotes removed from it
+  ]
+  const passed: string[] = []
+  for (const command of commands) {
+    const result = (await $.tool.call({ tool: 'Bash', command: bashText(command) })) as { deny?: string }
+    if (!(result.deny ?? '').includes('guard G10')) passed.push(command)
+  }
+  expect(passed).toEqual([])
+  expect(seen).toEqual([])
+})
+
+test('G10 j510: a CR that Git Bash drops cannot split the login file name', async ($, on) => {
+  const { seen } = world(on)
+  const commands = [
+    `cat ~/.claude/.cred${CR}entials.json`,
+    `cd ${WALK} && cat .cred${CR}entials.json`,
+    `cd ${WALK} && cat .cred@${CR}entials.json`,
+    `cd ${WALK}${CR}${NL}cat .credentials.json${CR}${NL}`,
+  ]
+  const passed: string[] = []
+  for (const command of commands) {
+    const result = (await $.tool.call({ tool: 'Bash', command: bashText(command) })) as { deny?: string }
+    if (!(result.deny ?? '').includes('guard G10')) passed.push(JSON.stringify(command))
+  }
+  expect(passed).toEqual([])
+  expect(seen).toEqual([])
+})
+
+test('G10 j510: ordinary ANSI-C quotes, locale quotes and CRLF text still reach the tool', async ($, on) => {
+  const { seen } = world(on)
+  const commands = [
+    "echo $'hello@n'",
+    "printf $'a@tb'",
+    'echo $"hello"',
+    `cat > notes.txt <<'EOF'${CR}${NL}line one${CR}${NL}EOF${CR}${NL}`,
+    `ls${CR}${NL}echo done${CR}${NL}`,
+  ].map(bashText)
+  for (const command of commands) await $.tool.call({ tool: 'Bash', command })
+  expect(seen).toEqual(commands)
 })

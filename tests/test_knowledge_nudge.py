@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from helpers import ROOT
+from in_process import run_script
 
 SESSION = '12345678-aaaa-bbbb-cccc-1234567890ab'
 REASON = ('{count} web results since the last record: record what is durable (knowledge skill, capture), then end with '
@@ -98,18 +99,24 @@ class Scene:
     def append(self, *lines, path=None):
         self.append_bytes(jsonl(*lines), path)
 
-    def run_raw(self, data: bytes, timeout: int = 30) -> bytes:
-        done = subprocess.run([sys.executable, str(self.hook)], input=data, capture_output=True, env=self.env,
-                              cwd=self.home, timeout=timeout)
-        assert done.returncode == 0
+    def run_raw(self, data: bytes) -> bytes:
+        done = run_script(self.hook, data, env=self.env, cwd=self.home)
+        assert done.returncode == 0, done.stderr
         return done.stdout
 
     def payload(self, **fields) -> dict:
         return {'session_id': SESSION, 'transcript_path': str(self.transcript), 'cwd': str(self.project),
                 'stop_hook_active': False, 'last_assistant_message': '', **fields}
 
-    def run(self, timeout: int = 30, **fields) -> bytes:
-        return self.run_raw(json.dumps(self.payload(**fields)).encode('utf-8'), timeout)
+    def run(self, **fields) -> bytes:
+        return self.run_raw(json.dumps(self.payload(**fields)).encode('utf-8'))
+
+    def run_process(self, timeout: int = 30, **fields) -> bytes:
+        """The script run as Claude Code runs it: its own Python."""
+        done = subprocess.run([sys.executable, str(self.hook)], input=json.dumps(self.payload(**fields)).encode('utf-8'),
+                              capture_output=True, env=self.env, cwd=self.home, timeout=timeout)
+        assert done.returncode == 0, done.stderr
+        return done.stdout
 
     def nudge(self, **fields) -> str:
         """The reason the hook blocked with; fails when it printed nothing."""
@@ -140,6 +147,12 @@ def subagent(scene: Scene, name: str = 'agent-1.jsonl') -> Path:
     path = scene.transcript.with_suffix('') / 'subagents' / name
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def test_the_script_run_as_its_own_process_blocks_the_stop(tmp_path):
+    scene = Scene(tmp_path)
+    scene.append(web(), web(), web())
+    assert json.loads(scene.run_process())['decision'] == 'block'
 
 
 def test_silent_without_knowledge_rule(tmp_path):
@@ -550,4 +563,4 @@ def test_a_long_run_of_blank_lines_is_cheap(tmp_path):
     # A pattern letting whitespace span lines backtracks quadratically on blank lines (16,000 cost 224 ms).
     scene = started(tmp_path)
     scene.append(assistant(text('\n' * 300_000 + 'x')), web(), web(), web())
-    assert scene.nudge(timeout=10).startswith('3 web results')
+    assert b'3 web results' in scene.run_process(timeout=10)  # its own process: the one call that can be timed out

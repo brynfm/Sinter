@@ -905,3 +905,75 @@ test('claimedRefusal: the claim of that id kept, its reason and moment added on 
   assert.equal(claimedRefusal('{"id": "', LOCK_ID, 'why', now), null)
   assert.equal(claimedRefusal('null', LOCK_ID, 'why', now), null)
 })
+
+const { chatTarget, chatOpener } = require('../board.js')
+
+test('chatTarget: one Claude session or the coordinator by the exact Workspace title, else nothing', () => {
+  const sessions = [{ id: 's1', name: 'Review' }, { id: 's2', name: 'Design' }, { id: 's3', name: 'Design' }, { id: 's4', name: null }]
+  const latest = { board: { coordinator: { id: 'c1', name: 'Lead' }, sessions } }
+  assert.deepEqual(chatTarget(latest, 'Review', 'Claude Code'), { id: 's1', name: 'Review' })
+  assert.equal(chatTarget(latest, 'review', 'Claude Code'), null) // exact only
+  assert.equal(chatTarget(latest, 'Design', 'Claude Code'), null) // two sessions share it
+  assert.equal(chatTarget(latest, 'Session', 'Claude Code'), null) // an unnamed session's fallback title
+  assert.equal(chatTarget(latest, 'Gone', 'Claude Code'), null)
+  for (const source of ['Pi', 'Codex', 'Antigravity', '']) assert.equal(chatTarget(latest, 'Review', source), null)
+  assert.deepEqual(chatTarget(latest, 'Coordinator · Lead', 'Claude Code'), { id: 'c1', name: 'Lead' })
+  assert.equal(chatTarget(latest, 'Coordinator · Other', 'Claude Code'), null)
+  assert.equal(chatTarget(latest, 'Lead', 'Claude Code'), null) // the coordinator is titled as one
+  assert.equal(chatTarget({ board: { coordinator: null, sessions } }, 'Coordinator', 'Claude Code'), null)
+  assert.equal(chatTarget({ board: null }, 'Review', 'Claude Code'), null)
+  assert.equal(chatTarget(null, 'Review', 'Claude Code'), null)
+  assert.equal(chatTarget(latest, '', 'Claude Code'), null)
+})
+
+// As projection.py titles the coordinator's row: no name (or one that is its id) -> `Coordinator`; a name that
+// casefolds to coordinator -> that name as is; else `Coordinator · <name>`.
+test('chatTarget titles the coordinator as the Workspace does', () => {
+  const sessions = [{ id: 's1', name: 'Review' }]
+  const lead = (name, id = 'c1') => ({ board: { coordinator: { id, name }, sessions } })
+  assert.equal(chatTarget(lead('Lead'), 'Coordinator', 'Claude Code'), null)
+  assert.deepEqual(chatTarget(lead(null), 'Coordinator', 'Claude Code'), { id: 'c1', name: null })
+  assert.deepEqual(chatTarget(lead(''), 'Coordinator', 'Claude Code'), { id: 'c1', name: null })
+  assert.deepEqual(chatTarget(lead('Coordinator'), 'Coordinator', 'Claude Code'), { id: 'c1', name: 'Coordinator' })
+  assert.deepEqual(chatTarget(lead('coordinator'), 'coordinator', 'Claude Code'), { id: 'c1', name: 'coordinator' })
+  assert.equal(chatTarget(lead('coordinator'), 'Coordinator', 'Claude Code'), null)
+  assert.deepEqual(chatTarget(lead('COORDINATOR'), 'COORDINATOR', 'Claude Code'), { id: 'c1', name: 'COORDINATOR' })
+  assert.equal(chatTarget(lead('coordinator'), 'Coordinator · coordinator', 'Claude Code'), null)
+  const id = 'abcdef01-2345-6789-abcd-ef0123456789'
+  for (const name of [id, id.slice(0, 8), '0a1b2c3d'])
+    assert.deepEqual(chatTarget(lead(name, id), 'Coordinator', 'Claude Code'), { id, name }, name)
+  const beside = { board: { coordinator: { id: 'c1', name: 'Lead' }, sessions: [...sessions, { id: 's5', name: 'Coordinator' }] } }
+  assert.deepEqual(chatTarget(beside, 'Coordinator', 'Claude Code'), { id: 's5', name: 'Coordinator' })
+  const clash = { board: { coordinator: { id: 'c1', name: null }, sessions: [...sessions, { id: 's5', name: 'Coordinator' }] } }
+  assert.equal(chatTarget(clash, 'Coordinator', 'Claude Code'), null)
+})
+
+// A stand-in BoardView: a resolved side bar view, its latest data, and both of its opens recorded.
+const sideBoard = () => {
+  const calls = []
+  return { calls, view: {}, latest: { board: { coordinator: null, sessions: [{ id: 's1', name: 'Review' }] } },
+    openSession: (id, name) => { calls.push(['openSession', id, name]) },
+    openClicked: (id, name) => { calls.push(['openClicked', id, name]) } }
+}
+
+test('chatOpener only brings an existing tab forward, never the cross-window open', () => {
+  const board = sideBoard()
+  const open = chatOpener(board)
+  assert.equal(open('Review', 'Claude Code'), true)
+  assert.deepEqual(board.calls, [['openSession', 's1', 'Review']])
+  assert.equal(open('Review', 'Codex'), false)
+  assert.equal(open('Design', 'Claude Code'), false)
+  board.latest = null
+  assert.equal(open('Review', 'Claude Code'), false)
+  assert.deepEqual(board.calls, [['openSession', 's1', 'Review']])
+})
+
+test('chatOpener treats the board as absent while its side bar view is not resolved', () => {
+  const board = sideBoard()
+  board.view = null
+  const open = chatOpener(board)
+  assert.equal(open('Review', 'Claude Code'), false)
+  assert.deepEqual(board.calls, [])
+  board.view = {}
+  assert.equal(open('Review', 'Claude Code'), true)
+})

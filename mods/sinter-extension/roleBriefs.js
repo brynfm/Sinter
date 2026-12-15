@@ -112,16 +112,12 @@ function resumePrompt(bound        , row       )         {
 }
 
 function providers(v           )         {
-  const found = { claude: false, codex: false }
+  const found = { claude: false }
   try {
     const claude = v.extensions.getExtension('anthropic.claude-code')
     const views = claude?.packageJSON?.contributes?.views?.['claude-sessions-sidebar']
     found.claude = claude?.id === 'anthropic.claude-code' && Array.isArray(views) &&
       views.some(item => item?.id === 'claudeVSCodeSessionsList')
-    const codex = v.extensions.getExtension('openai.chatgpt')
-    const commands = codex?.packageJSON?.contributes?.commands
-    found.codex = codex?.id === 'openai.chatgpt' && Array.isArray(commands) &&
-      commands.some(item => item?.command === 'chatgpt.openSidebar')
   } catch { /* No native extension in this host. */ }
   return found
 }
@@ -130,8 +126,6 @@ async function openNative(v           , tool         )                {
   const installed = providers(v)
   if (tool === 'claude' && installed.claude) {
     await v.commands.executeCommand('workbench.view.extension.claude-sessions-sidebar')
-  } else if (tool === 'codex' && installed.codex) {
-    await v.commands.executeCommand('chatgpt.openSidebar')
   } else throw new Error('Native view unavailable.')
 }
 

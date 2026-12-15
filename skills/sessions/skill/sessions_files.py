@@ -26,6 +26,7 @@ from sessions_base import (
     is_scratch_file, LIMIT_PERCENT, LINE_MAX, _number, parse_filetime, _parse_moment, _parse_stamp, QUEUE_DONE_MAX, _queue_items,
     read_text_file, _real, Record, Refusal, RUN_MAX, _same_start, SESSION_ID, SID_SHAPE, _stamp, STUCK_ON_WORDS,
     _stuck_kind, _text)
+from sessions_foreign_store import foreign_reading
 
 if TYPE_CHECKING:  # annotations only: a run-time import here would be a cycle
     from sessions_directory import Caller
@@ -404,9 +405,10 @@ def _json_session_files(project: Path) -> dict[str, SessionFile]:
     return files
 
 
-def load_session_files(project: Path) -> dict[str, SessionFile]:
-    """Every session's record in a project, by conversation id: its database's rows, else its JSON files."""
-    with _reading(project) as conn:
+def load_session_files(project: Path, foreign: bool = False) -> dict[str, SessionFile]:
+    """Every session's record in a project, by conversation id: its database's rows, else its JSON files.
+    `foreign`: as _reading's."""
+    with _reading(project, foreign) as conn:
         if conn is None:
             return _json_session_files(project)
         payloads = store.read_sessions(conn)
@@ -631,11 +633,16 @@ def _unlink_text_file_once_saved(path: Path) -> None:
 
 
 @contextlib.contextmanager
-def _reading(project: Path) -> Iterator[store.Connection | None]:
+def _reading(project: Path, foreign: bool = False) -> Iterator[store.Connection | None]:
     """The project's database to read: the command's write transaction when it is on this project; else its own
     read transaction (one moment's rows), on a read-write connection so a journal left by a killed writer is
     rolled back, not refused (plan P7); None (read its JSON files) when the project has no database yet, or one
-    never filled. A read never makes the database; an older one is upgraded first."""
+    never filled. A read never makes the database; an older one is upgraded first. `foreign`: not the caller's
+    project (`all`, the board): read only, as it is (foreign_reading, j552)."""
+    if foreign:
+        with foreign_reading(project / DATABASE) as reader:
+            yield reader
+        return
     conn = _scope_connection(project)
     if conn is not None:
         yield conn

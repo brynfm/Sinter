@@ -11,9 +11,7 @@ import zipapp
 from zipfile import ZipFile, ZIP_STORED
 
 HERE = Path(__file__).resolve().parent
-TOOLS = HERE.parents[2] / "docs/terminal-board"  # developer packaging tool; absent in a published clone
-if not (TOOLS / "make_archive.py").is_file():
-    raise unittest.SkipTest("docs/terminal-board is not in this checkout")
+TOOLS = HERE.parents[2] / "mods/build/terminal-board"  # developer packaging tool, never packed
 sys.path[:0] = [str(HERE), str(TOOLS), str(HERE.parent / "workspace")]
 import make_archive
 from board_cli_test import publish, saved

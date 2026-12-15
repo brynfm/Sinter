@@ -10,7 +10,7 @@
       "type": "number",
       "title": "Subagent context cap (thousand tokens)",
       "description": "A subagent past 80% of this hears its context on its next tool result; at it, every tool call it makes is refused and it is told to report. A brief or a resume prompt sets its own with a line 'Context cap: Nk'. The main conversation is never capped. 0: no cap.",
-      "default": 250
+      "default": 300
     }
   }
 }

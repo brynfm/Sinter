@@ -17,6 +17,7 @@ import type { PageThemeApi } from './themeFiles'
 import type { ReopenApi } from './reopen'
 import type { RouteApi } from './route'
 import type { SeenApi } from './seen'
+import type { BoardHost, ViewPlacesApi } from './viewPlaces'
 
 const vscode: typeof import('vscode') = require('vscode')
 const fs: typeof import('node:fs') = require('node:fs')
@@ -28,7 +29,7 @@ const {
   parseData, pageHtml, themeScript, findFolder, requestBody, requestName, terminalFor, sessionOf, askMatches, printable,
   projectFolder, tabNames, sessionsScript, closeAllowed, terminalOptions, openAllTargets, clearLineKeys, noOpenCommand,
   noOpenCommandAll, targetFolder, sameFolder, FOCUS_ASK_SECONDS, findFolderAbove, boardIn, freshBoard, autoCloseMarked,
-  capCommand, capWarning, CAP_TERMINAL,
+  capCommand, capWarning, CAP_TERMINAL, chatOpener,
 }: BoardApi = require('./board.js')
 const { parseReady, setUpChildren, waitingHtml }: WaitingApi = require('./waiting.js')
 const { OpenRequests, runFile }: OpenRequestsApi = require('./openrequests.js')
@@ -36,6 +37,7 @@ const {
   LOOK_AGAIN_MS, POLL_MS, FOCUS_ASK, Notices, TerminalAsks, ReopenAsks, CloseAsks, FocusAsks,
 }: AsksApi = require('./asks.js')
 const { writeAtomic }: AtomicApi = require('./atomic.js')
+const { BoardTab }: ViewPlacesApi = require('./viewPlaces.js')
 const { appearance }: AppearanceApi = require('./appearance.js')
 const { publishTheme, selection, themeRoots }: PageThemeApi = require('./themeFiles.js')
 const { STATE_TIMEOUT_MS, Reopener }: ReopenApi = require('./reopen.js')
@@ -77,7 +79,7 @@ const shellOf = (terminal: vs.Terminal): string | null => {
 }
 
 class BoardView extends Reopener implements vs.WebviewViewProvider {
-  declare view: vs.WebviewView | null
+  declare hosts: BoardHost[] // j528: the side bar view and the editor tab show the same page
   declare folder: string | null
   declare watched: [string, Listener][]
   declare lookAgain: ReturnType<typeof setTimeout> | null
@@ -108,7 +110,7 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
     this.readyInFlight = null
     this.readyAfter = 0
     this.readyGap = 0
-    this.view = null
+    this.hosts = []
     this.folder = null
     this.watched = []
     this.lookAgain = null
@@ -151,19 +153,31 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
     return folder
   }
 
-  // Every message to the page goes through here: the protocol is messages.ts.
+  // The first live host; null: no page shown, nothing polled.
+  get view(): BoardHost | null {
+    return this.hosts[0] || null
+  }
+
+  // Every message to the page goes through here, to each host: the protocol is messages.ts.
   post(message: ExtensionMessage): void {
-    void this.view?.webview.postMessage(message)
+    for (const host of this.hosts) void host.webview.postMessage(message)
   }
 
   resolveWebviewView(view: vs.WebviewView): void {
-    this.view = view
-    view.onDidDispose(() => {
-      this.stop()
-      this.view = null
+    this.attach(view)
+  }
+
+  // One handler for every host; polling stops with the last host. A later host gets the shown page alone: a repaint
+  // would reload the others.
+  attach(host: BoardHost): void {
+    const first = !this.hosts.length
+    this.hosts.push(host)
+    host.onDidDispose(() => {
+      this.hosts = this.hosts.filter(other => other !== host)
+      if (!this.hosts.length) this.stop()
     })
     // The page asks for the data once it has loaded, including after the view was hidden and shown again.
-    view.webview.onDidReceiveMessage((received: unknown) => {
+    host.webview.onDidReceiveMessage((received: unknown) => {
       const message = received as PageMessage | null | undefined // webview content: each handler checks what it uses
       if (message && message.type === 'ready') {
         this.send(true)
@@ -178,7 +192,8 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
       if (message && message.type === 'openAll') void this.openAll()
       if (message && message.type === 'setCap') this.setCap(message.provider, message.usd)
     })
-    this.show()
+    if (first || !this.folder) this.show()
+    else this.paintPage(host.webview, this.folder)
   }
 
   show(): void {
@@ -189,10 +204,9 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
     // R15: a window on a folder above projects: its one set-up child's board, or the list of several.
     const children = this.searchChildren(roots, found)
     const folder = found || (children.length === 1 ? boardIn(children[0]) : null)
-    const webview = this.view.webview
     if (!folder || !fs.existsSync(path.join(folder, 'index.html'))) {
       this.folder = null
-      webview.options = { enableScripts: false }
+      for (const host of this.hosts) host.webview.options = { enableScripts: false }
       const project = children.length > 1 ? null
         : children.length === 1 ? children[0] : found ? projectFolder(found, roots) : roots[0] || null
       const waiting: Waiting = { folder, children, project, script: sessionsScript(process.env, process.platform, os.homedir()).script }
@@ -203,6 +217,16 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
       return
     }
     this.folder = folder
+    for (const host of this.hosts) this.paintPage(host.webview, folder)
+    this.watch(path.join(folder, 'board-data.js'), () => this.send(true))
+    // The mod copies a new page in when it loads: show the new one.
+    for (const file of PAGE_FILES) this.watch(path.join(folder, file), () => this.show())
+    // A board shown from the one set-up child below: a second child, or a board of the folder's own, changes the look.
+    if (!found) this.lookAgain = setTimeout(() => this.recheckChild(children[0]), LOOK_AGAIN_MS)
+  }
+
+  // The board page in one host, its files from that webview's own URIs.
+  paintPage(webview: vs.Webview, folder: string): void {
     const root = vscode.Uri.file(folder)
     // The bundled fonts sit beside the page (style.css: ../roadmap/fonts): outside the roots the webview refuses them.
     webview.options = { enableScripts: true, localResourceRoots: [root, vscode.Uri.file(path.join(folder, '..', 'roadmap', 'fonts'))] }
@@ -212,11 +236,6 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
       cspSource: webview.cspSource,
       nonce: crypto.randomBytes(16).toString('hex'),
     })
-    this.watch(path.join(folder, 'board-data.js'), () => this.send(true))
-    // The mod copies a new page in when it loads: show the new one.
-    for (const file of PAGE_FILES) this.watch(path.join(folder, file), () => this.show())
-    // A board shown from the one set-up child below: a second child, or a board of the folder's own, changes the look.
-    if (!found) this.lookAgain = setTimeout(() => this.recheckChild(children[0]), LOOK_AGAIN_MS)
   }
 
   // j387 R15: set-up projects directly below the window's folders, only while no board is held or found above (5a m4: capped).
@@ -237,7 +256,7 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
   showWaiting(waiting: Waiting): void {
     if (!this.view || this.folder) return
     const html = waitingHtml(waiting)
-    if (this.view.webview.html !== html) this.view.webview.html = html
+    for (const host of this.hosts) if (host.webview.html !== html) host.webview.html = html
   }
 
   // j387 R15: `sessions.py ready --json` in the project, the failed items and fixes put on the waiting page. Exit 1 =
@@ -703,10 +722,11 @@ function followClaudeCode(context: vs.ExtensionContext, route: OpenRoute): void 
   }
 }
 
-// `stopAbove`: VS Code passes none (home); a test passes its own temp folder.
-function activate(context: vs.ExtensionContext, stopAbove: string = os.homedir()): void {
+// `stopAbove`: VS Code passes none (home); a test passes its own temp folder. Returns the Workspace's chat opener (j526).
+function activate(context: vs.ExtensionContext, stopAbove: string = os.homedir()): ReturnType<typeof chatOpener> {
   const preferences = appearance(vscode, context)
   const board = new BoardView(stopAbove, preferences, () => themeRoots(vscode, context))
+  const tab = new BoardTab(vscode, host => board.attach(host))
   followClaudeCode(context, board.route)
   const notices = new Notices(() => board.locateHeld())
   const asks = new TerminalAsks(() => board.locateHeld(), board)
@@ -737,6 +757,8 @@ function activate(context: vs.ExtensionContext, stopAbove: string = os.homedir()
     preferences.subscribe(() => board.writeTheme()),
     vscode.window.registerWebviewViewProvider('claudeBoard.view', board),
     vscode.commands.registerCommand('claudeBoard.openInBrowser', () => board.openInBrowser()),
+    vscode.commands.registerCommand('claudeBoard.openInEditor', () => tab.open()),
+    tab.restoring(), // the tab itself is not disposed here: a reload would drop it before VS Code saves it
     vscode.commands.registerCommand('claudeBoard.openRoadmap', () => board.openRoadmap()),
     vscode.commands.registerCommand('claudeBoard.openGuide', () => board.openGuide()),
     vscode.workspace.onDidChangeConfiguration(e => {
@@ -797,6 +819,7 @@ function activate(context: vs.ExtensionContext, stopAbove: string = os.homedir()
     { dispose: () => seen.stop() },
     { dispose: () => opens.stop() },
   )
+  return chatOpener(board)
 }
 
 function deactivate(): void {}

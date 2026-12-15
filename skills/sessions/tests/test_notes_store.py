@@ -1,5 +1,7 @@
 """Schema 21's store (j478 task 2, spec P1, S, "Unlabelled messages", Schema): notes, job_links and refused rows; the
 20 -> 21 upgrade keeps every job and history row. One database in a temp folder per test."""
+import ast
+import re
 import sqlite3
 import subprocess
 import sys
@@ -9,6 +11,7 @@ from pathlib import Path
 import pytest
 
 import sessions
+import sessions_merge_proof
 import sessions_relayed as relay
 import sessions_store as store
 import sessions_notes_store as notes
@@ -88,6 +91,45 @@ def test_upgrade_20_to_21_keeps_every_job_and_history_row(tmp_path):
     assert set(NEW_TABLES) <= set(upgraded)
 
 
+def test_upgrade_refuses_a_notes_table_of_another_shape(tmp_path):
+    # Review F6: an interim build's `notes` at version 20 is refused before user_version moves; nothing else changes
+    database = project(tmp_path) / '.claude' / 'session-roles' / store.DB_NAME
+    with sessions._writing(project(tmp_path)) as conn:
+        job(conn, row_of(conn, SID_A, 'guns'), 'Fit the gun')
+        for table in NEW_TABLES:
+            conn.execute(f'DROP TABLE {table}')
+        conn.execute('CREATE TABLE notes (id INTEGER PRIMARY KEY, owner INTEGER, job INTEGER, body TEXT)')  # its indexes'
+        conn.execute("INSERT INTO notes (owner, body) VALUES (1, 'interim')")  # columns there: only the shape check
+        conn.execute('PRAGMA user_version = 20')
+
+    def snapshot():
+        old = sqlite3.connect(database)
+        try:
+            return (old.execute('PRAGMA user_version').fetchone()[0],
+                    sorted(old.execute("SELECT type, name, COALESCE(sql, '') FROM sqlite_master")),
+                    [tuple(found) for found in old.execute('SELECT * FROM notes')],
+                    [tuple(found) for found in old.execute('SELECT * FROM jobs')])
+        finally:
+            old.close()
+    before = snapshot()
+    with pytest.raises(store.StoreError, match='notes') as refused:
+        with sessions._writing(project(tmp_path)):
+            pass
+    assert snapshot() == before and before[0] == 20 and before[2] == [(1, 1, None, 'interim')]
+    # fix-A A4: the message's way out (rename the table aside) lets the upgrade run and keeps the interim rows
+    way_out = re.search(r'ALTER TABLE notes RENAME TO notes_interim', str(refused.value))
+    assert way_out
+    old = sqlite3.connect(database)
+    try:
+        old.execute(way_out.group(0))
+        old.commit()
+    finally:
+        old.close()
+    with sessions._writing(project(tmp_path)) as conn:
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
+        assert [tuple(found) for found in conn.execute('SELECT * FROM notes_interim')] == [(1, 1, None, 'interim')]
+
+
 @pytest.mark.parametrize('version', [20, store.SCHEMA_VERSION], ids=['upgrade', 'fresh'])
 def test_pending_answer_and_relay_history_survive_queue_writes(tmp_path, version):
     root = project(tmp_path)
@@ -131,14 +173,38 @@ def test_pending_answer_and_relay_history_survive_queue_writes(tmp_path, version
         check(conn)
 
 
-def test_the_notes_store_loads_before_sessions_store():
-    # No import cycle at load (ledger M-T1-2): sessions_store reaches the notes store lazily
+@pytest.mark.parametrize('module', ['sessions_notes_store', 'sessions_coordinator_store', 'sessions_external_store',
+                                    'sessions_opened_store'])
+def test_a_store_module_loads_before_sessions_store(module):
+    # No import cycle at load (ledger M-T1-2): sessions_store reaches each lazily. A fresh process: no real store
     skill = Path(store.__file__).parent
-    ran = subprocess.run([sys.executable, '-c', 'import sessions_notes_store, sessions_store; '
-                          'print(sessions_store.SCHEMA_VERSION, len(sessions_notes_store.NOTES_DDL))'],
+    ran = subprocess.run([sys.executable, '-c', f'import {module}, sessions_store; '
+                          'print(sessions_store.SCHEMA_VERSION, sessions_store.write_coordinator.__module__)'],
                          cwd=skill, capture_output=True, text=True, timeout=60)
     assert ran.returncode == 0, ran.stderr
-    assert ran.stdout.split()[0] == str(store.SCHEMA_VERSION)
+    assert ran.stdout.split() == [str(store.SCHEMA_VERSION), 'sessions_coordinator_store']
+
+
+def test_lazy_reexports_match_the_typed_imports():
+    # M-T1-2: sessions_store's runtime map and its TYPE_CHECKING imports (mypy's view) name the same names
+    tree = ast.parse(Path(store.__file__).read_text(encoding='utf-8'))
+    typed = {(alias.name, node.module) for block in tree.body if isinstance(block, ast.If)
+             and isinstance(block.test, ast.Name) and block.test.id == 'TYPE_CHECKING'
+             for node in block.body if isinstance(node, ast.ImportFrom) for alias in node.names}
+    assert typed == set(store._REEXPORTS.items()) and len(typed) == 18
+    assert all(getattr(store, name).__module__ == module for name, module in typed)
+    with pytest.raises(AttributeError):
+        store.no_such_name
+
+
+def test_the_lazy_getattr_is_hidden_from_mypy():
+    # Fix-A re-review A1: a module __getattr__ mypy can see makes every `store.<typo>` type-check; only the
+    # runtime branch (else of TYPE_CHECKING) may define it
+    tree = ast.parse(Path(store.__file__).read_text(encoding='utf-8'))
+    top = [node.name for node in tree.body if isinstance(node, ast.FunctionDef)]
+    hidden = [node.name for block in tree.body if isinstance(block, ast.If) and isinstance(block.test, ast.Name)
+              and block.test.id == 'TYPE_CHECKING' for node in block.orelse if isinstance(node, ast.FunctionDef)]
+    assert '__getattr__' not in top and hidden == ['__getattr__']
 
 
 # -- notes -----------------------------------------------------------------------------------------------------------
@@ -156,6 +222,10 @@ def test_add_note_cuts_title_and_text_as_jobs(conn, capsys):
                                                                        f'{notes.CUT_REST}]')
     short = notes.add_note(conn, owner, 'Fit' + chr(10) + ' the gun', 'Short.', 'label', 'queued', STAMP)
     assert (notes.note(conn, short)['title'], notes.note(conn, short)['text']) == ('Fit the gun', 'Short.')
+
+
+def test_note_missing_is_none(conn):
+    number = note(conn, row_of(conn, SID_A, 'guns'))
     assert notes.note(conn, number + 99) is None
 
 
@@ -205,6 +275,13 @@ def test_unread_count_over_several_owner_rows(conn):
     assert notes.unread_count(conn, [now_row, former_row]) == 2
     assert notes.unread_count(conn, iter([now_row, now_row])) == 1
     assert notes.unread_count(conn, []) == 0
+
+
+def test_unread_notes_oldest_first_notes_of_newest_first_limited(conn):
+    now_row, former_row, other = row_of(conn, SID_A, 'guns'), row_of(conn, SID_B, 'guns'), row_of(conn, SID_C, 'x')
+    numbers = [note(conn, now_row, 'One'), note(conn, former_row, 'Two'), note(conn, now_row, 'Three'),
+               note(conn, other, 'Elsewhere')]
+    notes.mark_notes_read(conn, [numbers[2]], STAMP)
     assert [found['id'] for found in notes.unread_notes(conn, [former_row, now_row])] == numbers[:2]  # oldest first
     assert notes.unread_notes(conn, []) == []
     assert [found['id'] for found in notes.notes_of(conn, [now_row, former_row])] == numbers[2::-1]  # newest first
@@ -222,6 +299,47 @@ def test_notes_on_a_job_follow_it(conn):
     assert notes.move_job_notes(conn, on, mover) == 2
     assert {found['owner'] for found in notes.notes_on_job(conn, on)} == {mover}
     assert {found['owner'] for found in notes.notes_on_job(conn, other)} == {owner}
+
+
+def test_reown_open_jobs_moves_their_notes(conn):
+    # Review F2: external release and takeover move a row's open jobs; their notes follow, as move_job's
+    gone, into = row_of(conn, SID_A, 'scout'), row_of(conn, SID_B, 'lead')
+    open_job, closed_job = job(conn, gone, 'Look'), job(conn, gone, 'Looked', closed=True)
+    on_open, on_closed = note(conn, gone, 'More', job=open_job), note(conn, gone, 'Earlier', job=closed_job)
+    loose = note(conn, gone, 'Loose')
+    assert store.reown_open_jobs(conn, gone, into, LATER) == [open_job]
+    assert [notes.note(conn, number)['owner'] for number in (on_open, on_closed, loose)] == [into, gone, gone]
+
+
+def test_a_merge_repoints_every_notes_key(conn):
+    # Review F5: _merge -> repoint_sessions; every sessions key the three tables hold names the target
+    gone, into = row_of(conn, SID_A, 'guns'), row_of(conn, SID_B, 'ships')
+    on = job(conn, gone, 'Fit the gun')
+    number = note(conn, gone, 'Calibre', origin_from=gone, origin_name='guns')
+    notes.mark_notes_read(conn, [number], STAMP, by=gone)
+    notes.add_link(conn, on, job(conn, gone, 'Paint'), 'possible_repeat', STAMP, gone)
+    notes.add_refused(conn, gone, gone, 'guns', 'Look', 'Look around.', STAMP)
+    store._merge(conn, gone, into, LATER)
+    stored = notes.note(conn, number)
+    assert (stored['owner'], stored['origin_from'], stored['read_by']) == (into, into, into)
+    assert [tuple(found) for found in conn.execute('SELECT by FROM job_links')] == [(into,)]
+    assert [tuple(found) for found in conn.execute('SELECT target, sender FROM refused')] == [(into, into)]
+
+
+def test_merge_keys_and_merge_proof_name_the_same_columns():
+    # Ledger M-T2-6: the merge's repoints, the board's orphan check and the DDL's sessions keys stay one list
+    repointed = {re.fullmatch(r'UPDATE (\w+) SET (\w+) = \? WHERE \2 = \?', statement).groups()
+                 for statement in notes._SESSION_KEYS}
+    proved = {(table, column) for table, column, _ in sessions_merge_proof._REFERENCES if table in NEW_TABLES}
+    model = sqlite3.connect(':memory:')
+    try:
+        for statement in notes.NOTES_DDL:
+            model.execute(statement)
+        keyed = {(table, found[3]) for table in NEW_TABLES
+                 for found in model.execute(f'PRAGMA foreign_key_list({table})') if found[2] == 'sessions'}
+    finally:
+        model.close()
+    assert repointed == proved == keyed and len(keyed) == 6
 
 
 # -- job links -------------------------------------------------------------------------------------------------------

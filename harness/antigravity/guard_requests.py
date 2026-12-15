@@ -5,7 +5,8 @@ import bisect
 import re
 
 from guard_claudefiles import (
-    _CONTINUATION, _HIDDEN, _WILDCARD, _class_ends, _folded, _glob_matches, _program, _tokens_match, _tokens_of)
+    _CONTINUATION, _HIDDEN, _WILDCARD, _class_ends, _folded, _glob_matches, _program, _tokens_match, _tokens_of,
+    ansi_c, end_of_ansi_c)
 
 
 # G11 (j422): only the user raises a paid cap. Port of mods/guard/hooks/requests.ts (its header holds the rule): same
@@ -35,6 +36,7 @@ _ROLES_NAME = ('session-roles', re.compile(r'^sessio~\d+\Z'))
 _REQUESTS_NAME = ('requests', re.compile(r'^reques~\d+\Z'))
 _REQUEST_NAMES = (_ROLES_NAME, ('dashboard', re.compile(r'^dashbo~\d+\Z')), _REQUESTS_NAME)  # each with its 8.3 name
 _PATH_STOPS = re.compile(r'[/\\=:]+')
+_BACKSLASH = chr(92)
 _COMMAND_STOPS = re.compile(r'[;|&\r\n]+')
 _WORD_CHAR = re.compile(r'\w', re.ASCII)
 _SESSIONS_SHORT = re.compile(r'(?:^|[/\\])sessio~\d+\.py\Z')
@@ -51,7 +53,7 @@ _LIST_STOPS = re.compile(r'[\[\]{},]+')
 _MAYBE_MODELS = re.compile(r'models|[*?\[{]', re.I)  # no unit can be `models.json` without one
 _PARTS = re.compile(rf'''[{_JS_SPACE}\x85'"`=:/\\(),;|&<>{{}}+\[\]]+''')  # where a program's text or an option ends a path
 # A path built at run time: a variable, a substitution, a brace, a join, a glob, a cmd `%VAR%` (V3: a lone `%` is not).
-_RUN_TIME = re.compile(rf'[$`{{+*?[]|%[^%{_JS_SPACE}]+%')
+_RUN_TIME = re.compile(rf'[$`{{+*?[]|[@!]\(|%[^%{_JS_SPACE}]+%')  # G5: an extglob group too
 _PATH_WORD = re.compile(r'[/\\]|[A-Za-z]:')  # a separator or a drive colon (V1, V2)
 _READERS = frozenset({
     'cat', 'head', 'tail', 'less', 'more', 'ls', 'dir', 'wc', 'stat', 'du', 'grep', 'egrep', 'fgrep', 'zgrep', 'jq',
@@ -222,11 +224,18 @@ def _spells_by(part, name, brace_roles):
     return bool(run(states, len(part)) & whole)
 
 
+def _spells_short(lower, name, short):
+    """G5: an 8.3 name spelled with classes or braces (`{dashbo~1,x}`), any `~digits` read as `~1`."""
+    short_name = name[:6] + '~1'
+    return '~' in lower and bool(short.match(short_name)) and _spells(re.sub(r'~\d+', '~1', lower), short_name)
+
+
 def _request_named(segment, name, short, spelled=False):
     """spelled (j452): a segment holding a class or brace may spell the name."""
     lower = segment.lower()
     return (lower == name or bool(short.match(lower))
-            or (spelled and bool(_SPELLING.search(lower)) and _spells(lower, name))
+            or (spelled and bool(_SPELLING.search(lower))
+                and (_spells(lower, name) or _spells_short(lower, name, short)))
             or (bool(_WILDCARD.search(lower)) and lower[:1] == name[0] and _glob_matches(lower, name)))
 
 
@@ -542,49 +551,103 @@ def _braces_as_star(segment):
     return ''.join(kept)
 
 
-def _budget_unit(text, word):
-    """A unit and the names it can be (requests.ts unitOf): (word, wild, state, pi, models); one glob parse."""
+def _budget_unit(text, word, segment):
+    """A unit and the names it can be (requests.ts unitOf): (word, wild, state, pi, models, segment); one glob parse.
+    segment: its segment's place in the reading; a whole unit and its pieces share one."""
     lower = text.lower()
     wild = bool(_WILDCARD.search(lower))
     tokens = _tokens_of(lower) if wild else None
 
     def can(name, short):
         return lower == name or bool(short.match(lower)) or (tokens is not None and _tokens_match(tokens, name))
-    return word, wild, any(can(*name) for name in _STATE_NAMES), can(*_PI_NAME), can(*_MODELS_NAME)
+    return word, wild, any(can(*name) for name in _STATE_NAMES), can(*_PI_NAME), can(*_MODELS_NAME), segment
 
 
 def _budget_units(visible):
-    """A line's units two ways (requests.ts unitsOf): each segment whole, braces as `*`; each cut at `[ ] { } ,`."""
+    """A reading's units two ways (requests.ts unitsOf): each segment whole, braces as `*`; each cut at `[ ] { } ,`."""
     whole, pieces = [], []
     for word, text in enumerate(_BUDGET_WORD_STOPS.split(visible)):
         segments_ = []
         _push_segments(_posix_classes_as_any(text), segments_)
         for segment in segments_:
-            whole.append(_budget_unit(_braces_as_star(segment), word))
+            place = len(whole)
+            whole.append(_budget_unit(_braces_as_star(segment), word, place))
             for piece in _LIST_STOPS.split(segment):
                 part = piece.rstrip('. ')
                 if part:
-                    pieces.append(_budget_unit(part, word))
-    return [whole, pieces]
+                    pieces.append(_budget_unit(part, word, place))
+    return whole, pieces
 
 
-def _names_state_run(units):
-    """`sinter` or `cide` then `pi`: in one word, or across words when both are plain names."""
-    return any(unit[2] and following[3] and (following[0] == unit[0] or not (unit[1] or following[1]))
-               for unit, following in zip(units, units[1:]))
+def _models_count(units, segments):
+    """A list's units that can be `models.json` (requests.ts modelsCount): in all, and per segment."""
+    by_segment = [0] * segments
+    for unit in units:
+        if unit[4]:
+            by_segment[unit[5]] += 1
+    return sum(by_segment), by_segment
 
 
-def _names_budget_file(visible, unslashed, cwd):
-    """j437 (requests.ts namesBudgetFile): a unit that can be `models.json` and the state folder (a run, a {pi_state}
-    variable, or the session's folder inside a state folder), anywhere in the line. Linear."""
-    if not _MAYBE_MODELS.search(visible) and not _MAYBE_MODELS.search(unslashed):
+def _list_run(units, own, other):
+    """j509 F5 (requests.ts listRun): `sinter` or `cide` then `pi` (in one word, or across words when both are plain
+    names), and a unit that can be `models.json` elsewhere in the reading: another unit of the run's list, or one of
+    the other list in neither of the run's segments. A wildcard stands for one name. Linear."""
+    own_all, _ = own
+    other_all, other_by_segment = other
+    for unit, following in zip(units, units[1:]):
+        if not (unit[2] and following[3] and (following[0] == unit[0] or not (unit[1] or following[1]))):
+            continue
+        other_left = other_all - other_by_segment[unit[5]]
+        if following[5] != unit[5]:
+            other_left -= other_by_segment[following[5]]
+        if own_all - unit[4] - following[4] > 0 or other_left > 0:
+            return True
+    return False
+
+
+def _names_state_run(reading):
+    whole, pieces = reading
+    whole_count, pieces_count = _models_count(whole, len(whole)), _models_count(pieces, len(whole))
+    return _list_run(whole, whole_count, pieces_count) or _list_run(pieces, pieces_count, whole_count)
+
+
+def _bash_unquoted(text):
+    """ansic.ts unquoted (j509 FR-I3): quotes removed as bash does, `$'...'` decoded; outside quotes `\\x` -> `x`;
+    in `"..."` only `\\$ \\` \\" \\\\` lose the backslash."""
+    out = []
+    at = 0
+    while at < len(text):
+        char, following = text[at], text[at + 1:at + 2]
+        if char == "'" or (char == '$' and following == "'"):
+            end = text.find("'", at + 1) if char == "'" else end_of_ansi_c(text, at + 2)
+            stop = len(text) if end < 0 else end
+            body = text[at + 1 if char == "'" else at + 2:stop]
+            out.append(body if char == "'" else ansi_c(body))
+            at = stop + 1
+        elif char == '"' or (char == '$' and following == '"'):
+            at += 1 if char == '"' else 2
+            while at < len(text) and text[at] != '"':
+                pair = text[at] == _BACKSLASH and text[at + 1:at + 2] in ('$', '`', '"', _BACKSLASH)
+                out.append(text[at + 1 if pair else at])
+                at += 2 if pair else 1
+            at += 1
+        else:
+            out.append(following if char == _BACKSLASH else char)
+            at += 2 if char == _BACKSLASH else 1
+    return ''.join(out)
+
+
+def _names_budget_file(visible, unslashed, bash, cwd):
+    """j437 (requests.ts namesBudgetFile): a unit that can be `models.json` and the state folder (a run, judged per
+    reading, `\\` kept, dropped or as bash unescapes; a {pi_state} variable or the session's folder in a state
+    folder, anywhere in the line). Linear."""
+    texts = list(dict.fromkeys((visible, unslashed, bash)))
+    if not any(_MAYBE_MODELS.search(text) for text in texts):
         return False
-    lists = _budget_units(visible)
-    if unslashed != visible:
-        lists += _budget_units(unslashed)
-    if not any(unit[4] for units in lists for unit in units):
+    readings = [_budget_units(text) for text in texts]
+    if not any(unit[4] for reading in readings for units in reading for unit in units):
         return False
-    if _PI_STATE_WORD.search(visible) or any(_names_state_run(units) for units in lists):
+    if _PI_STATE_WORD.search(visible) or any(_names_state_run(reading) for reading in readings):
         return True
     return bool(cwd) and any(_mention_ends(_request_segments(cwd), row) for row in _STATE_ROWS)
 
@@ -601,15 +664,70 @@ def _spelled_readings(joined):
     return texts
 
 
+def _close_group(pieces, kind, at, bars):
+    """requests.ts closeGroup: `!` -> `*`; else braces (`?`, `*`: an empty arm first; `+`, `*`: a `*` after)."""
+    if kind == '!':
+        del pieces[at:]
+        pieces.append('*')
+        return
+    optional = kind in '?*'
+    braced = optional or bool(bars)
+    for bar in bars:
+        pieces[bar] = ','
+    pieces[at] = '{,' if optional else '{' if braced else ''
+    pieces.append(('}' if braced else '') + ('*' if kind in '+*' else ''))
+
+
+def _extglob_as_braces(text):
+    """requests.ts extglobAsBraces (review part 2 G5): Bash's extglob groups as braces, nested too, one pass."""
+    if '(' not in text:
+        return text
+    pieces, groups = [], []  # groups: [kind ('' = a plain paren), opening piece, bar pieces]
+    at = 0
+    while at < len(text):
+        char = text[at]
+        group = groups[-1] if groups else None
+        if char == '(' or (char in '?*+@!' and text[at + 1:at + 2] == '('):
+            kind = '' if char == '(' else char
+            groups.append((kind, len(pieces), []))
+            pieces.append('(' if kind == '' else kind + '(')
+            at += 0 if kind == '' else 1
+        elif char == '|' and group is not None and group[0] != '':
+            group[2].append(len(pieces))
+            pieces.append(char)
+        elif char == ')' and group is not None:
+            groups.pop()
+            if group[0] == '':
+                pieces.append(char)
+            else:
+                _close_group(pieces, *group)
+        else:
+            pieces.append(char)
+        at += 1
+    return ''.join(pieces)
+
+
 def requests_line_refusal(command, cwd):
-    """G11 for a shell line (requests.ts requestsLine): needs no parse. cwd: the session's folder, None if unknown."""
-    joined = _CONTINUATION.sub('', command)
+    """G11 for a shell line (requests.ts requestsLine): needs no parse. cwd: the session's folder, None if unknown.
+    G5: again with extglob groups as braces; only adds refusals."""
+    said = _line_verdict(command, command, cwd)
+    if said is not None:
+        return said
+    braced = _extglob_as_braces(command)
+    return None if braced == command else _line_verdict(command, braced, cwd)
+
+
+def _line_verdict(command, text, cwd):
+    """`text`: the line as read (the command, or _extglob_as_braces's); the refusal shows `command`, plain reads judge
+    it."""
+    joined = _CONTINUATION.sub('', text)
     visible = _HIDDEN.sub('', joined)
     budget = _budget_run(visible)
     if budget:
         return budget
     unslashed = visible.replace('\\', '')
-    if _names_budget_file(visible, unslashed, cwd) and not _plain_read(command, False):
+    bash = _bash_unquoted(joined.replace('\r', ''))  # Git Bash drops raw CRs; `$'\r'` decodes after
+    if _names_budget_file(visible, unslashed, bash, cwd) and not _plain_read(command, False):
         return f'guard G11: `{_shown_line(command)}` {BUDGET_FILE_LINE_TEXT} {PI_CAP_TAIL}'
     marked = _globs_before_stops_marked(joined)  # the folder's clauses (j449)
     names = visible if marked is joined else _HIDDEN.sub('', marked)

@@ -47,7 +47,8 @@ Read when `queue` or `backlog add` refuses or warns, a `notes` or `may repeat` l
 
 - New work that replaces jobs of the same session: `--replaces j<A>[,j<B>]` on `queue`, `backlog add` (work only) or
   `job new`. The old jobs fold under the new one: open, text and history kept, out of ready and open-me counts, listed
-  at pickup with their unfold command. A current job never folds.
+  at pickup with their unfold command. A current job never folds. `jobs` and `job jN` tag them `folded under j<new>`,
+  the new one `+N folded`.
 - `job j<new> done|drop` (or `triage close`) closes the folded ones with it; any other close of j<new> unfolds them.
   `job j<A> --unfold`: separate work again. Every close is undone by `job j<id> reopen`.
 
@@ -76,5 +77,6 @@ Read when `queue` or `backlog add` refuses or warns, a `notes` or `may repeat` l
   `coordinator: undo: `; an undo is never itself undone (a redo = a new act). A next-list job's drop undone comes back
   `queued`.
 - `notes --for S`: a session's notes, a closed one's too; marks its unread ones read (its unread count drops).
-- Board `refused: <sender> -> <target>: <title> (HH:MM)`: an unlabelled message turned away, kept REFUSED_SHOWN_HOURS;
-  the sender was told to resend labelled; `resent` once it did. Nothing to do unless one sender keeps hitting it.
+- Board `refused: HH:MM[ resent] | <sender> -> <target>: <title>`: an unlabelled message turned away, kept
+  REFUSED_SHOWN_HOURS; the sender was told to resend labelled; `resent` once it did. Nothing to do unless one sender
+  keeps hitting it.

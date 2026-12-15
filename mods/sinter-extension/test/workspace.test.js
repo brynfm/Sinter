@@ -36,12 +36,15 @@ test('the Sinter Activity Bar view and the secondary board have independent entr
     m.group.startsWith('navigation')))
   assert(open.some(m => m.when === 'view == sinter.sessions'))
   assert.equal(p.contributes.views.claudeBoard[0].id, 'claudeBoard.view')
-  assert.equal(p.contributes.commands.find(c=>c.command==='sinter.workspace.resume').title,'Resume in Terminal…')
+  const title = id => p.contributes.commands.find(c=>c.command==='sinter.workspace.'+id).title
+  assert.equal(title('new'),'Start a Chat in a Terminal')
+  assert.equal(title('resume'),'Continue a Past Chat in a Terminal…')
+  assert(!JSON.stringify(p.contributes).includes('sinter.workspace.codex'))
   const {themes} = require('../../build/palette.json')
   assert.deepEqual(Object.keys(themes), ['sinter','light','dark','orbit','sw','lightside','darkside'])
   assert.deepEqual(p.contributes.themes.map(t=>t.label),
     Object.entries(themes).map(([k,t]) => k === 'sinter' ? t.label : 'Sinter ' + t.label))
-  for (const command of ['new', 'resume', 'continue', 'claude', 'codex', 'board', 'refresh', 'find', 'end', 'rename']) {
+  for (const command of ['new', 'resume', 'continue', 'claude', 'board', 'refresh', 'find', 'end', 'rename']) {
     assert(p.contributes.commands.some(row => row.command === 'sinter.workspace.' + command))
   }
 })
@@ -114,7 +117,28 @@ const deferred = () => {
   const promise = new Promise(r => {resolve=r})
   return {promise,resolve}
 }
-function windowFixture(service) {
+// Timers run only when a test advances this clock: no real waits.
+function fakeClock() {
+  let now=0, timers=[]
+  return {
+    now:()=>now,
+    set(run,ms) {const timer={at:now+ms,run};timers.push(timer);return timer},
+    clear(timer) {timers=timers.filter(t=>t!==timer)},
+    get pending() {return timers.length},
+    async advance(ms) {
+      const end=now+ms
+      for (let due; (due=timers.filter(t=>t.at<=end).sort((x,y)=>x.at-y.at)[0]);) {
+        timers=timers.filter(t=>t!==due)
+        now=due.at
+        due.run()
+        await turn()
+      }
+      now=end
+      await turn()
+    },
+  }
+}
+function windowFixture(service, openChat, {hidden=false}={}) {
   class Events {
     listeners = new Set()
     event = fn => {
@@ -127,10 +151,12 @@ function windowFixture(service) {
   const on = Object.fromEntries(['folder','close','active','focus','trust','visible','data','receive','dispose','panelVisible'].map(k=>[k,new Events()]))
   const scope = {root:'C:\\Fictional\\Ridge',folder:{uri:{fsPath:'C:\\Fictional\\Ridge'}}}
   const messages=[], tabs=[], pushes=[], commands=new Map(), windows=[]
-  const fake = { scope, snapshot:data(), on, commands, messages,tabs,pushes,windows,confirm:false,inputs:0,reads:0 }
+  const fake = { scope, snapshot:data(), on, commands, messages,tabs,pushes,windows,confirm:false,inputs:0,reads:0,clock:fakeClock() }
   let provider
   const context={ extensionUri:path.join(__dirname,'..'), subscriptions:[] }
-  const view = {onDidChangeVisibility:on.visible.event,visible:true,dispose(){}}
+  const view = {onDidChangeVisibility:on.visible.event,visible:!hidden,dispose(){}}
+  fake.view=view
+  fake.show=visible=>{view.visible=visible;on.visible.fire({visible})}
   const v={
     EventEmitter:Events, TreeItem:class {constructor(label){this.label=label}}, ThemeIcon:class {},
     TreeItemCollapsibleState:{Expanded:2,Collapsed:1,None:0}, RelativePattern:class {},ViewColumn:{One:1},
@@ -189,7 +215,7 @@ function windowFixture(service) {
   }
   fake.window=v.window
   fake.host=v
-  mount(v,context,client,service)
+  mount(v,context,client,service,openChat,fake.clock)
   fake.run=(name,...args)=>commands.get('sinter.workspace.'+name)(...args)
   fake.get=id=>provider.getChildren().find(row=>row.id===id)
   fake.item=row=>provider.getTreeItem(row)
@@ -733,13 +759,20 @@ test('handoffs in one project can be reviewed and copied but cannot transfer a r
   w.scope.root=root
   w.scope.folder.uri.fsPath=root
   w.scope.stamp=require('../workspaceRuntime.js').stamp(root)
-  w.host.extensions={getExtension:id=>id==='anthropic.claude-code'?{id,packageJSON:{contributes:{
-    views:{'claude-sessions-sidebar':[{id:'claudeVSCodeSessionsList'}]}}}}:undefined}
+  const installed={'anthropic.claude-code':{views:{'claude-sessions-sidebar':[{id:'claudeVSCodeSessionsList'}]}},
+    'openai.chatgpt':{commands:[{command:'chatgpt.openSidebar'}]}}
+  w.host.extensions={getExtension:id=>installed[id]&&{id,packageJSON:{contributes:installed[id]}}}
   w.host.env={clipboard:{writeText:async s=>copied.push(s)}}
   w.host.commands.executeCommand=async (...args)=>routed.push(args)
   await w.run('refresh')
   const group=w.get('handoffs')
   assert.equal(group.children.length,1)
+  // The Codex extension is installed, yet only the Claude link and command remain.
+  assert.equal(w.get('claude').label,'Claude sessions')
+  assert.equal(w.get('codex'),undefined)
+  assert.throws(()=>w.run('codex'),TypeError)
+  assert.equal(w.get('new').label,'Start a chat in a terminal')
+  assert.equal(w.get('resume').label,'Continue a past chat in a terminal…')
   assert.equal(group.children[0].label,'Coordinator')
   await w.run('open')
   w.on.receive.fire({kind:'ready'})
@@ -748,7 +781,7 @@ test('handoffs in one project can be reviewed and copied but cannot transfer a r
   assert(!JSON.stringify(before).includes(root))
   assert.equal(before.handoffs.entries[0].slug,'coordinator')
   assert(!before.handoffs.active)
-  assert(!before.handoffs.apps.codex && before.handoffs.apps.claude)
+  assert.deepEqual(before.handoffs.apps,{claude:true})
   const input=(kind,body={},revision=w.pushes.at(-1).revision)=>w.on.receive.fire({kind,revision,...body})
   input('copyBrief',{slug:'coordinator'})
   input('readBrief',{slug:'../unsafe'})
@@ -829,4 +862,254 @@ test('handoffs in one project can be reviewed and copied but cannot transfer a r
   assert.equal(copied.length,1)
   assert.equal(routed.length,1)
   assert.equal(w.tabs.length,0)
+})
+
+test('a chat request names only a role row on the page and hands its title and source to the opener', async () => {
+  const opened=[], statuses=[]
+  const roles=[{...board.sessions[0],title:'Review',source:'Claude Code'},board.sessions[1]]
+  const a=windowFixture(undefined,(title,source)=>{opened.push([title,source]);return source==='Claude Code'})
+  a.window.setStatusBarMessage=(text,ms)=>{statuses.push([text,ms])}
+  a.snapshot=data({...board,sessions:roles})
+  await a.run('refresh')
+  await a.run('open')
+  a.on.receive.fire({kind:'ready'})
+  const revision=a.pushes.at(-1).revision
+  const ask=(body,at=revision)=>a.on.receive.fire({kind:'chat',revision:at,...body})
+  ask({key,extra:1})
+  ask({key},revision-1)
+  ask({key:'s'+'9'.repeat(24)})
+  ask({key:'j5'})
+  ask({key:key+':a4'})
+  ask({id:key})
+  assert.deepEqual(opened,[])
+  assert.deepEqual(statuses,[])
+  ask({key},a.pushes.at(-1).revision)
+  assert.deepEqual(opened,[['Review','Claude Code']])
+  assert.deepEqual(statuses,[])
+  ask({key:other},a.pushes.at(-1).revision)
+  assert.deepEqual(opened.at(-1),['Studio','Pi'])
+  assert.deepEqual(statuses,[['Studio: open its chat in Pi.',5000]])
+  assert.equal(a.tabs.length,0)
+  a.done()
+  // No side board to open with: the same status line, nothing else.
+  const b=windowFixture()
+  const seen=[]
+  b.window.setStatusBarMessage=text=>{seen.push(text)}
+  b.snapshot=data({...board,sessions:roles})
+  await b.run('refresh')
+  await b.run('open')
+  b.on.receive.fire({kind:'ready'})
+  b.on.receive.fire({kind:'chat',revision:b.pushes.at(-1).revision,key})
+  assert.deepEqual(seen,['Review: open its chat in Claude Code.'])
+  assert.equal(b.tabs.length,0)
+  b.done()
+})
+
+test('a chat request for a role the page no longer shows, or with a non-string key, is refused', async () => {
+  const opened=[], statuses=[]
+  const roles=[{...board.sessions[0],title:'Review',source:'Claude Code'},board.sessions[1]]
+  const a=windowFixture(undefined,(title,source)=>{opened.push([title,source]);return true})
+  a.window.setStatusBarMessage=text=>{statuses.push(text)}
+  a.snapshot=data({...board,sessions:roles})
+  await a.run('refresh')
+  await a.run('open')
+  a.on.receive.fire({kind:'ready'})
+  a.snapshot=data({...board,sessions:[roles[1]]})
+  await a.run('refresh')
+  const revision=a.pushes.at(-1).revision
+  assert.deepEqual(a.pushes.at(-1).status.board.sessions.map(row=>row.key),[other])
+  a.on.receive.fire({kind:'chat',revision,key})
+  for (const bad of [1,[other],{key:other},null])
+    a.on.receive.fire({kind:'chat',revision:a.pushes.at(-1).revision,key:bad})
+  assert.deepEqual(opened,[])
+  assert.deepEqual(statuses,[])
+  a.on.receive.fire({kind:'chat',revision:a.pushes.at(-1).revision,key:other})
+  assert.deepEqual(opened,[['Studio','Pi']])
+  a.done()
+})
+
+test('a hidden view starts no session read on a file change, also after time passes', async () => {
+  const a=windowFixture()
+  await turn()
+  const reads=a.reads
+  a.show(false)
+  a.on.data.fire()
+  a.on.data.fire()
+  a.on.focus.fire({focused:true})
+  await a.clock.advance(60000)
+  await new Promise(resolve=>setTimeout(resolve,400)) // no real timer either
+  assert.equal(a.reads,reads)
+  assert.equal(a.clock.pending,0)
+  a.done()
+})
+
+test('a hidden view that missed a change reads once when shown', async () => {
+  const a=windowFixture()
+  await turn()
+  a.show(false)
+  a.on.data.fire()
+  await a.clock.advance(10000)
+  const reads=a.reads
+  a.show(true)
+  await turn()
+  assert.equal(a.reads,reads+1)
+  await a.clock.advance(10000)
+  assert.equal(a.reads,reads+1)
+  a.done()
+})
+
+test('showing a view with nothing changed since its last read starts no read', async () => {
+  const a=windowFixture()
+  await turn()
+  const reads=a.reads
+  a.show(false)
+  a.show(true)
+  await a.clock.advance(10000)
+  assert.equal(a.reads,reads)
+  a.done()
+})
+
+test('while a view shows, a burst reads once when it settles, then at most once per five seconds, the last change kept', async () => {
+  const a=windowFixture()
+  await turn()
+  await a.clock.advance(6000)
+  const reads=a.reads
+  a.on.data.fire()
+  a.on.data.fire()
+  a.on.data.fire()
+  await a.clock.advance(349)
+  assert.equal(a.reads,reads)
+  await a.clock.advance(1)
+  assert.equal(a.reads,reads+1)
+  await a.clock.advance(50)
+  a.on.data.fire()
+  await a.clock.advance(1000)
+  a.on.focus.fire({focused:true})
+  await a.clock.advance(3949) // 1 ms before five seconds after the last read's start
+  assert.equal(a.reads,reads+1)
+  await a.clock.advance(1)
+  assert.equal(a.reads,reads+2)
+  await a.clock.advance(60000)
+  assert.equal(a.reads,reads+2)
+  a.done()
+})
+
+test('the refresh command and the page refresh read at once inside the five-second gap', async () => {
+  const a=windowFixture()
+  await turn()
+  a.on.data.fire()
+  const reads=a.reads
+  await a.run('refresh')
+  assert.equal(a.reads,reads+1)
+  await a.run('open')
+  a.on.receive.fire({kind:'ready'})
+  a.on.data.fire()
+  a.on.receive.fire({kind:'refresh',revision:a.pushes.at(-1).revision})
+  assert.equal(a.reads,reads+2)
+  await a.clock.advance(60000)
+  assert.equal(a.reads,reads+2)
+  a.done()
+})
+
+test('a command run while the view is hidden and stale reads before it acts', async () => {
+  const a=windowFixture()
+  await turn()
+  a.show(false)
+  a.on.data.fire()
+  const reads=a.reads
+  let tabsAtRead
+  a.read=()=>{tabsAtRead=a.tabs.length;return a.snapshot}
+  await a.run('board')
+  assert.equal(a.reads,reads+1)
+  assert.equal(tabsAtRead,0)
+  assert.equal(a.tabs.length,1)
+  a.done()
+})
+
+test('the Workspace editor on screen counts as visible with the chats list hidden', async () => {
+  const a=windowFixture(undefined,undefined,{hidden:true})
+  assert.equal(a.reads,0)
+  await a.run('open')
+  await turn()
+  assert.equal(a.reads,1)
+  await a.clock.advance(6000)
+  a.on.data.fire()
+  await a.clock.advance(350)
+  assert.equal(a.reads,2)
+  a.windows[0].visible=false
+  a.on.data.fire()
+  await a.clock.advance(6000)
+  assert.equal(a.reads,2)
+  a.windows[0].visible=true
+  a.on.panelVisible.fire({webviewPanel:a.windows[0]})
+  await turn()
+  assert.equal(a.reads,3)
+  a.done()
+})
+
+test('closing the extension with a read waiting starts no read after', async () => {
+  const a=windowFixture()
+  await turn()
+  a.on.data.fire()
+  const reads=a.reads
+  assert.equal(a.clock.pending,1)
+  a.done()
+  assert.equal(a.clock.pending,0)
+  await a.clock.advance(60000)
+  assert.equal(a.reads,reads)
+})
+
+test('a command after a change seen while hidden during a read waits for a newer read', async () => {
+  const a=windowFixture()
+  await turn()
+  const first=deferred()
+  a.read=()=>first.promise
+  void a.run('refresh')
+  const reads=a.reads
+  a.show(false)
+  a.on.data.fire()
+  let tabsAtRead
+  a.read=()=>{tabsAtRead=a.tabs.length;return a.snapshot}
+  const command=a.run('board')
+  await turn()
+  first.resolve(a.snapshot)
+  await command
+  assert.equal(a.reads,reads+1)
+  assert.equal(tabsAtRead,0)
+  assert.equal(a.tabs.length,1)
+  a.done()
+})
+
+test('a change during a hidden read in flight is read once when shown', async () => {
+  const a=windowFixture(undefined,undefined,{hidden:true})
+  const first=deferred()
+  a.read=()=>first.promise
+  void a.run('refresh')
+  a.on.data.fire()
+  first.resolve(a.snapshot)
+  await turn()
+  a.read=undefined
+  const reads=a.reads
+  a.show(true)
+  await turn()
+  assert.equal(a.reads,reads+1)
+  await a.clock.advance(60000)
+  assert.equal(a.reads,reads+1)
+  a.done()
+})
+
+test('a role request after a database change inside the gap reads at once, so the next request works', async () => {
+  const a=await roleFixture()
+  await a.clock.advance(1000)
+  a.on.data.fire()
+  const reads=a.reads
+  await a.submit(a.intent())
+  assert.equal(a.reads,reads+1)
+  assert.equal(a.reviews.length,0)
+  await turn()
+  assert.ok(a.controls())
+  await a.submit(a.intent())
+  assert.equal(a.reviews.length,1)
+  assert.equal(a.calls.length,1)
+  a.done()
 })

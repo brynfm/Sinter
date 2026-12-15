@@ -124,13 +124,13 @@ def at_old_19(tmp_path, drop_table, drop_columns):
     return version, has_table, columns
 
 
-def test_a_main_schema_19_database_upgrades_to_20_with_both(tmp_path):
+def test_a_main_schema_19_database_upgrades_with_both(tmp_path):
     version, has_table, columns = at_old_19(tmp_path, drop_table=True, drop_columns=False)
     assert version == store.SCHEMA_VERSION == 22
     assert has_table and set(OPENED_COLUMNS) <= columns
 
 
-def test_a_j377_schema_19_database_upgrades_to_20_with_both(tmp_path):
+def test_a_j377_schema_19_database_upgrades_with_both(tmp_path):
     version, has_table, columns = at_old_19(tmp_path, drop_table=False, drop_columns=True)
     assert version == store.SCHEMA_VERSION == 22
     assert has_table and set(OPENED_COLUMNS) <= columns

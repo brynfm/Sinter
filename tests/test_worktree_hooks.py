@@ -1,4 +1,4 @@
-"""hooks/worktree-create.py and hooks/worktree-remove.py (j185), run by subprocess as Claude Code runs them (JSON on
+"""hooks/worktree-create.py and hooks/worktree-remove.py (j185), run as Claude Code runs them (in this process: in_process.py) (JSON on
 stdin, the path on stdout), on throwaway git repositories in tmp_path, the hook's own process in tmp_path too: every
 write stays there."""
 import functools
@@ -9,12 +9,14 @@ import os
 import shutil
 import subprocess
 import sys
+import types
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from helpers import ROOT
+from in_process import run_script
 
 CREATE = ROOT / 'hooks' / 'worktree-create.py'
 REMOVE = ROOT / 'hooks' / 'worktree-remove.py'
@@ -47,30 +49,36 @@ def lower_drive(path) -> str:
     return text[0].lower() + text[1:] if len(text) > 1 and text[1] == ':' else text
 
 
-# The create hook's own main() (JSON on stdin, the path on stdout), its disk reader fixed (j188 review M2): a test never
-# depends on the test machine's free disk. argv: the hook file, then GiB free.
-FIXED_DISK = ('import importlib.util, sys, types; '
-              'spec = importlib.util.spec_from_file_location("worktree_create", sys.argv[1]); '
-              'hook = importlib.util.module_from_spec(spec); spec.loader.exec_module(hook); '
-              'make = hook.create; usage = types.SimpleNamespace(free=int(float(sys.argv[2]) * 1024 ** 3)); '
-              'hook.create = lambda cwd, name: make(cwd, name, disk_usage=lambda path: usage); '
-              'sys.exit(hook.main())')
+def fixed_disk(free_gib: float):
+    """The create hook's disk reader fixed (j188 review M2): a test never depends on the test machine's free disk."""
+    def patch(module):
+        if not hasattr(module, 'create'):
+            return
+        make = module.create
+        usage = types.SimpleNamespace(free=int(free_gib * 1024 ** 3))
+        module.create = lambda cwd, name: make(cwd, name, disk_usage=lambda path: usage)
+    return patch
+
+
 PLENTY_GIB = 1024
 
 
-def hook(script: Path, run_in: Path, disk_free_gib: float | None = None, **payload) -> subprocess.CompletedProcess:
+def hook(script: Path, run_in: Path, disk_free_gib: float | None = None, process: bool = False,
+         **payload) -> subprocess.CompletedProcess:
     """A hook run as Claude Code runs it, its process in run_in (a tmp folder): a payload missing a field never
-    reaches the Sinter checkout through the process's own folder. disk_free_gib: the create hook with that much free."""
-    command = [sys.executable, str(script)] if disk_free_gib is None else \
-        [sys.executable, '-c', FIXED_DISK, str(script), str(disk_free_gib)]
-    return subprocess.run(command, input=json.dumps(payload).encode('utf-8'), capture_output=True, timeout=60,
-                          cwd=run_in)
+    reaches the Sinter checkout through the process's own folder. disk_free_gib: the create hook with that much free.
+    process: the file in its own Python; else its main() here."""
+    data = json.dumps(payload).encode('utf-8')
+    if process:
+        return subprocess.run([sys.executable, str(script)], input=data, capture_output=True, timeout=60, cwd=run_in)
+    patch = None if disk_free_gib is None else fixed_disk(disk_free_gib)
+    return run_script(script, data, cwd=run_in, patch=patch)
 
 
 def create(repo: Path, name: str, disk_free_gib: float | None = PLENTY_GIB) -> subprocess.CompletedProcess:
     """disk_free_gib None: the hook file itself, reading the real disk."""
-    return hook(CREATE, repo.parent, disk_free_gib, hook_event_name='WorktreeCreate', session_id='s1',
-                cwd=lower_drive(repo), name=name)
+    return hook(CREATE, repo.parent, disk_free_gib, process=disk_free_gib is None, hook_event_name='WorktreeCreate',
+                session_id='s1', cwd=lower_drive(repo), name=name)
 
 
 def remove(repo: Path, path) -> subprocess.CompletedProcess:
@@ -329,12 +337,25 @@ def test_a_partial_clone_missing_blobs_is_refused_and_nothing_is_fetched_to_meas
     assert not (clone / '.claude' / 'worktrees' / 'agent-p1').exists() and branches(clone) == {'main'}
 
 
-def test_a_hook_run_by_subprocess_reads_the_disk_the_test_gives_it_never_the_real_one(repo):
-    """j188 review M2: the subprocess tests hold on a test machine with little free disk."""
+def test_a_hook_run_in_a_test_reads_the_disk_the_test_gives_it_never_the_real_one(repo):
+    """j188 review M2: these tests hold on a test machine with little free disk."""
     done = create(repo, 'agent-d1', disk_free_gib=0)
     assert done.returncode == 1 and done.stdout == b'' and b'under the floor of' in done.stderr
     assert not (repo / '.claude' / 'worktrees' / 'agent-d1').exists()
     assert made(repo, 'agent-d2').is_dir()  # the helper's default: plenty free
+
+
+def test_the_remove_hook_file_runs_as_its_own_process(repo):
+    tree = made(repo, 'agent-d4')
+    done = hook(REMOVE, repo.parent, process=True, hook_event_name='WorktreeRemove', session_id='s1', cwd=str(repo),
+                worktree_path=str(tree))
+    assert done.returncode == 0 and not tree.exists(), done.stderr.decode()
+
+
+@pytest.mark.parametrize('script', [CREATE, REMOVE], ids=['create', 'remove'])
+def test_a_refusal_by_the_hook_file_itself_exits_1(repo, script):
+    done = hook(script, repo.parent, process=True, session_id='s1', name='agent-d5')  # no cwd
+    assert done.returncode == 1 and done.stdout == b'' and b'no cwd' in done.stderr, done.stderr
 
 
 def test_the_hook_file_itself_makes_a_tree_reading_the_real_disk(repo):

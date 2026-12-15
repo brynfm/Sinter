@@ -13,6 +13,7 @@ import type { AppearanceApi } from './appearance'
 import type { StudioApi } from './themeStudio'
 import type { SurfacesApi } from './themeSurfaces'
 import type { Brief, BriefApi } from './roleBriefs'
+import type { Clock, RefreshPacingApi } from './refreshPacing'
 const fs: typeof import('node:fs') = require('node:fs')
 const path: typeof import('node:path') = require('node:path')
 const crypto: typeof import('node:crypto') = require('node:crypto')
@@ -25,6 +26,7 @@ const { appearance }: AppearanceApi = require('./appearance.js')
 const { studio }: StudioApi = require('./themeStudio.js')
 const { surfaces }: SurfacesApi = require('./themeSurfaces.js')
 const briefs: BriefApi = require('./roleBriefs.js')
+const { pacing }: RefreshPacingApi = require('./refreshPacing.js')
 
 type Host = typeof vs
 type RoleScope = { folder: Folder; project: string; board: Snapshot; panel: vs.WebviewPanel; revision: number }
@@ -107,8 +109,8 @@ function tree(board: Snapshot | null, live: Live[], error: string, owners?: Owne
   const database = !!owners
   const items: Entry[] = [
     { id: 'home', label: 'Open Workspace', icon: 'layout', action: 'open' },
-    { id: 'new', label: 'New terminal chat', icon: 'add', action: 'new' },
-    { id: 'resume', label: 'Resume in terminal…', icon: 'history', action: 'resume' },
+    { id: 'new', label: 'Start a chat in a terminal', icon: 'add', action: 'new' },
+    { id: 'resume', label: 'Continue a past chat in a terminal…', icon: 'history', action: 'resume' },
     { id: 'studio', label: 'Theme Studio', icon: 'symbol-color', action: 'studio' },
   ]
   if (live.length) items.push({
@@ -160,7 +162,12 @@ function markup(v: Host, web: vs.Webview, assets: vs.Uri, style = 'workspace.css
   return html.replace(/\{\{(nonce|styleUri|scriptUri|artUri|cspSource)\}\}/g, (_, key: string) => tokens[key])
 }
 
-function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleService?: RoleService): void {
+// A role row's title and source -> true: one chat matched, the board brings its tab forward or says why not; false: no
+// match, this host says where to open it (j526).
+type ChatOpener = (title: string, source: string) => boolean
+
+function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleService?: RoleService,
+  openChat?: ChatOpener, clock?: Clock): void {
   const subscriptions = context.subscriptions
   const changes = new v.EventEmitter<Entry | undefined>()
   let folder: Folder | undefined, status: Status | undefined, token: string | undefined
@@ -169,12 +176,13 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
   let failure = '', roots: Entry[] = []
   let live: Live[] = []
   let watcher: vs.FileSystemWatcher | undefined, noteWatcher: vs.FileSystemWatcher | undefined
-  let pending: Promise<void> | undefined
-  let read: AbortController | undefined, timer: ReturnType<typeof setTimeout> | undefined
+  let pending: Promise<void> | undefined, read: AbortController | undefined
   let editor: vs.WebviewPanel | undefined, selected: string | undefined, panelReady = false
+  const readPacing = pacing(() => view.visible || !!editor?.visible, () => { if (!closed) void refresh() }, clock)
   let owners: OwnerInfo | undefined
   let handoffs: Brief[] = [], note: { item: Brief; text: string } | undefined
   let briefNotice = ''
+  let pageBoard: Snapshot | null = null // the board last posted to the page: a chat request names one of its roles
   function loadHandoffs(bound?: Folder): void {
     handoffs = []
     briefNotice = ''
@@ -222,7 +230,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     return undefined
   }
   const roles = new RoleHost(v.window, roleService, () => {
-    if (!editor || !panelReady || pending || timer || !current(folder) || !status?.board ||
+    if (!editor || !panelReady || pending || readPacing.waiting() || !current(folder) || !status?.board ||
         isLocal() || unavailable() || token !== status.project) return
     return { folder, project: status.project, board: status.board, panel: editor, revision }
   })
@@ -287,6 +295,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     const art = choice && { revision: choice.revision, image: choice.image,
       accent: choice.editor?.['--vscode-textLink-foreground'] }
     if (roleService && (editor !== panel || revision !== at || !current(folder))) return
+    pageBoard = snapshot?.board ?? null
     void editor.webview.postMessage({
       kind: 'state', revision, folder: path.basename(folder.root), status: snapshot, error: failure || roleError, select: selected,
       ...(roleControls ? { roleControls } : {}),
@@ -315,7 +324,6 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
         children: handoffs.map(brief => ({id: 'brief-' + brief.slug, label: brief.label, icon: 'note', brief})),
       })
       if (apps.claude) links.push({ id: 'claude', label: 'Claude sessions', icon: 'comment-discussion', action: 'claude' })
-      if (apps.codex) links.push({ id: 'codex', label: 'Codex sidebar', icon: 'comment-discussion', action: 'codex' })
       roots.splice(1, 0, ...links)
       if (handoffs.length) for (const root of roots) if (root.id === 'jobs' || root.id === 'sessions') root.expanded = false
     }
@@ -340,8 +348,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     panelReady = false
     read?.abort()
     read = pending = undefined
-    clearTimeout(timer)
-    timer = undefined
+    readPacing.stop()
     watcher?.dispose()
     noteWatcher?.dispose()
     watcher = noteWatcher = undefined
@@ -357,6 +364,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
 
   function refresh(): Promise<void> {
     roles.reset()
+    readPacing.started()
     readNumber++
     const bound = folder
     if (!current(bound)) {
@@ -392,11 +400,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     return nextRead
   }
 
-  function schedule(): void {
-    roles.reset()
-    clearTimeout(timer)
-    timer = setTimeout(() => { timer = undefined; if (!closed) void refresh() }, 350)
-  }
+  const changed = () => { roles.reset(); readPacing.changed() } // the role frame may no longer match the files
 
   function connect(): void {
     detach()
@@ -404,16 +408,17 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     if (folder) {
       watcher = v.workspace.createFileSystemWatcher(new v.RelativePattern(folder.folder,
         '.claude/session-roles/{dashboard/board-data.js,sessions.db,sessions.db-journal,sessions.db-wal,sessions.db-shm}'))
-      watcher.onDidChange(schedule)
-      watcher.onDidCreate(schedule)
-      watcher.onDidDelete(schedule)
+      watcher.onDidChange(changed)
+      watcher.onDidCreate(changed)
+      watcher.onDidDelete(changed)
       // Invalidating a handoff needs neither a new database read nor a chat wake.
       noteWatcher = v.workspace.createFileSystemWatcher(new v.RelativePattern(folder.folder,
         '{temp/sinter-resume/*.md,Saved/SinterResume/*.md}'))
       noteWatcher.onDidChange(recheckHandoffs)
       noteWatcher.onDidCreate(recheckHandoffs)
       noteWatcher.onDidDelete(recheckHandoffs)
-      if (view.visible) void refresh()
+      if (view.visible) void refresh() // detach() closed the editor
+      else readPacing.changed() // hidden: marks stale only
     }
     publish()
   }
@@ -423,7 +428,8 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
       void v.window.showWarningMessage(message)
       return false
     }
-    if (pending || !status) await (pending || refresh())
+    if (readPacing.isStale()) await refresh() // a change came while hidden, after any read in flight began
+    else if (pending || !status) await (pending || refresh())
     if (!status || pending || !current(folder)) {
       void v.window.showWarningMessage(failure || message)
       return false
@@ -464,7 +470,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
         return
       }
       const choice = await v.window.showQuickPick(choices, {
-        title: (resume ? 'Resume in terminal' : 'New terminal chat') + ' · ' + display(bound.root),
+        title: (resume ? 'Continue a past chat in a terminal' : 'Start a chat in a terminal') + ' · ' + display(bound.root),
         placeHolder: resume
           ? 'Choose a tool, then select the chat in its terminal. Check the project. Role ownership stays unchanged.'
           : 'Choose a tool to start in this folder. Joining a Sinter role is separate.',
@@ -598,7 +604,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
   }
 
   async function nativeView(tool: unknown): Promise<void> {
-    if (!current(folder) || !status || pending || (tool !== 'claude' && tool !== 'codex')) return
+    if (!current(folder) || !status || pending || tool !== 'claude') return
     try { await briefs.openNative(v, tool) } catch {
       if (!closed) void v.window.showWarningMessage('Cannot show that view. Check the extension in this VS Code profile.')
     }
@@ -616,6 +622,8 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
       return
     }
     if (msg.kind === 'roleHandoff' || msg.kind === 'rolePolicy') {
+      // A change dropped the role frame; this click fails, a read now (no gap) makes the next one work.
+      if (panel.visible && readPacing.waiting()) void refresh()
       void roles.review(input).then(ok => {
         if (!editor || !panelReady || !current(folder)) return
         // A different panel may have opened while the old review kept controls unavailable.
@@ -667,6 +675,14 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
         if (target && present(target)) target.terminal.show()
         break
       }
+      case 'chat': {
+        // Requests are answered in the asking chat. The page names a role row; it never holds a session id.
+        if (Object.keys(msg).length !== 3 || typeof msg.key !== 'string') break
+        const row = pageBoard?.sessions.find(item => item.key === msg.key)
+        if (row && !openChat?.(row.title, row.source))
+          v.window.setStatusBarMessage(row.title + ': open its chat in ' + row.source + '.', 5000)
+        break
+      }
     }
   }
 
@@ -691,6 +707,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
       editor = panel
       const subscription = panel.webview.onDidReceiveMessage((input: unknown) => receive(panel, input))
       const visible = panel.onDidChangeViewState(() => {
+        if (editor === panel && panel.visible) readPacing.shown(!status && !pending)
         if (editor === panel && panel.visible && panel.active) recheckHandoffs()
       })
       panel.onDidDispose(() => {
@@ -715,7 +732,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
       editor.reveal(v.ViewColumn.One)
       send()
     }
-    if (!status && !pending) void refresh()
+    readPacing.shown(!status && !pending)
   }
 
   function problem(): void {
@@ -731,7 +748,6 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     if (await ready()) open('handoffs')
   })
   register('claude', async () => { if (await ready()) await nativeView('claude') })
-  register('codex', async () => { if (await ready()) await nativeView('codex') })
   register('new', () => choose(false))
   register('resume', () => choose(true))
   register('refresh', () => refresh())
@@ -747,10 +763,10 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
   register('end', entry => change(entry, true))
   register('rename', entry => change(entry, false))
   subscriptions.push(changes, view,
-    view.onDidChangeVisibility(e => { if (e.visible && current(folder) && !pending) void refresh() }),
+    view.onDidChangeVisibility(e => { if (e.visible && current(folder)) readPacing.shown(!status && !pending) }),
     v.workspace.onDidChangeWorkspaceFolders(connect),
     v.workspace.onDidGrantWorkspaceTrust(connect),
-    v.window.onDidChangeWindowState(state => { if (state.focused && (view.visible || editor) && folder) schedule() }),
+    v.window.onDidChangeWindowState(state => { if (state.focused && folder) changed() }),
     v.window.onDidChangeActiveTerminal(() => { if (editor) send() }),
     v.window.onDidCloseTerminal(terminal => {
       const ended = live.find(t => t.terminal === terminal)
@@ -764,9 +780,11 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
   connect()
 }
 
-function activate(v: Host, context: vs.ExtensionContext): void {
-  if (process.platform === 'win32' && v.env.remoteName === undefined) mount(v, context, runtime(v, context.extensionPath))
+function activate(v: Host, context: vs.ExtensionContext, openChat?: ChatOpener): void {
+  if (process.platform === 'win32' && v.env.remoteName === undefined)
+    mount(v, context, runtime(v, context.extensionPath), undefined, openChat)
 }
 
+export type { ChatOpener }
 export type WorkspaceApi = { activate: typeof activate }
 module.exports = { activate, mount, numbered, markup, ownerInfo }

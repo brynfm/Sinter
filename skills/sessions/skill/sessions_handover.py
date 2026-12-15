@@ -132,6 +132,10 @@ def _write_own(caller: Caller, payload: dict, previous: Path | None, what: str, 
         raise WriteFailed(f'Could not {what} ({error}). Nothing changed{kept}; try again in a moment.') from error
 
 
+JOB_PART_TAKES_NO_LABEL = ('--job j<id> takes part of an existing job: leave --work, --note and --into off (the part '
+                           'joins that job).')
+
+
 def run_backlog(root: Path, env: Mapping[str, str], now: datetime, action: str | None, sender: str | None = None,
                 job: str | None = None, text_file: str | None = None, number: int | str | None = None,
                 state_of: Callable[[int, int | None], State] = process_state, project: str | None = None,
@@ -156,9 +160,8 @@ def run_backlog(root: Path, env: Mapping[str, str], now: datetime, action: str |
         found = _job_ref(number, entries, queued)
         if found.id is None:  # pre-database entry: nothing to name in `closed`, so nothing would close (spec W)
             raise Refusal('That entry has no job number yet: run sessions.py backlog, then backlog done j<id>.')
-        if found.id is not None:
-            with _reading(caller.root) as conn:
-                _refuse_unbuilt(store.job(conn, found.id) if conn is not None else None)
+        with _reading(caller.root) as conn:
+            _refuse_unbuilt(store.job(conn, found.id) if conn is not None else None)
         payload = _payload(mine, caller.session_id)
         if isinstance(found, Queued):
             reverse = reverse_note(root, env, now, caller, state_of, found.external, found.id, note_file)
@@ -192,6 +195,8 @@ def run_backlog(root: Path, env: Mapping[str, str], now: datetime, action: str |
     handle = JOB_HANDLE.fullmatch((job or '').strip())
     if handle is not None and replaces:
         raise Refusal(sessions_fold.JOB_PART_FOLDS_NOTHING)
+    if handle is not None and (work or note or into is not None):  # ledger M-T5-4: never silently ignored
+        raise Refusal(JOB_PART_TAKES_NO_LABEL)
     if handle is not None:
         text = _cut_text(text, 'the rest is in your conversation')
         return _take_job(caller, mine, previous, directory, who, int(handle.group(1)), text, path, now, link)

@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from helpers import ROOT
+from in_process import run_script
 
 SESSION = '12345678-aaaa-bbbb-cccc-1234567890ab'
 NOTE = '# Handoff\n\nNext: ≠ → × done.\n'
@@ -65,8 +66,7 @@ def run_hook(tmp, hooks, data, env, **options):
     except ValueError:  # bad input: the hook parses nothing, opens nothing
         transcript = ''
     assert not transcript or Path(transcript).resolve().is_relative_to(Path(tmp).resolve()), transcript
-    return subprocess.run([sys.executable, str(hooks / 'compact-handoff.py')], input=data, capture_output=True, env=env,
-                          timeout=30, **options)
+    return run_script(hooks / 'compact-handoff.py', data, env=env, **options)
 
 
 def with_transcript(tmp, data, note):
@@ -89,6 +89,14 @@ def run_py(tmp, data, minutes_old=5, env_extra=None, where='new'):
 
 def named(tmp, session=SESSION):
     return PATH_LINE + str(handoff_file(tmp, session))
+
+
+def test_the_script_run_as_its_own_process_feeds_the_note(tmp_path):
+    note, hooks, env = scene(tmp_path)
+    shutil.copy(ROOT / 'hooks' / 'compact-handoff.py', hooks)
+    done = subprocess.run([sys.executable, str(hooks / 'compact-handoff.py')],
+                          input=with_transcript(tmp_path, payload(), note), capture_output=True, env=env, timeout=30)
+    assert done.returncode == 0 and done.stdout.decode('utf-8').startswith(named(tmp_path))
 
 
 def test_the_note_is_fed_back_as_utf8_and_marked_used(tmp_path):

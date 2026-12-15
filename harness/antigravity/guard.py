@@ -75,7 +75,7 @@ if PART_MISSING is None:
     try:
         from guard_claudefiles import (  # noqa: F401
             CLAUDE_FILE_TEXTS, _tokens_of, claude_file, claude_file_refusal, claude_text_refusal, claude_words_refusal,
-            file_hint, folder_named_after, names_claude)
+            ansi_c, bash_for_shlex, bash_spelling, file_hint, folder_named_after, names_claude)
     except ImportError:
         PART_MISSING = _part_text('guard_claudefiles')
 if PART_MISSING is None:
@@ -287,8 +287,8 @@ def segments(command):
     (FD_BEFORE_REDIRECT) are dropped from argv. After the first heredoc/here-string delimiter judging stops: the rest
     is a body or unparsed = allowed. A newline is not a separator (`cd x\\npython` escapes G1): accepted under
     allow-on-doubt. A quoted token that is exactly an operator (`";"`, `"|"`) splits like the operator, harmlessly;
-    a longer quoted string holding one (`"a; b"`) stays one token."""
-    lexer = LinearShellLexer(FD_BEFORE_REDIRECT.sub('', command), posix=True, punctuation_chars=True)
+    a longer quoted string holding one (`"a; b"`) stays one token. j510: bash_for_shlex reads bash quoting first."""
+    lexer = LinearShellLexer(FD_BEFORE_REDIRECT.sub('', bash_for_shlex(command)), posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     result = []
     argv = []

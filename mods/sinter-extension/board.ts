@@ -283,6 +283,34 @@ const sessionOf = (data: DashboardData | null | undefined, id: unknown): Session
     : null
 }
 
+// A Workspace role row -> its chat on this board's data (j526): the one running session named exactly the row's title,
+// or the coordinator by its Workspace title (leadTitle); null when the row is another tool's, or none or several match.
+type ChatTarget = { id: string; name: string | null }
+// The coordinator row's title as projection.py gives it: no name, or one that reads as its id -> `Coordinator`; a name
+// that is `coordinator` in any case -> that name; else `Coordinator · <name>`.
+const leadTitle = (lead: ChatTarget): string => {
+  const name = lead.name || ''
+  if (!name || name === lead.id || name === lead.id.slice(0, 8) || /^[0-9a-fA-F]{8}$/.test(name)) return 'Coordinator'
+  return name.toLowerCase() === 'coordinator' ? name : 'Coordinator · ' + name
+}
+const chatTarget = (data: DashboardData | null | undefined, title: unknown, source: unknown): ChatTarget | null => {
+  const board = data && data.board
+  if (!board || source !== 'Claude Code' || typeof title !== 'string' || !title) return null
+  const found: ChatTarget[] = (board.sessions || []).filter(s => Boolean(s) && s.name === title)
+  const lead = board.coordinator
+  if (lead && typeof lead.id === 'string' && title === leadTitle(lead)) found.push(lead)
+  return found.length === 1 ? { id: found[0].id, name: found[0].name || null } : null
+}
+
+// Brings a Workspace row's Claude tab forward (openSession: id check, its own status lines); never the cross-window
+// open, which writes a focus ask and opens a folder. No live board page (side bar or tab): its data is not trusted.
+const chatOpener = (board: { view: unknown; latest: DashboardData | null; openSession(id: string, name: string | null): void }) =>
+  (title: string, source: string): boolean => {
+    const target = board.view ? chatTarget(board.latest, title, source) : null
+    if (target) board.openSession(target.id, target.name)
+    return Boolean(target)
+  }
+
 // A run click types only what the latest data still holds (S12): the session when it has an ask equal in id, time and
 // command, else null (the ask was done or replaced since the page drew it).
 const askMatches = (data: DashboardData | null | undefined, id: unknown, ask: AskRef | null | undefined): SessionRef | null => {
@@ -636,7 +664,7 @@ const api = {
   terminalAsk, droppedAsk, openAllTargets, tabOwner, seenMerge, clearLineKeys, resumeTerminalName, openGoneWarning, noOpenCommand,
   noOpenCommandAll, contributesCommand, targetFolder, sameFolder, focusAsk, FOCUS_ASK_SECONDS, findFolderAbove, boardIn,
   freshBoard, autoCloseMarked, REOPEN_HOLD_MS, takeReopenLock, dropReopenLock, claimedRefusal, capCommand, capWarning,
-  CAP_USD_MOST, CAP_TERMINAL,
+  CAP_USD_MOST, CAP_TERMINAL, chatTarget, chatOpener,
 }
 module.exports = api
 export type BoardApi = typeof api

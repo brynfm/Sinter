@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -85,11 +86,14 @@ def store_check_lines(env: Mapping[str, str]) -> list[str]:
     else:
         lines.append('elevation: not checked')
     try:
-        floor.write_guard_paths(env, floor.here())
+        written = json.loads(floor.write_guard_paths(env, floor.here()).read_text(encoding='utf-8'))
     except (OSError, ValueError, RecursionError):
         lines.append('guard paths: refresh failed')
     else:
         lines.append('guard paths: refreshed')
+        marked = written.get('marked') if isinstance(written, dict) else None
+        if not isinstance(marked, list) or not marked:  # review part 2 G6: as written; Sinter state alone guards no file
+            lines.append('G12 has no entries: no path marked private')
     settings = reader._parsed(config / 'settings.json')
     plugins = settings.get('enabledPlugins') if settings else None
     ids = ('guard@sinter-mods', 'guard@cide-mods')

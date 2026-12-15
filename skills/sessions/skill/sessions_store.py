@@ -18,7 +18,7 @@ import unicodedata
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 import sessions_next as next_lines
 
@@ -880,7 +880,9 @@ def _merge(conn: Connection, gone: int, into: int, stamp: str, carried_asks: Map
 def reown_open_jobs(conn: Connection, gone: int, into: int, stamp: str, owner_name: str | None = None) -> list[int]:
     """Row `gone`'s open jobs become row `into`'s (external release, spec D2), _merge's job lines on open jobs only:
     ranked after `into`'s; a current one set aside at `stamp` (never `into`'s current work); `owner_name`, when given,
-    the queue's name for them. `gone`'s rows (starts, statuses) and its closed jobs stay. Returns the moved ids."""
+    the queue's name for them; their notes follow (review F2, as sessions_owner.move_job's). `gone`'s rows (starts,
+    statuses), its closed jobs and its loose notes stay. Returns the moved ids."""
+    import sessions_notes_store  # lazy: it imports this module
     with classified(conn.path):
         moved = [row['id'] for row in conn.execute('SELECT id FROM jobs WHERE owner = ? AND closed_at IS NULL '
                                                    'ORDER BY id', (gone,))]
@@ -894,6 +896,7 @@ def reown_open_jobs(conn: Connection, gone: int, into: int, stamp: str, owner_na
             stage = conn.execute('SELECT stage FROM jobs WHERE id = ?', (number,)).fetchone()['stage']
             _history(conn, number, stage, stamp, 'command',
                      MOVED_TO.format(owner=owner_name) if owner_name else MOVED_NOTE)
+            sessions_notes_store.move_job_notes(conn, number, into)
     return moved
 
 
@@ -1844,9 +1847,30 @@ def open_asks(conn: Connection) -> list[sqlite3.Row]:
 
 
 # The coordinator's record and outside work live in their own modules (j478: this file's line budget); re-exported
-# here so every caller keeps `store.<name>`. Last in the file: they import this module's names.
-from sessions_coordinator_store import (  # noqa: E402,F401
-    _drop_queued, delete_coordinator, queue_work, read_coordinator, set_triage_stamp, write_coordinator)
-from sessions_external_store import (  # noqa: E402,F401
-    add_external, clear_external, drop_external, external_job, externals, file_external, mark_read,
-    open_external_count, post_outbox, remove_external, uncleared_externals, unread_outbox)
+# here so every caller keeps `store.<name>`. Loaded at first use (module __getattr__), so either module may load
+# first (ledger M-T1-2): they import this module's names. TYPE_CHECKING: same names, for mypy.
+_REEXPORTS = {name: module for module, names in (
+    ('sessions_coordinator_store', ('_drop_queued', 'delete_coordinator', 'queue_work', 'read_coordinator',
+                                    'set_triage_stamp', 'write_coordinator')),
+    ('sessions_external_store', ('add_external', 'clear_external', 'drop_external', 'external_job', 'externals',
+                                 'file_external', 'mark_read', 'open_external_count', 'post_outbox', 'remove_external',
+                                 'uncleared_externals', 'unread_outbox'))) for name in names}
+
+
+if TYPE_CHECKING:
+    from sessions_coordinator_store import (  # noqa: F401
+        _drop_queued, delete_coordinator, queue_work, read_coordinator, set_triage_stamp, write_coordinator)
+    from sessions_external_store import (  # noqa: F401
+        add_external, clear_external, drop_external, external_job, externals, file_external, mark_read,
+        open_external_count, post_outbox, remove_external, uncleared_externals, unread_outbox)
+else:  # runtime only: mypy seeing a module __getattr__ would accept every `store.<typo>` (fix-A A1)
+    def __getattr__(name: str) -> Any:
+        """A re-exported name from its module, bound here at first use."""
+        if name not in _REEXPORTS:
+            raise AttributeError(f'module {__name__!r} has no attribute {name!r}')
+        import sessions_coordinator_store  # lazy: both import this module
+        import sessions_external_store
+        module = (sessions_coordinator_store if _REEXPORTS[name] == 'sessions_coordinator_store'
+                  else sessions_external_store)
+        value = globals()[name] = getattr(module, name)
+        return value

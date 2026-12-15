@@ -18,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 import outside_hook_core as core
+import sessions_fold
 import sessions_outside as outside
 import sessions_outside_rows as outside_rows
 import sessions_outside_takeover as takeover
@@ -125,7 +126,7 @@ def join_own_tree(caller: outside.OutsideCaller, name: str, now: datetime, harne
     busy = JOIN_BUSY.replace('{name}', name)  # pid_lock fills {holder} and {path}
     try:
         with pid_lock(join_lock_file(folder, caller.project, role), now, JOIN_WAIT_SECONDS, busy):
-            tree = _join_locked(caller, name, now, harness, folder, role, add, nonce)
+            tree, picked = _join_locked(caller, name, now, harness, folder, role, add, nonce)
     except NotListed as refusal:
         if add:
             raise  # listed at the read, gone by the write: refused as any other refusal
@@ -136,14 +137,17 @@ def join_own_tree(caller: outside.OutsideCaller, name: str, now: datetime, harne
     with contextlib.suppress(OSError):
         scratch.mkdir(parents=True, exist_ok=True)  # A-M4, T4b-N2: the second write root, made on bind only
     outside._print_briefing(name, caller.project, harness, tree, scratch)
+    for line in picked:  # a takeover's current job: its pickup (ledger M-T9-4)
+        print(line)
     return 0
 
 
 def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harness: outside.Harness, folder: Path,
-                 role: str, add: bool = False, nonce: str | None = None) -> Path:
-    """join_own_tree's work under its lock. A failure after the tree removes what this join made, unless another row
-    won the name (its tree) or the row reads as committed (an error after the commit, T4b-M3). A takeover: the
-    holder's `bound` put back too; after the commit its wake file deleted. `add`: the intent taken first (review M5),
+                 role: str, add: bool = False, nonce: str | None = None) -> tuple[Path, list[str]]:
+    """join_own_tree's work under its lock: the tree, and after a takeover its current job's pickup lines. A failure
+    after the tree removes what this join made, unless another row won the name (its tree) or the row reads as
+    committed (an error after the commit, T4b-M3). A takeover: the holder's `bound` put back too; after the commit its
+    wake file deleted. `add`: the intent taken first (review M5),
     then the add's checks on the read (plan review I2), all before the tree."""
     taken = join_intent.take_intent(folder, caller.row_id, role, nonce, now) if add else False
     with _reading(caller.project) as conn:
@@ -165,6 +169,7 @@ def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harnes
     bound, written = outside_rows.Bound(name, str(tree)), False
     holder: dict | None = None
     cleared: outside_rows.Bound | None = None  # the holder's `bound` the takeover removed
+    picked: list[str] = []
     try:
         if caller.name == name and not adding:
             outside_rows.write_bound(folder, caller.row_id, caller.project, bound)
@@ -180,8 +185,11 @@ def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harnes
                     store.write_session(conn, {**own, 'name': name, 'pid': None, 'procStart': None,
                                                'cwd': str(caller.project), 'updatedAt': stamp}, stamp)
                 else:
+                    old_key = store.key_of(conn, holder['sessionId'])  # its current job moves (re-review C4)
+                    moving = store.current_job(conn, old_key) if old_key is not None else None
                     cleared = takeover.take_over(conn, folder, caller.project, holder, own, name, stamp,
                                                  harness.texts.bound.format(name=name))
+                    picked = sessions_fold.pickup(conn, moving['id']) if moving is not None else []
                 if coordinator is not None:  # the last row write: the add, the row and the notice commit together
                     _queue_notice(conn, coordinator, payloads, caller, name, stamp)
                 outside_rows.write_bound(folder, caller.row_id, caller.project, bound)
@@ -200,7 +208,7 @@ def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harnes
         raise
     if holder is not None:
         wake_file.drop_wake(folder, holder['sessionId'])  # after the takeover's commit, its runtime ended
-    return tree
+    return tree, picked
 
 
 def _add_checks(taken: bool, name: str, kept: Collection[str], coordinator_present: bool) -> None:

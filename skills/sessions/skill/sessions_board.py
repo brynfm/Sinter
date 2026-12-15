@@ -167,6 +167,9 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
             if (block := sessions_notes.closed_block(entry.name or entry.short_id, _board_gone_lines(
                 entry, coordinator, files, works.get(entry.session_id, NO_WORK), entry.session_id in failed,
                 refused.get(entry.session_id)), unread.get(entry.session_id, 0)))]
+    gone += [(entry, block) for entry in directory.old  # notes on every closed session, as closedBars (M-T7-6)
+             if (block := sessions_notes.closed_block(entry.name or entry.short_id, [],
+                                                      unread.get(entry.session_id, 0)))]
     openings = read_openings(caller.root, now, directory.aliases)  # j404: a child's lines directly under its parent's
     folded = _old_gone_line(directory)  # one line however many: the coordinator reads this board each wake
     spaces = project_spaces(caller.root)
@@ -710,7 +713,7 @@ def _here_text(root: Path, env: Mapping[str, str], now: datetime, state_of: Call
             left = (clearance(grant, mine.starts if mine is not None else ()), grant.count)
     park = park_of(coordinator, caller.session_id, mine, now)
     return _here_line(job, left, mine.next_jobs if mine is not None else (), _file_status(mine), park,
-                      mine.asks if mine is not None else (), now)
+                      mine.asks if mine is not None else (), now=now)
 
 
 def run_state(root: Path, env: Mapping[str, str], session: str | None,

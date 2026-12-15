@@ -166,6 +166,15 @@ def test_filer_cannot_fold_current_or_set_aside_job(crewed, capsys):
     assert links(crewed) == [] and row(crewed, new)['closed_at'] is None
 
 
+def test_filer_cannot_fold_a_ranked_job(crewed, capsys):
+    ranked, _ = queued(crewed, capsys, 'Dock lights')
+    with sessions._writing(project(crewed)) as conn:  # final review F4: its owner ranked it on its next list
+        conn.execute('UPDATE jobs SET next_rank = 0 WHERE id = ?', (ranked,))
+    new, out = queued(crewed, capsys, 'Harbour rework', replaces=[ranked])
+    assert f'j{ranked} not folded: it is on its next list: only its owner folds it now.' in out
+    assert links(crewed) == [] and row(crewed, ranked)['closed_at'] is None
+
+
 def test_owner_cannot_fold_its_current_job(crewed, capsys):
     current, _ = new_job(crewed, capsys, 'Dock lights', None)
     capsys.readouterr()
@@ -330,6 +339,16 @@ def test_pickup_stage_event_lists_folded(picked, capsys):
     assert sessions.run_job(root, me(root), NOW, event_file=str(path)) == 0
     out = capsys.readouterr().out.splitlines()
     assert f'j{new}: current, intake -> spec' in out and shown in out
+
+
+def test_closing_a_job_not_current_says_no_pickup(picked, capsys):
+    """Ledger M-T9-3: `job j<id> drop` on a job that was not current leaves the current job as it was: no pickup."""
+    root, new, shown = picked
+    assert job(root, [f'j{new}', 'current'], by=GUNS) == 0
+    spare = own_job(root, SID_A, 'Spare')
+    capsys.readouterr()
+    assert job(root, [f'j{spare}', 'drop'], by=GUNS) == 0
+    assert capsys.readouterr().out.splitlines() == [f'Closed j{spare} (dropped): Spare. Current: j{new}.']
 
 
 def test_backlog_tags_a_folded_job(crewed, capsys):

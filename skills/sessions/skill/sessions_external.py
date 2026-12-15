@@ -310,12 +310,13 @@ def run_release(root: Path, env: Mapping[str, str], now: datetime, name: str, fo
         started = _started(jobs, bound.get('starts') or [])
         if started is not None and not force:
             raise Refusal(RELEASE_RUNNING.format(name=wanted, id=started))
-        taken = _take_back(coordinator, directory, Who(wanted, bound['sessionId']), now)  # reads only
+        taken = _take_back(coordinator, directory, Who(wanted, bound['sessionId']), now, pending=True)  # reads only
         import sessions_pi_session as trees  # call time: it sits above this module
         with trees.bound_cleared(state_folder(PI, env), bound['sessionId'], project) \
                 if harness_of(bound['sessionId']) == PI else contextlib.nullcontext():  # R5, T2b-M3, T4b-M1
             store.write_session(conn, {**bound, 'name': None, 'updatedAt': stamp}, stamp)
-            data = {**coordinator.data, **(taken.changes if taken.grant is not None or taken.removed else {})}
+            data = {**coordinator.data, **(taken.changes if taken.grant is not None or taken.removed else {}),
+                    **({'plan': taken.changes['plan']} if 'plan' in taken.changes else {})}  # re-review C3
             queue = _tidied_queue(data, files, now)
             store.write_coordinator(conn, {**{key: value for key, value in data.items() if key != 'queue'},
                                            **({'queue': queue} if queue else {})}, stamp)

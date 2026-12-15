@@ -4,10 +4,10 @@ the dropped one (never reuses, never retitles). Temp project only."""
 import pytest
 
 import sessions
+import sessions_route as route
 import sessions_store as store
 from helpers import NOW, SID_A, SID_B, alive, crew, jobs_of, me, project
 from sessions_base import Refusal
-
 
 
 def status(root, upcoming=None, doing=None, job_done=False, sid=SID_A, pid=100):
@@ -24,7 +24,8 @@ def listed(root, sid=SID_A):
 
 def links_of(root):
     with sessions._reading(project(root)) as conn:
-        return [(row['job'], row['other'], row['kind']) for row in conn.execute('SELECT * FROM job_links ORDER BY rowid')]
+        return [(row['job'], row['other'], row['kind'])
+                for row in conn.execute('SELECT * FROM job_links ORDER BY rowid')]
 
 
 def test_next_line_naming_own_job_maps_to_it(tmp_path, capsys):
@@ -43,7 +44,17 @@ def test_next_line_naming_other_owners_job_stays_words(tmp_path, capsys):
     status(tmp_path, ['Hull work'], sid=SID_B, pid=101)  # j1 belongs to ships
     status(tmp_path, ['wait for j1 to land', 'see j99 later'])
     assert listed(tmp_path) == [(2, 'wait for j1 to land'), (3, 'see j99 later')]
-    assert 'new' in capsys.readouterr().out
+    assert 'Next: j2 (new), j3 (new).' in capsys.readouterr().out
+
+
+def test_next_line_naming_two_own_open_jobs_stays_words(tmp_path, capsys):
+    """Ledger M-T10-1: two own open jobs named in one line = not certain which: the line is a new job."""
+    crew(tmp_path)
+    status(tmp_path, ['Fit the gun', 'Paint it'])
+    capsys.readouterr()
+    status(tmp_path, ['Fit the gun', 'Paint it', 'compare j1 with j2'])
+    assert listed(tmp_path) == [(1, 'Fit the gun'), (2, 'Paint it'), (3, 'compare j1 with j2')]
+    assert 'Next: j1, j2, j3 (new).' in capsys.readouterr().out
 
 
 def test_two_lines_naming_one_job_first_maps_rest_said(tmp_path, capsys):
@@ -60,12 +71,23 @@ def test_two_lines_naming_one_job_first_maps_rest_said(tmp_path, capsys):
 def test_next_line_naming_current_job_left_off_and_said(tmp_path, capsys):
     crew(tmp_path)
     status(tmp_path, ['Fit the gun'])
-    with sessions._writing(project(tmp_path)) as conn:  # make j1 the current job
-        conn.execute('UPDATE jobs SET current = 1, next_rank = NULL WHERE id = 1')
+    assert sessions.run_job(tmp_path, me(tmp_path), NOW, ['j1', 'current'], state_of=alive) == 0
     capsys.readouterr()
     assert status(tmp_path, ['Paint it', 'keep going on j1']) == 0
     out = capsys.readouterr().out
     assert 'j1 is your current job: left off.' in out
+    assert listed(tmp_path) == [(2, 'Paint it')]
+
+
+def test_two_lines_naming_current_job_said_once(tmp_path, capsys):
+    """Ledger M-T10-2: a second line naming the current job is left off too, said once."""
+    crew(tmp_path)
+    status(tmp_path, ['Fit the gun'])
+    assert sessions.run_job(tmp_path, me(tmp_path), NOW, ['j1', 'current'], state_of=alive) == 0
+    capsys.readouterr()
+    assert status(tmp_path, ['Paint it', 'keep going on j1', 'then finish j1']) == 0
+    out = capsys.readouterr().out
+    assert out.count('j1 is your current job: left off.') == 1
     assert listed(tmp_path) == [(2, 'Paint it')]
 
 
@@ -80,6 +102,16 @@ def test_churn_flags_possible_repeat_and_says_so(tmp_path, capsys):
             'reopen, then job j2 --merge j1; else job j2 --not-repeat.') in out
     rows = jobs_of(tmp_path)
     assert (rows[0]['closed_how'], rows[1]['title']) == ('dropped', 'Fit the big gun to hull')
+
+
+def test_churn_flags_the_most_similar_of_two_dropped_jobs(tmp_path):
+    """Ledger M-T10-4: two dropped jobs both similar enough: the new job is flagged a repeat of the closer one."""
+    farther, closer, new = 'Fit the gun to the hull', 'Fit the gun to the hull deck', 'Fit the gun to the hull deck now'
+    assert route.CHURN_SIMILARITY <= route.similar(new, farther) < route.similar(new, closer)
+    crew(tmp_path)
+    status(tmp_path, [farther, closer])
+    status(tmp_path, [new])
+    assert links_of(tmp_path) == [(3, 2, 'possible_repeat')]
 
 
 def test_churn_never_reuses_the_dropped_job(tmp_path):

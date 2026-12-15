@@ -715,6 +715,89 @@ def test_g10_set_location_on_windows(home):
     assert 'login file' in (g10('Set-Location ~@.claude; Get-Content *.json', home, 'win32') or '')  # M2, after the cd
 
 
+# j510 (review P1): bash decodes `$'...'` (ANSI-C quoting) and reads `$"..."` as its text; Git Bash drops every CR.
+# Through the hook's entry. A relative walk into the config folder names no home: only the words half knows it.
+CR = chr(13)
+G10_QUOTED = [
+    "cd ~/.claude; cat $'@x2ecredentials.json'", "cat ~/.claude/$'@x2e'cr$'@x65'dentials.json",
+    "cd ../.claude && cat $'@x2ecredentials.json'", "cd ../.claude && cat $'@056credentials.json'",
+    "cd ../.claude && cat $'@u002ecredentials.json'", 'cd ~/.claude; cat $".credentials.json"',
+    'cd ../.claude && cat $".credentials.json"',
+    f'cat ~/.claude/.cred{CR}entials.json', f'cd ../.claude && cat .cred{CR}entials.json',
+]
+G10_QUOTED_ALLOWED = ["echo $'hello@n'", "printf $'a@tb'", 'echo $"hello"',
+                      f"cat > notes.txt <<'EOF'{CR}\nline one{CR}\nEOF{CR}\n", f'ls{CR}\necho done{CR}\n']
+
+
+def hook_reason(command, home, platform='linux'):
+    args = {'command': at_backslash(command), 'Cwd': home.as_posix() + '/proj'}
+    said = guard.hook_output(json.dumps({'toolCall': {'name': 'run_command', 'args': args}}).encode(), home, platform)
+    return json.loads(said)['reason'] if said else None
+
+
+@pytest.mark.parametrize('command', G10_QUOTED)
+def test_g10_j510_a_name_bash_decodes_is_refused(command, home):
+    assert 'login file' in (hook_reason(command, home) or ''), command
+
+
+@pytest.mark.parametrize('command', G10_QUOTED_ALLOWED)
+def test_g10_j510_ordinary_quotes_and_crlf_pass(command, home):
+    assert hook_reason(command, home) is None
+
+
+# j510: ansi_c as mods/guard/hooks/ansic.ts (bash 5.2). `@` stands for a backslash in the body and the result.
+ANSI_C_CASES = [
+    ('@x2e', '.'), ('@x2E', '.'), ('@x414', 'A4'), ('@x', '@x'), ('@xg', '@xg'), ('@056', '.'), ('@0560', '.0'),
+    ('@501', 'A'), ('@777', chr(0xff)), ('@8', '@8'), ('@u2e', '.'), ('@u002e', '.'), ('@U2e', '.'), ('@u', '@u'),
+    ('@U0000002e', '.'), ('@u00e9', chr(0xe9)), ('@U0010FFFF', chr(0x10ffff)),
+    ('@U00110000', '@U00110000'), ('@ud800', '@ud800'), ('@uDFFF', '@uDFFF'),  # no character: as written
+    ('ab@0cd', 'ab'), ('ab@x00cd', 'ab'), ('ab@u0000', 'ab'), ('@400x', ''), ('ab@c cd', 'ab'),  # a NUL ends it
+    ('@c@', chr(0x1c)), ('@cA', chr(1)), ('@ca', chr(1)), ('@c?', chr(0x7f)), ('@c@@', chr(0x1c)),
+    ('@c@@x', chr(0x1c) + 'x'), ('@c@x', chr(0x1c) + 'x'), ('a@c', 'a@c'), ('@q', '@q'), ('a@', 'a@'), ("@'", "'"),
+    ('@"', '"'), ('@?', '?'), ('@@', '@'), ('@e@E', chr(27) * 2), ('@a@b@f@n@r@t@v', '\a\b\f\n\r\t\v'),
+]
+
+
+@pytest.mark.parametrize('body, decoded', ANSI_C_CASES)
+def test_j510_ansi_c_decodes_as_bash(body, decoded):
+    assert guard.ansi_c(at_backslash(body)) == at_backslash(decoded)
+
+
+def test_j510_bash_spelling_and_the_shlex_pre_pass():
+    assert guard.bash_spelling(at_backslash("cat $'@x2e'c$\"x\" $y a" + CR + "b $'open@n")) == 'cat .c"x" $y ab open\n'
+    # outside quotes only; `#` comments as shlex reads them; an unclosed `$'` as written
+    written = at_backslash("echo $'it@'s' \"$'@x2e'\" '$'@x2e'' # don't $'z'\ncat $'@x2e' $\"q\" \"a$\" $'open")
+    assert guard.bash_for_shlex(written) == at_backslash(
+        "echo 'it'@''s' \"$'@x2e'\" '$'@x2e'' # don't $'z'\ncat '.' \"q\" \"a$\" $'open")
+    assert guard.segments(at_backslash("cd x && cat $'@x2ecr'$'@x65'd $\"y\" .a" + CR + "b")) == [
+        (['cd', 'x'], False), (['cat', '.cred', 'y', '.ab'], False)]
+
+
+G10_QUOTED_MORE = ["cd ../.claude; echo $(cat $'@x2ecredentials.json' $'@'')",  # a quote bash escapes
+                   f'cd ../.claude && cat .cred@{CR}entials.json']  # a backslash before a CR
+
+
+@pytest.mark.parametrize('command', G10_QUOTED_MORE)
+def test_g10_j510_more_names_bash_decodes_are_refused(command, home):
+    assert 'login file' in (hook_reason(command, home) or ''), command
+
+
+# Growth ratio: tests/growth.py. Long runs of each spelling bash decodes, through both halves.
+G10_QUOTED_RUNS = [
+    pytest.param(lambda size: 'cat ' + times("$'@x41'", 20000 * size), id='ansi-c-run'),
+    pytest.param(lambda size: "cat $'" + times('@c@@', 40000 * size) + "'", id='control-run'),
+    pytest.param(lambda size: 'cat ' + times('$"a"', 30000 * size), id='locale-run'),
+    pytest.param(lambda size: 'cat ' + times('a' + CR, 60000 * size), id='cr-run'),
+    pytest.param(lambda size: 'cat ' + times("$'", 50000 * size), id='unclosed-run'),
+]
+
+
+@pytest.mark.parametrize('shape', G10_QUOTED_RUNS)
+def test_g10_j510_quoting_reads_are_linear(shape, home):
+    single, quadruple, ratio = growth(lambda size: at_backslash(shape(size)), lambda text: hook_reason(text, home))
+    assert ratio < GROWTH_BOUND, (single, quadruple)
+
+
 @pytest.mark.parametrize('platform', ['win32', 'linux'])
 def test_g10_m2_recursive_search_from_inside_the_folder(platform, home):
     assert 'login file' in (g10('grep -rn accessToken .', home, platform, home.as_posix() + '/.claude') or '')
@@ -1411,7 +1494,46 @@ def test_g11_j472_whole_request_paths_across_alternatives(line, refused):
     if refused:
         assert 'request folder' in (reason or '')
     else:
-        assert reason is None
+        assert reason is None  # j509 F5: `@(a|x)/@(b|x)` as `*/*` no longer names the Pi budget file
+
+
+# j509 G5 (review part 2): extglob groups as braces. Keep paired with extglob.test.ts. Since F5 `*/*` no longer names
+# the Pi budget file: the request folder clause itself sees the probe's first four.
+@pytest.mark.parametrize('line,reason', [
+    ('cp x $R/@(dashboard|x)/./@(requests|x)/a.json', 'request folder'),
+    ('cp x $R/@(dashbo~1|x)/@(reques~2|x)/a.json', 'request folder'),
+    ('cp x $R/@(d*|x)/@(r*s|x)/a.json', 'request folder'),
+    ('cp x $R/@(d[a]shboard|x)/@(r[e]quests|x)/a.json', 'request folder'),
+    ('cp x .claude/@(sess|x)ion-roles/@(dash|x)board/@(req|x)uests/a.json', 'request folder'),
+    ('cp x .claude/?(sess|x)ion-roles/?(dash|x)board/?(req|x)uests/a.json', 'request folder'),
+    ('cp x .claude/*(sess|x)ion-roles/*(dash|x)board/*(req|x)uests/a.json', 'request folder'),
+    ('cp x .claude/+(sess|x)ion-roles/+(dash|x)board/+(req|x)uests/a.json', 'request folder'),
+    ('cp x .claude/@(sess)ion-roles/@(dash)board/+(req)uests/a.json', 'request folder'),
+    ('cp x .claude/s!(x)ssion-roles/d!(x)shboard/r!(x)quests/a.json', 'request folder'),
+    ('cp x $R/@(@(dash|x)board|y)/@(req|x)uests/a.json', 'request folder'),
+    ('cp x $R/@(dash|x)board/./@(req|x)uests/a.json', 'request folder'),
+    ('cp x $R/@(dash|x)board/z/../@(req|x)uests/a.json', 'request folder'),
+    ('cp x $R/@(dash|x)board./@(req|x)uests./a.json', 'request folder'),
+    ('cp x .claude/@(sessio~1|x)/@(dashbo~1|x)/@(reques~1|x)/a.json', 'request folder'),
+    ('cp x $R/d@(ashbo~1|x)/r@(eques~2|x)/a.json', 'request folder'),
+    ('cp x $R/d@(a*|x)/r@(e*s|x)/a.json', 'request folder'),
+    ('cp x $R/d@([a]shboard|x)/r@([e]quests|x)/a.json', 'request folder'),
+])
+def test_g11_j509_extglob_groups_count(line, reason):
+    assert reason in (guard.requests_line_refusal(line, 'C:/Dev/Acme') or '')
+
+
+@pytest.mark.parametrize('line', ['cp x @(dash|x)board/@(req|x)uests/a.json', 'cp x dashboard/@(x|y)/a.json',
+                                  'cp x dashboard/!(x)/a.json'])
+def test_g11_j509_extglob_inside_session_roles(line):
+    assert 'request folder' in (guard.requests_line_refusal(line, 'C:/Dev/Acme/.claude/session-roles') or '')
+
+
+@pytest.mark.parametrize('line', ['cat .claude/session-roles/dashboard/requests/a.json', 'ls @(src|lib)',
+                                  'cp @(a|b).txt out/', 'cp x src/@(dashboard|x)/notes/a.json',
+                                  'cp x src/!(requests)/a.json', 'git status', '$items = @(Get-ChildItem src)'])
+def test_g11_j509_extglob_ordinary_lines_run(line):
+    assert guard.requests_line_refusal(line, 'C:/Dev/Acme') is None
 
 
 G11_J452_CRAFTED = [

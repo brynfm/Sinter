@@ -551,7 +551,8 @@ def test_project_shows_progress_phases_tasks_and_history(tmp_path, capsys):
 def hand_over(root, env, job, project_handle=None, phase=None, sender='guns'):
     return sessions.run_backlog(root, env, NOW, 'add', sender=sender, job=job,
                                 text_file=str(message_file(root, 'The whole message.')), state_of=alive,
-                                project=project_handle, phase=phase, work=True)
+                                project=project_handle, phase=phase,
+                                work=not job.startswith('j'))  # a part of jN takes no label (ledger M-T5-4)
 
 
 def linked(root, number):
@@ -624,7 +625,7 @@ def test_queue_drop_closes_the_job_itself(tmp_path, capsys):
     crew(tmp_path)
     as_coordinator(tmp_path)
     sessions.run_queue(tmp_path, terrain(tmp_path), NOW, 'ships', job='Sub-CA', state_of=alive, work=True)
-    assert sessions.run_queue(tmp_path, terrain(tmp_path), NOW, 'ships', drop='j1', state_of=alive, work=True) == 0
+    assert sessions.run_queue(tmp_path, terrain(tmp_path), NOW, 'ships', drop='j1', state_of=alive) == 0
     conn = stored(tmp_path)
     assert store.job(conn, 1)['closed_how'] == 'dropped'
     assert store.history(conn, 1)[-1]['note'] == 'dropped from the queue'

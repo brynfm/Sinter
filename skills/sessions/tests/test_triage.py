@@ -1,7 +1,6 @@
 """j478 spec T: each session triages its own list about weekly. Code stamps `triage done` and puts triage first when
 due (go, grant, jobs, backlog); it never wakes, sends, queues or picks; closing is the session's own `triage close`.
 Also `job drop --why` and the top job on closed entries (j161 Part 4b, ledger m3)."""
-import sqlite3
 from datetime import timedelta
 
 import pytest
@@ -12,17 +11,16 @@ import sessions_go
 import sessions_notes_store as notes_store
 import sessions_store as store
 import sessions_triage
-import sessions_workload
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated, coordinator_file, crew, jobs_of,
                      me, project, put_file, read_coordinator, read_file, request, wait_on)
-from sessions_base import TO_TRIAGE_NOTE, TRIAGE_DUE_DAYS, UNTOUCHED_DAYS, _stamp
+from sessions_base import State, TO_TRIAGE_NOTE, TRIAGE_DUE_DAYS, UNTOUCHED_DAYS, _stamp
 from test_board import board
 from test_board_json import bar, board_json, closed_entry, closed_session, next_status, own_job, session
-from sessions_base import State
 from test_advance_autonomous import setting as autonomous_setting
 from test_go import DAY, GRANT, go, paced
 from test_jobs_stale import commit, repo
 from test_shares import put, SPENT, two_days_of_30
+from job_helpers import due, setup_project, snapshot, stamped
 
 GUNS = {'CLAUDE_CODE_SESSION_ID': SID_A, 'CLAUDE_PID': '100'}
 SHIPS = {'CLAUDE_CODE_SESSION_ID': SID_B, 'CLAUDE_PID': '101'}
@@ -31,34 +29,8 @@ FIRST = ('Triage first: read your list (sessions.py triage), close what is done 
          'close ...), then sessions.py triage done. Then run go again.')
 
 
-def stamped(days=0.0, sid=SID_A, count=1):
-    """A triage stamp `days` before NOW, as `triage done` writes it."""
-    moment = NOW - timedelta(days=days)
-    return {sid: {'date': moment.astimezone().date().isoformat(), 'at': _stamp(moment), 'count': count}}
-
-
-def setup_project(root, stamps=None, jobs=1):
-    """Three running sessions, SID_C the coordinator; guns (SID_A) holds `jobs` open jobs of its own."""
-    crew(root)
-    coordinated(root)
-    coordinator_file(root, SID_C, 102, START + 102, **({'triage': stamps} if stamps is not None else {}))
-    put_file(root, SID_A, 'Guns.')
-    for number in range(jobs):
-        own_job(root, SID_A, f'job {number}')
-
-
 def triage_lines(text):
     return [line for line in text.splitlines() if line.startswith('triage: ')]
-
-
-def due(root, now=NOW, sid=SID_A, pid=100):
-    """triage_due for a session, as the board reads it at `now`."""
-    env = me(root, sid=sid, pid=pid)
-    caller = sessions.find_caller(root, env)
-    directory = sessions.build_directory(root, env, now, alive, caller=caller)
-    coordinator = sessions.project_coordinator(caller.root)
-    work = sessions_workload.session_work(caller.root, directory, coordinator, now)[sid]
-    return sessions_workload.triage_due(coordinator, sessions_workload._ids_of(directory, sid), work, now)
 
 
 def make(root, sid, title, stage='build', days=0.0, text=''):
@@ -78,14 +50,6 @@ def flag(root, number, why, hours):
 def link(root, job, other, kind):
     with sessions._writing(project(root)) as conn:
         notes_store.add_link(conn, job, other, kind, _stamp(NOW), None)
-
-
-def snapshot(root):
-    """Every row of the project's database, and the files beside it: a reading path changes neither."""
-    folder = project(root) / '.claude' / 'session-roles'
-    with sqlite3.connect(folder / store.DB_NAME) as conn:
-        rows = list(conn.iterdump())
-    return rows, sorted(path.name for path in folder.rglob('*') if not path.name.startswith(store.DB_NAME))
 
 
 def test_the_board_json_carries_the_text_boards_line_width(tmp_path):
@@ -500,6 +464,17 @@ def test_triage_close_of_a_job_under_a_former_id_reopens(tmp_path, capsys):
         sessions.run_job(tmp_path, ships, NOW, [f'j{number}', 'reopen'], state_of=alive)
     assert sessions.run_job(tmp_path, guns, NOW, [f'j{number}', 'reopen'], state_of=alive) == 0
     assert jobs_of(tmp_path)[0]['closed_at'] is None
+
+
+def test_jobs_top_line_reads_through_the_injected_state_of(tmp_path, capsys, monkeypatch):
+    """M-T12-2: jobs' Triage first line uses the state_of run_jobs is given, as backlog's does."""
+    setup_project(tmp_path)
+    passed = []
+    monkeypatch.setattr(sessions_triage, 'caller_due', lambda root, env, now, caller, state_of: passed.append(
+        state_of) or True)
+    capsys.readouterr()
+    assert sessions.run_jobs(tmp_path, me(tmp_path, sid=SID_A, pid=100), NOW, state_of=alive) == 0
+    assert passed == [alive] and capsys.readouterr().out.splitlines()[0] == FIRST
 
 
 def test_backlog_top_line_reads_through_the_injected_state_of(tmp_path, capsys, monkeypatch):

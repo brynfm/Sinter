@@ -12,7 +12,13 @@ from sinterlib import admin_kit, placeholders as p, publish_checks
 ROOT = Path(__file__).resolve().parents[1]
 COMMON = ['Read(~/.claude/.credentials.json)', 'Read(~/.claude/history*)', 'Read({pi_state_rule}/private/**)',
           'Read(~/.pi/agent/sessions/**)', 'Read({handoff_rule}/**)', 'Edit({high_water_rule}/**)']
-WINDOWS = ['Read({high_water_rule}/**)', 'Edit(**/.claude/privacy.json)', 'Edit(**/.sinter-project)']
+GUARD_LIST = 'Edit({claude_rule}/sinter/guard-paths.json)'  # G12's list: the file tools may not rewrite it (review F2)
+# `//**/` = anywhere on disk; a bare `**/` is relative to the session's folder (review F1). The relative pair stays
+# beside it until a live check proves `//**/` (review M1). Windows only: plan R18.
+MARKER_DENIES = ['Edit(//**/.claude/privacy.json)', 'Edit(//**/.sinter-project)', 'Edit(**/.claude/privacy.json)',
+                 'Edit(**/.sinter-project)']
+WINDOWS = ['Read({high_water_rule}/**)', GUARD_LIST, *MARKER_DENIES]
+SANDBOX_ON = ['linux', 'linux-sandbox', 'macos']
 
 
 @pytest.mark.parametrize('system', ['windows', 'linux', 'linux-sandbox', 'macos', 'cloud'])
@@ -23,7 +29,8 @@ def test_machine_denies_exact_strings(system):
         return
     lines = kind['settings']['permissions']['deny']
     assert lines == COMMON + (WINDOWS if system == 'windows' else [])
-    values = {'pi_state_rule': '~/pi', 'handoff_rule': '//other/handoffs', 'high_water_rule': '~/high'}
+    values = {'pi_state_rule': '~/pi', 'handoff_rule': '//other/handoffs', 'high_water_rule': '~/high',
+              'claude_rule': '//d/config'}
     assert p.unexpand(p.expand(lines, values), values) == lines
     assert not set(p.PATH_PLACEHOLDERS).intersection(values)
 
@@ -35,7 +42,26 @@ def test_kit_defaults(system):
     assert f'Edit({root}/sinter/high-water/**)' in result
     assert (f'Read({root}/sinter/high-water/**)' in result) == (system == 'windows')
     assert 'Read(~/.claude/sinter/pi-handoffs/**)' in result
+    assert ('Edit(~/.claude/sinter/guard-paths.json)' in result) == (system == 'windows')
+    for line in MARKER_DENIES:
+        assert (line in result) == (system == 'windows')
     assert not any('{' in line for line in result)
+
+
+def test_guard_list_deny_follows_a_moved_config_folder(tmp_path):
+    kind = json.loads((ROOT / 'machines' / 'windows.json').read_text(encoding='utf-8'))
+    home, claude = tmp_path / 'home', tmp_path / 'elsewhere' / 'config'
+    values = p.rule_values(kind, claude, {'HOME': str(home), 'USERPROFILE': str(home)})
+    expected = f"Edit({p.rule_form(claude, home)}/sinter/guard-paths.json)"
+    assert expected in p.expand(kind['settings']['permissions']['deny'], values)
+    assert not expected.startswith('Edit(~')
+
+
+def test_guard_list_deny_in_the_default_config_folder(tmp_path):
+    kind = json.loads((ROOT / 'machines' / 'windows.json').read_text(encoding='utf-8'))
+    home = tmp_path / 'home'
+    values = p.rule_values(kind, home / '.claude', {'HOME': str(home), 'USERPROFILE': str(home)})
+    assert 'Edit(~/.claude/sinter/guard-paths.json)' in p.expand(kind['settings']['permissions']['deny'], values)
 
 
 @pytest.mark.parametrize('platform', ['win32', 'linux'])
@@ -90,3 +116,11 @@ reader.PROFILE_DIR = reader.PASSWD_HOME = lambda: notice / 'sample'
 assert p.PROFILE_DIR() == p.PASSWD_HOME() == notice / 'sample'
 """
     subprocess.run([sys.executable, '-I', '-S', '-B', '-c', program], cwd=notice, check=True)
+
+
+@pytest.mark.parametrize('system', SANDBOX_ON)
+def test_sandbox_machines_carry_no_guard_list_deny(system):
+    # R18: a sandbox-on machine merges Edit denies into the sandbox's write deny, which would stop a sandboxed
+    # `privacy mark` refreshing the list; G12's file-tool check covers these machines instead.
+    kind = json.loads((ROOT / 'machines' / f'{system}.json').read_text(encoding='utf-8'))
+    assert not any('guard-paths.json' in line for line in kind['settings']['permissions']['deny'])

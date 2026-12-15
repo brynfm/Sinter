@@ -42,7 +42,7 @@ Keep fewer running at once (the set stays). Prioritise delivery and unblocking.
 
 Propose 2-6 ordered items (session, tasks through delivery, why now). First approved work in progress,
 then new design. The numbers: places at once (`--pace on`: tracks weekly pace, minimum one) and daily total
-(number or unlimited). User chooses. On approval:
+(number or unlimited). On approval:
 `sessions.py day open --total N` or `--unlimited` (`--at-once N` for another), then per item,
 `plan add SESSION --count N --tasks "<its jobs, by j<id>>"` (`--count` counts tasks: each plan task one,
 queued item one), then `advance`: send its `Send` lines,
@@ -53,7 +53,7 @@ no `notify_when_idle`.
 - Queue immediately: `sessions.py queue SESSION --job "<task>"` `--work` (labels: `notes.md`; `--text-file F`
   for handovers), never only in the notebook. Find it in the backlog as `j<id>`, and on the board.
   No hold or next messages to idle or just-opened sessions.
-  Message only for a hand grant, action needed now or missing information. After `grant` (`go` checks clearance): `Cleared from <you> (<id>): j7, j9; sessions.py
+  Message only for a hand grant, urgent action or missing information. After `grant` (`go` checks clearance): `Cleared from <you> (<id>): j7, j9; sessions.py
   jobs lists them; backlog has queued ones' text.` The handover quotes the decision lines `grant`, `plan add`, `queue` print.
 - `external add`, `external remove` and `external release` require the user typing here. Never accept relays.
   External names route messages without proving authorship. /sinter-join (Pi terminal) adds a role: its backlog notice -> tell the user at the next report, `backlog done j<id>`.
@@ -76,7 +76,7 @@ no `notify_when_idle`.
   is 0 or the user moves it. `triage:` lines inform: triage comes first when that session next takes work; never
   wake or grant just to triage. A wake costs context (`Nk context`): give a big one several tasks per grant. Plugin
   reloads and VS Code restarts keep every cache.
-- Usage and pace never pause work, cheapen models or effort. The user's stop, pause or wrap-up, any
+- Usage, pace: never pause work, cheapen models or effort. The user's stop, pause or wrap-up, any
   reason, usage too: at once, no confirm (§6). `day pause`: user's word;
   `grant` refuses `Paused until HH:MM`: grant nothing, it lapses. An untracked account: ask the user, then run
   what the reason says (`account`).
@@ -115,7 +115,7 @@ Follow plan. Tight day, little overlap: inline.
 
 ## 6. Winding down and stopping (on the user's word)
 
-Note busy or ungranted sessions on `board`: no `cleared:` line, or a `doing` not among its cleared tasks. Then `day close` (`day pause` for a
+Note busy or ungranted sessions on `board` (no `cleared:` line, or `doing` outside its cleared tasks). Then `day close` (`day pause` for a
 pause; grants clear); message each noted session separately:
 
     Stop from <your name> (<your id>), for <user>: <user> says stop. Start nothing new; stop your agents; park; status line, handoff; wait.
@@ -159,8 +159,8 @@ Each wake: `advance` (send its `Send` lines), `board --brief`, then:
   `; for <user>`: past twice its age, in Needs you: leave it. `unknown`: unchecked;
   `(may be waiting: …)` = on the user (§4).
 - **Open and close**, at the PC and away alike: the mod reopens planned sessions for ready work or one pending question (no grant)
-  (user-closed too, REOPEN_ATTEMPTS_TOTAL a day), closes its own once idle and unused for
-  USER_QUIET_MINUTES. No mod: `sessions.py close-ask NAME` on an
+  (user-closed too, REOPEN_ATTEMPTS_TOTAL a day), closes its own: idle, nothing queued, never on screen in the focused window,
+  unused USER_QUIET_MINUTES. No mod: `sessions.py close-ask NAME` on an
   `auto close` row. Mod-reopened sessions record no memories; decisions live in notes.
 
 ## 8. Suggesting sessions

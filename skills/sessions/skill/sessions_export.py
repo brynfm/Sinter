@@ -36,7 +36,8 @@ SNAPSHOT_NAME = 'sinter-export.json'  # one file, the latest (design S1)
 OLD_SNAPSHOT_NAME = 'cide-export.json'  # reader: outside readers know this name; the same bytes are written under it
 # too until the removal job (remove_old_snapshot then takes the file away)
 EXPORT_KEYS = ('schema_version', 'as_of', 'since', 'project', 'dates_rule', 'projects', 'jobs', 'merges',
-               'merged_sessions', 'notes', 'job_links', 'refused')  # export_data's keys: a file holding all is ours
+               'merged_sessions', 'notes', 'job_links', 'refused')  # export_data's keys
+SCHEMA_21_KEYS = ('notes', 'job_links', 'refused')  # j478: appended within version 2; an older snapshot lacks them
 SNAPSHOT_DEFAULT = FILES_DIR / 'export'  # under session-roles: never tracked (S2)
 SNAPSHOT_FOLDER_KEY = 'snapshot_folder'  # settings table: the folder as given, relative to the project root or absolute
 SNAPSHOT_RESET = 'none'  # `--folder none`: back to SNAPSHOT_DEFAULT
@@ -133,7 +134,7 @@ def _refused(conn: store.Connection, names: Mapping[int, str], starts: set[str],
         rows = conn.execute('SELECT * FROM refused ORDER BY id').fetchall()
     return [{'id': row['id'], 'target': names.get(row['target']),
              'sender': _who(names, starts, row['sender'], row['sender_name']), 'at': _stamp_or_none(row['at']),
-             'resent': row['resent'], **_texts(row, with_text)} for row in rows]
+             'resent': row['resent'], 'resent_kind': row['resent_kind'], **_texts(row, with_text)} for row in rows]
 
 
 # -- merges (j219, R28): an allow-list of keys; names, never a session or conversation id; no paths ---------------
@@ -434,11 +435,12 @@ def _write_old_name(target: Path, payload: bytes) -> str | None:
 
 def remove_old_snapshot(folder: Path) -> bool:
     """The removal job's step: delete OLD_SNAPSHOT_NAME in `folder` when it is ours (a JSON object holding every
-    EXPORT_KEYS key), else leave it (an outside reader's own file of that name). True when deleted."""
+    EXPORT_KEYS key but SCHEMA_21_KEYS: a snapshot written before them is ours too; ledger M-T2-4), else leave it (an
+    outside reader's own file of that name). True when deleted."""
     old = folder / OLD_SNAPSHOT_NAME
     try:
         found = json.loads(old.read_text(encoding='utf-8'))
-        if not isinstance(found, dict) or not all(key in found for key in EXPORT_KEYS):
+        if not isinstance(found, dict) or not all(key in found for key in EXPORT_KEYS if key not in SCHEMA_21_KEYS):
             return False
         old.unlink()
     except (OSError, ValueError):

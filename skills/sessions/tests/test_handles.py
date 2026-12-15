@@ -123,12 +123,12 @@ def test_queue_names_and_drops_by_job_handle(tmp_path, capsys):
         sessions.run_queue(tmp_path, terrain, NOW, 'guns', job=job, state_of=alive, work=True)
     out = capsys.readouterr().out
     assert 'Queued for guns as j1: Sights.' in out and 'Queued for guns as j2: Barrels.' in out
-    sessions.run_queue(tmp_path, terrain, NOW, 'guns', state_of=alive, work=True)
+    sessions.run_queue(tmp_path, terrain, NOW, 'guns', state_of=alive)
     assert capsys.readouterr().out.startswith('guns:\n  j1  Sights  (queued ')
-    assert sessions.run_queue(tmp_path, terrain, NOW, 'guns', drop='j1', state_of=alive, work=True) == 0
+    assert sessions.run_queue(tmp_path, terrain, NOW, 'guns', drop='j1', state_of=alive) == 0
     assert capsys.readouterr().out == 'Dropped j1 for guns: Sights.\n'
     with pytest.raises(sessions.Refusal, match=r'^q2 is not a queued job: name it j<id> \(see queue SESSION\)\.$'):
-        sessions.run_queue(tmp_path, terrain, NOW, 'guns', drop='q2', state_of=alive, work=True)
+        sessions.run_queue(tmp_path, terrain, NOW, 'guns', drop='q2', state_of=alive)
 
 
 @pytest.mark.parametrize('doing, job, line', [

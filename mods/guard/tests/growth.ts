@@ -7,6 +7,10 @@
 export const GROWTH_BOUND = 6 // at factor 4
 const BASE = 1 / 8
 const FLOOR_MS = 20 // a scale-1 time under this is mostly noise (5 ms: a [ run in backups/ hit 6x): size doubles, up to full
+// j509 FR-M9: load can slow both scaled runs twice; a third measurement when its share of the time fits under this
+// (the runner gives each test 5000 ms; the slowest shapes take about 1.6 s a measurement).
+const TIME_LIMIT_MS = 3500
+const MEASURES_MAX = 3
 export type Shape = (size: number) => string
 type Judge = (text: string) => unknown
 
@@ -23,8 +27,8 @@ const fastest = async (text: string, judge: Judge, rounds: number, now: () => nu
   return best
 }
 
-// time(scale factor) / time(scale 1) for one shape. At or over growthBound(factor), both scales measured once more at
-// the same size and each one's fastest time kept, then one ratio: noise only adds time, so the lower of two ratios
+// time(scale factor) / time(scale 1) for one shape. At or over growthBound(factor), both scales measured again (up to
+// MEASURES_MAX in all, TIME_LIMIT_MS) at the same size and each one's fastest time kept, then one ratio: noise only adds time, so the lower of two ratios
 // would favour a slow scale-1 time (parallel load hit x6.26 on linear code). now: ms, injected by growth.test.ts.
 export const growth = async (
   shape: Shape,
@@ -32,6 +36,7 @@ export const growth = async (
   factor = 4,
   now: () => number = () => performance.now(),
 ): Promise<number> => {
+  const started = now()
   let size = BASE
   let single = await fastest(shape(size), judge, 3, now)
   while (single < FLOOR_MS && size < 1) {
@@ -39,7 +44,9 @@ export const growth = async (
     single = await fastest(shape(size), judge, 3, now)
   }
   let scaled = await fastest(shape(factor * size), judge, 2, now)
-  if (scaled / single >= growthBound(factor)) {
+  for (let measures = 1; measures < MEASURES_MAX && scaled / single >= growthBound(factor); measures++) {
+    const spent = now() - started
+    if (measures > 1 && spent + spent / measures > TIME_LIMIT_MS) break // the second always; a third if it fits
     single = Math.min(single, await fastest(shape(size), judge, 3, now))
     scaled = Math.min(scaled, await fastest(shape(factor * size), judge, 2, now))
   }

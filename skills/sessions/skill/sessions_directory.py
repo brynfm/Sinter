@@ -291,7 +291,7 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
     def files_in(project: Path) -> dict[str, SessionFile]:
         if _key(project) not in cache:
             try:
-                cache[_key(project)] = load_session_files(project)
+                cache[_key(project)] = load_session_files(project, foreign=_key(project) != own_key)  # j552
             except store.StoreError:
                 if _key(project) == own_key:
                     raise
@@ -304,7 +304,7 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
     def holder_in(project: Path) -> Coordinator | None:
         if _key(project) not in holders:
             try:
-                holders[_key(project)] = project_coordinator(project)
+                holders[_key(project)] = project_coordinator(project, foreign=_key(project) != own_key)
             except store.StoreError:
                 if _key(project) == own_key:
                     raise

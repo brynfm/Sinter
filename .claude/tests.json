@@ -470,7 +470,7 @@
       "name": "board-viewer",
       "budget_seconds": 30,
       "paths": ["mods/sinter-extension/workspace/board_viewer/**", "mods/sinter-extension/test/board_*_test.py"],
-      "inputs": ["docs/terminal-board/__main__.py", "docs/terminal-board/make_archive.py", "docs/terminal-board/board_viewer/**", "skills/sessions/skill/sessions_store.py"],
+      "inputs": ["mods/build/terminal-board/__main__.py", "mods/build/terminal-board/make_archive.py", "mods/build/terminal-board/board_viewer/**", "skills/sessions/skill/sessions_store.py"],
       "command": ["{python}", "-I", "-B", "-m", "unittest", "discover", "-s", "mods/sinter-extension/test", "-p", "board_*_test.py"],
       "one": ["{python}", "-I", "-B", "{test}"]
     },
@@ -482,11 +482,23 @@
       "one": ["{python}", "-I", "-B", "{test}"]
     },
     {
+      "name": "extension-smoke",
+      "budget_seconds": 30,
+      "tier": "full",
+      "paths": ["mods/sinter-extension/test/smoke/**"],
+      "inputs": ["mods/sinter-extension/**", "mods/coordinator/dashboard/**", "mods/build/palette.json",
+                 "mods/build/theme-template.json", "scripts/sinter_starter_files.py", "skills/stacks/skill/**",
+                 "skills/new-project/skill/project_folder.py", "skills/new-project/skill/project_templates.py"],
+      "command": ["{node}", "--test", "mods/sinter-extension/test/smoke/launch.test.js"],
+      "one": ["{node}", "--test", "{test}"]
+    },
+    {
       "name": "sinter-extension-install",
       "budget_seconds": 10,
       "paths": ["mods/sinter-extension/**"],
       "inputs": ["mods/coordinator/dashboard/style.css", "mods/build/palette.json", "mods/build/theme-template.json",
-                 "scripts/sinter_starter_files.py", "skills/stacks/skill/**",
+                 "scripts/sinter_starter_files.py", "scripts/sinter_workspace.py", "scripts/sinter_zed.py",
+                 "skills/stacks/skill/**",
                  "skills/new-project/skill/project_folder.py", "skills/new-project/skill/project_templates.py"],
       "command": ["{python}", "-m", "pytest", "mods/sinter-extension/test/test_install.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],

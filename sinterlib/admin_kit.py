@@ -53,6 +53,7 @@ def _kit_deny(deny: list, system: str) -> list:
     """The machine list's deny rules for managed settings: rule roots -> system defaults, a rule with a
     path placeholder dropped (one value per machine), any other {name} refused (no silent drop)."""
     values = {placeholders.PI_STATE_RULE: PI_STATE_DEFAULTS[system], placeholders.HANDOFF_RULE: '~/.claude/sinter/pi-handoffs',
+              placeholders.CLAUDE_RULE: '~/.claude',
               placeholders.HIGH_WATER_RULE: ('~/AppData/Local' if system == 'windows' else '~/.local/state')
               + '/sinter/high-water'}
     if system == 'windows' and placeholders.HIGH_WATER_EDIT in deny:
