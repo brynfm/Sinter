@@ -438,3 +438,21 @@ def test_test_and_fix_sub_bullets_under_a_finding_are_not_unread_lines():
 def test_a_test_or_fix_bullet_not_under_a_finding_stays_a_checked_line(text):
     # no finding above it at a lesser indent (or another label): the near-start id rule still applies
     assert testing_findings.review_ids(text).unread != []
+
+
+def test_a_review_with_prose_and_no_findings_passes(closed):
+    repo, _ = closed
+    result = run(repo, '# Review\nChecked the diff; nothing found.\n', '- nothing to close\n')
+    assert result.code == 0 and 'no findings' in result.out, result.out + result.err
+
+
+def test_an_empty_review_file_is_no_pass(closed):
+    repo, _ = closed
+    result = run(repo, '\n', '- nothing\n')
+    assert result.code == 2, result.out + result.err
+
+
+def test_no_review_file_named_is_no_pass(closed):
+    repo, _ = closed
+    repo.write('temp/ledger.md', '- nothing\n')
+    assert repo.cli('findings', '--ledger', 'temp/ledger.md').code == 2

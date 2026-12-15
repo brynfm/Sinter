@@ -443,6 +443,9 @@ def command(args: argparse.Namespace) -> int:
         print(f'findings: no such file: {", ".join(absent)}', file=sys.stderr)
         return 2
     verdicts, unread = check(reviews, ledgers)
+    if reviews and not verdicts and not unread and all(path.read_text(encoding='utf-8', errors='replace').strip() for path in reviews):
+        print('findings: no findings in the review(s): nothing to close')  # a clean review passes; an empty file never does
+        return 0
     if not verdicts:
         print('findings: no finding ids found (a finding needs an id such as I1, M2, F9, RR-m1)', file=sys.stderr)
         return 2
