@@ -196,7 +196,7 @@ class Gate:
 
     @property
     def scale(self) -> float:
-        """Timeout factor: fewer workers take longer, never a false failure from slowness."""
+        """Timeout factor: fewer workers take longer; capped so a hung run is still caught."""
         if not self.asked or self.workers is None:
             return 1.0
         return min(self.asked / max(self.workers, 1), MAX_TIMEOUT_SCALE)
