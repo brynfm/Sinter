@@ -1,0 +1,385 @@
+"""Tickets that order the runs waiting for the test turn: one file per run in <queue>/waiting/, named
+<created_ns:020d>-<token>.json, holding JSON {key, touched_ns, expected_s}. Order comes from the name only. A ticket
+whose owner holds its OS lock is present; an absent one is a reservation: it blocks others for RESERVE_S after its
+written touched_ns, its key may adopt it, and once untouched for LITTER_S any run deletes it. turn.lock stays the only
+truth of who holds the turn: a queue failure loses order, never adds a holder. No pid, no mtime in any decision."""
+from __future__ import annotations
+
+import errno
+import json
+import os
+import re
+import secrets
+import sys
+import time
+from collections.abc import Callable
+from contextlib import suppress
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TypeVar
+
+if sys.platform == 'win32':
+    import msvcrt
+else:
+    import fcntl
+
+POLL_SECONDS = 5            # a waiter's poll; a stored time later than now + this reads as now
+CALL_LIMIT_SECONDS = 600    # a foreground tool call's limit
+RESERVE_S = 120             # an absent ticket blocks others this long after its last touch
+ADOPT_RETRY_S = 1.0         # a reader's brief probe must not lose an adoption
+LITTER_S = 2 * CALL_LIMIT_SECONDS
+LOCK_OFFSET = 1 << 20       # Windows locks this byte, far past the JSON: readers of a present ticket never meet it
+DELETE_RETRY_S = 2.0        # Windows: readers' and scanners' open handles refuse a delete for a while
+RETRY_STEP_S = 0.05
+READ_LIMIT = 1 << 16        # below LOCK_OFFSET
+WAITING = 'waiting'
+HELD_ERRNOS = {errno.EACCES, errno.EAGAIN, errno.EDEADLK}
+OPEN_FLAGS = getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOINHERIT', 0)
+NAME = re.compile(r'(\d{20})-([0-9a-f]+)\.json')
+SECOND_NS = 1_000_000_000
+Result = TypeVar('Result')
+
+
+@dataclass
+class Ticket:
+    created_ns: int
+    token: str
+    key: str
+    touched_ns: int
+    expected_s: float
+    path: Path
+    fd: int | None = None   # set while this process holds the ticket's lock
+
+
+def _lock_at(descriptor: int) -> None:
+    """Takes the ticket's lock or raises OSError; never blocks. Windows: one byte at LOCK_OFFSET, per handle. POSIX:
+    flock, per open file description: a second descriptor conflicts, closing another drops nothing."""
+    if sys.platform == 'win32':
+        os.lseek(descriptor, LOCK_OFFSET, os.SEEK_SET)
+        msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+    else:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _unlock_at(descriptor: int) -> None:
+    if sys.platform == 'win32':
+        os.lseek(descriptor, LOCK_OFFSET, os.SEEK_SET)
+        msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+    else:
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+
+
+def _release(descriptor: int) -> None:
+    """Unlock before close: Windows frees a closed handle's locks only when it gets to it."""
+    with suppress(OSError):
+        _unlock_at(descriptor)
+    with suppress(OSError):
+        os.close(descriptor)
+
+
+def _names(descriptor: int, path: Path) -> bool:
+    """Whether `path` still names this descriptor's file. Windows: an open file cannot be deleted or replaced.
+    POSIX: a lock on a deleted or replaced file must never pass for the ticket's."""
+    try:
+        named = os.stat(path)
+    except OSError:
+        return False
+    if sys.platform == 'win32':
+        return True
+    held = os.fstat(descriptor)
+    return (named.st_dev, named.st_ino) == (held.st_dev, held.st_ino)
+
+
+def _locked(descriptor: int, path: Path) -> bool:
+    """Takes the lock. False: another holds it, or `path` no longer names this file. OSError: cannot lock here."""
+    try:
+        _lock_at(descriptor)
+    except OSError as err:
+        if err.errno in HELD_ERRNOS:
+            return False
+        raise
+    return _names(descriptor, path)
+
+
+def _open_locked(path: Path) -> int | None:
+    """A descriptor holding the lock of the file `path` names now; None: held by another, gone, or not writable."""
+    try:
+        descriptor = os.open(path, os.O_RDWR | OPEN_FLAGS)
+    except OSError:
+        return None
+    try:
+        if _locked(descriptor, path):
+            return descriptor
+    except OSError:
+        os.close(descriptor)
+        raise
+    os.close(descriptor)
+    return None
+
+
+def _read(descriptor: int) -> bytes:
+    os.lseek(descriptor, 0, os.SEEK_SET)
+    chunks, size = [], 0
+    while size < READ_LIMIT and (chunk := os.read(descriptor, READ_LIMIT - size)):
+        chunks.append(chunk)
+        size += len(chunk)
+    return b''.join(chunks)
+
+
+def _read_path(path: Path) -> bytes:
+    descriptor = os.open(path, os.O_RDONLY | OPEN_FLAGS)
+    try:
+        return _read(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _fields(data: bytes, created_ns: int) -> tuple[str, int, float]:
+    """key, touched_ns, expected_s. What cannot be read (a write in progress, a partial file) keeps the place:
+    touched_ns falls back to the name's created_ns."""
+    try:
+        found = json.loads(data.decode('utf-8'))
+    except ValueError:
+        found = {}
+    if not isinstance(found, dict):
+        found = {}
+    key, touched, expected = found.get('key'), found.get('touched_ns'), found.get('expected_s')
+    number = (int, float)
+    return (key if isinstance(key, str) else '',
+            touched if isinstance(touched, int) and not isinstance(touched, bool) else created_ns,
+            float(expected) if isinstance(expected, number) and not isinstance(expected, bool) else 0.0)
+
+
+def _write(descriptor: int, ticket: Ticket) -> None:
+    """Rewrites the JSON from offset 0 (never at LOCK_OFFSET), so readers can read it while it is locked. Best
+    effort: a reader of a partial file keeps its place."""
+    data = json.dumps({'key': ticket.key, 'touched_ns': ticket.touched_ns,
+                       'expected_s': ticket.expected_s}).encode('utf-8')
+    with suppress(OSError):
+        os.lseek(descriptor, 0, os.SEEK_SET)
+        written = 0
+        while written < len(data):
+            written += os.write(descriptor, data[written:])
+        os.ftruncate(descriptor, len(data))
+
+
+def _clamped(stored_ns: int, now: int) -> int:
+    """A clock stepped back must not make a stored time lie in the future."""
+    return now if stored_ns > now + POLL_SECONDS * SECOND_NS else stored_ns
+
+
+def _litter(touched_ns: int, now: int) -> bool:
+    return now - _clamped(touched_ns, now) > LITTER_S * SECOND_NS
+
+
+def _order(ticket: Ticket) -> tuple[int, str]:
+    return ticket.created_ns, ticket.token
+
+
+class Queue:
+    """The tickets of one test-turn folder. Keeps no state: every run reads the same files."""
+
+    def __init__(self, folder: Path, now_ns: Callable[[], int] = time.time_ns,
+                 sleep: Callable[[float], None] = time.sleep) -> None:
+        self.tickets = Path(folder) / WAITING
+        self.now_ns, self.sleep = now_ns, sleep
+
+    def listing(self) -> list[Ticket]:
+        """Every ticket, oldest name first. A file that cannot be opened now is skipped until the next poll."""
+        now = self.now_ns()
+        found = []
+        try:
+            with os.scandir(self.tickets) as entries:
+                named = [(match, Path(entry.path)) for entry in entries if (match := NAME.fullmatch(entry.name))]
+        except OSError:  # no folder: nobody waits
+            return []
+        for match, path in named:
+            created_ns = int(match[1])
+            try:
+                data = _read_path(path)
+            except OSError:
+                continue
+            key, touched_ns, expected_s = _fields(data, created_ns)
+            found.append(Ticket(created_ns, match[2], key, _clamped(touched_ns, now), expected_s, path))
+        return sorted(found, key=_order)
+
+    def present(self, ticket: Ticket) -> bool:
+        """Its owner holds its lock: a try-lock by a fresh descriptor fails."""
+        if ticket.fd is not None:
+            return True
+        try:
+            descriptor = os.open(ticket.path, os.O_RDONLY | OPEN_FLAGS)
+        except OSError:  # gone, or being deleted
+            return False
+        try:
+            _lock_at(descriptor)
+        except OSError as err:
+            os.close(descriptor)
+            return err.errno in HELD_ERRNOS
+        _release(descriptor)
+        return False
+
+    def blocking(self, ticket: Ticket, now: int) -> bool:
+        """Present, or absent and touched less than RESERVE_S ago. The time is checked first: no probe needed."""
+        return now - _clamped(ticket.touched_ns, now) < RESERVE_S * SECOND_NS or self.present(ticket)
+
+    def join(self, key: str, expected_s: float) -> Ticket:
+        """This run's ticket, its lock held: the absent ticket of `key` adopted (place kept), else a new one after
+        every listed ticket. OSError: this folder cannot hold tickets."""
+        listed = self.listing()
+        if any(ticket.key == key for ticket in listed):
+            adopted = self._adopt(listed, key)
+            if adopted is not None:
+                adopted.touched_ns, adopted.expected_s = self.now_ns(), float(expected_s)
+                _write(adopted.fd, adopted)
+                return adopted
+            listed = self.listing()  # the retries took time: newer tickets may have come
+        now = self.now_ns()
+        self.tickets.mkdir(mode=0o700, parents=True, exist_ok=True)
+        created_ns = max([now] + [ticket.created_ns + 1 for ticket in listed])
+        token = secrets.token_hex(8)
+        path = self.tickets / f'{created_ns:020d}-{token}.json'
+        descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL | OPEN_FLAGS, 0o600)
+        try:  # a reader may probe the new file before this run locks it
+            if not self._retried(lambda: _locked(descriptor, path) or None, ADOPT_RETRY_S):
+                raise OSError(errno.EACCES, 'cannot lock a new ticket', str(path))
+        except OSError:
+            os.close(descriptor)
+            with suppress(OSError):
+                os.remove(path)
+            raise
+        ticket = Ticket(created_ns, token, key, now, float(expected_s), path, descriptor)
+        _write(descriptor, ticket)
+        return ticket
+
+    def head(self, own: Ticket) -> Ticket | None:
+        """The oldest blocking ticket: only it may try the turn."""
+        now = self.now_ns()
+        return next((ticket for ticket in self._ordered(own) if self.blocking(ticket, now)), None)
+
+    def place(self, own: Ticket) -> tuple[int, int]:
+        """Own place among the blocking tickets (1 = head), and their count; own counts even when not blocking."""
+        now = self.now_ns()
+        ranked = [ticket for ticket in self._ordered(own) if ticket is own or self.blocking(ticket, now)]
+        return ranked.index(own) + 1, len(ranked)
+
+    def refresh(self, own: Ticket) -> None:
+        """Writes touched_ns = now; a file gone (or replaced) is made again under the remembered name, so the place
+        stands. Errors wait for the next poll."""
+        own.touched_ns = self.now_ns()
+        try:
+            if own.fd is None or not _names(own.fd, own.path):
+                self._recreate(own)
+        except OSError:
+            return
+        if own.fd is not None:
+            _write(own.fd, own)
+
+    def leave(self, own: Ticket, keep: bool, now: int) -> None:
+        """keep: a reservation, touched now, unlocked. Else touched 0 first (a failed delete leaves a ticket that
+        blocks nobody), then deleted. Nothing when this run does not hold it."""
+        if own.fd is None:
+            return
+        own.touched_ns = now if keep else 0
+        _write(own.fd, own)
+        descriptor, own.fd = own.fd, None
+        if keep:
+            _release(descriptor)
+        else:
+            self._delete_held(descriptor, own.path, DELETE_RETRY_S)
+
+    def drop_reservation(self, key: str) -> None:
+        """A run of `key` that takes no ticket deletes the reservation that key left: no orphan."""
+        try:
+            adopted = self._adopt(self.listing(), key)
+        except OSError:
+            return
+        if adopted is not None:
+            self.leave(adopted, keep=False, now=self.now_ns())
+
+    def clean(self, now: int) -> None:
+        """Deletes litter only: untouched for over LITTER_S and the try-lock succeeds (never a present ticket)."""
+        for ticket in self.listing():
+            if not _litter(ticket.touched_ns, now):
+                continue
+            try:
+                descriptor = _open_locked(ticket.path)
+            except OSError:
+                continue
+            if descriptor is None:
+                continue
+            try:  # read again under the lock: an adopter may have touched it since the listing
+                touched_ns = _fields(_read(descriptor), ticket.created_ns)[1]
+            except OSError:
+                touched_ns = now
+            if _litter(touched_ns, now):
+                self._delete_held(descriptor, ticket.path, 0.0)
+            else:
+                _release(descriptor)
+
+    def _ordered(self, own: Ticket) -> list[Ticket]:
+        """Listed tickets with own in its place, also when its file is gone."""
+        others = [ticket for ticket in self.listing() if _order(ticket) != _order(own)]
+        return sorted([*others, own], key=_order)
+
+    def _adopt(self, listed: list[Ticket], key: str) -> Ticket | None:
+        """Locks the oldest absent ticket of `key`, retrying over readers' brief probes for up to ADOPT_RETRY_S."""
+        mine = [ticket for ticket in listed if key and ticket.key == key]
+
+        def attempt() -> Ticket | None:
+            for ticket in mine:
+                descriptor = _open_locked(ticket.path)
+                if descriptor is None:
+                    continue
+                try:
+                    same_key = _fields(_read(descriptor), ticket.created_ns)[0] == key
+                except OSError:
+                    same_key = False
+                if same_key:
+                    ticket.fd = descriptor
+                    return ticket
+                _release(descriptor)
+            return None
+
+        return self._retried(attempt, ADOPT_RETRY_S) if mine else None
+
+    def _recreate(self, own: Ticket) -> None:
+        if own.fd is not None:
+            with suppress(OSError):
+                os.close(own.fd)
+            own.fd = None
+        self.tickets.mkdir(mode=0o700, parents=True, exist_ok=True)
+        descriptor = os.open(own.path, os.O_RDWR | os.O_CREAT | OPEN_FLAGS, 0o600)
+        if _locked(descriptor, own.path):
+            own.fd = descriptor
+        else:
+            os.close(descriptor)
+
+    def _delete_held(self, descriptor: int, path: Path, retry_s: float) -> None:
+        """Deletes a ticket whose lock this run holds. POSIX: while still locked, so no run takes the name between.
+        Windows: an open handle refuses a delete, so unlock and close first, then retry over readers' handles."""
+        if sys.platform != 'win32':
+            with suppress(OSError):
+                os.remove(path)
+            _release(descriptor)
+            return
+        _release(descriptor)
+
+        def attempt() -> bool | None:
+            try:
+                os.remove(path)
+            except PermissionError:
+                return None
+            except OSError:  # gone, or cannot be deleted at all
+                pass
+            return True
+
+        self._retried(attempt, retry_s)
+
+    def _retried(self, attempt: Callable[[], Result | None], limit_s: float) -> Result | None:
+        """attempt() until it gives a result, RETRY_STEP_S apart, sleeping limit_s at most."""
+        for _ in range(round(limit_s / RETRY_STEP_S)):
+            if (found := attempt()) is not None:
+                return found
+            self.sleep(RETRY_STEP_S)
+        return attempt()

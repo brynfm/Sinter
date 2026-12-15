@@ -1,0 +1,304 @@
+"""Tickets that order runs waiting for the test turn: order from file names, presence from OS locks, reservations,
+adoption, litter. Real locks through different descriptors in one process; clock and sleep injected."""
+import json
+import os
+import stat
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+import testing_queue
+from testing_queue import (ADOPT_RETRY_S, DELETE_RETRY_S, LITTER_S, POLL_SECONDS, RESERVE_S, RETRY_STEP_S, WAITING,
+                           Queue)
+
+SECOND = 10 ** 9
+NOW = 1_800_000_000 * SECOND
+WINDOWS = sys.platform == 'win32'
+posix_only = pytest.mark.skipif(WINDOWS, reason='POSIX flock and inode semantics')
+windows_only = pytest.mark.skipif(not WINDOWS, reason='Windows byte-range lock')
+
+
+def queue(where: Path, at: int = NOW, naps: list | None = None) -> Queue:
+    """A queue whose clock reads `at`; its sleeps are recorded in `naps`, never slept."""
+    return Queue(where, lambda: at, (naps if naps is not None else []).append)
+
+
+def write_ticket(where: Path, created_ns: int, token: str, body) -> Path:
+    """A ticket file as another run left it; body: a dict (written as JSON) or raw text."""
+    path = where / WAITING / f'{created_ns:020d}-{token}.json'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body if isinstance(body, str) else json.dumps(body), encoding='utf-8')
+    return path
+
+
+def reservation(where: Path, key='k', touched_ns=NOW - 10 * SECOND, token='ab', created_ns=NOW - 50 * SECOND) -> Path:
+    return write_ticket(where, created_ns, token, {'key': key, 'touched_ns': touched_ns, 'expected_s': 30.0})
+
+
+def close(*tickets) -> None:
+    """Frees each held ticket the way a dying process does: its descriptor closes."""
+    for ticket in tickets:
+        if ticket.fd is not None:
+            os.close(ticket.fd)
+            ticket.fd = None
+
+
+def stored(path: Path) -> dict:
+    return json.loads(path.read_text(encoding='utf-8'))
+
+
+def test_listing_orders_by_file_name_then_token(tmp_path):
+    assert queue(tmp_path).listing() == []  # no folder yet: nobody waits
+    write_ticket(tmp_path, NOW + 2, 'aa', {'key': 'late', 'touched_ns': NOW - 9 * SECOND, 'expected_s': 1.0})
+    write_ticket(tmp_path, NOW + 1, 'bb', {'key': 'tie-b', 'touched_ns': NOW, 'expected_s': 1.0})
+    write_ticket(tmp_path, NOW + 1, 'aa', {'key': 'tie-a', 'touched_ns': NOW + 1, 'expected_s': 1.0})
+    (tmp_path / WAITING / 'notes.txt').write_text('x')
+    (tmp_path / WAITING / '12-aa.json').write_text('{}')
+    listed = queue(tmp_path).listing()
+    assert [(ticket.created_ns, ticket.token, ticket.key) for ticket in listed] == [
+        (NOW + 1, 'aa', 'tie-a'), (NOW + 1, 'bb', 'tie-b'), (NOW + 2, 'aa', 'late')]
+
+
+def test_a_second_descriptor_sees_a_present_ticket(tmp_path):
+    own = queue(tmp_path).join('k', 30.0)
+    seen, = queue(tmp_path).listing()
+    assert (seen.created_ns, seen.token, seen.key, seen.fd) == (own.created_ns, own.token, 'k', None)
+    assert queue(tmp_path).present(seen) and queue(tmp_path).present(seen)  # a probe frees what it took
+    if not WINDOWS:
+        assert stat.S_IMODE((tmp_path / WAITING).stat().st_mode) == 0o700
+    close(own)
+
+
+@windows_only
+def test_a_present_tickets_json_reads_while_locked(tmp_path):
+    own = queue(tmp_path).join('k', 42.0)
+    assert stored(own.path) == {'key': 'k', 'touched_ns': NOW, 'expected_s': 42.0}
+    queue(tmp_path, NOW + SECOND).refresh(own)  # rewritten under the lock
+    seen, = queue(tmp_path, NOW + SECOND).listing()
+    assert (seen.key, seen.touched_ns, seen.expected_s) == ('k', NOW + SECOND, 42.0)
+    close(own)
+
+
+@posix_only
+def test_closing_another_descriptor_does_not_unlock_a_ticket(tmp_path):
+    own = queue(tmp_path).join('k', 30.0)
+    os.close(os.open(own.path, os.O_RDONLY))
+    seen, = queue(tmp_path).listing()
+    assert queue(tmp_path).present(seen)
+    close(own)
+
+
+def test_an_owner_that_closed_leaves_an_absent_ticket(tmp_path):
+    own = queue(tmp_path).join('k', 30.0)
+    close(own)
+    seen, = queue(tmp_path).listing()
+    assert seen.path == own.path and not queue(tmp_path).present(seen)
+
+
+def test_an_absent_ticket_blocks_only_for_reserve_s_after_touch(tmp_path):
+    reservation(tmp_path, touched_ns=NOW)
+    held = queue(tmp_path).join('j', 30.0)
+    absent, present = queue(tmp_path).listing()
+    waiting = queue(tmp_path)
+    assert waiting.blocking(absent, NOW + RESERVE_S * SECOND - 1)
+    assert not waiting.blocking(absent, NOW + RESERVE_S * SECOND)
+    assert waiting.blocking(present, NOW + 10 * RESERVE_S * SECOND)  # a present one blocks however old its touch
+    close(held)
+
+
+def test_join_adopts_an_absent_ticket_of_the_key_keeping_created_ns(tmp_path):
+    first = queue(tmp_path).join('k', 30.0)
+    queue(tmp_path).leave(first, keep=True, now=NOW)
+    other = queue(tmp_path, NOW + SECOND).join('j', 5.0)
+    again = queue(tmp_path, NOW + 2 * SECOND).join('k', 40.0)
+    assert (again.created_ns, again.token, again.path) == (first.created_ns, first.token, first.path)
+    assert again.fd is not None and other.created_ns > again.created_ns
+    assert stored(again.path) == {'key': 'k', 'touched_ns': NOW + 2 * SECOND, 'expected_s': 40.0}
+    seen, _ = queue(tmp_path, NOW + 2 * SECOND).listing()
+    assert queue(tmp_path).present(seen)
+    close(again, other)
+
+
+def test_join_never_adopts_a_present_ticket(tmp_path):
+    naps = []
+    first = queue(tmp_path).join('k', 30.0)
+    second = queue(tmp_path, naps=naps).join('k', 30.0)
+    assert second.path != first.path and second.created_ns == first.created_ns + 1
+    assert sum(naps) == pytest.approx(ADOPT_RETRY_S)  # retried over what might have been a reader's probe
+    head = queue(tmp_path).head(second)
+    assert (head.created_ns, head.token) == (first.created_ns, first.token)
+    assert queue(tmp_path).place(second) == (2, 2)
+    close(first, second)
+
+
+def test_adoption_has_one_winner(tmp_path):
+    reserved = reservation(tmp_path)
+    start, joined = threading.Barrier(2), []
+
+    def join():
+        start.wait()
+        joined.append(queue(tmp_path).join('k', 30.0))
+
+    threads = [threading.Thread(target=join) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(ticket.path == reserved for ticket in joined) == [False, True]
+    close(*joined)
+
+
+def test_adoption_retries_over_a_readers_brief_lock(tmp_path):
+    reserved = reservation(tmp_path)
+    reader = os.open(reserved, os.O_RDONLY)
+    testing_queue._lock_at(reader)
+    naps = []
+
+    def nap(seconds):
+        naps.append(seconds)
+        if len(naps) == 1:  # the reader's probe ends
+            testing_queue._unlock_at(reader)
+            os.close(reader)
+
+    own = Queue(tmp_path, lambda: NOW, nap).join('k', 30.0)
+    assert own.path == reserved and naps == [RETRY_STEP_S]
+    close(own)
+
+
+def test_new_created_ns_is_after_the_newest_listed_even_when_the_clock_is_behind(tmp_path):
+    ahead = NOW + 3600 * SECOND
+    write_ticket(tmp_path, ahead, 'ff', {'key': 'j', 'touched_ns': NOW, 'expected_s': 1.0})
+    own = queue(tmp_path).join('k', 30.0)
+    assert own.created_ns == ahead + 1
+    assert [ticket.key for ticket in queue(tmp_path).listing()] == ['j', 'k']
+    later = queue(tmp_path, ahead + 5 * SECOND).join('m', 30.0)
+    assert later.created_ns == ahead + 5 * SECOND
+    close(own, later)
+
+
+def test_leave_keep_false_deletes_with_a_reader_handle_open_and_failed_delete_leaves_touched_zero(tmp_path,
+                                                                                                    monkeypatch):
+    own = queue(tmp_path).join('k', 30.0)
+    reader = open(own.path, 'rb')
+    naps = []
+
+    def nap(seconds):
+        naps.append(seconds)
+        reader.close()  # the reader lets go: the next delete goes through
+
+    Queue(tmp_path, lambda: NOW, nap).leave(own, keep=False, now=NOW)
+    reader.close()
+    assert not own.path.exists() and own.fd is None
+    assert naps == ([RETRY_STEP_S] if WINDOWS else [])  # POSIX deletes under open handles
+
+    stuck = queue(tmp_path).join('k', 30.0)
+    if WINDOWS:
+        blocker = open(stuck.path, 'rb')  # open for the whole retry
+    else:
+        def refuse(path, *args, **kwargs):
+            raise PermissionError(13, 'refused', str(path))
+        monkeypatch.setattr(os, 'remove', refuse)
+    naps = []
+    queue(tmp_path, naps=naps).leave(stuck, keep=False, now=NOW)
+    if WINDOWS:
+        blocker.close()
+        assert sum(naps) == pytest.approx(DELETE_RETRY_S)
+    seen, = queue(tmp_path).listing()
+    assert stuck.path.exists() and stuck.fd is None and seen.touched_ns == 0
+    assert not queue(tmp_path).blocking(seen, NOW)
+
+
+def test_leave_keep_true_leaves_a_reservation(tmp_path):
+    own = queue(tmp_path).join('k', 30.0)
+    queue(tmp_path).leave(own, keep=True, now=NOW + 7 * SECOND)
+    assert own.fd is None and own.touched_ns == NOW + 7 * SECOND
+    seen, = queue(tmp_path, NOW + 7 * SECOND).listing()
+    assert seen.touched_ns == NOW + 7 * SECOND and not queue(tmp_path).present(seen)
+    assert queue(tmp_path).blocking(seen, NOW + 8 * SECOND)
+
+
+def test_partial_json_keeps_its_place(tmp_path):
+    write_ticket(tmp_path, NOW - 3 * SECOND, 'aa', '{"key": "k", "touch')
+    write_ticket(tmp_path, NOW - 2 * SECOND, 'bb', '')
+    write_ticket(tmp_path, NOW - 1 * SECOND, 'cc', {'key': 'j', 'touched_ns': NOW - SECOND, 'expected_s': 1.0})
+    waiting = queue(tmp_path)
+    assert [(ticket.token, ticket.key, ticket.touched_ns) for ticket in waiting.listing()] == [
+        ('aa', '', NOW - 3 * SECOND), ('bb', '', NOW - 2 * SECOND), ('cc', 'j', NOW - SECOND)]
+    own = waiting.join('m', 30.0)
+    assert waiting.head(own).token == 'aa' and waiting.place(own) == (4, 4)
+    close(own)
+
+
+def test_litter_needs_a_successful_try_lock_and_age(tmp_path):
+    late = NOW + LITTER_S * SECOND + SECOND
+    old = reservation(tmp_path, key='old', touched_ns=NOW, token='aa')
+    young = reservation(tmp_path, key='young', touched_ns=late - LITTER_S * SECOND, token='bb')  # not older
+    held = queue(tmp_path).join('held', 30.0)  # touched at NOW, as old as `old`, but present
+    queue(tmp_path, late).clean(late)
+    assert not old.exists() and young.exists() and held.path.exists()
+    close(held)
+
+
+def test_a_future_stored_time_reads_as_now(tmp_path):
+    reservation(tmp_path, key='far', touched_ns=NOW + 3600 * SECOND, token='aa')
+    reservation(tmp_path, key='near', touched_ns=NOW + POLL_SECONDS * SECOND, token='bb')
+    write_ticket(tmp_path, NOW + 3600 * SECOND, 'cc', '{')  # partial: the name's time stands in, clamped too
+    far, near, partial = queue(tmp_path).listing()
+    assert (far.touched_ns, near.touched_ns, partial.touched_ns) == (NOW, NOW + POLL_SECONDS * SECOND, NOW)
+    assert partial.created_ns == NOW + 3600 * SECOND  # order keeps the name's time
+
+
+def test_refresh_recreates_with_the_remembered_created_ns(tmp_path):
+    own = queue(tmp_path).join('k', 30.0)
+    descriptor = own.fd
+    queue(tmp_path, NOW + SECOND).refresh(own)
+    assert own.fd == descriptor and stored(own.path)['touched_ns'] == NOW + SECOND
+    if WINDOWS:  # an open handle keeps a Windows file: the lock was lost first
+        close(own)
+    own.path.unlink()
+    queue(tmp_path, NOW + 2 * SECOND).refresh(own)
+    seen, = queue(tmp_path, NOW + 2 * SECOND).listing()
+    assert (seen.created_ns, seen.token, seen.key, seen.touched_ns) == (own.created_ns, own.token, 'k', NOW + 2 * SECOND)
+    assert own.fd is not None and queue(tmp_path).present(seen)
+    close(own)
+
+
+def test_no_run_deletes_anothers_ticket_but_litter(tmp_path):
+    late = NOW + LITTER_S * SECOND + SECOND
+    present = queue(tmp_path).join('present', 30.0)
+    same_key = queue(tmp_path).join('mine', 30.0)  # another session of the same worktree, waiting
+    kept = [present.path, same_key.path, reservation(tmp_path, key='reserved', touched_ns=late - SECOND, token='bb'),
+            write_ticket(tmp_path, late - SECOND, 'cc', '{"key"')]
+    litter = reservation(tmp_path, key='gone', touched_ns=NOW, token='dd')
+    before = {path: path.read_bytes() for path in kept}
+    run = queue(tmp_path, late)
+    own = run.join('mine', 30.0)
+    run.refresh(own)
+    run.head(own)
+    run.place(own)
+    run.leave(own, keep=False, now=late)
+    run.drop_reservation('mine')
+    run.clean(late)
+    assert {path: path.read_bytes() for path in kept if path.exists()} == before
+    assert not litter.exists() and not own.path.exists()
+    close(present, same_key)
+
+
+@posix_only
+def test_inode_check_drops_a_replaced_file(tmp_path, monkeypatch):
+    reserved = reservation(tmp_path)
+    real_lock, replaced = testing_queue._lock_at, []
+
+    def replace_then_lock(descriptor):
+        if not replaced:  # another run deletes and remakes the name between this open and this lock
+            reserved.unlink()
+            reservation(tmp_path)
+            replaced.append(True)
+        real_lock(descriptor)
+
+    monkeypatch.setattr(testing_queue, '_lock_at', replace_then_lock)
+    own = queue(tmp_path).join('k', 30.0)
+    assert replaced and own.path == reserved
+    assert os.fstat(own.fd).st_ino == os.stat(own.path).st_ino
+    close(own)
