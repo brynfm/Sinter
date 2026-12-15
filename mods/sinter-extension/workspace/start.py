@@ -174,18 +174,20 @@ def status(root, token):
         board = None
     match(root, token)
     pin = linked_pin(root, token)
-    local = None
+    local = reason = None
     if pin:
         try:
             local = live_reader(root, token, "all", pin)()
-        except snapshot.Unavailable:
-            pass
+        except snapshot.Unavailable as error:
+            # Only a fixed code from the live read's closed set goes out, never message text.
+            if type(error.reason) is str and error.reason in live._REASONS:
+                reason = error.reason
     match(root, token)
     # linked keeps its meaning (a link file exists). linkState tells a link that could not
     # be read ("" from linked_pin) from an empty or refused job list.
     state = "none" if pin is None else "ok" if pin else "broken"
-    return {"version": 1, "project": token, "tools": enabled, "resume": resume,
-            "board": board, "linked": pin is not None, "linkState": state, "local": local}
+    return {"version": 1, "project": token, "tools": enabled, "resume": resume, "board": board,
+            "linked": pin is not None, "linkState": state, "local": local, "localReason": reason}
 
 
 def start(tool, resume, root, token):

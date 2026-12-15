@@ -7,6 +7,13 @@ Versions 1.2.0 to 1.10.0 were written up afterwards from the commit history, so 
 
 ## Unreleased
 
+## 1.12.2 (2026-12-15)
+
+### Fixed
+
+- When the Workspace panel cannot show the local jobs, it says why: a broken project link, too many open jobs and
+  asks to show, or no session yet in this folder.
+
 ## 1.12.1 (2026-12-15)
 
 ### Fixed

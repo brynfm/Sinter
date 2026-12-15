@@ -200,6 +200,40 @@ test('the bridge accepts only the matching project data shape, never agent text 
   assert.throws(() => args({ tool: 'board', view: 'needs' }, data(null)))
 })
 
+test('the bridge keeps only known link states and local reasons, dropping anything else', () => {
+  for (const linkState of ['none', 'ok', 'broken']) {
+    for (const localReason of ['row-bound', 'no-session-here', null]) {
+      const parsed = parse(JSON.stringify({ ...data(), linked: true, local: null, linkState, localReason }))
+      assert.equal(parsed.linkState, linkState)
+      assert.equal(parsed.localReason, localReason)
+    }
+  }
+  // An older or newer core never breaks the panel: unknown values read as absent.
+  for (const odd of ['x; DROP', 'Broken', '', 7, true, ['row-bound'], { code: 'row-bound' }, '__proto__']) {
+    const parsed = parse(JSON.stringify({ ...data(), linked: true, local: null, linkState: odd, localReason: odd }))
+    assert.equal('linkState' in parsed, false)
+    assert.equal('localReason' in parsed, false)
+  }
+  const old = parse(JSON.stringify(data()))
+  assert.equal('linkState' in old || 'localReason' in old, false)
+})
+
+test('the unavailable sentence is fixed text chosen by the cause, never core text', () => {
+  const { unavailableText } = require('../workspaceReasons.js')
+  const base = { ...data(), linked: true, local: null }
+  const retry = 'Local database unavailable. Refresh to retry.'
+  assert.equal(unavailableText({ ...base, linkState: 'broken', localReason: 'row-bound' }),
+    'Project link is broken. Set up the project again, then refresh.')
+  assert.equal(unavailableText({ ...base, linkState: 'ok', localReason: 'row-bound' }),
+    'Too many open jobs and asks to show here. Use the board in a terminal.')
+  assert.equal(unavailableText({ ...base, linkState: 'ok', localReason: 'no-session-here' }),
+    'No session has run in this folder yet. Start one, then refresh.')
+  assert.equal(unavailableText({ ...base, linkState: 'ok', localReason: null }), retry)
+  assert.equal(unavailableText(base), retry)
+  assert.equal(unavailableText({ ...base, localReason: 'x; DROP' }), retry)
+  assert.equal(unavailableText(undefined), retry)
+})
+
 test('no untrusted, empty, parent, remote, virtual or multi-root fallback', () => {
   const folder = { uri: { scheme: 'file', fsPath: __dirname } }
   const env = { remoteName: undefined }
@@ -423,6 +457,34 @@ test('database and publication views stay distinct and cannot reuse each otherâ€
   assert.equal(a.pushes.at(-1).status.live,false)
   assert.equal(a.pushes.at(-1).status.unavailable,true)
   assert.equal(a.pushes.at(-1).status.toggle,false)
+  // The page's notice gets the same sentence as the view message: one source of text.
+  assert.equal(a.pushes.at(-1).status.notice,'Local database unavailable. Refresh to retry.')
+  a.snapshot={...data(),local:null,linked:true,linkState:'ok',localReason:'row-bound'}
+  await a.run('refresh')
+  assert.equal(a.pushes.at(-1).status.notice,'Too many open jobs and asks to show here. Use the board in a terminal.')
+  assert.equal(a.pushes.at(-1).status.notice,a.view.message)
+  a.snapshot={...data(),local:board,linked:true,linkState:'ok'}
+  await a.run('refresh')
+  assert.equal(a.pushes.at(-1).status.notice,'')
+  a.done()
+})
+
+test('the panel says why the local database view is unavailable', async () => {
+  const a=windowFixture()
+  const cases=[
+    [{}, 'Local database unavailable. Refresh to retry.'],
+    [{linkState:'broken'}, 'Project link is broken. Set up the project again, then refresh.'],
+    [{linkState:'ok',localReason:'row-bound'}, 'Too many open jobs and asks to show here. Use the board in a terminal.'],
+    [{linkState:'ok',localReason:'no-session-here'}, 'No session has run in this folder yet. Start one, then refresh.'],
+  ]
+  for (const [extra,text] of cases) {
+    a.snapshot={...data(),local:null,linked:true,...extra}
+    await a.run('refresh')
+    assert.equal(a.view.message,text)
+  }
+  a.snapshot={...data(),local:board,linked:true,linkState:'ok'}
+  await a.run('refresh')
+  assert.equal(a.view.message,undefined)
   a.done()
 })
 

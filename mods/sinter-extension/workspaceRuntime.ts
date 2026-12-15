@@ -3,9 +3,12 @@
 'use strict'
 
 import type * as vs from 'vscode'
+import type { WorkspaceReasonsApi } from './workspaceReasons'
 const fs: typeof import('node:fs') = require('node:fs')
 const path: typeof import('node:path') = require('node:path')
 const child: typeof import('node:child_process') = require('node:child_process')
+// Re-exported beside parse: the panel's sentence for the status fields parse keeps (workspace.ts is at its size line).
+const { unavailableText }: WorkspaceReasonsApi = require('./workspaceReasons.js')
 
 const names = { pi: 'Pi', claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' } as const
 type Tool = keyof typeof names
@@ -31,9 +34,13 @@ type Snapshot = {
   version: 1; name: string; at: string; open: number; sessions: Row[]; needs: Row[]; jobs: Row[]
   requestJobs: Record<string, string>; jobOwners: Record<string, string>
 }
+// Every value start.py status can send: link state, and the live read's closed-set refusal code.
+const linkStates = ['none', 'ok', 'broken'] as const
+const localReasons = ['row-bound', 'no-session-here'] as const
 type Status = {
   version: 1; project: string; board: Snapshot | null; tools: Record<Tool, boolean>; resume: Tool[]
   linked?: boolean; local?: Snapshot | null
+  linkState?: typeof linkStates[number]; localReason?: typeof localReasons[number] | null
 }
 type Folder = { folder: vs.WorkspaceFolder; root: string; stamp: string }
 type Launch = { tool: Tool; resume: boolean } |
@@ -90,6 +97,9 @@ const parse = (raw: string): Status => {
     for (const [key, ref] of Object.entries(board.requestJobs)) expect(needs.has(key) && typeof ref === 'string' && jobs.has(ref))
     for (const [key, session] of Object.entries(board.jobOwners)) expect(jobs.has(key) && typeof session === 'string' && sessions.has(session))
   }
+  // An older or newer core never breaks the panel: an unknown value reads as absent, not an error.
+  if (!(linkStates as readonly unknown[]).includes(data.linkState)) delete data.linkState
+  if (data.localReason !== null && !(localReasons as readonly unknown[]).includes(data.localReason)) delete data.localReason
   return data as Status
 }
 
@@ -356,9 +366,9 @@ export type { Tool, Row, Snapshot, Status, Folder, Runtime, Launch, Service, Con
 export type RuntimeApi = {
   bind: typeof bind; stamp: typeof stamp; runtime: typeof runtime; tools: typeof tools; names: typeof names; services: typeof services
   findPython: typeof findPython; startPython: typeof startPython; failureText: typeof failureText; pythonMissing: typeof pythonMissing
-  pythonUnusable: typeof pythonUnusable; outside: typeof outside
+  pythonUnusable: typeof pythonUnusable; outside: typeof outside; unavailableText: typeof unavailableText
 }
 module.exports = {
   names, tools, runtime, parse, args, bind, stamp, services, connectionArgs, parseConnections, machineArgs, parseReading,
-  capacityArgs, parseCapacity, findPython, startPython, failureText, pythonMissing, pythonUnusable, outside,
+  capacityArgs, parseCapacity, findPython, startPython, failureText, pythonMissing, pythonUnusable, outside, unavailableText,
 }

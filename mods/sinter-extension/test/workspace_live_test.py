@@ -675,6 +675,28 @@ class Live(unittest.TestCase):
             data = start.status(self.root, token)
         self.assertEqual((data["linkState"], data["linked"]), ("broken", True))
 
+    @unittest.skipUnless(os.name == "nt", "Windows installer link")
+    def test_status_local_reason_is_only_a_code_from_the_closed_set(self):
+        token = start.identity(self.root)
+        home = self.base / "Home"
+        path = home / "AppData/Local/sinter/workspace/links" / (token + ".sha256")
+        with patch.object(start.tools, "_folders", return_value=(home, home, home)), \
+             patch.object(start.tools, "discover", return_value={}):
+            self.assertIsNone(start.status(self.root, token)["localReason"])  # no link
+            path.parent.mkdir(parents=True)
+            path.write_text(self.pin, encoding="ascii")
+            self.assertIsNone(start.status(self.root, token)["localReason"])  # read fine
+            for reason in sorted(live._REASONS):
+                with patch.object(live, "read", side_effect=snapshot.Unavailable("x", reason)):
+                    data = start.status(self.root, token)
+                self.assertEqual((data["localReason"], data["local"], data["linkState"]), (reason, None, "ok"))
+            for reason in ("x; DROP", "C:/private/path", "", None, ["row-bound"]):
+                with patch.object(live, "read", side_effect=snapshot.Unavailable("row-bound", reason)):
+                    self.assertIsNone(start.status(self.root, token)["localReason"])
+            path.write_text(self.pin + "\nextra", encoding="ascii")
+            data = start.status(self.root, token)
+            self.assertEqual((data["linkState"], data["localReason"]), ("broken", None))
+
     def test_refusal_names_only_a_reason_from_the_closed_set(self):
         self.assertEqual(start.refusal(snapshot.Unavailable("x", "row-bound")), start.REFUSAL + " Reason: row-bound.")
         for reason in ("C:\\private\\path", "other-folder", "", None):
