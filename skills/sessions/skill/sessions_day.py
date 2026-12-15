@@ -533,8 +533,8 @@ def _take_back(coordinator: Coordinator, directory: Directory, row: Row | Who, n
                pending: bool = False) -> TakenBack:
     """A session's grant taken back (grant --count 0, park, plan drop). Its granted plan items go with it (j55 D3):
     done when their jobs are closed (advance's sync rule), else removed, so no advance grants them again once the
-    hand release lapses; one naming none of the grant's jobs goes back to pending. `pending` (external release, ledger M-T14-1): its pending items too, their jobs moving away.
-    No write, no print."""
+    hand release lapses; one naming none of the grant's jobs goes back to pending (a grant naming no job covers all).
+    `pending` (external release, ledger M-T14-1): its pending items too, their jobs moving away. No write, no print."""
     running = next((other for other in [*directory.running, *outside_stand_ins(directory)]
                     if other.session_id == row.session_id), None)
     name = row.name or row.session_id[:8]
@@ -556,8 +556,9 @@ def _take_back(coordinator: Coordinator, directory: Directory, row: Row | Who, n
     if not taken:
         return TakenBack(changes, left, [], current, gone)
     jobs, _ = _jobs(directory.root, [number for item in taken for number in _plan_named(item['tasks'])])
-    # j500 C3: a granted item none of whose jobs the grant taken back names (a later grant replaced its own) waits
-    under = set(_plan_named(current.tasks)) if current is not None and not pending else None
+    # j500 C3: a granted item none of whose jobs the grant taken back names (a later grant replaced its own) waits;
+    # T2: a grant naming no job clears any (j199), so it covers every item (None: removal as j55 D3)
+    under = (set(_plan_named(current.tasks)) or None) if current is not None and not pending else None
     plan, removed = [], []
     for item in items:
         named = _plan_named(item['tasks'])

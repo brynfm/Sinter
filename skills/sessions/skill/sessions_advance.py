@@ -13,8 +13,8 @@ import sessions_store as store  # beside this script: the project's sessions dat
 from sessions_base import (ACTIVE_MINUTES, GRANT_MAX, HOLD_IDLE_MINUTES, _line, process_state, Refusal, _stamp,
                            State, UNKNOWN_ADDRESS, Who)
 from sessions_files import asks_on_user, load_session_files, once_saved, _reading, SessionFile, stuck_holds
-from sessions_coordination import (clearance, _coordinator_from, Coordinator, Day, _grant, grant_for, _pause_text,
-                                   _plan_named as _named, plan_items, _queued_of, _save_coordinator)
+from sessions_coordination import (clearance, _coordinator_from, Coordinator, Day, _grant, Grant, grant_for,
+                                   _pause_text, _plan_named as _named, plan_items, _queued_of, _save_coordinator)
 from sessions_background import is_working
 from sessions_directory import build_directory, Directory, _holder_name, Row, send_address
 from sessions_outside_rows import OUTSIDE_KINDS, seen_minutes
@@ -257,6 +257,8 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
             spent = grant_for(current, row.session_id, row.record)  # j500 C2: a used-up grant the new one replaces
             for key in gone + ([spent.session_id] if spent is not None else []):
                 grants.pop(key, None)
+            if spent is not None:
+                _settle_spent(items, entry, spent, row, directory)
             line = _handles(open_jobs)
             grants[row.session_id] = {'name': name, 'count': count, 'tasks': line, 'granted': stamp,
                                       'pid': row.record.pid, 'procStart': str(row.record.proc_start)
@@ -383,6 +385,20 @@ def _waiting(items: list[dict], directory: Directory, files: Mapping[str, Sessio
                and entry.session_id not in failed and directory.display.get(entry.session_id) not in running
                and (asked is None or asked['id'] != entry.session_id)]
     return set(waiting[1:] if asked is not None and asked['id'] == '' else waiting)
+
+
+def _settle_spent(items: list[dict], entry: dict, spent: Grant, row: Row, directory: Directory) -> None:
+    """j500 T1: a spent grant replaced in step 3: the session's other granted items leave `granted`, so it holds one
+    (a closed session reserves one place per granted item, `_waiting`). One the spent grant covered (a job it names;
+    a grant naming none covers all, j199) had its clearance spent: done, never sent again. The rest (a hand grant had
+    replaced theirs before it was used) wait again: pending."""
+    covered = set(_named(spent.tasks))
+    ids = _ids_of(directory, row.session_id)
+    for item in items:
+        if item is entry or item['state'] != 'granted':
+            continue
+        if item['sessionId'] in ids or _item_row(item, directory) is row:
+            item['state'] = 'done' if not covered or covered & set(_named(item['tasks'])) else 'pending'
 
 
 def _blocker(entry: dict, row: Row | None, coordinator: Coordinator, directory: Directory,

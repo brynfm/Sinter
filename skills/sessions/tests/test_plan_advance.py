@@ -676,7 +676,7 @@ def test_a_used_up_grant_does_not_hold_back_the_sessions_next_plan_item(tmp_path
     assert sessions.run_go(tmp_path, me(tmp_path, sid=SID_A, pid=100), NOW, entry='j1', state_of=alive) == 0
     plan(tmp_path, 'add', 'guns', 2, 'j1')
     assert [each['name'] for each in advance(tmp_path, capsys, as_json=True)['sends']] == ['guns']
-    assert states(tmp_path) == [('p1', 'granted'), ('p2', 'granted')]
+    assert states(tmp_path) == [('p1', 'done'), ('p2', 'granted')]  # T1: p1's clearance was spent on it
     assert [(grant.name, grant.count) for grant in role(tmp_path).grants] == [('guns', 2)]
 
 
@@ -686,6 +686,23 @@ def test_a_grant_with_clearance_left_still_holds_back_the_next_item(tmp_path, ca
     plan(tmp_path, 'add', 'guns', 1, 'j2')
     assert advance(tmp_path, capsys)[-1].endswith('p2 guns: holds a grant')
     assert states(tmp_path) == [('p1', 'granted'), ('p2', 'pending')]
+
+
+def test_a_replaced_spent_grant_leaves_one_granted_item_and_never_re_sends_the_old_one(tmp_path, capsys):
+    # j500 T1: p1 (j1) spent, p2 (j2) replaces its grant. p1 goes done, so a closed guns would reserve one place
+    # (_waiting counts granted items), and closing j2 never sends j1 again.
+    setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    advance(tmp_path, capsys)
+    assert sessions.run_go(tmp_path, me(tmp_path, sid=SID_A, pid=100), NOW, entry='j1', state_of=alive) == 0
+    plan(tmp_path, 'add', 'guns', 1, 'j2')
+    assert [each['name'] for each in advance(tmp_path, capsys, as_json=True)['sends']] == ['guns']
+    assert states(tmp_path) == [('p1', 'done'), ('p2', 'granted')]
+    close(tmp_path, 2)
+    out = advance(tmp_path, capsys, as_json=True)
+    assert [each['name'] for each in out['released']] == ['guns'] and out['sends'] == []
+    assert states(tmp_path) == [('p1', 'done'), ('p2', 'done')]
+
 
 def test_take_back_keeps_the_sessions_pending_items(tmp_path, capsys):
     # j500 C3: only the granted item goes; p2, pending for the same session, stays.
@@ -709,3 +726,16 @@ def test_take_back_after_a_hand_grant_returns_the_older_item_to_pending(tmp_path
     sessions.run_grant(tmp_path, terrain, NOW, 'guns', 0, state_of=alive)
     assert 'removed from the plan' not in capsys.readouterr().out
     assert states(tmp_path) == [('p1', 'pending')]
+
+
+def test_take_back_of_a_hand_grant_naming_no_job_removes_the_granted_items(tmp_path, capsys):
+    # j500 T2: a grant whose --tasks names no job clears any job (j199), so it covers every item: j55 D3 removal.
+    setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    advance(tmp_path, capsys)
+    terrain = me(tmp_path, sid=SID_C, pid=102)
+    sessions.run_grant(tmp_path, terrain, NOW, 'guns', 1, 'menu work', state_of=alive)
+    capsys.readouterr()
+    sessions.run_grant(tmp_path, terrain, NOW, 'guns', 0, state_of=alive)
+    assert 'p1 (j1) removed from the plan' in capsys.readouterr().out
+    assert states(tmp_path) == []
