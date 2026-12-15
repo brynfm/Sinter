@@ -422,3 +422,19 @@ def test_an_item_naming_an_id_near_its_start_but_reading_none_is_unread(line):
 @pytest.mark.parametrize('line', ['PI_NO_EXTENSION is set by the launcher', 'A.create runs once'])
 def test_underscore_and_dot_names_are_not_id_shaped(line):
     assert testing_findings.review_ids(line + '\n').unread == []
+
+
+SUB_BULLETS = ('- **I1** (Important) a.py:3 loses data.\n  - Test: I1 pin fails before the fix\n'
+               '  - Fix: M2 style guard (a.py:5)\n- M3 (Minor) b.py:1 typo.\n')
+
+
+def test_test_and_fix_sub_bullets_under_a_finding_are_not_unread_lines():
+    found = testing_findings.review_ids(SUB_BULLETS)
+    assert found.ids == ['I1', 'M3'] and found.unread == []
+
+
+@pytest.mark.parametrize('text', ['- Test: I1 pin\n', '- **I1** x\n- Test: I2 pin\n', '## Notes\n  - Fix: M1 guard\n',
+                                  '- **I1** x\n- Fix: M1 guard\n', '- **I1** x\n  - Other: M1 guard\n'])
+def test_a_test_or_fix_bullet_not_under_a_finding_stays_a_checked_line(text):
+    # no finding above it at a lesser indent (or another label): the near-start id rule still applies
+    assert testing_findings.review_ids(text).unread != []
