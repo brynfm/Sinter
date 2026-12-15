@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from testing_queue import CALL_LIMIT_SECONDS, HELD_ERRNOS, POLL_SECONDS, Queue, Ticket
+from testing_queue import CALL_LIMIT_SECONDS, HELD_ERRNOS, POLL_SECONDS, RESERVE_S, Queue, Ticket
 
 WAIT_SECONDS = 300          # longest wait for the turn; then PAUSED (exit 75), as for a busy machine
 CALL_MARGIN_SECONDS = 30    # CALL_LIMIT_SECONDS less this: room for the wait and the run in one tool call
@@ -75,9 +75,9 @@ def drop_reservation(key: str) -> None:
 def paused_note(holder: str) -> str:
     """The PAUSED line. A reservation: its place and how to wait for it (the caller rules still say hold; it lapses)."""
     if found := RESERVED.fullmatch(holder):
-        return (f'PAUSED: another test run holds the machine ({found[1]}): reserved ({found[2]}, lapses after the '
-                'reservation window, testing_queue.RESERVE_S); to wait for it: testing.py turn --wait in the '
-                f'foreground ({CALL_LIMIT_SECONDS} s tool timeout)')
+        return (f'PAUSED: another test run holds the machine ({found[1]}): reserved ({found[2]}, lapses after '
+                f'{RESERVE_S} s); to wait for it: testing.py turn --wait in the foreground ({CALL_LIMIT_SECONDS} s '
+                'tool timeout)')
     return f'PAUSED: another test run holds the machine ({holder}): run this again when it ends'
 
 
@@ -154,6 +154,7 @@ class Turn:
         self.queue: Queue | None = None
         self.ticket: Ticket | None = None   # held while waiting; None once taken or left as a reservation
         self.taken_ticket: Path | None = None  # deleted on taking the turn; release tries once more
+        self.key = ''  # the caller's worktree key (not --plan): its reservation goes unless take() owns the ticket
 
     def child_env(self) -> dict[str, str]:
         return {ENV: self.token} if self.token and not self.nested else {}
@@ -188,15 +189,16 @@ class Turn:
         else:
             queue.refresh(self.ticket)
         ticket, where = self.ticket, queue.tickets.parent
-        if queue.head(ticket) is ticket:
-            holder = self.try_take(where, project, expected)
-            if holder is None:
-                self.taken_ticket = ticket.path
-                self._leave(keep=False, now_ns=now_ns)
-                return None
-        else:  # never touch turn.lock out of turn: a probe at the release instant could take it from the head
-            holder = _holder(where, project)
-        place, count = queue.place(ticket)
+        head, place, count = queue.order(ticket)
+        if head is not ticket:  # never touch turn.lock out of turn: a probe at the release instant could take it
+            ahead = place - 1   # turn.info names the last holder only: it may be gone, the head next
+            runs = 'run' if ahead == 1 else 'runs'
+            return f'{ahead} {runs} queued ahead, last holder {_holder(where, project)}, place {place} of {count}'
+        holder = self.try_take(where, project, expected)
+        if holder is None:
+            self.taken_ticket = ticket.path
+            self._leave(keep=False, now_ns=now_ns)
+            return None
         return f'{holder}, place {place} of {count}'
 
     def take(self, env: Mapping[str, str], project: Path, limit: float, say: Callable[[str], None],
@@ -204,6 +206,7 @@ class Turn:
              sleep: Callable[[float], None] = time.sleep, key: str = '') -> str | None:
         """None: go ahead (held, nested, or unqueued after a note). Else who still holds it after `limit` seconds;
         with a key, in first-come order, and the ticket then kept as a reservation (', reserved'). No key: unqueued."""
+        self.key = ''  # from here this call owns the ticket: release must not drop a reservation it leaves
         try:
             where = folder(env)
             if env.get(ENV) and env[ENV] in (_info(where).get('token'), UNLISTED):
@@ -227,7 +230,7 @@ class Turn:
                     holder = f'{_holder(where, project)}, older runs waiting first'
                 else:
                     holder = self.try_take(where, project, expected)
-                if unqueued:  # after the lock's own error note: that one stays first
+                if unqueued:  # said after the first try; a lock error in it skips this: its note is the only one
                     say(unqueued)
                     unqueued = ''
                 if holder is None:
@@ -268,3 +271,10 @@ class Turn:
         if self.descriptor is not None:
             os.close(self.descriptor)  # closing frees the lock
             self.descriptor = None
+        self.drop_reservation()  # a run that returned before asking for the turn leaves no orphan
+
+    def drop_reservation(self) -> None:
+        """No ticket taken: the reservation this run's worktree left goes, once."""
+        if self.key:
+            drop_reservation(self.key)  # the module function
+            self.key = ''

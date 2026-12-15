@@ -453,6 +453,19 @@ def test_no_run_deletes_anothers_ticket_but_litter(tmp_path):
     close(present, same_key)
 
 
+def test_order_gives_head_place_and_count_with_one_probe_per_ticket(tmp_path, monkeypatch):
+    stale = NOW - RESERVE_S * SECOND - SECOND  # past the reservation window: only a probe tells present from absent
+    reservation(tmp_path, key='lapsed', touched_ns=stale, token='aa', created_ns=NOW - 300 * SECOND)
+    waiter = queue(tmp_path, stale).join('waiter', 30.0)  # present, its touch as old
+    own = queue(tmp_path).join('own', 30.0)
+    probes, real = [], Queue.present
+    monkeypatch.setattr(Queue, 'present', lambda self, ticket: (probes.append(ticket.key), real(self, ticket))[1])
+    head, place, count = queue(tmp_path).order(own)
+    assert (head.token, place, count) == (waiter.token, 2, 2)
+    assert sorted(probes) == ['lapsed', 'waiter'], probes  # own is fresh: no probe; the rest once each
+    close(waiter, own)
+
+
 @posix_only
 def test_inode_check_drops_a_replaced_file(tmp_path, monkeypatch):
     reserved = reservation(tmp_path)

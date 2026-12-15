@@ -1628,14 +1628,14 @@ def _turn_or_holder(turn: testing_turn.Turn, config: Config, root: Path, records
         if (seconds := _expected(records, unit)) is None:
             seconds = config.full.budget_minutes * 60 if unit == 'full' else config.target(unit).budget_seconds
         expected += seconds or 0.0  # unknown adds nothing: a lower bound
-    key = testing_turn.worktree_key(root)  # one per worktree: a retry adopts its reservation, a light run drops it
-    return testing_turn.take_for(turn, main_root(root), expected, report.note, key) if heavy else \
-        testing_turn.drop_reservation(key)
+    return testing_turn.take_for(turn, main_root(root), expected, report.note, turn.key) if heavy else \
+        turn.drop_reservation()  # light: now, not at release
 
 
 def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
     report = _Report(args.json)
     root = repo_root(Path.cwd()) or Path.cwd()  # no git: the folder itself (full tier, no reuse)
+    turn.key = '' if args.plan else testing_turn.worktree_key(root)  # per worktree: a retry adopts its reservation
     try:
         config = load_config(root)
     except ConfigError as err:

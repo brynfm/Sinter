@@ -251,16 +251,22 @@ class Queue:
         _write(descriptor, ticket)
         return ticket
 
+    def order(self, own: Ticket) -> tuple[Ticket | None, int, int]:
+        """One listing, at most one probe per ticket: the head (oldest blocking ticket: only it may try the turn), own
+        place among the blocking tickets (1 = head) and their count; own counts even when not blocking."""
+        now, head, ranked = self.now_ns(), None, []
+        for ticket in self._ordered(own):
+            blocks = self.blocking(ticket, now)
+            head = ticket if blocks and head is None else head
+            if blocks or ticket is own:
+                ranked.append(ticket)
+        return head, ranked.index(own) + 1, len(ranked)
+
     def head(self, own: Ticket) -> Ticket | None:
-        """The oldest blocking ticket: only it may try the turn."""
-        now = self.now_ns()
-        return next((ticket for ticket in self._ordered(own) if self.blocking(ticket, now)), None)
+        return self.order(own)[0]
 
     def place(self, own: Ticket) -> tuple[int, int]:
-        """Own place among the blocking tickets (1 = head), and their count; own counts even when not blocking."""
-        now = self.now_ns()
-        ranked = [ticket for ticket in self._ordered(own) if ticket is own or self.blocking(ticket, now)]
-        return ranked.index(own) + 1, len(ranked)
+        return self.order(own)[1:]
 
     def refresh(self, own: Ticket) -> None:
         """Writes touched_ns = now; a file gone (or replaced) is made again under the remembered name, so the place

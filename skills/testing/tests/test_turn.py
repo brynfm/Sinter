@@ -10,7 +10,7 @@ import time
 import pytest
 import testing_turn
 from conftest import NO_WINDOW, SKILL
-from test_run import project, run_lines, script  # noqa: F401  (the fixture)
+from test_run import project, run_lines, script, with_one  # noqa: F401  (the fixture)
 from testing_queue import CALL_LIMIT_SECONDS, RESERVE_S, WAITING, Queue
 
 SECOND = 10 ** 9
@@ -473,19 +473,48 @@ def test_the_key_survives_a_commit_that_changes_the_units(project, tmp_path, mon
     assert testing_turn.worktree_key(project.repo.path / 'a' / '..') == key
 
 
-def test_a_light_run_deletes_its_reservation(project, tmp_path):
-    where, first = tmp_path / 'queue', holding(tmp_path / 'queue')
-    env = {'SINTER_TEST_QUEUE_DIR': str(where)}
+def reserve(where, *keys):
+    """Reservations of `keys`, as runs that waited behind a holder leave them."""
+    first = holding(where)
     try:
-        for key in (key_of(project.repo.path), 'another worktree'):
-            assert testing_turn.Turn().take(env, 'p', 0, [].append, key=key).endswith(', reserved')
+        for key in keys:
+            found = testing_turn.Turn().take({'SINTER_TEST_QUEUE_DIR': str(where)}, 'p', 0, [].append, key=key)
+            assert found.endswith(', reserved'), found
     finally:
         first.release()
+
+
+def test_a_light_run_deletes_its_reservation(project, tmp_path):
+    where, key = tmp_path / 'queue', key_of(project.repo.path)
+    reserve(where, key, 'another worktree')
     project.repo.write('a/x.py', 'changed\n')
     assert project.run('--target', 'a', '--plan').code == 0
     assert len(Queue(where).listing()) == 2  # a plan touches no ticket
     assert project.run('--target', 'a').code == 0  # light: no turn taken
     assert [ticket.key for ticket in Queue(where).listing()] == ['another worktree']
+    with_one(project)
+    for args in (('--one', 'a', 'a/x.py'), ('--files', 'docs/x.md')):  # both return before the turn is asked
+        reserve(where, key)
+        result = project.run(*args)
+        assert result.code == 0, result.out + result.err
+        assert [ticket.key for ticket in Queue(where).listing()] == ['another worktree'], args
+
+
+def test_the_key_is_the_worktree_not_its_main_repository(project, tmp_path, monkeypatch):
+    import testing
+    heavy(project, monkeypatch)
+    where, first = tmp_path / 'queue', holding(tmp_path / 'queue')
+    try:
+        assert project.run('--target', 'a').code == 75  # the main tree's run leaves a reservation
+    finally:
+        first.release()
+    worktree = tmp_path / 'wt'
+    project.repo.git('worktree', 'add', '-q', '--detach', str(worktree), 'HEAD')
+    monkeypatch.setattr(testing, '_is_heavy', lambda *_: False)
+    assert project.run('--target', 'a', cwd=worktree).code == 0  # light, another worktree: not its reservation
+    assert [ticket.key for ticket in Queue(where).listing()] == [key_of(project.repo.path)]
+    assert project.run('--target', 'a').code == 0
+    assert Queue(where).listing() == []
 
 
 def test_two_runs_one_worktree_do_not_adopt_a_present_ticket(tmp_path):
@@ -516,6 +545,8 @@ class ReadOnly(Queue):
 
 def test_a_read_only_folder_runs_unqueued_yielding_to_older_present_tickets(tmp_path, monkeypatch):
     where, now = tmp_path / 'queue', [NOW]
+    reserved = queued(where, now).join('reserved', 30.0)
+    queued(where, now).leave(reserved, keep=True, now=NOW)  # older, absent, still blocking by time: never waited for
     older, newer, seen = queued(where, now).join('older', 30.0), [], []
     monkeypatch.setattr(testing_turn, 'Queue', ReadOnly)
     naps, clock, step = stepped(now)
@@ -535,8 +566,39 @@ def test_a_read_only_folder_runs_unqueued_yielding_to_older_present_tickets(tmp_
     assert seen == [None] and naps == [5] and run.descriptor is not None
     assert len(said) == 2 and 'running unqueued' in said[0] and said[1].startswith('waiting for another'), said
     assert queued(where, now).present(newer[0])  # a younger waiting run is not waited for
+    assert [ticket.key for ticket in queued(where, now).listing()] == ['reserved', 'newer']
     run.release()
     queued(where, now).leave(newer[0], keep=False, now=now[0])
+
+
+def test_a_lock_error_after_joining_deletes_the_ticket(tmp_path, monkeypatch):
+    where = tmp_path / 'queue'
+
+    def refuse(descriptor):
+        raise OSError(errno.ENOLCK, 'no locks')
+
+    monkeypatch.setattr(testing_turn, '_lock', refuse)
+    turn, said = testing_turn.Turn(), []
+    found = turn.take({'SINTER_TEST_QUEUE_DIR': str(where)}, 'p', 12.0, said.append, sleep=lambda seconds: None,
+                      key='k')
+    assert found is None and turn.ticket is None and turn.descriptor is None
+    assert len(said) == 1 and said[0].startswith('cannot take the test turn'), said
+    assert Queue(where).listing() == []
+
+
+def test_a_waiter_behind_others_names_no_past_holder(tmp_path):
+    where, now = tmp_path / 'queue', [NOW]
+    queue, first = queued(where, now), holding(where)
+    runs = [testing_turn.Turn() for _ in range(3)]
+    found = runs[0].poll(queue, 'a', now[0], 'p')
+    assert re.fullmatch(r'this project, since \d\d:\d\d, place 1 of 1', found), found  # the head: who holds it
+    first.release()  # free; turn.info still names that holder, and the head has not polled since
+    found = runs[1].poll(queue, 'b', now[0], 'p')
+    assert re.fullmatch(r'1 run queued ahead, last holder this project, since \d\d:\d\d, place 2 of 2', found), found
+    found = runs[2].poll(queue, 'c', now[0], 'p')
+    assert found.startswith('2 runs queued ahead, last holder this project') and found.endswith('place 3 of 3')
+    for run in runs:
+        run.release()
 
 
 def test_paused_text_names_turn_wait_and_the_place(tmp_path):
@@ -548,6 +610,6 @@ def test_paused_text_names_turn_wait_and_the_place(tmp_path):
         first.release()
     note = testing_turn.paused_note(found)
     assert note.startswith('PAUSED: another test run holds the machine (another project'), note
-    assert 'reserved (place 1 of 1, lapses after the reservation window' in note and 'RESERVE_S' in note, note
-    assert f'to wait for it: testing.py turn --wait in the foreground ({CALL_LIMIT_SECONDS} s tool timeout)' in note
+    assert note.endswith(f'): reserved (place 1 of 1, lapses after {RESERVE_S} s); to wait for it: testing.py turn '
+                         f'--wait in the foreground ({CALL_LIMIT_SECONDS} s tool timeout)'), note
     assert any('not waited' in line for line in said), said
