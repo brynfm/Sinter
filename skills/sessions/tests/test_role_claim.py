@@ -599,3 +599,82 @@ def test_owner_takeover_to_a_claude_member_in_any_state(folder, tmp_path, monkey
     assert log_details(folder)[-1] == ('takeover', '2', {'from': before.holder if before else None, 'to': '2'})
     with _writing(folder) as conn:
         assert store.read_coordinator(conn)['holder'] == SID_B  # the mirror names the Claude holder
+
+
+# -- slice final review fixes (F-M4..F-M7) ---------------------------------------------------------------------------
+
+def test_kept_claim_refreshes_process_and_mirror(folder, tmp_path, monkeypatch):
+    """F-M4 (spec D1): the holder resumed in a new process repeats role claim: its member row and the coordinator
+    mirror take the new pid and start."""
+    from test_role_commands import own_process
+    seat(folder, holder='1', member_rows=((1, 'claude'), (2, 'claude')))
+    own_process(monkeypatch, folder, 4343, 888)
+    assert claim(tmp_path) == 0
+    with _writing(folder) as conn:
+        member, data = roles.member(conn, 'coordinator', '1'), store.read_coordinator(conn) or {}
+    assert (member.pid, member.proc_start) == (4343, '888')
+    assert (data.get('holder'), data.get('holderPid'), data.get('holderProcStart')) == (SID_A, 4343, '888')
+
+
+def test_role_hook_refreshes_process_and_mirror(folder, tmp_path, monkeypatch, privacy_git):
+    """F-M4: `role hook` is a role command too: the holder's member row and the mirror take its current process."""
+    from test_role_commands import git, own_process
+    git(folder, 'init', '-q')
+    seat(folder, holder='1', member_rows=((1, 'claude'), (2, 'claude')))
+    own_process(monkeypatch, folder, 4444, 999)
+    assert run(tmp_path, 'hook') == 0
+    with _writing(folder) as conn:
+        member, data = roles.member(conn, 'coordinator', '1'), store.read_coordinator(conn) or {}
+    assert (member.pid, member.proc_start) == (4444, '999')
+    assert (data.get('holderPid'), data.get('holderProcStart')) == (4444, '999')
+
+
+def test_legacy_holder_changed_between_read_and_write_refused(folder, tmp_path, monkeypatch, capsys):
+    """F-M5: no binding; the legacy holder (ships) read as gone, then a concurrent `register --coordinator` names
+    terrain before the claim's write transaction (injected where the claim reads main's tip, between the two):
+    CHANGED, nothing bound, terrain's record kept."""
+    ships_holds(folder, tmp_path, monkeypatch, None)
+
+    def tip(project):
+        coordinator_file(tmp_path, SID_C, 102, START + 102)
+        return None
+    monkeypatch.setattr(seat_mod, '_main_tip', tip)
+    assert judged_claim(tmp_path, folder, gone) == 1
+    assert capsys.readouterr().out.strip() == seat_mod.CHANGED
+    assert holder(folder) is None
+    with _writing(folder) as conn:
+        assert store.read_coordinator(conn)['holder'] == SID_C
+    assert ('claim refused', '1') in log_rows(folder)
+
+
+def test_kept_claim_keeps_the_former_holders_line(folder, tmp_path):
+    """F-M6: after the seat moved 1 -> 2, the new holder's repeated claim (a kept row at the same revision) leaves
+    the former holder's start line 'you no longer hold'."""
+    import role_note_text as note_text
+    seat(folder, holder='1', member_rows=((1, 'claude'), (2, 'claude')))
+    with _writing(folder) as conn:
+        roles.move_seat(conn, 'coordinator', 1, holder='2', reserved_for=None, fence_hash=None, claim_tip=None,
+                        since='2026-12-14T12:00')
+        roles.log(conn, '2026-12-14T12:00', 'coordinator', 2, '2', 'claim', {'from': '1', 'to': '2'})
+    assert claim(tmp_path, SID_B) == 0
+    with _writing(folder) as conn:
+        assert note_text.session_role_lines(conn, SID_A) == [
+            'you no longer hold coordinator since 2026-12-14T12:00 (revision 2)']
+
+
+@pytest.mark.parametrize('argv', [('join', 'coordinator'), ('join', 'coordinator', '--harness', 'codex', '--label', 'c'),
+                                  ('leave', 'coordinator'), ('hook',), ('claim', 'coordinator', '--because', 'x'),
+                                  ('claim', 'coordinator', '--takeover', '--to', '1')])
+def test_refused_role_verbs_never_make_a_db(tmp_path, monkeypatch, capsys, argv):
+    """F-M7: in a folder with no sessions database each writing verb refuses without making one (no log row)."""
+    from sessions_base import DATABASE
+    from test_role_commands import own_process
+    bare = project(tmp_path, 'Bare')
+    coordinated(tmp_path, bare)
+    monkeypatch.chdir(bare)
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: CLAUDE_WALK)
+    monkeypatch.setattr(identity, 'open_console', lambda: None)
+    own_process(monkeypatch, bare, 4242, 777)
+    assert run(tmp_path, *argv) == 1
+    assert capsys.readouterr().out.strip() == role.NO_STORE
+    assert not (bare / DATABASE).exists()

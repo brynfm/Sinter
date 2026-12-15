@@ -30,16 +30,20 @@ def _member_roles(conn: sqlite3.Connection, session_id: str) -> list[tuple[str, 
 
 
 def _former(conn: sqlite3.Connection, role: str, member: str) -> tuple[str, int] | None:
-    """(at, revision) of the latest seat change taking the seat from `member` to someone else, when it is the latest."""
+    """(at, revision) of the latest seat change taking the seat from `member` to someone else, when it is the latest.
+    A row with no `to` (a kept claim, logged at the same revision) moved no seat: passed over (F-M6)."""
     for at, revision, detail in conn.execute("SELECT at, revision, detail FROM role_log WHERE role = ? AND action IN "
-                                             "('claim', 'release', 'takeover') ORDER BY revision DESC, rowid DESC "
-                                             'LIMIT 1', (role,)):
+                                             "('claim', 'release', 'takeover') ORDER BY revision DESC, rowid DESC",
+                                             (role,)):
         try:
             moved = json.loads(detail)
         except ValueError:
             return None
-        if isinstance(moved, dict) and moved.get('from') == member and moved.get('to') != member:
+        if not isinstance(moved, dict) or 'to' not in moved:
+            continue
+        if moved.get('from') == member and moved.get('to') != member:
             return str(at), int(revision)
+        return None
     return None
 
 

@@ -21,6 +21,7 @@ from role_identity import Caller
 from sessions_base import DATABASE, Refusal, config_root
 from sessions_directory import find_caller
 from sessions_files import _reading, _writing
+import sessions_store as store
 from sessions_store import Connection, classified
 
 AGENTS_LINE = ('Before acting for a project role run `python "$HOME/.claude/skills/sessions/sessions.py" role show '
@@ -35,6 +36,8 @@ NOT_MEMBER = 'not a member of {role}'
 HOLDER_LEAVES = 'you hold {role}: release it first (role release {role})'
 ALREADY_LEFT = 'already left {role} at {at}: nothing changed'
 NO_PROJECT = 'cannot tell which project this is (git did not answer): refused; run it again'
+NO_STORE = ('this project has no sessions database yet: refused, nothing written (a Claude session registered '
+            'here makes it)')
 HOOK_MEMBERS = 'only a Claude member of a role installs the push fence (role join <role> first)'
 HOOK_ALREADY = 'push fence already installed'
 NOT_BUILT = 'role {verb} is not built yet'
@@ -201,6 +204,15 @@ def _refresh(conn: sqlite3.Connection, process: tuple[int | None, str | None], c
             roles.refresh_process(conn, str(row), pid, start)  # type: ignore[arg-type]
 
 
+def _mirror_holder(conn: sqlite3.Connection, caller: Caller, stamp: str) -> None:
+    """The coordinator mirror rewritten when the caller holds that seat: its refreshed process lives there too
+    (spec D1, D6; F-M4)."""
+    seat = roles.binding(conn, roles.COORDINATOR)  # type: ignore[arg-type]
+    if seat is not None and seat.holder is not None and seat.holder == _member_of(conn, roles.COORDINATOR, caller,
+                                                                                joined=True):
+        store.write_coordinator(conn, dict(store.read_coordinator(conn) or {}), stamp)  # type: ignore[arg-type]
+
+
 def _show(project: Path, role: str | None, as_json: bool) -> int:
     with _reading(project) as conn:
         names = [role] if role else sorted({*ROLE_POWERS, *(r for (r,) in conn.execute(
@@ -325,6 +337,7 @@ def _hook(root: Path, project: Path, env: Mapping[str, str], stamp: str) -> int:
     shim already run (as the hook or chained) -> already installed; an existing file is never rewritten here."""
     role = role_of('push')
     walk = identity.read_walk()
+    process = _own_process(root, env)
     with _writing(project) as conn:
         caller = identity.resolve(env, project, walk, conn)  # type: ignore[arg-type]
         names = [name for (name,) in conn.execute('SELECT DISTINCT role FROM role_members ORDER BY role')]
@@ -332,6 +345,8 @@ def _hook(root: Path, project: Path, env: Mapping[str, str], stamp: str) -> int:
         if member is None:
             _log(conn, stamp, role, None, 'hook refused', {'refusal': 'not a member', 'how': caller.how})
             return _say(HOOK_MEMBERS)
+        _refresh(conn, process, caller)  # spec D1: every role command (F-M4)
+        _mirror_holder(conn, caller, stamp)
     before = claude_md.hook_state(project)
     said = claude_md.install_hook(project)
     with _writing(project) as conn:
@@ -360,6 +375,8 @@ def run_role(root: Path, args: argparse.Namespace, env: Mapping[str, str], now: 
     project = main_tree(folder)
     if project is None:
         return _say(NO_PROJECT)
+    if verb != 'show' and not (project / DATABASE).is_file():  # F-M7: a refused verb never makes a db
+        return _say(NO_STORE)
     if verb == 'show':
         return _show(project, args.role, args.json)
     if verb == 'hook':

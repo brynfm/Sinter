@@ -84,6 +84,11 @@ def _legacy(conn: store.Connection | None) -> Coordinator | None:
     return sessions_coordination._coordinator_from(store.read_coordinator(conn)) if conn is not None else None
 
 
+def _key(found: Coordinator | None) -> tuple | None:
+    """A legacy holder as compared before and inside the write transaction."""
+    return (found.holder, found.pid, found.proc_start) if found is not None else None
+
+
 def _mirror(conn: store.Connection, name: str, stamp: str) -> None:
     """The coordinator record rewritten from what is stored (day, grants, queue kept), never rebuilt from None; the
     holder fields come from the binding (store.write_coordinator, spec D6)."""
@@ -121,10 +126,14 @@ def claim(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str,
         now = roles.binding(conn, name)
         mine = role._member_of(conn, name, caller, joined=True)
         refusal = _claim_refusal(conn, name, mine, seen, now, legacy, own_legacy, gone)
+        if refusal is None and now is None and name == roles.COORDINATOR and _key(_legacy(conn)) != _key(legacy):
+            refusal = CHANGED  # F-M5: a register --coordinator since the read; no revision guards a legacy holder
         if refusal is not None:
             role._log(conn, stamp, name, mine, 'claim refused', {'refusal': refusal, 'how': caller.how})
             return role._say(refusal)
         if now is not None and now.holder == mine:
+            role._refresh(conn, process, caller)  # spec D1: a resumed holder's new process (F-M4)
+            _mirror(conn, name, stamp)
             role._log(conn, stamp, name, mine, 'claim', {'kept': True})
             note = ALREADY.format(role=name, revision=now.revision)
         else:
