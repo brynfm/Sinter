@@ -47,7 +47,8 @@ NO_HOOK = 'push fence not installed: run `role hook`'
 CODEX_HOLDER = 'holder pushes with its token'
 SEAT_CHANGES = ('claim', 'release', 'takeover')
 UNKNOWN_HARNESS = 'Unknown harness {name}: known are {names}.'
-TABLE_UNREADABLE = 'The harness table cannot be read ({reason}): no role member was written.'
+TABLE_UNREADABLE = ('The harness table {path} cannot be read ({reason}): refused, nothing changed; '
+                    'reinstall Sinter to restore it.')  # join, claim and takeover
 
 
 def add_role_parser(commands: argparse._SubParsersAction) -> None:
@@ -261,7 +262,7 @@ def _known_harnesses() -> tuple[str, ...]:
     try:
         return harness_table.names()
     except harness_table.HarnessTableError as damaged:
-        raise Refusal(TABLE_UNREADABLE.format(reason=damaged.reason)) from None
+        raise Refusal(TABLE_UNREADABLE.format(path=harness_table.TABLE_FILE, reason=damaged.reason)) from None
 
 
 def _checked_harness(name: str) -> None:

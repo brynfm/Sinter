@@ -94,7 +94,8 @@ def test_join_refused_when_the_table_is_damaged(folder, tmp_path, monkeypatch, a
     monkeypatch.setattr(identity, 'open_console', never_opened)
     with pytest.raises(Refusal) as refused:
         run(tmp_path, *argv, sid=sid)
-    assert str(refused.value) == role.TABLE_UNREADABLE.format(reason=damaged.value.reason)
+    assert str(refused.value) == role.TABLE_UNREADABLE.format(path=harness_table.TABLE_FILE,
+                                                              reason=damaged.value.reason)
     assert member_rows(folder) == []
 
 
@@ -174,7 +175,8 @@ def test_takeover_refused_when_the_table_is_damaged(folder, tmp_path, monkeypatc
     before, logged = holder_of(folder), log_rows(folder)
     with pytest.raises(Refusal) as refused:
         run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', '2', sid=None)
-    assert str(refused.value) == role.TABLE_UNREADABLE.format(reason=damaged.value.reason)
+    assert str(refused.value) == role.TABLE_UNREADABLE.format(path=harness_table.TABLE_FILE,
+                                                              reason=damaged.value.reason)
     assert holder_of(folder) == before and log_rows(folder) == logged
 
 
@@ -209,7 +211,8 @@ def test_claim_refused_when_the_table_is_damaged(folder, tmp_path, monkeypatch, 
     before = holder_of(folder)
     with pytest.raises(Refusal) as refused:
         run(tmp_path, 'claim', 'coordinator', sid=SID_B)
-    assert str(refused.value) == role.TABLE_UNREADABLE.format(reason=damaged.value.reason)
+    assert str(refused.value) == (f'The harness table {harness_table.TABLE_FILE} cannot be read '
+                                  f'({damaged.value.reason}): refused, nothing changed; reinstall Sinter to restore it.')
     assert holder_of(folder) == before
     assert run(tmp_path, 'show', 'coordinator') == 0
     assert capsys.readouterr().out.startswith('coordinator: vacant, revision 1')
