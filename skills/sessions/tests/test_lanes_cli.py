@@ -325,6 +325,24 @@ def test_test_target_collision_refused(tmp_path, capsys, repo):
     assert 'one test target' in out
 
 
+def test_batch_shared_target_is_no_collision(tmp_path, capsys, repo):
+    # j500 A2: a structural check whose paths glob every test file (`tools/tests/test_*.py`) runs beside each lane;
+    # the map marks it `batch_shared: true`, and B5 leaves it out. The same target unmarked still refuses.
+    scan = {'name': 'parts', 'paths': ['tools/tests/test_*.py'], 'command': ['python', 'scan.py']}
+    put_map(repo, [scan])
+    assert run(tmp_path, capsys, repo, TWO)[0] == 1
+    put_map(repo, [{**scan, 'batch_shared': True}])
+    status, out = run(tmp_path, capsys, repo, TWO)
+    assert (status, out.splitlines()[0]) == (0, PASS_LINE)
+
+
+def test_batch_shared_must_be_true_or_false(tmp_path, capsys, repo):
+    put_map(repo, [{'name': 'parts', 'paths': ['tools/tests/test_*.py'], 'batch_shared': 'yes'}])
+    status, out = run(tmp_path, capsys, repo, TWO)
+    assert status == 2
+    assert 'batch_shared' in out
+
+
 def test_malformed_tests_json_exit_2(tmp_path, capsys, repo):
     (repo / '.claude').mkdir()
     (repo / '.claude' / 'tests.json').write_text('{not json', encoding='utf-8')

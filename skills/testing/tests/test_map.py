@@ -148,6 +148,18 @@ def test_an_always_target_defaults_to_every_path_and_refuses_tier_full_and_fallb
         testing.load_config(repo.path)
 
 
+def test_batch_shared_is_a_target_flag_the_runner_accepts(repo, simple_map):
+    """j500 A2: `batch_shared` is read by `sessions.py batch` alone; the map keeps loading with it, true or false only."""
+    data = simple_map()
+    data['targets'][0]['batch_shared'] = True
+    repo.write_map(data)
+    assert testing.load_config(repo.path).target('a').name == 'a'
+    data['targets'][0]['batch_shared'] = 'yes'
+    repo.write_map(data)
+    with pytest.raises(testing.ConfigError, match='batch_shared: must be true or false'):
+        testing.load_config(repo.path)
+
+
 def test_full_covers_resolved(repo, simple_map):
     repo.write_map(simple_map(full={'budget_minutes': 5, 'command': ['{python}', '-c', 'pass'], 'covers': 'all'}))
     assert testing.load_config(repo.path).full.covers == ('a', 'b')

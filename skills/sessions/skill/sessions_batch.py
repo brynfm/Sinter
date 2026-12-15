@@ -311,7 +311,9 @@ def _ignored(top: Path, paths: list[str]) -> set[str]:
 
 
 def _test_paths(top: Path) -> list[list[str]] | None:
-    """Each test target's `paths` from `.claude/tests.json`; None = the file is absent (no map)."""
+    """Each test target's `paths` from `.claude/tests.json`; None = the file is absent (no map). A target marked
+    `batch_shared: true` (a structural check globbing every test file, run beside each lane) is left out of B5:
+    its command cannot be read for which test files it runs (j500 A2)."""
     path = top / '.claude' / 'tests.json'
     try:
         data = json.loads(path.read_bytes().decode('utf-8-sig'))
@@ -327,5 +329,9 @@ def _test_paths(top: Path) -> list[list[str]] | None:
         paths = target.get('paths') if isinstance(target, dict) else None
         if not isinstance(paths, list) or not all(isinstance(item, str) for item in paths):
             raise _Stop(f'.claude/tests.json: targets[{index}].paths must be a list of strings.')
-        found.append(list(paths))
+        shared = target.get('batch_shared', False)
+        if not isinstance(shared, bool):
+            raise _Stop(f'.claude/tests.json: targets[{index}].batch_shared must be true or false.')
+        if not shared:
+            found.append(list(paths))
     return found
