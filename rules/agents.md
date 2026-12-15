@@ -6,11 +6,11 @@ An agent's model follows what its work steers: documents that drive work (spec, 
 
 | Agent | Model | Effort to pass |
 |---|---|---|
-| Review of a spec or plan (brainstorming, writing-plans), routine | `opus` | `high` |
-| Review of a large or risky spec or plan; final whole-branch review | `opus` | `xhigh` |
+| Review of a spec or plan (brainstorming, writing-plans) | `opus` | `high` |
+| Final whole-branch review | `opus` | `xhigh` |
 | Final whole-branch review of the most demanding work: irreversible or hard to see (history, data, deployments, security, concurrency and timing); no other agent runs Fable | `fable`; `opus` when Fable refuses or is unavailable (say it fell back) | `xhigh` |
 | Review of one feature (its tasks' whole diff), small or large | `sonnet` for a small or bounded one; `opus` for a large one | `high` |
-| Review of one risky task | `opus` | `xhigh` |
+| Review of one risky task | `opus` | `high` |
 | Review of screenshots, mockups or charts (websites, dashboards) | `opus` | `high` |
 | Re-review of a fix: only when it changed a design or interface, is in a risky area, or its report says partly | `sonnet` | `medium` |
 | Read-only search or lookup | `haiku`; `sonnet` when large | `low` |
@@ -34,11 +34,10 @@ Autonomous project: spec/plan review by the table; final review by the table (`f
 | Other work | `sonnet` or `opus`, by task as above | by task, below |
 
 Effort by task; pass it on every agent, never inherit:
-- Hard -> `opus` at `xhigh` (`standard` tier: `high`): risky areas (history, data, deployments, security, concurrency
-  and timing), long unattended work (over 30 minutes), review of a risky task, review of a large or risky spec or plan,
-  the final review.
-- `high`: bug fixes and edge-case builds, hard or cross-cutting builds, debugging, feature reviews, routine spec or plan
-  review. Sessions stay at `high`.
+- `xhigh` only: the final whole-branch review, and work in the riskiest areas (history rewrites, data migrations,
+  security, deployments).
+- Hard -> `opus` at `high` (`standard` tier: `high`): builds of every kind (hard, cross-cutting, debugging included) top
+  out here; also bug fixes and edge-case builds, feature, spec or plan and risky task reviews. Sessions stay at `high`.
 - `medium`: mechanical edits (renames, doc or data edits), bounded and fully specified builds (the brief names files,
   signatures, tests; model as the Build row), re-reviews. Mechanical edits only: `haiku` when it ends under its price
   break (pricing page: prompts up to 100k), else `sonnet`.

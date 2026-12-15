@@ -128,8 +128,8 @@ def test_the_home_render_says_what_it_said_before_the_split(tmp_path):
     full = agents[agents.index('`full` tier'):agents.index('`standard` tier')]
     for line in ('Sessions run the newest Opus (`opus`; `opus[1m]` hides the VS Code panel\'s effort control) at high '
                  'effort.',
-                 '| Review of a spec or plan (brainstorming, writing-plans), routine | `opus` | `high` |',
-                 '| Review of a large or risky spec or plan; final whole-branch review | `opus` | `xhigh` |',
+                 '| Review of a spec or plan (brainstorming, writing-plans) | `opus` | `high` |',
+                 '| Final whole-branch review | `opus` | `xhigh` |',
                  '| Final whole-branch review of the most demanding work: irreversible or hard to see (history, data, '
                  'deployments, security, concurrency and timing); no other agent runs Fable | `fable`; `opus` when Fable '
                  'refuses or is unavailable (say it fell back) | `xhigh` |'):
