@@ -4,7 +4,7 @@
 
 import type * as vs from 'vscode'
 import type { Folder, RuntimeApi } from './workspaceRuntime'
-const { bind, stamp }: RuntimeApi = require('./workspaceRuntime.js')
+const { bind, stamp, startPython, failureText, outside }: RuntimeApi = require('./workspaceRuntime.js')
 const child: typeof import('node:child_process') = require('node:child_process')
 const crypto: typeof import('node:crypto') = require('node:crypto')
 const fs: typeof import('node:fs') = require('node:fs')
@@ -66,16 +66,19 @@ function args(entry: string, request: Action): string[] {
   return argv
 }
 
-function installed(extensionPath: string): Planner {
+// `project`: the open folder, if any; its files never run as the planner's Python (as the workspace runtime).
+function installed(extensionPath: string, project: () => Folder | undefined = () => undefined, python = startPython): Planner {
   return async (request: Action) => {
     const home = os.homedir()
-    const python = path.join(home, 'AppData', 'Local', 'Programs', 'Python', 'Python313', 'python.exe')
+    const executable = python()
     const entry = path.join(extensionPath, 'workspace', 'starters', 'new-project', 'project_templates.py')
-    stamp(python, true)
+    const bound = project()
+    requireValid(!bound || outside(bound.root, executable))
+    stamp(executable, true)
     stamp(entry, true)
     const argv = args(entry, request)
     const text = await new Promise<string>((resolve, reject) => {
-      child.execFile(python, argv, {
+      child.execFile(executable, argv, {
         cwd: path.dirname(entry), shell: false, windowsHide: true, encoding: 'utf8',
         env: environment(process.env, home), timeout: 20000, maxBuffer: 512 * 1024,
       }, (error, stdout, stderr) => {
@@ -188,10 +191,10 @@ async function prepare(v: typeof vs, current: () => boolean, folder: Folder | un
       await v.commands.executeCommand('vscode.openFolder', v.Uri.file(to), { forceNewWindow: true })
     }
     return true
-  } catch {
+  } catch (error) {
     const text = created ? 'Created the project. Check the folder before opening it manually.' :
       creating ? 'Creation was not verified. Check the chosen folder before trying again.' :
-      'Choose a new code name and a local parent outside existing projects. Reopen New Project if the templates changed.'
+      failureText(error, 'Choose a new code name and a local parent outside existing projects. Reopen New Project if the templates changed.')
     if (created || !current()) void v.window.showWarningMessage(text)
     else send({ kind: 'error', text })
     return created
@@ -199,7 +202,7 @@ async function prepare(v: typeof vs, current: () => boolean, folder: Folder | un
 }
 
 function projectPicker(v: typeof vs, context: vs.ExtensionContext, render: Render,
-    run = installed(context.extensionPath), identity: FileStamp = stamp) {
+    run = installed(context.extensionPath, () => bind(v)), identity: FileStamp = stamp) {
   let panel: vs.WebviewPanel | undefined, done = false, undelivered = false, retry: (() => void) | undefined
   const dispose = () => {
     const prior = panel
@@ -278,8 +281,8 @@ function projectPicker(v: typeof vs, context: vs.ExtensionContext, render: Rende
           const created = await prepare(v, validWindow, folder, input, chosen, run, send, identity)
           if (next === panel) done = created
         } else send({ kind: 'error', text: 'Reopen New Project to review the latest templates.' })
-      } catch {
-        send({ kind: 'error', text: 'The project planner is unavailable. Check the installed Sinter files and Python.' })
+      } catch (error) {
+        send({ kind: 'error', text: failureText(error, 'The project planner is unavailable. Check the installed Sinter files and Python.') })
       } finally {
         busy = false
       }
@@ -292,4 +295,4 @@ function projectPicker(v: typeof vs, context: vs.ExtensionContext, render: Rende
 }
 
 export type ProjectApi = { projectPicker: typeof projectPicker }
-module.exports = { projectPicker, prepare, valid, args, environment, contained, safeName, reviewedFolder }
+module.exports = { projectPicker, prepare, valid, args, environment, contained, safeName, reviewedFolder, installed }

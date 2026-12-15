@@ -433,7 +433,9 @@ def run_tests(tree: Path, since: str, output: Path, env: Mapping[str, str]) -> t
     try:
         output.parent.mkdir(parents=True, exist_ok=True)
         with output.open('wb') as sink:
-            ran = subprocess.run([sys.executable, str(runner), 'run', '--since', since], cwd=tree, env=dict(env),
+            # j587: targets picked from real objects, as the protected check reads them (refs/replace ignored)
+            ran = subprocess.run([sys.executable, str(runner), 'run', '--since', since], cwd=tree,
+                                 env={**env, 'GIT_NO_REPLACE_OBJECTS': '1'},
                                  stdin=subprocess.DEVNULL, stdout=sink, stderr=subprocess.STDOUT,
                                  creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
         written = output.read_text(encoding='utf-8', errors='replace')

@@ -17,6 +17,17 @@ def test_a_review_line_opening_with_an_id_is_a_finding(line, ids):
     assert testing_findings.review_ids(line + '\n').ids == ids
 
 
+@pytest.mark.parametrize('text', ['## M0 Foundations\n', '### M0: scope and gates\n', '- M0 (milestone) done\n', '## M00\n'])
+def test_a_zero_is_a_milestone_never_a_finding_id(text):
+    # j579: finding numbers start at 1; M0 headed a milestone and was read as a finding (AMBIGUOUS across reviews)
+    found = testing_findings.review_ids(text)
+    assert found.ids == [] and found.unread == []
+
+
+def test_ids_with_a_zero_inside_stay_findings():
+    assert testing_findings.review_ids('I10. a\nM20: b\n').ids == ['I10', 'M20']
+
+
 def test_numbered_items_under_a_severity_heading_take_its_letter():
     text = '## Important\n\n1. G6 carve-out desynchronised\n2. tests missing\n## Minor\n1. typo\n'
     assert testing_findings.review_ids(text).ids == ['I1', 'I2', 'M1']

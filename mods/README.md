@@ -208,10 +208,12 @@ owner records, open jobs and request references, omitting commands, answers and 
 does not establish that a chat is running. Use the source switch to inspect the saved board. If a write is in
 progress the workspace can temporarily fall back to that board with a warning. Refresh to retry.
 
-These local controls require native Windows and a supported installation. The VS Code adapter uses
-`%USERPROFILE%\AppData\Local\Programs\Python\Python313\python.exe` for the workspace. The kit's general
-Python requirement is in [Install](../README.md#install). Tool discovery checks native Claude Code,
-Antigravity CLI and the Windows npm installations of Pi and Codex with system Node.
+These local controls require native Windows and a supported installation. For the workspace, the VS Code
+adapter tries the per-user python.org installer folder first, then the all-users one, then the Python install
+manager, and takes the newest usable Python in the first place that has one. The kit's general
+Python requirement is in [Install](../README.md#install). Tool discovery finds Claude Code at its native install,
+or its npm package when there is no native install. It also finds Antigravity CLI and the Windows npm
+installations of Pi and Codex with system Node.
 **Sinter: Check tools** in Zed reports which it found. Remote, multi-root and untrusted
 windows do not offer these local launch controls. A VS Code terminal tab uses the native CLI. Desktop-only
 features and account entitlements remain with their respective apps.

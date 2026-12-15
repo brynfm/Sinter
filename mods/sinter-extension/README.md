@@ -58,6 +58,9 @@ side bar section you dragged elsewhere stays where you put it.
 The board can also open as an editor tab: choose the editor tab button on the board's title bar, or run
 **Sinter: Open Board in Editor Tab**. The tab shows the same board and stays live.
 
+The board and roadmap pages opened in a web browser follow your VS Code theme only for the board inside the
+open project folder, so a board kept elsewhere through the `claudeBoard.dashboardFolder` setting keeps its last colours.
+
 If another tool's chat fills the left bar and a second one the right bar, move the board to the bottom
 panel or open it in an editor tab.
 
@@ -71,7 +74,8 @@ use **one** of `temp/sinter-resume/` or `Saved/SinterResume/` in the project. Ke
 folder out of version control. Add `README.md` as the index and one short UTF-8 note per role,
 such as `coordinator.md` or `game-design.md`. Use lowercase letters, numbers and single
 hyphens. Include the last checked revision, relevant job numbers, evidence and the next step.
-Keep credentials, private data and transcripts out.
+Keep credentials, private data and transcripts out. Sinter reads the folder only when it holds that
+`README.md`. No Sinter skill or script writes these notes yet, so you or a chat add them by hand.
 
 Refresh the workspace after changes. Discovery reads filenames and file information. The
 selected note is shown as text. Sinter accepts up to 48 role notes of 16 KiB each, with
@@ -108,5 +112,6 @@ editor, choose **Sinter Light** or **Sinter Orbit**. **Set Color Theme** opens t
 
 After an update, save your work and run **Developer: Reload Window** when convenient.
 Check that the extension is enabled in this profile and the Activity Bar has **Sinter** ticked.
-The local workspace needs one trusted Windows folder. In an empty local window you can also run
+The local workspace needs one trusted Windows folder and Python 3.13 or newer from python.org,
+installed for your user, for all users or with the Python install manager. In an empty local window you can also run
 **Sinter: New Project**. Keep unfamiliar folders in Restricted Mode.

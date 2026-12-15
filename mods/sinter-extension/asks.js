@@ -40,6 +40,9 @@ const FOCUS_CLAIMED = 'focus.claimed.json' // the focus ask, renamed by the wind
 const FOCUS_CLAIM_DEFER_MS = 1000 // j348 F3: a window without the session's tab waits this long, so one with it wins
 const FOCUS_CLAIM_RETRY_MS = 500 // j348 F4: a refused rename (a lock, a scanner; not gone) is tried once more after this
 const MOST_RAISED = 3 // at once; the mod already sums a crowd into one
+// A close claim holds its `.close-<uuid>.tmp` for milliseconds; one older was left by a window stopped mid-claim.
+const CLOSE_TEMP_HOLD_MS = 10_000
+const CLOSE_TEMP_MAX_BYTES = 64 * 1024 // a close ask is a few hundred bytes; a larger temp is never read, only removed
 
 // A file in the board's folder, watched the side bar open or not; no board yet, looked for again every 30 s.
 // `instant`: also the folder's change events, where the system gives them, so a change is seen at once, not at the
@@ -258,9 +261,43 @@ class CloseAsks extends BoardAsk {
 
 
 
-  constructor(locate                     , board           , terminals                 ) {
+
+  constructor(locate                     , board           , terminals                 , now               = Date.now) {
     super(locate, CLOSE_ASK, board)
     this.terminals = terminals
+    this.now = now
+  }
+
+  start()       {
+    const folder = this.locate()
+    if (folder) this.sweep(folder)
+    super.start()
+  }
+
+  // claim()'s temp files past CLOSE_TEMP_HOLD_MS, aged by the claim time in the name; a name without one (an older
+  // build) by the later of mtime and ctime, as a rename may keep mtime. Put back as close.json when none waits
+  // (exclusive create: a newer ask is never replaced), else removed. One past CLOSE_TEMP_MAX_BYTES: removed unread.
+  sweep(folder        )       {
+    let names
+    try { names = fs.readdirSync(folder) } catch { return }
+    for (const name of names) {
+      const match = /^\.close-(?:(\d{1,15})-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.exec(name)
+      if (!match) continue
+      const taken = path.join(folder, name)
+      try {
+        const info = fs.lstatSync(taken)
+        const claimed = match[1] ? Number(match[1]) : Math.max(info.mtimeMs, info.ctimeMs)
+        if (!info.isFile() || this.now() - claimed < CLOSE_TEMP_HOLD_MS) continue
+        if (info.size > CLOSE_TEMP_MAX_BYTES) { fs.unlinkSync(taken); continue }
+        const payload = fs.readFileSync(taken)
+        try {
+          fs.writeFileSync(path.join(folder, CLOSE_ASK), payload, { flag: 'wx' })
+        } catch (error) {
+          if ((error                         ).code !== 'EEXIST') continue // keep the only copy on IO failure
+        }
+        fs.unlinkSync(taken)
+      } catch { /* another window swept it first, or it is locked: the next start looks again */ }
+    }
   }
 
   stop()       {
@@ -285,7 +322,7 @@ class CloseAsks extends BoardAsk {
     const folder = path.dirname(file)
     if (path.basename(file) !== CLOSE_ASK || this.locate() !== folder) return false
     if (!current || !current() || this.blocked(file, text, retry)) return false
-    const taken = path.join(folder, `.close-${crypto.randomUUID()}.tmp`)
+    const taken = path.join(folder, `.close-${this.now()}-${crypto.randomUUID()}.tmp`) // claim time: the sweep's age
     try {
       // Only publish a verified claim. A replacement may race the rename even after the last PID check.
       if (fs.readFileSync(file, 'utf8') !== text) return false
@@ -504,7 +541,7 @@ class FocusAsks extends BoardAsk {
   }
 }
 
-const api = { LOOK_AGAIN_MS, POLL_MS, FOCUS_ASK, Notices, TerminalAsks, ReopenAsks, CloseAsks, FocusAsks }
+const api = { LOOK_AGAIN_MS, POLL_MS, FOCUS_ASK, CLOSE_TEMP_HOLD_MS, CLOSE_TEMP_MAX_BYTES, Notices, TerminalAsks, ReopenAsks, CloseAsks, FocusAsks }
 module.exports = api
 
 

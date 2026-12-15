@@ -7,7 +7,7 @@ import re
 from collections.abc import Mapping, Sequence
 
 import sessions_store as store
-from sessions_directory import _columns
+from sessions_listing import _columns
 from sessions_external import valid_name
 from sessions_outside_rows import ag_item, harness_of, model_quoted, OutsideRow, PI, PI_HARNESS, PI_HEADING, pi_cells
 

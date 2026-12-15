@@ -35,6 +35,15 @@ def folder(env: Mapping[str, str]) -> Path:
     return base / 'sinter' / 'test-queue'
 
 
+def wait_note(limit: float, expected: float) -> str:
+    """Why a paused run waited as long as it did (the PAUSED line): a run this long never waits, the wait and the run
+    would not fit one tool call."""
+    if expected >= CALL_LIMIT_SECONDS - CALL_MARGIN_SECONDS:
+        return (f'not waited: this run alone is expected to take about {expected / 60:.0f} min, a wait plus the run '
+                'would not fit one tool call')
+    return f'waited {limit:.0f} s'
+
+
 def wait_limit(expected: float) -> float:
     """Seconds to wait when the run that follows should take at least `expected`: the two fit one tool call."""
     return max(0.0, min(WAIT_SECONDS, CALL_LIMIT_SECONDS - CALL_MARGIN_SECONDS - expected))
@@ -94,7 +103,7 @@ class Turn:
     def child_env(self) -> dict[str, str]:
         return {ENV: self.token} if self.token and not self.nested else {}
 
-    def try_take(self, where: Path, project: Path) -> str | None:
+    def try_take(self, where: Path, project: Path, expected: float = 0.0) -> str | None:
         """None: held by us now. '' is never returned: else who holds it. OSError: this folder cannot lock."""
         descriptor = _open(where)
         try:
@@ -105,18 +114,23 @@ class Turn:
                 raise
             info = _info(where)
             whose = 'this project' if info.get('project') == str(project) else 'another project'
-            since = info.get('since')
-            return f'{whose}, since {since}' if isinstance(since, str) else whose
+            since, until = info.get('since'), info.get('until')
+            free = f', expected free ~{until}' if isinstance(until, str) else ''
+            return f'{whose}, since {since}{free}' if isinstance(since, str) else whose
         self.descriptor, self.token = descriptor, secrets.token_hex(8)
+        now = datetime.now()
+        info = {'token': self.token, 'project': str(project), 'since': now.strftime('%H:%M')}
+        if expected > 0:  # the holder's own estimate (testing.py _turn_or_holder): waiters retry at the right moment
+            info['until'] = (now + timedelta(seconds=expected)).strftime('%H:%M')
         try:
-            (where / 'turn.info').write_text(json.dumps({'token': self.token, 'project': str(project),
-                                                         'since': datetime.now().strftime('%H:%M')}), encoding='utf-8')
+            (where / 'turn.info').write_text(json.dumps(info), encoding='utf-8')
         except OSError:
             self.token = UNLISTED  # read-only folder: the lock stands, waiters see no holder details
         return None
 
     def take(self, env: Mapping[str, str], project: Path, limit: float, say: Callable[[str], None],
-             clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep) -> str | None:
+             expected: float = 0.0, clock: Callable[[], float] = time.monotonic,
+             sleep: Callable[[float], None] = time.sleep) -> str | None:
         """None: go ahead (held, nested, or unqueued after a note). Else who still holds it after `limit` seconds."""
         try:
             where = folder(env)
@@ -127,7 +141,7 @@ class Turn:
                 return None  # else the marker outlived its run: this one holds the turn itself
             started, told = clock(), False
             while True:
-                holder = self.try_take(where, project)
+                holder = self.try_take(where, project, expected)
                 if holder is None:
                     return None
                 left = limit - (clock() - started)

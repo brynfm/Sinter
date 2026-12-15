@@ -3,7 +3,7 @@
   "displayName": "Sinter",
   "description": "Choose Sinter in the Activity Bar to open your workspace, chats, jobs and project themes. Includes the session board and seven VS Code colour themes.",
   "publisher": "sinter",
-  "version": "1.12.0",
+  "version": "1.12.2",
   "private": true,
   "license": "Apache-2.0",
   "icon": "resources/necks.png",

@@ -1,6 +1,7 @@
 """One heavy test run at a time: the OS lock, the wait, and what a waiting run does."""
 import errno
 import os
+import re
 import subprocess
 import sys
 
@@ -23,7 +24,7 @@ def holder(where, *extra):
     return proc
 
 
-def take(where, project='p', limit=0.0, **seams):
+def take(where, project='p', limit=0.0, **seams):  # seams: expected, clock, sleep
     turn, said = testing_turn.Turn(), []
     found = turn.take({'SINTER_TEST_QUEUE_DIR': str(where)}, project, limit, said.append, **seams)
     return turn, found, said
@@ -39,6 +40,28 @@ def test_a_second_taker_is_told_and_takes_it_after_release(tmp_path):
     third, found, _ = take(tmp_path)
     assert found is None and third.descriptor is not None
     third.release()
+
+
+def test_a_waiter_is_told_when_the_holder_expects_to_be_done(tmp_path):
+    # j579: the caller retries once at the right moment
+    first, found, _ = take(tmp_path, expected=600)
+    assert found is None
+    _, found, _ = take(tmp_path)
+    assert re.fullmatch(r'this project, since \d\d:\d\d, expected free ~\d\d:\d\d', found), found
+    first.release()
+    plain, _, _ = take(tmp_path)  # no estimate: no end time
+    _, found, _ = take(tmp_path)
+    assert re.fullmatch(r'this project, since \d\d:\d\d', found), found
+    plain.release()
+
+
+@pytest.mark.parametrize('limit, expected, words', [
+    (0.0, 700.0, 'not waited: this run alone is expected to take about 12 min'),
+    (0.0, 100.0, 'waited 0 s'),
+    (300.0, 100.0, 'waited 300 s'),
+])
+def test_the_pause_says_why_it_did_or_did_not_wait(limit, expected, words):
+    assert words in testing_turn.wait_note(limit, expected)
 
 
 def test_a_killed_holder_frees_the_lock(tmp_path):

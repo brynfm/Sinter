@@ -6,12 +6,14 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "workspace"))
 from board_viewer import live
 
-STORE = HERE.parents[2] / "skills/sessions/skill/sessions_store.py"
+SKILL = HERE.parents[2] / "skills/sessions/skill"
+STORE = SKILL / "sessions_store.py"
 # The tables the board reads, as the store makes them from schema 21 on (synthetic: no session code loaded)
 TABLES = """
 CREATE TABLE sessions(id INTEGER PRIMARY KEY, conversation_id TEXT UNIQUE, name TEXT, cwd TEXT, has_file INTEGER);
@@ -34,6 +36,10 @@ INSERT INTO notes(owner, origin, title, text) VALUES (1, 'notice', 'Heads up', '
 """
 
 
+def _from_skill(module):
+    return Path(getattr(module, "__file__", None) or HERE).resolve().is_relative_to(SKILL)
+
+
 class StoreContract(unittest.TestCase):
     def test_schemas_pin_store_version(self):
         current = int(re.findall(r"^SCHEMA_VERSION = (\d+)", STORE.read_text(encoding="utf-8"), re.M)[0])
@@ -53,3 +59,49 @@ class StoreContract(unittest.TestCase):
                 conn.commit()
             with self.assertRaises(live.snapshot.Unavailable):
                 live.read(root, expected=live.binding(root))
+
+    def test_queue_columns_match_the_store_its_own_create_makes(self):
+        # The store's own create, on a file in this test's temp folder only: never a real store.
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder).resolve()
+            root = base / "Game #2"
+            path = root.joinpath(".claude", "session-roles", "sessions.db")
+            self.assertTrue(path.is_relative_to(base) and not path.exists())
+            sys.path.append(str(SKILL))  # last: never shadows the workspace modules
+            self.addCleanup(sys.path.remove, str(SKILL))
+            loaded = set(sys.modules)
+
+            def forget():
+                for name in set(sys.modules) - loaded:
+                    if _from_skill(sys.modules[name]):
+                        del sys.modules[name]
+            self.addCleanup(forget)
+            import sessions_store as store
+            self.assertEqual(Path(store.__file__).resolve(), STORE)
+            self.assertEqual(store.SCHEMA_VERSION, max(live.SCHEMAS))
+            conn = store.connect(path)
+            try:
+                self.assertEqual(Path(conn.path), path)
+                store.begin_write(conn)
+                store.create(conn)
+                conn.execute("INSERT INTO sessions (conversation_id, name, cwd, has_file) VALUES (?, ?, ?, 1)",
+                             ("id-1", "Review", str(root)))
+                store.commit(conn)
+            finally:
+                conn.close()
+            self.assertEqual([p.name for p in path.parent.iterdir()], ["sessions.db"])
+            pin = live.binding(root)
+            data = live.read(root, expected=pin)  # every table and queue column as the store makes them
+            self.assertEqual([row["title"] for row in data["sessions"]], ["Review"])
+            for table, columns in live._QUEUE.items():
+                drifted = "x" + columns  # first column renamed: the check must see it
+                with self.subTest(table=table), patch.dict(live._QUEUE, {table: drifted}):
+                    with self.assertRaises(live.snapshot.Unavailable):
+                        live.read(root, expected=pin)
+        # The store modules leave with the test: later tests never see them. Standard-library
+        # modules the store pulled in stay, so later imports never make second copies.
+        others = {name for name in set(sys.modules) - loaded if not _from_skill(sys.modules[name])}
+        self.doCleanups()
+        self.assertEqual([name for name, module in list(sys.modules.items()) if _from_skill(module)], [])
+        self.assertLessEqual(others, set(sys.modules))
+        self.assertNotIn(str(SKILL), sys.path)

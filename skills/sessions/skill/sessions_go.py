@@ -29,7 +29,7 @@ from sessions_day import past_share, _releases
 from sessions_decisions import print_decisions
 from sessions_handover import _job_ref, _write_own
 from sessions_mode import SHARE_SPENT
-from sessions_board import _caller_grant
+from sessions_here import _caller_grant
 from sessions_park import Park, park_of
 from sessions_when import when_text
 

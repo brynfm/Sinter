@@ -18,7 +18,7 @@
 const fs                           = require('node:fs')
 const path                             = require('node:path')
 const crypto                               = require('node:crypto')
-const { names, tools, runtime }             = require('./workspaceRuntime.js')
+const { names, tools, runtime, failureText, unavailableText }             = require('./workspaceRuntime.js')
 const { gallery }             = require('./gallery.js')
 const { connections }                 = require('./connections.js')
 const { machine }             = require('./machine.js')
@@ -47,7 +47,7 @@ const { RoleHost }
 
 const prefix = 'sinter.workspace.'
 const message = 'Open one trusted local project folder on Windows to use Sinter Workspace.'
-const failed = 'Cannot read this workspace. Check the project folder and the local Python 3.13 installation.'
+const failed = 'Cannot read this workspace. Check the project folder and the local Python installation.'
 const display = (s        )         => s.replace(/\$\(/g, '＄(')
 const normal = (name        ) => name.normalize('NFKC').trim().toLowerCase().replace(/\s+/gu, ' ')
 const safeLabel = (s        )          =>
@@ -285,8 +285,8 @@ function mount(v      , context                     , client         , roleServi
     if (!editor || !panelReady || !current(folder)) return
     const snapshot = status ? {
       version: 1, tools: status.tools, resume: status.resume, board: activeBoard(), live: isLocal(),
-      ...(isLocal() && owners ? { owners } : {}),
-      toggle: !!status.local && !!status.board, unavailable: unavailable(), published: !!status.board,
+      ...(isLocal() && owners ? { owners } : {}), toggle: !!status.local && !!status.board, published: !!status.board,
+      unavailable: unavailable(), notice: unavailable() ? unavailableText(status) : '', // one text with view.message
     } : null
     const active = v.window.activeTerminal
     const panel = editor, at = revision
@@ -330,7 +330,7 @@ function mount(v      , context                     , client         , roleServi
     }
     view.description = current(folder)
       ? path.basename(folder.root) + (isLocal() ? ' · Local jobs' : status?.board ? ' · Saved board' : '') : undefined
-    view.message = !roots.length ? message : unavailable() ? 'Local database unavailable. Refresh to retry.' : undefined
+    view.message = !roots.length ? message : unavailable() ? unavailableText(status) : undefined
     changes.fire(undefined)
     send()
   }
@@ -385,10 +385,10 @@ function mount(v      , context                     , client         , roleServi
       loadHandoffs(bound)
       if (wasLocal !== isLocal()) selected = undefined
       failure = ''
-    }).catch(() => {
+    }).catch(error => {
       if (guard.signal.aborted || read !== guard) return
       status = undefined
-      failure = failed
+      failure = failureText(error, failed)
       loadHandoffs()
       selected = undefined
     }).finally(() => {
@@ -736,12 +736,12 @@ function mount(v      , context                     , client         , roleServi
     readPacing.shown(!status && !pending)
   }
 
-  function problem()       {
-    if (!closed) void v.window.showWarningMessage('Sinter could not open that view or terminal. Check the folder and refresh.')
+  function problem(error          )       {
+    if (!closed) void v.window.showWarningMessage(failureText(error, 'Sinter could not open that view or terminal. Check the folder and refresh.'))
   }
   function register(command        , perform                            )       {
     subscriptions.push(v.commands.registerCommand(prefix + command, async (entry        ) => {
-      try { await perform(entry) } catch { problem() }
+      try { await perform(entry) } catch (error) { problem(error) }
     }))
   }
   register('open', () => open())

@@ -802,3 +802,8 @@ def test_shared_guide_preserves_hotspot_and_read_only_boundaries():
     assert 'project guide, `Hotspot files`' in ' '.join(text('coordinator.md').split())
     assert 'default bridge reads the shim literally' in text('onboarding.md')
     assert 'merge scan skips that guide' in text('merge.md')
+
+
+def test_coordinator_md_routes_the_push_to_push_main():
+    """j554 final review F10: the coordinator pushes main only through the checked command."""
+    assert '`sessions.py push-main`, never raw `git push`' in text('coordinator.md')

@@ -5,7 +5,7 @@
 
 
 
-const { bind, stamp }             = require('./workspaceRuntime.js')
+const { bind, stamp, startPython, failureText, outside }             = require('./workspaceRuntime.js')
 const child                                      = require('node:child_process')
 const crypto                               = require('node:crypto')
 const fs                           = require('node:fs')
@@ -67,16 +67,19 @@ function args(entry        , request        )           {
   return argv
 }
 
-function installed(extensionPath        )          {
+// `project`: the open folder, if any; its files never run as the planner's Python (as the workspace runtime).
+function installed(extensionPath        , project                           = () => undefined, python = startPython)          {
   return async (request        ) => {
     const home = os.homedir()
-    const python = path.join(home, 'AppData', 'Local', 'Programs', 'Python', 'Python313', 'python.exe')
+    const executable = python()
     const entry = path.join(extensionPath, 'workspace', 'starters', 'new-project', 'project_templates.py')
-    stamp(python, true)
+    const bound = project()
+    requireValid(!bound || outside(bound.root, executable))
+    stamp(executable, true)
     stamp(entry, true)
     const argv = args(entry, request)
     const text = await new Promise        ((resolve, reject) => {
-      child.execFile(python, argv, {
+      child.execFile(executable, argv, {
         cwd: path.dirname(entry), shell: false, windowsHide: true, encoding: 'utf8',
         env: environment(process.env, home), timeout: 20000, maxBuffer: 512 * 1024,
       }, (error, stdout, stderr) => {
@@ -189,10 +192,10 @@ async function prepare(v           , current               , folder             
       await v.commands.executeCommand('vscode.openFolder', v.Uri.file(to), { forceNewWindow: true })
     }
     return true
-  } catch {
+  } catch (error) {
     const text = created ? 'Created the project. Check the folder before opening it manually.' :
       creating ? 'Creation was not verified. Check the chosen folder before trying again.' :
-      'Choose a new code name and a local parent outside existing projects. Reopen New Project if the templates changed.'
+      failureText(error, 'Choose a new code name and a local parent outside existing projects. Reopen New Project if the templates changed.')
     if (created || !current()) void v.window.showWarningMessage(text)
     else send({ kind: 'error', text })
     return created
@@ -200,7 +203,7 @@ async function prepare(v           , current               , folder             
 }
 
 function projectPicker(v           , context                     , render        ,
-    run = installed(context.extensionPath), identity            = stamp) {
+    run = installed(context.extensionPath, () => bind(v)), identity            = stamp) {
   let panel                             , done = false, undelivered = false, retry
   const dispose = () => {
     const prior = panel
@@ -279,8 +282,8 @@ function projectPicker(v           , context                     , render       
           const created = await prepare(v, validWindow, folder, input, chosen, run, send, identity)
           if (next === panel) done = created
         } else send({ kind: 'error', text: 'Reopen New Project to review the latest templates.' })
-      } catch {
-        send({ kind: 'error', text: 'The project planner is unavailable. Check the installed Sinter files and Python.' })
+      } catch (error) {
+        send({ kind: 'error', text: failureText(error, 'The project planner is unavailable. Check the installed Sinter files and Python.') })
       } finally {
         busy = false
       }
@@ -293,4 +296,4 @@ function projectPicker(v           , context                     , render       
 }
 
 
-module.exports = { projectPicker, prepare, valid, args, environment, contained, safeName, reviewedFolder }
+module.exports = { projectPicker, prepare, valid, args, environment, contained, safeName, reviewedFolder, installed }

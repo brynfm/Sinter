@@ -43,6 +43,12 @@ def require(condition):
         raise ValueError("Unavailable")
 
 
+def refusal(error):
+    """The one refusal line. A live-read check adds its fixed reason code, never data."""
+    reason = error.reason if isinstance(error, snapshot.Unavailable) else None
+    return REFUSAL + (f" Reason: {reason}." if reason in live._REASONS else "")
+
+
 def identity(root):
     """Detect a different working directory or replacement. This never grants membership."""
     require(root.is_absolute() and root.parent != root and ".." not in root.parts)
@@ -81,12 +87,19 @@ def linked_pin(root, token):
     match(root, token)
     if os.name != "nt":
         return None
+    # Only a missing folder or link file is "none"; any later failure is a broken link ("").
     try:
         home = tools._folders()[0]
         target = home / "AppData/Local/sinter/workspace/links" / (token + ".sha256")
         require(not target.is_relative_to(root))
         chain = tuple(snapshot._walk(target.parent))
-        before = snapshot._fingerprint(target.lstat())
+        meta = target.lstat()
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, RuntimeError):
+        return ""
+    try:
+        before = snapshot._fingerprint(meta)
         require(before[1] == 64 and target.resolve(strict=True) == target)
         with target.open("rb") as handle:
             require(snapshot._fingerprint(os.fstat(handle.fileno())) == before)
@@ -94,8 +107,6 @@ def linked_pin(root, token):
         require(re.fullmatch(rb"[0-9a-f]{64}", raw))
         require(before == snapshot._fingerprint(target.lstat()) and chain == tuple(snapshot._walk(target.parent)))
         return raw.decode("ascii")
-    except FileNotFoundError:
-        return None
     except (OSError, ValueError, RuntimeError):
         return ""
 
@@ -163,15 +174,20 @@ def status(root, token):
         board = None
     match(root, token)
     pin = linked_pin(root, token)
-    local = None
+    local = reason = None
     if pin:
         try:
             local = live_reader(root, token, "all", pin)()
-        except snapshot.Unavailable:
-            pass
+        except snapshot.Unavailable as error:
+            # Only a fixed code from the live read's closed set goes out, never message text.
+            if type(error.reason) is str and error.reason in live._REASONS:
+                reason = error.reason
     match(root, token)
-    return {"version": 1, "project": token, "tools": enabled, "resume": resume,
-            "board": board, "linked": pin is not None, "local": local}
+    # linked keeps its meaning (a link file exists). linkState tells a link that could not
+    # be read ("" from linked_pin) from an empty or refused job list.
+    state = "none" if pin is None else "ok" if pin else "broken"
+    return {"version": 1, "project": token, "tools": enabled, "resume": resume, "board": board,
+            "linked": pin is not None, "linkState": state, "local": local, "localReason": reason}
 
 
 def start(tool, resume, root, token):
@@ -375,6 +391,6 @@ if __name__ == "__main__":
         raise SystemExit(main())
     except KeyboardInterrupt:
         raise SystemExit(130) from None
-    except (ValueError, OSError, EOFError, RuntimeError, KeyError, snapshot.Unavailable):
-        print(REFUSAL, file=sys.stderr)
+    except (ValueError, OSError, EOFError, RuntimeError, KeyError, snapshot.Unavailable) as error:
+        print(refusal(error), file=sys.stderr)
         raise SystemExit(2) from None

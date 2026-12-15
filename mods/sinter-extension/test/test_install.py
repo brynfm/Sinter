@@ -33,7 +33,7 @@ zed_copy = importlib.util.module_from_spec(ZED_SPEC)
 ZED_SPEC.loader.exec_module(zed_copy)
 CORE_FILES = ['workspace/' + name for name in zed_copy.FILES if name not in zed_copy.STARTERS]
 WORKSPACE_FILES = ['workspace.js', 'refreshPacing.js', 'roleBriefs.js', 'roleControls.js', 'workspaceRuntime.js',
-                   *CORE_FILES,
+                   'workspaceReasons.js', *CORE_FILES,
                    'themeColors.js', 'projectArtHost.js', 'appearance.js', 'themeFiles.js', 'themeStudio.js', 'themeSurfaces.js',
                    'resources/workspace/lightside.svg', 'resources/workspace/darkside.svg',
                    'resources/workspace/projectArt.js', 'resources/studio/index.html', 'resources/studio/client.js',

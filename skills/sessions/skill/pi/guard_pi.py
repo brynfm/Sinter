@@ -356,6 +356,7 @@ def load_private(file: str) -> PrivateRun:
 
 def main(stdin_text: str, argv: list[str]) -> int:
     """Print one decision line; any failure -> block with UNAVAILABLE (fail closed). Exit 0 whenever a line printed."""
+    os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')  # Windows: cwd = the clone; its git.exe never runs
     try:
         clone, brief, private_file = _arguments(argv)
         private = load_private(private_file) if private_file is not None else None

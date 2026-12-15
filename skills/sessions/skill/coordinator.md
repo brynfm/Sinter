@@ -15,9 +15,10 @@ Keep fewer running at once (the set stays). Prioritise delivery and unblocking.
 - **Decide only as the agreement delegates** ("With a coordinator"). Relay the user's words as given
   (`ask --for S --answer`, else `<user> says (relayed by <you>): "<words>"`). Else the user's: past the day's
   numbers; anything irreversible; owner-only items (never by relay).
-- **Never broadcast** except §7 Carry on. Each wakes full context.
+- **Never broadcast** except §7 Carry on.
 - **Pi workers:** capacity only, never assigned work. Provider near month cap: tell the user.
 - Delegate Pi commit verification and approved landing to Claude (`pi-sessions.md`).
+- Push main: `sessions.py push-main`, never raw `git push`.
 
 ## 2. Staying cheap
 
@@ -92,7 +93,7 @@ no `notify_when_idle`.
   Done from your window anyway: `sessions.py ask --ran "<command>"` clears it everywhere; tell that session. A Done
   or Stuck line handing the user a decision not on the board: `sessions.py ask --for <session> --why "<decision>"`;
   `ask --for <session> --done <id>` once answered.
-- `Review them` → mention next report. `Past N:` → offer a walkthrough (all or oldest five first).
+- `Review them` → mention next report. `Past N:` → offer a walkthrough.
 - `grant` refuses (places held): `cleared` but idle: take it back (`--count 0`), grant again; else `plan add` it,
   not a heartbeat: advance grants it once a place frees.
 - **Park:** user says park, hold or pause a session: `park SESSION --reason "<why>" [--until WHEN]`, then

@@ -31,7 +31,7 @@ STAMP = NOW.isoformat(timespec='seconds')
 DB_STAMP = NOW.strftime('%Y-%m-%dT%H:%M:%SZ')
 WORD = 'Zorblat'  # invented: the tmp main tree's names list
 IGNORED = ('.claude/session-roles/', '.claude/worktrees/', 'temp/')  # as a project ignores them: db, trees, outputs
-USAGE_LINE = 'sessions.py land --branch pi/<role> --commit <sha> [--protected-ok]'
+USAGE_LINE = 'sessions.py land --branch <pi/role|j<N>|worktree-agent-id> --commit <sha> [--protected-ok] [--ok d<N>]'
 PROTECTED = ('.pi/settings.json', '.agents/skills/x.md', '.gemini/settings.json', 'AGENTS.md', 'tools/AGENTS.md',
              'hooks/guard.py', 'CLAUDE.md', '.claude/settings.json', '.gitignore', '.claude/tests.json',
              'settings/shared.json', 'rules/x.md', 'mods/board/hooks/x.py', 'docs/CLAUDE.md')  # dev note 2
@@ -815,6 +815,19 @@ def test_protected_path_refused(repo, path):
     sha = pi_commit(repo, path, 'pi')
     text = refused(repo, sha)
     assert path in text and '--protected-ok' in text
+
+
+def test_replace_ref_does_not_hide_a_protected_path(repo):
+    """j581 (j554 final review F4): refs/replace/<X> -> a stand-in changing only tools/alpha.py. git diff/log read the
+    stand-in, merge and push carry X: run_git reads real objects, so X's hooks/x is refused and main stays put."""
+    stand_in = pi_commit(repo, 'tools/alpha.py', 'pi', 'pi work')
+    git_ok(repo.tree, 'reset', '-q', '--hard', repo.start)
+    sha = pi_commit(repo, 'hooks/x', 'pi', 'pi work')
+    git_ok(repo.main, 'replace', sha, stand_in)
+    before = head_of(repo.main)
+    text = refused(repo, sha)
+    assert 'hooks/x' in text and '--protected-ok' in text and 'tools/alpha.py' not in text
+    assert head_of(repo.main) == before
 
 
 def test_main_rename_into_protected_refused(repo):
