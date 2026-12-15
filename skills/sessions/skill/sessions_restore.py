@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
 
+import harness_table
 from sessions_base import FILES_DIR, _parse_moment, process_state, record_state, Refusal, State
 from sessions_files import merge_lookup
 from sessions_directory import find_caller, merged_target_name, _terminal_caller
@@ -23,6 +24,7 @@ import sessions_routes
 # the coordinator mod's list of the project's running sessions (steps.ts writeLiveList)
 LIVE_LIST = FILES_DIR / 'live.json'
 RESTORE_URI = 'vscode://anthropic.claude-code/open?session='  # the extension opens that session (2.1.322)
+ID_NOT_USABLE = 'id not usable'  # the harness table's Claude id pattern refuses it: not opened
 CREATE_NEW_CONSOLE = getattr(subprocess, 'CREATE_NEW_CONSOLE', 0x00000010)  # Windows: `claude --resume` in its own window
 RESTORE_GAP_SECONDS = 3
 RESTORE_STALE = timedelta(hours=24)
@@ -245,6 +247,15 @@ def _name_and_short_id(row: Mapping[str, object]) -> str:
     return f'{name} {short}' if isinstance(name, str) and name else short
 
 
+def _console_argv(session_id: str) -> list[str] | None:
+    """The table's Claude resume argv (spec D4); None when the table refuses the id (live.json's check admits
+    upper-case hex, the table's pattern does not). No fallback argv."""
+    try:
+        return harness_table.resume_argv('claude', session_id)
+    except ValueError:
+        return None
+
+
 def _reopen(root: Path, env: Mapping[str, str], project: Path, now: datetime, dry_run: bool,
             openers: Openers, sleeper: Callable[[float], None],
             state_of: Callable[[int, int | None], State]) -> int:
@@ -294,7 +305,11 @@ def _reopen(root: Path, env: Mapping[str, str], project: Path, now: datetime, dr
     failed = False
     for index, row in enumerate(waiting):
         command = (['code', *extra, '--open-url', f'{RESTORE_URI}{row["id"]}'] if by_link
-                   else ['claude', '--resume', str(row['id'])])
+                   else _console_argv(str(row['id'])))
+        if command is None:
+            failed = True
+            print(f'{_restore_label(row)} did not open: {ID_NOT_USABLE}')
+            continue
         where = '' if by_link else ' in a terminal'
         if dry_run:
             print(f'would open {_restore_label(row)}{where}: {_shown(command)}')

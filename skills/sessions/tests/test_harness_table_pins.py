@@ -564,8 +564,7 @@ PINS: dict[str, tuple[Callable[[pytest.FixtureRequest], None], Drift]] = {
     'claude_hooks': (lambda request: check_claude_hooks(), cell('claude', 'hooks', CLAUDE_HOOKS_BUT_COMPACT)),
     'pi_hooks': (lambda request: check_pi_hooks(), cell('pi', 'hooks', PI_HOOKS_BUT_COMPACT)),
     'antigravity_hooks': (lambda request: check_antigravity_hooks(), cell('antigravity', 'hooks', ['turn_start'])),
-    'restore_resume': (lambda request: check_restore_resume(request.getfixturevalue('restore_started')),
-                       cell('claude', 'resume.argv', ['claude', '-r', '{id}'])),
+    # restore_resume has no drift case: restore's argv comes from the table (j531 D4), so a changed cell moves both
 }
 
 
@@ -615,7 +614,7 @@ def test_a_renamed_run_restore_errors(request, monkeypatch):
     monkeypatch.delattr(sessions, 'run_restore')
     monkeypatch.delattr(sessions_restore, 'run_restore')
     with pytest.raises(AttributeError):
-        PINS['restore_resume'][0](request)
+        check_restore_resume(request.getfixturevalue('restore_started'))
 
 
 @pytest.mark.parametrize('attribute, name', [('_PICKERS', 'workspace_pickers'), ('_TOOLS', 'workspace_tools')])
