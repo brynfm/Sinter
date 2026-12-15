@@ -266,7 +266,7 @@ def test_busy_is_asked_after_the_turn_and_never_by_a_nested_run(project, monkeyp
     import testing
     heavy(project, monkeypatch)
     asked = []
-    monkeypatch.setattr(testing, '_busy_reason', lambda env: asked.append('busy') and None)
+    monkeypatch.setattr(testing, '_busy_gate', lambda env, argv: asked.append('busy') or testing.testing_budget.GO)
     first = None
     if nested:
         first = take(testing_turn.folder(os.environ))[0]

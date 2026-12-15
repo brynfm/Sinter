@@ -46,6 +46,7 @@ import testing_models
 import testing_sizes
 from testing_argv import NODE_FALLBACKS, _env_get, _find_bash, _resolve_node, env_value, resolve_argv
 from testing_argv import cannot_start_reason as _cannot_start_reason
+import testing_budget
 import testing_job
 import testing_turn
 from testing_peak import wait_with_peak
@@ -1002,6 +1003,7 @@ class Outcome:
     cpu_percent: float | None = None  # machine CPU as it started: a slow run under load explains itself
     peak_rss_bytes: int | None = None  # peak resident memory of the command (testing_peak): None when unknown
     processes: int | None = None  # processes it started, itself included (testing_job): None when not counted
+    workers: dict[str, Any] | None = None  # fewer pytest workers than asked: {asked, used, why} (testing_budget)
 
 
 def junit_times(path: Path) -> tuple[float | None, list[list[Any]]]:
@@ -1045,7 +1047,7 @@ def junit_all_skipped(path: Path) -> bool:
 
 
 def run_command(name: str, argv: Sequence[str], root: Path, work: Path, timeout: float, junit: bool,
-                env: Mapping[str, str] | None = None) -> Outcome:
+                env: Mapping[str, str] | None = None, workers: int | None = None) -> Outcome:
     """Runs one command from the root, output to work/logs/<name>-<pid>-<epoch ms>.log; past timeout it is killed
     with its children.
     PASS on exit 0, PAUSED on 75, else FAIL; CANNOT RUN when the program is missing or will not start."""
@@ -1059,7 +1061,7 @@ def run_command(name: str, argv: Sequence[str], root: Path, work: Path, timeout:
     resolved = resolve_argv(argv, os.environ, junit_path, root, basetemp)
     if resolved is None:
         return Outcome(name, 'CANNOT RUN', None, 0.0, started, _cannot_start_reason(argv, os.environ))
-    command, extra_env = resolved
+    command, extra_env = testing_budget.with_workers(resolved[0], workers), resolved[1]  # -n: the launch only
     log_path = work / 'logs' / f'{stem}.log'
     try:
         log = open(log_path, 'wb')
@@ -1128,28 +1130,11 @@ def _log_failures(path: Path | None) -> list[str]:
     return shown
 
 
-def _busy_reason(env: Mapping[str, str]) -> str | None:
-    """`sessions.py busy` (when that skill is installed) exit 75: the machine is busy, its first output line. Any
-    other answer, or a failure to ask, lets the full tier run."""
-    script = _sessions_script(env)
-    if not script.is_file():
-        return None
-    with tempfile.TemporaryFile() as output:
-        try:
-            proc = subprocess.Popen([sys.executable, str(script), 'busy'], stdin=subprocess.DEVNULL, stdout=output,
-                                    stderr=subprocess.STDOUT, **tree_popen_kwargs())
-        except OSError:
-            return None
-        try:
-            code = proc.wait(timeout=BUSY_TIMEOUT_SECONDS)
-        except subprocess.TimeoutExpired:
-            kill_tree(proc)
-            return None
-        if code != PAUSED_EXIT:
-            return None
-        output.seek(0)
-        lines = output.read().decode('utf-8', 'replace').strip().splitlines()
-    return lines[0] if lines else 'sessions.py busy'
+def _busy_gate(env: Mapping[str, str], argv: Sequence[str]) -> testing_budget.Gate:
+    """Pause, fewer pytest workers, or go (testing_budget.gate): `sessions.py busy --json` plus free memory. No
+    sessions skill, or no answer: go as asked."""
+    resolved = resolve_argv(argv, env, Path('junit.xml'), None, Path('basetemp'))  # -n read as it will launch
+    return testing_budget.gate(_busy_load(env), resolved[0] if resolved else argv)
 
 
 def _busy_load(env: Mapping[str, str]) -> dict[str, Any]:
@@ -1693,8 +1678,10 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
                 fresh.size_flags = plan.size_flags
                 plan = fresh
     to_run = [unit for unit in plan.units if unit not in plan.reused]
+    gates: dict[str, testing_budget.Gate] = {}  # unit -> the machine's answer, asked before it runs
     if plan.full and to_run and not args.plan and not turn.nested:  # --full or a fallback: the same heavy run
-        busy = _busy_reason(os.environ)
+        gates[to_run[0]] = _busy_gate(os.environ, _unit_command(config, to_run[0])[0])
+        busy = gates[to_run[0]].pause
         if busy is not None:
             report.note(f'PAUSED: the machine is busy ({busy}): the full tier waits for a free machine')
             if not args.no_record:
@@ -1778,24 +1765,27 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
             if unit in cannot:
                 outcome = Outcome(unit, 'CANNOT RUN', None, 0.0, now_utc(), cannot[unit])
             else:
-                if _is_heavy(config, records, unit, plan.full) and not turn.nested \
-                        and not (plan.full and index == 0):  # full asked above
-                    busy = _busy_reason(os.environ)
-                    if busy is not None:
-                        return paused(f'PAUSED: the machine is busy ({busy}): {unit} waits for a free machine', unit, busy)
                 argv, junit = _unit_command(config, unit)
+                if unit not in gates and _is_heavy(config, records, unit, plan.full) and not turn.nested:
+                    gates[unit] = _busy_gate(os.environ, argv)
+                    if (busy := gates[unit].pause) is not None:
+                        return paused(f'PAUSED: the machine is busy ({busy}): {unit} waits for a free machine', unit, busy)
+                gate = gates.get(unit, testing_budget.GO)
+                if (fewer := gate.note(unit)) is not None:
+                    report.note(fewer)
+                timeout = _timeout(config, unit) * gate.scale
                 locked = work == folder  # no record folder, no machine-wide lock
-                holder = _take_lock(folder, unit, _timeout(config, unit)) if locked else None
+                holder = _take_lock(folder, unit, timeout) if locked else None
                 if holder is not None:
                     return paused(f'PAUSED: {unit} is already running ({holder}): rerun when that run ends', unit,
                                   f'already running ({holder})')
                 probe = _start_cpu_probe(os.environ) if recordable else None
                 try:
-                    outcome = run_command(unit, argv, root, work, _timeout(config, unit), junit, turn.child_env())
+                    outcome = run_command(unit, argv, root, work, timeout, junit, turn.child_env(), gate.workers)
                 finally:
                     if locked:
                         _release_lock(folder, unit)
-                outcome.cpu_percent = _read_cpu_probe(probe)
+                outcome.cpu_percent, outcome.workers = _read_cpu_probe(probe), gate.record
                 if outcome.word == 'CANNOT RUN':
                     report.say(f'{"CANNOT RUN":<11}{unit}  ({outcome.reason})')
             outcomes[unit] = outcome
@@ -1896,7 +1886,8 @@ def _record_lines(config: Config, root: Path, plan: RunPlan, to_run: Sequence[st
                 'forced_full_by': forced, 'reason': outcome.reason, 'who': who,
                 'cpu_percent': outcome.cpu_percent, 'peak_rss_bytes': outcome.peak_rss_bytes,
                 'sizeFlags': plan.size_flags, 'fresh': fresh,
-                **({} if outcome.processes is None else {'processes': outcome.processes})}
+                **({} if outcome.processes is None else {'processes': outcome.processes}),
+                **({} if outcome.workers is None else {'workers': outcome.workers})}
 
     lines = [line(o.name, config.target(o.name).command, config.hashes[o.name], tids.get(o.name), None, o,
                   o.word == 'PASS') for o in executed if o.name != 'full']
@@ -1913,7 +1904,8 @@ def _record_lines(config: Config, root: Path, plan: RunPlan, to_run: Sequence[st
                           round(sum(t or 0.0 for t in timed), 3) if None not in timed else None,
                           sorted((c for o in tier for c in o.slowest), key=lambda c: -c[1]),
                           cpu_percent=tier[0].cpu_percent if tier else None,
-                          processes=outcomes['full'].processes if 'full' in outcomes else None)
+                          processes=outcomes['full'].processes if 'full' in outcomes else None,
+                          workers=next((o.workers for o in tier if o.workers), None))
         skipped = {n for n, o in outcomes.items() if o.reason == 'all skipped'}  # left out: a partial reuse reruns it
         covers = None if plan.entries is None else \
             {n: {'id': i, 'config': config.hashes[n]} for n, i in tids.items() if i is not None and n not in skipped}

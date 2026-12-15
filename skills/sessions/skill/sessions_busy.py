@@ -254,6 +254,46 @@ def available_ram_gb(platform: str | None = None, source: Callable[[], Any] | No
     return None
 
 
+def _headroom_source(platform: str) -> Any:
+    """The Windows struct; on Linux (/proc/meminfo text, overcommit mode: '0' when unreadable)."""
+    if platform == 'win32':
+        return _windows_status()
+    try:
+        mode = Path('/proc/sys/vm/overcommit_memory').read_text()
+    except OSError:
+        mode = '0'
+    return Path('/proc/meminfo').read_text(), mode
+
+
+def _linux_headroom(meminfo: str, mode: str) -> tuple[float | None, float | None]:
+    """MemAvailable; commit = CommitLimit - Committed_AS under strict overcommit (mode 2) only: other modes enforce
+    no commit limit, and Committed_AS past it is normal there."""
+    pairs = (line.split(':', 1) for line in meminfo.splitlines() if ':' in line)
+    kib = {key.strip(): int(parts[0]) for key, rest in pairs if (parts := rest.split()) and parts[0].isdigit()}
+    if 'MemAvailable' not in kib:
+        return None, None
+    strict = mode.strip() == '2' and 'CommitLimit' in kib and 'Committed_AS' in kib
+    commit = round((kib['CommitLimit'] - kib['Committed_AS']) / 1024 ** 2, 2) if strict else None
+    return round(kib['MemAvailable'] / 1024 ** 2, 2), commit
+
+
+def memory_headroom(platform: str | None = None,
+                    source: Callable[[], Any] | None = None) -> tuple[float | None, float | None]:
+    """(physical GiB free, commit GiB left) for `busy --json`, as the test runner reads them in process
+    (testing_budget): Windows ullAvailPhys, ullAvailPageFile; Linux _linux_headroom. (None, None) elsewhere or
+    unreadable. `platform` and `source` (_headroom_source's answer) are test seams."""
+    platform = platform or sys.platform
+    try:
+        if platform == 'win32':
+            status = (source or (lambda: _headroom_source(platform)))()
+            return (None, None) if status is None else (round(status.free / GIB, 2), round(status.page_free / GIB, 2))
+        if platform.startswith('linux'):
+            return _linux_headroom(*(source or (lambda: _headroom_source(platform)))())
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None, None
+    return None, None
+
+
 def machine_load() -> dict[str, float | None]:
     """CPU, memory and GPU percent in use; None for one this platform cannot read."""
     cpu, memory = _windows_load() if sys.platform == 'win32' else darwin_load() if sys.platform == 'darwin' else (
@@ -293,10 +333,12 @@ def run_busy(env: Mapping[str, str], as_json: bool = False,
              processes: Callable[[], list[str] | None] = running_programs,
              load: Callable[[], dict[str, float | None]] = machine_load,
              machine: Callable[[], tuple[list[Stray], int | None]] = machine_state,
-             processes_top: Callable[[], Table] = snapshot, clock: Callable[[], float] = time.monotonic) -> int:
+             processes_top: Callable[[], Table] = snapshot, clock: Callable[[], float] = time.monotonic,
+             headroom: Callable[[], tuple[float | None, float | None]] | None = None) -> int:
     """`busy`: 0 and `Free: ...` when the machine has room for costly work; MACHINE_BUSY and why when a heavy
     program runs or CPU, memory or GPU is at its limit. Names tool calls still running long (sessions_strays); those
-    never make it busy: a wrong guess there would hold every session's work until someone stopped it."""
+    never make it busy: a wrong guess there would hold every session's work until someone stopped it. --json adds
+    free memory in GiB and the limits (`busy_at`): the test runner decides from them, never from `busy`."""
     before, started = processes_top(), clock()
     running, measured, reasons = _measure(env, processes, load)
     full = [key for key in ('cpu', 'memory') if (measured.get(key) or 0) >= BUSY_AT[key]]
@@ -305,8 +347,10 @@ def run_busy(env: Mapping[str, str], as_json: bool = False,
         using = top(before, processes_top(), clock() - started, os.cpu_count() or 1, full[0])
     long_running, handles = machine()
     if as_json:
+        avail, commit = (headroom or memory_headroom)()  # read at call time: the tests' conftest stub applies
         print(json.dumps({'busy': bool(reasons), 'running': running, **{key: measured.get(key) for key in BUSY_AT},
-                          'reasons': reasons, 'top': using, 'strays': stray_json(long_running), 'handles': handles}))
+                          'reasons': reasons, 'top': using, 'strays': stray_json(long_running), 'handles': handles,
+                          'avail_gib': avail, 'commit_avail_gib': commit, 'busy_at': BUSY_AT}))
         return MACHINE_BUSY if reasons else 0
     if reasons:
         print(f'Busy: {", ".join(reasons)}. Hold costly work (a full build, a whole test suite, a render, a large '

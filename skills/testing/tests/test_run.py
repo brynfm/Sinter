@@ -643,10 +643,14 @@ def test_a_run_records_machine_cpu_and_its_spike_names_it(project, tmp_path):
     assert json.loads((project.folder / 'runs.jsonl').read_text().splitlines()[-1])['cpu_percent'] is None
 
 
+BUSY_JSON_STUB = ("import sys\nprint('{\"busy\": true, \"running\": [\"blender\"], \"busy_at\": {}}')\n"
+                  "sys.exit(75)\n")  # a heavy program runs: the one load a current sessions skill pauses for
+
+
 def test_busy_pauses_full(project, tmp_path):
     stub = tmp_path / 'claude' / 'skills' / 'sessions' / 'sessions.py'
     stub.parent.mkdir(parents=True)
-    stub.write_text("import sys\nsys.exit(75 if sys.argv[1:] == ['busy'] else 0)\n")
+    stub.write_text(BUSY_JSON_STUB)
     full = project.run('--full')
     assert full.code == 75 and 'PAUSED' in full.out, full.out
     assert project.ran() == [] and run_lines(project) == []
@@ -662,7 +666,7 @@ def test_busy_pauses_a_fallback_full_tier(project, tmp_path):
     free machine too. --plan never waits. No ref to compare with, or an unusable one, is an error."""
     stub = tmp_path / 'claude' / 'skills' / 'sessions' / 'sessions.py'
     stub.parent.mkdir(parents=True)
-    stub.write_text("import sys\nsys.exit(75 if sys.argv[1:] == ['busy'] else 0)\n")
+    stub.write_text(BUSY_JSON_STUB)
     project.repo.write('ci/f.txt', 'new\n')
     data = copy.deepcopy(project.data)
     data['full_on'] = ['ci/**']
@@ -946,19 +950,19 @@ def test_the_opt_out_keeps_normal_priority(project, tmp_path, monkeypatch):
     assert value == own_priority()  # inherited as it is: the runner itself may run below normal
 
 
-def busy_stub(tmp_path, answers):
-    """A sessions.py whose `busy` answers from `answers` in turn (0 = free, 75 = busy), the last one repeating."""
-    stub = tmp_path / 'claude' / 'skills' / 'sessions' / 'sessions.py'
-    stub.parent.mkdir(parents=True, exist_ok=True)
-    count = tmp_path / 'busy-count.txt'
-    stub.write_text("import pathlib, sys\n"
-                    "if sys.argv[1:] != ['busy']:\n"
-                    "    sys.exit(0)\n"
-                    f"count = pathlib.Path({str(count)!r})\n"
-                    "n = int(count.read_text()) if count.exists() else 0\n"
-                    "count.write_text(str(n + 1))\n"
-                    f"answers = {list(answers)!r}\n"
-                    "sys.exit(answers[min(n, len(answers) - 1)])\n")
+def busy_stub(project, answers):
+    """The busy gate answers from `answers` in turn (0 = go, 75 = pause), the last one repeating; returns the list of
+    asks. A seam, not a sessions.py: the CPU probe asks `busy --json` too, so a stub could not count the gate's asks."""
+    import testing_budget
+    asked: list = []
+
+    def gate(env, argv):
+        asked.append(list(argv))
+        busy = answers[min(len(asked), len(answers)) - 1] == 75
+        return testing_budget.Gate(pause='stub busy') if busy else testing_budget.GO
+
+    project.mp.setattr(testing, '_busy_gate', gate)
+    return asked
 
 
 def heavy(project, seconds=30):
@@ -970,7 +974,7 @@ def heavy(project, seconds=30):
 
 def test_a_heavy_targeted_run_waits_for_a_free_machine_before_each_target(project, tmp_path):
     heavy(project)
-    busy_stub(tmp_path, [0, 75])  # free for a, busy by the time b would start
+    busy_stub(project, [0, 75])  # free for a, busy by the time b would start
     project.repo.write('a/x.py', 'changed\n')
     project.repo.write('b/y.py', 'changed\n')
     result = project.run('--since', 'HEAD')
@@ -980,7 +984,7 @@ def test_a_heavy_targeted_run_waits_for_a_free_machine_before_each_target(projec
 
 def test_a_pause_keeps_the_targets_that_passed_so_a_rerun_reuses_them(project, tmp_path):
     heavy(project)
-    busy_stub(tmp_path, [0, 75, 0])
+    busy_stub(project, [0, 75, 0])
     project.repo.write('a/x.py', 'changed\n')
     project.repo.write('b/y.py', 'changed\n')
     assert project.run('--since', 'HEAD').code == 75
@@ -992,10 +996,10 @@ def test_a_pause_keeps_the_targets_that_passed_so_a_rerun_reuses_them(project, t
 
 
 def test_a_light_targeted_run_never_asks_the_machine(project, tmp_path):
-    busy_stub(tmp_path, [75])  # no budget, no history: not known to be heavy
+    asked = busy_stub(project, [75])  # no budget, no history: not known to be heavy
     project.repo.write('a/x.py', 'changed\n')
     assert project.run('--since', 'HEAD').code == 0
-    assert not (tmp_path / 'busy-count.txt').exists()
+    assert asked == []
 
 
 def test_target_runs_only_the_named_targets_whatever_changed(project):
@@ -1277,11 +1281,11 @@ def test_fresh_full_runs_every_target(project):
 
 
 def test_a_paused_full_tier_keeps_its_passed_targets_for_the_rerun(project, tmp_path):
-    busy_stub(tmp_path, [0, 75])  # free for the tier, busy before its second target
+    busy_stub(project, [0, 75])  # free for the tier, busy before its second target
     heavy(project)
     first = project.run('--full')
     assert first.code == 75 and project.ran() == ['a'], first.out
-    busy_stub(tmp_path, [0])
+    busy_stub(project, [0])
     again = project.run('--full')
     assert again.code == 0 and line_of('REUSED', 'a', again.out) and project.ran() == ['a', 'b'], again.out
 

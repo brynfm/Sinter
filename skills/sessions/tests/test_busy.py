@@ -20,11 +20,12 @@ def settings(root, programs=None, text=None):
     (root / 'settings.json').write_text(body, encoding='utf-8')
 
 
-def busy(root, running=(), load=LOW, as_json=False, tables=({}, {}), seconds=1.0):
+def busy(root, running=(), load=LOW, as_json=False, tables=({}, {}), seconds=1.0, headroom=(None, None)):
     shots, ticks = iter(tables), iter((0.0, seconds))
     return sessions.run_busy({'CLAUDE_CONFIG_DIR': str(root)}, as_json, processes=lambda: list(running),
                              load=lambda: dict(load), machine=lambda: ([], None),
-                             processes_top=lambda: next(shots, {}), clock=lambda: next(ticks, seconds))
+                             processes_top=lambda: next(shots, {}), clock=lambda: next(ticks, seconds),
+                             headroom=lambda: headroom)
 
 
 def test_a_heavy_program_running_is_busy_and_named(tmp_path, capsys):
@@ -67,10 +68,21 @@ def test_unreadable_settings_or_load_unknown_still_answer(tmp_path, capsys):
 
 def test_json_says_why(tmp_path, capsys):
     settings(tmp_path, 'blender')
-    assert busy(tmp_path, running=['blender'], load={'cpu': 91.0, 'memory': 40.0, 'gpu': None}, as_json=True) == 75
+    assert busy(tmp_path, running=['blender'], load={'cpu': 91.0, 'memory': 40.0, 'gpu': None}, as_json=True,
+                headroom=(6.5, 12.0)) == 75
     assert json.loads(capsys.readouterr().out) == {
         'busy': True, 'running': ['blender'], 'cpu': 91.0, 'memory': 40.0, 'gpu': None,
-        'reasons': ['blender runs', 'CPU at 91%'], 'top': [], 'strays': [], 'handles': None}
+        'reasons': ['blender runs', 'CPU at 91%'], 'top': [], 'strays': [], 'handles': None,
+        'avail_gib': 6.5, 'commit_avail_gib': 12.0, 'busy_at': sessions_busy.BUSY_AT}
+
+
+def test_json_memory_unknown_is_null_and_the_exit_is_unchanged(tmp_path, capsys):
+    # the test runner decides on GiB from these; every other caller keeps the exit as before
+    settings(tmp_path)
+    assert busy(tmp_path, load={'cpu': 10.0, 'memory': 96.0, 'gpu': None}, as_json=True) == 75
+    found = json.loads(capsys.readouterr().out)
+    assert found['avail_gib'] is None and found['commit_avail_gib'] is None and found['busy'] is True
+    assert busy(tmp_path, load=LOW, headroom=(1.0, 1.0)) == 0  # GiB never make it busy
 
 
 def test_this_machine_reads_its_own_load_and_processes():
@@ -203,6 +215,22 @@ def test_available_ram_windows_uses_commit():
 
 
 @pytest.mark.real_machine_readers
+def test_memory_headroom_windows_is_available_physical_and_page_file():
+    status = type('Status', (), {'free': 6 * 1024 ** 3, 'page_free': 12 * 1024 ** 3})()
+    assert sessions_busy.memory_headroom(platform='win32', source=lambda: status) == (6.0, 12.0)
+    assert sessions_busy.memory_headroom(platform='win32', source=lambda: None) == (None, None)
+
+
+@pytest.mark.real_machine_readers
+def test_memory_headroom_linux_commit_counts_under_strict_overcommit_only():
+    text = 'MemAvailable: 8388608 kB\nCommitLimit: 20971520 kB\nCommitted_AS: 16777216 kB\n'
+    assert sessions_busy.memory_headroom(platform='linux', source=lambda: (text, '2\n')) == (8.0, 4.0)
+    assert sessions_busy.memory_headroom(platform='linux', source=lambda: (text, '0\n')) == (8.0, None)
+    assert sessions_busy.memory_headroom(platform='linux', source=lambda: ('x', '2')) == (None, None)
+    assert sessions_busy.memory_headroom(platform='darwin', source=lambda: 'x') == (None, None)
+
+
+@pytest.mark.real_machine_readers
 def test_available_ram_macos_vm_stat_free_plus_inactive():
     text = ('Mach Virtual Memory Statistics: (page size of 16384 bytes)\n'
             'Pages free:                               65536.\n'
@@ -221,7 +249,8 @@ def test_available_ram_unreadable_source_is_none():
 
 
 def test_the_stubs_refuse_the_real_readers_by_default():
-    for reader in (sessions_busy.free_vram_gb, sessions_busy.available_ram_gb, sessions_busy.gpu_cards):
+    for reader in (sessions_busy.free_vram_gb, sessions_busy.available_ram_gb, sessions_busy.gpu_cards,
+                   sessions_busy.memory_headroom):
         with pytest.raises(AssertionError, match='test touched the real'):
             reader()
 
