@@ -817,6 +817,19 @@ def test_protected_path_refused(repo, path):
     assert path in text and '--protected-ok' in text
 
 
+def test_replace_ref_does_not_hide_a_protected_path(repo):
+    """j581 (j554 final review F4): refs/replace/<X> -> a stand-in changing only tools/alpha.py. git diff/log read the
+    stand-in, merge and push carry X: run_git reads real objects, so X's hooks/x is refused and main stays put."""
+    stand_in = pi_commit(repo, 'tools/alpha.py', 'pi', 'pi work')
+    git_ok(repo.tree, 'reset', '-q', '--hard', repo.start)
+    sha = pi_commit(repo, 'hooks/x', 'pi', 'pi work')
+    git_ok(repo.main, 'replace', sha, stand_in)
+    before = head_of(repo.main)
+    text = refused(repo, sha)
+    assert 'hooks/x' in text and '--protected-ok' in text and 'tools/alpha.py' not in text
+    assert head_of(repo.main) == before
+
+
 def test_main_rename_into_protected_refused(repo):
     """Review I1: main moved x/foo.py to hooks/foo.py after the fork, the Pi branch edits x/foo.py. The branch side
     shows only x/foo.py; the rebase follows the rename, so the landed range changes hooks/foo.py: refused naming it

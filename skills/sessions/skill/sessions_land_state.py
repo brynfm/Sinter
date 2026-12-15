@@ -101,10 +101,12 @@ def run_git(folder: Path, *args: str, mutating: bool = False,
             data: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
     """git in `folder`, output as bytes; the land modules start git only here. A read is killed after GIT_SECONDS; a
     mutating run (rebase, its abort, merge) has no timeout (killed mid-way it leaves the tree half done) and auto gc
-    off. stdin closed unless `data`: Git for Windows asks y/n on a held file only when it can read an answer."""
+    off. stdin closed unless `data`: Git for Windows asks y/n on a held file only when it can read an answer. Replace
+    refs off (j581): diff/log/merge-base would read a refs/replace stand-in while merge and push carry real objects."""
     command = ['git', '-c', 'gc.auto=0', *args] if mutating else ['git', *args]
+    env = {**os.environ, 'GIT_NO_REPLACE_OBJECTS': '1'}
     try:
-        return subprocess.run(command, cwd=folder, capture_output=True, input=data,
+        return subprocess.run(command, cwd=folder, capture_output=True, input=data, env=env,
                               stdin=None if data is not None else subprocess.DEVNULL,
                               timeout=None if mutating else GIT_SECONDS,
                               creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
