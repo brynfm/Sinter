@@ -125,7 +125,8 @@ def lane_repo(tmp_path, monkeypatch, agents=('a1', 'a2')):
     template = tmp_path / 'lane-template'
     _write(template / 'HEAD', 'ref: refs/heads/main' + NL)
     _write(template / 'config', NL.join(['[user]', 'name = Lane Tester', 'email = lane.tester@example.invalid',
-                                         '[commit]', 'gpgsign = false', '']))
+                                         '[commit]', 'gpgsign = false',
+                                         '[core]', 'longpaths = true', '']))  # Windows: a deep temp folder passes 260 characters
     main = project(tmp_path, 'Main', set_up=False)
     git_ok(main, 'init', '-q', '--template=' + str(template))
     monkeypatch.chdir(main)
