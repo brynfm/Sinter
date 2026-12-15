@@ -15,10 +15,11 @@ import sessions_coordination
 import sessions_nesting
 import sessions_open
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew, jsonl, me,
-                     project, put_file, title, write_transcript)
+                     project, put_file, title, write_record, write_transcript)
 from test_board import board, holding_setting
 from test_check import checked_session
 from test_ask_for import ask
+from test_ask_remote import DAY, GRANT, PIPE, QUESTION, STARTS, ask as own_ask, relay, switch
 from test_for_owner import GUNS, TERRAIN, closed_owner, drop, job, made, notices, scene
 from test_park import REASON, name_ships, park, setting as park_setting
 from test_plan_advance import advance, plan, role, send, setting as plan_setting
@@ -407,3 +408,35 @@ def test_retitle_notice_undo_carries_no_title(tmp_path, capsys, job_title):
     undo = command_part(notice)
     assert undo == f'sessions.py job j{number} --for-owner --title <the old title above> --why "<line>".'
     assert_clean([undo], job_title)
+
+
+# -- handover: a relay's parked place-back line and ask --for's --at-pc refusal (re-review R1-3) ---------------------
+
+@pytest.mark.parametrize('name', TITLES)
+def test_relay_to_a_parked_session_names_it_by_key_in_its_park_command(tmp_path, capsys, name):
+    crew(tmp_path)
+    write_record(tmp_path, 100, SID_A, messagingSocketPath=PIPE)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY, grants={SID_A: GRANT}, parks={SID_A: {
+        'by': 'coordinator', 'since': '2026-10-06T19:30:00Z', 'until': None, 'reason': 'waits for review'}})
+    write_transcript(tmp_path, SID_A, jsonl(title(SID_A, name)))
+    put_file(tmp_path, SID_A, 'Guns.', starts=STARTS, name=name)
+    switch(tmp_path, 'on')
+    own_ask(tmp_path, why=QUESTION)
+    capsys.readouterr()
+    assert relay(tmp_path, 'a1', session=SID_A[:13]) == 0
+    text = capsys.readouterr().out
+    assert f'`park {SID_A[:8]} --off`' in text and 'No place given back' in text, text
+    assert_clean(list(command_spans(text)), name)
+
+
+@pytest.mark.parametrize('name', TITLES)
+def test_at_pc_refusal_names_the_session_by_key(tmp_path, name):
+    named_crew(tmp_path, SID_A)
+    write_transcript(tmp_path, SID_A, jsonl(title(SID_A, name)))
+    put_file(tmp_path, SID_A, 'Named.', name=name)
+    assert own_ask(tmp_path, why=QUESTION) == 0
+    text = refused(lambda: sessions.run_ask(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, None, QUESTION, None,
+                                            state_of=alive, for_session=SID_A[:13], at_pc=''))  # '': the flag on a new ask
+    assert text.endswith(f'sessions.py ask --for {SID_A[:8]} --at-pc a1.'), text
+    assert_clean(list(command_spans(text)), name)
