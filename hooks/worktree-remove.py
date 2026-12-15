@@ -158,6 +158,7 @@ def remove(path: str) -> str:
 
 
 def main() -> int:
+    os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')  # a bare `git` never runs one from the cwd
     try:
         payload = json.loads(sys.stdin.buffer.read().decode('utf-8-sig') or '{}')
         if not isinstance(payload, dict):
