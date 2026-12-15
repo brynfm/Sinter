@@ -452,3 +452,14 @@ def test_every_batch_has_a_key():
 def test_is_glob_public():
     assert sessions_lanes.is_glob('tools/*.py') and sessions_lanes.is_glob('a?.md')
     assert not sessions_lanes.is_glob('tools/alpha.py')
+
+
+def test_b4_tracked_root_file_is_a_sound_span():
+    # j500 A1: a tracked file at the repo root names itself; an untracked bare name still asks for its folder.
+    tracked = TRACKED | {'catalog.py'}
+    text = plan(task('1', [('Modify', 'tools/alpha.py'), ('Modify', 'catalog.py')]), beta())
+    assert check(text, tracked=tracked) == {1: []}
+    text = plan(task('1', [('Modify', 'tools/alpha.py'), ('Modify', 'catalg.py')]), beta())
+    number = line_of(text, 'catalg.py')
+    assert only(check(text, tracked=tracked)) == [f"Batch 1: Task 1's Modify {code('catalg.py')} (line {number}) has "
+                                                  f"no folder; name it from the repo root."]

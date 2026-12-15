@@ -624,7 +624,7 @@ def _span_fault(span: FileSpan, tracked: set[str], files: set[str], folders: set
         return ' starts with /; name it from the repo root.'
     if '..' in path.split('/'):
         return ' holds a .. segment; name it from the repo root.'
-    if '/' not in path:
+    if '/' not in path and _fold(path) not in files:  # a tracked root file names itself (j500 A1)
         return ' has no folder; name it from the repo root.'
     if path in ignored:
         return ' is ignored by git.'
