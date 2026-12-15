@@ -394,7 +394,8 @@ def test_two_mode_flags_exit_2():
 @pytest.mark.parametrize('words', [[], ['--open', 'plan.md'], ['--status', 'plan.md'], ['plan.md', '1', '1=a1'],
                                    ['--open', 'plan.md', '1', '--given-up', '1'], ['--open', 'plan.md', 'x'],
                                    ['--open', 'plan.md', '0'], ['--agents', 'plan.md', '1'],
-                                   ['--snapshot', 'plan.md', '1', '1=a1'], ['--status', '--given-up', '1']])
+                                   ['--snapshot', 'plan.md', '1', '1=a1'], ['--status', '--given-up', '1'],
+                                   ['--open', 'plan.md', '1', '--tests', 'on'], ['--status', '--tests', 'off']])
 def test_usage_exit_2(repo, capsys, words):
     state = main_state(repo)
     assert land(repo, *words) == 2
@@ -408,12 +409,13 @@ def test_usage_lists_the_eight_forms():
     assert sessions.LAND_USAGE.split(NL) == [
         'Usage: sessions.py land --open <plan.md> <n>',
         '       sessions.py land --agents <plan.md> <n> <task id>=<agent id> ...',
-        '       sessions.py land <plan.md> <task id>',
+        '       sessions.py land <plan.md> <task id> [--tests on|off]',
         '       sessions.py land --accept <plan.md> <n>',
         '       sessions.py land --close <plan.md> <n> [--given-up <task id>]...',
         '       sessions.py land --snapshot <plan.md> <n>',
         '       sessions.py land --status',
-        '       sessions.py land --branch <pi/role|j<N>|worktree-agent-id> --commit <sha> [--protected-ok] [--ok d<N>]']  # j353 T6
+        '       sessions.py land --branch <pi/role|j<N>|worktree-agent-id> --commit <sha> [--protected-ok] [--ok d<N>] '
+        '[--tests on|off]']
 
 
 def test_mutating_commands_hold_the_lock(repo, capsys):

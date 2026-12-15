@@ -202,6 +202,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_export             export --json: projects and jobs as one versioned object for outside readers (j199)
     sessions_lanes              batch: parses a plan's batch marks, task Files and Produces for `sessions.py batch` (j207)
     sessions_batch              batch: the command; its pass lines, run-and-land steps, --lane-paths (j207)
+    sessions_land_tests         land: the test run's setting (--tests on|off, its default and reason)
     sessions_land_state         land: git runner, main tree, batch record, landing lock, lane trees (j208)
     sessions_land_run           land: one lane landed: recovery, main, rebase, owned, names, tests, merge (j208)
     sessions_land               land: the command; --open, --agents, --accept, --close, --status, --snapshot (j208)
@@ -364,6 +365,7 @@ import sessions_rename_names
 import sessions_export
 import sessions_lanes
 import sessions_batch
+import sessions_land_tests
 import sessions_land_state
 import sessions_land_run
 import sessions_land
@@ -1424,7 +1426,7 @@ _PARTS = (outside_hook_process, sessions_base, sessions_process_chain, sessions_
           sessions_merge_proof, sessions_merge_suggest, sessions_board_outside, sessions_progress,
           sessions_board_jobs, sessions_board_activity, sessions_board_views, sessions_board_text,
           sessions_board, sessions_here, sessions_reach, sessions_publish, sessions_decline, sessions_ready, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_check, sessions_worktrees,
-          sessions_rename, sessions_rename_names, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,
+          sessions_rename, sessions_rename_names, sessions_export, sessions_lanes, sessions_batch, sessions_land_tests, sessions_land_state, sessions_land_run, sessions_land,
           sessions_merge, sessions_merge_fold, sessions_merge_check, sessions_merge_text, sessions_merge_apply,
           sessions_pi_state, sessions_pi_identity, sessions_pi_models, sessions_pi_job, sessions_pi_runner, sessions_pi_clone, sessions_room, sessions_outside_takeover, sessions_pi_session, sessions_pi_land, sessions_land_branch, sessions_push_main, sessions_pi_tree, sessions_pi_board, sessions_pi, sessions_worktrees_pi,
           sessions_pi_server_stop, sessions_pi_lease, sessions_pi_billing)

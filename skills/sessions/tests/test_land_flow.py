@@ -42,9 +42,9 @@ def test_two_lanes_land_through_the_gate(tmp_path, monkeypatch):
     edit(repo.lanes['a2'], 'tools/beta.py', 'beta = 2' + NL)
     tip_two = commit(repo.lanes['a2'], 'beta work')
     assert land(repo, '--agents', 'plan.md', '1', '1=a1', '2=a2') == 0
-    assert land(repo, 'plan.md', '1') == 0
+    assert land(repo, 'plan.md', '1', '--tests', 'on') == 0
     head_after_one = git_ok(repo.main, 'rev-parse', 'HEAD')
-    assert land(repo, 'plan.md', '2') == 0
+    assert land(repo, 'plan.md', '2', '--tests', 'on') == 0
     assert land(repo, '--close', 'plan.md', '1') == 0
 
     subjects = git_ok(repo.main, 'log', '--format=%s', repo.base + '..HEAD').splitlines()
