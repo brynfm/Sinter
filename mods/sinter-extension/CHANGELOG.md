@@ -7,6 +7,8 @@ Versions 1.2.0 to 1.10.0 were written up afterwards from the commit history, so 
 
 ## Unreleased
 
+## 1.12.1 (2026-12-15)
+
 ### Fixed
 
 - The Workspace and New Project look for Python 3.13 or later from python.org in the per-user installer folder
