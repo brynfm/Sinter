@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from testing_queue import CALL_LIMIT_SECONDS, HELD_ERRNOS, POLL_SECONDS, RESERVE_S, Queue, Ticket
+from testing_queue import CALL_LIMIT_SECONDS, HELD_ERRNOS, POLL_SECONDS, RESERVE_S, SECOND_NS, Queue, Ticket
 
 WAIT_SECONDS = 300          # longest wait for the turn; then PAUSED (exit 75), as for a busy machine
 CALL_MARGIN_SECONDS = 30    # CALL_LIMIT_SECONDS less this: room for the wait and the run in one tool call
@@ -153,6 +153,29 @@ def held(env: Mapping[str, str]) -> bool:
         return not _lock_free(folder(env))
     except RuntimeError:  # no home folder
         return False
+
+
+def nested(env: Mapping[str, str]) -> bool:
+    """A run started by the turn's holder: it takes no ticket and drops none."""
+    try:
+        return _nested(env, folder(env))
+    except RuntimeError:  # no home folder
+        return False
+
+
+def plan_notes(env: Mapping[str, str]) -> list[str]:
+    """--plan's turn lines, read only: turn.lock held; tickets blocking by their written time (never a lock probe)."""
+    notes = ['test turn held by another run: a heavy run would wait for it'] if held(env) else []
+    try:
+        queue = Queue(folder(env))
+        now = queue.now_ns()
+        waiting = sum(now - ticket.touched_ns < RESERVE_S * SECOND_NS for ticket in queue.listing())
+    except RuntimeError:  # no home folder
+        waiting = 0
+    if waiting:
+        runs = 'run' if waiting == 1 else 'runs'
+        notes.append(f'{waiting} {runs} queued for the test turn: a heavy run would wait behind them')
+    return notes
 
 
 def _nested(env: Mapping[str, str], where: Path) -> bool:
@@ -296,7 +319,9 @@ class Turn:
                 os.remove(self.taken_ticket)
             self.taken_ticket = None
         if self.descriptor is not None:
-            os.close(self.descriptor)  # closing frees the lock
+            with suppress(OSError):
+                _unlock(self.descriptor)  # Windows frees a closed handle's lock only when it gets to it
+            os.close(self.descriptor)
             self.descriptor = None
         self.drop_reservation()  # a run that returned before asking for the turn leaves no orphan
 

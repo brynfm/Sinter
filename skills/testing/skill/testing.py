@@ -1635,7 +1635,8 @@ def _turn_or_holder(turn: testing_turn.Turn, config: Config, root: Path, records
 def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
     report = _Report(args.json)
     root = repo_root(Path.cwd()) or Path.cwd()  # no git: the folder itself (full tier, no reuse)
-    turn.key = '' if args.plan else testing_turn.worktree_key(root)  # per worktree: a retry adopts its reservation
+    keyed = not args.plan and not testing_turn.nested(os.environ)  # a nested run bypasses the queue
+    turn.key = testing_turn.worktree_key(root) if keyed else ''  # per worktree: a retry adopts its reservation
     try:
         config = load_config(root)
     except ConfigError as err:
@@ -1740,8 +1741,8 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
         else:
             each = [_expected(records, unit) for unit in to_run if unit not in cannot]
             total = None if None in each else sum(e or 0.0 for e in each)
-        if testing_turn.held(os.environ):
-            report.say('test turn held by another run: a heavy run would wait for it')
+        for note in testing_turn.plan_notes(os.environ):
+            report.say(note)
         report.say(f'plan: nothing run or recorded; expected {_seconds_text(total).replace("?", "unknown")}')
         return report.finish(0)
 

@@ -252,15 +252,27 @@ def test_a_future_touched_ns_in_the_json_reads_as_expired(tmp_path):
     assert not far.exists() and near.exists()
 
 
-def test_a_future_named_empty_ticket_keeps_its_place(tmp_path):
-    ahead = NOW + 3600 * SECOND  # a new ticket named newest + 1 after a clock step back, its JSON not written yet
-    empty = write_ticket(tmp_path, ahead, 'cc', '')
+def test_a_future_named_unreadable_ticket_reads_as_expired(tmp_path):
+    ahead = NOW + 3600 * SECOND  # named after a clock step back; its creator died before writing the JSON
+    near = NOW + POLL_SECONDS * SECOND
+    empty, fresh = write_ticket(tmp_path, ahead, 'cc', ''), write_ticket(tmp_path, near, 'dd', '')
     waiting = queue(tmp_path)
-    seen, = waiting.listing()
-    assert (seen.created_ns, seen.touched_ns) == (ahead, NOW)  # order keeps the name's time; the touch reads as now
-    assert waiting.blocking(seen, NOW)
-    waiting.clean(NOW)
-    assert empty.exists()
+    young, seen = waiting.listing()
+    assert (young.created_ns, young.touched_ns, seen.created_ns, seen.touched_ns) == (near, near, ahead, 0)
+    assert not waiting.blocking(seen, NOW) and waiting.blocking(young, NOW)  # the name time, as a stored one
+    waiting.clean(NOW)  # expired and lockable: litter, not a block until the clock passes its name
+    assert not empty.exists() and fresh.exists()
+
+
+def test_drop_reservation_never_waits_on_a_present_ticket(tmp_path):
+    present = queue(tmp_path).join('k', 30.0)  # another session of the same worktree, waiting
+    reserved = reservation(tmp_path, key='k', created_ns=present.created_ns + 1)
+    naps = []
+    queue(tmp_path, naps=naps).drop_reservation('k')
+    assert naps == [] and not reserved.exists() and present.path.exists()
+    queue(tmp_path, naps=naps).drop_reservation('k')  # only the present one left: one try, no retry
+    assert naps == [] and present.path.exists()
+    close(present)
 
 
 def test_join_deletes_a_litter_ticket_of_its_key_instead_of_adopting_it(tmp_path):

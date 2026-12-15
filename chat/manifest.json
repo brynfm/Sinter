@@ -730,7 +730,7 @@
       "variant": "chat/skills/testing/SKILL.md",
       "variant_of": "skills/testing/skill/SKILL.md",
       "pins": {
-        "skills/testing/skill/SKILL.md": "ed6fb81261ebc52769cae4bf864309a3b5f8f5ed94b549eaa53d8d80e434a790",
+        "skills/testing/skill/SKILL.md": "891ed213f3dc545e5dca6b55218b62ded445d6da4ebd81a785a8821cf2ef28fc",
         "skills/testing/skill/adopt.md": "a122fb1bca9d433a91722abfdeeeeff5c21a45025105d649360bdd08a2e5cab9"
       },
       "files": [

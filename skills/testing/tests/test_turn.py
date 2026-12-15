@@ -755,3 +755,36 @@ def test_turn_wait_from_a_project_keys_its_ticket_by_the_worktree(project, tmp_p
     assert result.code == 0 and 'run now' in result.out, result.out + result.err
     [kept] = Queue(tmp_path / 'queue').listing()
     assert kept.key == key_of(project.repo.path) == testing_turn.worktree_key(project.repo.path)
+
+
+def test_a_nested_run_leaves_its_worktrees_reservation(project, tmp_path, monkeypatch):
+    where, key = tmp_path / 'queue', key_of(project.repo.path)
+    reserve(where, key)
+    first = holding(where)
+    monkeypatch.setenv('SINTER_TEST_TURN', first.token)  # started by the holder's target
+    try:
+        project.repo.write('a/x.py', 'changed\n')
+        assert project.run('--target', 'a').code == 0  # light
+        assert project.run('--files', 'docs/x.md').code == 0  # returns early
+    finally:
+        first.release()
+    assert [ticket.key for ticket in Queue(where).listing()] == [key]
+
+
+def test_plan_names_the_runs_queued_for_the_turn(project, tmp_path):
+    reserve(tmp_path / 'queue', 'another worktree')
+    project.repo.write('a/x.py', 'changed\n')
+    [before] = Queue(tmp_path / 'queue').listing()
+    result = project.run('--target', 'a', '--plan')
+    assert result.code == 0 and '1 run queued for the test turn' in result.out, result.out
+    [after] = Queue(tmp_path / 'queue').listing()
+    assert after.touched_ns == before.touched_ns  # read only
+
+
+def test_release_unlocks_before_closing(tmp_path, monkeypatch):
+    calls, real = [], testing_turn._unlock
+    monkeypatch.setattr(testing_turn, '_unlock', lambda descriptor: (calls.append(descriptor), real(descriptor)))
+    turn = take(tmp_path)[0]
+    descriptor = turn.descriptor
+    turn.release()
+    assert calls == [descriptor] and turn.descriptor is None

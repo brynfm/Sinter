@@ -138,7 +138,8 @@ def _read_path(path: Path) -> bytes:
 def _fields(data: bytes, created_ns: int, now: int) -> tuple[str, int, float]:
     """key, touched_ns, expected_s. A touched_ns written later than now + POLL_SECONDS reads as 0, expired: a clock
     stepped back must not stall the queue. What cannot be read (a write in progress, a partial file) keeps the
-    place: touched_ns = the name's created_ns, read as now when later (new names can lie ahead of such a clock)."""
+    place: touched_ns = the name's created_ns, under the same rule (a name ahead of such a clock blocks nobody and is
+    litter once lockable: a creator dead before its first write never stalls the queue)."""
     ahead = now + POLL_SECONDS * SECOND_NS
     try:
         found = json.loads(data.decode('utf-8'))
@@ -151,7 +152,7 @@ def _fields(data: bytes, created_ns: int, now: int) -> tuple[str, int, float]:
     if isinstance(touched, int) and not isinstance(touched, bool):
         touched_ns = 0 if touched > ahead else touched
     else:
-        touched_ns = now if created_ns > ahead else created_ns
+        touched_ns = 0 if created_ns > ahead else created_ns
     return (key if isinstance(key, str) else ''), touched_ns, expected_s
 
 
@@ -294,9 +295,10 @@ class Queue:
             self._delete_held(descriptor, own.path, DELETE_RETRY_S)
 
     def drop_reservation(self, key: str) -> None:
-        """A run of `key` that takes no ticket deletes the reservation that key left: no orphan."""
+        """A run of `key` that takes no ticket deletes the reservation that key left: no orphan. One try, no wait: a
+        present ticket is no reservation, and one hidden by a reader's probe lapses on its own."""
         try:
-            adopted = self._adopt(self.listing(), key)
+            adopted = self._adopt(self.listing(), key, retry_s=0.0)
         except OSError:
             return
         if adopted is not None:
@@ -327,7 +329,7 @@ class Queue:
         others = [ticket for ticket in self.listing() if _order(ticket) != _order(own)]
         return sorted([*others, own], key=_order)
 
-    def _adopt(self, listed: list[Ticket], key: str) -> Ticket | None:
+    def _adopt(self, listed: list[Ticket], key: str, retry_s: float = ADOPT_RETRY_S) -> Ticket | None:
         """Locks the oldest absent ticket of `key`, retrying over readers' brief probes for up to ADOPT_RETRY_S.
         Litter met under the lock is deleted, never adopted: its place has lapsed."""
         mine = [ticket for ticket in listed if key and ticket.key == key]
@@ -352,7 +354,7 @@ class Queue:
                     _release(descriptor)
             return None if mine else False  # False: nothing left to wait for
 
-        return (self._retried(attempt, ADOPT_RETRY_S) or None) if mine else None
+        return (self._retried(attempt, retry_s) or None) if mine else None
 
     def _recreate(self, own: Ticket) -> None:
         if own.fd is not None:
