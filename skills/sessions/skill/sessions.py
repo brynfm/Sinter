@@ -40,7 +40,7 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py seen <session | all>                  mark it seen now: the board's `finished, not seen` ends (j209)
     sessions.py batch <plan.md>                       prove a plan's `Batch:` mark (tasks run at once), print the steps (j207)
     sessions.py land --open <plan.md> <n> | land --agents <plan.md> <n> <task id>=<agent id> ...  a batch's lanes (j208)
-    sessions.py land <plan.md> <task id>              land one lane on main: rebase, test, merge (j208)
+    sessions.py land <plan.md> <task id> [--tests on|off]  one lane on main: rebase, tests only when --tests on, merge
     sessions.py push-main [--protected-ok d<N>] [--dry-run]  the coordinator: main to origin, fast-forward only (j554)
     sessions.py merge --suggest                       merge candidates for the coordinator: busy pairs, idle sessions
     sessions.py land (--accept | --snapshot | --close [--given-up <task id>]...) <plan.md> <n> | land --status
