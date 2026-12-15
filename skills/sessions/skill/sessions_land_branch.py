@@ -2,9 +2,9 @@
 session's branch, or a worktree session's own, up to one commit landed on main from a temporary landing tree, under the
 batch landing lock; the branch and its live tree never touched. Per-branch record
 <git common dir>/sinter-land/<pi-role|wt-name>.json: `landed` branch-side shas, `pending`
-landing written ahead of the merge. land_lane's steps reused (sessions_land_run): rebase, private-name scan, tests;
-batch snapshot and owned files skipped (no batch: refused while one is open). Part of sessions.py, one module per area
-(j203)."""
+landing written ahead of the merge. land_lane's steps reused (sessions_land_run): rebase, private-name scan, tests
+(when on); batch snapshot and owned files skipped (no batch: refused while one is open). Part of sessions.py, one
+module per area (j203)."""
 
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ from sessions_land_run import (Prepared, Runner, Wording, _dirty, _git_line, _li
                                _tested, _tip, land_power, read_names, run_tests)
 from sessions_land_state import (NL, LandError, _discard, _retried, _text, common_dir, land_lock, read_record, run_git,
                                  write_whole)
+from sessions_land_tests import TESTS_OFF_TEXT, landing_tests_on, tests_shown
 from sessions_outside import PI_BRANCH
 from sessions_outside_rows import PI_HARNESS
 from sessions_pi_clone import MAX_TREE_MB, MIN_FREE_GB  # join's tree's values (sessions_pi_session)
@@ -104,10 +105,11 @@ def landing_tree_path(common: Path, role: str, kind: str = 'pi') -> Path:
 
 
 def land_branch(main: Path, branch: str, commit: str, env: Mapping[str, str], now: datetime, protected_ok: bool,
-                runner: Runner | None = None, ok: str | None = None) -> list[str]:
+                runner: Runner | None = None, ok: str | None = None, tests: str | None = None) -> list[str]:
     """The lines to print; each refusal one LandError (sessions_land's exit table), and a refusal changes nothing (dev
     note 4). The lock held for the whole landing; the landing written ahead as `pending` before the merge, so a rerun
-    after a kill finishes it once. runner None -> run_tests (patch_all reaches this module's name)."""
+    after a kill finishes it once. runner None -> run_tests (patch_all reaches this module's name). tests: the
+    `--tests` word (sessions_land_tests)."""
     if not HEX_COMMIT.fullmatch(commit):
         raise LandError(2, BAD_COMMIT.format(commit=sanitize(commit)))
     kind, role = _slot(main, branch)
@@ -134,7 +136,7 @@ def land_branch(main: Path, branch: str, commit: str, env: Mapping[str, str], no
             existed = True
         try:
             lines = _landed(main, common, (kind, role), branch, commit, (target, head), record, existed, env, now,
-                            (protected_ok, ok), run_tests if runner is None else runner)
+                            (protected_ok, ok), (run_tests if runner is None else runner, tests))
         except LandError as error:  # review M5: the finished landing's line never lost
             if finished is None:
                 raise
@@ -144,12 +146,14 @@ def land_branch(main: Path, branch: str, commit: str, env: Mapping[str, str], no
 
 def _landed(main: Path, common: Path, slot: tuple[str, str], branch: str, commit: str, at: tuple[str, str],
             record: BranchRecord, existed: bool, env: Mapping[str, str], now: datetime,
-            allow: tuple[bool, str | None], runner: Runner) -> list[str]:
+            allow: tuple[bool, str | None], testing: tuple[Runner, str | None]) -> list[str]:
     """The checks before any tree (landed already, on main, protected paths, private names), then the landing tree:
-    rebase, tests, pending written, merge. The tree removed after, whatever happened."""
+    rebase, tests (when the setting is on), pending written, merge. The tree removed after, whatever happened."""
     target, head = at
     kind, role = slot
     protected_ok, ok = allow
+    runner, choice = testing
+    on, reason = landing_tests_on(branch, choice)
     path = branch_record_path(common, role, kind)
     if landed_through(main, record.landed, commit):
         raise LandError(1, ALREADY.format(commit=commit, branch=branch, path=path))  # ruling 3
@@ -181,8 +185,10 @@ def _landed(main: Path, common: Path, slot: tuple[str, str], branch: str, commit
         if kind == 'wt' and paths:
             allowed = {'sha': commit, 'ok': worktree.checked_ok(main, env, ok, branch, commit), 'paths': paths}
         prepared = Prepared(head, commit, tip, tree.resolve(), notes)
-        tests = _tested(common / RECORD_FOLDER / OUTPUT.format(kind=kind, role=role), branch, None, prepared, env, runner,
-                        wording)
+        tests = TESTS_OFF_TEXT  # off: TREE_CHANGED's checks skipped with the run
+        if on:
+            output = common / RECORD_FOLDER / OUTPUT.format(kind=kind, role=role)
+            tests = tests_shown(_tested(output, branch, None, prepared, env, runner, wording), choice, reason)
         moved = _main_at(main)
         if moved != at:
             raise LandError(1, MAIN_MOVED.format(head=head, now=moved[1]))

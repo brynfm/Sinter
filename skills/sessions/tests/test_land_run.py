@@ -13,6 +13,7 @@ import pytest
 import sessions
 import sessions_land_run as land_run
 import sessions_land_state as land_state
+import sessions_land_tests as land_tests
 from helpers import NOW, git, patch_all
 from land_helpers import NL, commit, edit, land, lane_repo, land_stays_in_tmp, main_state, plant_lock
 from sessions_base import process_creation_time
@@ -98,8 +99,8 @@ def never(tree, since, output, env):
     raise AssertionError('the runner ran')
 
 
-def landed(repo, task='1', runner=passing):
-    return land_run.land_lane(repo.main.resolve(), plan(repo), task, repo.env, NOW, runner)
+def landed(repo, task='1', runner=passing, tests='on'):
+    return land_run.land_lane(repo.main.resolve(), plan(repo), task, repo.env, NOW, runner, tests=tests)
 
 
 def refused(repo, code=1, task='1', runner=passing):
@@ -606,7 +607,7 @@ def test_cli_land_task_lands(repo, capsys, monkeypatch):
     opened(repo, capsys)
     old = lane_commit(repo)
     patch_all(monkeypatch, 'run_tests', lambda tree, since, output, env: (0, 'total 2 passed'))
-    assert land(repo, 'plan.md', '1') == 0
+    assert land(repo, 'plan.md', '1', '--tests', 'on') == 0
     assert said(capsys).splitlines()[-1] == line('1', repo.base, old, old, 'total 2 passed')
     assert head_of(repo) == old
 
@@ -629,6 +630,41 @@ def test_skip_note_printed_before_landing_line(repo, capsys, monkeypatch, listed
     opened(repo, capsys)
     old = lane_commit(repo)
     patch_all(monkeypatch, 'run_tests', passing)
-    assert land(repo, 'plan.md', '1') == 0
+    assert land(repo, 'plan.md', '1', '--tests', 'on') == 0
     landing = line('1', repo.base, old, old)
     assert said(capsys) == (landing + NL if listed else land_run.SKIP_NOTE + NL + landing + NL)
+
+
+# -- the test run's setting ---------------------------------------------------------------------------
+
+OFF_LINE = 'tests: off at landing (push batch runs the full tier)'
+
+
+@pytest.mark.parametrize('branch, choice, expected', [
+    ('worktree-agent-a1', 'on', (True, 'set by --tests')),
+    ('pi/builder', 'off', (False, 'set by --tests')),
+    ('pi/builder', None, (True, 'outside-written code')),
+    ('j7', None, (False, 'build stage')),
+    ('worktree-agent-a1', None, (False, 'build stage')),
+    ('main-pi/x', None, (False, 'build stage')),
+])
+def test_landing_tests_on_order(branch, choice, expected):
+    assert land_tests.landing_tests_on(branch, choice) == expected
+
+
+def test_default_off_on_a_lane_skips_the_run(repo, capsys, monkeypatch):
+    opened(repo, capsys)
+    old = lane_commit(repo)
+    patch_all(monkeypatch, 'run_tests', never)
+    assert land(repo, 'plan.md', '1') == 0
+    last = said(capsys).splitlines()[-1]
+    assert last == f'Task 1: landed {repo.base}..{old}; rebased {old} -> {old}; ' + OFF_LINE
+    assert lane_of(repo).landings[-1].tests == 'off' and head_of(repo) == old
+
+
+def test_off_landing_rerun_prints_the_same_line(repo, capsys):
+    opened(repo, capsys)
+    lane_commit(repo)
+    first = landed(repo, runner=never, tests=None)
+    assert first[-1].endswith(OFF_LINE)
+    assert landed(repo, runner=never, tests=None) == [first[-1]]

@@ -152,7 +152,9 @@ def test_procedure_pins_each_step(tmp_path, capsys, repo):
                    'safe to kill and rerun'):
         assert phrase in three
     assert "the landing line's `<land_base>..<tip>` (shas" in four
-    assert "quotes the landing run's record line" in four
+    assert "quotes the builder's task-end record line" in four
+    assert 'runs the tests only when the setting is on (`--tests on`' in three
+    assert '`tests: off at landing (push batch runs the full tier)`' in three
     assert 'resume' in four and 'resume' in five
     assert five.index('sessions.py land --close plan.md 1') < five.index('worktrees --clean agent-')
     assert '--given-up <task id>' in five

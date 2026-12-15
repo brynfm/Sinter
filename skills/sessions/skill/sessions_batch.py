@@ -213,17 +213,19 @@ def procedure(batch: Batch, plan: Path, main_tree: Path | None = None, workspace
         f'`sessions.py land --agents {plan_argument} {batch.number} {pairs}` (the real agent ids).',
         f'3. Land one at a time in the main tree, plan order ({order}), controller only: `sessions.py land '
         f"{plan_argument} <task id>`. It rebases the lane onto main, checks the lane's paths and commit messages, runs "
-        f'the tests and merges; it prints `Task <id>: landed <land_base>..<tip>; rebased <old> -> <tip>; tests: '
-        f'<result>`: copy each landing line into progress.md. Exit: 0 = landed; 1 = refused, the builder or the '
-        f'controller can repair it (resume the builder; after main moved outside landings and the cause is explained, '
+        f'the tests only when the setting is on (`--tests on`; off by default: the push batch runs the full tier) and '
+        f'merges; it prints `Task <id>: landed <land_base>..<tip>; rebased <old> -> <tip>; tests: <result>` (off: '
+        f'`tests: off at landing (push batch runs the full tier)`): copy each landing line into progress.md. Exit: '
+        f'0 = landed; 1 = refused, the builder or the controller can repair it (resume the builder; after main moved '
+        f'outside landings and the cause is explained, '
         f'`sessions.py land --accept {plan_argument} {batch.number}`, its accept line into progress.md); 2 = usage or '
         f'environment (fix the command or the machine, then rerun); a refusal (1 or 2) that says stop for the owner '
         f'waits for the owner; 3 = tests could not prove it (unverified, reported); 75 = hold (tell the user once). '
-        f"Run it with the tool's longest timeout; a run that cannot fit -> background command, wait for its notice. "
-        f'`land` is safe to kill and rerun at any step.',
+        f"With the tests on, run it with the tool's longest timeout; a run that cannot fit -> background command, "
+        f'wait for its notice. `land` is safe to kill and rerun at any step.',
         "4. Task review on the landing line's `<land_base>..<tip>` (shas: HEAD moves once a later lane lands); the "
-        "review brief quotes the landing run's record line (`testing.py status --json`). Fix rounds resume the lane's "
-        'builder in its tree; each round lands again by step 3.',
+        "review brief quotes the builder's task-end record line (`testing.py status --json`). Fix rounds resume the "
+        "lane's builder in its tree; each round lands again by step 3.",
         f'5. Close the batch in the main tree once every lane is landed or given up: `sessions.py land --close '
         f'{plan_argument} {batch.number}`; each lane given up adds its flag (`sessions.py land --close {plan_argument} '
         f'{batch.number} --given-up <task id>`, once per lane). The close line goes into progress.md; it holds no '
