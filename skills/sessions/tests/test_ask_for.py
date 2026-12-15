@@ -48,7 +48,7 @@ def test_the_coordinator_files_a_question_on_the_sessions_card_not_its_own(proje
 
 
 @pytest.mark.parametrize('name, written', [
-    ('gates & perf', "--for 'gates & perf' --done"),  # single quotes: literal in PowerShell and bash
+    ('gates & perf', f'--for {SID_B[:8]} --done'),  # not one bare word: by the start of its id, never quoted
     ("Robin's ships", f'--for {SID_B[:8]} --done'),  # a quote inside: by the start of its id
     ('-ships', f'--for {SID_B[:8]} --done'),  # a leading dash would read as an option
 ])

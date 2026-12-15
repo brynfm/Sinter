@@ -26,7 +26,7 @@ import sessions_store as store  # beside this script: the project's sessions dat
 import sessions_triage  # beside this script: each session triages its own list (j478 T)
 from sessions_base import (
     _age, _clock, EVENTS_DIR, FILES_DIR, JOB_ACTIONS, JOB_HANDLE, KEPT_NOTE, KEPT_QUIET_DAYS, _line, MERGE_NOTE,
-    CUT_REST, _cut_text, _one_line,
+    CUT_REST, _cut_text, _named, _one_line,
     ORIGIN_WORDS, process_state, _queue_items, Queued, Record, Refusal, ROLE_UNREADABLE, SESSION_ID, _stamp,
     State, TEMP_MAX_AGE, _trim_job)
 from sessions_files import (
@@ -108,7 +108,7 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
         number = _queued_handle(drop)
         target = next((item for item in items if item.id == number), None)
         if target is None:
-            raise Refusal(f'{who.name} has no queued j{number}: queue {who.name} lists what it has.')
+            raise Refusal(f'{who.name} has no queued j{number}: queue {_named(who)} lists what it has.')
         if target.external is not None:  # j58 R28: one drop path for outside work
             raise Refusal(f'j{number} is outside work: sessions.py external drop j{number} drops it.')
         with _writing(caller.root) as conn:  # D4: a command's drop closes it, after-target or not

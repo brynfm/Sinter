@@ -2334,12 +2334,12 @@ test('troubleLines: a wake hold and a board error, one line each, for the header
 })
 
 test('goneMark: a closed session whose conversation file is gone gets a quiet marker and no reopen (j157)', () => {
-  assert.deepEqual(page.goneMark({ id: 'u', name: 'ui', transcriptGone: true }), {
+  assert.deepEqual(page.goneMark({ id: 'u1', name: 'ui', transcriptGone: true }), {
     text: 'transcript gone',
-    title: 'Its conversation file is gone: sessions.py recover-prompt "ui" rebuilds a starting prompt, or forget it.' })
+    title: 'Its conversation file is gone: sessions.py recover-prompt u1 rebuilds a starting prompt, or forget it.' })
   assert.equal(page.goneMark({ id: 'u', name: 'ui' }), null)
   assert.equal(page.goneMark({ id: 'u', name: 'ui', transcriptGone: false }), null)
-  assert.equal(page.goneMark({ id: 'abcdef123456', name: null, transcriptGone: true }).title.includes('"abcdef12"'), true)
+  assert.equal(page.goneMark({ id: 'abcdef123456', name: null, transcriptGone: true }).title.includes('recover-prompt abcdef123456 '), true)
   const js = dashSource()
   const row = js.slice(js.indexOf('const goneRow'), js.indexOf('const spaceGroup = ('))
   assert.ok(row.includes('goneMark(g)'), 'the row asks goneMark')
@@ -2460,11 +2460,27 @@ test('sessionRow through h(): the under marker shows in the row, folded or aslee
   })
 })
 
-test('a did-not-start row has no reopen button and says forget NAME', () => {
+// Spec G4: a session titled like a shell command never rides inside a printed command; an odd id gives a placeholder.
+test('goneMark: its commands name the session by its id, never by its name', () => {
+  const id = '5061669f-b8b8-4b80-be10-20554cbb8a6c'
+  const names = ['x" & calc & "', '$(calc)', '`calc`', 'calc' + String.fromCharCode(10) + '$(calc)',
+    'x' + String.fromCharCode(0x2018) + '; calc; ' + String.fromCharCode(0x2019)]
+  for (const name of names) {
+    const lost = page.goneMark({ id, name, transcriptGone: true })
+    const unstarted = page.goneMark({ id, name, opened: 'did not start' })
+    assert.ok(lost.title.includes(`sessions.py recover-prompt ${id} `), lost.title)
+    assert.equal(unstarted.forget, `forget ${id}`)
+    const pieces = name.split(String.fromCharCode(10)).join(' ').split(' ').filter(piece => piece && piece !== '"')
+    for (const text of [lost.title, unstarted.forget, unstarted.title]) for (const piece of pieces) assert.ok(!text.includes(piece), `${piece} in ${text}`)
+  }
+  assert.equal(page.goneMark({ id: 'x;calc', name: 'w', opened: 'did not start' }).forget, 'forget <its id>')
+})
+
+test('a did-not-start row has no reopen button and says forget ID', () => {
   const mark = page.goneMark({ id: 'u1', name: 'kid', opened: 'did not start' })
   assert.equal(mark.text, 'did not start')
-  assert.equal(mark.forget, 'forget kid')
-  assert.equal(page.goneMark({ id: 'abcdef123456', name: null, opened: 'did not start' }).forget, 'forget abcdef12')
+  assert.equal(mark.forget, 'forget u1')
+  assert.equal(page.goneMark({ id: 'abcdef123456', name: null, opened: 'did not start' }).forget, 'forget abcdef123456')
   assert.equal(page.goneMark({ id: 'u1', name: 'kid', opened: 'running' }), null)
   const js = dashSource()
   const row = js.slice(js.indexOf('const goneRow'), js.indexOf('const spaceGroup = ('))

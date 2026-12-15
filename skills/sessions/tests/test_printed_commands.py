@@ -1,0 +1,235 @@
+"""Printed commands name a session by its id key or a bare name, a job by its handle: never a session name or job
+title as free text (spec G4). A session titled `$(calc)` or `x" & calc & "` must never sit inside a command Sinter
+prints. Config root and project are tmp."""
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+import sessions
+import sessions_base
+import sessions_nesting
+import sessions_open
+from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew, jsonl, me,
+                     put_file, title, write_transcript)
+from test_board import board, holding_setting
+from test_check import checked_session
+from test_for_owner import job, made, notices, scene
+from test_notes_commands import TERRAIN, crewed, notes, put_note  # noqa: F401 (crewed: fixture)
+from test_open import board_folder, brief, opening, Runner
+from test_queue import queue
+from test_recover_prompt_text import TWIN, fragments
+from test_spaces import GAME, registered
+from test_transcript_gone import LOST_IDS, SID_E, STATUS, recover, setting
+
+LEFT_QUOTE, RIGHT_QUOTE = chr(0x2018), chr(0x2019)  # PowerShell reads both as a single quote
+NEWLINE = chr(10)
+TITLES = ['x" & calc & "', '$(calc)', '`calc`', 'calc' + NEWLINE + '$(calc)', f'x{LEFT_QUOTE}; calc; {RIGHT_QUOTE}',
+          "it's $(calc)"]
+JOB_TITLES = ['x" & calc & "', '$(calc) lights', '`calc` lamps', f'x{LEFT_QUOTE}; calc; {RIGHT_QUOTE}']
+COMMAND_FORMS = ('sessions.py', 'grant ', 'queue ', 'forget ', 'recover-prompt ', 'space move ')
+
+
+def command_lines(text):
+    """Every line holding a command or a command form."""
+    return [line for line in text.splitlines() if any(form in line for form in COMMAND_FORMS)]
+
+
+def command_part(line, start='sessions.py'):
+    """The line from its last `start` on: the command, prose before it left out."""
+    return line[line.rindex(start):]
+
+
+def assert_clean(parts, name):
+    for piece in fragments(name):
+        assert not [part for part in parts if piece in part], (piece, parts)
+
+
+# -- check (whole lines) ---------------------------------------------------------------------------------------------
+
+def check_output(root, monkeypatch, capsys, names):
+    folder, env = checked_session(root, monkeypatch)
+    for session_id, name in names.items():
+        put_file(root, session_id, 'Lost.', folder=folder, name=name)
+    capsys.readouterr()
+    assert sessions.run_check(root, env) == 1
+    return capsys.readouterr().out, env
+
+
+@pytest.mark.parametrize('name', TITLES)
+def test_check_names_a_lost_session_by_its_key_on_every_command_line(tmp_path, monkeypatch, capsys, name):
+    out, env = check_output(tmp_path, monkeypatch, capsys, {SID_E: name})
+    commands = command_lines(out)
+    assert any(f'sessions.py recover-prompt {SID_E[:8]};' in line for line in commands)
+    assert any(f'sessions.py forget {SID_E[:8]} ' in line for line in commands)
+    assert_clean(commands, name)
+    assert f'"{" ".join(name.split())}" ({SID_E[:8]})' in out  # the name stays, quoted prose on its own line
+    capsys.readouterr()
+    assert sessions.run_recover_prompt(tmp_path, env, datetime.now(timezone.utc), SID_E[:8]) == 0
+    assert f'({SID_E[:8]}): its transcript is gone' in capsys.readouterr().out
+
+
+def test_check_carries_the_longer_key_when_another_id_shares_the_8(tmp_path, monkeypatch, capsys):
+    out, _ = check_output(tmp_path, monkeypatch, capsys, {SID_E: 'weapons', TWIN: 'twin'})
+    assert f'sessions.py recover-prompt {SID_E[:13]};' in out and f'sessions.py recover-prompt {TWIN[:13]};' in out
+
+
+def test_check_summary_names_sessions_in_prose_and_its_commands_by_placeholder(tmp_path, monkeypatch, capsys):
+    names = dict(zip(LOST_IDS.values(), TITLES))
+    out, _ = check_output(tmp_path, monkeypatch, capsys, names)
+    commands = command_lines(out)
+    assert any('sessions.py recover-prompt <id>;' in line for line in commands)
+    for name in TITLES:
+        assert_clean(commands, name)
+
+
+# -- recover-prompt head (T3-M1) -------------------------------------------------------------------------------------
+
+# Covered in test_recover_prompt_text: the head starts with the quoted name.
+
+# -- setup / register (whole lines) ----------------------------------------------------------------------------------
+
+@pytest.mark.parametrize('name', TITLES)
+def test_register_space_hint_keeps_a_name_out_of_its_command(tmp_path, capsys, name):
+    lines = registered(tmp_path, capsys, name, [GAME])
+    commands = command_lines('\n'.join(lines))
+    assert commands and all('sessions.py space move <its name> <space>' in line for line in commands)
+    assert_clean(commands, name)
+
+
+def test_register_space_hint_carries_a_bare_name(tmp_path, capsys):
+    assert registered(tmp_path, capsys, 'rifles', [GAME])[-2:] == [
+        'No space lists "rifles".', "With the user's OK: sessions.py space move rifles <space>"]
+
+
+# -- board text (whole lines) ----------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize('name', TITLES)
+def test_board_unstarted_line_forgets_by_id_start(name):
+    row = sessions_nesting.Unstarted(SID_E, name, None, '2026-10-06T15:00:00Z')
+    lines = sessions_nesting.unstarted_lines(row)
+    commands = command_lines('\n'.join(lines))
+    assert commands == [f'  sessions.py forget {SID_E[:8]} clears it']
+    assert_clean(commands, name)
+
+
+@pytest.mark.parametrize('name', TITLES)
+def test_board_holding_line_grants_by_key(tmp_path, name):
+    holding_setting(tmp_path)
+    write_transcript(tmp_path, SID_A, jsonl(title(SID_A, name)))
+    put_file(tmp_path, SID_A, 'Weapons.', name=name)
+    text = board(tmp_path, sid=SID_C, pid=102, brief=True)
+    holding = [line for line in text.splitlines() if 'holding a place' in line]
+    assert holding and all(f'grant {SID_A[:8]} --count 0' in line for line in holding)
+    assert_clean([command_part(line, 'grant ') for line in holding], name)
+
+
+# -- needs, refusals, notices (the command part) ---------------------------------------------------------------------
+
+@pytest.mark.parametrize('name', TITLES)
+def test_closed_session_notes_need_names_it_by_key(crewed, capsys, name):
+    write_transcript(crewed, SID_D, jsonl(title(SID_D, name)))
+    put_file(crewed, SID_D, 'UI.', name=name)
+    put_note(crewed, SID_D, 'Old one', NOW - timedelta(days=2))
+    capsys.readouterr()
+    assert sessions.run_advance(crewed, me(crewed, sid=TERRAIN[0], pid=TERRAIN[1]), NOW, state_of=alive) == 0
+    needs = [line for line in capsys.readouterr().out.splitlines() if 'notes --for' in line]
+    assert needs and all(line.endswith(f'sessions.py notes --for {SID_D[:8]}') for line in needs)
+    assert_clean([command_part(line) for line in needs], name)
+    assert notes(crewed, by=TERRAIN, for_session=SID_D[:8]) == 0
+
+
+@pytest.mark.parametrize('name', TITLES)
+def test_queue_refusal_names_the_session_by_key(tmp_path, name):
+    crew(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102)
+    write_transcript(tmp_path, SID_A, jsonl(title(SID_A, name)))
+    put_file(tmp_path, SID_A, 'Weapons.', name=name)
+    with pytest.raises(sessions.Refusal) as refused:
+        queue(tmp_path, SID_A[:8], drop='j9')
+    text = str(refused.value)
+    assert text.endswith(f'queue {SID_A[:8]} lists what it has.')
+    assert_clean([command_part(text, 'queue ')], name)
+
+
+@pytest.mark.parametrize('name', ['scout', *TITLES])
+def test_open_refusal_forgets_a_closed_session_by_key_unless_bare(tmp_path, name):
+    path = brief(tmp_path)
+    _, refusal = sessions_open._checked(' '.join(name.split()), path, 'opus', {}, {' '.join(name.split()): SID_D})
+    part = command_part(refusal)
+    assert part == ('sessions.py forget scout first.' if name == 'scout' else f'sessions.py forget {SID_D} first.')
+    if name != 'scout':  # a bare word rides by design
+        assert_clean([part], name)
+
+
+@pytest.mark.parametrize('name', ['scout', *TITLES])
+def test_open_did_not_start_forgets_by_id_start_unless_bare(tmp_path, name):
+    board_folder(tmp_path)
+    code, text = opening(tmp_path, Runner(vscode=sessions_open.DID_NOT_START), name=name)
+    assert code == 1 and 'did not start' in text, text
+    uuid = next(word for word in text.replace('(', ' ').replace(')', ' ').split() if len(word) == 36)
+    part = command_part(text)
+    assert part.startswith('sessions.py forget scout`' if name == 'scout' else f'sessions.py forget {uuid[:8]}`')
+    if name != 'scout':
+        assert_clean([part], name)
+
+
+@pytest.mark.parametrize('name', TITLES)
+def test_named_never_quotes_a_name(name):
+    assert sessions_base._named(sessions_base.Who(' '.join(name.split()), SID_E)) == SID_E[:8]
+    assert sessions_base.command_word(name, 'KEY') == 'KEY'
+    assert sessions_base.command_word('guns.v2_x-1', 'KEY') == 'guns.v2_x-1'
+
+
+# -- sweep: the printing verbs over one name and one job title, every command line whole -----------------------------
+
+SESSION_NAME = f'x" `calc` $(calc) it{RIGHT_QUOTE}s'
+JOB_TITLE = 'jq" `calc2` $(calc2) lamps'  # no fragment a fixed command holds (`y"` ends a quoted sessions.py path)
+
+
+def test_printing_verbs_hold_no_session_name_or_job_title_on_any_command_line(tmp_path, monkeypatch, capsys):
+    board_root, check_root, setup_root = (tmp_path / part for part in ('board', 'check', 'setup'))
+    setting(board_root)
+    put_file(board_root, SID_E, 'Weapons.', name=SESSION_NAME, status=STATUS)
+    made(board_root, SID_B, JOB_TITLE, current=True)
+    capsys.readouterr()
+    printed = []
+    for as_json in (False, True):  # the JSON carries the job title; the views build their commands from it
+        assert sessions.run_board(board_root, me(board_root), NOW, alive, as_json=as_json) == 0
+        printed.append(capsys.readouterr().out)
+    assert recover(board_root, SID_E[:8]) == 0
+    printed.append(capsys.readouterr().out)
+    check_root.mkdir()
+    printed.append(check_output(check_root, monkeypatch, capsys, {SID_E: SESSION_NAME})[0])
+    setup_root.mkdir()
+    printed.append('\n'.join(registered(setup_root, capsys, SESSION_NAME, [GAME])))
+    text = '\n'.join(printed)
+    assert 'calc2' in text and '$(calc)' in text  # both shown, as prose
+    commands = command_lines(text)
+    assert len(commands) >= 4
+    assert_clean(commands, SESSION_NAME)
+    assert_clean(commands, JOB_TITLE)
+
+
+@pytest.mark.parametrize('module', ['sessions_check', 'sessions_notes'])
+def test_modules_import_in_either_order_with_the_harness(module):
+    skill = str(Path(sessions_base.__file__).resolve().parent)
+    for first, second in ((module, 'sessions_harness'), ('sessions_harness', module)):
+        code = f'import sys; sys.path.insert(0, {skill!r}); import {first}; import {second}'
+        result = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, timeout=120)
+        assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize('job_title', JOB_TITLES)
+def test_retitle_notice_undo_carries_no_title(tmp_path, capsys, job_title):
+    scene(tmp_path)
+    number = made(tmp_path, SID_D, job_title)
+    capsys.readouterr()
+    assert job(tmp_path, [f'j{number}'], for_owner=True, title='Dock lamps', why='a clearer name') == 0
+    (_, notice), = notices(tmp_path)
+    undo = command_part(notice)
+    assert undo == f'sessions.py job j{number} --for-owner --title <the old title above> --why "<line>".'
+    assert_clean([undo], job_title)

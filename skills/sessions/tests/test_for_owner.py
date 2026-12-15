@@ -240,8 +240,8 @@ def test_for_owner_retitle_writes_prefixed_history(tmp_path, capsys):
     assert row(tmp_path, number)['title'] == 'Dock lamps'
     assert history(tmp_path, number)[-1] == ('intake', 'session', 'coordinator: retitled from "Dock lights"')
     assert notices(tmp_path) == [('notice', f'coordinator: retitled j{number} "Dock lights" to "Dock lamps": a clearer '
-                                            f'name. Undo: sessions.py job j{number} --for-owner --title "Dock lights" '
-                                            '--why "<line>".')]
+                                            f'name. Undo: sessions.py job j{number} --for-owner --title <the old title '
+                                            'above> --why "<line>".')]
     assert capsys.readouterr().out.splitlines()[0] == f'j{number} is called Dock lamps (was Dock lights) for UI.'
     assert job(tmp_path, [f'j{number}'], for_owner=True, title='Dock lights', why='undo') == 0
     assert row(tmp_path, number)['title'] == 'Dock lights'

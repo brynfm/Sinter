@@ -17,12 +17,13 @@ from sessions_base import (
     AGREEMENT, CLAUDE_DEFAULT_CLEANUP_DAYS, COORDINATOR_PART, FILES_DIR, find_transcript, _int_or_none, load_records,
     NO_SANDBOX_RULE, PROJECT_PART, READ_ONLY, read_title, _record_data, _record_kind, record_state, RecordsForeign,
     RecordsUnavailable, Refusal, SANDBOX_RULE_HEADING, SPACES_PART, State, TERMINAL_ONLY, this_machine_stamp)
-from sessions_files import project_root
+from sessions_files import load_session_files, project_root
 from sessions_agreement import (
     _agreement_user, _coordinator_part, _heading_at, _in_order, parse_spaces, _project_at, render_agreement,
     render_coordinator_part, _script_path, _spaces_part, _standard_part, _template, _without_style)
 from sessions_coordination import holder_running, project_coordinator
 from sessions_directory import build_directory, _holder_name
+from sessions_harness import _pool_ids, short_id
 from sessions_setup import effective_kept_days, read_settings
 
 
@@ -103,6 +104,7 @@ def _retention_check(root: Path, path: Path, settings: dict | None, problem: str
 
 
 LOST_LINES_MAX = 3  # check: lost transcripts named one line each up to this many, else one summary line
+LOST_INDENT = ' ' * len('FAIL  ')  # a lost session's commands: their own line, under its prose
 
 
 def _transcripts_gone(root: Path, env: Mapping[str, str]) -> list[tuple[bool, str]]:
@@ -113,17 +115,24 @@ def _transcripts_gone(root: Path, env: Mapping[str, str]) -> list[tuple[bool, st
     except (RecordsUnavailable, store.StoreError):
         return []  # the records line above says why; the database's own trouble shows in every other command
     lost = [entry for entry in (*directory.dormant, *directory.old) if entry.transcript_gone]
-    way_out = "or, closed by choice, sessions.py forget \"{}\" on the user's word"
+    # Names are quoted prose on a line of their own; commands carry the id key resolve_session finds (spec G4).
+    commands = (f'{LOST_INDENT}recover it in a new session: sessions.py recover-prompt {{key}}; or, closed by choice, '
+                "sessions.py forget {key} on the user's word")
     if len(lost) > LOST_LINES_MAX:
-        names = ', '.join(entry.name or entry.short_id for entry in lost[:LOST_LINES_MAX])
+        names = ', '.join(_shown(entry) for entry in lost[:LOST_LINES_MAX])
         return [(False, f'{len(lost)} closed sessions lost their transcript: {names} '
-                        f'(+{len(lost) - LOST_LINES_MAX} more; the listing names them); '
-                        f'recover one in a new session: sessions.py recover-prompt "<name>"; '
-                        + way_out.format('<name>'))]
-    return [(False, f'closed session {entry.name or entry.short_id} ({entry.short_id}): its transcript is gone. '
-                    f'Recover it in a new session: sessions.py recover-prompt "{entry.name or entry.short_id}"; '
-                    + way_out.format(entry.name or entry.short_id))
-            for entry in lost]
+                        f'(+{len(lost) - LOST_LINES_MAX} more; the listing names them; <id> = its id there)\n'
+                        + commands.format(key='<id>'))]
+    pool = _pool_ids(directory, load_session_files(directory.root))
+    keyed = [(entry, short_id(entry.session_id, pool)) for entry in lost]
+    return [(False, f'closed session {_shown(entry, key)}: its transcript is gone.\n' + commands.format(key=key))
+            for entry, key in keyed]
+
+
+def _shown(entry, key: str | None = None) -> str:
+    """A closed session in check's prose: its name quoted, one line, then its id key."""
+    key = key or entry.short_id
+    return f'"{" ".join(entry.name.split())}" ({key})' if entry.name else key
 
 
 def run_check(root: Path, env: Mapping[str, str]) -> int:

@@ -814,12 +814,19 @@ class Who:
     session_id: str
 
 
+# ASCII only: bare in PowerShell and POSIX; no leading dash (argparse would read an option); ':' for outside rows
+COMMAND_WORD = re.compile('[0-9A-Za-z_.][0-9A-Za-z_.:-]*')
+
+
+def command_word(name: str | None, key: str) -> str:
+    """A session as a printed command's argument: its name when one bare word, else `key` (an id key). Never quoted:
+    no free text rides in a command (PowerShell reads look-alike quotes as quotes)."""
+    return name if name and COMMAND_WORD.fullmatch(name) else key
+
+
 def _named(who: Who) -> str:
-    """A session as a command's argument, the same in PowerShell and bash: bare, else single-quoted (no expansion in
-    either); a name with a quote or a leading dash (argparse would read an option) by the start of its id."""
-    if re.fullmatch(r'[\w.][\w.-]*', who.name):
-        return who.name
-    return f"'{who.name}'" if "'" not in who.name and not who.name.startswith('-') else who.session_id[:8]
+    """A session as a command's argument: bare name, else the start of its id."""
+    return command_word(who.name, who.session_id[:8])
 
 
 def _line(label: str, text: str | None) -> str:

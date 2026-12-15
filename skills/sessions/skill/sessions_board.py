@@ -22,7 +22,7 @@ import sessions_relayed  # beside this script: the coordinator's relayed answers
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
     ACTIVE_MINUTES, _age, ASK_NOW_SLACK, ASKS_NUDGE, ASKS_WALK, BOARD_CLOSED_MAX, BOARD_LINE_MAX, BOARD_NEXT_MAX, CHEAP_CONTEXT, CLEARED_STUCK_HOURS, _clock,
-    CLOSE_FILE, CLOSE_IDLE_MINUTES, FILES_DIR, OPENED_FILE, REOPEN_WAIT_MINUTES, USER_QUIET_MINUTES,
+    CLOSE_FILE, CLOSE_IDLE_MINUTES, command_word, FILES_DIR, OPENED_FILE, REOPEN_WAIT_MINUTES, USER_QUIET_MINUTES,
     _cut, FRESH_START_SECONDS, HANDOVER_STUCK_HOURS, HERE_PART_MAX, NOT_RUNNING_DAYS, NOT_SET_UP, notebook_line, STUCK_NEEDS_YOU_TIMES, WAIT_STUCK_HOURS,
     _parse_moment, _parse_stamp, _plural, _text, grant_job_ids, LINE_MAX,
     process_state, Queued, Record, RecordsUnavailable, Refusal, ROADMAP_DATA_FILE, ROADMAP_FOLDER, SESSION_ID,
@@ -227,8 +227,9 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
         by_id = {row.session_id: row for row in [*directory.running, *outside_stand_ins(directory)]}  # B3a-M4, Pi D7
         for session_id, idle in place_holders(coordinator, directory, holder, caller, now, env, files,
                                                   works).items():
-            name = by_id[session_id].name or by_id[session_id].short_id
-            lines.append(f'{name} cleared and idle {idle} min, holding a place: grant {name} --count 0 frees it')
+            holder_row = by_id[session_id]  # the command takes a bare name, else its id key (spec G4)
+            lines.append(f'{holder_row.name or holder_row.short_id} cleared and idle {idle} min, holding a place: '
+                         f'grant {command_word(holder_row.name, holder_row.short_id)} --count 0 frees it')
     for row in rows:  # j161: no work, idle long enough: its tab can go (one click in the views, Part 3)
         record = row.record
         if record is not None and record.status_updated_at is not None and can_close(

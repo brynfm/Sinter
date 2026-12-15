@@ -21,8 +21,8 @@ import sessions_fold  # beside this script: an F1 close unfolds what it holds, i
 import sessions_notes_store as notes_store  # beside this script: notes move with a job; the owner's notice
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 import sessions_tagged  # beside this script: never started (ever_current), the coordinator's prefix
-from sessions_base import (CLOSED_LONG_DAYS, CURRENT_NOTE, grant_job_ids, _line, MOVE_NOTE, _named, Refusal,
-                           RETITLED, _stamp, State, TO_TRIAGE_NOTE, Who)
+from sessions_base import (CLOSED_LONG_DAYS, command_word, CURRENT_NOTE, grant_job_ids, _line, MOVE_NOTE, _named,
+                           Refusal, RETITLED, _stamp, State, TO_TRIAGE_NOTE, Who)
 from sessions_coordination import project_coordinator
 from sessions_directory import build_directory, Caller, Directory
 from sessions_files import Ask, _own_key, SessionFile, _writing
@@ -45,6 +45,8 @@ MOVED_ORIGIN = ' (was {origin})'  # after MOVE_NOTE: a next or handover job move
 CLOSED_LONG_REFUSAL = ('{name} is open or was active within {days} days: tell the owner instead: sessions.py queue '
                        '{named} --note "<what and why>", or flag it: sessions.py job j{number} --to-triage --why '
                        '"<line>".')
+# a retitle's undo: the old title stays in the notice's quoted prose, never in the command (spec G4)
+UNDO_TITLE = '--for-owner --title <the old title above>'
 STARTED_REFUSAL = ('j{number} {why}: only its owner acts on it: tell the owner instead: sessions.py queue {named} '
                    '--note "<what and why>", or flag it: sessions.py job j{number} --to-triage --why "<line>".')
 COORDINATOR_ONLY = ("{flag} is the coordinator's: tell the job's owner instead: sessions.py queue <session> --note "
@@ -339,7 +341,7 @@ def _replanned(conn: store.Connection, directory: Directory, number: int, target
     for key, value in list(grants.items()):
         if isinstance(value, dict) and stale(key, str(value.get('tasks') or '')):
             name = value.get('name') or key[:8]
-            take_back = f'sessions.py grant {name} --count 0'
+            take_back = f'sessions.py grant {command_word(str(name), key)} --count 0'  # spec G4: bare, else its id
             alone(str(value.get('tasks')), f'the grant to {name}', lambda named, count: take_back)
             del grants[key]
             changed['grants'] = grants
@@ -508,7 +510,7 @@ def _for_owner(acting: _Acting, directory: Directory, change: Change, target: Wh
         if not retitle(conn, number, change.title, stamp, BY, prefix):
             return [f'j{number} is already called {change.title}: nothing changed.']
         told = acting.tell(_notice(number, title, 'retitled', change.why, f' to "{change.title}"', undo=undo,
-                                   undo_words=f'--for-owner --title "{title}"'))
+                                   undo_words=UNDO_TITLE))
         return [f'j{number} is called {change.title} (was {title}) for {owner.name}.', told]
     if change.owner is not None:
         moving = _movable(acting, target)

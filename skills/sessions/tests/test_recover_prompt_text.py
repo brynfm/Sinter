@@ -46,7 +46,7 @@ def test_recover_prompt_keeps_the_name_only_in_prose(tmp_path, capsys, name):
     one_line = ' '.join(name.split())
     lines = out.splitlines()
     head, sentence = lines[0], next(line for line in lines if line.startswith('You take over the session'))
-    assert head.startswith(f'{one_line} ({SID_E[:8]}): ')
+    assert head.startswith(f'"{one_line}" ({SID_E[:8]}): ')
     assert sentence == f'You take over the session "{one_line}", whose conversation is lost. In order:'
     rest = [line for line in lines if line not in (head, sentence)]
     for piece in fragments(name):

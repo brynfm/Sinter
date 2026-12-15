@@ -249,8 +249,10 @@ def run_recover_prompt(root: Path, env: Mapping[str, str], now: datetime, sessio
     # The name is prose only: the prompt is pasted into a chat that runs its commands, so they carry the id key.
     name = ' '.join(who.name.split())
     key = short_id(who.session_id, _pool_ids(directory, files))
-    head = (f'{name}: its transcript exists, so resuming it (/resume) may be better than this prompt.' if present
-            else f'{name} ({key}): its transcript is gone. Paste the prompt below into a new session in this project.')
+    # quoted: a title shaped like the prompt's own `Run python ...` line must not open the output as one
+    head = (f'"{name}": its transcript exists, so resuming it (/resume) may be better than this prompt.' if present
+            else f'"{name}" ({key}): its transcript is gone. Paste the prompt below into a new session in this '
+                 'project.')
     state = 'closed' if present else 'lost'
     print('\n'.join([head, '', f'You take over the session "{name}", whose conversation is {state}. In order:',
                      f'Run python "{_script_path(root)}" adopt {key} (the user agreed by pasting this).',
