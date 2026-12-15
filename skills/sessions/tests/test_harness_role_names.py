@@ -110,14 +110,25 @@ def test_damaged_table_leaves_identity_paths_working(folder, tmp_path, monkeypat
             'member of coordinator; held by 1 (claude): read and discuss only']
 
 
-def test_member_with_unknown_harness_is_shown_and_powerless(folder, tmp_path, monkeypatch, capsys):
+def stale_member(folder, tmp_path, monkeypatch, holder=None, fence=None):
+    """A member written while the table had EXTRA_NAME, then the table back to the shipped copy. Returns its id."""
     original, data = shipped(), shipped()
     data['harnesses'][EXTRA_NAME] = {**data['harnesses']['codex'], 'label': 'Gemini', 'process_names': ['gemini']}
     use_table(monkeypatch, tmp_path, json.dumps(data), 'with-extra.json')
     role._checked_harness(EXTRA_NAME)
     member_id = f'{EXTRA_NAME}-1a2b3c4d'
-    seat(folder, holder=member_id, member_rows=((1, 'claude'), (member_id, EXTRA_NAME)))
+    seat(folder, holder=holder or member_id, fence=fence, member_rows=((1, 'claude'), (member_id, EXTRA_NAME)))
     use_table(monkeypatch, tmp_path, json.dumps(original), 'shipped-copy.json')
+    return member_id
+
+
+def holder_of(folder):
+    with _writing(folder) as conn:
+        return roles.binding(conn, 'coordinator')
+
+
+def test_member_with_unknown_harness_is_shown_and_cannot_join(folder, tmp_path, monkeypatch, capsys):
+    member_id = stale_member(folder, tmp_path, monkeypatch)
     with pytest.raises(Refusal):
         role._checked_harness(EXTRA_NAME)
     assert run(tmp_path, 'show', 'coordinator') == 0
@@ -125,7 +136,42 @@ def test_member_with_unknown_harness_is_shown_and_powerless(folder, tmp_path, mo
     assert out[0] == f'coordinator: held by {member_id} ({EXTRA_NAME}) since 2026-12-14T10:00, revision 1'
     assert f'  member {member_id} ({EXTRA_NAME}) x' in out
     assert not any(harness_table.can(EXTRA_NAME, capability) for capability in harness_table.CAPABILITIES)
+
+
+def test_stale_name_holder_keeps_fence_powers_only_with_proof(folder, tmp_path, monkeypatch):
+    """Ruling (spec D5): a holder already proven by session row or fence token keeps the fence powers until the seat
+    moves; the table is never read on the fence path. No proof route -> refused."""
+    member_id = stale_member(folder, tmp_path, monkeypatch, fence='tok-stale')
+    anonymous = identity.Caller(None, 'anonymous', (), True)
+    assert check_as(folder, anonymous, fence='tok-stale') is None
     refused = role.POWER_REFUSED.format(role='coordinator', member=member_id, harness=EXTRA_NAME,
                                         time='2026-12-14T10:00')
-    assert check_as(folder, identity.Caller('claude', 'env', (1,), True)) == refused
-    assert check_as(folder, identity.Caller(None, 'anonymous', (), True)) == refused
+    assert check_as(folder, anonymous) == refused
+    assert check_as(folder, anonymous, fence='tok-other') == refused
+    assert check_as(folder, identity.Caller('claude', 'env', (1,), True)) == refused  # a member not holding
+
+
+def test_takeover_onto_a_member_not_in_the_table_refused(folder, tmp_path, monkeypatch):
+    member_id = stale_member(folder, tmp_path, monkeypatch, holder='1')
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: SHELL_WALK)
+    monkeypatch.setattr(identity, 'open_console', lambda: Console())
+    before, logged = holder_of(folder), log_rows(folder)
+    with pytest.raises(Refusal) as refused:
+        run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', member_id, sid=None)
+    assert str(refused.value) == role.UNKNOWN_HARNESS.format(name=EXTRA_NAME,
+                                                             names='claude, pi, antigravity, codex')
+    assert holder_of(folder) == before and log_rows(folder) == logged
+
+
+def test_takeover_refused_when_the_table_is_damaged(folder, tmp_path, monkeypatch):
+    seat(folder, member_rows=((1, 'claude'), (2, 'claude')))
+    broken_table(monkeypatch, tmp_path)
+    with pytest.raises(harness_table.HarnessTableError) as damaged:
+        harness_table.names()
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: SHELL_WALK)
+    monkeypatch.setattr(identity, 'open_console', never_opened)  # refused before the owner is asked
+    before, logged = holder_of(folder), log_rows(folder)
+    with pytest.raises(Refusal) as refused:
+        run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', '2', sid=None)
+    assert str(refused.value) == role.TABLE_UNREADABLE.format(reason=damaged.value.reason)
+    assert holder_of(folder) == before and log_rows(folder) == logged

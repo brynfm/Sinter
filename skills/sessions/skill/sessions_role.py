@@ -255,13 +255,18 @@ def _seat_view(conn: sqlite3.Connection | None, role: str) -> dict:
                          'leftAt': m.left_at} for m in members]}
 
 
-def _checked_harness(name: str) -> None:
-    """Spec D3: a member row's harness must be a harnesses.json name (no CHECK in the db, D5). Table unreadable ->
-    refused with its reason; no fallback list."""
+def _known_harnesses() -> tuple[str, ...]:
+    """harnesses.json names; table unreadable -> Refusal with its reason (no fallback list). Read here and in
+    sessions_role_seat only, never on the fence or identity path."""
     try:
-        known = harness_table.names()
+        return harness_table.names()
     except harness_table.HarnessTableError as damaged:
         raise Refusal(TABLE_UNREADABLE.format(reason=damaged.reason)) from None
+
+
+def _checked_harness(name: str) -> None:
+    """Spec D3, D5: a member written or a takeover target must have a table name (no CHECK in the db)."""
+    known = _known_harnesses()
     if name not in known:
         raise Refusal(UNKNOWN_HARNESS.format(name=name, names=', '.join(known)))
 
@@ -296,7 +301,7 @@ def _join(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str,
             roles.add_member(conn, roles.Member(args.role, str(row), row, harness, *process,
                                                 str(name[0]) if name and name[0] else str(row), stamp, 'session', None))
             _refresh(conn, process, caller)
-            _log(conn, stamp, args.role, str(row), 'join', {'harness': 'claude', 'how': caller.how})
+            _log(conn, stamp, args.role, str(row), 'join', {'harness': harness, 'how': caller.how})
     if args.harness != 'codex':
         print(f'joined {args.role} as member {row}')
         return 0
@@ -307,7 +312,7 @@ def _join(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str,
             roles.add_member(conn, roles.Member(args.role, member_id, None, harness, None, None, args.label, stamp,
                                                 'owner', None))
         _log(conn, stamp, args.role, member_id if proven else None, 'join' if proven else 'join refused',
-             {'harness': 'codex'} if proven else {'refusal': 'owner proof', 'harness': 'codex'})
+             {'harness': harness} if proven else {'refusal': 'owner proof', 'harness': harness})
     if not proven:
         return _say(OWNER_ONLY)
     print(member_id)
