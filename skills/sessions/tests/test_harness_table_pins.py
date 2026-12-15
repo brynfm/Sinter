@@ -50,6 +50,16 @@ CLAUDE_EVENTS = {'SessionStart': 'session_start', 'SessionEnd': 'session_end', '
                  'Stop': 'turn_end', 'PreToolUse': 'tool_call', 'PostToolUse': 'tool_call',
                  'PermissionRequest': 'permission_request', 'PreCompact': 'compact', 'PreModelSwitch': None}
 CLAUDE_MATCHED = {('SessionStart', 'compact'): 'compact'}  # (event, matcher) -> Sinter's name
+PI = 'pi'
+PI_EXTENSION = (SKILL / 'pi' / 'sinter-session' / 'board.ts', SKILL / 'pi' / 'sinter-session' / 'index.ts')
+PI_LISTENER = re.compile('^ *pi[.]on[(]"([a-z_]+)"', re.MULTILINE)
+# the Pi extension's events -> Sinter's hook names; None: no Sinter name
+PI_EVENTS = {'session_start': 'session_start', 'session_shutdown': 'session_end', 'before_agent_start': 'turn_start',
+             'input': 'turn_start', 'turn_end': 'turn_end', 'agent_settled': 'turn_end', 'tool_call': 'tool_call',
+             'session_compact': 'compact', 'tool_result': None, 'user_bash': None, 'model_select': None}
+ANTIGRAVITY = 'antigravity'
+AG_HOOKS = REPO / 'harness' / 'antigravity' / 'hooks.json'
+AG_EVENTS = {'PreInvocation': 'turn_start', 'Stop': 'turn_end', 'PreToolUse': 'tool_call'}  # hooks.json event -> name
 PLACEMENT_PROJECT = 'git:' + 'a' * 40
 PLACEMENT_TREE = 'C:/build/project'
 PLACEMENT_REFUSALS = ('Unknown harness', 'Harness and conversation disagree')
@@ -370,6 +380,31 @@ def check_claude_hooks() -> None:
     assert set(harness_table.get(CLAUDE).hooks) == found, disagree(CLAUDE, 'hooks', 'settings/shared.json:hooks')
 
 
+def check_pi_hooks() -> None:
+    """Pi's hooks = the events the Sinter Pi extension listens to (`pi.on("<event>"` in PI_EXTENSION), by PI_EVENTS."""
+    where = 'pi/sinter-session board.ts, index.ts:pi.on'
+    events = [event for path in PI_EXTENSION for event in PI_LISTENER.findall(path.read_text(encoding='utf-8'))]
+    assert events, moved(where)
+    found: set[str] = set()
+    for event in events:
+        assert event in PI_EVENTS, f'the Pi extension listens to {event}: add it to PI_EVENTS in this test.'
+        if PI_EVENTS[event] is not None:
+            found.add(PI_EVENTS[event])
+    assert set(harness_table.get(PI).hooks) == found, disagree(PI, 'hooks', where)
+
+
+def check_antigravity_hooks() -> None:
+    """Antigravity's hooks = the events harness/antigravity/hooks.json registers in any of its groups, by AG_EVENTS."""
+    where = 'harness/antigravity/hooks.json'
+    groups = json.loads(AG_HOOKS.read_text(encoding='utf-8'))
+    events = {event for group in groups.values() if isinstance(group, dict) for event in group if event != 'enabled'}
+    assert events, moved(where)
+    for event in events:
+        assert event in AG_EVENTS, f'{where} registers {event}: add it to AG_EVENTS in this test.'
+    found = {AG_EVENTS[event] for event in events}
+    assert set(harness_table.get(ANTIGRAVITY).hooks) == found, disagree(ANTIGRAVITY, 'hooks', where)
+
+
 def check_restore_resume(started: list[list[str]]) -> None:
     """Claude's resume.argv for an id = the command restore starts for that session (`started`, recorded)."""
     assert started == [harness_table.resume_argv(CLAUDE, SID_A)], \
@@ -463,6 +498,14 @@ def test_claude_hooks():
     check_claude_hooks()
 
 
+def test_pi_hooks():
+    check_pi_hooks()
+
+
+def test_antigravity_hooks():
+    check_antigravity_hooks()
+
+
 def test_restore_resume(restore_started):
     check_restore_resume(restore_started)
 
@@ -490,6 +533,7 @@ def rename(harness: str, new_name: str) -> Drift:
 
 
 CLAUDE_HOOKS_BUT_COMPACT = ['session_start', 'session_end', 'turn_end', 'tool_call', 'permission_request']
+PI_HOOKS_BUT_COMPACT = ['session_start', 'session_end', 'turn_start', 'turn_end', 'tool_call']
 PINS: dict[str, tuple[Callable[[pytest.FixtureRequest], None], Drift]] = {
     'outside_rows_prefix': (lambda request: check_outside_rows_prefix(), cell('pi', 'row_prefix', 'px-')),
     'core_row_prefixes': (lambda request: check_core_row_prefixes(), cell('antigravity', 'row_prefix', 'ax-')),
@@ -512,6 +556,8 @@ PINS: dict[str, tuple[Callable[[pytest.FixtureRequest], None], Drift]] = {
     'state_files': (lambda request: check_state_files(), cell('codex', 'status', 'state-file')),
     'permission_request': (lambda request: check_permission_request(), cell('pi', 'approvals', 'live-deny')),
     'claude_hooks': (lambda request: check_claude_hooks(), cell('claude', 'hooks', CLAUDE_HOOKS_BUT_COMPACT)),
+    'pi_hooks': (lambda request: check_pi_hooks(), cell('pi', 'hooks', PI_HOOKS_BUT_COMPACT)),
+    'antigravity_hooks': (lambda request: check_antigravity_hooks(), cell('antigravity', 'hooks', ['turn_start'])),
     'restore_resume': (lambda request: check_restore_resume(request.getfixturevalue('restore_started')),
                        cell('claude', 'resume.argv', ['claude', '-r', '{id}'])),
 }
