@@ -17,7 +17,8 @@ from typing import Sequence
 import harness_table
 import outside_hook_core
 from sessions_agreement import _script_path
-from sessions_base import command_word, find_transcript, _one_line, process_state, Refusal, State
+from sessions_base import find_transcript, _one_line, process_state, Refusal, State
+from sessions_command_words import command_word, SHORT_ID
 from sessions_directory import build_directory, Directory, find_caller
 from sessions_files import load_session_files, SessionFile
 from sessions_outside_rows import ended_since_seen, harness_of
@@ -110,7 +111,6 @@ THIS_FOLDER = 'this folder'  # no stored folder (a member without a row), as `cl
 UNWRITABLE_LINE = 'No command line printed: it cannot be written safely ({reason}).'
 PYTHON = 'python'  # the command name recover-prompt's own lines use (sessions_adopt.rebuild_steps)
 RECOVER_VERB = 'recover-prompt'
-SHORT_ID = 8  # resolve_session's shortest id key
 SHORT_ID_SHARED = 13  # 8 hex, '-', 4 hex: dashes kept, as the resolver's startswith reads it
 # What outside_hook_core.row_id stores for an id it cannot keep: a pattern taking it cannot tell own ids from hashes
 HASH_FORM = ('0123456789abcdef' * 4)[:outside_hook_core.ROW_ID_MAX]
@@ -142,9 +142,7 @@ def session_word(name: str | None, session_id: str, directory: Directory,
     pool id starts with (Pi, Antigravity rows too) is no name: the resolver reads an id start first."""
     files = load_session_files(directory.root) if files is None else files
     pool = _pool_ids(directory, files)
-    if name and len(name) >= SHORT_ID and any(other.casefold().startswith(name.casefold()) for other in pool):
-        name = None
-    return command_word(name, short_id(session_id, pool))
+    return command_word(name, short_id(session_id, pool), pool)
 
 
 def resume_plan(root: Path, env: Mapping[str, str], now: datetime, target: str,

@@ -206,6 +206,24 @@ def test_command_word_keeps_a_short_hex_word_and_any_word_past_hex(name):
     assert sessions_base.command_word(name, 'KEY') == name
 
 
+def test_command_word_refuses_a_name_a_pool_id_starts_with():
+    import sessions_command_words
+    pool = ['pi-0b9e2a51-3c7d-4f18-9e2a-6d5c4b3a2f10', SID_A]
+    assert sessions_command_words.command_word('PI-0B9E2A51', 'KEY', pool) == 'KEY'  # the resolver casefolds
+    assert sessions_command_words.command_word('pi-0b9e', 'KEY', pool) == 'pi-0b9e'  # under 8: never an id key
+    assert sessions_command_words.command_word('scout-two', 'KEY', pool) == 'scout-two'
+    assert sessions_base.command_word is sessions_command_words.command_word  # one rule, re-exported
+
+
+def test_command_words_module_is_a_leaf():
+    import ast
+    import sessions_command_words
+    tree = ast.parse(Path(sessions_command_words.__file__).read_text(encoding='utf-8'))
+    imported = {alias.name for node in ast.walk(tree) if isinstance(node, ast.Import) for alias in node.names}
+    imported |= {node.module or '' for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
+    assert not [name for name in imported if name.startswith('sessions')], imported
+
+
 # -- needs, refusals, notices (the command part) ---------------------------------------------------------------------
 
 @pytest.mark.parametrize('name', TITLES)

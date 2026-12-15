@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
+from sessions_command_words import command_word, COMMAND_WORD  # noqa: F401 -- leaf; re-exported for the printing sites
 from outside_hook_process import (  # noqa: F401 -- the hook's stdlib copy; names re-exported unchanged
     ERROR_INVALID_PARAMETER, FILETIME_PER_SECOND, LSTART_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION, PS, PS_ENV,
     PS_SECONDS, STILL_ACTIVE, State, _creation_filetime, _darwin_state, _int_or_none, _kernel32, _linux_state,
@@ -812,16 +813,6 @@ def _queue_items(data: Mapping[str, object]) -> dict[str, tuple[str, list[Queued
 class Who:
     name: str
     session_id: str
-
-
-# ASCII, bare in PowerShell, POSIX; no leading dash (an option); ':' outside rows; not 8+ hex/dash (resolver: id first)
-COMMAND_WORD = re.compile(r'(?![0-9A-Fa-f-]{8,}\Z)[0-9A-Za-z_.][0-9A-Za-z_.:-]*')
-
-
-def command_word(name: str | None, key: str) -> str:
-    """A session as a printed command's argument: its name when one bare word, else `key` (an id key). Never quoted:
-    no free text rides in a command (PowerShell reads look-alike quotes as quotes)."""
-    return name if name and COMMAND_WORD.fullmatch(name) else key
 
 
 def _named(who: Who) -> str:

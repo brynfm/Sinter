@@ -404,7 +404,8 @@ def _rerun_lines(script: str, plan: MergePlan, space: str | None, directory: Dir
         records = _target_records(plan)
         sources = [(text, next(iter(_record_names(records, text, {}).ids), '')) for text in plan.already_merged]
     pool = [*directory.merged.ids, *(sid for _, sid in sources if sid)]
-    words = [f'--from {command_word(name, short_id(sid, pool) if sid else SOURCE_WORD)}' for name, sid in sources]
+    words = [f'--from {command_word(name, short_id(sid, pool) if sid else SOURCE_WORD, pool)}'
+             for name, sid in sources]
     words += [f'--space {command_word(space, SPACE_WORD)}'] if space else []
     named = [SPACE_NAMED.format(space=_one_line(space))] if space and command_word(space, SPACE_WORD) != space else []
     return [RERUN.format(command=f'python "{script}" merge ' + ' '.join(words)), *named]

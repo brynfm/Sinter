@@ -134,7 +134,7 @@ def candidates(conn: store.Connection, now: datetime, holder: str | None) -> lis
     pool = [row[0] for row in conn.execute('SELECT conversation_id FROM sessions')]
 
     def word(party: _Party) -> str:  # `--from`'s argument: bare name, else its id key
-        return command_word(party.name, short_id(party.session_id, pool))
+        return command_word(party.name, short_id(party.session_id, pool), pool)
     lines: list[str] = []
     paired: set[int] = set()
     for _, (one, other) in pairs:

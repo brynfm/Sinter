@@ -86,6 +86,7 @@ Code: one module per area beside this file (j207); lower parts never import high
 keeps check, the parser and dispatch. Find a part by this map (tests/test_types.py keeps it whole), then grep in it:
 
     sessions_base               constants, errors, time stamps; Claude Code's records: processes, transcripts, warmth
+    sessions_command_words      a session as a printed command's word: bare name, else its id key (leaf module)
     sessions_files              project root, each session's own file, the database scope a command writes in
     sessions_store              the database, sessions.db
     sessions_opened_store       opened sessions' rows: parent, opening -> running, merge, forget, stale (j404)

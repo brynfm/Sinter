@@ -202,7 +202,7 @@ def closed_note_needs(project: Path, directory: Directory, files: Mapping[str, S
         if entry is None or entry.coordinator or session_id in directory.aliases or not any(row['created_at'] <= before for row in found):
             continue
         name = _one_line(entry.name or '') or entry.short_id  # prose: one line above its command
-        word = command_word(entry.name, short_id(session_id, pool))  # spec G4: a bare name, else its id key
+        word = command_word(entry.name, short_id(session_id, pool), pool)  # spec G4: bare name, else id key
         handles = ','.join(f"n{row['id']}" for row in found)
         needs.append({'sig': f'notes:{session_id}:{handles}',  # the name prose; the command on its own line
                       'text': f'notes: {name} (closed) {len(found)} unread; the coordinator reads them:\n'
