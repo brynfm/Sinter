@@ -116,8 +116,8 @@ class LaneRoute:
     def before_merge(self, call):
         patch_all(self.monkeypatch, 'run_tests', runner_doing(call))
 
-    def land(self, env):
-        return sessions.main(['land', 'plan.md', '1'], {**self.env, **env}, NOW)
+    def land(self, env):  # tests on: the seat moves while they run
+        return sessions.main(['land', 'plan.md', '1', '--tests', 'on'], {**self.env, **env}, NOW)
 
     def state(self):
         path = land_state.common_dir(self.main) / land_state.STATE_FOLDER / land_state.RECORD_NAME
