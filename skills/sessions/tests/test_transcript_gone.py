@@ -206,7 +206,7 @@ def test_recover_prompt_names_the_adopt_command_and_each_rebuild_step(tmp_path, 
     assert recover(tmp_path) == 0
     out = capsys.readouterr().out
     script = sessions._script_path(tmp_path)
-    assert out.index(f'python "{script}" adopt "weapons"') < out.index('jobs')
+    assert out.index(f'python "{script}" adopt {SID_E[:8]} ') < out.index('jobs')
     for step in ('jobs', 'backlog', '"attachments task 6"', 'task 7', note.as_posix(), 'MEMORY.md',
                  'Read only the files', 'confidentiality', 'coordinator in three lines', 'go'):
         assert step in out, step
@@ -282,7 +282,7 @@ def test_recover_prompt_runs_from_the_command_line(tmp_path, capsys):
     setting(tmp_path)
     capsys.readouterr()
     assert sessions.main(['recover-prompt', 'weapons'], {'CLAUDE_CONFIG_DIR': str(tmp_path)}, NOW) == 0
-    assert 'adopt "weapons"' in capsys.readouterr().out
+    assert f'adopt {SID_E[:8]} ' in capsys.readouterr().out
 
 
 def test_adopt_prints_the_rebuild_steps(tmp_path, capsys):
