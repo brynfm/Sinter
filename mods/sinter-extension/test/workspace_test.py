@@ -23,7 +23,7 @@ class TestWorkspace(unittest.TestCase):
         self.root = Path(local.name) / "Two spaces & (third)"
         self.root.mkdir()
 
-    def call(self, *args, status=0, cwd=None):
+    def call(self, *args, status=0, cwd=None, error=None):
         p = subprocess.run([sys.executable, "-I", "-B", "-S", str(START), *args], cwd=cwd or self.root,
                            stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
         self.assertEqual(p.returncode, status, p.stderr.decode("utf8", "replace")[:140])
@@ -31,6 +31,8 @@ class TestWorkspace(unittest.TestCase):
             self.assertNotIn(b"Traceback", p.stderr)
             self.assertNotIn(b"Two spaces", p.stderr)
             self.assertFalse(p.stdout)
+            if error is not None:
+                self.assertIn(error, p.stderr.decode("utf8", "replace"))
         else:
             self.assertFalse(p.stderr)
         return p.stdout
@@ -84,12 +86,19 @@ class TestWorkspace(unittest.TestCase):
         self.call("status", "--bound", "x" * 64, status=2)
 
     def test_never_takes_session_id_prompt_untrusted_executable_or_redirected_start(self):
-        cases = (["capacity"], ["capacity", "--path", ".."], ["launch", "pi", "forged"], ["launch", "pi", "--prompt", "something"],
-                 ["launch", "codex", "--resume", "last"], ["launch", "../agent"], ["launch", "cmd"],
-                 ["launch", "pi"], ["menu"], ["launch", "claude", "--res"], ["board", "--project", ".."])
-        for args in cases:
+        # The parser itself refuses these, before any folder, binding or terminal check.
+        forged = (["capacity", "--path", ".."], ["launch", "pi", "forged"], ["launch", "pi", "--prompt", "something"],
+                  ["launch", "codex", "--resume", "last"], ["launch", "../agent"], ["launch", "cmd"],
+                  ["launch", "claude", "--res"], ["board", "--project", ".."])
+        for args in forged:
             with self.subTest(args=args):
-                self.call(*args, status=2)
+                self.call(*args, status=2, error="Invalid workspace command")
+
+    def test_well_formed_commands_without_a_binding_or_terminal_are_refused_after_parsing(self):
+        # capacity needs --bound; launch and menu need a terminal (stdin here is not one).
+        for args in (["capacity"], ["launch", "pi"], ["menu"]):
+            with self.subTest(args=args):
+                self.call(*args, status=2, error="Sinter could not verify this folder or action")
 
     def test_interactive_launch_rechecks_binding_and_keeps_caller_arguments_fixed(self):
         spec = importlib.util.spec_from_file_location("sinter_workspace_test", START)

@@ -6,12 +6,14 @@ import sqlite3
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "workspace"))
 from board_viewer import live
 
-STORE = HERE.parents[2] / "skills/sessions/skill/sessions_store.py"
+SKILL = HERE.parents[2] / "skills/sessions/skill"
+STORE = SKILL / "sessions_store.py"
 # The tables the board reads, as the store makes them from schema 21 on (synthetic: no session code loaded)
 TABLES = """
 CREATE TABLE sessions(id INTEGER PRIMARY KEY, conversation_id TEXT UNIQUE, name TEXT, cwd TEXT, has_file INTEGER);
@@ -53,3 +55,35 @@ class StoreContract(unittest.TestCase):
                 conn.commit()
             with self.assertRaises(live.snapshot.Unavailable):
                 live.read(root, expected=live.binding(root))
+
+    def test_queue_columns_match_the_store_its_own_create_makes(self):
+        # The store's own create, on a file in this test's temp folder only: never a real store.
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder).resolve()
+            root = base / "Game #2"
+            path = root.joinpath(".claude", "session-roles", "sessions.db")
+            self.assertTrue(path.is_relative_to(base) and not path.exists())
+            sys.path.append(str(SKILL))  # last: never shadows the workspace modules
+            self.addCleanup(sys.path.remove, str(SKILL))
+            import sessions_store as store
+            self.assertEqual(Path(store.__file__).resolve(), STORE)
+            self.assertEqual(store.SCHEMA_VERSION, max(live.SCHEMAS))
+            conn = store.connect(path)
+            try:
+                self.assertEqual(Path(conn.path), path)
+                store.begin_write(conn)
+                store.create(conn)
+                conn.execute("INSERT INTO sessions (conversation_id, name, cwd, has_file) VALUES (?, ?, ?, 1)",
+                             ("id-1", "Review", str(root)))
+                store.commit(conn)
+            finally:
+                conn.close()
+            self.assertEqual([p.name for p in path.parent.iterdir()], ["sessions.db"])
+            pin = live.binding(root)
+            data = live.read(root, expected=pin)  # every table and queue column as the store makes them
+            self.assertEqual([row["title"] for row in data["sessions"]], ["Review"])
+            for table, columns in live._QUEUE.items():
+                drifted = "x" + columns  # first column renamed: the check must see it
+                with self.subTest(table=table), patch.dict(live._QUEUE, {table: drifted}):
+                    with self.assertRaises(live.snapshot.Unavailable):
+                        live.read(root, expected=pin)
