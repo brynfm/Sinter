@@ -10,13 +10,15 @@ import pytest
 
 import sessions
 import sessions_base
+import sessions_coordination
 import sessions_nesting
 import sessions_open
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew, jsonl, me,
-                     put_file, title, write_transcript)
+                     project, put_file, title, write_transcript)
 from test_board import board, holding_setting
 from test_check import checked_session
-from test_for_owner import job, made, notices, scene
+from test_for_owner import GUNS, job, made, notices, scene
+from test_plan_advance import advance, plan, role, send, setting as plan_setting
 from test_notes_commands import TERRAIN, crewed, notes, put_note  # noqa: F401 (crewed: fixture)
 from test_open import board_folder, brief, opening, Runner
 from test_queue import queue
@@ -214,13 +216,49 @@ def test_printing_verbs_hold_no_session_name_or_job_title_on_any_command_line(tm
     assert_clean(commands, JOB_TITLE)
 
 
-@pytest.mark.parametrize('module', ['sessions_check', 'sessions_notes'])
+@pytest.mark.parametrize('module', ['sessions_check', 'sessions_notes', 'sessions_owner', 'sessions_board',
+                                    'sessions_work', 'sessions_day', 'sessions_handover'])
 def test_modules_import_in_either_order_with_the_harness(module):
     skill = str(Path(sessions_base.__file__).resolve().parent)
     for first, second in ((module, 'sessions_harness'), ('sessions_harness', module)):
         code = f'import sys; sys.path.insert(0, {skill!r}); import {first}; import {second}'
         result = subprocess.run([sys.executable, '-c', code], capture_output=True, text=True, timeout=120)
         assert result.returncode == 0, result.stderr
+
+
+# -- a move's split commands: the plan item's and the grant's session by key -----------------------------------------
+
+def record_naming(root, name, plan_items=True):
+    """The coordinator's record with its plan items and grants carrying `name` (as a session so titled would)."""
+    data = role(root).data
+    data = {**data, 'plan': [{**item, 'name': name} for item in data.get('plan', [])] if plan_items else [],
+            'grants': {key: {**value, 'name': name} for key, value in data.get('grants', {}).items()}}
+    sessions_coordination.write_coordinator(project(root), data, sessions_base._stamp(NOW))
+
+
+@pytest.mark.parametrize('name', TITLES)
+def test_move_refusal_re_adds_a_plan_item_by_key(tmp_path, name):
+    plan_setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 2, 'j1, j2')
+    record_naming(tmp_path, name)
+    with pytest.raises(sessions.Refusal) as refused:
+        job(tmp_path, ['j1'], by=GUNS, owner='ships')
+    part = command_part(str(refused.value), 'plan add ')
+    assert part.startswith(f'plan add {SID_A[:8]} --count 1 --tasks "j2"'), part
+    assert_clean([part], name)
+
+
+@pytest.mark.parametrize('name', TITLES)
+def test_move_refusal_takes_a_grant_back_by_key(tmp_path, capsys, name):
+    plan_setting(tmp_path, at_once=1)
+    plan(tmp_path, 'add', 'guns', 1, 'j1, j2')
+    assert advance(tmp_path, capsys) == [send('guns', 'j1, j2')]
+    record_naming(tmp_path, name, plan_items=False)
+    with pytest.raises(sessions.Refusal) as refused:
+        job(tmp_path, ['j1'], by=GUNS, owner='ships')
+    part = command_part(str(refused.value), 'sessions.py grant ')
+    assert part.startswith(f'sessions.py grant {SID_A} --count 0'), part
+    assert_clean([part], name)
 
 
 @pytest.mark.parametrize('job_title', JOB_TITLES)

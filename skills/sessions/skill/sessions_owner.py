@@ -26,6 +26,7 @@ from sessions_base import (CLOSED_LONG_DAYS, command_word, CURRENT_NOTE, grant_j
 from sessions_coordination import project_coordinator
 from sessions_directory import build_directory, Caller, Directory
 from sessions_files import Ask, _own_key, SessionFile, _writing
+from sessions_harness import session_word
 from sessions_project_commands import _is_coordinator
 from sessions_resolve import resolve_session
 from sessions_sender_verbs import sender_line
@@ -328,10 +329,10 @@ def _replanned(conn: store.Connection, directory: Directory, number: int, target
         if (isinstance(item, dict) and item.get('state') in sessions_tagged.LIVE_PLAN
                 and isinstance(item.get('sessionId'), str) and isinstance(item.get('tasks'), str)
                 and stale(item['sessionId'], item['tasks'])):
-            alone(item['tasks'], f"plan item {item.get('id')}",
+            alone(item['tasks'], f"plan item {item.get('id')}",  # spec G4: a bare name, else its id key
                   lambda named, count: f"sessions.py plan drop {item.get('id')}, then sessions.py plan add "
-                                       f"{item.get('name') or item['sessionId'][:8]} --count {count} "
-                                       f'--tasks "{named}"')
+                                       f"{session_word(item.get('name'), item['sessionId'], directory)} "
+                                       f'--count {count} --tasks "{named}"')
             plan[index] = {**item, 'sessionId': target.session_id, 'name': target.name, 'state': 'pending',
                            'pid': record.pid if record is not None else None,
                            'procStart': str(record.proc_start) if record is not None and record.proc_start else None}

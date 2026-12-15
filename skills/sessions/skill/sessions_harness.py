@@ -14,7 +14,7 @@ from typing import Sequence
 import harness_table
 import outside_hook_core
 from sessions_agreement import _script_path
-from sessions_base import find_transcript, _one_line, process_state, State
+from sessions_base import command_word, find_transcript, _one_line, process_state, State
 from sessions_directory import build_directory, Directory, find_caller
 from sessions_files import load_session_files, SessionFile
 from sessions_outside_rows import ended_since_seen, harness_of
@@ -120,6 +120,13 @@ def short_id(session_id: str, others: Iterable[str]) -> str:
     head = session_id[:SHORT_ID].casefold()
     shared = any(other != session_id and other[:SHORT_ID].casefold() == head for other in others)
     return session_id[:SHORT_ID_SHARED if shared else SHORT_ID]
+
+
+def session_word(name: str | None, session_id: str, directory: Directory,
+                 files: Mapping[str, SessionFile] | None = None) -> str:
+    """A session as a printed command's argument (spec G4): its bare name, else its pool-aware id key."""
+    files = load_session_files(directory.root) if files is None else files
+    return command_word(name, short_id(session_id, _pool_ids(directory, files)))
 
 
 def resume_plan(root: Path, env: Mapping[str, str], now: datetime, target: str,
