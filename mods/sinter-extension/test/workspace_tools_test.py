@@ -1,5 +1,7 @@
 """Offline launcher tests. No installed harness is invoked."""
 
+from contextlib import redirect_stderr
+import io
 import json
 import os
 from pathlib import Path
@@ -44,6 +46,9 @@ class WorkspaceTools(unittest.TestCase):
         self.metadata(self.native, name="@openai/codex", version="1.2.3-win32-x64",
                       os=["win32"], cpu=["x64"])
         self.stub("_folders", return_value=(self.home, self.programs, self.windows))
+        self.program_data = base / "ProgramData"
+        self.program_data.mkdir()
+        self.stub("_program_data", return_value=self.program_data)
         self.stub("_interactive", return_value=True)
         self.popen = self.stub("subprocess.Popen")
         self.popen.return_value.wait.return_value = 7
@@ -113,7 +118,7 @@ class WorkspaceTools(unittest.TestCase):
                    "SSL_CERT_FILE": "corporate.pem",     # relative
                    "HTTP_PROXY": "http://proxy.example\n:8080",
                    "FOO_SECRET": "marker"}
-        with patch.dict(os.environ, {**kept, **dropped}):
+        with patch.dict(os.environ, {**kept, **dropped}), redirect_stderr(io.StringIO()):
             self.assertEqual(tools.launch("claude", False, self.root), 7)
             env = self.popen.call_args.kwargs["env"]
             self.assertEqual({name: env.get(name) for name in kept}, kept)
@@ -135,6 +140,89 @@ class WorkspaceTools(unittest.TestCase):
         found = {name: value for name, value in env.items() if name.upper() == "HTTPS_PROXY"}
         name = "HTTPS_PROXY" if os.name == "nt" else "https_proxy"
         self.assertEqual(found, {name: "http://proxy.example:8080"})
+
+    def launched_env(self, settings, tool="claude"):
+        with patch.dict(os.environ, settings), redirect_stderr(io.StringIO()):
+            self.assertEqual(tools.launch(tool, False, self.root), 7)
+        return self.popen.call_args.kwargs["env"]
+
+    def test_program_data_comes_from_windows_never_the_parent(self):
+        inside = self.root / "data"
+        inside.mkdir()
+        # Relative, inside the project, or a valid folder: the parent's value is never used.
+        for parent in ("ProgramData", str(inside), str(self.program_data.parent)):
+            self.assertEqual(self.launched_env({"ProgramData": parent})["ProgramData"], str(self.program_data))
+        for answer in (dict(return_value=inside), dict(side_effect=OSError), dict(return_value=Path("ProgramData"))):
+            with patch.object(tools, "_program_data", **answer):
+                self.assertNotIn("ProgramData", self.launched_env({"ProgramData": str(self.program_data)}))
+
+    @unittest.skipUnless(os.name == "nt", "Windows drive letters")
+    def test_system_drive_passes_only_as_the_windows_folder_drive(self):
+        drive = self.windows.drive
+        other = "Y:" if drive.upper() == "Z:" else "Z:"
+        for value, expected in ((drive, drive), (drive.lower(), drive.lower()), (drive + "\\foo", None),
+                                (other, None), (drive[0], None), ("\\\\server", None)):
+            self.assertEqual(self.launched_env({"SystemDrive": value}).get("SystemDrive"), expected, value)
+
+    def test_account_names_and_extensions_pass_only_their_own_shape(self):
+        cases = {"PATHEXT": ((".COM;.EXE;.BAT", True), (".COM;;.EXE", False), ("COM", False),
+                             (".COM;C:\\evil", False), (".EXE;", False), (".ABCDEFGHI", False)),
+                 "USERNAME": (("Fictional User", True), ("..\\x", False), ("a/b", False), ("C:x", False)),
+                 "COMPUTERNAME": (("DESK-01", True), ("\\\\host", False), ("a\tb", False))}
+        for name, values in cases.items():
+            for value, kept in values:
+                self.assertEqual(self.launched_env({name: value}).get(name), value if kept else None, (name, value))
+
+    def test_line_breaks_and_nulls_never_pass(self):
+        for value in ("proxy\r:8080", "proxy\0", "proxy\u2028:8080", "proxy\u2029"):
+            self.assertFalse(tools._text(value), repr(value))
+        self.assertNotIn("HTTPS_PROXY", self.launched_env({"HTTPS_PROXY": "http://proxy.example\u2028:8080"}))
+
+    def test_an_unsafe_config_folder_is_named_and_its_value_never_shown(self):
+        config = self.home / "claude-config"
+        config.mkdir()
+        settings = {"CLAUDE_CONFIG_DIR": "fixture-secret", "CODEX_HOME": str(self.root), "PI_CODING_AGENT_DIR": "x"}
+        with patch.dict(os.environ, settings), redirect_stderr(io.StringIO()) as shown:
+            del os.environ["PI_CODING_AGENT_DIR"]
+            self.assertEqual(tools.launch("claude", False, self.root), 7)
+        env = self.popen.call_args.kwargs["env"]
+        self.assertFalse({"CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR"}.intersection(env))
+        self.assertEqual(shown.getvalue().splitlines(),
+                         [name + " ignored: not a safe folder outside this project."
+                          for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME")])
+        with patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}), redirect_stderr(io.StringIO()) as shown:
+            os.environ.pop("CODEX_HOME", None)
+            os.environ.pop("PI_CODING_AGENT_DIR", None)
+            self.assertEqual(tools.launch("claude", False, self.root), 7)
+        self.assertEqual(shown.getvalue(), "")
+
+    def test_odd_config_paths_are_dropped(self):
+        config = self.home / "claude-config"
+        config.mkdir()
+        for value in ("\\\\server\\share\\config", "\\\\?\\" + str(config), "C:claude-config", str(config) + "."):
+            self.assertNotIn("CLAUDE_CONFIG_DIR", self.launched_env({"CLAUDE_CONFIG_DIR": value}), value)
+        self.assertEqual(self.launched_env({"CLAUDE_CONFIG_DIR": str(config)})["CLAUDE_CONFIG_DIR"], str(config))
+
+    def test_an_unsafe_user_bin_is_left_out_and_a_system_one_refuses(self):
+        real = tools._local
+        for odd, code in ((self.home / ".local/bin", 7), (self.programs / "Git/bin", 126)):
+            with patch.object(tools, "_local", lambda path: path != odd and real(path)):
+                self.popen.reset_mock()
+                self.assertEqual(tools.launch("pi", False, self.root), code)
+            if code == 7:
+                paths = self.popen.call_args.kwargs["env"]["PATH"].split(os.pathsep)
+                self.assertNotIn(str(odd), paths)
+                self.assertEqual(paths[-1], str(self.home / "AppData/Roaming/npm"))
+            else:
+                self.popen.assert_not_called()
+
+    def test_a_native_claude_wins_over_its_npm_package(self):
+        package = self.npm / "@anthropic-ai/claude-code"
+        (package / "cli.js").parent.mkdir(parents=True)
+        (package / "cli.js").write_bytes(b"stub")
+        self.metadata(package, name="@anthropic-ai/claude-code", bin={"claude": "cli.js"})
+        self.assertEqual(tools.launch("claude", False, self.root), 7)
+        self.assertEqual(self.popen.call_args.args[0], [str(self.claude)])
 
     def test_child_path_adds_user_and_npm_bins_only_when_present(self):
         self.assertEqual(tools.launch("claude", False, self.root), 7)

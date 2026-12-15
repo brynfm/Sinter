@@ -6,6 +6,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import subprocess
 import sys
@@ -19,25 +20,33 @@ _TOOLS = (*_PICKERS, "agy")
 # The only parent settings a child sees, each when set and checked. Proxies and certificates
 # reach the API behind an inspecting proxy; config folders keep the user's login and hooks.
 _PROXIES = ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY")
-_FOLDERS = ("NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR")
+_CONFIGS = ("CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR")
+_FOLDERS = ("NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", *_CONFIGS)
+# ProgramData comes from Windows and SystemDrive must name the Windows folder's drive:
+# a project-controlled terminal must not point either into the project.
 _NAMES = ("SystemDrive", "ProgramData", "USERNAME", "COMPUTERNAME", "PATHEXT")
+_PATHEXT = re.compile(r"(\.[A-Za-z0-9]{1,8})(;\.[A-Za-z0-9]{1,8})*")
 _VALUE_LIMIT = 4096
 
 
-def _folders() -> tuple[Path, Path, Path]:
-    """Use Windows' profile, Program Files and Windows folders, never PATH or npm config."""
+def _shell_folder(csidl: int) -> Path:
     if os.name != "nt":
         raise OSError("Unsupported platform")
     import ctypes
     shell = ctypes.WinDLL("shell32.dll", winmode=0x800)  # LOAD_LIBRARY_SEARCH_SYSTEM32
+    buf = ctypes.create_unicode_buffer(260)
+    if shell.SHGetFolderPathW(None, csidl, None, 0, buf) != 0:
+        raise OSError("Folder unavailable")
+    return Path(buf.value)
 
-    def folder(csidl: int) -> Path:
-        buf = ctypes.create_unicode_buffer(260)
-        if shell.SHGetFolderPathW(None, csidl, None, 0, buf) != 0:
-            raise OSError("Folder unavailable")
-        return Path(buf.value)
 
-    return folder(0x28), folder(0x26), folder(0x24)
+def _folders() -> tuple[Path, Path, Path]:
+    """Use Windows' profile, Program Files and Windows folders, never PATH or npm config."""
+    return _shell_folder(0x28), _shell_folder(0x26), _shell_folder(0x24)
+
+
+def _program_data() -> Path:
+    return _shell_folder(0x23)  # CSIDL_COMMON_APPDATA
 
 
 def _local(path: Path) -> bool:
@@ -115,8 +124,10 @@ def discover() -> dict[str, bool]:
 
 
 def _text(value: str | None) -> bool:
+    # No control, format or line and paragraph separator characters.
     return (isinstance(value, str) and 0 < len(value) <= _VALUE_LIMIT
-            and not any(unicodedata.category(c).startswith("C") for c in value))
+            and not any(unicodedata.category(c)[0] == "C" or unicodedata.category(c) in ("Zl", "Zp")
+                        for c in value))
 
 
 def _outside(value: str, root: Path) -> bool:
@@ -128,25 +139,46 @@ def _outside(value: str, root: Path) -> bool:
         return False
 
 
-def _inherited(root: Path) -> dict[str, str]:
+def _safe_folder(path: Path, root: Path) -> bool:
+    try:
+        return os.pathsep not in str(path) and not path.is_relative_to(root) and _local(path)
+    except (OSError, RuntimeError):
+        return False
+
+
+def _shaped(name: str, value: str, windows: Path) -> bool:
+    if name == "SystemDrive":
+        return bool(re.fullmatch("[A-Za-z]:", value)) and value.upper() == windows.drive.upper()
+    if name == "PATHEXT":
+        return bool(_PATHEXT.fullmatch(value))
+    if name in ("USERNAME", "COMPUTERNAME"):
+        return not any(c in value for c in "\\/:")
+    return True  # proxies: text checks only
+
+
+def _inherited(root: Path, windows: Path) -> dict[str, str]:
     """The listed parent settings that pass their checks. A failing value is dropped, never repaired."""
     # Windows names ignore case: one entry each. Elsewhere lower-case proxies are their own names.
     proxies = _PROXIES if os.name == "nt" else (*_PROXIES, *(name.lower() for name in _PROXIES))
     passed = {}
     for name in (*proxies, *_NAMES, *_FOLDERS):
+        if name == "ProgramData":
+            continue  # never the parent's: see _environment
         value = os.environ.get(name)
-        if not _text(value):
-            continue
-        if name not in _FOLDERS:
+        if name in _FOLDERS:
+            if _text(value) and _outside(value, root):
+                passed[name] = str(Path(value))
+            elif value is not None and name in _CONFIGS:
+                # The user set it and expects it: say so, never echo the value.
+                print(f"{name} ignored: not a safe folder outside this project.", file=sys.stderr)
+        elif _text(value) and _shaped(name, value, windows):
             passed[name] = value
-        elif _outside(value, root):
-            passed[name] = str(Path(value))
     return passed
 
 
 def _environment(folders: tuple[Path, Path, Path], root: Path) -> dict[str, str]:
-    # Start fresh: only _inherited's checked names. No parent session identity, credentials,
-    # provider overrides or Node preload.
+    # Start fresh: only _inherited's checked names and Windows' own ProgramData. No parent
+    # session identity, credentials, provider overrides or Node preload.
     home, programs, windows = folders
     system = windows / "System32"
     tmp = home / "AppData/Local/Temp"
@@ -156,14 +188,19 @@ def _environment(folders: tuple[Path, Path, Path], root: Path) -> dict[str, str]
     python = python.resolve(strict=True)
     if not python.is_file() or (os.name == "nt" and python.name.lower() != "python.exe"):
         raise OSError("Unsupported interpreter")
-    paths = [python.parent, system, windows, system / "WindowsPowerShell/v1.0",
-             programs / "Git/cmd", programs / "Git/bin", programs / "nodejs",
-             home / ".local/bin", home / "AppData/Roaming/npm"]  # user bins last: hooks call claude, gh, npm tools
-    paths = [p for p in paths if p.is_dir()]
-    if any(os.pathsep in str(p) or p.is_relative_to(root) or not _local(p) for p in paths):
+    paths = [p for p in (python.parent, system, windows, system / "WindowsPowerShell/v1.0",
+                         programs / "Git/cmd", programs / "Git/bin", programs / "nodejs") if p.is_dir()]
+    if not all(_safe_folder(p, root) for p in paths):
         raise OSError("Unsafe child search path")
+    # User bins last (hooks call claude, gh, npm tools), optional: an odd one is left out.
+    paths += [p for p in (home / ".local/bin", home / "AppData/Roaming/npm") if p.is_dir() and _safe_folder(p, root)]
+    try:
+        data = str(_program_data())
+        program_data = {"ProgramData": data} if _text(data) and _outside(data, root) else {}
+    except OSError:
+        program_data = {}  # unavailable: left out, never the parent's value
     return {
-        **_inherited(root),
+        **_inherited(root, windows), **program_data,
         "SystemRoot": str(windows), "WINDIR": str(windows), "ComSpec": str(system / "cmd.exe"),
         "USERPROFILE": str(home), "HOME": str(home), "ProgramFiles": str(programs),
         "APPDATA": str(home / "AppData/Roaming"), "LOCALAPPDATA": str(home / "AppData/Local"),
