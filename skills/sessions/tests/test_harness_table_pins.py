@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import re
+import warnings
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
@@ -701,9 +702,14 @@ def check_comparison_ratchet(folder: Path, pinned: Mapping[str, int]) -> list[st
             for name in sorted(pinned) if counts.get(name, 0) < pinned[name]]
 
 
+def report_ratchet(folder: Path, pinned: Mapping[str, int]) -> None:
+    """A fall passes (spec D4) and warns: the run summary shows a warning; print is captured on a pass."""
+    for line in check_comparison_ratchet(folder, pinned):
+        warnings.warn(UserWarning(line))
+
+
 def test_no_new_harness_comparisons():
-    for line in check_comparison_ratchet(SKILL, json.loads(PIN_FILE.read_text(encoding='utf-8'))):
-        print(line)
+    report_ratchet(SKILL, json.loads(PIN_FILE.read_text(encoding='utf-8')))
 
 
 @pytest.mark.parametrize('source, count', [
@@ -729,3 +735,9 @@ def test_the_ratchet_fails_on_one_more_and_passes_on_one_fewer(tmp_path):
         check_comparison_ratchet(tmp_path, {})  # a file absent from the pin file counts 0
     assert check_comparison_ratchet(tmp_path, {'sample.py': 3}) == ['lower sample.py to 2 in harness_comparisons.json']
     assert check_comparison_ratchet(tmp_path, {'sample.py': 2}) == []
+
+
+def test_a_ratchet_fall_shows_as_a_warning(tmp_path):
+    (tmp_path / 'sample.py').write_text(SAMPLE, encoding='utf-8')
+    with pytest.warns(UserWarning, match='lower sample.py to 2 in harness_comparisons.json'):
+        report_ratchet(tmp_path, {'sample.py': 3})
