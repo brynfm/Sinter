@@ -461,6 +461,8 @@ and writes nothing unless every check passes; `--check` only checks.
 ## Tests
 
 - `claude plugin test .` in `guard/`, `coordinator/` and `screen-share/`.
+  One test file alone: `python mods/tools/modtest.py mods/coordinator register-tick` (from the repository's root).
+  Files run side by side, a file's own tests one after another: keep a slow group of tests in its own file.
 - The page, side bar and look: `node --test` on the files in `sinter-extension/test/` (with no Node installed, use
   VS Code's own: `ELECTRON_RUN_AS_NODE=1 <VS Code>/Code --test <files>`).
 - The extension's installer: `python -m pytest sinter-extension/test/test_install.py`.
