@@ -15,6 +15,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
+from testing_due import due_line
+
 if TYPE_CHECKING:
     from testing import Config
 
@@ -524,6 +526,9 @@ def _status_lines(status: Mapping[str, Any]) -> list[str]:
                      f'{_seconds_text(full.get("seconds"))}{_counts_text(full)}, {_by_text(full.get("who"))}, '
                      f'head {str(full.get("head") or "none")[:12]}'
                      + (f'; budget {budget:g} min' if budget is not None else ''))
+        due = due_line(Path(str(status.get('root'))), full.get('head'))
+        if due:
+            lines.append(f'  {due}')
     else:
         lines.append('  full tier  no full run recorded')
     targets = status.get('targets')

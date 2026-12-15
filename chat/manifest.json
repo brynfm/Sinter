@@ -755,6 +755,11 @@
           "action": "copy"
         },
         {
+          "path": "testing_due.py",
+          "source": "skills/testing/skill/testing_due.py",
+          "action": "copy"
+        },
+        {
           "path": "testing_job.py",
           "source": "skills/testing/skill/testing_job.py",
           "action": "copy"
