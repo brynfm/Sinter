@@ -664,3 +664,25 @@ def test_a_session_released_this_run_while_its_agents_work_keeps_its_place(tmp_p
     close(tmp_path, 1)
     assert advance(tmp_path, capsys)[0] == 'Released guns: j1 done.'
     assert states(tmp_path) == [('p1', 'done'), ('p2', 'pending')]
+
+
+# -- j500: a used-up grant and a take-back keep the session's other plan items ----------------------------------------
+
+def test_a_used_up_grant_does_not_hold_back_the_sessions_next_plan_item(tmp_path, capsys):
+    # j500 C2: guns spent its one go on j1 (0 of 1 left, j1 still open); p2 continues j1 and is granted, not skipped.
+    setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    assert [each['name'] for each in advance(tmp_path, capsys, as_json=True)['sends']] == ['guns']
+    assert sessions.run_go(tmp_path, me(tmp_path, sid=SID_A, pid=100), NOW, entry='j1', state_of=alive) == 0
+    plan(tmp_path, 'add', 'guns', 2, 'j1')
+    assert [each['name'] for each in advance(tmp_path, capsys, as_json=True)['sends']] == ['guns']
+    assert states(tmp_path) == [('p1', 'granted'), ('p2', 'granted')]
+    assert [(grant.name, grant.count) for grant in role(tmp_path).grants] == [('guns', 2)]
+
+
+def test_a_grant_with_clearance_left_still_holds_back_the_next_item(tmp_path, capsys):
+    setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    plan(tmp_path, 'add', 'guns', 1, 'j2')
+    assert advance(tmp_path, capsys)[-1].endswith('p2 guns: holds a grant')
+    assert states(tmp_path) == [('p1', 'granted'), ('p2', 'pending')]
