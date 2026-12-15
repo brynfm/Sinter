@@ -398,6 +398,18 @@ def test_message_scan_refuses_by_the_list_rules(repo, capsys, entry, line):
                              'builder).')
 
 
+@pytest.mark.parametrize('line', ['a' + chr(0x200b) + 'vex', 'vex' + chr(0xad) + 'ing', 'a' + chr(0x301) + 'vex',
+                                  'ask' + chr(0x3164) + 'vex', chr(0x2122) + 'vex'],
+                         ids=['zero-width-space', 'soft-hyphen', 'combining-mark', 'hangul-filler', 'tm-sign'])
+def test_message_scan_refuses_a_name_edged_by_a_character_normalised_away(repo, capsys, line):
+    """As pack's non-word edge: a dropped or changed character beside a name never glues it into a longer word."""
+    names_list(repo, ('Vex' + NL).encode('utf-8'))
+    opened(repo, capsys)
+    hit = lane_commit(repo, message='lane work' + NL + NL + line)
+    assert refused(repo) == (f'Task 1: commit {hit} line 3 holds a private name: reword it in the lane (resume the '
+                             'builder).')
+
+
 @pytest.mark.parametrize('entry, line', [('Vex', 'a convex shape'), ('!Quim', 'QUIM said so')])
 def test_message_scan_passes_by_the_list_rules(repo, capsys, entry, line):
     """A short plain name inside an ordinary word, a `!name` in another case: no hit."""

@@ -434,7 +434,7 @@ def private_names(project: Path) -> list[str]:
     sinterlib/pack.py `_names` and `private_pattern`: one a line, `name = what text says instead`, `#` a comment;
     prefix kept for holds_private (`~name`, `!name`, privacy_scan's `-phrase`); a line empty past its prefix dropped."""
     try:
-        lines = (project / PRIVATE_NAMES).read_text(encoding='utf-8').splitlines()
+        lines = (project / PRIVATE_NAMES).read_text(encoding='utf-8-sig').splitlines()  # a BOM is no name's part
     except FileNotFoundError:  # no list: nothing is private
         return []
     except OSError as error:  # fail closed: a list that is there but unreadable (locked, denied) checks nothing
@@ -458,15 +458,25 @@ def _visible(text: str) -> str:
                    if ord(char) not in _BLANK and unicodedata.category(char) not in ('Mn', 'Cf'))
 
 
+def _spaced(text: str) -> str:
+    """The check's second copy: each character _visible drops or NFKC changes -> a space, so one beside a name still
+    edges it, as pack's non-word edge does (`a`+ZWSP+`vex` holds `vex`). privacy_scan drops them before its token
+    edges (privacy spec D4 order), so _visible's copy alone glues such a name into a longer word."""
+    return ''.join(' ' if ord(char) in _BLANK or unicodedata.category(char) in ('Mn', 'Cf')
+                   or unicodedata.normalize('NFKC', char) != char else char for char in text)
+
+
 def holds_private(names: Iterable[str], text: str) -> bool:
     """`text` holds a listed name by the list's rules, through privacy_scan's matcher (the pre-push scan's): `name`
-    whole word any case, `~name` inside words too, `!name` exact case; text and names through _visible first. Lazy
-    import: no list, no load."""
+    whole word any case, `~name` inside words too, `!name` exact case. Names through _visible; text through _visible
+    (a name split by an invisible character) and, when not ASCII, _spaced (a name edged by one). Lazy import: no
+    list, no load."""
     listed = tuple(_visible(name) for name in names)
     if not listed:
         return False
     from privacy_scan import matcher_of
-    return bool(matcher_of(listed).findings(_visible(text)))
+    matcher = matcher_of(listed)
+    return bool(matcher.findings(_visible(text))) or (not text.isascii() and bool(matcher.findings(_spaced(text))))
 
 
 def _holds_private(project: Path, text: str) -> bool:

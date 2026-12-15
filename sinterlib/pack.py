@@ -109,7 +109,7 @@ def names_file(sinter: Path) -> Path:
 def _names(sinter: Path) -> list[str]:
     """The owner's list: one a line, `name` or `name = what text says instead`; `#` a comment."""
     try:
-        lines = names_file(sinter).read_text(encoding='utf-8').splitlines()
+        lines = names_file(sinter).read_text(encoding='utf-8-sig').splitlines()  # a BOM is no name's part
     except OSError:
         return []
     names = (line.split('#', 1)[0].split('=', 1)[0].strip() for line in lines)

@@ -1,5 +1,5 @@
-"""j58 T6 (R8): the sessions skill's stdlib private-names reader keeps sinterlib/pack.py's list format, prefixes
-included, and its check agrees with pack's pattern on the list's rules."""
+"""The sessions skill's stdlib private-names reader keeps sinterlib/pack.py's list format, prefixes included, and its
+check agrees with pack's pattern on the list's rules."""
 import importlib
 from pathlib import Path
 
@@ -28,8 +28,14 @@ def test_the_skill_reads_the_names_pack_reads(tmp_path, sessions_external):
     assert sessions_external.PRIVATE_NAMES == pack.PRIVATE_NAMES
 
 
+def test_a_bom_leaves_the_first_name_whole(tmp_path, sessions_external):
+    # a list saved with a byte order mark: its first entry keeps its prefix in both readers
+    (tmp_path / pack.PRIVATE_NAMES).write_text('~Alpha' + chr(10) + 'Gamma' + chr(10), encoding='utf-8-sig')
+    assert sessions_external.private_names(tmp_path) == pack._names(tmp_path) == ['~Alpha', 'Gamma']
+
+
 def test_the_skill_check_holds_every_name_pack_holds(tmp_path, sessions_external):
-    # a pack format change (a new prefix) breaks this before a name slips past the skill
+    # on the list's own lines the skill is never looser than pack
     (tmp_path / pack.PRIVATE_NAMES).write_text(chr(10).join(LINES), encoding='utf-8')
     pattern = pack.private_pattern(pack._names(tmp_path))
     for text in ('alphabet soup', 'ask Beta', 'gamma ray', 'DELTA wing', 'see Alpha', 'nothing here'):

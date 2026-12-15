@@ -159,6 +159,15 @@ def test_a_zero_width_character_hides_no_whole_word_name(tmp_path):
     assert external._holds_private(tmp_path, 'ask V' + chr(0x200b) + 'ex about it') is True
 
 
+@pytest.mark.parametrize('text', ['a' + chr(0x200b) + 'vex', 'vex' + chr(0xad) + 'ing', 'a' + chr(0x301) + 'vex',
+                                  'ask' + chr(0x3164) + 'vex', chr(0x2122) + 'vex'],
+                         ids=['zero-width-space', 'soft-hyphen', 'combining-mark', 'hangul-filler', 'tm-sign'])
+def test_a_character_normalised_away_still_edges_a_whole_word_name(tmp_path, text):
+    # as pack's non-word edge: a dropped or changed character beside a name never glues it into a longer word
+    (tmp_path / external.PRIVATE_NAMES).write_text('Vex' + LF, encoding='utf-8')
+    assert external._holds_private(tmp_path, text) is True
+
+
 def test_a_session_named_after_a_private_name_replies_under_its_id(crewed):
     # R32: the header's sender name reaches the untrusted reader too
     registered(crewed)
