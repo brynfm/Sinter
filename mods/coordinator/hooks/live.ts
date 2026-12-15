@@ -101,6 +101,8 @@ export const live = {
   paneOption: true, // the `pane` option: open the session pane by itself in VS Code
   paneOpened: false, // checked once this session whether it opens by itself (the store says per conversation)
   paneTimer: false, // a two-minute read is waiting
+  paneReadAt: null as number | null, // when the pane's last own read began: the timed read comes by 5 min after it
+  paneStamps: null as Stamps | null, // listed as that read began (changes.ts); null: none, unlistable, or it failed
   screenShare: null as boolean | null, // D-F5: the switch at the last read; null: none yet
   screenSharePolled: false, // a look at the switch is armed
   screenShareArmedAt: 0, // when it was armed

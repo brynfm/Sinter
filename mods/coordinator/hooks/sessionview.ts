@@ -3,12 +3,14 @@
 
 import type { EngineInterface } from 'claude-code'
 import type { Here } from './board.ts'
+import { changedFor, listStamps, pidsOf } from './changes.ts'
 import { live, note } from './live.ts'
 import { PANE, PANE_TITLE, paneReadError, parseHere, TERMINAL_ASK } from './pane.ts'
-import { projectRoot, type Ran, readPid, runSessions, STATUS_LINE_TIMEOUT_MS } from './run.ts'
+import { configFolder, projectRoot, type Ran, readPid, runSessions, STATUS_LINE_TIMEOUT_MS } from './run.ts'
 import { onFromText, readText, screenShareOn } from './screenshareflag.ts'
 
 const PANE_REFRESH_MS = 2 * 60_000 // while the pane is open: ages move, and another session's change may not reach here
+const PANE_STALE_MS = 5 * 60_000 // a timed read skipped as unchanged comes by then: its ages move (owner's cap)
 const SCREEN_SHARE_POLL_MS = 2_000 // screen-share's own poll: turned on, the line and pane hide as its rows do
 const SCREEN_SHARE_LOST_MS = 3 * SCREEN_SHARE_POLL_MS // an armed look this overdue was refused (M1): armed again
 export const SCREEN_SHARE_HIDDEN = 'Screen share on: details hidden'
@@ -63,6 +65,7 @@ export function refreshStatusLine($: EngineInterface, given?: LineReading) {
         live.paneShown = pane
         const tick = taken?.here?.exitCode === 0 && (!pane || taken.pane) ? taken : undefined
         const number = tick ? tick.number : ++live.lineReads
+        if (pane && !tick) await stampPaneRead($)
         const ran = tick ? (pane ? tick.pane : tick.here) : await runSessions($, pane ? ['here', '--json'] : ['here'], STATUS_LINE_TIMEOUT_MS)
         const here = pane && ran ? await paneData($, ran) : undefined
         // the pane keeps its data under a warning; the line comes from plain `here`
@@ -89,6 +92,7 @@ async function paneData($: EngineInterface, ran: Ran) {
   const error = paneReadError(ran)
   if (error !== live.paneError) await note($, `pane: ${error}`)
   live.paneError = error
+  live.paneStamps = null // the next timed read tries again
   return undefined
 }
 
@@ -100,7 +104,7 @@ async function drawLine($: EngineInterface, pane: boolean, here: Here | null | u
   live.lineShown = !live.screenShare && line !== ''
   $.ui.status(live.lineShown ? line : undefined)
   await pollScreenShare($) // drawn now: looks while there is something to hide
-  if (pane) schedulePaneRead($)
+  if (pane) await schedulePaneRead($)
 }
 
 // D-F5: a look at the switch every SCREEN_SHARE_POLL_MS while there is something to hide (a line, a pane) or the
@@ -180,13 +184,42 @@ async function openPaneUnasked($: EngineInterface) {
   await $.ui.open({ id: PANE, title: PANE_TITLE })
 }
 
-// While the pane is open, one read every two minutes; the first read after it closed schedules none. The
-// coordinator reads its line with every board already.
-function schedulePaneRead($: EngineInterface) {
+// While the pane is open, a read every two minutes, skipped while the database and this project's session files are as
+// listed when the last read began (changes.ts), yet never more than PANE_STALE_MS after it: the timer is the sooner of
+// the two. The first read after it closed schedules none. The coordinator reads its line with every board already.
+async function schedulePaneRead($: EngineInterface) {
+  const now = await $.clock.now()
   if (live.paneTimer || live.dashboard !== null) return
   live.paneTimer = true
-  $.clock.after(PANE_REFRESH_MS, () => {
+  const age = live.paneReadAt === null ? 0 : now - live.paneReadAt
+  $.clock.after(Math.max(0, Math.min(PANE_REFRESH_MS, PANE_STALE_MS - age)), async () => {
     live.paneTimer = false
-    refreshStatusLine($)
+    if (await paneUnchanged($)) await schedulePaneRead($).catch(() => refreshStatusLine($))
+    else refreshStatusLine($)
   })
+}
+
+async function paneStamps($: EngineInterface) {
+  return listStamps($, `${await projectRoot($)}/.claude/session-roles`, `${await configFolder($)}/sessions`)
+}
+
+// As an own pane read begins (a tick's is the coordinator's): a change during the read shows at the next timed one.
+async function stampPaneRead($: EngineInterface) {
+  if (live.dashboard !== null) return
+  live.paneReadAt = await $.clock.now()
+  live.paneStamps = await paneStamps($).catch(() => null)
+}
+
+// The timed read may be skipped: the pane still placed, its last read begun under PANE_STALE_MS ago, and nothing it
+// shows changed since (the last answer's `pids`). Unknown (unlistable, a failed read or look): read.
+async function paneUnchanged($: EngineInterface) {
+  try {
+    const before = live.paneStamps
+    if (before === null || live.paneReadAt === null || live.dashboard !== null) return false
+    if ((await $.clock.now()) - live.paneReadAt >= PANE_STALE_MS || !(await paneIsPlaced($))) return false
+    const after = await paneStamps($)
+    return after !== null && !changedFor(before, after, pidsOf(live.here?.pids))
+  } catch {
+    return false
+  }
 }
