@@ -226,6 +226,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_pi_session_install `pi install-session`: Sinter's Pi extension into the Pi agent dir, its uninstall (j353)
     sessions_pi_land            pi verdict, land, clean: the track record line, the merge under the landing lock (j240)
     sessions_land_branch        land --branch: a Pi session's commit landed on main from a temp tree, per-role record (j353)
+    sessions_land_worktree      land --branch for a worktree branch: names, no merge commits, the recorded OK (j562)
     sessions_pi_tree            a Pi session branch beyond the target: tree holds landed commits, branch tip, rebase line
     sessions_pi_board           Pi runs on the board and in agent counts: the pi line, the board key, live runs per dispatcher (j240)
     sessions_pi                 pi: the parser; run, status, stop, report, the wait (j240)

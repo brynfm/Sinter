@@ -18,6 +18,7 @@ from sessions_files import group_rows, key_of, _reading, _writing
 from sessions_directory import build_directory, Directory, find_caller, _owner_name, _session_caller
 from sessions_handover import _tied_job
 from sessions_claude_md import mode_label
+from sessions_coordination import BY_PROCESS, coordinator_process, project_coordinator
 
 DECIDED_DAYS = 7  # `decided` alone lists this many days back; `digest --since last` with no digest yet starts here
 DIGEST_FOLDER = FILES_DIR / 'digest'  # gitignored with the rest of session-roles (sessions_base.EXCLUDES)
@@ -61,6 +62,17 @@ def _decision_text(row: sqlite3.Row, name: str) -> str:
     return f'{"taste: " if row["taste"] else ""}{row["text"]} (where: {row["where_"]}; {name}{tied})'
 
 
+def _refuse_borrowed_role(root: Path, env: Mapping[str, str], project: Path) -> None:
+    """A decision under the coordinator's id is an OK `land` trusts (j562): the id alone, set in the environment by
+    another process, never records one. Records unreadable (a sandbox) -> by environment, as other role commands."""
+    coordinator = project_coordinator(project)
+    if coordinator is None or env.get('CLAUDE_CODE_SESSION_ID') != coordinator.holder:
+        return
+    caller = find_caller(root, env, need_records=False)
+    if caller.records and coordinator_process(caller, coordinator) is False:
+        raise Refusal(f'This session carries the coordinator\'s id and is not its process: nothing logged. {BY_PROCESS}')
+
+
 def run_decided(root: Path, env: Mapping[str, str], now: datetime, text: str | None, where: str | None,
                 taste: bool, job: str | None) -> int:
     """`decided`: with text, log a decision this session took for the user (any session, any mode); alone, list the
@@ -90,6 +102,7 @@ def run_decided(root: Path, env: Mapping[str, str], now: datetime, text: str | N
         raise Refusal(f'Keep --where to one line of {LINE_MAX} characters: the file or commit that holds the '
                       'decision.')
     caller = _session_caller(root, env, need_records=False)
+    _refuse_borrowed_role(root, env, caller.root)
     tied = _tied_job(caller.root, job) if job is not None else None
     with _writing(caller.root) as conn:
         number = store.add_decision(conn, _stamp(now), caller.session_id, line, place, taste, tied)

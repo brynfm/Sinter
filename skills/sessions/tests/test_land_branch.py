@@ -31,7 +31,7 @@ STAMP = NOW.isoformat(timespec='seconds')
 DB_STAMP = NOW.strftime('%Y-%m-%dT%H:%M:%SZ')
 WORD = 'Zorblat'  # invented: the tmp main tree's names list
 IGNORED = ('.claude/session-roles/', '.claude/worktrees/', 'temp/')  # as a project ignores them: db, trees, outputs
-USAGE_LINE = 'sessions.py land --branch pi/<role> --commit <sha> [--protected-ok]'
+USAGE_LINE = 'sessions.py land --branch <pi/role|j<N>|worktree-agent-id> --commit <sha> [--protected-ok] [--ok d<N>]'
 PROTECTED = ('.pi/settings.json', '.agents/skills/x.md', '.gemini/settings.json', 'AGENTS.md', 'tools/AGENTS.md',
              'hooks/guard.py', 'CLAUDE.md', '.claude/settings.json', '.gitignore', '.claude/tests.json',
              'settings/shared.json', 'rules/x.md', 'mods/board/hooks/x.py', 'docs/CLAUDE.md')  # dev note 2

@@ -413,7 +413,7 @@ def test_usage_lists_the_eight_forms():
         '       sessions.py land --close <plan.md> <n> [--given-up <task id>]...',
         '       sessions.py land --snapshot <plan.md> <n>',
         '       sessions.py land --status',
-        '       sessions.py land --branch pi/<role> --commit <sha> [--protected-ok]']  # j353 T6
+        '       sessions.py land --branch <pi/role|j<N>|worktree-agent-id> --commit <sha> [--protected-ok] [--ok d<N>]']  # j353 T6
 
 
 def test_mutating_commands_hold_the_lock(repo, capsys):

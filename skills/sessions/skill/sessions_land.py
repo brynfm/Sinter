@@ -29,7 +29,7 @@ LAND_USAGE = NL.join([
     '       sessions.py land --close <plan.md> <n> [--given-up <task id>]...',
     '       sessions.py land --snapshot <plan.md> <n>',
     '       sessions.py land --status',
-    '       sessions.py land --branch pi/<role> --commit <sha> [--protected-ok]'])
+    '       sessions.py land --branch <pi/role|j<N>|worktree-agent-id> --commit <sha> [--protected-ok] [--ok d<N>]'])
 MODES = ('open', 'agents', 'accept', 'close', 'snapshot', 'status')
 NUMBER = re.compile('[0-9]+')
 
@@ -38,7 +38,7 @@ def add_land_parser(commands: argparse._SubParsersAction) -> None:
     """`land`'s subparser (moved out of sessions.py: past its soft size, review M12)."""
     landing = commands.add_parser('land', help="land a batch's lanes on main one by one, tests run on each: --open, "
                                                '--agents, <plan> <task>, --accept, --close; --snapshot, --status; '
-                                               "--branch: a Pi session's commit")
+                                               "--branch: a Pi session's or a worktree branch's commit")
     modes = landing.add_mutually_exclusive_group()
     for flag, what in (('open', 'store the batch record: <plan> <n>'), ('agents', 'name lane agents: <task>=<id> ...'),
                        ('accept', 'take main as it is now'), ('close', 'remove the record'),
@@ -49,18 +49,19 @@ def add_land_parser(commands: argparse._SubParsersAction) -> None:
     landing.add_argument('pairs', nargs='*', help='with --agents: <task id>=<agent id>')
     landing.add_argument('--given-up', action='append', dest='given_up', default=[], metavar='TASK',
                          help='with --close: a lane given up, not landed')
-    landing.add_argument('--branch', help="land a Pi session's branch pi/<role> up to --commit (no batch open)")
+    landing.add_argument('--branch', help="land pi/<role>, j<N>[-slug] or worktree-agent-<id> up to --commit (no batch open)")
     landing.add_argument('--commit', help='with --branch: the full sha of the last commit to land')
     landing.add_argument('--protected-ok', action='store_true', dest='protected_ok',
                          help='with --branch: protected paths allowed, after the owner said yes to each '
                               "(autonomous project: or the coordinator's recorded OK, where its decision allows)")
+    landing.add_argument('--ok', help='with a worktree branch: the decided id (d<N>) the coordinator logged for it')
 
 
 def run_land(folder: Path, args: argparse.Namespace, env: Mapping[str, str], now: datetime) -> int:
     """`land`: check the words for the mode, then run it in the main tree. Prints one result or one refusal; exit per
     the plan's table: 0 ok, 1 refused, 2 usage or environment, 3 tests could not prove it, 75 hold."""
     mode = next((name for name in MODES if getattr(args, name)), 'lane')
-    if args.branch is not None or args.commit is not None or args.protected_ok:  # land --branch (j353 T6)
+    if args.branch is not None or args.commit is not None or args.protected_ok or args.ok is not None:  # land --branch (j353 T6)
         mode = 'branch' if mode == 'lane' else 'mixed'  # mixed: no form takes both
     number = _usage(mode, args)
     if number is None:
@@ -75,7 +76,8 @@ def run_land(folder: Path, args: argparse.Namespace, env: Mapping[str, str], now
             return 0
         if mode == 'branch':
             import sessions_land_branch as branch_land  # call time: it sits above this part
-            print(NL.join(branch_land.land_branch(main, args.branch, args.commit, env, now, args.protected_ok)))
+            print(NL.join(branch_land.land_branch(main, args.branch, args.commit, env, now, args.protected_ok,
+                                                  ok=args.ok)))
             return 0
         plan = Path(args.plan)
         plan = (plan if plan.is_absolute() else folder / plan).resolve()  # else read against cwd; printed resolved
