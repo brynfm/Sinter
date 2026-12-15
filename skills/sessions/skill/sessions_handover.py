@@ -610,7 +610,8 @@ def _write_next(caller: Caller, mine: SessionFile | None, listing: sessions_next
 
 
 def _close_handed(caller: Caller, number: int, handed: sqlite3.Row | None, now: datetime) -> None:
-    """`backlog done --handed-to`: the job closed with its note before the record write (which finds it closed)."""
+    """`backlog done --handed-to`: the job closed with its note before the record write, which then finds it
+    closed. One transaction (_in_scope): a failed record write rolls the close back too."""
     if handed is not None:
         with _writing(caller.root) as conn:
             sessions_handed.close_done(conn, number, handed, _stamp(now))
@@ -658,19 +659,18 @@ def _close_current(caller: Caller, mine: SessionFile | None, now: datetime,
         found = store.current_job(conn, key) if named is None else store.job(conn, named)
         if named is not None and (found is None or found['owner'] != key):
             raise Refusal(f'j{named} is not a job of yours (sessions.py jobs lists them): nothing closed.')
-        if found is None:
+        handed = sessions_handed.check_handed_to(conn, handed_to, found['id'] if found is not None else 0)
+        if found is None:  # a bad --handed-to is refused whatever the close then does
             return 'No current job to close.', None
         if found['closed_at'] is not None:
             current = store.current_job(conn, found['owner'])
             on = f"your current job is j{current['id']}" if current is not None else 'you have no current job'
             return f"j{named} was already closed ({found['closed_how']}): {found['title']}; {on}: nothing closed.", None
-        handed = sessions_handed.check_handed_to(conn, handed_to, found['id'])
         if handed is None:
             _refuse_unbuilt(found)
-        if handed is not None:
-            sessions_handed.close_done(conn, found['id'], handed, _stamp(now))
-        else:
             store.close_job(conn, found['id'], 'done', _stamp(now), 'session')
+        else:
+            sessions_handed.close_done(conn, found['id'], handed, _stamp(now))
         unfolded = sessions_fold.unfold_said(conn, found['id'], 'status --job-done', _stamp(now), key)
         after = store.current_job(conn, key)
         unfolded += sessions_fold.pickup(conn, after['id']) if after is not None else []  # the set-aside job back

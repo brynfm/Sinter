@@ -122,3 +122,61 @@ def test_handed_to_goes_with_done_only(tmp_path, capsys):
     assert rows(tmp_path)[2]['closed_at'] is None
     assert cli(tmp_path, 'status', '--doing', 'x', '--handed-to', 'j1', **ME) == 2
     assert '--handed-to goes with' in capsys.readouterr().out
+
+
+def backlog_job(root):
+    """j1 'Build it' (open) and j2 'Design it', a handover at spec."""
+    crew(root)
+    cli(root, 'job', 'new', 'Build it', **ME)
+    add(root, SID_B, job='Design it')
+    cli(root, 'job', 'j2', '--stage', 'spec', **ME)
+
+
+@pytest.mark.parametrize('target, why', [('j99', 'no such job'), ('j2', 'is this job'), ('j1', 'is closed')])
+def test_status_job_done_handed_to_a_bad_job_is_refused_and_nothing_is_written(tmp_path, capsys, target, why):
+    two_jobs(tmp_path)
+    cli(tmp_path, 'job', 'j1', 'drop', **ME)
+    before = history_of(tmp_path, 1)
+    capsys.readouterr()
+    assert cli(tmp_path, 'status', '--job-done', '--handed-to', target, **ME) == 2
+    assert f'--handed-to {target}: {why}' in capsys.readouterr().out
+    assert rows(tmp_path)[2]['closed_at'] is None
+    assert history_of(tmp_path, 1) == before
+
+
+@pytest.mark.parametrize('target, why', [('j99', 'no such job'), ('j2', 'is this job'), ('j1', 'is closed')])
+def test_backlog_done_handed_to_a_bad_job_is_refused_and_nothing_is_written(tmp_path, capsys, target, why):
+    backlog_job(tmp_path)
+    cli(tmp_path, 'job', 'j1', 'drop', **ME)
+    before = history_of(tmp_path, 1)
+    capsys.readouterr()
+    assert cli(tmp_path, 'backlog', 'done', 'j2', '--handed-to', target, **ME) == 2
+    assert f'--handed-to {target}: {why}' in capsys.readouterr().out
+    assert rows(tmp_path)[2]['closed_at'] is None
+    assert history_of(tmp_path, 1) == before
+
+
+def test_handed_to_a_job_folded_under_this_one_is_refused_and_nothing_closes(tmp_path, capsys):
+    crew(tmp_path)
+    cli(tmp_path, 'job', 'new', 'Build it', **ME)
+    cli(tmp_path, 'job', 'new', 'Design it', '--replaces', 'j1', **ME)  # j1 folds under j2
+    cli(tmp_path, 'job', '--stage', 'spec', **ME)
+    capsys.readouterr()
+    assert cli(tmp_path, 'job', 'j2', 'done', '--handed-to', 'j1', **ME) == 2
+    assert '--handed-to j1: is folded under this job' in capsys.readouterr().out
+    assert (rows(tmp_path)[1]['closed_at'], rows(tmp_path)[2]['closed_at']) == (None, None)
+
+
+def test_a_bad_handed_to_is_refused_when_the_named_job_is_already_closed(tmp_path, capsys):
+    two_jobs(tmp_path, 'build')
+    cli(tmp_path, 'job', 'j2', 'done', **ME)
+    capsys.readouterr()
+    assert cli(tmp_path, 'status', '--job-done', 'j2', '--handed-to', 'j999', **ME) == 2
+    assert '--handed-to j999: no such job' in capsys.readouterr().out
+
+
+def test_a_bad_handed_to_is_refused_when_there_is_no_current_job(tmp_path, capsys):
+    crew(tmp_path)
+    capsys.readouterr()
+    assert cli(tmp_path, 'status', '--job-done', '--handed-to', 'j999', **ME) == 2
+    assert '--handed-to j999: no such job' in capsys.readouterr().out

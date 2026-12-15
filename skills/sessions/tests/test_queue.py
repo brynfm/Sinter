@@ -649,3 +649,26 @@ def test_queue_prints_the_decisions_for_its_job(tmp_path, capsys):  # j194 D4: c
     assert queue(tmp_path, 'guns', drop='j1') == 0  # a drop: none (review Minor 4)
     out = capsys.readouterr().out
     assert out.startswith('Dropped j1 for guns: ') and DECISION_HEADER not in out
+
+
+def test_backlog_done_handed_to_on_queued_work_closes_it_and_records_the_hand_over(tmp_path, capsys):
+    guns_queued(tmp_path)  # j7 and j9 queued by the coordinator
+    assert sessions.main(['job', 'j7', '--stage', 'spec'], me(tmp_path), NOW) == 0
+    capsys.readouterr()
+    sessions.run_backlog(tmp_path, me(tmp_path), NOW, 'done', number='j7', handed_to='j9', state_of=alive)
+    assert ' Build: j9.' in capsys.readouterr().out
+    with sessions._reading(project(tmp_path)) as conn:
+        assert sessions.store.job(conn, 7)['closed_how'] == 'done'
+        assert [row['note'] for row in sessions.store.history(conn, 7)][-1] == 'handed to j9'
+        assert [row['note'] for row in sessions.store.history(conn, 9)][-1] == 'design from j7'
+
+
+@pytest.mark.parametrize('target, why', [('j99', 'no such job'), ('j7', 'is this job')])
+def test_backlog_done_handed_to_a_bad_job_on_queued_work_is_refused_and_it_stays_open(tmp_path, target, why):
+    guns_queued(tmp_path)
+    assert sessions.main(['job', 'j7', '--stage', 'spec'], me(tmp_path), NOW) == 0
+    with pytest.raises(sessions.Refusal, match=f'--handed-to {target}: {why}'):
+        sessions.run_backlog(tmp_path, me(tmp_path), NOW, 'done', number='j7', handed_to=target, state_of=alive)
+    with sessions._reading(project(tmp_path)) as conn:
+        assert sessions.store.job(conn, 7)['closed_at'] is None
+    assert read_file(tmp_path).get('queueDone', []) == []

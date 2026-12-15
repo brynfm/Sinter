@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
+import sessions_fold
 import sessions_store as store
 from sessions_base import JOB_HANDLE, _one_line, Refusal
 
@@ -25,10 +26,13 @@ def check_handed_to(conn: store.Connection | None, handed_to: str | None, number
     if target == number:
         raise Refusal(f'--handed-to j{target}: is this job. Name the job that builds it. Nothing closed.')
     found = store.job(conn, target) if conn is not None else None
-    if found is None:
+    if conn is None or found is None:
         raise Refusal(f'--handed-to j{target}: no such job (sessions.py jobs --all lists them). Nothing closed.')
     if found['closed_at'] is not None:
         raise Refusal(f"--handed-to j{target}: is closed ({found['closed_how']}). Nothing closed.")
+    if target in sessions_fold.folded_ids(conn, number):  # it would close with this job (close_folded)
+        raise Refusal(f'--handed-to j{target}: is folded under this job: it closes with it. Unfold it first '
+                      f'(job j{target} --unfold). Nothing closed.')
     return found
 
 
