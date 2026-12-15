@@ -1,9 +1,24 @@
-"""Resume lines per harness (j531). Renderer: typed argv items -> one command line; no free text passes."""
+"""Resume lines per harness (j531). Renderer: typed argv items -> one command line; no free text passes. Plan: how a
+registered chat is continued, from what the database and the harness table already hold (spec D1, D3)."""
+from __future__ import annotations
+
 import os
 import re
 import shlex
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
 from typing import Sequence
+
+import harness_table
+import outside_hook_core
+from sessions_agreement import _script_path
+from sessions_base import find_transcript, _one_line, process_state, State
+from sessions_directory import build_directory, Directory, find_caller
+from sessions_files import load_session_files, SessionFile
+from sessions_outside_rows import ended_since_seen, harness_of
+from sessions_resolve import resolve_session
 
 ITEM_KINDS = ('command', 'flag', 'id', 'verb', 'path')
 SHELLS = ('powershell', 'posix')
@@ -64,3 +79,223 @@ def render(items: Sequence[Item], shell: str) -> str:
             raise ValueError(f'{item.kind} item text is not a string')
         words.append(_quote_path(item.text, shell) if item.kind == 'path' else _bare(item))
     return ' '.join(words)
+
+
+# -- plan (spec D1) --------------------------------------------------------------------------------------------------
+
+MODES = ('running', 'resume', 'recover', 'picker', 'none')
+TRANSCRIPT_GONE = 'transcript gone'
+FOLDER_GONE = 'folder gone: {folder}'
+ID_NOT_KEPT = 'id not kept'
+UNCHECKED = 'unchecked'  # Sinter cannot see whether the harness still holds that session
+RECORDS_UNREADABLE = 'records unreadable'  # running state unknown: planned as closed
+RUNNING = 'running'
+NO_RESUME = 'no resume command'
+UNKNOWN_HARNESS = 'not a known harness'
+REASON_JOIN = '; '
+THIS_FOLDER = 'this folder'  # no stored folder (a member without a row), as `closed` says it
+PYTHON = 'python'  # the command name recover-prompt's own lines use (sessions_adopt.rebuild_steps)
+RECOVER_VERB = 'recover-prompt'
+SHORT_ID = 8  # resolve_session's shortest id key
+SHORT_ID_SHARED = 13  # 8 hex, '-', 4 hex: dashes kept, as the resolver's startswith reads it
+# What outside_hook_core.row_id stores for an id it cannot keep: a pattern taking it cannot tell own ids from hashes
+HASH_FORM = ('0123456789abcdef' * 4)[:outside_hook_core.ROW_ID_MAX]
+
+
+@dataclass(frozen=True)
+class Plan:
+    harness: str
+    label: str
+    name: str
+    mode: str
+    argv: tuple[str, ...] | None
+    cwd: str | None
+    reason: str | None
+    recover: tuple[str, ...] | None
+    picker: tuple[str, ...] | None
+
+
+def short_id(session_id: str, others: Iterable[str]) -> str:
+    """The id key resolve_session finds this session by: 8 characters, 13 when another id shares the 8."""
+    head = session_id[:SHORT_ID].casefold()
+    shared = any(other != session_id and other[:SHORT_ID].casefold() == head for other in others)
+    return session_id[:SHORT_ID_SHARED if shared else SHORT_ID]
+
+
+def resume_plan(root: Path, env: Mapping[str, str], now: datetime, target: str,
+                state_of: Callable[[int, int | None], State] = process_state) -> Plan:
+    """How `target` (a name or id key, outside rows included) is continued. Writes nothing; the resolver's Refusal
+    for an unknown or ambiguous target."""
+    caller = find_caller(root, env, need_records=False)
+    directory = build_directory(root, env, now, state_of, caller=caller)
+    files = load_session_files(caller.root)
+    who = resolve_session(directory, target, files=files, antigravity=True)
+    outside = harness_of(who.session_id)
+    name = outside if outside is not None else _bare_harness()
+    entry = _entry(name)
+    if entry is None:
+        return Plan(name, name, who.name, 'none', None, None, UNKNOWN_HARNESS, None, None)
+    file = files.get(who.session_id)
+    if _running(directory, who.session_id):
+        return Plan(name, entry.label, who.name, 'running', None, file.cwd if file else None, RUNNING, None, None)
+    if outside is None:
+        return _claude_plan(entry, who.name, who.session_id, file, root, caller.root, _pool_ids(directory, files),
+                            unread=not caller.records_read)
+    return _outside_plan(entry, who.name, who.session_id, file, caller.root)
+
+
+def member_plan(harness: str) -> Plan:
+    """A role member without a session row: its harness's picker, else none."""
+    entry = _entry(harness)
+    if entry is None:
+        return Plan(harness, harness, harness, 'none', None, None, UNKNOWN_HARNESS, None, None)
+    if entry.resume.picker:
+        return Plan(harness, entry.label, entry.label, 'picker', None, None, ID_NOT_KEPT, None,
+                    tuple(entry.resume.picker))
+    return Plan(harness, entry.label, entry.label, 'none', None, None, NO_RESUME, None, None)
+
+
+def _entry(name: str) -> harness_table.Harness | None:
+    try:
+        return harness_table.get(name)
+    except KeyError:
+        return None
+
+
+def _bare_harness() -> str:
+    """The table's harness whose rows hold the bare id (row_prefix '')."""
+    return next(name for name in harness_table.names() if harness_table.get(name).row_prefix == '')
+
+
+def _running(directory: Directory, session_id: str) -> bool:
+    """Running as the directory knows it; an outside row live by build_directory's board rule (busy or not yet
+    quiet, not ended since seen)."""
+    if session_id in directory.aliases or any(row.session_id == session_id for row in directory.running):
+        return True
+    return any(row.session_id == session_id and (row.busy or row.quiet is None)
+               and not ended_since_seen(row.ended_at, row.seen_at)
+               for row in (*directory.antigravity, *directory.pi_sessions))
+
+
+def _pool_ids(directory: Directory, files: Mapping[str, SessionFile]) -> list[str]:
+    """Every id in the resolver's pools: running, antigravity, pi_sessions, dormant, old, files."""
+    return [*(row.session_id for row in directory.running),
+            *(row.session_id for row in (*directory.antigravity, *directory.pi_sessions)),
+            *(entry.session_id for entry in (*directory.dormant, *directory.old)), *files]
+
+
+def _writable(session_id: str) -> bool:
+    """The renderer writes it as an id item."""
+    try:
+        _bare(Item(session_id, 'id'))
+    except ValueError:
+        return False
+    return True
+
+
+def _argv(harness: str, session_id: str) -> tuple[str, ...] | None:
+    """The table's resume argv for an id both the table and the renderer take, else None."""
+    try:
+        argv = harness_table.resume_argv(harness, session_id)
+    except ValueError:
+        return None
+    return tuple(argv) if argv is not None and _writable(session_id) else None
+
+
+def _folder_kept(folder: str) -> bool:
+    return bool(folder) and Path(folder).is_dir()
+
+
+def _with_unread(reason: str | None, unread: bool) -> str | None:
+    if not unread:
+        return reason
+    return RECORDS_UNREADABLE if reason is None else reason + REASON_JOIN + RECORDS_UNREADABLE
+
+
+def _claude_plan(entry: harness_table.Harness, name: str, session_id: str, file: SessionFile | None, root: Path,
+                 project: Path, others: Iterable[str], unread: bool) -> Plan:
+    """Resume by the id (or former id) whose transcript stands, in its stored folder; else recover by short id."""
+    folder = file.cwd if file is not None else ''
+    kept = _folder_kept(folder)
+    ids = (session_id, *file.former_ids) if file is not None else (session_id,)
+    found = next((each for each in ids if find_transcript(root, each) is not None), None)
+    argv = _argv(entry.name, found) if found is not None and kept else None
+    if argv is not None:
+        return Plan(entry.name, entry.label, name, 'resume', argv, folder, _with_unread(None, unread), None, None)
+    key = short_id(session_id, others)
+    reason = (FOLDER_GONE.format(folder=folder) if not kept else TRANSCRIPT_GONE if found is None else ID_NOT_KEPT)
+    if not _writable(key):
+        return Plan(entry.name, entry.label, name, 'none', None, None, _with_unread(ID_NOT_KEPT, unread), None, None)
+    return Plan(entry.name, entry.label, name, 'recover', None, folder if kept else str(project),
+                _with_unread(reason, unread), (PYTHON, _script_path(root), RECOVER_VERB, key), None)
+
+
+def _outside_plan(entry: harness_table.Harness, name: str, row_id: str, file: SessionFile | None,
+                  project: Path) -> Plan:
+    """Resume by the row's own id (unchecked) when the table tells it from a row hash (spec R2); else the picker."""
+    resume = entry.resume
+    folder = file.cwd if file is not None else ''
+    kept = _folder_kept(folder)
+    picker = tuple(resume.picker) if resume.picker else None
+    own = row_id[len(entry.row_prefix or ''):]
+    tells = resume.id_pattern is not None and re.fullmatch(resume.id_pattern, HASH_FORM) is None
+    argv = _argv(entry.name, own) if resume.by_id and tells else None
+    if argv is not None and kept:
+        return Plan(entry.name, entry.label, name, 'resume', argv, folder, UNCHECKED, None, picker)
+    if picker is not None:
+        return Plan(entry.name, entry.label, name, 'picker', None, folder if kept else str(project),
+                    ID_NOT_KEPT if kept else FOLDER_GONE.format(folder=folder), None, picker)
+    return Plan(entry.name, entry.label, name, 'none', None, None, NO_RESUME, None, None)
+
+
+# -- lines for a person (spec D3) ------------------------------------------------------------------------------------
+
+def plan_lines(plan: Plan, shell: str | None = None) -> list[str]:
+    """The plan as printed: names and folders prose, every command line through render."""
+    shell = shell or default_shell()
+    folder = plan.cwd or THIS_FOLDER
+    head, unread = _split_reason(plan.reason)
+    still_open = ([f'Running sessions could not be read: {_one_line(plan.name)} may still be open.']
+                  if unread else [])
+    if plan.mode == 'running':
+        return [f'{_one_line(plan.name)} is running.']
+    if plan.mode == 'resume':
+        lines = [f'resume: {render(_argv_items(plan), shell)}  (run in {folder})']
+        if head == UNCHECKED and plan.picker:
+            lines.append(_picker_line(plan, shell, folder))
+        return lines + still_open
+    if plan.mode == 'recover':
+        assert plan.recover is not None
+        command, path, verb, key = plan.recover
+        return [f'{head}: start a new chat in {folder} and paste what this prints:',
+                render([Item(command, 'command'), Item(path, 'path'), Item(verb, 'verb'), Item(key, 'id')], shell),
+                *still_open]
+    if plan.mode == 'picker':
+        return [_picker_line(plan, shell, folder)]
+    return [f'{plan.label}: cannot be resumed ({plan.reason}).']
+
+
+def _split_reason(reason: str | None) -> tuple[str | None, bool]:
+    """(the reason before RECORDS_UNREADABLE, whether it was there)."""
+    suffix = REASON_JOIN + RECORDS_UNREADABLE
+    if reason == RECORDS_UNREADABLE:
+        return None, True
+    if reason is not None and reason.endswith(suffix):
+        return reason[:-len(suffix)], True
+    return reason, False
+
+
+def _argv_items(plan: Plan) -> list[Item]:
+    """Kinds from the table's template: first a command, `{id}` the id, the rest fixed flags."""
+    assert plan.argv is not None
+    template = harness_table.get(plan.harness).resume.argv or ()
+    if len(template) != len(plan.argv):
+        raise ValueError(f'{plan.harness}: argv does not follow the table')
+    return [Item(text, 'command' if index == 0 else 'id' if item == harness_table.ID_PLACEHOLDER else 'flag')
+            for index, (text, item) in enumerate(zip(plan.argv, template))]
+
+
+def _picker_line(plan: Plan, shell: str, folder: str) -> str:
+    assert plan.picker is not None
+    items = [Item(text, 'command' if index == 0 else 'flag') for index, text in enumerate(plan.picker)]
+    return f'{plan.label} keeps its own list: {render(items, shell)}  (run in {folder})'
