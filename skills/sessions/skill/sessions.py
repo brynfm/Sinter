@@ -95,6 +95,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_role_store         schema 22's rows: role members, seats, release notes, role log (j508)
     sessions_role               role: show, join, leave, check, hook; role_check, power_refusal, fence (j508)
     sessions_role_seat          role claim and owner takeover: seat moves, holder_gone (j508)
+    sessions_harness_verb       harnesses: the harness table (harnesses.json) printed, read-only (j530)
     sessions_foreign_store      another project's database, read only as it is: `all`, the board (j552)
     sessions_route              labels (Work:, Note:, Into jN:), label warnings, duplicate checks; pure (j478)
     sessions_labels             labels on queue and backlog add: checks, notes, refused rows, warnings printed (j478)
@@ -183,6 +184,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_tokens_read        tokens: transcript lines -> input token sums per category (j743)
     sessions_tokens             tokens: the store, sinter/tokens.db, its update, the weekly summary, the view (j743)
     sessions_tokens_jobs        tokens --jobs: tokens per finished job, its kind, look: flags (j71)
+    sessions_tokens_cache       tokens: the summary cached until the store or its reader changes (j540)
     sessions_usage_probe        usage --fable: the Fable weekly window, asked of a headless claude (j74)
     sessions_key                key: the key sessions of an autonomous project, their flag (j108)
     sessions_fable              fable: the Fable spend guard's verdict, its hook, the board's fableGuard (j116)
@@ -381,6 +383,7 @@ import sessions_pi_billing
 import sessions_privacy
 import sessions_trust_cli
 from sessions_role import add_role_parser, run_role
+from sessions_harness_verb import add_harnesses_parser, run_harnesses
 from sessions_busy import run_busy
 from sessions_closed import run_closed
 from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
@@ -459,6 +462,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         raise Refusal(worker)
     if args.command == 'role' and args.role_verb == 'show':  # j508 D8: read-only, before the Pi and AG gates
         return run_role(root, args, env, now)
+    if args.command == 'harnesses':  # j530 D6: read-only table, before the Pi and AG gates
+        return run_harnesses(args.json)
     markers = functools.cache(sessions_directory._markers_above)  # one ancestor walk for the Pi and AG gates
     pi = pi_context(env, markers)  # j353 D2: agy above, then Pi, then ANTIGRAVITY_, then Claude Code
     if not pi_allowed(args, pi):
@@ -730,6 +735,7 @@ def build_parser() -> argparse.ArgumentParser:
         description='The Claude sessions on this project, by name, with the address to message each at today.')
     commands = parser.add_subparsers(dest='command')
     add_role_parser(commands)
+    add_harnesses_parser(commands)
     commands.add_parser('all', help="every project's sessions on this machine")
     commands.add_parser('closed', help='conversations closed in this folder, title only (adopting a project)')
     setup = commands.add_parser('setup', help='set this project up, refresh its agreement, or add or remove its '

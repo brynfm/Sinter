@@ -1,5 +1,6 @@
 """Synthetic schema-20 and schema-21 fixtures only. No installed Sinter or session code."""
-from contextlib import closing
+from contextlib import closing, redirect_stderr
+import io
 import json
 import os
 from pathlib import Path
@@ -85,6 +86,17 @@ class Live(unittest.TestCase):
         with self.assertRaises(snapshot.Unavailable) as result:
             self.read()
         self.assertNotIn(str(self.base), str(result.exception))
+        return result.exception
+
+    def undo(self, sql):
+        # A restore reads again, so the next refusal is its own and not a leftover.
+        self.change(sql)
+        return self.read()
+
+    def place(self, key, folder, present):
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute("UPDATE sessions SET cwd=?, has_file=? WHERE id=?", (str(folder), present, key))
+            db.commit()
 
     def test_brief_reads_only_visible_jobs_and_counts_without_titles_or_requests(self):
         token = start.identity(self.root)
@@ -213,15 +225,19 @@ class Live(unittest.TestCase):
         for version in (21, 22):
             self.change(f"PRAGMA user_version={version}")
             self.refused()
+            self.undo("PRAGMA user_version=20")
         self.change(QUEUE + "PRAGMA user_version=20;")
         self.refused()
-        self.change("PRAGMA user_version=21; ALTER TABLE notes RENAME COLUMN read_at TO unseen;")
+        self.undo("PRAGMA user_version=21")
+        self.change("ALTER TABLE notes RENAME COLUMN read_at TO unseen")
         self.refused()
-        self.change("ALTER TABLE notes RENAME COLUMN unseen TO read_at; DROP TABLE job_links;")
+        self.undo("ALTER TABLE notes RENAME COLUMN unseen TO read_at")
+        self.change("DROP TABLE job_links")
         self.refused()
-        self.change("""CREATE TABLE job_links(job INTEGER, other INTEGER, kind TEXT, at TEXT, by INTEGER);
-                       ALTER TABLE refused RENAME TO hidden; CREATE VIEW refused AS SELECT * FROM hidden;""")
+        self.undo("CREATE TABLE job_links(job INTEGER, other INTEGER, kind TEXT, at TEXT, by INTEGER)")
+        self.change("ALTER TABLE refused RENAME TO hidden; CREATE VIEW refused AS SELECT * FROM hidden")
         self.refused()
+        self.undo("DROP VIEW refused; ALTER TABLE hidden RENAME TO refused")
 
     def test_queue_rejects_invalid_owners_and_retains_binding(self):
         self.change(QUEUE)
@@ -424,10 +440,13 @@ class Live(unittest.TestCase):
     def test_malformed_links_and_unknown_schema(self):
         self.change("PRAGMA user_version=19")
         self.refused()
-        self.change("PRAGMA user_version=20; UPDATE jobs SET owner=77 WHERE id=3")
+        self.undo("PRAGMA user_version=20")
+        self.change("UPDATE jobs SET owner=77 WHERE id=3")
         self.refused()
-        self.change("UPDATE jobs SET owner=1 WHERE id=3; DROP TABLE asks; CREATE VIEW asks AS SELECT * FROM jobs")
+        self.undo("UPDATE jobs SET owner=1 WHERE id=3")
+        self.change("ALTER TABLE asks RENAME TO kept; CREATE VIEW asks AS SELECT * FROM jobs")
         self.refused()
+        self.undo("DROP VIEW asks; ALTER TABLE kept RENAME TO asks")
 
     def test_reject_sidecars_and_missing_file(self):
         for suffix in ("-journal", "-wal", "-shm"):
@@ -487,6 +506,179 @@ class Live(unittest.TestCase):
         with patch.object(live.projection, "project", mutate):
             self.refused()
         self.assertIn("Plan 6/7", self.read()["jobs"][0]["detail"])
+
+    def test_ended_rows_past_the_row_bound_never_block_a_read(self):
+        # Ended rows stay in the store until a merge: one more than the bound, plus one present session.
+        self.change("DELETE FROM asks WHERE session=2; UPDATE sessions SET has_file=0 WHERE id=2")
+        with closing(sqlite3.connect(self.db)) as db:
+            db.executemany("INSERT INTO sessions VALUES (?,?,?,?,0)",
+                           [(key, f"PRIVATE-ended-{key}", "Build", str(self.root))
+                            for key in range(3, 3 + live._LIMIT)])
+            db.commit()
+        result = self.read()
+        self.assertEqual([row["title"] for row in result["sessions"]], ["Review"])
+        self.assertEqual(result["open"], 1)
+
+    def test_needed_rows_from_a_moved_project_read_in_any_folder(self):
+        # A moved project keeps its old rows with the old folder. Rows the board needs read
+        # wherever they ran; one recorded row in this folder is enough.
+        previous = self.base / "previous name"
+        self.change("DELETE FROM asks WHERE session=2; UPDATE jobs SET closed_at=NULL WHERE id=4;"
+                    f"INSERT INTO sessions VALUES (3,'PRIVATE-id-3','Build','{previous}',1)")
+        self.place(2, previous, present=0)
+        result = self.read()
+        self.assertEqual([row["title"] for row in result["sessions"]], ["Review"])
+        self.assertEqual([job["ref"] for job in result["jobs"]], ["j3", "j4"])
+        self.place(2, previous, present=1)
+        result = self.read()
+        # The recorded row nothing needs (3) stays out; the job owner is listed and labels its job.
+        self.assertEqual([row["title"] for row in result["sessions"]], ["Review", "Design"])
+        design = next(row["key"] for row in result["sessions"] if row["title"] == "Design")
+        self.assertEqual(result["jobOwners"]["j4"], design)
+        self.change("INSERT INTO asks VALUES (2,6,'','PRIVATE reason',0,0,0,NULL,'');"
+                    "UPDATE jobs SET closed_at='done' WHERE id IN (4,5)")
+        result = self.read()
+        self.assertEqual([row["title"] for row in result["sessions"]], ["Review", "Design"])
+        self.assertEqual([need["source"] for need in result["needs"]], ["Review", "Design"])
+        # A cwd no path check accepts reads as another folder, never a refusal.
+        self.place(2, str(self.root) + "\\..\\x" if os.name == "nt" else str(self.root) + "/../x", present=1)
+        self.place(3, "bad\x07", present=1)
+        self.assertEqual([row["title"] for row in self.read()["sessions"]], ["Review", "Design"])
+
+    def test_recorded_rows_fill_the_room_newest_first(self):
+        self.change("DELETE FROM asks; UPDATE jobs SET closed_at='done';"
+                    f"INSERT INTO sessions VALUES (3,'PRIVATE-id-3','Build','{self.root}',1);"
+                    f"INSERT INTO sessions VALUES (4,'PRIVATE-id-4','Docs','',1);"
+                    f"INSERT INTO sessions VALUES (5,'PRIVATE-id-5','Tests','{self.base / 'old'}',1)")
+        with patch.object(live, "_LIMIT", 3):
+            # Row 5 is in another folder and needed by nothing: skipped, never counted.
+            result = self.read()
+        self.assertEqual([row["title"] for row in result["sessions"]], ["Design", "Build", "Docs"])
+        self.change("UPDATE jobs SET closed_at=NULL WHERE id=3")
+        with patch.object(live, "_LIMIT", 3):
+            # Needed rows always stay; recorded rows take the room left.
+            self.assertEqual([row["title"] for row in self.read()["sessions"]], ["Review", "Build", "Docs"])
+        self.change("UPDATE jobs SET closed_at=NULL WHERE id IN (4,5);"
+                    "INSERT INTO jobs(id,owner,stage,current,origin) VALUES (6,4,'build',0,'queued')")
+        with patch.object(live, "_LIMIT", 3):
+            self.read()
+        with patch.object(live, "_LIMIT", 2):
+            self.assertEqual(self.refused().reason, "row-bound")
+
+    def test_malformed_has_file_refuses_even_beyond_the_cut(self):
+        self.change("DELETE FROM asks; UPDATE jobs SET closed_at='done';"
+                    f"INSERT INTO sessions VALUES (3,'PRIVATE-id-3','Build','{self.root}',1);"
+                    f"INSERT INTO sessions VALUES (4,'PRIVATE-id-4','Docs','{self.root}',1)")
+        # INTEGER affinity stores '1' and 1.0 as 1, so only these stay malformed.
+        for value in ("2", "'yes'", "NULL", "1.5"):
+            self.change(f"UPDATE sessions SET has_file={value}, cwd='{self.base / 'old'}' WHERE id=1")
+            with patch.object(live, "_LIMIT", 2):
+                self.assertIsNone(self.refused().reason, value)
+        self.change("UPDATE sessions SET has_file=0 WHERE id=1")
+        with patch.object(live, "_LIMIT", 2):
+            self.assertEqual([row["title"] for row in self.read()["sessions"]], ["Build", "Docs"])
+
+    def test_refusals_from_the_row_and_folder_checks_carry_a_fixed_reason(self):
+        token = start.identity(self.root)
+        self.place(1, self.base / "elsewhere", present=1)
+        self.place(2, self.base / "elsewhere", present=1)
+        error = self.refused()
+        self.assertEqual(error.reason, "no-session-here")
+        self.assertIn("Reason: no-session-here.", str(error))
+        with patch.object(start, "linked_pin", return_value=self.pin), redirect_stderr(io.StringIO()) as shown:
+            self.assertEqual(start.board_view(self.root, token, "jobs", "live", self.pin), 2)
+        self.assertIn("Reason: no-session-here.", shown.getvalue())
+        self.assertNotIn(str(self.base), shown.getvalue())
+        self.assertEqual(start.refusal(error), start.REFUSAL + " Reason: no-session-here.")
+        self.assertNotIn("other-folder", live._REASONS)
+        self.place(1, self.root, present=1)
+        self.read()
+        with patch.object(live, "_LIMIT", 1):
+            self.assertEqual(self.refused().reason, "row-bound")
+        with self.assertRaises(snapshot.Unavailable) as other:
+            live.read(self.root, expected="0" * 64)
+        self.assertIsNone(other.exception.reason)
+        self.assertEqual(start.refusal(other.exception), start.REFUSAL)
+        self.assertEqual(start.refusal(ValueError("Unavailable")), start.REFUSAL)
+        self.change("UPDATE sessions SET cwd=''")
+        self.assertEqual(self.refused().reason, "no-session-here")
+
+    def test_time_budget_counts_queries_and_not_a_slow_disk(self):
+        clock = [1000.0]
+
+        def slow(step):
+            def wrapped(*args):
+                clock[0] += 5 * live._SECONDS  # a slow disk or a scan on open
+                return step(*args)
+            return wrapped
+        with patch.object(live, "monotonic", lambda: clock[0]), \
+             patch.object(live, "_inspect", slow(live._inspect)), patch.object(live, "_image", slow(live._image)):
+            self.assertEqual(self.read()["open"], 2)
+
+    def test_time_budget_cuts_the_recorded_row_walk(self):
+        # Thousands of recorded rows elsewhere, none kept: the walk visits them all unless cut.
+        old = str(self.base / "old")
+        with closing(sqlite3.connect(self.db)) as db:
+            db.executemany("INSERT INTO sessions VALUES (?,?,'Build',?,1)",
+                           [(key, f"PRIVATE-old-{key}", old) for key in range(3, 3003)])
+            db.commit()
+        clock, compared = [1000.0], [0]
+        here = live._here
+
+        def slow_here(cwd, root):
+            compared[0] += 1
+            clock[0] += live._SECONDS / 50  # each comparison takes a fiftieth of the budget
+            return here(cwd, root)
+        with patch.object(live, "monotonic", lambda: clock[0]), patch.object(live, "_here", slow_here):
+            self.assertIsNone(self.refused().reason)
+        # The progress handler stops the cursor soon after the deadline, not the final check.
+        self.assertLess(compared[0], 500)
+        self.read()
+
+    @unittest.skipUnless(os.name == "nt", "Windows installer link")
+    def test_status_tells_a_missing_link_from_a_broken_one(self):
+        token = start.identity(self.root)
+        home = self.base / "Home"
+        path = home / "AppData/Local/sinter/workspace/links" / (token + ".sha256")
+        with patch.object(start.tools, "_folders", return_value=(home, home, home)), \
+             patch.object(start.tools, "discover", return_value={}):
+            data = start.status(self.root, token)
+            self.assertEqual((data["linkState"], data["linked"]), ("none", False))
+            path.parent.mkdir(parents=True)
+            path.write_text(self.pin, encoding="ascii")
+            data = start.status(self.root, token)
+            self.assertEqual((data["linkState"], data["linked"]), ("ok", True))
+            self.assertEqual(data["local"]["open"], 2)
+            self.change("DELETE FROM jobs; DELETE FROM asks")
+            data = start.status(self.root, token)
+            self.assertEqual((data["linkState"], data["local"]["open"]), ("ok", 0))
+            path.write_text(self.pin + "\nextra", encoding="ascii")
+            data = start.status(self.root, token)
+            # linked keeps its old meaning; only linkState tells a broken link from an empty list.
+            self.assertEqual((data["linkState"], data["linked"], data["local"]), ("broken", True, None))
+
+    @unittest.skipUnless(os.name == "nt", "Windows installer link")
+    def test_a_link_that_fails_after_its_lstat_reads_as_broken(self):
+        token = start.identity(self.root)
+        home = self.base / "Home"
+        path = home / "AppData/Local/sinter/workspace/links" / (token + ".sha256")
+        path.parent.mkdir(parents=True)
+        path.write_text(self.pin, encoding="ascii")
+        resolve = Path.resolve
+
+        def vanished(self_path, *args, **kwargs):
+            if self_path == path:
+                raise FileNotFoundError
+            return resolve(self_path, *args, **kwargs)
+        with patch.object(start.tools, "_folders", return_value=(home, home, home)), \
+             patch.object(start.tools, "discover", return_value={}), patch.object(Path, "resolve", vanished):
+            data = start.status(self.root, token)
+        self.assertEqual((data["linkState"], data["linked"]), ("broken", True))
+
+    def test_refusal_names_only_a_reason_from_the_closed_set(self):
+        self.assertEqual(start.refusal(snapshot.Unavailable("x", "row-bound")), start.REFUSAL + " Reason: row-bound.")
+        for reason in ("C:\\private\\path", "other-folder", "", None):
+            self.assertEqual(start.refusal(snapshot.Unavailable("x", reason)), start.REFUSAL)
 
 
 if __name__ == "__main__":

@@ -470,11 +470,18 @@ class OpenRequests {
         this.host.status(`Could not stop ${terminal.name}: not closed.`) // claude would run on, detached: keep terminal and entry
         return false
       }
-      if (!ready(await readPid())) return true
+      // Session gone: focus, an expired ask or the client's exit no longer keep the terminal. Only another process in
+      // it, or its pid's entry now naming another launch, does. An unreadable pid or an entry already forgotten (the
+      // client exited, terminalClosed ran) is this session ending.
+      const after = await readPid(), mapped = this.opened()[String(pid)]
+      if ((after !== undefined && after !== pid) || (mapped && mapped.id !== id)) {
+        this.host.status(`${terminal.name} changed while its session stopped: left open.`)
+        return true
+      }
     }
     terminal.dispose()
     await this.forget(pid)
-    if (!current()) return true
+    if (!entry.tmux && !current()) return true
     this.host.forgetOpened(id, folder)
     this.host.status(`Closed ${terminal.name}, as the coordinator asked.`)
     return true

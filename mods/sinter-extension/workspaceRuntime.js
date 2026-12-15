@@ -6,7 +6,6 @@
 
 const fs                           = require('node:fs')
 const path                             = require('node:path')
-const os                           = require('node:os')
 const child                                      = require('node:child_process')
 
 const names = { pi: 'Pi', claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' }
@@ -112,6 +111,72 @@ const stamp = (target        , file = false)         => {
   }
   return parts.join('/')
 }
+
+// Python that starts the packaged runtime and planner: only python.org's installer folders (per user, then all
+// users), then its install manager's; the first place holding a usable one wins, newest 3.NN (NN >= 13) there,
+// only builds this host runs (its own architecture first), and only a file the stamp check accepts. Never PATH, the py launcher or a project file: board.ts sessionsScript()
+// returns bare `python` for a PATH lookup, not safe for this start.
+const pythonMissing = 'Python 3.13 or newer was not found. Install it from python.org, then try again.'
+const pythonUnusable = 'Python was found but cannot be used from this location (linked or redirected folder).'
+
+const pythonFiles              = { list: folder => fs.readdirSync(folder), check: file => { stamp(file, true) } }
+
+// Installer: Python3NN (x64), Python3NN-32, Python3NN-arm64. Install manager: pythoncore-3.NN-64|32|arm64.
+const installerFolder = (name        )                           => {
+  const match = /^Python3(\d{2})(-32|-arm64)?$/.exec(name)
+  return match ? { minor: Number(match[1]), arch: match[2] === '-32' ? 'ia32' : match[2] === '-arm64' ? 'arm64' : 'x64' } : undefined
+}
+const managerFolder = (name        )                           => {
+  const match = /^pythoncore-3\.(\d{2})-(64|32|arm64)$/.exec(name)
+  return match ? { minor: Number(match[1]), arch: match[2] === '64' ? 'x64' : match[2] === '32' ? 'ia32' : 'arm64' } : undefined
+}
+
+function findPython(env                    = process.env, files              = pythonFiles,
+    arch         = process.arch)                                          {
+  const roots                                                           = [
+    [env.LOCALAPPDATA, ['Programs', 'Python'], installerFolder], [env.ProgramFiles, [], installerFolder],
+    [env.LOCALAPPDATA, ['Python'], managerFolder],
+  ]
+  // Builds this host runs, best first: x64 never runs arm64; ia32 only 32-bit; arm64 emulates x64, then 32-bit.
+  const runnable = ({ x64: ['x64', 'ia32'], arm64: ['arm64', 'x64', 'ia32'], ia32: ['ia32'] }                            )[arch] ?? [arch]
+  let refused = false // a python.exe existed but failed the stamp check
+  for (const [base, below, layout] of roots) {
+    if (typeof base !== 'string' || !/^[a-zA-Z]:\\[^\\]/.test(base) || path.win32.normalize(base) !== base) continue
+    const folder = path.win32.join(base, ...below)
+    let names
+    try { names = files.list(folder) } catch { continue }
+    const versions = names.flatMap(name => {
+      const found = layout(name)
+      return found && found.minor >= 13 && runnable.includes(found.arch) ? [{ name, ...found }] : []
+    }).sort((a, b) => b.minor - a.minor || runnable.indexOf(a.arch) - runnable.indexOf(b.arch))
+    for (const { name } of versions) {
+      const python = path.win32.join(folder, name, 'python.exe')
+      try { files.check(python) } catch (error) {
+        const code = (error                         )?.code
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') refused = true
+        continue
+      }
+      return { python }
+    }
+  }
+  return { reason: refused ? pythonUnusable : pythonMissing }
+}
+
+const startPython = ()         => {
+  const found = findPython()
+  if ('reason' in found) throw new Error(found.reason)
+  return found.python
+}
+
+// A start file lies outside the open project: no project file runs as the runtime, the planner or their Python.
+const outside = (root        , target        )          => {
+  const rel = path.relative(root, target)
+  return path.isAbsolute(rel) || rel.startsWith('..' + path.sep)
+}
+
+// The text a surface shows for a failed start: the missing or unusable Python by name, else its own general message.
+const failureText = (error         , general        )         =>
+  error instanceof Error && (error.message === pythonMissing || error.message === pythonUnusable) ? error.message : general
 
 function bind(v           )                     {
   try {
@@ -234,12 +299,11 @@ function runtime(v           , extension        )          {
   }
   const command = (binding        ) => {
     expect(current(binding))
-    const python = path.join(os.homedir(), 'AppData', 'Local', 'Programs', 'Python', 'Python313', 'python.exe')
+    const python = startPython()
     const script = path.join(extension, 'workspace', 'start.py')
     for (const target of [python, script]) {
       stamp(target, true)
-      const rel = path.relative(binding.root, target)
-      expect(path.isAbsolute(rel) || rel.startsWith('..' + path.sep))
+      expect(outside(binding.root, target))
     }
     return { python, prefix: ['-I', '-B', '-S', script] }
   }
@@ -291,4 +355,11 @@ function runtime(v           , extension        )          {
 
 
 
-module.exports = { names, tools, runtime, parse, args, bind, stamp, services, connectionArgs, parseConnections, machineArgs, parseReading, capacityArgs, parseCapacity }
+
+
+
+
+module.exports = {
+  names, tools, runtime, parse, args, bind, stamp, services, connectionArgs, parseConnections, machineArgs, parseReading,
+  capacityArgs, parseCapacity, findPython, startPython, failureText, pythonMissing, pythonUnusable, outside,
+}

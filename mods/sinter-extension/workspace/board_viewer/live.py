@@ -24,6 +24,8 @@ _MAX_BYTES = 64 * 1024 * 1024
 _LIMIT = 2048
 _SECONDS = 1.0
 _FAILURE = "Cannot verify this project's local session data."
+# Fixed codes for the checks a healthy store can still trip. Never a path or row data.
+_REASONS = frozenset({"row-bound", "no-session-here"})
 _TABLES = {"sessions", "jobs", "job_after", "asks", "ask_answers", "relayed_answers"}
 # Schema 21 adds these three ordinary tables together (sessions_notes_store.NOTES_DDL).
 _QUEUE = {
@@ -38,6 +40,33 @@ _QUEUE = {
 _LABELS = ("Coordinator", "Project Manager", "PM", "Tests", "Security", "Backup",
            "Design", "Review", "Build", "Development", "Dev", "Docs", "Research",
            "Verification", "QA", "Export", "Pi", "Support")
+_COLUMNS = """
+    SELECT id, CASE WHEN length(CAST(name AS BLOB)) <= 80 AND name <> conversation_id
+                       AND name <> substr(conversation_id,1,8) THEN name END,
+           CASE WHEN length(CAST(cwd AS BLOB)) <= 4096 THEN cwd END, has_file
+    FROM sessions"""
+# Needed rows: owners of open jobs, senders of unanswered asks and (schema 21 on) owners of
+# unread notes. Kept whatever their folder (a moved project keeps its old cwd); more than
+# the bound refuses. has_file=1 means a record exists, not that the session runs.
+_NEEDED = _COLUMNS + """ WHERE id IN (SELECT owner FROM jobs WHERE closed_at IS NULL)
+        OR id IN (SELECT session FROM asks a WHERE NOT EXISTS
+                  (SELECT 1 FROM ask_answers r WHERE r.session=a.session AND r.id=a.id))"""
+_SESSIONS = {20: _NEEDED + " ORDER BY id LIMIT ?",
+             21: _NEEDED + " OR id IN (SELECT owner FROM notes WHERE read_at IS NULL) ORDER BY id LIMIT ?"}
+# Other recorded rows, newest first. The folder test is Python path equality (case,
+# separators), which SQL cannot match, so the cursor is filtered and stopped early.
+_RECORDED = _COLUMNS + " WHERE has_file=1 ORDER BY id DESC"
+# Every row, also those the read never reaches, holds has_file 0 or 1.
+_MALFORMED = "SELECT EXISTS(SELECT 1 FROM sessions WHERE typeof(has_file)<>'integer' OR has_file NOT IN (0,1))"
+
+
+class _Refused(ValueError):
+    """A failed check whose only argument is a code from _REASONS."""
+
+
+def _check(ok, reason):
+    if not ok:
+        raise _Refused(reason)
 
 
 def _file(meta):
@@ -87,13 +116,47 @@ def _image(target, stamp):
 
 def _rows(db, query):
     rows = db.execute(query, (_LIMIT + 1,)).fetchall()
-    _require(len(rows) <= _LIMIT)
+    _check(len(rows) <= _LIMIT, "row-bound")
     return rows
 
 
 def _flag(value):
     _require(type(value) is int and value in (0, 1))
     return bool(value)
+
+
+def _here(cwd, root):
+    # A cwd no path check accepts counts as another folder, never a refusal.
+    try:
+        return snapshot._local(cwd) == root
+    except ValueError:
+        return False
+
+
+def _select(db, root, version):
+    """Needed rows, then recorded rows here or with no folder in the room left, in id order.
+
+    A recorded row elsewhere that nothing needs is skipped. One recorded row here is required.
+    """
+    _require(db.execute(_MALFORMED).fetchone() == (0,))
+    needed = _rows(db, _SESSIONS[21 if version >= 21 else 20])
+    taken = {row[0] for row in needed}
+    matched = any(present == 1 and type(cwd) is str and cwd and _here(cwd, root)
+                  for _, _, cwd, present in needed)
+    room, kept = _LIMIT - len(needed), []
+    if not (matched and room <= 0):
+        with closing(db.execute(_RECORDED)) as cursor:
+            for row in cursor:
+                key, _, cwd, _ = row
+                if key not in taken and type(cwd) is str:
+                    here = bool(cwd) and _here(cwd, root)
+                    matched = matched or here
+                    if (here or not cwd) and len(kept) < room:
+                        kept.append(row)
+                if matched and len(kept) >= room:
+                    break
+    _check(matched, "no-session-here")
+    return sorted(needed + kept, key=lambda row: row[0])
 
 
 SCHEMAS = (20, 21, 22)  # store versions read; board_schema_test.py holds it to the skill's
@@ -118,21 +181,12 @@ def _project(db, root, pin, links, titles, version):
     # sessions_store.read_sessions excludes has_file=0 placeholders. Keep them
     # as job owners only, with no jump to a nonexistent session.
     sessions = {}
-    matched = False
-    for key, name, cwd, present in _rows(db, """
-            SELECT id, CASE WHEN length(CAST(name AS BLOB)) <= 80 AND name <> conversation_id
-                               AND name <> substr(conversation_id,1,8) THEN name END,
-                   CASE WHEN length(CAST(cwd AS BLOB)) <= 4096 THEN cwd END, has_file
-            FROM sessions ORDER BY id LIMIT ?"""):
+    for key, name, cwd, present in _select(db, root, version):
         _require(type(key) is int and key > 0 and key not in sessions and type(cwd) is str)
-        if cwd:
-            _require(snapshot._local(cwd) == root)
-            matched |= bool(present)
         label = name.casefold().replace("_", " ").replace("-", " ") if isinstance(name, str) else ""
         name = next((role for role in _LABELS if label == role.lower() or label.endswith(" " + role.lower())),
                     "Session")
         sessions[key] = dict(id=f"{pin}:{key}", name=name, asks=[], unverified=True, present=_flag(present))
-    _require(matched)
     if version >= 21:
         # sessions_notes_store.unread_count, grouped by the durable session key.
         # Unread notes are neither work nor requests. Triage needs live coordinator state.
@@ -191,21 +245,27 @@ def _project(db, root, pin, links, titles, version):
 
 def read(root: Path, *, links=False, expected=None, titles=False) -> dict:
     """Fresh read of one approved file. Missing pin, replacement or any uncertainty fails closed."""
+    reason = None
     try:
-        deadline = monotonic() + _SECONDS
         _require(isinstance(expected, str) and re.fullmatch("[0-9a-f]{64}", expected))
         target, pin, stamp = before = _inspect(root)
         _require(hmac.compare_digest(pin, expected))
         with closing(sqlite3.connect(":memory:", timeout=0)) as db:
             db.deserialize(_image(target, stamp))
             db.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 1024 * 1024)
+            # The time budget covers the queries only. File checks and the read keep their
+            # size bounds, so a slow disk or a scan on open never looks like tampering.
+            deadline = monotonic() + _SECONDS
             db.set_progress_handler(lambda: monotonic() >= deadline, 1000)
             db.execute("PRAGMA trusted_schema=OFF")
             db.execute("PRAGMA temp_store=MEMORY")
             db.execute("PRAGMA query_only=ON")
             result = _project(db, root, pin, links, titles is True, _schema(db))
-        _require(_inspect(root) == before and monotonic() < deadline)
+            _require(monotonic() < deadline)
+        _require(_inspect(root) == before)
         return result
+    except _Refused as refused:
+        reason = refused.args[0] if refused.args and refused.args[0] in _REASONS else None
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, OverflowError, sqlite3.Error, AttributeError):
         pass
-    raise snapshot.Unavailable(_FAILURE)
+    raise snapshot.Unavailable(_FAILURE + (f" Reason: {reason}." if reason else ""), reason)

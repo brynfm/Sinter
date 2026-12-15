@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 
+import harness_table
 import role_fence
 import role_identity as identity
 import sessions_claude_md as claude_md
@@ -45,6 +46,9 @@ UNKNOWN_POWER = 'unknown power {power}: one of {powers}'
 NO_HOOK = 'push fence not installed: run `role hook`'
 CODEX_HOLDER = 'holder pushes with its token'
 SEAT_CHANGES = ('claim', 'release', 'takeover')
+UNKNOWN_HARNESS = 'Unknown harness {name}: known are {names}.'
+TABLE_UNREADABLE = ('The harness table {path} cannot be read ({reason}): refused, nothing changed; '
+                    'reinstall Sinter to restore it.')  # join, claim and takeover
 
 
 def add_role_parser(commands: argparse._SubParsersAction) -> None:
@@ -252,6 +256,37 @@ def _seat_view(conn: sqlite3.Connection | None, role: str) -> dict:
                          'leftAt': m.left_at} for m in members]}
 
 
+def _known_harnesses() -> tuple[str, ...]:
+    """harnesses.json names; table unreadable -> Refusal with its reason (no fallback list). Read here and in
+    sessions_role_seat only, never on the fence or identity path."""
+    try:
+        return harness_table.names()
+    except harness_table.HarnessTableError as damaged:
+        raise Refusal(TABLE_UNREADABLE.format(path=harness_table.TABLE_FILE, reason=damaged.reason)) from None
+
+
+def _checked_harness(name: str) -> None:
+    """Spec D3, D5: a member written or a takeover target must have a table name (no CHECK in the db)."""
+    known = _known_harnesses()
+    if name not in known:
+        raise Refusal(UNKNOWN_HARNESS.format(name=name, names=', '.join(known)))
+
+
+def _claim_gate(project: Path, role: str, env: Mapping[str, str]) -> None:
+    """Spec D5: a claim that would gain the seat needs the claimant's stored harness in the table (Refusal, nothing
+    written). The holder's own claim (kept no-op) and a non-member (the seat module refuses it) pass unchecked."""
+    walk = identity.read_walk()
+    with _reading(project) as conn:
+        if conn is None:
+            return
+        caller = identity.resolve(env, project, walk, conn)
+        mine = _member_of(conn, role, caller, joined=True)
+        found = roles.member(conn, role, mine) if mine is not None else None  # type: ignore[arg-type]
+        seat = roles.binding(conn, role)  # type: ignore[arg-type]
+    if found is not None and not (seat is not None and seat.holder == mine):
+        _checked_harness(found.harness)
+
+
 def _join_refusal(caller: Caller, harness: str | None) -> str | None:
     if caller.how == 'worker':
         return WORKER_REFUSED
@@ -265,6 +300,8 @@ def _join_refusal(caller: Caller, harness: str | None) -> str | None:
 def _join(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str, str], stamp: str) -> int:
     if args.harness == 'codex' and not args.label:
         raise Refusal('role join --harness codex needs --label "<chat>"')
+    harness = args.harness or 'claude'  # the name both add_member calls write
+    _checked_harness(harness)  # before any write or owner prompt
     walk = identity.read_walk()
     process = _own_process(root, env) if args.harness != 'codex' else (None, None)
     with _writing(project) as conn:
@@ -277,10 +314,10 @@ def _join(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str,
         if args.harness != 'codex':
             row = caller.session_rows[-1]
             name = conn.execute('SELECT name FROM sessions WHERE id = ?', (row,)).fetchone()
-            roles.add_member(conn, roles.Member(args.role, str(row), row, 'claude', *process,
+            roles.add_member(conn, roles.Member(args.role, str(row), row, harness, *process,
                                                 str(name[0]) if name and name[0] else str(row), stamp, 'session', None))
             _refresh(conn, process, caller)
-            _log(conn, stamp, args.role, str(row), 'join', {'harness': 'claude', 'how': caller.how})
+            _log(conn, stamp, args.role, str(row), 'join', {'harness': harness, 'how': caller.how})
     if args.harness != 'codex':
         print(f'joined {args.role} as member {row}')
         return 0
@@ -288,10 +325,10 @@ def _join(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str,
     member_id = f'codex-{secrets.token_hex(4)}'
     with _writing(project) as conn:
         if proven:
-            roles.add_member(conn, roles.Member(args.role, member_id, None, 'codex', None, None, args.label, stamp,
+            roles.add_member(conn, roles.Member(args.role, member_id, None, harness, None, None, args.label, stamp,
                                                 'owner', None))
         _log(conn, stamp, args.role, member_id if proven else None, 'join' if proven else 'join refused',
-             {'harness': 'codex'} if proven else {'refusal': 'owner proof', 'harness': 'codex'})
+             {'harness': harness} if proven else {'refusal': 'owner proof', 'harness': harness})
     if not proven:
         return _say(OWNER_ONLY)
     print(member_id)
@@ -385,5 +422,7 @@ def run_role(root: Path, args: argparse.Namespace, env: Mapping[str, str], now: 
         return _join(root, project, args, env, _stamp(now))
     if verb == 'claim':
         import sessions_role_seat as seat  # it imports this module
+        if not args.takeover:
+            _claim_gate(project, args.role, env)  # takeover checks its target itself
         return (seat.takeover if args.takeover else seat.claim)(root, project, args, env, _stamp(now))
     return _leave(root, project, args.role, env, _stamp(now))

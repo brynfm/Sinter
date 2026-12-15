@@ -288,3 +288,57 @@ test('a hidden or failed picker response is recovered on reveal, without replayi
   assert.equal(dialogs, 1)
   ui.dispose()
 })
+
+test('a missing Python is named in the picker; other planner failures keep their messages', async () => {
+  const { pythonMissing } = require('../workspaceRuntime.js')
+  const tick = () => new Promise(resolve => setImmediate(resolve))
+  const delivered = []
+  let receive, failure = new Error(pythonMissing)
+  const panel = {
+    visible: true, reveal() {}, dispose() {}, onDidDispose() {}, onDidChangeViewState() {},
+    webview: { onDidReceiveMessage(callback) { receive = callback }, async postMessage(message) { delivered.push(message); return true } },
+  }
+  const v = { workspace: { isTrusted: true }, env: {}, Uri: { joinPath: path.join }, ViewColumn: { One: 1 },
+    window: { createWebviewPanel() { return panel } } }
+  const ui = projectPicker(v, { extensionUri: 'extension' }, () => '', async () => { throw failure }, value => value)
+  ui.show()
+  receive({ kind: 'ready' })
+  await tick()
+  assert.deepEqual(delivered, [{ kind: 'error', text: pythonMissing }])
+  failure = new Error('Project action unavailable')
+  receive({ kind: 'ready' })
+  await tick()
+  assert(delivered[1].text.startsWith('The project planner is unavailable.'))
+  ui.dispose()
+  const f = fixture()
+  f.next = { then(_resolve, reject) { reject(new Error(pythonMissing)) } }
+  assert.equal(await f.run(), false)
+  assert.deepEqual(f.messages, [{ kind: 'error', text: pythonMissing }])
+  const g = fixture()
+  g.next = { then(_resolve, reject) { reject(new Error('Project action unavailable')) } }
+  assert.equal(await g.run(), false)
+  assert(g.messages[0].text.startsWith('Choose a new code name'))
+})
+
+test('the planner refuses a Python inside the open project folder', { skip: process.platform !== 'win32' }, async t => {
+  const { installed } = require('../projectPicker.js')
+  // Canonical base: a short (8.3) or linked TEMP would fail the real stamp check on the accepted half.
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'sinter-python-')))
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }))
+  const project = path.join(base, 'project'), elsewhere = path.join(base, 'elsewhere'), extension = path.join(base, 'extension')
+  const starter = path.join(extension, 'workspace', 'starters', 'new-project')
+  for (const dir of [project, elsewhere, starter]) fs.mkdirSync(dir, { recursive: true })
+  for (const file of [path.join(project, 'python.exe'), path.join(elsewhere, 'python.exe'), path.join(starter, 'project_templates.py')])
+    fs.writeFileSync(file, '', { flag: 'wx' })
+  const started = []
+  t.mock.method(require('node:child_process'), 'execFile', (file, argv, options, callback) => {
+    started.push(file)
+    callback(null, JSON.stringify({ action: 'list', templates: [] }), '')
+  })
+  const bound = () => ({ root: project })
+  await assert.rejects(installed(extension, bound, () => path.join(project, 'python.exe'))({ action: 'list' }))
+  assert.deepEqual(started, [])
+  assert.deepEqual(await installed(extension, bound, () => path.join(elsewhere, 'python.exe'))({ action: 'list' }),
+    { action: 'list', templates: [] })
+  assert.deepEqual(started, [path.join(elsewhere, 'python.exe')])
+})

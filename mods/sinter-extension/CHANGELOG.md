@@ -7,6 +7,22 @@ Versions 1.2.0 to 1.10.0 were written up afterwards from the commit history, so 
 
 ## Unreleased
 
+## 1.12.1 (2026-12-15)
+
+### Fixed
+
+- The Workspace and New Project look for Python 3.13 or later from python.org in the per-user installer folder
+  first, then the all-users one, then the Python install manager, and take the newest usable version in the first
+  place that has one. They skip builds this computer cannot run and never use a Python inside the open project.
+  When none is found they say so by name, and a Python in a linked or redirected folder gets its own message.
+- The Workspace live view keeps working in projects with a long session history or a moved folder.
+- Agents started from the Workspace get your proxy, certificate and config-folder settings.
+- The terminal views tell a broken project link apart from a missing one.
+- A terminal the coordinator asks to close is closed and forgotten once its tmux session has stopped, even if it
+  was clicked into at that moment.
+- A close ask left half taken by a window that stopped is put back the next time a window watches the board, or
+  cleared when a newer ask is waiting.
+
 ## 1.12.0 (2026-12-15)
 
 ### Changed

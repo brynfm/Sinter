@@ -1,0 +1,29 @@
+{"schema_version": 1,
+ "harnesses": {
+  "claude": {
+    "label": "Claude Code", "row_prefix": "", "process_names": ["claude"],
+    "wake": "send",
+    "resume": {"by_id": true, "argv": ["claude", "--resume", "{id}"], "picker": ["claude", "--resume"],
+               "id_pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+    "hooks": ["session_start", "session_end", "turn_end", "tool_call", "permission_request", "compact"],
+    "approvals": "live-deny", "status": "live-record", "membership": "session"},
+  "pi": {
+    "label": "Pi", "row_prefix": "pi-", "process_names": ["pi"],
+    "wake": "file",
+    "resume": {"by_id": true, "argv": ["pi", "--session", "{id}"], "picker": ["pi", "--resume"],
+               "id_pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$"},
+    "hooks": ["session_start", "session_end", "turn_start", "turn_end", "tool_call", "compact"],
+    "approvals": "guard-block", "status": "state-file", "membership": "later"},
+  "antigravity": {
+    "label": "Antigravity", "row_prefix": "ag-", "process_names": ["agy"],
+    "wake": "next-turn",
+    "resume": {"by_id": false, "argv": null, "picker": null, "id_pattern": null},
+    "hooks": ["turn_start", "turn_end", "tool_call"],
+    "approvals": "guard-block", "status": "state-file", "membership": "later"},
+  "codex": {
+    "label": "Codex", "row_prefix": null, "process_names": ["codex"],
+    "wake": "none",
+    "resume": {"by_id": true, "argv": ["codex", "resume", "{id}"], "picker": ["codex", "resume"],
+               "id_pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
+    "hooks": [],
+    "approvals": "none", "status": "process-only", "membership": "owner-join"}}}

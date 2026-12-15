@@ -177,6 +177,7 @@ def takeover(root: Path, project: Path, args: argparse.Namespace, env: Mapping[s
     if not args.to:
         print(TAKEOVER_TO)
         return 2
+    role._known_harnesses()  # damaged table: refused before the owner prompt and any write
     walk = identity.read_walk()
     if not identity.owner_at_console(env, walk, identity.open_console(), f'move {name} to {args.to}'):
         with _writing(project) as conn:
@@ -188,6 +189,7 @@ def takeover(root: Path, project: Path, args: argparse.Namespace, env: Mapping[s
         if target is None or target.left_at is not None:
             role._log(conn, stamp, name, None, 'takeover refused', {'refusal': 'not a member', 'to': args.to})
             return role._say(NOT_TARGET.format(member=args.to, role=name))
+        role._checked_harness(target.harness)  # spec D5: a name out of the table is no target; nothing written
         now = roles.binding(conn, name)
         token = secrets.token_hex(24) if target.harness == 'codex' else None
         revision = roles.move_seat(conn, name, now.revision if now else None, holder=args.to, reserved_for=None,

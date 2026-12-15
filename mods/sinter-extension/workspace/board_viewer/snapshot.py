@@ -20,7 +20,14 @@ _DEVICE = re.compile(r"(?:con(?:in\$|out\$)?|prn|aux|nul|(?:com|lpt)[0-9¹²³])
 
 
 class Unavailable(Exception):
-    """A bounded user-facing failure, with no file data, exception text or paths."""
+    """A bounded user-facing failure, with no file data, exception text or paths.
+
+    reason: None, or a fixed code from the raising check's closed set.
+    """
+
+    def __init__(self, message="", reason=None):
+        super().__init__(message)
+        self.reason = reason
 
 
 def _require(ok):

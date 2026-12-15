@@ -49,6 +49,126 @@ test('the Sinter Activity Bar view and the secondary board have independent entr
   }
 })
 
+test('every workspace command in the Command Palette is gated to the local Windows window the view needs', () => {
+  const p = JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json')))
+  const viewWhen = p.contributes.views.sinter[0].when
+  const palette = p.contributes.menus.commandPalette
+  const commands = p.contributes.commands.map(c => c.command).filter(c => c.startsWith('sinter.workspace.'))
+  assert(commands.length > 0)
+  for (const command of commands) {
+    const entries = palette.filter(m => m.command === command)
+    assert.equal(entries.length, 1, command)
+    const when = entries[0].when
+    // New Project also runs in an empty window; End and Rename act on a list row only.
+    if (command === 'sinter.workspace.project') assert.equal(when, viewWhen.replace('workspaceFolderCount == 1', 'workspaceFolderCount <= 1'))
+    else if (command === 'sinter.workspace.end' || command === 'sinter.workspace.rename') assert.equal(when, 'false')
+    else assert.equal(when, viewWhen, command)
+  }
+})
+
+test('the start Python is the newest 3.13 or later per user, then for all users, else a reason naming Python', () => {
+  const { findPython, pythonMissing } = require('../workspaceRuntime.js')
+  const win = (...parts) => parts.join(path.win32.sep)
+  const local = win('C:', 'Users', 'Fictional', 'AppData', 'Local'), programs = win('C:', 'Program Files')
+  const env = { LOCALAPPDATA: local, ProgramFiles: programs, PATH: win('C:', 'Elsewhere') }
+  const user = win(local, 'Programs', 'Python')
+  const folders = { [user]: ['Python312', 'Python313', 'Python314', 'Python314t', 'Launcher'], [programs]: ['Python313', 'Common Files'] }
+  const present = new Set([win(user, 'Python313', 'python.exe'), win(user, 'Python314', 'python.exe'), win(programs, 'Python313', 'python.exe')])
+  const listed = [], checked = []
+  const files = {
+    list(folder) {
+      listed.push(folder)
+      if (!folders[folder]) throw Object.assign(new Error('missing'), { code: 'ENOENT' })
+      return folders[folder]
+    },
+    check(file) {
+      checked.push(file)
+      if (!present.has(file)) throw Object.assign(new Error('missing'), { code: 'ENOENT' })
+    },
+  }
+  assert.deepEqual(findPython(env, files), { python: win(user, 'Python314', 'python.exe') })
+  present.delete(win(user, 'Python314', 'python.exe'))
+  assert.deepEqual(findPython(env, files), { python: win(user, 'Python313', 'python.exe') })
+  present.delete(win(user, 'Python313', 'python.exe'))
+  assert.deepEqual(findPython(env, files), { python: win(programs, 'Python313', 'python.exe') })
+  delete folders[user]
+  assert.deepEqual(findPython(env, files), { python: win(programs, 'Python313', 'python.exe') })
+  present.clear()
+  assert.deepEqual(findPython(env, files), { reason: pythonMissing })
+  assert(pythonMissing.startsWith('Python 3.13 or newer was not found'))
+  assert(listed.length > 0 && listed.every(folder => folder === user || folder === programs || folder === win(local, 'Python')))
+  assert(checked.every(file => !file.includes('Python312') && !file.includes('Python314t') && !file.includes('Elsewhere')))
+  listed.length = 0
+  for (const bad of [{}, { LOCALAPPDATA: 'AppData', ProgramFiles: win('', '', 'server', 'share') },
+    { LOCALAPPDATA: win('C:', 'Users', '..', 'Other') }])
+    assert.deepEqual(findPython(bad, files), { reason: pythonMissing })
+  assert.deepEqual(listed, [])
+})
+
+test('a Python that exists but fails the stamp check is told apart from a missing one', () => {
+  const { findPython, pythonMissing, pythonUnusable, failureText } = require('../workspaceRuntime.js')
+  const win = (...parts) => parts.join(path.win32.sep)
+  const local = win('C:', 'Users', 'Fictional', 'AppData', 'Local'), programs = win('C:', 'Program Files')
+  const user = win(local, 'Programs', 'Python')
+  const linked = win(user, 'Python314', 'python.exe')
+  const files = {
+    list(folder) {
+      if (folder !== user) throw Object.assign(new Error('missing'), { code: 'ENOENT' })
+      return ['Python313', 'Python314']
+    },
+    check(file) {
+      if (file === linked) throw new Error('Workspace unavailable') // the stamp check's refusal
+      throw Object.assign(new Error('missing'), { code: 'ENOENT' })
+    },
+  }
+  const env = { LOCALAPPDATA: local, ProgramFiles: programs }
+  assert.deepEqual(findPython(env, files), { reason: pythonUnusable })
+  assert.equal(pythonUnusable, 'Python was found but cannot be used from this location (linked or redirected folder).')
+  assert.notEqual(pythonUnusable, pythonMissing)
+  assert.equal(failureText(new Error(pythonUnusable), 'general'), pythonUnusable)
+  assert.equal(failureText(new Error(pythonMissing), 'general'), pythonMissing)
+  assert.equal(failureText(new Error('other'), 'general'), 'general')
+})
+
+test('the start Python also comes from the Python install manager, after both installer folders, host architecture first', () => {
+  const { findPython, pythonMissing } = require('../workspaceRuntime.js')
+  const win = (...parts) => parts.join(path.win32.sep)
+  const local = win('C:', 'Users', 'Fictional', 'AppData', 'Local'), programs = win('C:', 'Program Files')
+  const user = win(local, 'Programs', 'Python'), manager = win(local, 'Python')
+  // A python.exe exists in every folder listed: the check refuses only one whose folder is absent.
+  const lookup = (folders, arch) => findPython({ LOCALAPPDATA: local, ProgramFiles: programs }, {
+    list(folder) {
+      if (!folders[folder]) throw Object.assign(new Error('missing'), { code: 'ENOENT' })
+      return folders[folder]
+    },
+    check(file) {
+      const folder = path.win32.dirname(file)
+      if (!folders[path.win32.dirname(folder)]?.includes(path.win32.basename(folder)))
+        throw Object.assign(new Error('absent'), { code: 'ENOENT' })
+    },
+  }, arch)
+  const odd = ['bin', '_cache', 'pythoncore-3.12-64', 'pythoncore-3.14t-64', 'pythoncore-3.14', 'Python3.14', 'pythoncore-3.14-64.old']
+  assert.deepEqual(lookup({ [manager]: [...odd, 'pythoncore-3.14-64'] }, 'x64'), { python: win(manager, 'pythoncore-3.14-64', 'python.exe') })
+  assert.deepEqual(lookup({ [manager]: odd }, 'x64'), { reason: pythonMissing })
+  assert.deepEqual(lookup({ [user]: ['Python313'], [manager]: ['pythoncore-3.14-64'] }, 'x64'), { python: win(user, 'Python313', 'python.exe') })
+  assert.deepEqual(lookup({ [programs]: ['Python313'], [manager]: ['pythoncore-3.14-64'] }, 'x64'), { python: win(programs, 'Python313', 'python.exe') })
+  const both = ['pythoncore-3.14-32', 'pythoncore-3.14-arm64', 'pythoncore-3.14-64', 'pythoncore-3.13-64']
+  assert.deepEqual(lookup({ [manager]: both }, 'x64'), { python: win(manager, 'pythoncore-3.14-64', 'python.exe') })
+  assert.deepEqual(lookup({ [manager]: both }, 'ia32'), { python: win(manager, 'pythoncore-3.14-32', 'python.exe') })
+  assert.deepEqual(lookup({ [manager]: both }, 'arm64'), { python: win(manager, 'pythoncore-3.14-arm64', 'python.exe') })
+  assert.deepEqual(lookup({ [manager]: ['pythoncore-3.13-64', 'pythoncore-3.14-32'] }, 'x64'), { python: win(manager, 'pythoncore-3.14-32', 'python.exe') })
+  // A build the host cannot run is never chosen: x64 skips arm64, ia32 runs only 32-bit, arm64 falls back to x64 then 32-bit.
+  assert.deepEqual(lookup({ [user]: ['Python313-arm64'] }, 'x64'), { reason: pythonMissing })
+  assert.deepEqual(lookup({ [user]: ['Python314-arm64', 'Python313'] }, 'x64'), { python: win(user, 'Python313', 'python.exe') })
+  assert.deepEqual(lookup({ [user]: ['Python314-arm64'], [programs]: ['Python313'] }, 'x64'), { python: win(programs, 'Python313', 'python.exe') })
+  assert.deepEqual(lookup({ [user]: ['Python314', 'Python314-arm64'], [programs]: ['Python313-32'] }, 'ia32'), { python: win(programs, 'Python313-32', 'python.exe') })
+  assert.deepEqual(lookup({ [user]: ['Python314-32', 'Python314'] }, 'arm64'), { python: win(user, 'Python314', 'python.exe') })
+  assert.deepEqual(lookup({ [user]: ['Python314-32'] }, 'arm64'), { python: win(user, 'Python314-32', 'python.exe') })
+  assert.deepEqual(lookup({ [user]: ['Python313-32', 'Python313'] }, 'x64'), { python: win(user, 'Python313', 'python.exe') })
+  assert.deepEqual(lookup({ [user]: ['Python313', 'Python313-arm64'] }, 'arm64'), { python: win(user, 'Python313-arm64', 'python.exe') })
+  assert.deepEqual(lookup({ [user]: ['Python313-64', 'Python313-x64', 'Python313-arm64.bak'] }, 'x64'), { reason: pythonMissing })
+})
+
 test('the bridge accepts only the matching project data shape, never agent text as actions', () => {
   const raw = JSON.stringify(data())
   const parsed = parse(raw)
@@ -475,6 +595,20 @@ test('bad or absent board clears old rows without disabling independent new loca
   a.pick=items=>items[1]
   await a.run('new')
   assert.deepEqual(a.tabs[0].options.args,['launch','claude','--bound',stamp])
+  a.done()
+})
+
+test('the workspace view names a missing Python and keeps the general message for other failures', async () => {
+  const { pythonMissing } = require('../workspaceRuntime.js')
+  const a=windowFixture()
+  await turn()
+  a.read=()=>Promise.reject(new Error(pythonMissing))
+  await a.run('refresh')
+  assert.equal(a.get('none').label,pythonMissing)
+  a.read=()=>Promise.reject(new Error('Workspace unavailable'))
+  await a.run('refresh')
+  assert(a.get('none').label.startsWith('Cannot read this workspace.'))
+  assert(!a.get('none').label.includes('3.13')) // any accepted Python version, not one
   a.done()
 })
 
