@@ -1,0 +1,13 @@
+{
+ "role_identity.py": 5,
+ "sessions.py": 1,
+ "sessions_directory.py": 2,
+ "sessions_pi_caller.py": 4,
+ "sessions_process_chain.py": 1,
+ "sessions_role.py": 6,
+ "sessions_role_seat.py": 2,
+ "sessions_role_store.py": 1,
+ "sessions_strays.py": 3,
+ "sessions_trust.py": 1,
+ "sessions_trust_cli.py": 6
+}
