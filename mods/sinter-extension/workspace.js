@@ -18,7 +18,7 @@
 const fs                           = require('node:fs')
 const path                             = require('node:path')
 const crypto                               = require('node:crypto')
-const { names, tools, runtime, failureText }             = require('./workspaceRuntime.js')
+const { names, tools, runtime, failureText, unavailableText }             = require('./workspaceRuntime.js')
 const { gallery }             = require('./gallery.js')
 const { connections }                 = require('./connections.js')
 const { machine }             = require('./machine.js')
@@ -285,8 +285,8 @@ function mount(v      , context                     , client         , roleServi
     if (!editor || !panelReady || !current(folder)) return
     const snapshot = status ? {
       version: 1, tools: status.tools, resume: status.resume, board: activeBoard(), live: isLocal(),
-      ...(isLocal() && owners ? { owners } : {}),
-      toggle: !!status.local && !!status.board, unavailable: unavailable(), published: !!status.board,
+      ...(isLocal() && owners ? { owners } : {}), toggle: !!status.local && !!status.board, published: !!status.board,
+      unavailable: unavailable(), notice: unavailable() ? unavailableText(status) : '', // one text with view.message
     } : null
     const active = v.window.activeTerminal
     const panel = editor, at = revision
@@ -330,7 +330,7 @@ function mount(v      , context                     , client         , roleServi
     }
     view.description = current(folder)
       ? path.basename(folder.root) + (isLocal() ? ' · Local jobs' : status?.board ? ' · Saved board' : '') : undefined
-    view.message = !roots.length ? message : unavailable() ? (require('./workspaceReasons.js')                                                    ).unavailableText(status) : undefined
+    view.message = !roots.length ? message : unavailable() ? unavailableText(status) : undefined
     changes.fire(undefined)
     send()
   }

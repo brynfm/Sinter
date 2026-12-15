@@ -3,9 +3,12 @@
 'use strict'
 
 import type * as vs from 'vscode'
+import type { WorkspaceReasonsApi } from './workspaceReasons'
 const fs: typeof import('node:fs') = require('node:fs')
 const path: typeof import('node:path') = require('node:path')
 const child: typeof import('node:child_process') = require('node:child_process')
+// Re-exported beside parse: the panel's sentence for the status fields parse keeps (workspace.ts is at its size line).
+const { unavailableText }: WorkspaceReasonsApi = require('./workspaceReasons.js')
 
 const names = { pi: 'Pi', claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' } as const
 type Tool = keyof typeof names
@@ -363,9 +366,9 @@ export type { Tool, Row, Snapshot, Status, Folder, Runtime, Launch, Service, Con
 export type RuntimeApi = {
   bind: typeof bind; stamp: typeof stamp; runtime: typeof runtime; tools: typeof tools; names: typeof names; services: typeof services
   findPython: typeof findPython; startPython: typeof startPython; failureText: typeof failureText; pythonMissing: typeof pythonMissing
-  pythonUnusable: typeof pythonUnusable; outside: typeof outside
+  pythonUnusable: typeof pythonUnusable; outside: typeof outside; unavailableText: typeof unavailableText
 }
 module.exports = {
   names, tools, runtime, parse, args, bind, stamp, services, connectionArgs, parseConnections, machineArgs, parseReading,
-  capacityArgs, parseCapacity, findPython, startPython, failureText, pythonMissing, pythonUnusable, outside,
+  capacityArgs, parseCapacity, findPython, startPython, failureText, pythonMissing, pythonUnusable, outside, unavailableText,
 }

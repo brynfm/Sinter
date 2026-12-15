@@ -4,9 +4,12 @@
 'use strict'
 
 
+
 const fs                           = require('node:fs')
 const path                             = require('node:path')
 const child                                      = require('node:child_process')
+// Re-exported beside parse: the panel's sentence for the status fields parse keeps (workspace.ts is at its size line).
+const { unavailableText }                      = require('./workspaceReasons.js')
 
 const names = { pi: 'Pi', claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' }
 
@@ -368,5 +371,5 @@ function runtime(v           , extension        )          {
 
 module.exports = {
   names, tools, runtime, parse, args, bind, stamp, services, connectionArgs, parseConnections, machineArgs, parseReading,
-  capacityArgs, parseCapacity, findPython, startPython, failureText, pythonMissing, pythonUnusable, outside,
+  capacityArgs, parseCapacity, findPython, startPython, failureText, pythonMissing, pythonUnusable, outside, unavailableText,
 }

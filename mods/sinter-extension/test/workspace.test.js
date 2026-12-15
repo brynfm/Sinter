@@ -457,6 +457,15 @@ test('database and publication views stay distinct and cannot reuse each otherâ€
   assert.equal(a.pushes.at(-1).status.live,false)
   assert.equal(a.pushes.at(-1).status.unavailable,true)
   assert.equal(a.pushes.at(-1).status.toggle,false)
+  // The page's notice gets the same sentence as the view message: one source of text.
+  assert.equal(a.pushes.at(-1).status.notice,'Local database unavailable. Refresh to retry.')
+  a.snapshot={...data(),local:null,linked:true,linkState:'ok',localReason:'row-bound'}
+  await a.run('refresh')
+  assert.equal(a.pushes.at(-1).status.notice,'Too many open jobs and asks to show here. Use the board in a terminal.')
+  assert.equal(a.pushes.at(-1).status.notice,a.view.message)
+  a.snapshot={...data(),local:board,linked:true,linkState:'ok'}
+  await a.run('refresh')
+  assert.equal(a.pushes.at(-1).status.notice,'')
   a.done()
 })
 

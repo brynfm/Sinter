@@ -17,7 +17,7 @@ import type { Clock, RefreshPacingApi } from './refreshPacing'
 const fs: typeof import('node:fs') = require('node:fs')
 const path: typeof import('node:path') = require('node:path')
 const crypto: typeof import('node:crypto') = require('node:crypto')
-const { names, tools, runtime, failureText }: RuntimeApi = require('./workspaceRuntime.js')
+const { names, tools, runtime, failureText, unavailableText }: RuntimeApi = require('./workspaceRuntime.js')
 const { gallery }: GalleryApi = require('./gallery.js')
 const { connections }: ConnectionsApi = require('./connections.js')
 const { machine }: MachineApi = require('./machine.js')
@@ -284,8 +284,8 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     if (!editor || !panelReady || !current(folder)) return
     const snapshot = status ? {
       version: 1, tools: status.tools, resume: status.resume, board: activeBoard(), live: isLocal(),
-      ...(isLocal() && owners ? { owners } : {}),
-      toggle: !!status.local && !!status.board, unavailable: unavailable(), published: !!status.board,
+      ...(isLocal() && owners ? { owners } : {}), toggle: !!status.local && !!status.board, published: !!status.board,
+      unavailable: unavailable(), notice: unavailable() ? unavailableText(status) : '', // one text with view.message
     } : null
     const active = v.window.activeTerminal
     const panel = editor, at = revision
@@ -329,7 +329,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     }
     view.description = current(folder)
       ? path.basename(folder.root) + (isLocal() ? ' · Local jobs' : status?.board ? ' · Saved board' : '') : undefined
-    view.message = !roots.length ? message : unavailable() ? (require('./workspaceReasons.js') as import('./workspaceReasons').WorkspaceReasonsApi).unavailableText(status) : undefined
+    view.message = !roots.length ? message : unavailable() ? unavailableText(status) : undefined
     changes.fire(undefined)
     send()
   }

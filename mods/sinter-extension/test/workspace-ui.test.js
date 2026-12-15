@@ -404,6 +404,23 @@ test('live rows are labelled at read time and fallback never presents a saved pu
   assert.equal(get('notice').hidden,false)
 })
 
+test('the unavailable notice shows the host sentence as text, else the old sentence', () => {
+  const { get, send } = client()
+  const state = saved()
+  const reason = 'Too many open jobs and asks to show here. Use the board in a terminal.'
+  send({ ...state, status:{...state.status, live:false, unavailable:true, notice:reason} })
+  assert.equal(get('notice').hidden,false)
+  assert.equal(get('notice').textContent,reason)
+  // An older host sends no sentence; a non-string or empty one is ignored.
+  for (const [revision, notice] of [[2, undefined], [3, ''], [4, {html:'<b>x</b>'}], [5, 7]]) {
+    send({ ...state, revision, status:{...state.status, live:false, unavailable:true, notice} })
+    assert.equal(get('notice').textContent,'Local database unavailable. Refresh to retry. Check the project link if this continues.')
+  }
+  send({ ...state, revision:6, status:{...state.status, live:false, unavailable:false, notice:reason} })
+  assert.equal(get('notice').hidden,true)
+  assert.equal(get('notice').textContent,'')
+})
+
 test('publication age updates in place, retains UTC and clears on loss of the saved board', () => {
   const { get, send, advance } = client()
   const state = saved()

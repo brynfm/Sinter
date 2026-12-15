@@ -734,7 +734,9 @@
     $('role-label').textContent = local ? 'Owners' : 'Roles'
     $('request-label').textContent = local ? 'Requests' : 'Needs you'
     $('notice').hidden = !data.status?.unavailable
-    $('notice').textContent = !data.status?.unavailable ? '' :
+    // The host's fixed sentence (same as the view message), as text; an older host sends none.
+    const notice = data.status?.notice
+    $('notice').textContent = !data.status?.unavailable ? '' : typeof notice === 'string' && notice && notice.length <= 200 ? notice :
       'Local database unavailable. Refresh to retry. Check the project link if this continues.'
     $('hint').textContent = local ? 'Owners show recorded work. Handoffs do not reassign jobs.' :
       'Roles can span chats and tools. Matching names stay separate.'
