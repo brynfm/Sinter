@@ -151,8 +151,9 @@ def walk(parser, path=()):
             yield path, action.dest, None
             for name, sub in action.choices.items():
                 yield from walk(sub, path + (name,))
-        elif type(action).__name__ in ('_StoreAction', '_AppendAction') and action.type in (None, str):
-            yield path, action.dest, action
+        elif type(action).__name__ in ('_StoreAction', '_AppendAction') and (
+                action.type in (None, str) or getattr(action.type, '__name__', '') not in verbs.NUMBER_TYPES):
+            yield path, action.dest, action  # j571 (S-M2): a converter not known to give numbers carries text
 
 
 def test_every_text_argument_classified():
@@ -194,6 +195,58 @@ def test_tainted_free_text_refused(monkeypatch, argv):
     use_store(monkeypatch, 'open')  # even at rule open: a Claude reader is below every rule (R2)
     tainted(monkeypatch)
     refused(*argv)
+
+
+@pytest.mark.parametrize('argv', [['remote', '--hook'], ['after-clear'], ['background', '--hook'],
+                                  ['permission', '--hook'], ['fable', '--hook']])
+def test_tainted_stdin_text_refused(monkeypatch, argv):
+    """j571 (j461 S-M1): a verb reading free text from standard input counts it as free text (S6 gives Claude a level;
+    today Pi and Antigravity callers are refused these verbs earlier)."""
+    use_store(monkeypatch, 'open')
+    tainted(monkeypatch)
+    refused(*argv)
+
+
+def test_stdin_off_is_no_text(monkeypatch):
+    tainted(monkeypatch)
+    opens(monkeypatch, lambda: pytest.fail('store opened'))
+    gate('remote', 'on')
+    gate('fable')
+
+
+# j571 (j461 S-M1): every standard-input read in the skill. A new one: classify it in verbs.STDIN_TEXT (free text) or
+# say here why it is code-made, then update the count.
+STDIN_READS = {
+    'sessions.py': 3,  # remote --hook, after-clear, _hook_input (background, permission, fable --hook): STDIN_TEXT
+    'sessions_background.py': 1,  # background --hook fast path: STDIN_TEXT, and S-I1's caller check
+    'sessions_files.py': 1,  # `--text-file -`: its argument is classified (text_file)
+    'sessions_pi_session.py': 1,  # join --add nonce: read_nonce keeps 64 lowercase hex only (code-made)
+    'prepush_scan.py': 1,  # git's pre-push ref lines, a git hook, no sessions verb
+}
+
+
+def test_every_stdin_read_classified():
+    found = {}
+    for path in SKILL.glob('*.py'):
+        text = path.read_text(encoding='utf-8')
+        reads = ('sys.stdin.buffer.read(', 'read_nonce(sys.stdin', "getattr(sys.stdin, 'buffer'")
+        count = sum(text.count(read) for read in reads)
+        if count:
+            found[path.name] = count
+    assert found == STDIN_READS
+    for verb, flag in verbs.STDIN_TEXT.items():
+        assert flag is None or flag in vars(sessions.build_parser().parse_args([*verb, f'--{flag}'])), verb
+
+
+def test_a_text_converter_is_walked_and_judged():
+    """j571 (j461 S-M2): a future `type=Path` (or any converter not giving numbers) is neither skipped by the walk nor
+    passed by the gate."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--file', type=Path)
+    parser.add_argument('--count', type=int)
+    assert [dest for _, dest, action in walk(parser) if action is not None] == ['file']
+    args = argparse.Namespace(command='x', file=Path('payroll.txt'), count=3, flag=True, none=None)
+    assert verbs.free_arguments(args, ('x',)) == ['file']
 
 
 def test_status_broadcast_code_made_only(monkeypatch):
@@ -364,6 +417,26 @@ def test_released_sender_job_backlog_shows_sender_line(released_job, tmp_path, c
     assert sessions.run_backlog(tmp_path, claude(tmp_path), NOW, None, state_of=alive) == 0
     shown = capsys.readouterr().out
     assert f'j{number}.' in shown and 'pi work: sender read personal data' in shown and 'payroll' not in shown
+
+
+def test_released_sender_job_coordinator_data_shows_sender_line(released_job, tmp_path):
+    """j571 (j461 S-M3): the coordinator's data (board --json, the extension) carries the sender line, never the body."""
+    from helpers import read_coordinator
+    data = read_coordinator(tmp_path)
+    items = [item for held in data.get('queue', {}).values() for item in held['items'] if item['id'] == released_job]
+    assert items and items[0]['text'] == 'pi work: sender read personal data'
+    assert 'payroll' not in json.dumps(data)
+
+
+def test_fold_pickup_line_hides_a_sender_jobs_body(monkeypatch):
+    """j571 (j461 S-M3): a folded job whose title is a sender title shows that line, never its body."""
+    import sessions_fold
+    rows = [{'id': 7, 'title': 'pi work: sender read personal data', 'text': SECRET},
+            {'id': 8, 'title': 'Harbour', 'text': 'plain body'}]
+    monkeypatch.setattr(sessions_fold, '_under', lambda conn, new, open_only=True: rows)
+    lines = sessions_fold.folded_lines(None, 9)
+    assert 'payroll' not in ' '.join(lines) and 'j7 pi work: sender read personal data.' in lines[0]
+    assert 'plain body' in lines[1]
 
 
 @pytest.mark.parametrize('hints', [False, True])

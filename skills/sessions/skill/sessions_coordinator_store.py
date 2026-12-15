@@ -126,11 +126,14 @@ def read_coordinator(conn: Connection) -> dict | None:
                             "jobs.owner WHERE jobs.origin IN ('queued', 'external') AND "
                             f'{_VISIBLE_JOB} AND jobs.closed_at IS NULL ORDER BY jobs.id').fetchall()
     data = json.loads(row['data'])
+    from sessions_sender_check import is_sender_title  # here: it imports the store module this one fronts
     queue: dict[str, dict] = {}
     for job in jobs:
         held = queue.setdefault(job['conversation_id'], {'name': job['owner_name'], 'items': []})
         held['name'] = job['owner_name'] or held['name']  # by id: the newest job's name, so a rename shows
-        held['items'].append({'id': job['id'], 'job': job['title'], 'text': job['text'], 'queued': job['created_at'],
+        hidden = bool(job['title']) and is_sender_title(job['title'])  # j571 (j461 S-M3): its line, never its body
+        held['items'].append({'id': job['id'], 'job': job['title'], 'text': job['title'] if hidden else job['text'],
+                              'queued': job['created_at'],
                               **({'external': ' '.join(sanitize(job['origin_name'] or '').split())}
                                  if job['origin'] == 'external' else
                                  {'sender': {'id': job['origin_id'], 'name': job['origin_name']}}
