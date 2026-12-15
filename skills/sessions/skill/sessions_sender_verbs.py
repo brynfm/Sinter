@@ -134,6 +134,7 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('reach',): {'to': FREE},
     ('merge',): {'sources': HANDLE, 'name': FREE, 'note': FREE, 'space': FREE, 'plan': HANDLE},
     ('adopt',): _SESSION, ('forget',): _SESSION, ('recover-prompt',): _SESSION,
+    ('resume',): {'target': HANDLE, 'shell': CHOICE},
     ('space', 'add'): {'name': FREE, 'purpose': FREE, 'members': HANDLE, 'folders': FREE},
     ('space', 'change'): {'name': FREE, 'rename': FREE, 'purpose': FREE, 'members': HANDLE, 'folders': FREE},
     ('space', 'move'): {'session': HANDLE, 'target': FREE}, ('space', 'remove'): {'name': FREE},

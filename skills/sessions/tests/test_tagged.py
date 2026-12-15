@@ -378,7 +378,7 @@ def test_a_tagged_queued_job_makes_no_session_ready_for_a_held_place(tmp_path, q
     assert sessions.run_queue(tmp_path, env(tmp_path, TERRAIN), queued, 'ships', job='Dock lights', text='',
                               work=True, state_of=alive) == 0  # ships's only work
     assert len(tags(tmp_path)) == (0 if holding else 1)
-    assert (HOLDING in board(tmp_path, sid=SID_C, pid=102, brief=True).splitlines()) is holding
+    assert (HOLDING in board(tmp_path, sid=SID_C, pid=102, brief=True)) is holding
     assert bool(holds_place(tmp_path)) is holding
     assert session(board_json(tmp_path, sid=SID_C, pid=102), 'ships')['notReady'] == (
         None if holding else 'only to triage')  # M-T11-1: not the empty queue's `no next line`
