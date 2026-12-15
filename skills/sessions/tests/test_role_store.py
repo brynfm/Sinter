@@ -67,6 +67,31 @@ def test_upgrade_21_to_22_keeps_rows_adds_empty_role_tables(tmp_path):
         assert [conn.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0] for table in ROLE_TABLES] == [0] * 4
 
 
+def test_upgrade_20_through_the_notes_shape_check_to_22(tmp_path):
+    """F-I2 (main merged): a v20 store, neither the notes nor the role tables, takes UPGRADES[20] (j478's F6 shape
+    check, then the notes tables) and UPGRADES[21] (the role tables) in one open: 22, rows kept, role tables empty,
+    schema as a fresh create's."""
+    put_file(tmp_path, SID_A, 'Guns.')
+    with sessions._writing(project(tmp_path)) as conn:
+        for table in (*ROLE_TABLES, 'notes', 'job_links', 'refused'):
+            conn.execute(f'DROP TABLE IF EXISTS {table}')
+        conn.execute('PRAGMA user_version = 20')
+        rows = [tuple(found) for found in conn.execute('SELECT * FROM sessions ORDER BY id')]
+    with sessions._writing(project(tmp_path)) as conn:
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION == 22
+        assert [tuple(found) for found in conn.execute('SELECT * FROM sessions ORDER BY id')] == rows
+        assert [conn.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0] for table in ROLE_TABLES] == [0] * 4
+        upgraded = schema(conn)
+    fresh = store.connect(tmp_path / 'fresh' / store.DB_NAME)
+    try:
+        store.begin_write(fresh)
+        store.create(fresh)
+        store.commit(fresh)
+        assert schema(fresh) == upgraded
+    finally:
+        fresh.close()
+
+
 def test_fresh_create_equals_upgraded_schema(tmp_path):
     made = []
     for name in ('fresh', 'old'):

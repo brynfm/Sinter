@@ -777,6 +777,7 @@ def test_handoff_fallback_skipped_when_migrated(tmp_path, monkeypatch):
 SESSIONS_SKILL = ROOT / 'skills' / 'sessions' / 'skill'
 HOLDER_LINE = 'You hold coordinator (revision'
 ROLE_TEXT = 'Next: land j9.'
+ROLE_DB = Path('.claude', 'session-roles', 'sessions.db')  # the main tree's db, as role_identity.PROJECT_DB
 
 
 def role_db(path, holder_session=SESSION, other=OTHER, former=False):
@@ -936,7 +937,25 @@ def test_a_slow_role_lookup_is_skipped_at_the_deadline(tmp_path):
     _, hooks, env, repo = role_scene(tmp_path)
     (tmp_path / 'config' / 'skills' / 'sessions' / 'role_identity.py').write_text(SLOW_LOOKUP, encoding='utf-8')
     began = time.monotonic()
-    done = run_hook(tmp_path, hooks, role_payload('startup', repo), env)
+    # Its own process (F-I2, after j539 moved hook tests in process): in this one the checkout's role_identity sits
+    # earlier on sys.path (role_db's import) and shadows the slow copy the hook should load.
+    done = subprocess.run([sys.executable, str(hooks / 'compact-handoff.py')], input=role_payload('startup', repo),
+                          capture_output=True, env=env, timeout=30)
     elapsed = time.monotonic() - began
     assert (done.returncode, done.stdout.decode('utf-8')) == (0, named(tmp_path) + '\n')
     assert elapsed < start_bound(), elapsed
+
+
+def test_role_line_from_worktree_of_a_non_ascii_main_tree(tmp_path):
+    """F-I1, the hook route: a start in a linked worktree of a main tree under `Jørg` finds the main tree's db (git's
+    UTF-8 output read as UTF-8) and prints the role line."""
+    _, hooks, env, _ = role_scene(tmp_path, with_db=False)
+    quiet = {**os.environ, 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1'}
+    main = git_repo(tmp_path / 'Jørg' / 'main')
+    for args in (('commit', '-q', '--allow-empty', '-m', 'one'), ('worktree', 'add', '-q', str(tmp_path / 'tree'))):
+        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *args], cwd=main, check=True,
+                       capture_output=True, timeout=60, env=quiet)
+    role_db(main / ROLE_DB)
+    done = run_hook(tmp_path, hooks, role_payload('startup', tmp_path / 'tree'), env)
+    lines = done.stdout.decode('utf-8').splitlines()
+    assert lines[0] == named(tmp_path) and lines[1].startswith(HOLDER_LINE)
