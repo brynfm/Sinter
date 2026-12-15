@@ -152,7 +152,6 @@ Run, once the plan shows no unanswered `edited` line:
   <plugin>` later); say so.
 - Reload once, after the plugins (not at the apply's reload line): VS Code "Developer: Reload Window" in each window;
   a terminal: a new session (`/reload-plugins` can miss a new mod); Desktop's Code tab: the same, not yet checked.
-  Claude Code 2.1.339+ loads new plugins in open sessions itself: the reload only makes sure.
 - `<py> "<sinter>/sinter.py" status` until it reads "This machine matches Sinter.". Each `here but unknown to Sinter` path
   (their own skills, hooks, agents) they keep: `<py> "<sinter>/sinter.py" keep-local "<path>"` (sandboxed: their terminal).
   `recorded but missing here: settings:...`: INSTALL.md step 7.
