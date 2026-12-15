@@ -227,11 +227,14 @@ def check_placement_prefix() -> None:
     """sessions_placement.preview's prefix per harness (a dict local to it) == row_prefix or ''."""
     where = 'sessions_placement.py:preview'
     table = harnesses()
-    prefixes = {''} | {harness.row_prefix for harness in table.values() if harness.row_prefix}
+    owners = {harness.row_prefix: name for name, harness in table.items() if harness.row_prefix}
     for name, harness in table.items():
-        for prefix in sorted(prefixes):
+        own = harness.row_prefix or ''
+        for prefix in sorted({''} | set(owners)):
             fits = placement_fits(name, prefix + PREFIXED_ID)
-            assert fits == (prefix == (harness.row_prefix or '')), disagree(name, 'row_prefix', where)
+            # code taking another harness's prefix as this one's: name the cell that holds that prefix
+            blamed = owners[prefix] if fits and prefix != own and prefix in owners else name
+            assert fits == (prefix == own), disagree(blamed, 'row_prefix', where)
     assert not placement_fits(UNKNOWN, PREFIXED_ID), disagree(ANY, 'row_prefix', where)
 
 
@@ -548,6 +551,7 @@ PINS: dict[str, tuple[Callable[[pytest.FixtureRequest], None], Drift]] = {
     'strays_markers': (lambda request: check_strays_markers(), cell('codex', 'process_names', ['codex-cli'])),
     'terminal_only': (lambda request: check_terminal_only(), cell('pi', 'process_names', ['pi-agent'])),
     'placement_prefix': (lambda request: check_placement_prefix(), cell('pi', 'row_prefix', None)),
+    'placement_prefix_owner': (lambda request: check_placement_prefix(), cell('codex', 'row_prefix', 'cx-')),
     'role_write': (lambda request: check_role_write(), cell('codex', 'membership', 'later')),
     'runtime_names': (lambda request: check_runtime_names(), cell('pi', 'process_names', ['pi-agent'])),
     'zed_tasks': (lambda request: check_zed_tasks(), cell('antigravity', 'resume.picker', ['agy', '--resume'])),
