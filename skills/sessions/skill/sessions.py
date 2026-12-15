@@ -184,6 +184,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_tokens_read        tokens: transcript lines -> input token sums per category (j743)
     sessions_tokens             tokens: the store, sinter/tokens.db, its update, the weekly summary, the view (j743)
     sessions_tokens_jobs        tokens --jobs: tokens per finished job, its kind, look: flags (j71)
+    sessions_tokens_cache       tokens: the summary cached until the store or its reader changes (j540)
     sessions_usage_probe        usage --fable: the Fable weekly window, asked of a headless claude (j74)
     sessions_key                key: the key sessions of an autonomous project, their flag (j108)
     sessions_fable              fable: the Fable spend guard's verdict, its hook, the board's fableGuard (j116)
