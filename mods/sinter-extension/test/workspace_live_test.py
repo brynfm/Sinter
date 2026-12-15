@@ -1,5 +1,6 @@
 """Synthetic schema-20 and schema-21 fixtures only. No installed Sinter or session code."""
-from contextlib import closing
+from contextlib import closing, redirect_stderr
+import io
 import json
 import os
 from pathlib import Path
@@ -85,6 +86,17 @@ class Live(unittest.TestCase):
         with self.assertRaises(snapshot.Unavailable) as result:
             self.read()
         self.assertNotIn(str(self.base), str(result.exception))
+        return result.exception
+
+    def undo(self, sql):
+        # A restore reads again, so the next refusal is its own and not a leftover.
+        self.change(sql)
+        return self.read()
+
+    def place(self, key, folder, present):
+        with closing(sqlite3.connect(self.db)) as db:
+            db.execute("UPDATE sessions SET cwd=?, has_file=? WHERE id=?", (str(folder), present, key))
+            db.commit()
 
     def test_brief_reads_only_visible_jobs_and_counts_without_titles_or_requests(self):
         token = start.identity(self.root)
@@ -213,15 +225,19 @@ class Live(unittest.TestCase):
         for version in (21, 22):
             self.change(f"PRAGMA user_version={version}")
             self.refused()
+            self.undo("PRAGMA user_version=20")
         self.change(QUEUE + "PRAGMA user_version=20;")
         self.refused()
-        self.change("PRAGMA user_version=21; ALTER TABLE notes RENAME COLUMN read_at TO unseen;")
+        self.undo("PRAGMA user_version=21")
+        self.change("ALTER TABLE notes RENAME COLUMN read_at TO unseen")
         self.refused()
-        self.change("ALTER TABLE notes RENAME COLUMN unseen TO read_at; DROP TABLE job_links;")
+        self.undo("ALTER TABLE notes RENAME COLUMN unseen TO read_at")
+        self.change("DROP TABLE job_links")
         self.refused()
-        self.change("""CREATE TABLE job_links(job INTEGER, other INTEGER, kind TEXT, at TEXT, by INTEGER);
-                       ALTER TABLE refused RENAME TO hidden; CREATE VIEW refused AS SELECT * FROM hidden;""")
+        self.undo("CREATE TABLE job_links(job INTEGER, other INTEGER, kind TEXT, at TEXT, by INTEGER)")
+        self.change("ALTER TABLE refused RENAME TO hidden; CREATE VIEW refused AS SELECT * FROM hidden")
         self.refused()
+        self.undo("DROP VIEW refused; ALTER TABLE hidden RENAME TO refused")
 
     def test_queue_rejects_invalid_owners_and_retains_binding(self):
         self.change(QUEUE)
@@ -424,10 +440,13 @@ class Live(unittest.TestCase):
     def test_malformed_links_and_unknown_schema(self):
         self.change("PRAGMA user_version=19")
         self.refused()
-        self.change("PRAGMA user_version=20; UPDATE jobs SET owner=77 WHERE id=3")
+        self.undo("PRAGMA user_version=20")
+        self.change("UPDATE jobs SET owner=77 WHERE id=3")
         self.refused()
-        self.change("UPDATE jobs SET owner=1 WHERE id=3; DROP TABLE asks; CREATE VIEW asks AS SELECT * FROM jobs")
+        self.undo("UPDATE jobs SET owner=1 WHERE id=3")
+        self.change("ALTER TABLE asks RENAME TO kept; CREATE VIEW asks AS SELECT * FROM jobs")
         self.refused()
+        self.undo("DROP VIEW asks; ALTER TABLE kept RENAME TO asks")
 
     def test_reject_sidecars_and_missing_file(self):
         for suffix in ("-journal", "-wal", "-shm"):
@@ -487,6 +506,84 @@ class Live(unittest.TestCase):
         with patch.object(live.projection, "project", mutate):
             self.refused()
         self.assertIn("Plan 6/7", self.read()["jobs"][0]["detail"])
+
+    def test_ended_rows_past_the_row_bound_never_block_a_read(self):
+        # Ended rows stay in the store until a merge: one more than the bound, plus one present session.
+        self.change("DELETE FROM asks WHERE session=2; UPDATE sessions SET has_file=0 WHERE id=2")
+        with closing(sqlite3.connect(self.db)) as db:
+            db.executemany("INSERT INTO sessions VALUES (?,?,?,?,0)",
+                           [(key, f"PRIVATE-ended-{key}", "Build", str(self.root))
+                            for key in range(3, 3 + live._LIMIT)])
+            db.commit()
+        result = self.read()
+        self.assertEqual([row["title"] for row in result["sessions"]], ["Review"])
+        self.assertEqual(result["open"], 1)
+
+    def test_only_present_rows_must_be_in_this_folder(self):
+        # A moved project keeps its old rows with the old folder. An ended owner there still reads.
+        self.change("DELETE FROM asks WHERE session=2; UPDATE jobs SET closed_at=NULL WHERE id=4")
+        self.place(2, self.base / "previous name", present=0)
+        result = self.read()
+        self.assertEqual([row["title"] for row in result["sessions"]], ["Review"])
+        self.assertEqual([job["ref"] for job in result["jobs"]], ["j3", "j4"])
+        self.place(2, self.base / "previous name", present=1)
+        self.assertEqual(self.refused().reason, "other-folder")
+
+    def test_refusals_from_the_row_and_folder_checks_carry_a_fixed_reason(self):
+        token = start.identity(self.root)
+        self.place(2, self.base / "elsewhere", present=1)
+        error = self.refused()
+        self.assertEqual(error.reason, "other-folder")
+        self.assertIn("Reason: other-folder.", str(error))
+        with patch.object(start, "linked_pin", return_value=self.pin), redirect_stderr(io.StringIO()) as shown:
+            self.assertEqual(start.board_view(self.root, token, "jobs", "live", self.pin), 2)
+        self.assertIn("Reason: other-folder.", shown.getvalue())
+        self.assertNotIn(str(self.base), shown.getvalue())
+        self.assertEqual(start.refusal(error), start.REFUSAL + " Reason: other-folder.")
+        self.place(2, self.root, present=1)
+        self.read()
+        with patch.object(live, "_LIMIT", 1):
+            self.assertEqual(self.refused().reason, "row-bound")
+        with self.assertRaises(snapshot.Unavailable) as other:
+            live.read(self.root, expected="0" * 64)
+        self.assertIsNone(other.exception.reason)
+        self.assertEqual(start.refusal(other.exception), start.REFUSAL)
+        self.assertEqual(start.refusal(ValueError("Unavailable")), start.REFUSAL)
+        self.change("UPDATE sessions SET cwd=''")
+        self.assertEqual(self.refused().reason, "no-session-here")
+
+    def test_time_budget_counts_queries_and_not_a_slow_disk(self):
+        clock = [1000.0]
+
+        def slow(step):
+            def wrapped(*args):
+                clock[0] += 5 * live._SECONDS  # a slow disk or a scan on open
+                return step(*args)
+            return wrapped
+        with patch.object(live, "monotonic", lambda: clock[0]), \
+             patch.object(live, "_inspect", slow(live._inspect)), patch.object(live, "_image", slow(live._image)):
+            self.assertEqual(self.read()["open"], 2)
+
+    def test_status_tells_a_missing_link_from_a_broken_one(self):
+        token = start.identity(self.root)
+        home = self.base / "Home"
+        path = home / "AppData/Local/sinter/workspace/links" / (token + ".sha256")
+        with patch.object(start.tools, "_folders", return_value=(home, home, home)), \
+             patch.object(start.tools, "discover", return_value={}):
+            data = start.status(self.root, token)
+            self.assertEqual((data["linkState"], data["linked"]), ("none", False))
+            path.parent.mkdir(parents=True)
+            path.write_text(self.pin, encoding="ascii")
+            data = start.status(self.root, token)
+            self.assertEqual((data["linkState"], data["linked"]), ("ok", True))
+            self.assertEqual(data["local"]["open"], 2)
+            self.change("DELETE FROM jobs; DELETE FROM asks")
+            data = start.status(self.root, token)
+            self.assertEqual((data["linkState"], data["local"]["open"]), ("ok", 0))
+            path.write_text(self.pin + "\nextra", encoding="ascii")
+            data = start.status(self.root, token)
+            # linked keeps its old meaning; only linkState tells a broken link from an empty list.
+            self.assertEqual((data["linkState"], data["linked"], data["local"]), ("broken", True, None))
 
 
 if __name__ == "__main__":

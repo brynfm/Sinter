@@ -43,6 +43,12 @@ def require(condition):
         raise ValueError("Unavailable")
 
 
+def refusal(error):
+    """The one refusal line. A live-read check adds its fixed reason code, never data."""
+    reason = error.reason if isinstance(error, snapshot.Unavailable) else None
+    return REFUSAL + (f" Reason: {reason}." if reason else "")
+
+
 def identity(root):
     """Detect a different working directory or replacement. This never grants membership."""
     require(root.is_absolute() and root.parent != root and ".." not in root.parts)
@@ -170,8 +176,11 @@ def status(root, token):
         except snapshot.Unavailable:
             pass
     match(root, token)
+    # linked keeps its meaning (a link file exists). linkState tells a link that could not
+    # be read ("" from linked_pin) from an empty or refused job list.
+    state = "none" if pin is None else "ok" if pin else "broken"
     return {"version": 1, "project": token, "tools": enabled, "resume": resume,
-            "board": board, "linked": pin is not None, "local": local}
+            "board": board, "linked": pin is not None, "linkState": state, "local": local}
 
 
 def start(tool, resume, root, token):
@@ -375,6 +384,6 @@ if __name__ == "__main__":
         raise SystemExit(main())
     except KeyboardInterrupt:
         raise SystemExit(130) from None
-    except (ValueError, OSError, EOFError, RuntimeError, KeyError, snapshot.Unavailable):
-        print(REFUSAL, file=sys.stderr)
+    except (ValueError, OSError, EOFError, RuntimeError, KeyError, snapshot.Unavailable) as error:
+        print(refusal(error), file=sys.stderr)
         raise SystemExit(2) from None
