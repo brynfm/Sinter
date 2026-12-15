@@ -5,7 +5,8 @@ from datetime import datetime, timezone
 import board_contract
 import sessions
 from sessions_when import when_text
-from helpers import NOW, SID_A, SID_B, SID_C, START, alive, cli, coordinated, coordinator_file, crew, me, put_file
+from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated, coordinator_file, crew, me,
+                     project, put_file, write_record)
 
 JOB = {'id': 51, 'stage': 'build', 'plan_file': 'docs/plan.md', 'plan_done': 3, 'plan_total': 7}
 DAY_ID = '2026-10-06T19:12:00Z'
@@ -125,6 +126,14 @@ def test_here_json_for_the_coordinator_carries_its_own_part_and_the_day(tmp_path
     assert (found['isCoordinator'], found['session'], found['coordinator']['id']) == (True, None, SID_C)
     assert found['day']['total'] == 20
     assert matches_the_mods_here_type(found)
+
+
+def test_here_json_carries_the_boards_pids_for_the_panes_timed_read(tmp_path, capsys):
+    # The mod skips the open pane's timed read while only other projects' `<pid>.json` files changed.
+    crew(tmp_path)
+    write_record(tmp_path, 104, SID_D, cwd=str(project(tmp_path, 'Other')))
+    found = here_json(tmp_path, capsys)
+    assert found['pids'] == [100, 101, 102] and matches_the_mods_here_type(found)
 
 
 def test_here_shows_own_park(tmp_path, capsys):

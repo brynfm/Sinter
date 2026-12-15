@@ -296,6 +296,7 @@ export type Board = {
   coordinator: BoardCoordinator | null
   day: BoardDay | null
   sessions: BoardSession[]
+  pids?: number[] // this project's running processes: the beat counts only their `<pid>.json`; absent in older data
   antigravity?: AgBoardRow[] // Antigravity chats, shown only; absent: none (older data, or none bound)
   piSessions?: PiBoardRow[] // Pi sessions, shown only; absent in older data
   // Claude tabs never typed into (§6): not in `sessions`. Absent in older data.
@@ -508,6 +509,7 @@ export type Here = {
   jobs: BoardJob[]
   day: BoardDay | null
   remote?: boolean // the board's `remote`
+  pids?: number[] // the board's `pids`: the pane's timed read counts only their `<pid>.json`
 }
 
 export type BoardBudget = {

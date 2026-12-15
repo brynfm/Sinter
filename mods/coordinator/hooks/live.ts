@@ -4,6 +4,7 @@
 import type { EngineInterface } from 'claude-code'
 import type { Desk, Running } from './agents.ts'
 import type { BoardFableGuard as FableGuard, BoardJob, Here, RequestResult } from './board.ts'
+import type { Stamps } from './changes.ts'
 import type { DayRoll, Memory } from './decide.ts'
 import type { Held, Told } from './fable.ts'
 import type { Platform, Program } from './toast.ts'
@@ -56,7 +57,8 @@ export const live = {
   dueAt: null as number | null, // when `timer` fires
   pokedDuringTick: false,
   beating: false,
-  signature: null as string | null, // the session files' names, times and sizes at the last beat
+  stamps: null as Stamps | null, // the beat's last listing taken in (changes.ts); null: none yet
+  pids: null as number[] | null, // the last board's `pids`; null: none given (older sessions.py), every file counts
   saidHeadless: false,
   budgetAt: null as number | null, // the newest usage reading sessions.py's budget ledger holds
   fableReadAt: null as number | null, // the last `usage --fable` start

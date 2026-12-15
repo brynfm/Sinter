@@ -467,6 +467,8 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                                             if _sees_outside(caller, holder) else ([], 0))
     data['spaces'] = [{'name': space.name, 'purpose': space.purpose, 'sessions': list(space.sessions),
                        'folders': list(space.folders)} for space in spaces.spaces]
+    # The mod's beat counts a change to Claude Code's `<pid>.json` only for these processes: this project's, running.
+    data['pids'] = sorted({row.record.pid for row in directory.running if row.record is not None})
     data['usage'] = project_usage(caller.root)
     data['tokens'] = _tokens_summary(root, now)
     pi = directory.pi  # j240: the Pi runs, read once for this board
