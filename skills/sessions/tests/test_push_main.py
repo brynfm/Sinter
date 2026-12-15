@@ -1,6 +1,7 @@
 """`sessions.py push-main` (j554): the coordinator pushes main to origin, a fast-forward only, protected paths only on
 its recorded `push-ok <sha>`. Same tmp repo as test_land_branch, plus a bare origin under tmp_path: never the real
 repo or remote."""
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -79,7 +80,8 @@ def test_not_a_fast_forward_is_refused(repo, origin, capsys, case):
 
 @pytest.mark.parametrize('path', ['hooks/x', 'mods/guard/a', 'sub/CLAUDE.md', '.gitignore', 'mods/foo/hooks/h.ts',
                                   'harness/run.py', 'machines/home.json', 'settings/shared.json', 'rules/a.md',
-                                  'AGENTS.md', '.pi/x', 'tools/CLAUDE~1/x'])
+                                  'AGENTS.md', '.pi/x', 'tools/CLAUDE~1/x', 'skills/sessions/skill/role_fence.py',
+                                  'sinter.py', '.mcp.json', 'tools/CLAUDE.local.md', 'docs/GEMINI.md'])
 def test_a_protected_path_without_an_ok_is_refused_with_the_command_to_run(repo, origin, capsys, path):
     edit(repo.main, path, 'changed\n')
     sha = commit(repo.main, 'protected work')
@@ -151,7 +153,7 @@ def test_only_the_checked_sha_is_pushed_when_main_moves_meanwhile(repo, origin, 
     moved = []
 
     def run_git(folder, *args, **options):
-        if args[:1] == ('push',):
+        if 'push' in args:
             moved.append(main_commit(repo, path='tools/late.py', message='late'))
         return real(folder, *args, **options)
     monkeypatch.setattr(push_main, 'run_git', run_git)
@@ -226,3 +228,106 @@ def test_the_coordinators_process_logs_a_push_ok_under_the_holder_id_and_push_ma
     code, out = push(repo, capsys, '--protected-ok', f'd{row["id"]}')
     assert code == 0, out
     assert origin_main(origin) == sha
+
+
+
+def index_commit(repo, path, mode='100644', data=b'changed\n', message='index work'):
+    """A commit holding `path` written through the index only: names a Windows checkout cannot hold, gitlinks."""
+    if mode == '160000':
+        target = head_of(repo.main)
+    else:
+        target = subprocess.run(['git', 'hash-object', '-w', '--stdin'], cwd=repo.main, input=data,
+                                capture_output=True, check=True).stdout.decode().strip()
+    unchecked = ('-c', 'core.protectNTFS=false')  # a name Windows refuses, held in the index only
+    git_ok(repo.main, *unchecked, 'update-index', '--add', '--cacheinfo', f'{mode},{target},{path}')
+    git_ok(repo.main, *unchecked, 'commit', '-q', '-m', message)
+    return head_of(repo.main)
+
+
+def bare_main(bare):
+    return git_ok(bare, 'rev-parse', 'refs/heads/main')
+
+
+def test_a_push_url_elsewhere_is_refused_by_the_lease(repo, origin, capsys, tmp_path):
+    other = tmp_path / 'other.git'
+    git_ok(tmp_path, 'init', '-q', '--bare', str(other))
+    git_ok(repo.main, 'push', '-q', str(other), 'main:refs/heads/main')  # behind origin from here on
+    main_commit(repo, path='tools/gamma.py', message='on origin')
+    git_ok(repo.main, 'push', '-q', 'origin', 'main:refs/heads/main')
+    main_commit(repo)
+    git_ok(repo.main, 'config', 'remote.origin.pushurl', str(other))
+    before, elsewhere = origin_main(origin), bare_main(other)
+    code, out = push(repo, capsys)
+    assert code == 1 and 'git push failed' in out, out
+    assert (origin_main(origin), bare_main(other)) == (before, elsewhere)
+
+
+@pytest.mark.parametrize('how', ['moved back', 'advanced'])
+def test_origin_moving_after_the_check_is_refused(repo, origin, capsys, monkeypatch, how):
+    start = origin_main(origin)
+    main_commit(repo, path='tools/gamma.py', message='checked base')
+    git_ok(repo.main, 'push', '-q', 'origin', 'main:refs/heads/main')
+    main_commit(repo)
+    real = push_main.run_git
+    moved = []
+
+    def run_git(folder, *args, **options):
+        if 'push' in args and not moved:
+            if how == 'moved back':
+                git_ok(origin, 'update-ref', 'refs/heads/main', start)
+            else:  # a commit off the checked base, not in main
+                base = origin_main(origin)
+                other = git_ok(repo.main, 'commit-tree', f'{base}^{{tree}}', '-p', base, '-m', 'elsewhere')
+                git_ok(repo.main, 'push', '-q', 'origin', f'{other}:refs/heads/main')
+            moved.append(origin_main(origin))
+        return real(folder, *args, **options)
+    monkeypatch.setattr(push_main, 'run_git', run_git)
+    code, out = push(repo, capsys)
+    assert code == 1 and 'git push failed' in out, out
+    assert origin_main(origin) == moved[0]
+
+
+def test_a_replace_ref_does_not_hide_a_protected_path(repo, origin, capsys):
+    parent = head_of(repo.main)
+    edit(repo.main, 'hooks/x', 'changed\n')
+    sha = commit(repo.main, 'protected work')
+    tree = git_ok(repo.main, 'rev-parse', f'{parent}^{{tree}}')
+    fake = git_ok(repo.main, 'commit-tree', tree, '-p', parent, '-m', 'protected work')
+    git_ok(repo.main, 'replace', sha, fake)
+    before = origin_main(origin)
+    code, out = push(repo, capsys)
+    assert code == 2 and 'hooks/x' in out, out
+    assert origin_main(origin) == before
+
+
+def test_a_gitlink_hidden_by_diff_config_is_seen(repo, origin, capsys):
+    git_ok(repo.main, 'config', 'diff.ignoreSubmodules', 'all')
+    index_commit(repo, 'hooks/sub', mode='160000')
+    code, out = push(repo, capsys)
+    assert code == 2 and 'PROTECTED PATHS:\nhooks/sub\n' in out, out
+
+
+def test_a_path_with_a_space_is_seen(repo, origin, capsys):
+    edit(repo.main, 'hooks/my file.py', 'changed\n')
+    commit(repo.main, 'protected work')
+    code, out = push(repo, capsys)
+    assert code == 2 and 'PROTECTED PATHS:\nhooks/my file.py\n' in out, out
+
+
+def test_printed_paths_and_log_lines_are_sanitised(repo, origin, capsys):
+    index_commit(repo, 'hooks/a\rb', message='subject \x1b[31mred\x1b[0m')
+    code, out = push(repo, capsys)
+    assert code == 2, out
+    assert '\r' not in out and '\x1b' not in out
+    assert 'hooks/a\\nb' in out and 'subject [31mred[0m' in out
+
+
+def test_owner_only_paths_are_marked(repo, origin, capsys):
+    for path in ('settings/shared.json', 'tools/CLAUDE.md', '.claude/rules/a.md', '.claude/settings.json',
+                 'hooks/x', '.claude/tests.json'):
+        edit(repo.main, path, 'changed\n')
+    commit(repo.main, 'mixed work')
+    code, out = push(repo, capsys)
+    assert code == 2, out
+    assert ("owner-only (the owner's typed yes before the OK): .claude/rules/a.md, .claude/settings.json, "
+            'settings/shared.json, tools/CLAUDE.md\n') in out
