@@ -426,6 +426,7 @@ def test_a_plugin_change_says_to_reload_the_vs_code_window_not_only_reload_plugi
     assert code == 0, out
     assert 'A marketplace or plugin changed: in VS Code run "Developer: Reload Window"' in out
     assert '/reload-plugins can miss a newly installed mod' in out
+    assert 'Claude Code 2.1.339 and later load a new plugin in open sessions by themselves' in out  # j575
 
 
 def test_own_md_installs_once_and_adopt_sends_its_sections_back_to_it(tmp_path):

@@ -54,7 +54,8 @@ Terms used on this page:
 
    Run the last line once for each plugin your machine list turns on ("What the install writes", "Marketplaces and
    plugins"). Adding a marketplace that is already there does no harm. Then run VS Code's "Developer: Reload Window",
-   or restart open sessions: `/reload-plugins` can miss a new mod.
+   or restart open sessions. Claude Code 2.1.339 and later load a new plugin in open sessions by themselves; the
+   reload makes sure, since `/reload-plugins` can miss a new mod.
 6. VS Code: step 4 installs Sinter's extension, `sinter.sinter` (the side bar and the Sinter themes, with the
    JetBrains Mono font), along with the other extensions. Reload each VS Code window. Sinter's colour theme and chat
    font set themselves once, and only where you had chosen neither; otherwise pick Sinter in Preferences: Color Theme

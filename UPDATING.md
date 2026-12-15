@@ -15,8 +15,8 @@ them. The path matters because the install records it and the mods are read from
 ## After an update
 
 - An update first backs up everything it replaces, to `<claude>/sinter/backup/`.
-- A changed mod needs `/reload-plugins` in each open session. A newly installed one needs VS Code's "Developer:
-  Reload Window", or a restart of the session.
+- A changed mod needs `/reload-plugins` in each open session. A newly installed one loads in open sessions by itself
+  on Claude Code 2.1.339 and later; to make sure, run VS Code's "Developer: Reload Window", or restart the session.
 - Every install checks itself when it is done. Its last line is `Check: pass` or `Check: FAIL`, and the lines above a
   FAIL say what is wrong.
 - A machine file with a `"base"` now takes its kind's settings and deny lines on the next install, and its own deny
