@@ -194,6 +194,7 @@
   ["skills/sessions/skill/sessions_raised.py", "state_dir\\(claude\\) / 'installed.json'", "resolver"],
   ["skills/sessions/skill/sessions_raised.py", "state_dir\\(claude\\) / MACHINE_LABEL", "resolver"],
   ["skills/sessions/skill/sessions_tokens.py", "state_dir\\(claude\\) / 'tokens.db'", "resolver"],
+  ["skills/sessions/skill/sessions_tokens.py", "state_dir\\(claude\\) / 'tokens-summary.json'", "resolver"],
   ["skills/sessions/skill/sessions_pi_state.py", "resolve_state_dir\\(Path\\(local\\)\\) / 'pi'", "resolver"],
   ["skills/sessions/skill/sessions_mode.py", "state_dir\\(config_root\\(env\\)\\) / 'shares.json'", "resolver"],
   ["skills/sessions/skill/sessions_updates.py", "state_dir\\(claude\\) / 'updates.json'", "resolver"],
