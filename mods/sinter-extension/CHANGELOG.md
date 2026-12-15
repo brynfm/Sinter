@@ -7,6 +7,14 @@ Versions 1.2.0 to 1.10.0 were written up afterwards from the commit history, so 
 
 ## Unreleased
 
+## 1.12.0 (2026-12-15)
+
+### Changed
+
+- The board reads project databases that hold project roles (the coordinator role and who holds it), so it
+  stays available after the Sinter update that adds them. An older extension shows the board as unavailable
+  until it is updated.
+
 ## 1.11.0 (2026-12-15)
 
 ### Added
