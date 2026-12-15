@@ -1186,7 +1186,8 @@ def test_a_lock_still_being_deleted_is_waited_for_not_run_past(tmp_path, monkeyp
     monkeypatch.setattr(testing.os, 'open', pending)
     monkeypatch.setattr(testing.time, 'sleep', lambda seconds: (tmp_path / 'locks' / 'a.lock').unlink(missing_ok=True))
     assert testing._take_lock(tmp_path, 'a', 600) is None
-    assert len(refused) == 3 and (tmp_path / 'locks' / 'a.lock').read_text(encoding='utf-8') == f'pid {os.getpid()}'
+    held = (tmp_path / 'locks' / 'a.lock').read_text(encoding='utf-8').splitlines()
+    assert len(refused) == 3 and held == [f'pid {os.getpid()}', 'timeout 600']
 
 
 def test_a_permission_error_with_no_lock_file_runs_without_one(tmp_path, monkeypatch):
@@ -1195,6 +1196,19 @@ def test_a_permission_error_with_no_lock_file_runs_without_one(tmp_path, monkeyp
 
     monkeypatch.setattr(testing.os, 'open', refuse)
     assert testing._take_lock(tmp_path, 'a', 600) is None  # as for any other OSError: the record folder cannot lock
+
+
+def test_a_lock_holds_for_its_holders_own_timeout(tmp_path):
+    # A run with fewer workers holds its lock for its scaled timeout: a checker with a shorter one leaves it alone.
+    lock = tmp_path / 'locks' / 'a.lock'
+    lock.parent.mkdir(parents=True)
+    lock.write_text(f'pid {os.getpid()}\ntimeout 1200', encoding='utf-8')  # a live holder
+    old = time.time() - 400
+    os.utime(lock, (old, old))
+    assert testing._take_lock(tmp_path, 'a', 300) == f'pid {os.getpid()}' and lock.exists()
+    os.utime(lock, (old - 900, old - 900))  # past the holder's own timeout and the grace: a dead run's
+    assert testing._take_lock(tmp_path, 'a', 300) is None
+    assert lock.read_text(encoding='utf-8').splitlines() == [f'pid {os.getpid()}', 'timeout 300']
 
 
 def test_a_stale_lock_is_replaced_and_a_finished_run_leaves_none(project):

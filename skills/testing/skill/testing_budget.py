@@ -16,10 +16,13 @@ FLOOR_GIB = 2.0           # left free for the rest of the machine
 PER_WORKER_GIB = 1.0      # one pytest worker
 COMMIT_FACTOR = 1.5       # commit headroom must hold this times the need: workers commit more than they touch
 CPU_BUSY_WORKERS = 2      # CPU at its busy limit: at most this many workers (the run is below normal priority already)
+MAX_TIMEOUT_SCALE = 4.0   # fewer workers stretch the timeout at most this much: past it a run is hung, not slow
 GIB = 1024 ** 3
 KIB_PER_GIB = 1024 ** 2
 WORKER_OPTIONS = ('-n', '--numprocesses')
+MAX_PROCESSES = '--maxprocesses'
 ALL_CPUS = ('auto', 'logical')
+RUNNERS = ('uv', 'poetry')  # `<runner> run pytest ...`
 
 
 @dataclass(frozen=True)
@@ -93,24 +96,42 @@ def fit_workers(memory: Memory) -> int:
     return max(math.floor((room - FLOOR_GIB) / PER_WORKER_GIB), 0)
 
 
+def _program(token: str) -> str:
+    return Path(re.split(r'[\\/]', token)[-1]).stem.lower()
+
+
 def _pytest_start(command: Sequence[str]) -> int | None:
-    """Where pytest's own arguments start: after `-m pytest`, or after a `pytest` program; None when not pytest."""
-    if command and Path(re.split(r'[\\/]', command[0])[-1]).stem.lower() == 'pytest':
-        return 1
-    found = next((index for index in range(len(command) - 1) if command[index:index + 2] == ['-m', 'pytest']), None)
-    return None if found is None else found + 2
+    """Where pytest's own arguments start: after a `pytest` program (also `uv run pytest`, `poetry run pytest`),
+    `-m pytest` or `-mpytest`; None when not pytest. addopts and PYTEST_ADDOPTS are never read: an -n there stays."""
+    first = 0
+    if len(command) > 2 and _program(command[0]) in RUNNERS and command[1] == 'run':
+        first = next((index for index in range(2, len(command)) if not command[index].startswith('-')), len(command))
+    if first < len(command) and _program(command[first]) == 'pytest':
+        return first + 1
+    for index, token in enumerate(command):
+        if token == '-mpytest':
+            return index + 1
+        if token == '-m' and list(command[index + 1:index + 2]) == ['pytest']:
+            return index + 2
+    return None
 
 
-def _workers_option(command: Sequence[str]) -> tuple[int, str, str] | None:
-    """The last -n of a pytest command: (index of the token holding the value, prefix before it, the value)."""
-    start = _pytest_start(list(command))
-    if start is None:
-        return None
+def _workers_option(command: Sequence[str]) -> tuple[tuple[int, str, str] | None, int | None]:
+    """A pytest command's last -n: (index of the token holding the value, prefix before it, the value); and its last
+    --maxprocesses. (None, None) when not pytest."""
+    start = _pytest_start(command)
     found: tuple[int, str, str] | None = None
+    most: int | None = None
+    if start is None:
+        return None, None
     for index in range(start, len(command)):
         token = command[index]
         if token == '--':
             break
+        cap = command[index + 1] if token == MAX_PROCESSES and index + 1 < len(command) else \
+            token.split('=', 1)[1] if token.startswith(f'{MAX_PROCESSES}=') else ''
+        if cap.isdigit():
+            most = int(cap)
         if token in WORKER_OPTIONS and index + 1 < len(command):
             here = (index + 1, '', command[index + 1])
         elif token.startswith('--numprocesses='):
@@ -122,20 +143,42 @@ def _workers_option(command: Sequence[str]) -> tuple[int, str, str] | None:
             continue
         if here[2].isdigit() or here[2] in ALL_CPUS:
             found = here
-    return found
+    return found, most
 
 
-def workers_asked(command: Sequence[str], cpus: int) -> int | None:
-    """Workers a pytest command asks for with -n (auto, logical = `cpus`); None when not pytest or no -n."""
-    found = _workers_option(command)
+def usable_cpus() -> int:
+    """CPUs this process may run on: xdist's count without psutil."""
+    affinity = getattr(os, 'sched_getaffinity', None)
+    return len(affinity(0)) if affinity else (os.cpu_count() or 1)
+
+
+def cpu_counts() -> dict[str, int]:
+    """Workers xdist starts for -n auto and -n logical: PYTEST_XDIST_AUTO_NUM_WORKERS; else, when psutil imports,
+    physical cores (auto) and logical ones; else usable_cpus() for both."""
+    override = os.environ.get('PYTEST_XDIST_AUTO_NUM_WORKERS', '')
+    if override.isdigit() and int(override) > 0:
+        return {'auto': int(override), 'logical': int(override)}
+    try:
+        import psutil
+    except ImportError:
+        return {'auto': usable_cpus(), 'logical': usable_cpus()}
+    either = psutil.cpu_count() or usable_cpus()
+    return {'auto': psutil.cpu_count(logical=False) or either, 'logical': psutil.cpu_count(logical=True) or either}
+
+
+def workers_asked(command: Sequence[str], cpus: Mapping[str, int] | None = None) -> int | None:
+    """Workers xdist starts for a pytest command's -n (auto, logical: `cpus`, default cpu_counts()), capped by
+    --maxprocesses; None when not pytest or no -n."""
+    found, most = _workers_option(command)
     if found is None:
         return None
-    return cpus if found[2] in ALL_CPUS else int(found[2])
+    asked = (cpus or cpu_counts())[found[2]] if found[2] in ALL_CPUS else int(found[2])
+    return asked if most is None else min(asked, most)
 
 
 def with_workers(command: Sequence[str], workers: int | None) -> list[str]:
     """The command with its -n value set to `workers`; as it is when None or not a pytest -n command."""
-    found = None if workers is None else _workers_option(command)
+    found = None if workers is None else _workers_option(command)[0]
     rewritten = list(command)
     if found is not None:
         rewritten[found[0]] = f'{found[1]}{workers}'
@@ -154,7 +197,9 @@ class Gate:
     @property
     def scale(self) -> float:
         """Timeout factor: fewer workers take longer, never a false failure from slowness."""
-        return self.asked / max(self.workers, 1) if self.asked and self.workers is not None else 1.0
+        if not self.asked or self.workers is None:
+            return 1.0
+        return min(self.asked / max(self.workers, 1), MAX_TIMEOUT_SCALE)
 
     @property
     def record(self) -> dict[str, Any] | None:
@@ -188,7 +233,7 @@ def _short_text(memory: Memory) -> str:
 
 
 def gate(load: Mapping[str, Any], command: Sequence[str] | None,
-         memory: Callable[[], Memory | None] | None = None, cpus: int | None = None) -> Gate:
+         memory: Callable[[], Memory | None] | None = None, cpus: Mapping[str, int] | None = None) -> Gate:
     """Pause only for a named heavy program, a GPU at its limit, or memory short of one worker; else fewer pytest
     workers when memory holds fewer than asked or CPU is at its limit; else as asked. `load` = `sessions.py busy
     --json`: {} (no sessions skill, no answer) -> as asked; no `busy_at` (an older skill) -> its own verdict. Memory:
@@ -207,10 +252,14 @@ def gate(load: Mapping[str, Any], command: Sequence[str] | None,
     if gpu is not None and gpu_limit is not None and gpu >= gpu_limit:
         return Gate(pause=f'GPU at {gpu:g}%')
     found = (memory or read_memory)() or _from_busy(load)
+    if found is None:  # no GiB reading on this machine: the percent verdict, as before
+        percent, percent_limit = _number(load.get('memory')), _number(limits.get('memory'))
+        if percent is not None and percent_limit is not None and percent >= percent_limit:
+            return Gate(pause=f'memory at {percent:g}%')
     fit = None if found is None else fit_workers(found)
     if found is not None and fit is not None and fit < 1:
         return Gate(pause=_short_text(found))
-    asked = workers_asked(command or (), cpus or os.cpu_count() or 1)
+    asked = workers_asked(command or (), cpus)
     if asked is None:
         return GO
     used, why = asked, []

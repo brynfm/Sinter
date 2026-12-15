@@ -1196,8 +1196,8 @@ def _lock_holder_ended(holder: str) -> bool:
 
 def _take_lock(folder: Path, unit: str, timeout: float) -> str | None:
     """One run of a target at a time on this machine: locks/<unit>.lock, created exclusively. None = taken; else who
-    holds it. A lock whose holder pid has ended, or older than the target's timeout plus a grace, is a dead run's:
-    replaced."""
+    holds it. A lock whose holder pid has ended, or older than the longer of this timeout and the holder's own (a run
+    with fewer workers stretches it) plus a grace, is a dead run's: replaced."""
     path = folder / 'locks' / f'{unit}.lock'
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1219,10 +1219,12 @@ def _take_lock(folder: Path, unit: str, timeout: float) -> str | None:
                 attempts -= 1
                 try:
                     age = time.time() - path.stat().st_mtime
-                    holder = path.read_text(encoding='utf-8', errors='replace').strip() or 'another run'
+                    text = path.read_text(encoding='utf-8', errors='replace').strip()
                 except OSError:
                     continue  # released between the two calls
-                if age <= timeout + LOCK_GRACE_SECONDS and not _lock_holder_ended(holder):
+                holder = text.splitlines()[0] if text else 'another run'
+                held_for = max([timeout, *(int(found) for found in re.findall(r'^timeout (\d+)$', text, re.M))])
+                if age <= held_for + LOCK_GRACE_SECONDS and not _lock_holder_ended(holder):
                     return holder
                 try:
                     path.unlink()
@@ -1230,7 +1232,7 @@ def _take_lock(folder: Path, unit: str, timeout: float) -> str | None:
                     return holder
                 continue
             with os.fdopen(descriptor, 'w', encoding='utf-8') as handle:
-                handle.write(f'pid {os.getpid()}')
+                handle.write(f'pid {os.getpid()}\ntimeout {math.ceil(timeout)}')
             return None
     except OSError:
         return None  # a record folder that cannot take a lock: run without one, as without a record

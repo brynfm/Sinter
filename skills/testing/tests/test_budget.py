@@ -3,6 +3,7 @@ program, a GPU at its limit or memory short of one worker, else runs pytest with
 tight. Fakes only: no real memory or CPU reading decides a test."""
 import copy
 import json
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -17,6 +18,7 @@ from testing_budget import GO, Gate, Memory
 GIB = 1024 ** 3
 FLOOR, EACH = testing_budget.FLOOR_GIB, testing_budget.PER_WORKER_GIB
 PYTEST = ['/py/python', '-m', 'pytest', 'tests', '-n', '4']
+COUNTS = {'auto': 12, 'logical': 12}
 
 
 def load(**fields):
@@ -50,9 +52,31 @@ def free_for(workers, commit=None):
     (['/py/python', '-m', 'pytest', 'tests'], None),  # no -n: nothing to cut
     (['/node', '--test', '-n', '4'], None),  # not pytest: never rewritten
     (['/py/python', 'tool.py', '-n', '4'], None),
+    (['/py/python', '-mpytest', '-n', '4'], 4),
+    (['/bin/uv', 'run', 'pytest', '-n', '4'], 4),
+    (['C:\\tools\\poetry.exe', 'run', 'pytest', '-n=4'], 4),
+    (['/bin/uv', 'run', 'python', '-m', 'pytest', '-n', '4'], 4),
+    (['/bin/uv', 'run', 'tool', '-n', '4'], None),
 ])
 def test_the_workers_asked_come_from_a_pytest_command_only(command, asked):
-    assert testing_budget.workers_asked(command, cpus=12) == asked
+    assert testing_budget.workers_asked(command, COUNTS) == asked
+    if asked is not None:
+        assert testing_budget.with_workers(command, 3) != command  # the rewrite finds the same -n
+
+
+def test_auto_asks_what_xdist_would_start(monkeypatch):
+    counts = {'auto': 8, 'logical': 16}
+    assert testing_budget.workers_asked(['/venv/pytest', '-n', 'auto'], counts) == 8
+    assert testing_budget.workers_asked(['/venv/pytest', '-n', 'logical'], counts) == 16
+    assert testing_budget.workers_asked(['/venv/pytest', '-n', 'auto', '--maxprocesses', '3'], counts) == 3
+    assert testing_budget.workers_asked(['/venv/pytest', '--maxprocesses=3', '-n', '6'], counts) == 3
+    monkeypatch.delenv('PYTEST_XDIST_AUTO_NUM_WORKERS', raising=False)
+    monkeypatch.setitem(sys.modules, 'psutil', SimpleNamespace(cpu_count=lambda logical=True: 16 if logical else 8))
+    assert testing_budget.cpu_counts() == {'auto': 8, 'logical': 16}  # psutil: physical cores for auto
+    monkeypatch.setitem(sys.modules, 'psutil', None)  # psutil cannot import: the CPU count for both
+    assert testing_budget.cpu_counts() == {'auto': testing_budget.usable_cpus(), 'logical': testing_budget.usable_cpus()}
+    monkeypatch.setenv('PYTEST_XDIST_AUTO_NUM_WORKERS', '5')  # xdist's own override
+    assert testing_budget.cpu_counts() == {'auto': 5, 'logical': 5}
 
 
 @pytest.mark.parametrize('option, rewritten', [
@@ -75,6 +99,11 @@ def test_need_and_fit_follow_the_floor_and_the_share_per_worker():
     assert testing_budget.fit_workers(Memory(FLOOR + 0.5 * EACH, None)) == 0
     commit = testing_budget.COMMIT_FACTOR * testing_budget.need_gib(3)  # commit holds 3: the tighter one caps
     assert testing_budget.fit_workers(Memory(FLOOR + 10 * EACH, commit)) == 3
+
+
+def test_the_timeout_scale_is_capped():
+    assert Gate(asked=64, workers=0).scale == testing_budget.MAX_TIMEOUT_SCALE
+    assert Gate(asked=3, workers=2).scale == 1.5
 
 
 def test_memory_tight_runs_fewer_workers_with_the_timeout_scaled():
@@ -115,6 +144,13 @@ def test_no_sessions_skill_or_an_older_one_answers_as_before():
     older = testing_budget.gate({'busy': True, 'reasons': ['CPU at 99%']}, PYTEST, memory=refused)
     assert older.pause == 'CPU at 99%' and older.workers is None
     assert testing_budget.gate({'busy': False, 'cpu': 99.0}, PYTEST, memory=refused) == GO
+
+
+def test_no_gib_reading_falls_back_to_the_memory_percent_verdict():
+    full = load(busy=True, memory=99.5, reasons=['memory at 99.5%'])
+    assert testing_budget.gate(full, PYTEST, memory=lambda: None).pause == 'memory at 99.5%'
+    assert testing_budget.gate(load(memory=90.0), PYTEST, memory=lambda: None) == GO
+    assert testing_budget.gate(full, PYTEST, memory=roomy).pause is None  # GiB known: the percent says nothing
 
 
 def test_memory_unread_in_process_falls_back_to_the_busy_reading():
