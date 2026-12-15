@@ -1,6 +1,7 @@
 """Printed commands name a session by its id key or a bare name, a job by its handle: never a session name or job
 title as free text (spec G4). A session titled `$(calc)` or `x" & calc & "` must never sit inside a command Sinter
 prints. Config root and project are tmp."""
+import re
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -17,7 +18,9 @@ from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated,
                      project, put_file, title, write_transcript)
 from test_board import board, holding_setting
 from test_check import checked_session
-from test_for_owner import GUNS, job, made, notices, scene
+from test_ask_for import ask
+from test_for_owner import GUNS, TERRAIN, closed_owner, drop, job, made, notices, scene
+from test_park import REASON, name_ships, park, setting as park_setting
 from test_plan_advance import advance, plan, role, send, setting as plan_setting
 from test_notes_commands import TERRAIN, crewed, notes, put_note  # noqa: F401 (crewed: fixture)
 from test_open import board_folder, brief, opening, Runner
@@ -31,12 +34,25 @@ NEWLINE = chr(10)
 TITLES = ['x" & calc & "', '$(calc)', '`calc`', 'calc' + NEWLINE + '$(calc)', f'x{LEFT_QUOTE}; calc; {RIGHT_QUOTE}',
           "it's $(calc)"]
 JOB_TITLES = ['x" & calc & "', '$(calc) lights', '`calc` lamps', f'x{LEFT_QUOTE}; calc; {RIGHT_QUOTE}']
-COMMAND_FORMS = ('sessions.py', 'grant ', 'queue ', 'forget ', 'recover-prompt ', 'space move ')
+COMMAND_FORMS = ('sessions.py', 'grant ', 'queue ', 'forget ', 'recover-prompt ', 'space move ', 'park ', 'notes --for',
+                 'ask --for', 'adopt ', '--title')
+SPAN_END = re.compile(r'`|\. |; |, | \(|\)|\.$|$')  # a command ends where its sentence goes on
 
 
 def command_lines(text):
     """Every line holding a command or a command form."""
     return [line for line in text.splitlines() if any(form in line for form in COMMAND_FORMS)]
+
+
+def command_spans(text):
+    """Each command in `text`: from a command form to where its sentence goes on (prose around it left out)."""
+    for line in text.splitlines():
+        for form in COMMAND_FORMS:
+            start = line.find(form)
+            while start >= 0:
+                rest = line[start + len(form):]
+                yield form + rest[:SPAN_END.search(rest).start()]
+                start = line.find(form, start + 1)
 
 
 def command_part(line, start='sessions.py'):
@@ -214,6 +230,89 @@ def test_printing_verbs_hold_no_session_name_or_job_title_on_any_command_line(tm
     assert len(commands) >= 4
     assert_clean(commands, SESSION_NAME)
     assert_clean(commands, JOB_TITLE)
+
+
+# -- sweep: refusals, needs and notices over the same name and title, every command span ------------------------------
+
+def refused(action):
+    with pytest.raises(sessions.Refusal) as refusal:
+        action()
+    return str(refusal.value)
+
+
+def named_crew(root, sid):
+    """guns, ships, terrain running (terrain the coordinator); `sid` titled SESSION_NAME."""
+    crew(root)
+    coordinated(root)
+    coordinator_file(root, SID_C, 102, START + 102)
+    write_transcript(root, sid, jsonl(title(sid, SESSION_NAME)))
+    put_file(root, sid, 'Named.', name=SESSION_NAME)
+
+
+def advance_needs(root, capsys):
+    named_crew(root, SID_D)  # closed, a note unread for days: advance's notes need
+    put_note(root, SID_D, 'Old one', NOW - timedelta(days=2))
+    capsys.readouterr()
+    assert sessions.run_advance(root, me(root, sid=TERRAIN[0], pid=TERRAIN[1]), NOW, state_of=alive) == 0
+    return capsys.readouterr().out
+
+
+def queue_refusal(root, capsys):
+    named_crew(root, SID_A)
+    return refused(lambda: queue(root, SID_A[:8], drop='j9'))
+
+
+def ask_for(root, capsys):
+    named_crew(root, SID_A)
+    capsys.readouterr()
+    assert ask(root, why='Which sight first?', for_session=SID_A[:8]) == 0
+    return capsys.readouterr().out
+
+
+def park_and_grant(root, capsys):
+    park_setting(root)
+    name_ships(root, SESSION_NAME)
+    capsys.readouterr()
+    assert park(root, SID_B[:8], REASON) == 0
+    return capsys.readouterr().out + refused(lambda: sessions.run_grant(
+        root, me(root, sid=SID_C, pid=102), NOW, SID_B[:8], 1, 'j3', state_of=alive))
+
+
+def open_refusals(root, capsys):
+    shown = ' '.join(SESSION_NAME.split())
+    _, twin = sessions_open._checked(shown, brief(root), 'opus', {}, {shown: SID_D})
+    board_folder(root)
+    _, text = opening(root, Runner(vscode=sessions_open.DID_NOT_START), name=SESSION_NAME)
+    return twin + '\n' + text
+
+
+def for_owner_recent(root, capsys):
+    plan_setting(root)
+    closed_owner(root, days=1, name=SESSION_NAME)  # active within CLOSED_LONG_DAYS: refused
+    return refused(lambda: drop(root, made(root, SID_D, JOB_TITLE)))
+
+
+def for_owner_long(root, capsys):
+    plan_setting(root)
+    closed_owner(root, name=SESSION_NAME)
+    started = refused(lambda: drop(root, made(root, SID_D, JOB_TITLE, current=True)))
+    moved, renamed = made(root, SID_D, JOB_TITLE), made(root, SID_D, JOB_TITLE)
+    assert job(root, [f'j{moved}'], for_owner=True, owner='ships', why='ships builds it') == 0
+    assert job(root, [f'j{renamed}'], for_owner=True, title='Dock lamps', why='a clearer name') == 0
+    return '\n'.join([started, *(text for _, text in notices(root))])
+
+
+SCENES = {scene.__name__: scene for scene in (advance_needs, queue_refusal, ask_for, park_and_grant, open_refusals,
+                                              for_owner_recent, for_owner_long)}
+
+
+@pytest.mark.parametrize('scene_name', SCENES)
+def test_refusals_needs_and_notices_hold_no_session_name_or_job_title_in_a_command(tmp_path, capsys, scene_name):
+    text = SCENES[scene_name](tmp_path, capsys)
+    spans = list(command_spans(text))
+    assert spans and 'calc' in text, text  # commands printed; the name or title shown, as prose
+    assert_clean(spans, SESSION_NAME)
+    assert_clean(spans, JOB_TITLE)
 
 
 @pytest.mark.parametrize('module', ['sessions_check', 'sessions_notes', 'sessions_owner', 'sessions_board',
