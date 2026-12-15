@@ -6,11 +6,14 @@ An agent's model follows what its work steers: documents that drive work (spec, 
 
 | Agent | Model | Effort to pass |
 |---|---|---|
-| Review of a spec or plan (brainstorming, writing-plans); final whole-branch review | `opus` | `xhigh` |
+| Review of a spec or plan (brainstorming, writing-plans), routine | `opus` | `high` |
+| Review of a large or risky spec or plan; final whole-branch review | `opus` | `xhigh` |
 | Final whole-branch review of the most demanding work: irreversible or hard to see (history, data, deployments, security, concurrency and timing); no other agent runs Fable | `fable`; `opus` when Fable refuses or is unavailable (say it fell back) | `xhigh` |
-| Review of one feature (its tasks' whole diff) or of one risky task | `sonnet` for a small or bounded one; `opus` for a large or risky one | by task, below |
+| Review of one feature (its tasks' whole diff), small or large | `sonnet` for a small or bounded one; `opus` for a large one | `high` |
+| Review of one risky task | `opus` | `xhigh` |
 | Review of screenshots, mockups or charts (websites, dashboards) | `opus` | `high` |
-| Re-review of a fix: only when it changed a design or interface, is in a risky area, or its report says partly | `sonnet` | `high` |
+| Re-review of a fix: only when it changed a design or interface, is in a risky area, or its report says partly | `sonnet` | `medium` |
+| Read-only search or lookup | `haiku`; `sonnet` when large | `low` |
 | Build | small or simple -> Opus, in the session (or an `opus` agent when the session's context is long); bounded and fully specified -> `sonnet` or `opus`; complex, cross-cutting or underspecified -> `opus` | by task, below |
 | Other work | `sonnet` or `opus`, by task as above | by task, below |
 
@@ -18,7 +21,7 @@ Before a Fable agent: `sessions.py fable` (`--unattended` when no person is ther
 Its share, `SINTER_FABLE_SHARE`, is read at session start: a change needs new sessions. At 100 an attended session keeps
 Fable past the meter (Claude Code asks before credits); headless never runs Fable.
 
-Autonomous project: spec/plan review runs `opus` `xhigh`; final review by the table (`fable` only for the most demanding work); a stand-in answering for the user runs `opus` `high` (`xhigh` when irreversible or hard to see); a Fable refusal -> `opus` with the same brief once, same effort, never reworded for Fable (say it fell back); `opus` refuses -> `sessions.py ask --job jN`; builders, feature and task reviews, re-reviews unchanged.
+Autonomous project: spec/plan review by the table; final review by the table (`fable` only for the most demanding work); a stand-in answering for the user runs `opus` `high` (`xhigh` when irreversible or hard to see); a Fable refusal -> `opus` with the same brief once, same effort, never reworded for Fable (say it fell back); `opus` refuses -> `sessions.py ask --job jN`; builders, feature and task reviews, re-reviews unchanged.
 
 `standard` tier (Pro, Max 5x, Team standard): Sessions run the newest Opus (`opus`) at medium effort.
 
@@ -31,15 +34,17 @@ Autonomous project: spec/plan review runs `opus` `xhigh`; final review by the ta
 | Other work | `sonnet` or `opus`, by task as above | by task, below |
 
 Effort by task; pass it on every agent, never inherit:
-- Hard -> `opus` at `xhigh` (`standard` tier: `high`): complex, cross-cutting or underspecified work; risky areas
-  (history, data, deployments, security, concurrency and timing); debugging; review of a large or risky feature or task. Never
-  Sonnet at `max`: costlier per build than Opus `xhigh` (2026-10-24).
-- Bounded -> `high`: fully specified (the brief names files, signatures, tests); a long job where context, not reasoning,
-  is the limit.
-- Mechanical -> `medium`: little thinking, low stakes (renames, doc or data edits, searches). `haiku` when it ends
-  under its price break (pricing page: prompts up to 100k), else `sonnet`. A well-specified build stays `high`, not Haiku.
-- Unsure -> the higher: quality first. Thinking stays in context all run, so `high` over `xhigh` does more before its cap.
-- Never below `medium`.
+- Hard -> `opus` at `xhigh` (`standard` tier: `high`): risky areas (history, data, deployments, security, concurrency
+  and timing), long unattended work (over 30 minutes), review of a risky task, review of a large or risky spec or plan,
+  the final review.
+- `high`: bug fixes and edge-case builds, hard or cross-cutting builds, debugging, feature reviews, routine spec or plan
+  review. Sessions stay at `high`.
+- `medium`: mechanical edits (renames, doc or data edits), bounded and fully specified builds (the brief names files,
+  signatures, tests), re-reviews. `haiku` when it ends under its price break (pricing page: prompts up to 100k), else
+  `sonnet`.
+- `low`: read-only search and lookups only; never work that writes.
+- Never `max` by default (never Sonnet at `max`: costlier per build than Opus `xhigh`, 2026-10-24).
+- Unsure -> the higher.
 
 Review rounds:
 - Feature review and final review stay: both find defects passing tests miss. Feature = the tasks that deliver one

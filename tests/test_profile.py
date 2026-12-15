@@ -128,8 +128,8 @@ def test_the_home_render_says_what_it_said_before_the_split(tmp_path):
     full = agents[agents.index('`full` tier'):agents.index('`standard` tier')]
     for line in ('Sessions run the newest Opus (`opus`; `opus[1m]` hides the VS Code panel\'s effort control) at high '
                  'effort.',
-                 '| Review of a spec or plan (brainstorming, writing-plans); final whole-branch review | `opus` | '
-                 '`xhigh` |',
+                 '| Review of a spec or plan (brainstorming, writing-plans), routine | `opus` | `high` |',
+                 '| Review of a large or risky spec or plan; final whole-branch review | `opus` | `xhigh` |',
                  '| Final whole-branch review of the most demanding work: irreversible or hard to see (history, data, '
                  'deployments, security, concurrency and timing); no other agent runs Fable | `fable`; `opus` when Fable '
                  'refuses or is unavailable (say it fell back) | `xhigh` |'):
@@ -152,7 +152,7 @@ def test_the_autonomous_fable_line_sits_under_the_full_table():
     full = ' '.join(agents[agents.index('`full` tier'):agents.index('`standard` tier')].split())
     standard = ' '.join(agents[agents.index('`standard` tier'):].split())
     # j388 (owner 2026-12-08): Fable only for final reviews of the most demanding work; stand-ins on Opus
-    line = ('Autonomous project: spec/plan review runs `opus` `xhigh`; final review by the table (`fable` only for the '
+    line = ('Autonomous project: spec/plan review by the table; final review by the table (`fable` only for the '
             'most demanding work); a stand-in answering for the user runs `opus` `high` (`xhigh` when irreversible or '
             'hard to see); a Fable refusal -> `opus` with the same brief once, same effort, never reworded for Fable (say '
             'it fell back); `opus` refuses -> `sessions.py ask --job jN`; builders, feature and task reviews, '
