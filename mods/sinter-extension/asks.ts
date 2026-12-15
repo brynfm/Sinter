@@ -39,6 +39,8 @@ const FOCUS_CLAIMED = 'focus.claimed.json' // the focus ask, renamed by the wind
 const FOCUS_CLAIM_DEFER_MS = 1000 // j348 F3: a window without the session's tab waits this long, so one with it wins
 const FOCUS_CLAIM_RETRY_MS = 500 // j348 F4: a refused rename (a lock, a scanner; not gone) is tried once more after this
 const MOST_RAISED = 3 // at once; the mod already sums a crowd into one
+// A close claim holds its `.close-<uuid>.tmp` for milliseconds; one older was left by a window stopped mid-claim.
+const CLOSE_TEMP_HOLD_MS = 10_000
 
 // A file in the board's folder, watched the side bar open or not; no board yet, looked for again every 30 s.
 // `instant`: also the folder's change events, where the system gives them, so a change is seen at once, not at the
@@ -256,10 +258,40 @@ type FailedClose = { file: string; text: string; current: () => boolean; timer?:
 class CloseAsks extends BoardAsk {
   declare terminals: OpenedTerminals
   declare failed?: FailedClose
+  declare now: () => number
 
-  constructor(locate: () => string | null, board: BoardView, terminals: OpenedTerminals) {
+  constructor(locate: () => string | null, board: BoardView, terminals: OpenedTerminals, now: () => number = Date.now) {
     super(locate, CLOSE_ASK, board)
     this.terminals = terminals
+    this.now = now
+  }
+
+  start(): void {
+    const folder = this.locate()
+    if (folder) this.sweep(folder)
+    super.start()
+  }
+
+  // claim()'s temp files past CLOSE_TEMP_HOLD_MS (age from the later of mtime and ctime, as a rename may keep mtime):
+  // put back as close.json when none waits (exclusive create: a newer ask is never replaced), else removed.
+  sweep(folder: string): void {
+    let names: string[]
+    try { names = fs.readdirSync(folder) } catch { return }
+    for (const name of names) {
+      if (!/^\.close-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(name)) continue
+      const taken = path.join(folder, name)
+      try {
+        const info = fs.lstatSync(taken)
+        if (!info.isFile() || this.now() - Math.max(info.mtimeMs, info.ctimeMs) < CLOSE_TEMP_HOLD_MS) continue
+        const payload = fs.readFileSync(taken)
+        try {
+          fs.writeFileSync(path.join(folder, CLOSE_ASK), payload, { flag: 'wx' })
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') continue // keep the only copy on IO failure
+        }
+        fs.unlinkSync(taken)
+      } catch { /* another window swept it first, or it is locked: the next start looks again */ }
+    }
   }
 
   stop(): void {
@@ -503,7 +535,7 @@ class FocusAsks extends BoardAsk {
   }
 }
 
-const api = { LOOK_AGAIN_MS, POLL_MS, FOCUS_ASK, Notices, TerminalAsks, ReopenAsks, CloseAsks, FocusAsks }
+const api = { LOOK_AGAIN_MS, POLL_MS, FOCUS_ASK, CLOSE_TEMP_HOLD_MS, Notices, TerminalAsks, ReopenAsks, CloseAsks, FocusAsks }
 module.exports = api
 export type AsksApi = typeof api
 export type { Listener }

@@ -18,7 +18,7 @@
 const fs                           = require('node:fs')
 const path                             = require('node:path')
 const crypto                               = require('node:crypto')
-const { names, tools, runtime }             = require('./workspaceRuntime.js')
+const { names, tools, runtime, failureText }             = require('./workspaceRuntime.js')
 const { gallery }             = require('./gallery.js')
 const { connections }                 = require('./connections.js')
 const { machine }             = require('./machine.js')
@@ -385,10 +385,10 @@ function mount(v      , context                     , client         , roleServi
       loadHandoffs(bound)
       if (wasLocal !== isLocal()) selected = undefined
       failure = ''
-    }).catch(() => {
+    }).catch(error => {
       if (guard.signal.aborted || read !== guard) return
       status = undefined
-      failure = failed
+      failure = failureText(error, failed)
       loadHandoffs()
       selected = undefined
     }).finally(() => {
@@ -736,12 +736,12 @@ function mount(v      , context                     , client         , roleServi
     readPacing.shown(!status && !pending)
   }
 
-  function problem()       {
-    if (!closed) void v.window.showWarningMessage('Sinter could not open that view or terminal. Check the folder and refresh.')
+  function problem(error          )       {
+    if (!closed) void v.window.showWarningMessage(failureText(error, 'Sinter could not open that view or terminal. Check the folder and refresh.'))
   }
   function register(command        , perform                            )       {
     subscriptions.push(v.commands.registerCommand(prefix + command, async (entry        ) => {
-      try { await perform(entry) } catch { problem() }
+      try { await perform(entry) } catch (error) { problem(error) }
     }))
   }
   register('open', () => open())

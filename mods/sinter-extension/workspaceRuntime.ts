@@ -5,7 +5,6 @@
 import type * as vs from 'vscode'
 const fs: typeof import('node:fs') = require('node:fs')
 const path: typeof import('node:path') = require('node:path')
-const os: typeof import('node:os') = require('node:os')
 const child: typeof import('node:child_process') = require('node:child_process')
 
 const names = { pi: 'Pi', claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' } as const
@@ -111,6 +110,41 @@ const stamp = (target: string, file = false): string => {
   }
   return parts.join('/')
 }
+
+// Python that starts the packaged runtime and planner: only python.org's per-user, then all-users install folder,
+// newest Python3NN (NN >= 13) first, and only a file the stamp check accepts. Never PATH, the py launcher or a
+// project file: board.ts sessionsScript() returns bare `python` for a PATH lookup, not safe for this start.
+const pythonMissing = 'Python 3.13 or newer was not found. Install it from python.org, then try again.'
+type PythonFiles = { list(folder: string): string[]; check(file: string): void }
+const pythonFiles: PythonFiles = { list: folder => fs.readdirSync(folder), check: file => { stamp(file, true) } }
+
+function findPython(env: NodeJS.ProcessEnv = process.env, files: PythonFiles = pythonFiles): { python: string } | { reason: string } {
+  const roots: [string | undefined, string[]][] = [[env.LOCALAPPDATA, ['Programs', 'Python']], [env.ProgramFiles, []]]
+  for (const [base, below] of roots) {
+    if (typeof base !== 'string' || !/^[a-zA-Z]:\\[^\\]/.test(base) || path.win32.normalize(base) !== base) continue
+    const folder = path.win32.join(base, ...below)
+    let names: string[]
+    try { names = files.list(folder) } catch { continue }
+    const versions = names.map(name => ({ name, minor: Number(/^Python3(\d{2})$/.exec(name)?.[1]) }))
+      .filter(found => found.minor >= 13).sort((a, b) => b.minor - a.minor)
+    for (const { name } of versions) {
+      const python = path.win32.join(folder, name, 'python.exe')
+      try { files.check(python) } catch { continue }
+      return { python }
+    }
+  }
+  return { reason: pythonMissing }
+}
+
+const startPython = (): string => {
+  const found = findPython()
+  if ('reason' in found) throw new Error(found.reason)
+  return found.python
+}
+
+// The text a surface shows for a failed start: the missing Python by name, else its own general message.
+const failureText = (error: unknown, general: string): string =>
+  error instanceof Error && error.message === pythonMissing ? pythonMissing : general
 
 function bind(v: typeof vs): Folder | undefined {
   try {
@@ -233,7 +267,7 @@ function runtime(v: typeof vs, extension: string): Runtime {
   }
   const command = (binding: Folder) => {
     expect(current(binding))
-    const python = path.join(os.homedir(), 'AppData', 'Local', 'Programs', 'Python', 'Python313', 'python.exe')
+    const python = startPython()
     const script = path.join(extension, 'workspace', 'start.py')
     for (const target of [python, script]) {
       stamp(target, true)
@@ -289,5 +323,11 @@ function runtime(v: typeof vs, extension: string): Runtime {
 }
 
 export type { Tool, Row, Snapshot, Status, Folder, Runtime, Launch, Service, Connections, Change, Reading, Capacity }
-export type RuntimeApi = { bind: typeof bind; stamp: typeof stamp; runtime: typeof runtime; tools: typeof tools; names: typeof names; services: typeof services }
-module.exports = { names, tools, runtime, parse, args, bind, stamp, services, connectionArgs, parseConnections, machineArgs, parseReading, capacityArgs, parseCapacity }
+export type RuntimeApi = {
+  bind: typeof bind; stamp: typeof stamp; runtime: typeof runtime; tools: typeof tools; names: typeof names; services: typeof services
+  findPython: typeof findPython; startPython: typeof startPython; failureText: typeof failureText; pythonMissing: typeof pythonMissing
+}
+module.exports = {
+  names, tools, runtime, parse, args, bind, stamp, services, connectionArgs, parseConnections, machineArgs, parseReading,
+  capacityArgs, parseCapacity, findPython, startPython, failureText, pythonMissing,
+}

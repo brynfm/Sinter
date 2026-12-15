@@ -567,3 +567,38 @@ test('a restored tmux launch needs the matching target, script and workspace', a
   assert.deepEqual(ran.map(([file, args]) => [file, args]), [['tmux', ['kill-session', '-t', original[4242].tmux]]])
   assert.deepEqual(host.state.get('sinter.openedTerminals'), {})
 })
+
+test('after its tmux session is killed, a terminal focused, exited or expired meanwhile is still closed and forgotten', async () => {
+  host.platform = 'linux'
+  host.hasTmux = () => true
+  const requests = await openOne()
+  const target = host.window.terminals[0]
+  host.exec = async (file, args) => {
+    ran.push([file, args])
+    host.window.activeTerminal = target // the user clicks into it while tmux ends
+    host.window.state.focused = true
+    target.exitStatus = { code: 0 } // its tmux client ends with the session
+    host.now = () => NOW + 60_000 // the ask is past its freshness by now
+    return true
+  }
+  said.length = 0
+  assert.equal(await requests.closeAsked(closeText(), UUID, folder, () => true), true)
+  assert.deepEqual(ran, [['tmux', ['kill-session', '-t', 'acme-weapons-5061669f']]])
+  assert.equal(target.disposed, 1)
+  assert.deepEqual(host.state.get('sinter.openedTerminals'), {})
+  assert.deepEqual(forgotten, [[UUID, folder]])
+  assert.deepEqual(said, ['Closed Claude: weapons (opened), as the coordinator asked.'])
+})
+
+test('after its tmux session is killed, a terminal now running another process is left open and mapped', async () => {
+  host.platform = 'linux'
+  host.hasTmux = () => true
+  const requests = await openOne()
+  const target = host.window.terminals[0]
+  const kept = host.state.get('sinter.openedTerminals')
+  host.exec = async () => { target.processId = Promise.resolve(9001); return true }
+  assert.equal(await requests.closeAsked(closeText(), UUID, folder, () => true), true)
+  assert.equal(target.disposed, 0)
+  assert.deepEqual(host.state.get('sinter.openedTerminals'), kept)
+  assert.deepEqual(forgotten, [])
+})

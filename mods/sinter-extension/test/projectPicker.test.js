@@ -288,3 +288,34 @@ test('a hidden or failed picker response is recovered on reveal, without replayi
   assert.equal(dialogs, 1)
   ui.dispose()
 })
+
+test('a missing Python is named in the picker; other planner failures keep their messages', async () => {
+  const { pythonMissing } = require('../workspaceRuntime.js')
+  const tick = () => new Promise(resolve => setImmediate(resolve))
+  const delivered = []
+  let receive, failure = new Error(pythonMissing)
+  const panel = {
+    visible: true, reveal() {}, dispose() {}, onDidDispose() {}, onDidChangeViewState() {},
+    webview: { onDidReceiveMessage(callback) { receive = callback }, async postMessage(message) { delivered.push(message); return true } },
+  }
+  const v = { workspace: { isTrusted: true }, env: {}, Uri: { joinPath: path.join }, ViewColumn: { One: 1 },
+    window: { createWebviewPanel() { return panel } } }
+  const ui = projectPicker(v, { extensionUri: 'extension' }, () => '', async () => { throw failure }, value => value)
+  ui.show()
+  receive({ kind: 'ready' })
+  await tick()
+  assert.deepEqual(delivered, [{ kind: 'error', text: pythonMissing }])
+  failure = new Error('Project action unavailable')
+  receive({ kind: 'ready' })
+  await tick()
+  assert(delivered[1].text.startsWith('The project planner is unavailable.'))
+  ui.dispose()
+  const f = fixture()
+  f.next = { then(_resolve, reject) { reject(new Error(pythonMissing)) } }
+  assert.equal(await f.run(), false)
+  assert.deepEqual(f.messages, [{ kind: 'error', text: pythonMissing }])
+  const g = fixture()
+  g.next = { then(_resolve, reject) { reject(new Error('Project action unavailable')) } }
+  assert.equal(await g.run(), false)
+  assert(g.messages[0].text.startsWith('Choose a new code name'))
+})

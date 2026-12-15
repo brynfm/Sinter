@@ -6,7 +6,6 @@
 
 const fs                           = require('node:fs')
 const path                             = require('node:path')
-const os                           = require('node:os')
 const child                                      = require('node:child_process')
 
 const names = { pi: 'Pi', claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' }
@@ -112,6 +111,41 @@ const stamp = (target        , file = false)         => {
   }
   return parts.join('/')
 }
+
+// Python that starts the packaged runtime and planner: only python.org's per-user, then all-users install folder,
+// newest Python3NN (NN >= 13) first, and only a file the stamp check accepts. Never PATH, the py launcher or a
+// project file: board.ts sessionsScript() returns bare `python` for a PATH lookup, not safe for this start.
+const pythonMissing = 'Python 3.13 or newer was not found. Install it from python.org, then try again.'
+
+const pythonFiles              = { list: folder => fs.readdirSync(folder), check: file => { stamp(file, true) } }
+
+function findPython(env                    = process.env, files              = pythonFiles)                                          {
+  const roots                                   = [[env.LOCALAPPDATA, ['Programs', 'Python']], [env.ProgramFiles, []]]
+  for (const [base, below] of roots) {
+    if (typeof base !== 'string' || !/^[a-zA-Z]:\\[^\\]/.test(base) || path.win32.normalize(base) !== base) continue
+    const folder = path.win32.join(base, ...below)
+    let names
+    try { names = files.list(folder) } catch { continue }
+    const versions = names.map(name => ({ name, minor: Number(/^Python3(\d{2})$/.exec(name)?.[1]) }))
+      .filter(found => found.minor >= 13).sort((a, b) => b.minor - a.minor)
+    for (const { name } of versions) {
+      const python = path.win32.join(folder, name, 'python.exe')
+      try { files.check(python) } catch { continue }
+      return { python }
+    }
+  }
+  return { reason: pythonMissing }
+}
+
+const startPython = ()         => {
+  const found = findPython()
+  if ('reason' in found) throw new Error(found.reason)
+  return found.python
+}
+
+// The text a surface shows for a failed start: the missing Python by name, else its own general message.
+const failureText = (error         , general        )         =>
+  error instanceof Error && error.message === pythonMissing ? pythonMissing : general
 
 function bind(v           )                     {
   try {
@@ -234,7 +268,7 @@ function runtime(v           , extension        )          {
   }
   const command = (binding        ) => {
     expect(current(binding))
-    const python = path.join(os.homedir(), 'AppData', 'Local', 'Programs', 'Python', 'Python313', 'python.exe')
+    const python = startPython()
     const script = path.join(extension, 'workspace', 'start.py')
     for (const target of [python, script]) {
       stamp(target, true)
@@ -291,4 +325,10 @@ function runtime(v           , extension        )          {
 
 
 
-module.exports = { names, tools, runtime, parse, args, bind, stamp, services, connectionArgs, parseConnections, machineArgs, parseReading, capacityArgs, parseCapacity }
+
+
+
+module.exports = {
+  names, tools, runtime, parse, args, bind, stamp, services, connectionArgs, parseConnections, machineArgs, parseReading,
+  capacityArgs, parseCapacity, findPython, startPython, failureText, pythonMissing,
+}

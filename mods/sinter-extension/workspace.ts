@@ -17,7 +17,7 @@ import type { Clock, RefreshPacingApi } from './refreshPacing'
 const fs: typeof import('node:fs') = require('node:fs')
 const path: typeof import('node:path') = require('node:path')
 const crypto: typeof import('node:crypto') = require('node:crypto')
-const { names, tools, runtime }: RuntimeApi = require('./workspaceRuntime.js')
+const { names, tools, runtime, failureText }: RuntimeApi = require('./workspaceRuntime.js')
 const { gallery }: GalleryApi = require('./gallery.js')
 const { connections }: ConnectionsApi = require('./connections.js')
 const { machine }: MachineApi = require('./machine.js')
@@ -384,10 +384,10 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
       loadHandoffs(bound)
       if (wasLocal !== isLocal()) selected = undefined
       failure = ''
-    }).catch(() => {
+    }).catch(error => {
       if (guard.signal.aborted || read !== guard) return
       status = undefined
-      failure = failed
+      failure = failureText(error, failed)
       loadHandoffs()
       selected = undefined
     }).finally(() => {
@@ -735,12 +735,12 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     readPacing.shown(!status && !pending)
   }
 
-  function problem(): void {
-    if (!closed) void v.window.showWarningMessage('Sinter could not open that view or terminal. Check the folder and refresh.')
+  function problem(error?: unknown): void {
+    if (!closed) void v.window.showWarningMessage(failureText(error, 'Sinter could not open that view or terminal. Check the folder and refresh.'))
   }
   function register(command: string, perform: (entry?: Entry) => unknown): void {
     subscriptions.push(v.commands.registerCommand(prefix + command, async (entry?: Entry) => {
-      try { await perform(entry) } catch { problem() }
+      try { await perform(entry) } catch (error) { problem(error) }
     }))
   }
   register('open', () => open())

@@ -4387,3 +4387,24 @@ for (const change of ['disposed', 'folder removed', 'session reassigned', 'repla
     assert.deepEqual([fake.execs, fake.closed], [[], []])
   })
 }
+
+test('close publication: a claim temp file a stopped window left is restored or removed once past the hold', t => {
+  const { CloseAsks, CLOSE_TEMP_HOLD_MS } = require('../asks.js')
+  writeBoard({ ...DATA, board: autoBoard() })
+  const folder = dashboard()
+  const temp = n => path.join(folder, '.close-00000000-0000-4000-8000-00000000000' + n + '.tmp')
+  let now = Date.now()
+  const closes = new CloseAsks(() => folder, boardView(), { holds: () => false }, () => now)
+  t.after(() => closes.stop())
+  fs.writeFileSync(temp(1), 'first ask')
+  closes.start()
+  assert.equal(fs.readFileSync(temp(1), 'utf8'), 'first ask') // fresh: a claim may be under way
+  assert.equal(fs.existsSync(closeFile()), false)
+  now = Date.now() + CLOSE_TEMP_HOLD_MS + 60_000
+  closes.start()
+  assert.equal(fs.readFileSync(closeFile(), 'utf8'), 'first ask') // no ask waiting: put back
+  fs.writeFileSync(temp(2), 'older ask')
+  closes.start()
+  assert.equal(fs.readFileSync(closeFile(), 'utf8'), 'first ask') // an ask waiting: the old one removed
+  assert.deepEqual(fs.readdirSync(folder).filter(f => f.endsWith('.tmp')), [])
+})

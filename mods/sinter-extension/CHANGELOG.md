@@ -7,6 +7,15 @@ Versions 1.2.0 to 1.10.0 were written up afterwards from the commit history, so 
 
 ## Unreleased
 
+### Fixed
+
+- The Workspace and New Project use the newest Python 3.13 or later installed from python.org, for your user or
+  for all users. When none is found they say so by name.
+- A terminal the coordinator asks to close is closed and forgotten once its tmux session has stopped, even if it
+  was clicked into at that moment.
+- A close ask left half taken by a window that stopped is put back the next time a window watches the board, or
+  cleared when a newer ask is waiting.
+
 ## 1.12.0 (2026-12-15)
 
 ### Changed
