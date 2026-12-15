@@ -6,7 +6,7 @@ import { live, slashes } from './live.ts'
 import type { Platform } from './toast.ts'
 
 export const EVENT_TIMEOUT_MS = 6_000 // above the database's 5 s busy wait: a lock wait is no failure (R29)
-export const STATUS_LINE_TIMEOUT_MS = 20_000 // tests/register.test.ts reads it
+export const STATUS_LINE_TIMEOUT_MS = 20_000 // tests/register-phone.test.ts reads it
 
 // What a run's readers take: a real run, or a tick's part as its own command would have answered (cycle.ts).
 export type Ran = { exitCode: number; stdout: string; stderr: string }

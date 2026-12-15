@@ -46,7 +46,7 @@ import {
 } from './steps.ts'
 import { parsePrograms } from './toast.ts'
 import { writeUsage } from './usage.ts'
-export { STATUS_LINE_TIMEOUT_MS } from './run.ts' // tests/register.test.ts reads it
+export { STATUS_LINE_TIMEOUT_MS } from './run.ts' // tests/register-phone.test.ts reads it
 
 const ROLE_RECHECK_MS = 10 * MIN
 // j159: a shell call that may set the project up for /sessions or make this session its coordinator: the tick runs

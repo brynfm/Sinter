@@ -590,21 +590,24 @@
     },
     {
       "name": "coordinator",
-      "budget_seconds": 75,
+      "budget_seconds": 40,
       "paths": ["mods/coordinator/**"],
-      "command": ["claude", "plugin", "test", "mods/coordinator"]
+      "command": ["claude", "plugin", "test", "mods/coordinator"],
+      "one": ["{python}", "mods/tools/modtest.py", "mods/coordinator", "{test}"]
     },
     {
       "name": "guard",
       "budget_seconds": 10,
       "paths": ["mods/guard/**"],
-      "command": ["claude", "plugin", "test", "mods/guard"]
+      "command": ["claude", "plugin", "test", "mods/guard"],
+      "one": ["{python}", "mods/tools/modtest.py", "mods/guard", "{test}"]
     },
     {
       "name": "screen-share",
       "budget_seconds": 10,
       "paths": ["mods/screen-share/**"],
-      "command": ["claude", "plugin", "test", "mods/screen-share"]
+      "command": ["claude", "plugin", "test", "mods/screen-share"],
+      "one": ["{python}", "mods/tools/modtest.py", "mods/screen-share", "{test}"]
     },
     {
       "name": "sinter-extension",
