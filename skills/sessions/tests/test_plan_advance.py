@@ -686,3 +686,26 @@ def test_a_grant_with_clearance_left_still_holds_back_the_next_item(tmp_path, ca
     plan(tmp_path, 'add', 'guns', 1, 'j2')
     assert advance(tmp_path, capsys)[-1].endswith('p2 guns: holds a grant')
     assert states(tmp_path) == [('p1', 'granted'), ('p2', 'pending')]
+
+def test_take_back_keeps_the_sessions_pending_items(tmp_path, capsys):
+    # j500 C3: only the granted item goes; p2, pending for the same session, stays.
+    setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    plan(tmp_path, 'add', 'guns', 1, 'j2')
+    advance(tmp_path, capsys)
+    sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'guns', 0, state_of=alive)
+    assert states(tmp_path) == [('p2', 'pending')]
+
+
+def test_take_back_after_a_hand_grant_returns_the_older_item_to_pending(tmp_path, capsys):
+    # j500 C3: p1 was granted, then the coordinator cleared guns by hand for j2; taking that grant back removes
+    # nothing of p1's (its job j1 never came under the grant taken back): p1 waits again.
+    setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    advance(tmp_path, capsys)
+    terrain = me(tmp_path, sid=SID_C, pid=102)
+    sessions.run_grant(tmp_path, terrain, NOW, 'guns', 1, 'j2', state_of=alive)
+    capsys.readouterr()
+    sessions.run_grant(tmp_path, terrain, NOW, 'guns', 0, state_of=alive)
+    assert 'removed from the plan' not in capsys.readouterr().out
+    assert states(tmp_path) == [('p1', 'pending')]
