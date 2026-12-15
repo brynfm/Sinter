@@ -178,23 +178,44 @@ class WorkspaceTools(unittest.TestCase):
             self.assertFalse(tools._text(value), repr(value))
         self.assertNotIn("HTTPS_PROXY", self.launched_env({"HTTPS_PROXY": "http://proxy.example\u2028:8080"}))
 
+    def named(self, settings):
+        """Launch with only these path settings set: the child env and the stderr lines."""
+        with patch.dict(os.environ, settings), redirect_stderr(io.StringIO()) as shown:
+            for name in set(tools._FOLDERS) - set(settings):
+                os.environ.pop(name, None)
+            self.assertEqual(tools.launch("claude", False, self.root), 7)
+        return self.popen.call_args.kwargs["env"], shown.getvalue().splitlines()
+
     def test_an_unsafe_config_folder_is_named_and_its_value_never_shown(self):
         config = self.home / "claude-config"
         config.mkdir()
-        settings = {"CLAUDE_CONFIG_DIR": "fixture-secret", "CODEX_HOME": str(self.root), "PI_CODING_AGENT_DIR": "x"}
-        with patch.dict(os.environ, settings), redirect_stderr(io.StringIO()) as shown:
-            del os.environ["PI_CODING_AGENT_DIR"]
-            self.assertEqual(tools.launch("claude", False, self.root), 7)
-        env = self.popen.call_args.kwargs["env"]
-        self.assertFalse({"CLAUDE_CONFIG_DIR", "CODEX_HOME", "PI_CODING_AGENT_DIR"}.intersection(env))
-        self.assertEqual(shown.getvalue().splitlines(),
-                         [name + " ignored: not a safe folder outside this project."
-                          for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME")])
-        with patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config)}), redirect_stderr(io.StringIO()) as shown:
-            os.environ.pop("CODEX_HOME", None)
-            os.environ.pop("PI_CODING_AGENT_DIR", None)
-            self.assertEqual(tools.launch("claude", False, self.root), 7)
-        self.assertEqual(shown.getvalue(), "")
+        env, lines = self.named({"CLAUDE_CONFIG_DIR": "fixture-secret", "CODEX_HOME": str(self.root)})
+        self.assertFalse({"CLAUDE_CONFIG_DIR", "CODEX_HOME"}.intersection(env))
+        self.assertEqual(lines, [name + " ignored: not a safe folder outside this project."
+                                 for name in ("CLAUDE_CONFIG_DIR", "CODEX_HOME")])
+        self.assertEqual(self.named({"CLAUDE_CONFIG_DIR": str(config)})[1], [])
+
+    def test_a_config_folder_holding_the_project_is_dropped_and_named(self):
+        # Project files must never load as user-level config.
+        sibling = self.root.parent / "claude-config"
+        sibling.mkdir()
+        env, lines = self.named({"CLAUDE_CONFIG_DIR": str(self.root.parent)})
+        self.assertNotIn("CLAUDE_CONFIG_DIR", env)
+        self.assertEqual(lines, ["CLAUDE_CONFIG_DIR ignored: not a safe folder outside this project."])
+        env, lines = self.named({"CLAUDE_CONFIG_DIR": str(sibling)})
+        self.assertEqual((env["CLAUDE_CONFIG_DIR"], lines), (str(sibling), []))
+
+    def test_an_unsafe_certificate_file_is_named(self):
+        certs = self.home / "corporate.pem"
+        inside = self.root / "corporate.pem"
+        for path in (certs, inside):
+            path.write_bytes(b"stub")
+        env, lines = self.named({"NODE_EXTRA_CA_CERTS": "corporate.pem", "SSL_CERT_FILE": str(inside)})
+        self.assertFalse({"NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE"}.intersection(env))
+        self.assertEqual(lines, [name + " ignored: not a safe file outside this project."
+                                 for name in ("NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE")])
+        env, lines = self.named({"SSL_CERT_FILE": str(certs)})
+        self.assertEqual((env["SSL_CERT_FILE"], lines), (str(certs), []))
 
     def test_odd_config_paths_are_dropped(self):
         config = self.home / "claude-config"

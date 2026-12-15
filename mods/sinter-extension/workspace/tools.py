@@ -166,11 +166,14 @@ def _inherited(root: Path, windows: Path) -> dict[str, str]:
             continue  # never the parent's: see _environment
         value = os.environ.get(name)
         if name in _FOLDERS:
-            if _text(value) and _outside(value, root):
+            config = name in _CONFIGS
+            # A config folder holding the project would load project files as user config.
+            if _text(value) and _outside(value, root) and not (config and root.is_relative_to(Path(value))):
                 passed[name] = str(Path(value))
-            elif value is not None and name in _CONFIGS:
+            elif value is not None:
                 # The user set it and expects it: say so, never echo the value.
-                print(f"{name} ignored: not a safe folder outside this project.", file=sys.stderr)
+                kind = "folder" if config else "file"
+                print(f"{name} ignored: not a safe {kind} outside this project.", file=sys.stderr)
         elif _text(value) and _shaped(name, value, windows):
             passed[name] = value
     return passed
