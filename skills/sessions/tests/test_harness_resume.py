@@ -1,5 +1,6 @@
 """j531: resume lines per harness. Renderer: argv items -> one command line, no free text. Plans: tmp project and
 config root (conftest), every state folder a temp one."""
+import argparse
 import hashlib
 import json
 import os
@@ -612,6 +613,15 @@ def test_resume_refuses_in_one_line_a_line_render_cannot_write(tmp_path, monkeyp
     with pytest.raises(Refusal) as refused:
         sessions_harness.run_resume(tmp_path, env_of(tmp_path), NOW, 'lost', False, 'posix', state_of=alive)
     assert '\n' not in str(refused.value) and capsys.readouterr().out == ''
+
+
+def test_resume_help_says_it_brings_the_database_forward():
+    """The store's read path upgrades this project's own older database, as every read verb does."""
+    parser = argparse.ArgumentParser()
+    commands = parser.add_subparsers()
+    sessions_harness.add_resume_parser(commands)
+    help_text = next(action.help for action in commands._choices_actions if action.dest == 'resume')
+    assert "bringing this project's own older database forward" in help_text
 
 def test_modules_import_in_either_order():
     skill = str(Path(sessions_harness.__file__).resolve().parent)

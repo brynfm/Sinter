@@ -343,7 +343,9 @@ def _picker_line(plan: Plan, shell: str, folder: str) -> str:
 # -- the verb (spec D4) ----------------------------------------------------------------------------------------------
 
 def add_resume_parser(commands: argparse._SubParsersAction) -> None:
-    verb = commands.add_parser('resume', help='how a chat is continued: its command line and folder (writes nothing)')
+    verb = commands.add_parser('resume', help='how a chat is continued: its command line and folder (writes nothing '
+                                              "but bringing this project's own older database forward, as every read "
+                                              'verb does)')
     verb.add_argument('target', help='a session name or id key, Pi and Antigravity chats included')
     verb.add_argument('--json', action='store_true', help='harness, label, mode, argv, cwd, reason, recover')
     verb.add_argument('--shell', choices=SHELLS, help='quoting of the printed lines (default: powershell on Windows, '
