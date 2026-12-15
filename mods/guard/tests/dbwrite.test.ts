@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { DB_WRITE_FILE, SOURCE_FOLDERS, dbWrite, dbWriteFile, inSinterSource, listPhrase } from '../hooks/dbwrite.ts'
+import { growth, growthBound } from './growth.ts'
 
 const REFUSAL = "guard G9: writing the sessions database outside sessions.py forges other sessions' records: refused."
 const BACKSLASH = String.fromCharCode(92)
@@ -62,13 +63,12 @@ describe('a shell command writing the sessions database outside sessions.py is r
     test(`allows: ${JSON.stringify(text)}`, () => expect(dbWrite(text)).toBeNull())
   }
 
-  // T7-N2: the inline Python forms bound their gaps; one 200 KB line stays linear (was seconds, quadratic).
-  const long = (unit: string) => 'import sessions_store ' + unit.repeat(Math.ceil(200_000 / unit.length))
+  // T7-N2: the inline Python forms bound their gaps; one long line stays linear (was seconds at 200 KB, quadratic).
+  // A growth ratio, not a time limit (j538): full size 200 KB, the scaled line four times its own size.
+  const long = (unit: string) => (size: number) => 'import sessions_store ' + unit.repeat(Math.ceil((200_000 * size) / unit.length))
   for (const unit of ['python3.12.1.1 -q ', 'python ', '|  python3.1.1.1.1']) {
-    test(`a 200 KB line of ${JSON.stringify(unit)} finishes under a second`, () => {
-      const started = Date.now()
-      dbWrite(long(unit))
-      expect(Date.now() - started).toBeLessThan(1000)
+    test(`a long line of ${JSON.stringify(unit)} is judged in linear time`, async () => {
+      expect(await growth(long(unit), dbWrite)).toBeLessThan(growthBound())
     })
   }
 })

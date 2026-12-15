@@ -289,23 +289,11 @@ describe('G11: long crafted cd commands are judged in linear time', () => {
   }
 })
 
-// j441: an absolute bound passed a quadratic cd walk on a fast machine; a ratio holds on any machine. Fastest of three
-// (scale 4: of two, as the Python test; j441 M2: three took 59.5 s on quadratic code): a pause for garbage collection
-// is no growth.
+// j441: an absolute bound passed a quadratic cd walk on a fast machine; a ratio holds on any machine (growth.ts: sizes
+// interleaved, measured again under load, j538).
 test('G10, G11 (j441): a crafted cd walk four times as long is judged in at most six times as long', async () => {
-  const crafted = (scale: number) => ('cd ' + 'a/'.repeat(200) + '; ').repeat(100 * scale) + 'echo >r; '.repeat(500 * scale)
-  const fastest = async (command: string, rounds = 3) => {
-    let best = Infinity
-    for (let round = 0; round < rounds; round++) {
-      const started = performance.now()
-      await judged(command)
-      best = Math.min(best, performance.now() - started)
-    }
-    return best
-  }
-  const once = await fastest(crafted(1))
-  const fourfold = await fastest(crafted(4), 2)
-  expect(fourfold / once).toBeLessThan(6)
+  const crafted = (size: number) => ('cd ' + 'a/'.repeat(200) + '; ').repeat(400 * size) + 'echo >r; '.repeat(2000 * size)
+  expect(await growth(crafted, command => judged(command))).toBeLessThan(growthBound())
 })
 
 test('G11 text: who raises a cap and where; nothing to work around', async () => {
