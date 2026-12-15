@@ -329,7 +329,7 @@ function mount(v: Host, context: vs.ExtensionContext, client: Runtime, roleServi
     }
     view.description = current(folder)
       ? path.basename(folder.root) + (isLocal() ? ' · Local jobs' : status?.board ? ' · Saved board' : '') : undefined
-    view.message = !roots.length ? message : unavailable() ? 'Local database unavailable. Refresh to retry.' : undefined
+    view.message = !roots.length ? message : unavailable() ? (require('./workspaceReasons.js') as import('./workspaceReasons').WorkspaceReasonsApi).unavailableText(status) : undefined
     changes.fire(undefined)
     send()
   }

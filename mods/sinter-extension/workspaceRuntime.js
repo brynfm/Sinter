@@ -32,6 +32,10 @@ const services = ['github', 'drive', 'custom']
 
 
 
+// Every value start.py status can send: link state, and the live read's closed-set refusal code.
+const linkStates = ['none', 'ok', 'broken']
+const localReasons = ['row-bound', 'no-session-here']
+
 
 
 
@@ -91,6 +95,9 @@ const parse = (raw        )         => {
     for (const [key, ref] of Object.entries(board.requestJobs)) expect(needs.has(key) && typeof ref === 'string' && jobs.has(ref))
     for (const [key, session] of Object.entries(board.jobOwners)) expect(jobs.has(key) && typeof session === 'string' && sessions.has(session))
   }
+  // An older or newer core never breaks the panel: an unknown value reads as absent, not an error.
+  if (!(linkStates                      ).includes(data.linkState)) delete data.linkState
+  if (data.localReason !== null && !(localReasons                      ).includes(data.localReason)) delete data.localReason
   return data
 }
 
