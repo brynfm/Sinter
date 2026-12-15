@@ -519,28 +519,79 @@ class Live(unittest.TestCase):
         self.assertEqual([row["title"] for row in result["sessions"]], ["Review"])
         self.assertEqual(result["open"], 1)
 
-    def test_only_present_rows_must_be_in_this_folder(self):
-        # A moved project keeps its old rows with the old folder. An ended owner there still reads.
-        self.change("DELETE FROM asks WHERE session=2; UPDATE jobs SET closed_at=NULL WHERE id=4")
-        self.place(2, self.base / "previous name", present=0)
+    def test_needed_rows_from_a_moved_project_read_in_any_folder(self):
+        # A moved project keeps its old rows with the old folder. Rows the board needs read
+        # wherever they ran; one recorded row in this folder is enough.
+        previous = self.base / "previous name"
+        self.change("DELETE FROM asks WHERE session=2; UPDATE jobs SET closed_at=NULL WHERE id=4;"
+                    f"INSERT INTO sessions VALUES (3,'PRIVATE-id-3','Build','{previous}',1)")
+        self.place(2, previous, present=0)
         result = self.read()
         self.assertEqual([row["title"] for row in result["sessions"]], ["Review"])
         self.assertEqual([job["ref"] for job in result["jobs"]], ["j3", "j4"])
-        self.place(2, self.base / "previous name", present=1)
-        self.assertEqual(self.refused().reason, "other-folder")
+        self.place(2, previous, present=1)
+        result = self.read()
+        # The recorded row nothing needs (3) stays out; the job owner is listed and labels its job.
+        self.assertEqual([row["title"] for row in result["sessions"]], ["Review", "Design"])
+        design = next(row["key"] for row in result["sessions"] if row["title"] == "Design")
+        self.assertEqual(result["jobOwners"]["j4"], design)
+        self.change("INSERT INTO asks VALUES (2,6,'','PRIVATE reason',0,0,0,NULL,'');"
+                    "UPDATE jobs SET closed_at='done' WHERE id IN (4,5)")
+        result = self.read()
+        self.assertEqual([row["title"] for row in result["sessions"]], ["Review", "Design"])
+        self.assertEqual([need["source"] for need in result["needs"]], ["Review", "Design"])
+        # A cwd no path check accepts reads as another folder, never a refusal.
+        self.place(2, str(self.root) + "\\..\\x" if os.name == "nt" else str(self.root) + "/../x", present=1)
+        self.place(3, "bad\x07", present=1)
+        self.assertEqual([row["title"] for row in self.read()["sessions"]], ["Review", "Design"])
+
+    def test_recorded_rows_fill_the_room_newest_first(self):
+        self.change("DELETE FROM asks; UPDATE jobs SET closed_at='done';"
+                    f"INSERT INTO sessions VALUES (3,'PRIVATE-id-3','Build','{self.root}',1);"
+                    f"INSERT INTO sessions VALUES (4,'PRIVATE-id-4','Docs','',1);"
+                    f"INSERT INTO sessions VALUES (5,'PRIVATE-id-5','Tests','{self.base / 'old'}',1)")
+        with patch.object(live, "_LIMIT", 3):
+            # Row 5 is in another folder and needed by nothing: skipped, never counted.
+            result = self.read()
+        self.assertEqual([row["title"] for row in result["sessions"]], ["Design", "Build", "Docs"])
+        self.change("UPDATE jobs SET closed_at=NULL WHERE id=3")
+        with patch.object(live, "_LIMIT", 3):
+            # Needed rows always stay; recorded rows take the room left.
+            self.assertEqual([row["title"] for row in self.read()["sessions"]], ["Review", "Build", "Docs"])
+        self.change("UPDATE jobs SET closed_at=NULL WHERE id IN (4,5);"
+                    "INSERT INTO jobs(id,owner,stage,current,origin) VALUES (6,4,'build',0,'queued')")
+        with patch.object(live, "_LIMIT", 3):
+            self.read()
+        with patch.object(live, "_LIMIT", 2):
+            self.assertEqual(self.refused().reason, "row-bound")
+
+    def test_malformed_has_file_refuses_even_beyond_the_cut(self):
+        self.change("DELETE FROM asks; UPDATE jobs SET closed_at='done';"
+                    f"INSERT INTO sessions VALUES (3,'PRIVATE-id-3','Build','{self.root}',1);"
+                    f"INSERT INTO sessions VALUES (4,'PRIVATE-id-4','Docs','{self.root}',1)")
+        # INTEGER affinity stores '1' and 1.0 as 1, so only these stay malformed.
+        for value in ("2", "'yes'", "NULL", "1.5"):
+            self.change(f"UPDATE sessions SET has_file={value}, cwd='{self.base / 'old'}' WHERE id=1")
+            with patch.object(live, "_LIMIT", 2):
+                self.assertIsNone(self.refused().reason, value)
+        self.change("UPDATE sessions SET has_file=0 WHERE id=1")
+        with patch.object(live, "_LIMIT", 2):
+            self.assertEqual([row["title"] for row in self.read()["sessions"]], ["Build", "Docs"])
 
     def test_refusals_from_the_row_and_folder_checks_carry_a_fixed_reason(self):
         token = start.identity(self.root)
+        self.place(1, self.base / "elsewhere", present=1)
         self.place(2, self.base / "elsewhere", present=1)
         error = self.refused()
-        self.assertEqual(error.reason, "other-folder")
-        self.assertIn("Reason: other-folder.", str(error))
+        self.assertEqual(error.reason, "no-session-here")
+        self.assertIn("Reason: no-session-here.", str(error))
         with patch.object(start, "linked_pin", return_value=self.pin), redirect_stderr(io.StringIO()) as shown:
             self.assertEqual(start.board_view(self.root, token, "jobs", "live", self.pin), 2)
-        self.assertIn("Reason: other-folder.", shown.getvalue())
+        self.assertIn("Reason: no-session-here.", shown.getvalue())
         self.assertNotIn(str(self.base), shown.getvalue())
-        self.assertEqual(start.refusal(error), start.REFUSAL + " Reason: other-folder.")
-        self.place(2, self.root, present=1)
+        self.assertEqual(start.refusal(error), start.REFUSAL + " Reason: no-session-here.")
+        self.assertNotIn("other-folder", live._REASONS)
+        self.place(1, self.root, present=1)
         self.read()
         with patch.object(live, "_LIMIT", 1):
             self.assertEqual(self.refused().reason, "row-bound")
