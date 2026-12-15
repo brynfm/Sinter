@@ -1056,7 +1056,7 @@
         "sinter-extension/appearance.ts": "d5420a7a7a840b9ad0090594a9ef62e501e3929af7c71b798592c57b1970a0f2",
         "sinter-extension/asks.ts": "0f8eda9b8f3039f0165f4ca3f484f5800f5daf899a64ad16c3e5d71988b7904e",
         "sinter-extension/atomic.ts": "b8eee2268dd55d6b6a587b6758f75e168cdef6bf4d925972f41eccf850724ec5",
-        "sinter-extension/board.ts": "bfe7cc8a5a3a86a121d16a4c36c530ff0ef3a8087716f6a07c32bf12dcfe2fb9",
+        "sinter-extension/board.ts": "52f69ea012f5f74402512f87bf86b3cef2dcdf2cf509baa8c5d1680c43aced05",
         "sinter-extension/connections.ts": "a00cce89a5d251fa3df1e32d41a714e5702a894ffa7ea5ad6a92251a49d59ca4",
         "sinter-extension/extension.ts": "841d82ff5fd8377e23ae9c298e21ffb013bc3b69034a645f59d874c849cabe38",
         "sinter-extension/focusback.ts": "b9b1ec9d5eda23ecd8b03a14ac0397dc671ffaddc9609e1d54f9d0a31f580b59",
