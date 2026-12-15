@@ -139,9 +139,16 @@ def test_board_holding_line_grants_by_key(tmp_path, name):
     write_transcript(tmp_path, SID_A, jsonl(title(SID_A, name)))
     put_file(tmp_path, SID_A, 'Weapons.', name=name)
     text = board(tmp_path, sid=SID_C, pid=102, brief=True)
-    holding = [line for line in text.splitlines() if 'holding a place' in line]
-    assert holding and all(f'grant {SID_A[:8]} --count 0' in line for line in holding)
-    assert_clean([command_part(line, 'grant ') for line in holding], name)
+    assert f'holding a place; this frees it:\n  grant {SID_A[:8]} --count 0\n' in text + '\n'
+    assert_clean(command_lines(text), name)  # whole lines: the name is prose on the line above
+
+
+def test_board_holding_line_carries_the_longer_key_when_another_id_shares_the_8(tmp_path):
+    holding_setting(tmp_path)
+    write_transcript(tmp_path, SID_A, jsonl(title(SID_A, '$(calc)')))
+    put_file(tmp_path, SID_A, 'Weapons.', name='$(calc)')
+    put_file(tmp_path, SID_A[:8] + '-ffff' + SID_A[13:], 'Twin.', name='twin')  # closed, shares SID_A's first 8
+    assert f'\n  grant {SID_A[:13]} --count 0' in board(tmp_path, sid=SID_C, pid=102, brief=True)
 
 
 # -- needs, refusals, notices (the command part) ---------------------------------------------------------------------
@@ -154,8 +161,7 @@ def test_closed_session_notes_need_names_it_by_key(crewed, capsys, name):
     capsys.readouterr()
     assert sessions.run_advance(crewed, me(crewed, sid=TERRAIN[0], pid=TERRAIN[1]), NOW, state_of=alive) == 0
     needs = [line for line in capsys.readouterr().out.splitlines() if 'notes --for' in line]
-    assert needs and all(line.endswith(f'sessions.py notes --for {SID_D[:8]}') for line in needs)
-    assert_clean([command_part(line) for line in needs], name)
+    assert needs and all(line == f'  sessions.py notes --for {SID_D[:8]}' for line in needs)  # whole line
     assert notes(crewed, by=TERRAIN, for_session=SID_D[:8]) == 0
 
 
@@ -169,18 +175,17 @@ def test_queue_refusal_names_the_session_by_key(tmp_path, name):
     with pytest.raises(sessions.Refusal) as refused:
         queue(tmp_path, SID_A[:8], drop='j9')
     text = str(refused.value)
-    assert text.endswith(f'queue {SID_A[:8]} lists what it has.')
-    assert_clean([command_part(text, 'queue ')], name)
+    assert text.endswith(f'What it has:\n  sessions.py queue {SID_A[:8]}')
+    assert_clean(command_lines(text), name)  # whole lines: the name is prose on the line above
 
 
 @pytest.mark.parametrize('name', ['scout', *TITLES])
 def test_open_refusal_forgets_a_closed_session_by_key_unless_bare(tmp_path, name):
     path = brief(tmp_path)
     _, refusal = sessions_open._checked(' '.join(name.split()), path, 'opus', {}, {' '.join(name.split()): SID_D})
-    part = command_part(refusal)
-    assert part == ('sessions.py forget scout first.' if name == 'scout' else f'sessions.py forget {SID_D} first.')
+    assert refusal.endswith(f'\n  sessions.py forget {"scout" if name == "scout" else SID_D}')
     if name != 'scout':  # a bare word rides by design
-        assert_clean([part], name)
+        assert_clean(command_lines(refusal), name)  # whole lines
 
 
 @pytest.mark.parametrize('name', ['scout', *TITLES])
@@ -189,10 +194,9 @@ def test_open_did_not_start_forgets_by_id_start_unless_bare(tmp_path, name):
     code, text = opening(tmp_path, Runner(vscode=sessions_open.DID_NOT_START), name=name)
     assert code == 1 and 'did not start' in text, text
     uuid = next(word for word in text.replace('(', ' ').replace(')', ' ').split() if len(word) == 36)
-    part = command_part(text)
-    assert part.startswith('sessions.py forget scout`' if name == 'scout' else f'sessions.py forget {uuid[:8]}`')
+    assert text.endswith(f'\n  sessions.py forget {"scout" if name == "scout" else uuid[:8]}')
     if name != 'scout':
-        assert_clean([part], name)
+        assert_clean(command_lines(text), name)  # whole lines
 
 
 @pytest.mark.parametrize('name', TITLES)

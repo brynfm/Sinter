@@ -187,8 +187,8 @@ def test_cleared_idle_pi_row_holding_the_place_is_named(board, tmp_path, capsys,
                                                 'at': '2026-10-06T19:00:00Z'})
     capsys.readouterr()
     assert sessions_board.run_board(tmp_path, env_of(tmp_path), NOW, state_of=alive, brief=True) == 0
-    line = f'{NAME} cleared and idle {held} min, holding a place: grant {NAME} --count 0 frees it'
-    assert (line in capsys.readouterr().out.splitlines()) is (held is not None)
+    lines = f'{NAME} cleared and idle {held} min, holding a place; this frees it:\n  grant {NAME} --count 0'
+    assert (lines in capsys.readouterr().out) is (held is not None)
 
 
 # -- Claude-only verbs refuse a Pi row --------------------------------------------------------------------------------

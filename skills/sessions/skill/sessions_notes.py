@@ -204,8 +204,9 @@ def closed_note_needs(project: Path, directory: Directory, files: Mapping[str, S
         name = entry.name or entry.short_id
         word = command_word(entry.name, short_id(session_id, pool))  # spec G4: a bare name, else its id key
         handles = ','.join(f"n{row['id']}" for row in found)
-        needs.append({'sig': f'notes:{session_id}:{handles}',
-                      'text': f'notes: {name} (closed) {len(found)} unread: sessions.py notes --for {word}'})
+        needs.append({'sig': f'notes:{session_id}:{handles}',  # the name prose; the command on its own line
+                      'text': f'notes: {name} (closed) {len(found)} unread; the coordinator reads them:\n'
+                              f'  sessions.py notes --for {word}'})
     return needs
 
 

@@ -236,9 +236,9 @@ def _checked(name: str, brief_file: Path, model: str, running: Mapping[str, str 
     if any((held or '').strip().casefold() == name.casefold() for held in running.values()):
         return '', f'a running session is called {name}: pick another name.'
     twin = next((session_id for held, session_id in closed.items() if held.strip().casefold() == name.casefold()), None)
-    if twin is not None:  # spec G4: the command takes a bare name, else the full id (no pools here to shorten it)
-        return '', (f'{name} is a closed session: reopen it from the board, or sessions.py forget '
-                    f'{command_word(name, twin)} first.')
+    if twin is not None:  # spec G4: name prose; the command apart, a bare name, else the full id (no pools here)
+        return '', (f'{name} is a closed session: reopen it from the board, or free the name first:\n'
+                    f'  sessions.py forget {command_word(name, twin)}')
     return brief, ''
 
 
@@ -305,8 +305,8 @@ def _spawn(project: Path, name: str, uuid: str, key: int, caller_key: int | None
         return 0, _opened_text(name, uuid, 'vscode', copy, caller_key)
     if answer == DID_NOT_START:
         return 1, (f'{name} did not start: VS Code took the request ({uuid}) but its terminal never said it started; '
-                   f'nothing else opened. Once {opened.OPEN_START_MINUTES} minutes pass with no register, '
-                   f'`sessions.py forget {command_word(name, uuid[:opened.ID_START])}` frees the name.')
+                   f'nothing else opened. Once {opened.OPEN_START_MINUTES} minutes pass with no register, this frees '
+                   f'the name:\n  sessions.py forget {command_word(name, uuid[:opened.ID_START])}')
     if answer != FAILED:
         answer = runner.console(argv, project, child_env(env))
     if answer == STARTED:

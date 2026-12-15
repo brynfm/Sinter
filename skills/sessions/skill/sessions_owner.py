@@ -42,14 +42,13 @@ CLOSED_FOR = '{how}: {because}: {why}'  # an F1 close's history (with PREFIX): a
 REOPENED = 'reopened'  # an F1 undo's reopen (with PREFIX): activity, as the owner's own reopen
 FOR_OWNER_PATH = 'coordinator --for-owner'  # unfold_all's path on an F1 close: its undo folds those back
 MOVED_ORIGIN = ' (was {origin})'  # after MOVE_NOTE: a next or handover job moved becomes queued
-# spec F1's refusal, exact; the day count from CLOSED_LONG_DAYS
-CLOSED_LONG_REFUSAL = ('{name} is open or was active within {days} days: tell the owner instead: sessions.py queue '
-                       '{named} --note "<what and why>", or flag it: sessions.py job j{number} --to-triage --why '
-                       '"<line>".')
+# spec F1's refusals; the day count from CLOSED_LONG_DAYS. Spec G4: the name prose, each command on its own line
+TELL_OR_FLAG = ('Tell the owner instead, or flag it:\n  sessions.py queue {named} --note "<what and why>"\n'
+                '  sessions.py job j{number} --to-triage --why "<line>"')
+CLOSED_LONG_REFUSAL = '{name} is open or was active within {days} days. ' + TELL_OR_FLAG
 # a retitle's undo: the old title stays in the notice's quoted prose, never in the command (spec G4)
 UNDO_TITLE = '--for-owner --title <the old title above>'
-STARTED_REFUSAL = ('j{number} {why}: only its owner acts on it: tell the owner instead: sessions.py queue {named} '
-                   '--note "<what and why>", or flag it: sessions.py job j{number} --to-triage --why "<line>".')
+STARTED_REFUSAL = 'j{number} {why}: only its owner acts on it. ' + TELL_OR_FLAG
 COORDINATOR_ONLY = ("{flag} is the coordinator's: tell the job's owner instead: sessions.py queue <session> --note "
                     '"<what and why>".')
 FOR_OWNER_WITH = ('--for-owner goes with job j<id> drop|done|reopen, --title, --owner, --unfold or --refold (an '
@@ -136,10 +135,17 @@ def for_owner_refusal(directory: Directory, owner_id: str, job: sqlite3.Row, sta
     who = owner_who(directory, owner_id)
     last = None if owner_id in directory.aliases else _last_active(directory, owner_id)
     if last is None or (now.astimezone().date() - last).days <= CLOSED_LONG_DAYS:
-        return CLOSED_LONG_REFUSAL.format(name=who.name, named=_named(who), days=CLOSED_LONG_DAYS, number=job['id'])
+        return CLOSED_LONG_REFUSAL.format(name=who.name, named=_owner_word(directory, who), days=CLOSED_LONG_DAYS,
+                                          number=job['id'])
     why = (f"is at {job['stage']}" if job['stage'] != 'intake' else 'is current' if job['current']
            else 'is set aside' if job['set_aside'] else 'was current' if started else None)
-    return None if why is None else STARTED_REFUSAL.format(number=job['id'], why=why, named=_named(who))
+    return None if why is None else STARTED_REFUSAL.format(number=job['id'], why=why,
+                                                           named=_owner_word(directory, who))
+
+
+def _owner_word(directory: Directory, who: Who) -> str:
+    """The owner in a command: its bare name, else its pool-aware id key (owner_who's id-start stand-in not taken)."""
+    return session_word(directory.display.get(who.session_id), who.session_id, directory)
 
 
 @dataclasses.dataclass(frozen=True)
