@@ -1,5 +1,5 @@
 """Room for a test run, in GiB, not percent: free memory read in process (`read_memory`; self-contained, other
-modules reuse it), and the busy gate's answer from it plus `sessions.py busy --json`: run as asked, run pytest with
+modules reuse it), and the busy gate's answer from it plus the sessions skill's `busy --json`: run as asked, run pytest with
 fewer workers (-n), or pause. Only the launch argv changes: the recorded command, config and ids stay the map's."""
 
 from __future__ import annotations
@@ -235,7 +235,7 @@ def _short_text(memory: Memory) -> str:
 def gate(load: Mapping[str, Any], command: Sequence[str] | None,
          memory: Callable[[], Memory | None] | None = None, cpus: Mapping[str, int] | None = None) -> Gate:
     """Pause only for a named heavy program, a GPU at its limit, or memory short of one worker; else fewer pytest
-    workers when memory holds fewer than asked or CPU is at its limit; else as asked. `load` = `sessions.py busy
+    workers when memory holds fewer than asked or CPU is at its limit; else as asked. `load` = the sessions skill's `busy
     --json`: {} (no sessions skill, no answer) -> as asked; no `busy_at` (an older skill) -> its own verdict. Memory:
     `memory` (default read_memory), else the busy reading's GiB."""
     if not load:
@@ -244,7 +244,7 @@ def gate(load: Mapping[str, Any], command: Sequence[str] | None,
     if not isinstance(limits, dict):
         reasons = load.get('reasons')
         text = ', '.join(str(reason) for reason in reasons) if isinstance(reasons, list) else ''
-        return Gate(pause=text or 'sessions.py busy') if load.get('busy') is True else GO
+        return Gate(pause=text or 'the machine is busy') if load.get('busy') is True else GO
     running = load.get('running')
     if isinstance(running, list) and running:
         return Gate(pause=', '.join(f'{name} runs' for name in running))
