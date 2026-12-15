@@ -117,7 +117,8 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_wake_file          a Pi row's wake file: made after the commit (grant, message, clear), its cap; grant line
     sessions_ag_rows            sessions_outside_rows' old name: its Antigravity names, re-exported
     sessions_pi_caller          pi session: a Pi caller, a refused Pi shell or none; a Pi caller's project (j353)
-    sessions_directory          who is calling; the listing (no command, all)
+    sessions_directory          who is calling; the directory of sessions: rows, warnings
+    sessions_listing            the listing's text (no command, all): columns, former names
     sessions_background         background --hook: a session idle on its own background run is working (j291)
     sessions_resolve            name -> session: the resolver, a merged session's retired names (j219)
     sessions_park               parks: the data a parked session is read from (j55)
@@ -158,7 +159,8 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_board_activity     session activity, stuck work and close eligibility
     sessions_board_views        board and here JSON fragments, optional summaries and test status
     sessions_board_text         text board and here presentation
-    sessions_board              board, here, state, close-ask (j169)
+    sessions_board              board, close-ask (j169)
+    sessions_here               here, state; the caller's grant go reads
     sessions_nesting            board: opened sessions under their parent; parent, opened, did not start (j404)
     sessions_reach              reach: may a model's message go now; a merged source answers with its target (j219)
     sessions_publish            board --publish
@@ -294,6 +296,7 @@ import sessions_ag_rows
 import sessions_pi_caller
 import sessions_sender_verbs
 import sessions_directory
+import sessions_listing
 import sessions_resolve
 import sessions_park
 import sessions_workload
@@ -327,6 +330,7 @@ import sessions_board_activity
 import sessions_board_views
 import sessions_board_text
 import sessions_board
+import sessions_here
 import sessions_reach
 import sessions_publish
 import sessions_decline
@@ -408,7 +412,8 @@ from sessions_agreement import (
     _agreement_user, _coordinator_part, _heading_at, _in_order, parse_spaces, _project_at, render_agreement,
     render_coordinator_part, _script_path, _spaces_part, _standard_part, _template, _without_style)
 from sessions_coordination import holder_running, project_coordinator
-from sessions_directory import build_directory, format_directory, _holder_name, _terminal_only, _utf8_output
+from sessions_directory import build_directory, _holder_name, _terminal_only, _utf8_output
+from sessions_listing import format_directory
 from sessions_directory import antigravity_caller, OUTSIDE_VERBS, outside_allowed, pi_allowed, pi_context
 from sessions_setup import (
     effective_kept_days, read_settings, run_backup, run_migrate, run_register, run_setup, run_tidy, STYLE_FLAGS)
@@ -436,7 +441,8 @@ from sessions_mode import permission_denial
 from sessions_seen import run_seen
 from sessions_batch import run_batch_command
 from sessions_land import run_land
-from sessions_board import run_board, run_close_ask, run_here, run_state
+from sessions_board import run_board, run_close_ask
+from sessions_here import run_here, run_state
 from sessions_reach import run_reach
 from sessions_merge_text import merge_usage, run_merge
 from sessions_merge_apply import apply_merge
@@ -1405,14 +1411,14 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
         return 1
 
 
-_PARTS = (outside_hook_process, sessions_base, sessions_process_chain, sessions_decisions, sessions_files, sessions_agreement, sessions_coordination, sessions_outside_rows, sessions_wake_file, sessions_ag_rows, sessions_pi_caller, sessions_directory, sessions_resolve,
+_PARTS = (outside_hook_process, sessions_base, sessions_process_chain, sessions_decisions, sessions_files, sessions_agreement, sessions_coordination, sessions_outside_rows, sessions_wake_file, sessions_ag_rows, sessions_pi_caller, sessions_directory, sessions_listing, sessions_resolve,
           sessions_mode,
           sessions_claude_md, sessions_autonomous, sessions_routes, sessions_restore, sessions_park, sessions_workload, sessions_reopen, sessions_state_dir, sessions_setup,
           sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_outside, sessions_ag, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy, sessions_busy_top, sessions_closed,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
           sessions_merge_proof, sessions_merge_suggest, sessions_board_outside, sessions_progress,
           sessions_board_jobs, sessions_board_activity, sessions_board_views, sessions_board_text,
-          sessions_board, sessions_reach, sessions_publish, sessions_decline, sessions_ready, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_check, sessions_worktrees,
+          sessions_board, sessions_here, sessions_reach, sessions_publish, sessions_decline, sessions_ready, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_check, sessions_worktrees,
           sessions_rename, sessions_rename_names, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,
           sessions_merge, sessions_merge_fold, sessions_merge_check, sessions_merge_text, sessions_merge_apply,
           sessions_pi_state, sessions_pi_identity, sessions_pi_models, sessions_pi_job, sessions_pi_runner, sessions_pi_clone, sessions_room, sessions_outside_takeover, sessions_pi_session, sessions_pi_land, sessions_land_branch, sessions_push_main, sessions_pi_tree, sessions_pi_board, sessions_pi, sessions_worktrees_pi,

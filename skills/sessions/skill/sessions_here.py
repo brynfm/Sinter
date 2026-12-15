@@ -1,0 +1,115 @@
+"""here and state: this session's own line, its part of the board (--json), whether a session runs; the
+caller's grant that go reads too. Part of sessions.py, one module per area."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Mapping
+from datetime import datetime, timezone
+from pathlib import Path
+
+import sessions_store as store  # beside this script: the project's sessions database
+from sessions_base import process_state, RecordsUnavailable, Refusal, SESSION_ID, SID_SHAPE, State
+from sessions_files import _key, load_session_files, _own_key, project_root, _reading, SessionFile
+from sessions_coordination import clearance, Coordinator, Grant, grant_for, holder_record, project_coordinator
+from sessions_directory import build_directory, Caller, find_caller, _mine, _session_caller
+from sessions_park import park_of
+from sessions_board_activity import _asks_of, _day_done_and_running, _file_status, _stuck_on_user
+from sessions_board_views import _here_data
+from sessions_board_text import _coordinator_here_line, _here_line
+from sessions_board import board_data
+
+
+def _caller_grant(coordinator: Coordinator, caller: Caller, mine: SessionFile | None) -> Grant | None:
+    """The caller's grant: its own, else the conversation its file was carried over from (a /clear)."""
+    grant = grant_for(coordinator, caller.session_id, caller.own)
+    if grant is None and mine is not None and mine.session_id != caller.session_id:
+        grant = grant_for(coordinator, mine.session_id, None)
+    return grant
+
+
+def run_here(root: Path, env: Mapping[str, str], now: datetime,
+             state_of: Callable[[int, int | None], State] = process_state, as_json: bool = False) -> int:
+    """`here`: this session's own line, which the coordinator mod shows above its chat box after every turn. Prints
+    nothing outside a set-up project or for a caller it cannot place: never a refusal, and writes nothing. --json
+    (j116): the line and this session's part of the board, for the mod's pane beside the chat; `null` where the
+    line is nothing."""
+    try:
+        caller = _session_caller(root, env, writes=False)
+    except Refusal:
+        if as_json:
+            print('null')
+        return 0
+    files = load_session_files(caller.root)
+    line = _here_text(root, env, now, state_of, caller, files)
+    if not as_json:
+        print(line)
+        return 0
+    directory = build_directory(root, env, now, state_of, caller=caller)
+    print(json.dumps(_here_data(board_data(root, caller, directory, files, now, state_of, env), line)))
+    return 0
+
+
+def _here_text(root: Path, env: Mapping[str, str], now: datetime, state_of: Callable[[int, int | None], State],
+               caller: Caller, files: Mapping[str, SessionFile]) -> str:
+    """`here`'s line: the coordinator's day, or the session's job, clearance and next."""
+    mine, _ = _mine(caller, files)
+    coordinator = project_coordinator(caller.root)
+    holder = holder_record(coordinator, caller.records, state_of) if coordinator is not None else None
+    if holder is not None and caller.own is not None and holder.pid == caller.own.pid:
+        directory = build_directory(root, env, now, state_of, caller=caller)
+        waiting = sum(1 for row in directory.running if (row.record is None or row.record.pid != holder.pid)
+                      and (_stuck_on_user(directory.files.get(row.session_id))
+                           or _asks_of(directory.files.get(row.session_id))))  # CIDE #17: as the board counts
+        waiting += sum(1 for row in [*directory.antigravity, *directory.pi_sessions]
+                       if row.stuck and row.stuck_on == 'user')  # as kept; Pi rows too (Pi spec D1)
+        day = coordinator.day
+        done, running = (_day_done_and_running(coordinator, directory, holder, now, files) if day is not None and day.open
+                         else (0, 0))
+        return _coordinator_here_line(day is not None and day.open, day.total if day is not None else None, done,
+                                      running, waiting)
+    with _reading(caller.root) as conn:
+        key = _own_key(conn, caller, mine, make=False) if conn is not None else None
+        job = store.current_job(conn, key) if key is not None else None
+    left = None
+    if coordinator is not None and coordinator.day is not None and coordinator.day.open:
+        grant = _caller_grant(coordinator, caller, mine)
+        if grant is not None:
+            left = (clearance(grant, mine.starts if mine is not None else ()), grant.count)
+    park = park_of(coordinator, caller.session_id, mine, now)
+    return _here_line(job, left, mine.next_jobs if mine is not None else (), _file_status(mine), park,
+                      mine.asks if mine is not None else (), now=now)
+
+
+def run_state(root: Path, env: Mapping[str, str], session: str | None,
+              state_of: Callable[[int, int | None], State] = process_state) -> int:
+    """`state`: is this session running, under its id or as a conversation that had it before a /clear? Read-only,
+    for the side bar's reopen (S5), which opens a closed conversation only on exit 0. A full id, or eight or more
+    characters of a session file's id. Anything it cannot be sure of says `unknown`: a reopen of a running session
+    would start a second copy of it."""
+    key = (session or '').strip()
+    try:
+        caller = find_caller(root, env)
+    except RecordsUnavailable:
+        caller = None
+    found = None
+    if caller is not None and not caller.unreadable:  # an unread record might be it
+        matches = [sid for sid in load_session_files(caller.root)
+                   if len(key) >= 8 and sid.casefold().startswith(key.casefold())]
+        whole = SESSION_ID.fullmatch(key) is not None and len(key) == len(SID_SHAPE)
+        found = matches[0] if len(matches) == 1 else key if whole else None
+    if caller is None or found is None:
+        print('unknown')
+        return 1
+    # Every project's sessions: one running from a worktree or another clone roots elsewhere (review D2).
+    directory = build_directory(root, env, datetime.now(timezone.utc), state_of, everything=True, caller=caller)
+    running = found in directory.aliases
+    # j552 review M2: a running conversation in a project whose database went unread could have had this id before
+    # a /clear. Only such a project blocks: an unread one with nothing running leaves the answer as it was.
+    if not running and any(row.record is not None and row.record.cwd
+                           and _key(project_root(Path(row.record.cwd))) in directory.unread_projects
+                           for row in directory.running):
+        print('unknown')
+        return 1
+    print('running' if running else 'not running')
+    return 1 if running else 0

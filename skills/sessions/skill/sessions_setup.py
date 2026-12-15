@@ -28,8 +28,9 @@ from sessions_agreement import (
     render_coordinator_part, _script_path, space_of, _spaces_part, _template)
 from sessions_coordination import agreement_lock, _holds_role, load_coordinator, write_coordinator
 from sessions_directory import (
-    build_directory, _columns, _coordinator_instructions, _coordinator_refusal, _derived_address_in, find_caller,
-    _folder, _identity, _mine, _running_cells, _session_caller)
+    build_directory, _coordinator_instructions, _coordinator_refusal, _derived_address_in, find_caller,
+    _folder, _identity, _mine, _session_caller)
+from sessions_listing import _columns, _running_cells
 from sessions_ready import FIX_ROLE
 from sessions_state_dir import (
     describe_state_dir, make_state_dir, plan_state_dir, refuse_windows, state_dir_excludes, StateDirPlan)
