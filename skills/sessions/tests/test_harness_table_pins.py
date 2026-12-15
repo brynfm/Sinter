@@ -19,6 +19,7 @@ import pytest
 import harness_table
 import outside_hook_core
 import role_identity
+import sessions
 import sessions_directory
 import sessions_open
 import sessions_outside_rows
@@ -606,6 +607,51 @@ def test_a_renamed_pinned_function_errors(module, attribute, name, request, monk
     monkeypatch.delattr(module, attribute)
     with pytest.raises(AttributeError):
         PINS[name][0](request)
+
+
+def test_a_renamed_run_restore_errors(request, monkeypatch):
+    """restore_started reaches sessions_restore.run_restore through sessions (its import, then its __getattr__)."""
+    monkeypatch.delattr(sessions, 'run_restore')
+    monkeypatch.delattr(sessions_restore, 'run_restore')
+    with pytest.raises(AttributeError):
+        PINS['restore_resume'][0](request)
+
+
+@pytest.mark.parametrize('attribute, name', [('_PICKERS', 'workspace_pickers'), ('_TOOLS', 'workspace_tools')])
+def test_a_renamed_workspace_tools_name_errors(attribute, name, request, monkeypatch):
+    """workspace/tools.py is loaded from its file per call: one loaded copy, the name deleted, stands in."""
+    loaded = workspace_tools()
+    monkeypatch.delattr(loaded, attribute)
+    monkeypatch.setitem(globals(), 'workspace_tools', lambda: loaded)
+    with pytest.raises(AttributeError):
+        PINS[name][0](request)
+
+
+def without_lines(text: str, marker: str) -> str:
+    return chr(10).join(line for line in text.splitlines() if marker not in line)
+
+
+MOVES = {  # (pinned source global, its text with the parsed line gone, pin, what the message names)
+    'runtime_names': ('RUNTIME', lambda text: NAMES_LINE.sub('', text), 'runtime_names', 'workspaceRuntime.ts:names'),
+    'runtime_resume': ('RUNTIME', lambda text: without_lines(text, RESUME_LINE), 'runtime_names',
+                       'workspaceRuntime.ts:parse data.resume'),
+    'zed_tasks': ('ZED', lambda text: text.replace(chr(10) + '_TASKS = ', chr(10) + '_TASK_LIST = '), 'zed_tasks',
+                  'sinter_zed.py:_TASKS'),
+}
+
+
+@pytest.mark.parametrize('case', list(MOVES))
+def test_a_moved_source_line_says_so(case, request, monkeypatch, tmp_path):
+    source, remove, name, where = MOVES[case]
+    text = globals()[source].read_text(encoding='utf-8')
+    changed = remove(text)
+    assert changed != text, f'{case}: the parsed line is not in the source'
+    path = tmp_path / globals()[source].name
+    path.write_text(changed, encoding='utf-8')
+    monkeypatch.setitem(globals(), source, path)
+    with pytest.raises(AssertionError) as failed:
+        PINS[name][0](request)
+    assert str(failed.value).splitlines()[0] == moved(where)
 
 
 # -- ratchet: no new hard-coded harness comparison in SK/*.py --------------------------------------------------------
