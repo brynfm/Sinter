@@ -416,7 +416,7 @@ def test_b5_same_target_refused():
     assert only(check(text, test_paths=targets)) == [
         f"Batch 1: Task 1's {code('tools/alpha.py')} (line {first}) and Task 2's {code('tools/beta.py')} "
         f"(line {second}) fall under one test target (paths {code('tools/alpha.py')}, {code('tools/beta.py')}, "
-        f"{code('tools/tests/*.py')})."]
+        f"{code('tools/tests/*.py')}){sessions_lanes.SHARED}"]
 
 
 def test_b5_catch_all_target_ignored():
@@ -430,8 +430,8 @@ def test_b5_component_folder_glob_refused():
     text = plan(alpha(), beta())
     problems = only(check(text, test_paths=[['tools/**'], ['**/*.py']]))
     assert len(problems) == 2
-    assert problems[0].endswith(f"fall under one test target (paths {code('tools/**')}).")
-    assert problems[1].endswith(f"fall under one test target (paths {code('**/*.py')}).")
+    assert problems[0].endswith(f"fall under one test target (paths {code('tools/**')}){sessions_lanes.SHARED}")
+    assert problems[1].endswith(f"fall under one test target (paths {code('**/*.py')}){sessions_lanes.SHARED}")
 
 
 def test_clean_batch_no_problems():

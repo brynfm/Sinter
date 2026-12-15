@@ -323,6 +323,7 @@ def test_test_target_collision_refused(tmp_path, capsys, repo):
     status, out = run(tmp_path, capsys, repo, TWO)
     assert status == 1
     assert 'one test target' in out
+    assert 'mark its target `batch_shared: true` in .claude/tests.json' in out  # j500 T4: the way out
 
 
 def test_batch_shared_target_is_no_collision(tmp_path, capsys, repo):
