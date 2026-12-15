@@ -123,7 +123,7 @@ def can(name: str, capability: str) -> bool:
 def resume_argv(name: str, harness_session_id: str) -> list[str] | None:
     """The command line resuming `harness_session_id`, a new list; None when the harness cannot resume by id. The id
     must fullmatch the harness's id_pattern and SAFE_ID_FORM (no leading `-`, no shell characters), else ValueError.
-    The only place an id enters a command line."""
+    Unknown name -> KeyError (from `get`). The only place an id enters a command line."""
     resume = get(name).resume
     if not resume.by_id:
         return None
@@ -139,6 +139,8 @@ def _read(path: Path) -> dict:
         text = path.read_text(encoding='utf-8')
     except OSError as error:
         raise HarnessTableError(f'{path.name}: cannot read ({error.strerror or error})') from error
+    except UnicodeDecodeError as error:  # a ValueError, not an OSError
+        raise HarnessTableError(f'{path.name}: not UTF-8 text (byte {error.start})') from error
     try:
         data = json.loads(text, object_pairs_hook=_unique_keys)
     except ValueError as error:
@@ -264,8 +266,9 @@ def _command(where: str, value: object, placeholders: int) -> tuple[str, ...]:
 
 
 def _pattern(where: str, value: object) -> str:
-    if not isinstance(value, str) or not value.startswith('^') or not value.endswith('$') or value.endswith(
-            chr(92) + '$'):
+    # Final `$` is an anchor only after an even run of backslashes: odd = an escaped, literal `$`
+    escapes = len(value[:-1]) - len(value[:-1].rstrip(chr(92))) if isinstance(value, str) else 0
+    if not isinstance(value, str) or not value.startswith('^') or not value.endswith('$') or escapes % 2:
         raise HarnessTableError(f'{where}: not an anchored pattern (^...$)')
     try:
         re.compile(value)

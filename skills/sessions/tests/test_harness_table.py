@@ -94,13 +94,45 @@ def test_each_rule_rejects_its_fixture(monkeypatch, tmp_path, defect):
     assert harness in caught.value.reason and key in caught.value.reason
 
 
-def test_empty_process_names_fixture(monkeypatch, tmp_path):
+@pytest.mark.parametrize('process_names', [[], [''], None], ids=['empty list', 'empty name', 'null'])
+def test_empty_process_names_fixture(monkeypatch, tmp_path, process_names):
+    """D2: process_names non-empty; an empty list, an empty name and null are each refused, naming pi.process_names."""
     data = shipped()
-    harness, key = _empty_process_names(data)
+    data['harnesses']['pi']['process_names'] = process_names
     use_table(monkeypatch, tmp_path, data)
     with pytest.raises(harness_table.HarnessTableError) as caught:
         harness_table.load()
-    assert harness in caught.value.reason and key in caught.value.reason
+    assert 'pi.process_names' in caught.value.reason
+
+
+def test_non_utf8_file_raises(monkeypatch, tmp_path):
+    path = tmp_path / 'harnesses.json'
+    path.write_bytes(bytes([0xff, 0xfe, 0x00]) + b'bad')
+    monkeypatch.setattr(harness_table, 'TABLE_FILE', path)
+    with pytest.raises(harness_table.HarnessTableError) as caught:
+        harness_table.load()
+    assert 'harnesses.json' in caught.value.reason and 'UTF-8' in caught.value.reason
+
+
+BACKSLASH = chr(92)
+
+
+@pytest.mark.parametrize('pattern,anchored', [
+    ('^[a-z]+$', True),
+    ('^[a-z]+' + BACKSLASH + '$', False),  # escaped dollar: a literal, not an anchor
+    ('^[a-z]+' + BACKSLASH * 2 + '$', True),  # escaped backslash, then the anchor
+    ('^[a-z]+' + BACKSLASH * 3 + '$', False),
+], ids=['plain', 'escaped dollar', 'escaped backslash', 'three backslashes'])
+def test_id_pattern_anchor_rule(monkeypatch, tmp_path, pattern, anchored):
+    data = shipped()
+    data['harnesses']['pi']['resume']['id_pattern'] = pattern
+    use_table(monkeypatch, tmp_path, data)
+    if anchored:
+        assert harness_table.get('pi').resume.id_pattern == pattern
+    else:
+        with pytest.raises(harness_table.HarnessTableError) as caught:
+            harness_table.load()
+        assert 'pi.resume.id_pattern' in caught.value.reason
 
 
 def test_patched_path_reloads(monkeypatch, tmp_path):
@@ -137,6 +169,11 @@ def test_resume_argv_refuses_unsafe_ids_under_a_loose_pattern(monkeypatch, tmp_p
 def test_resume_argv_refuses_a_pattern_miss():
     with pytest.raises(ValueError):
         harness_table.resume_argv('claude', 'not-a-uuid')
+
+
+def test_resume_argv_unknown_name_raises_key_error():
+    with pytest.raises(KeyError):
+        harness_table.resume_argv('nobody', CLAUDE_ID)
 
 
 def test_resume_argv_is_none_without_by_id():
@@ -255,15 +292,32 @@ def test_reader_imports_only_stdlib():
 @pytest.mark.parametrize('relative', ['skills/sessions/skill/role_identity.py', 'skills/sessions/skill/role_fence.py',
                                       'skills/sessions/skill/privacy_hooks.py', 'hooks/compact-handoff.py'])
 def test_identity_path_modules_do_not_import_the_table(relative):
-    tree = _module_tree(REPO / relative)
+    assert not _names_the_table(_module_tree(REPO / relative))
+
+
+@pytest.mark.parametrize('source,flagged', [
+    ('from . import harness_table', True),
+    ('from sessions import harness_table as table', True),
+    ('from harness_table import load', True),
+    ('import harness_table as h', True),
+    ('import importlib' + chr(10) + 'importlib.import_module("harness_table")', True),
+    ('import role_fence' + chr(10) + 'from . import sessions_store', False),
+], ids=['relative', 'from package', 'from module', 'import as', 'importlib', 'clean'])
+def test_identity_path_check_flags_each_import_form(source, flagged):
+    assert _names_the_table(ast.parse(source)) is flagged
+
+
+def _names_the_table(tree):
+    """Any import (module and alias names, relative included), name, attribute or string naming harness_table."""
     names = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
             names |= {alias.name for alias in node.names}
-        elif isinstance(node, ast.ImportFrom):
-            names.add(node.module or '')
+            names.add(getattr(node, 'module', None) or '')
+        elif isinstance(node, ast.Attribute):
+            names.add(node.attr)
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
             names.add(node.value)
         elif isinstance(node, ast.Name):
             names.add(node.id)
-    assert not any('harness_table' in name for name in names)
+    return any('harness_table' in name for name in names)
