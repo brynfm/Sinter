@@ -34,7 +34,7 @@ from testing_refs import DRIVE, paths_in
 
 EN_DASH = chr(0x2013)
 RANGE_DASH = r'(?:\.\.|-|' + EN_DASH + ')'
-# A zero is no finding number (j579: `M0` heads a milestone). Prefix (`T2-`, `RR-`) never an id itself: `M2-M6`, `F1-F3` are ranges. `I-1` = `I1`; `M-a` is literal.
+# A zero is no finding number (`M0` heads a milestone). Prefix (`T2-`, `RR-`) never an id itself: `M2-M6`, `F1-F3` are ranges. `I-1` = `I1`; `M-a` is literal.
 ID = re.compile(
     r'(?<![\w-])(?:'
     r'(?P<prefix>(?:(?![CIMN]\d)(?!(?P<range_letters>[A-Z]{1,3})\d+' + RANGE_DASH + r'(?P=range_letters)-?\d)'

@@ -1220,7 +1220,7 @@ def _take_lock(folder: Path, unit: str, timeout: float) -> str | None:
                 descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             except PermissionError:
                 # Windows: the last holder's lock is delete-pending, so the create is refused though nobody holds it
-                # (j584). The file still there: wait for it to go, bounded. No file: a real fault, run without a lock.
+                # The file still there: wait for it to go, bounded. No file: a real fault, run without a lock.
                 if not os.path.lexists(path):
                     raise
                 pending += 1
