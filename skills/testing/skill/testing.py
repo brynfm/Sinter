@@ -131,7 +131,7 @@ TOP_KEYS = frozenset({'version', 'full', 'targets', 'no_tests', 'full_on', 'shar
                       'reuse_max_age_hours', 'tool_versions', 'env_keys', 'fileLines'})
 FULL_KEYS = frozenset({'command', 'covers', 'budget_minutes', 'junit', 'timeout_seconds'})
 TARGET_KEYS = frozenset({'name', 'paths', 'command', 'inputs', 'budget_seconds', 'timeout_seconds', 'junit', 'one',
-                         'tier', 'fallback', 'always', 'budget_processes', 'keys'})
+                         'tier', 'fallback', 'always', 'budget_processes', 'keys', 'batch_shared'})
 NAME_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*\Z')  # names start file names: logs/<name>-<pid>-<ms>.log
 
 
@@ -248,6 +248,7 @@ def load_config(root: Path) -> Config:
         if one is not None and not any('{test}' in element for element in one):
             raise _fail(f'{where}.one', 'needs {test}')
         fallback = _flag(raw, 'fallback', where)
+        _flag(raw, 'batch_shared', where)  # read by `sessions.py batch` alone (its B5 check); checked here
         if always and tier == 'full':
             raise _fail(where, 'always targets run on every change; tier full never does')
         if always and fallback:
@@ -381,13 +382,14 @@ def matches(patterns: Sequence[str], path: str) -> bool:
 
 # --- git ------------------------------------------------------------------------------------------------------------
 # Output decoded utf-8 with surrogateescape: any byte path round-trips. Any failure -> None (callers: full, no reuse).
+# core.longpaths: Windows git reads a file past 260 characters (a landing tree lies deeper than main) as deleted.
 
 def _run_git(cwd: Path, args: Sequence[str], stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes] | None:
     try:
         if stdin is None:
-            return subprocess.run(['git', *args], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
+            return subprocess.run(['git', '-c', 'core.longpaths=true', *args], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
                                   timeout=GIT_TIMEOUT_SECONDS, creationflags=NO_WINDOW)
-        return subprocess.run(['git', *args], cwd=cwd, input=stdin, capture_output=True,
+        return subprocess.run(['git', '-c', 'core.longpaths=true', *args], cwd=cwd, input=stdin, capture_output=True,
                               timeout=GIT_TIMEOUT_SECONDS, creationflags=NO_WINDOW)
     except (OSError, subprocess.SubprocessError):
         return None

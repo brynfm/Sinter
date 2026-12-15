@@ -454,7 +454,8 @@ def test_the_no_window_flag_is_written_once():
 
 # j91 M5: shipped text names no game; the stuck refusal and the coordinator's blocked line say the same thing.
 def test_shipped_session_text_has_no_game_words_and_the_blocked_wording_agrees():
-    for name in ('SKILL.md', 'coordinator.md', 'sessions.py', 'sessions_handover.py', 'sessions_remote.py'):
+    for name in ('SKILL.md', 'coordinator.md', 'sessions.py', 'sessions_handover.py', 'sessions_ask.py',
+                 'sessions_ask_record.py', 'sessions_remote.py'):
         lowered = text(name).lower()
         assert 'playtest' not in lowered and 'running game' not in lowered and 'tree, game' not in lowered, name
     joined = re.sub(r"'\s*'", '', text('sessions_handover.py'))  # adjacent string literals

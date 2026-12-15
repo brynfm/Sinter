@@ -230,6 +230,7 @@ def create(cwd: str, name: str, max_tree_mb: float = MAX_TREE_MB, min_free_gb: f
 
 
 def main() -> int:
+    os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')  # a bare `git` never runs one from the cwd
     try:
         payload = json.loads(sys.stdin.buffer.read().decode('utf-8-sig') or '{}')
         if not isinstance(payload, dict):

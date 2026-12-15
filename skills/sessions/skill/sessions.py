@@ -133,7 +133,9 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_setup              register, setup, tidy, migrate, backup
     sessions_projects           projects' rules: progress, date check, holds
     sessions_project_commands   project, projects, gates
-    sessions_handover           backlog, wait, status, asked, ask
+    sessions_ask_record         ask records in a session's payload: put, scope check, unstick, lines (j414)
+    sessions_handover           backlog, wait, status, asked
+    sessions_ask                ask: commands and questions for the user, --for, relayed answers (j414)
     sessions_remote             remote: the switch, its check and PreToolUse hook (j631)
     sessions_relayed            ask --for S --answer: the coordinator's relayed answers, open-checked in the write (j377)
     sessions_claude_md          autonomous mode's files: the CLAUDE.md decision section, the pre-push hook (j68)
@@ -308,7 +310,9 @@ import sessions_claude_md
 import sessions_state_dir
 import sessions_setup
 import sessions_project_commands
+import sessions_ask_record
 import sessions_handover
+import sessions_ask
 import sessions_fold
 import sessions_labels
 import sessions_work
@@ -421,7 +425,8 @@ from sessions_directory import antigravity_caller, OUTSIDE_VERBS, outside_allowe
 from sessions_setup import (
     effective_kept_days, read_settings, run_backup, run_migrate, run_register, run_setup, run_tidy, STYLE_FLAGS)
 from sessions_project_commands import run_gates, run_project, run_projects
-from sessions_handover import run_after_clear, run_ask, run_asked, run_backlog, run_spoke, run_status, run_wait
+from sessions_handover import run_after_clear, run_asked, run_backlog, run_spoke, run_status, run_wait
+from sessions_ask import run_ask
 from sessions_background import hook_main, run_background_hook
 from sessions_remote import run_remote
 from sessions_autonomous import run_mode
@@ -1420,7 +1425,7 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
 _PARTS = (outside_hook_process, sessions_base, sessions_process_chain, sessions_decisions, sessions_files, sessions_agreement, sessions_coordination, sessions_outside_rows, sessions_wake_file, sessions_ag_rows, sessions_pi_caller, sessions_directory, sessions_listing, sessions_resolve,
           sessions_mode,
           sessions_claude_md, sessions_autonomous, sessions_routes, sessions_restore, sessions_park, sessions_workload, sessions_reopen, sessions_state_dir, sessions_setup,
-          sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_outside, sessions_ag, sessions_handover, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy, sessions_busy_top, sessions_closed,
+          sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_outside, sessions_ag, sessions_ask_record, sessions_handover, sessions_ask, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy, sessions_busy_top, sessions_closed,
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
           sessions_merge_proof, sessions_merge_suggest, sessions_board_outside, sessions_progress,
           sessions_board_jobs, sessions_board_activity, sessions_board_views, sessions_board_text,

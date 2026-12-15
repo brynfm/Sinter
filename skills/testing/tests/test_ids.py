@@ -414,6 +414,18 @@ def test_unborn_head(repo, simple_map):
     assert entries is not None and set(entries) == {'.claude/tests.json', 'a/x.py'}
 
 
+def test_a_tracked_file_past_the_windows_path_limit_is_not_a_change(repo):
+    """A landing tree lies deeper than main: a file past 260 characters there read as deleted."""
+    repo.git('config', 'core.fscache', 'true')  # Git for Windows' own default, off here: no system config
+    path = 'a' * 100 + '/' + 'b' * 100 + '/' + 'c' * 100 + '.py'
+    blob = repo.git('hash-object', '-w', str(repo.write('x.py')))
+    repo.git('update-index', '--add', '--cacheinfo', f'100644,{blob},{path}')
+    repo.git('commit', '-q', '-m', 'deep')
+    (repo.path / 'x.py').unlink()
+    repo.git('-c', 'core.longpaths=true', 'checkout', '-q', '--', path)
+    assert testing._git(repo.path, 'status', '--porcelain') == ''
+
+
 def test_git_failure_gives_no_entries(tmp_path):
     outside = tmp_path / 'norepo'
     outside.mkdir()

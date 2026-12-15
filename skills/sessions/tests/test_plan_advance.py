@@ -664,3 +664,93 @@ def test_a_session_released_this_run_while_its_agents_work_keeps_its_place(tmp_p
     close(tmp_path, 1)
     assert advance(tmp_path, capsys)[0] == 'Released guns: j1 done.'
     assert states(tmp_path) == [('p1', 'done'), ('p2', 'pending')]
+
+
+# -- j500: a used-up grant and a take-back keep the session's other plan items ----------------------------------------
+
+def test_a_used_up_grant_does_not_hold_back_the_sessions_next_plan_item(tmp_path, capsys):
+    # j500 C2: guns spent its one go on j1 (0 of 1 left, j1 still open); p2 continues j1 and is granted, not skipped.
+    setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    assert [each['name'] for each in advance(tmp_path, capsys, as_json=True)['sends']] == ['guns']
+    assert sessions.run_go(tmp_path, me(tmp_path, sid=SID_A, pid=100), NOW, entry='j1', state_of=alive) == 0
+    plan(tmp_path, 'add', 'guns', 2, 'j1')
+    assert [each['name'] for each in advance(tmp_path, capsys, as_json=True)['sends']] == ['guns']
+    assert states(tmp_path) == [('p1', 'done'), ('p2', 'granted')]  # T1: p1's clearance was spent on it
+    assert [(grant.name, grant.count) for grant in role(tmp_path).grants] == [('guns', 2)]
+
+
+def test_a_grant_with_clearance_left_still_holds_back_the_next_item(tmp_path, capsys):
+    setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    plan(tmp_path, 'add', 'guns', 1, 'j2')
+    assert advance(tmp_path, capsys)[-1].endswith('p2 guns: holds a grant')
+    assert states(tmp_path) == [('p1', 'granted'), ('p2', 'pending')]
+
+
+def test_a_replaced_spent_grant_leaves_one_granted_item_and_never_re_sends_the_old_one(tmp_path, capsys):
+    # j500 T1: p1 (j1) spent, p2 (j2) replaces its grant. p1 goes done, so a closed guns would reserve one place
+    # (_waiting counts granted items), and closing j2 never sends j1 again.
+    setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    advance(tmp_path, capsys)
+    assert sessions.run_go(tmp_path, me(tmp_path, sid=SID_A, pid=100), NOW, entry='j1', state_of=alive) == 0
+    plan(tmp_path, 'add', 'guns', 1, 'j2')
+    assert [each['name'] for each in advance(tmp_path, capsys, as_json=True)['sends']] == ['guns']
+    assert states(tmp_path) == [('p1', 'done'), ('p2', 'granted')]
+    close(tmp_path, 2)
+    out = advance(tmp_path, capsys, as_json=True)
+    assert [each['name'] for each in out['released']] == ['guns'] and out['sends'] == []
+    assert states(tmp_path) == [('p1', 'done'), ('p2', 'done')]
+
+
+@pytest.mark.parametrize('tasks, spent_on', [('menu work', 'j1'), ('j1 j2', 'j2'), ('j2', 'j2')])
+def test_a_spent_hand_grant_not_only_on_the_items_jobs_returns_it_to_pending(tmp_path, capsys, tasks, spent_on):
+    # j589 (j500 re-review R1, R2): a hand grant replaced p1's unused grant and was spent. A no-job grant clears any
+    # job, one naming another job too may have gone to it, one naming only j2 never covered p1: none proves p1 was
+    # worked, so p1 waits again (pending) when p2 replaces the spent grant.
+    setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    advance(tmp_path, capsys)
+    sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'guns', 1, tasks, state_of=alive)
+    assert sessions.run_go(tmp_path, me(tmp_path, sid=SID_A, pid=100), NOW, entry=spent_on, state_of=alive) == 0
+    plan(tmp_path, 'add', 'guns', 1, 'j2')
+    assert [each['name'] for each in advance(tmp_path, capsys, as_json=True)['sends']] == ['guns']
+    assert states(tmp_path) == [('p1', 'pending'), ('p2', 'granted')]
+
+
+def test_take_back_keeps_the_sessions_pending_items(tmp_path, capsys):
+    # j500 C3: only the granted item goes; p2, pending for the same session, stays.
+    setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    plan(tmp_path, 'add', 'guns', 1, 'j2')
+    advance(tmp_path, capsys)
+    sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'guns', 0, state_of=alive)
+    assert states(tmp_path) == [('p2', 'pending')]
+
+
+def test_take_back_after_a_hand_grant_returns_the_older_item_to_pending(tmp_path, capsys):
+    # j500 C3: p1 was granted, then the coordinator cleared guns by hand for j2; taking that grant back removes
+    # nothing of p1's (its job j1 never came under the grant taken back): p1 waits again.
+    setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    advance(tmp_path, capsys)
+    terrain = me(tmp_path, sid=SID_C, pid=102)
+    sessions.run_grant(tmp_path, terrain, NOW, 'guns', 1, 'j2', state_of=alive)
+    capsys.readouterr()
+    sessions.run_grant(tmp_path, terrain, NOW, 'guns', 0, state_of=alive)
+    assert 'removed from the plan' not in capsys.readouterr().out
+    assert states(tmp_path) == [('p1', 'pending')]
+
+
+def test_take_back_of_a_hand_grant_naming_no_job_removes_the_granted_items(tmp_path, capsys):
+    # j500 T2: a grant whose --tasks names no job clears any job (j199), so it covers every item: j55 D3 removal.
+    setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    advance(tmp_path, capsys)
+    terrain = me(tmp_path, sid=SID_C, pid=102)
+    sessions.run_grant(tmp_path, terrain, NOW, 'guns', 1, 'menu work', state_of=alive)
+    capsys.readouterr()
+    sessions.run_grant(tmp_path, terrain, NOW, 'guns', 0, state_of=alive)
+    assert 'p1 (j1) removed from the plan' in capsys.readouterr().out
+    assert states(tmp_path) == []
