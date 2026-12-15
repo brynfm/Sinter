@@ -56,6 +56,13 @@ def test_exempt_entry_scripts_start_no_git(script: str) -> None:
     assert not BARE_GIT.search((SKILL / script).read_text(encoding='utf-8'))
 
 
+@pytest.mark.parametrize('hook', ['worktree-create.py', 'worktree-remove.py'])
+def test_worktree_hook_main_sets_the_variable_first(hook: str) -> None:
+    # both hooks start git from the session's folder: the variable is main()'s first statement
+    text = (SKILL.parents[2] / 'hooks' / hook).read_text(encoding='utf-8')
+    assert f'def main() -> int:\n    {SETS}' in text
+
+
 def test_runner_main_sets_the_variable(no_exe_search: None, capsys: pytest.CaptureFixture[str]) -> None:
     assert runner.main([]) == 2
     assert os.environ.get(EXE_SEARCH) == '1'
