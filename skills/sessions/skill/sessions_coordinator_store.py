@@ -23,6 +23,7 @@ def write_coordinator(conn: Connection, data: Mapping, stamp: str, changed: Iter
     skipped, as sessions.py's reader skips it. `added`: ids the command gives new items; one a job already has
     (another writer took it) -> ValueError before any write, never a silent skip of the command's item."""
     import sessions_role_store  # lazy: it imports sessions_store, which loads this module
+    from sessions_sender_check import is_sender_title  # lazy, as read_coordinator
     fields = sessions_role_store.mirror_fields(conn)  # j508 D6: a coordinator binding sets the holder fields
     if fields is not None:
         data = {**{name: value for name, value in data.items() if name not in sessions_role_store.MIRROR_KEYS},
@@ -50,8 +51,8 @@ def write_coordinator(conn: Connection, data: Mapping, stamp: str, changed: Iter
                 if not isinstance(entry, Mapping) or not _queue_ids([entry.get('id')]):
                     continue
                 number = entry['id']
-                found = conn.execute('SELECT origin, closed_at, owner, current, stage, title FROM jobs WHERE id = ?',
-                                     (number,)).fetchone()
+                found = conn.execute('SELECT origin, closed_at, owner, current, stage, title, text FROM jobs '
+                                     'WHERE id = ?', (number,)).fetchone()
                 if found is None:
                     closed = number in finished
                     stage = 'done' if closed else 'intake'
@@ -77,8 +78,10 @@ def write_coordinator(conn: Connection, data: Mapping, stamp: str, changed: Iter
                     if (entry.get('job') or '') != (found['title'] or ''):  # ledger M-T13-3: as `job --title` writes
                         _history(conn, number, found['stage'], stamp, 'command',
                                  RETITLED.format(old=found['title'] or ''))
+                    # j571 R-M3: read_coordinator gives a sender job its title as `text`: its stored body is kept
+                    body = found['text'] if found['title'] and is_sender_title(found['title']) else entry.get('text')
                     conn.execute('UPDATE jobs SET owner = ?, owner_name = ?, title = ?, text = ?, created_at = ? '
-                                 'WHERE id = ?', (owner, name, entry.get('job') or '', entry.get('text') or '',
+                                 'WHERE id = ?', (owner, name, entry.get('job') or '', body or '',
                                                  entry.get('queued') or '', number))
 
 
@@ -126,11 +129,14 @@ def read_coordinator(conn: Connection) -> dict | None:
                             "jobs.owner WHERE jobs.origin IN ('queued', 'external') AND "
                             f'{_VISIBLE_JOB} AND jobs.closed_at IS NULL ORDER BY jobs.id').fetchall()
     data = json.loads(row['data'])
+    from sessions_sender_check import is_sender_title  # here: it imports the store module this one fronts
     queue: dict[str, dict] = {}
     for job in jobs:
         held = queue.setdefault(job['conversation_id'], {'name': job['owner_name'], 'items': []})
         held['name'] = job['owner_name'] or held['name']  # by id: the newest job's name, so a rename shows
-        held['items'].append({'id': job['id'], 'job': job['title'], 'text': job['text'], 'queued': job['created_at'],
+        hidden = bool(job['title']) and is_sender_title(job['title'])  # j571 (j461 S-M3): its line, never its body
+        held['items'].append({'id': job['id'], 'job': job['title'], 'text': job['title'] if hidden else job['text'],
+                              'queued': job['created_at'],
                               **({'external': ' '.join(sanitize(job['origin_name'] or '').split())}
                                  if job['origin'] == 'external' else
                                  {'sender': {'id': job['origin_id'], 'name': job['origin_name']}}

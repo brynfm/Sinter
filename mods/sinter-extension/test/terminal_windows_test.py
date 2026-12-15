@@ -99,7 +99,13 @@ def fake_child(base, side, name, *args):
 
 def worker(base, side, *args):
     """Keep the real discovery, menu, cwd check, signal handling and wait. Substitute only inert targets."""
+    import ctypes
     import signal
+    # A real terminal starts start.py with Ctrl+C enabled. This runner may inherit it disabled
+    # (agent shells, jobs in a new process group) and ConPTY passes that on: input() then
+    # reads Ctrl+C as EOF in the worker and its children. Start as a real terminal does.
+    if not ctypes.WinDLL("kernel32.dll", use_last_error=True).SetConsoleCtrlHandler(None, False):
+        raise ctypes.WinError(ctypes.get_last_error())
     root = base / ROOTS[int(side)]
     assert Path.cwd() == root and base.parent == HERE and base.name.startswith("pty-")
     assert all(os.environ[key] == "fixture" for key in NOISE)

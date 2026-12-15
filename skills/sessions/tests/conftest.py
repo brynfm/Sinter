@@ -68,6 +68,13 @@ def no_real_vscode_extensions(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def test_turn_folder(tmp_path, monkeypatch):
+    """A runner started by a test never takes, or inherits, the machine's test turn."""
+    monkeypatch.setenv('SINTER_TEST_QUEUE_DIR', str(tmp_path / 'test-queue'))
+    monkeypatch.delenv('SINTER_TEST_TURN', raising=False)
+
+
+@pytest.fixture(autouse=True)
 def tests_record(tmp_path, monkeypatch):
     """No test reads the machine's test-run record (testing.py, j752 D7): every one gets its own folder."""
     monkeypatch.setenv('SINTER_TESTS_DIR', str(tmp_path / 'tests-record'))

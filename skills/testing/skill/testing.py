@@ -47,6 +47,7 @@ import testing_sizes
 from testing_argv import NODE_FALLBACKS, _env_get, _find_bash, _resolve_node, env_value, resolve_argv
 from testing_argv import cannot_start_reason as _cannot_start_reason
 import testing_job
+import testing_turn
 from testing_peak import wait_with_peak
 from testing_records import (LOAD_CPU_PERCENT, SLOWER_HISTORY, STATUS_FILE, _append_lines, _flag_texts, _number,
                              _remove_old_files, _reuse_text, _seconds_text, _spike_text, _status_from, _status_lines,
@@ -1041,7 +1042,8 @@ def junit_all_skipped(path: Path) -> bool:
     return bool(cases) and all(case.find('skipped') is not None for case in cases)
 
 
-def run_command(name: str, argv: Sequence[str], root: Path, work: Path, timeout: float, junit: bool) -> Outcome:
+def run_command(name: str, argv: Sequence[str], root: Path, work: Path, timeout: float, junit: bool,
+                env: Mapping[str, str] | None = None) -> Outcome:
     """Runs one command from the root, output to work/logs/<name>-<pid>-<epoch ms>.log; past timeout it is killed
     with its children.
     PASS on exit 0, PAUSED on 75, else FAIL; CANNOT RUN when the program is missing or will not start."""
@@ -1065,7 +1067,7 @@ def run_command(name: str, argv: Sequence[str], root: Path, work: Path, timeout:
     with log:  # closed before the log is read back
         try:
             proc, counter = testing_job.start(command, cwd=root, stdin=subprocess.DEVNULL, stdout=log,
-                                              stderr=subprocess.STDOUT, env={**os.environ, **extra_env},
+                                              stderr=subprocess.STDOUT, env={**os.environ, **extra_env, **(env or {})},
                                               **test_popen_kwargs(os.environ))
         except OSError as err:
             return Outcome(name, 'CANNOT RUN', None, 0.0, started, f'cannot start {command[0]}: {err}')
@@ -1593,6 +1595,35 @@ class _Report:
 
 
 def _run(args: argparse.Namespace) -> int:
+    turn = testing_turn.Turn()
+    try:
+        return _run_turn(args, turn)
+    finally:
+        turn.release()  # after the record lines and status: a waiting run reuses them
+
+
+def _turn_or_holder(turn: testing_turn.Turn, config: Config, root: Path, records: Sequence[Mapping[str, Any]],
+                    plan: RunPlan, report: _Report) -> str | None:
+    """A run with a heavy unit that can start takes the machine's test turn, before anything runs. None: go ahead;
+    else who holds it."""
+    heavy, expected = False, 0.0
+    for unit in plan.units:
+        if unit in plan.reused:
+            continue
+        argv, junit = _unit_command(config, unit)
+        if resolve_argv(argv, os.environ, Path('junit.xml') if junit else None, root, Path('basetemp')) is None:
+            continue
+        heavy = heavy or _is_heavy(config, records, unit, plan.full)
+        seconds = _expected(records, unit)
+        if seconds is None:
+            seconds = config.full.budget_minutes * 60 if unit == 'full' else config.target(unit).budget_seconds
+        expected += seconds or 0.0  # unknown adds nothing: a lower bound
+    if not heavy:
+        return None
+    return turn.take(os.environ, main_root(root), testing_turn.wait_limit(expected), report.note)
+
+
+def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
     report = _Report(args.json)
     root = repo_root(Path.cwd()) or Path.cwd()  # no git: the folder itself (full tier, no reuse)
     try:
@@ -1633,8 +1664,23 @@ def _run(args: argparse.Namespace) -> int:
             if 'full tier' in why:
                 report.say(f'  {name}  {why}')
         return report.finish(0)
+    if not args.plan:
+        holder = _turn_or_holder(turn, config, root, records, plan, report)
+        if holder is not None:
+            report.note(f'PAUSED: another test run holds the machine ({holder}): run this again when it ends')
+            if not args.no_record:
+                unit = 'full' if plan.full else next((u for u in plan.units if u not in plan.reused), plan.units[0])
+                _append_lines(folder, [_paused_line(unit, f'test turn held ({holder})')])
+            return report.finish(PAUSED_EXIT)
+        if turn.descriptor is not None:  # the run that held it may have passed the same content
+            records = read_records(folder)
+            now = now_utc()
+            fresh = plan_run(config, root, records, args, now)
+            if fresh.error is None and not fresh.nothing_to_test:  # else (base gone, committed meanwhile): as planned
+                fresh.size_flags = plan.size_flags
+                plan = fresh
     to_run = [unit for unit in plan.units if unit not in plan.reused]
-    if plan.full and to_run and not args.plan:  # --full or a fallback: the same heavy run
+    if plan.full and to_run and not args.plan and not turn.nested:  # --full or a fallback: the same heavy run
         busy = _busy_reason(os.environ)
         if busy is not None:
             report.note(f'PAUSED: the machine is busy ({busy}): the full tier waits for a free machine')
@@ -1684,6 +1730,8 @@ def _run(args: argparse.Namespace) -> int:
         else:
             each = [_expected(records, unit) for unit in to_run if unit not in cannot]
             total = None if None in each else sum(e or 0.0 for e in each)
+        if testing_turn.held(os.environ):
+            report.say('test turn held by another run: a heavy run would wait for it')
         report.say(f'plan: nothing run or recorded; expected {_seconds_text(total).replace("?", "unknown")}')
         return report.finish(0)
 
@@ -1717,7 +1765,8 @@ def _run(args: argparse.Namespace) -> int:
             if unit in cannot:
                 outcome = Outcome(unit, 'CANNOT RUN', None, 0.0, now_utc(), cannot[unit])
             else:
-                if _is_heavy(config, records, unit, plan.full) and not (plan.full and index == 0):  # full asked above
+                if _is_heavy(config, records, unit, plan.full) and not turn.nested \
+                        and not (plan.full and index == 0):  # full asked above
                     busy = _busy_reason(os.environ)
                     if busy is not None:
                         return paused(f'PAUSED: the machine is busy ({busy}): {unit} waits for a free machine', unit, busy)
@@ -1729,7 +1778,7 @@ def _run(args: argparse.Namespace) -> int:
                                   f'already running ({holder})')
                 probe = _start_cpu_probe(os.environ) if recordable else None
                 try:
-                    outcome = run_command(unit, argv, root, work, _timeout(config, unit), junit)
+                    outcome = run_command(unit, argv, root, work, _timeout(config, unit), junit, turn.child_env())
                 finally:
                     if locked:
                         _release_lock(folder, unit)

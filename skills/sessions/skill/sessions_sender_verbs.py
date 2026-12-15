@@ -183,16 +183,39 @@ def caller_sender(env: Mapping[str, str], pi: PiContext, markers: Callable[[], C
     return check.Sender(CLAUDE, None, None)
 
 
+# j571 (j461 S-M1): verbs whose standard input reaches a reader (the board) -> the flag that turns the read on (None:
+# always). Counted as free text named STDIN; `--text-file -` stays its argument's (text_file). The exact Stop-hook
+# form `background --hook` runs before this gate: sessions_background.claude_code_caller (S-I1); S6 judges it for a
+# leveled Claude session. test_every_stdin_read_classified.
+STDIN_TEXT: dict[tuple[str, ...], str | None] = {('background',): None}
+# R-M1: hooks reading Claude Code's input only to guard a step, never delivering it: refusing them would switch the
+# guard off (`_hook_main` swallows a refusal).
+HOOK_STDIN = frozenset({('remote',), ('after-clear',), ('permission',), ('fable',)})
+STDIN = 'standard input'
+# j571 (j461 S-M2): argparse `type=` converters giving numbers (or None, a job list): their values carry no text.
+# Any other converter's argument is walked by test_every_text_argument_classified, and its value judged as text.
+NUMBER_TYPES = frozenset({'int', 'float', 'into_job', 'replaces_list', '_usd_or_none', '_count_or_none'})
+
+
+def _texts(value: Any) -> list[str]:
+    """A value's text: every item that is not a number, a flag or None, as str (a Path from a converter too)."""
+    items = value if isinstance(value, list) else [value]
+    return [str(each) for each in items if not (each is None or isinstance(each, (bool, int, float)))]
+
+
 def free_arguments(args: argparse.Namespace, path: tuple[str, ...]) -> list[str]:
-    """The arguments holding free text: a FREE one given, a validator's that fails, or a str the table lacks."""
+    """The arguments holding free text: a FREE one given, a validator's that fails, or a text the table lacks; and
+    standard input for a STDIN_TEXT verb that reads it."""
     table = TEXT_ARGUMENTS.get(path, {})
     skipped = {'command', *SUBVERBS.values()} - set(table)
     found = []
     for name, value in vars(args).items():
-        values = [each for each in (value if isinstance(value, list) else [value]) if isinstance(each, str)]
+        values = _texts(value)
         rule = table.get(name, FREE if name not in skipped else None)
         if values and rule is not None and (rule == FREE or not all(rule(each) for each in values)):
             found.append(name)
+    if path in STDIN_TEXT and ((flag := STDIN_TEXT[path]) is None or getattr(args, flag, False)):
+        found.append(STDIN)
     return found
 
 

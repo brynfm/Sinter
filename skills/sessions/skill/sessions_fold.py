@@ -84,9 +84,11 @@ def fold_tags(held: Mapping[int, int], job: int) -> list[str]:
 def folded_lines(conn: store.Connection, new: int) -> list[str]:
     """Pickup (the new job made current, or shown): each open job folded under it, its text's start, and how to
     take it back out."""
+    from sessions_sender_check import is_sender_title  # here: it imports the store (no cycle at load)
     lines = []
     for found in _under(conn, new):
-        text = ' '.join((found['text'] or '').split())[:LINE_MAX]
+        hidden = bool(found['title']) and is_sender_title(found['title'])  # j571 (j461 S-M3): its line, never its body
+        text = '' if hidden else ' '.join((found['text'] or '').split())[:LINE_MAX]
         lines.append(f"folded: j{found['id']} {found['title']}{f' -- {text}' if text else ''}. Separate work? "
                      f"sessions.py job j{found['id']} --unfold.")
     return lines
