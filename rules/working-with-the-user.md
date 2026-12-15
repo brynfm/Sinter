@@ -37,6 +37,8 @@ Defaults for every project; a project's CLAUDE.md or memory may override one.
   `Decisions: autonomous project`: its lead and coordinator answer design choices, taste calls and spec/plan
   approval; the user keeps the owner-only list.
 - Review findings: agents rule, Review rounds. Nothing open when the job closes.
+- Context weight: a skill invoked in a long-lived session is re-sent in full at every later compaction. Invoke a big
+  skill only when its trigger fires; run humanizer and review skills in an agent.
 - Deliver usable steps: size work as something the user can try (open, click, run), not a list of features.
 - Feedback comes from using it: a question about feel or look goes in the project's notes or review queue, not to the
   user mid-work.
