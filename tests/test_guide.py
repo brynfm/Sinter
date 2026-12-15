@@ -116,6 +116,12 @@ def folder(tmp_path):
     return copy_of_sinter(tmp_path / 'sinter')
 
 
+@pytest.fixture(autouse=True)
+def no_name_lists(monkeypatch):
+    """The image name check never reads the machine's name lists here; its own tests set them."""
+    monkeypatch.setattr(guide_images, 'NAME_HITS', lambda root: lambda text: 0)
+
+
 def section_of(page: str, section_id: str) -> str:
     match = re.search(rf'<section id="{section_id}">\n(.*?)\n</section>', page, re.S)
     assert match, section_id
@@ -815,3 +821,24 @@ def test_readme_points_at_the_guide():
     readme = (ROOT / 'README.md').read_text(encoding='utf-8')
     intro = guide_sources.readme_intro(ROOT).body
     assert 'guide/index.html' not in intro and 'sinter.py guide' in readme and 'guide/index.html' in readme
+
+
+def test_an_image_a_list_entry_hits_inside_its_base64_is_refused(folder, monkeypatch):
+    import base64
+    data = (folder / 'guide/images/sinter-board.png').read_bytes()
+    token = base64.b64encode(data).decode('ascii')[200:208]
+    monkeypatch.setattr(guide_images, 'NAME_HITS', lambda root: lambda text: text.count(token))
+    with pytest.raises(Refusal, match='sinter-board.png'):
+        guide.generate(folder)
+
+
+def test_the_image_name_check_is_publishs_matcher_over_its_lists(folder, monkeypatch, tmp_path):
+    from sinterlib import publish_checks
+    scanner = publish_checks._scanner()
+    lists = tmp_path / 'lists'
+    lists.mkdir()
+    (lists / scanner.USER_LIST).write_text('Zebrafinch\n', encoding='utf-8')
+    monkeypatch.setattr(scanner, 'LISTS_DIR_OF', lambda env: lists)
+    hits = guide_images._list_hits(folder)
+    assert hits('a+zebrafinch/b') == 1  # base64's `+` and `/` are word edges: a chance hit
+    assert hits('Azebrafinchb') == 0
