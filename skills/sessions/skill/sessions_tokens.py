@@ -30,6 +30,7 @@ from pathlib import Path
 from sessions_base import DETACHED_PROCESS, NO_WINDOW, process_creation_time, process_state, _stamp, State, WARM_MINUTES
 from sessions_busy import busy_reasons, MACHINE_BUSY
 from sessions_state import state_dir
+import sessions_tokens_cache
 from sessions_tokens_read import (bucket_value, Contribution, JOB_COUNTS, JOB_VERSION, LONG_TEST_SECONDS, read_file,
                                   ReadState, Source, UNEXPLAINED, with_job_state)
 
@@ -747,7 +748,12 @@ def summary(claude: Path, now: datetime, weeks: int = SUMMARY_WEEKS, project: st
     if connection is None:
         return None
     try:
-        return _summary(connection, now, max(1, weeks), project)
+        count = max(1, weeks)
+        wanted = sessions_tokens_cache.key(db_path(claude), (CHANGES_PATH, Path(__file__)),
+                                           (now.astimezone().date().isoformat(), count, project))
+        data = sessions_tokens_cache.cached(state_dir(claude) / 'tokens-summary.json', wanted,
+                                            lambda: _summary(connection, now, count, project))
+        return None if data is None else {**data, 'generatedAt': _stamp(now)}
     except sqlite3.OperationalError:
         return None  # the file there, its tables not yet: a first scan just began
     finally:
