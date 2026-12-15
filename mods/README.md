@@ -7,7 +7,7 @@ each part of a project has its own Claude session and the sessions hand each oth
 
 ### guard
 
-The guard refuses commands that can do damage and says what to do instead.
+The guard refuses commands that can do damage and says what to do instead. It also sends a broad `pytest` run, in a project with a test map, to the test runner; up to three named test files and single tests run as typed.
 
 In projects `/sessions` has set up, it refuses git commands that are unsafe in a working tree several sessions share:
 `git add -A`, a commit of the whole index, and a revert that can discard another session's edits. In an autonomous

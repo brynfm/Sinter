@@ -10,6 +10,7 @@ import { absolute, judgeCommand, judgeFileText, judgeWalk, judgeWrite, type Guar
 import { registerCap } from './cap.ts'
 import { registerWorktrees } from './worktrees.ts'
 import { registerLeftovers } from './leftovers.ts'
+import { registerBroadTests } from './broadtests.ts'
 import { commandOf, crashStreaks, shellCatch } from './crash.ts'
 import { configDirOf, guardListOf, guardPathsFile, judgePrivatePaths, type GuardPaths, type Listing } from './privatepaths.ts'
 import { judgePrivateWrite } from './privatewrites.ts'
@@ -195,6 +196,7 @@ export const register: Register = (on, options) => {
   registerCap(on, typeof options.agentContextCap === 'number' ? options.agentContextCap : 0)
   registerWorktrees(on)
   registerLeftovers(on)
+  registerBroadTests(on)
   const noted = new Set<string>() // G12's list problems logged this session (guardList)
 
   on('tool.call', { tool: 'Glob' }, async ($, e, next) => {
