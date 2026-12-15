@@ -5,17 +5,16 @@
 import type { EngineInterface, Register } from 'claude-code'
 import { cmdName, parse, SHELL_TOOLS, type Command } from './shell.ts'
 import { absolute } from './command.ts'
+import { resolvePath } from './folders.ts'
 
 export const NAMED_FILES = 3
-// pytest options whose value is the next word; short ones also end a bundle (`-qn 4`).
-const VALUED = new Set(['-c', '-m', '-n', '-o', '-p', '-r', '-W', '--basetemp', '--capture', '--color', '--confcutdir',
-  '--cov', '--cov-report', '--deselect', '--dist', '--durations', '--ignore', '--ignore-glob', '--import-mode',
-  '--junit-prefix', '--junitxml', '--log-cli-level', '--log-file', '--log-format', '--log-level', '--maxfail',
-  '--maxprocesses', '--numprocesses', '--override-ini', '--pythonwarnings', '--rootdir', '--tb', '--timeout',
-  '--tx', '--verbosity'])
-const BUNDLE_VALUED = /^-[A-Za-z]+[cmnoprW]$/
+// Options whose value is itself a path or a name a folder could have: skipped. Any other option's value needs no list:
+// a word counts as a target only when it is a .py file, a wildcard path or a folder that is there.
+const PATH_VALUED = new Set(['-c', '-o', '-p', '--basetemp', '--confcutdir', '--cov', '--deselect', '--html', '--ignore',
+  '--ignore-glob', '--junit-xml', '--junitxml', '--log-file', '--rootdir'])
 // `-k` (bundled too) picks tests; the rest run none, or only what failed last.
-const NARROW = /^(-[A-Za-z]*k.*|--co|--collect-only|--collectonly|--lf|--last-failed|-V|--version|-h|--help|--fixtures|--markers|--setup-plan|--setup-only|--cache-show.*)$/
+const NARROW = /^(-[qvxs]*k.*|--co|--collect-only|--collectonly|--lf|--last-failed|-V|--version|-h|--help|--fixtures|--markers|--setup-plan|--setup-only|--cache-show.*)$/
+const WILD = /[*?[{]/
 
 // The words after `pytest`, or null: not a pytest run.
 const pytestWords = (argv: string[]): string[] | null => {
@@ -34,21 +33,18 @@ const pytestWords = (argv: string[]): string[] | null => {
   return null
 }
 
-// The paths a broad run names ([] : none, it runs from its own folder), or null: not broad. A word held in a variable
-// cannot be read: not judged. A wildcard is broad: the shell may expand it to a whole folder.
-export const broadPytest = (argv: string[]): string[] | null => {
+// The words that may name what pytest runs, or null: not pytest, or narrowed to single tests.
+export const pytestTargets = (argv: string[]): string[] | null => {
   const words = pytestWords(argv)
   if (words === null) return null
-  const named: string[] = []
+  const found: string[] = []
   for (let at = 0; at < words.length; at++) {
     const word = words[at] as string
-    if (NARROW.test(word) || word.includes('::') || word.includes('$')) return null
-    if (VALUED.has(word) || BUNDLE_VALUED.test(word)) at++
-    else if (/^[0-9]*>>?$/.test(word)) at++ // a redirect's target
-    else if (!word.startsWith('-') && !/^[0-9]*[<>]/.test(word)) named.push(word)
+    if (NARROW.test(word) || word.includes('::')) return null
+    if (PATH_VALUED.has(word) || /^[0-9]*>>?$/.test(word)) at++
+    else if (!word.startsWith('-') && !/^[0-9]*[<>]/.test(word)) found.push(word)
   }
-  const files = named.length > 0 && named.length <= NAMED_FILES && named.every(word => /\.py$/.test(word) && !/[*?[]/.test(word))
-  return files ? null : named
+  return found
 }
 
 export const refusal = (): string =>
@@ -71,13 +67,40 @@ const mapped = async ($: EngineInterface, dir: string): Promise<boolean> => {
   return false
 }
 
-// The folder asked about: what pytest is pointed at; nothing named, the command's own.
+// The folders a broad run is pointed at, or null: not broad. A target that cannot be read (a variable, `~`, a path of
+// another system) is not judged.
+const broadFolders = async ($: EngineInterface, dir: string, words: string[]): Promise<string[] | null> => {
+  const at = (word: string) => resolvePath(dir, word)
+  const folders: string[] = []
+  const files: string[] = []
+  for (const word of words) {
+    if (WILD.test(word) && /[\\/]|\.py|^test/.test(word)) {
+      // The folder before the first wildcard part: a wildcard may stand for all of it.
+      const parts = word.split(/[\\/]/)
+      const head = parts.slice(0, parts.findIndex(part => WILD.test(part))).join('/')
+      const folder = head.includes('$') ? null : at(head || '.')
+      if (folder === null) return null
+      folders.push(folder)
+    } else if (word.includes('$') || word.startsWith('~')) {
+      return null
+    } else if (/\.py$/.test(word)) {
+      const file = at(word)
+      if (file === null) return null
+      files.push(file)
+    } else {
+      const folder = at(word)
+      if (folder !== null && (await $.fs.stat(folder).catch(() => null))?.kind === 'dir') folders.push(folder)
+    }
+  }
+  if (folders.length === 0 && files.length === 0) return [dir] // nothing named: everything from here
+  return folders.length > 0 || files.length > NAMED_FILES ? [...folders, ...files] : null
+}
+
 const judge = async ($: EngineInterface, commands: Command[]): Promise<string | null> => {
   for (const one of commands) {
-    const named = broadPytest(one.argv)
-    if (named === null || one.dir === null) continue
-    const folders = named.length === 0 ? [one.dir] : named.map(word => absolute(word) ?? `${one.dir}/${word}`)
-    for (const folder of folders) if (await mapped($, folder)) return refusal()
+    const words = pytestTargets(one.argv)
+    if (words === null || one.dir === null) continue
+    for (const folder of (await broadFolders($, one.dir, words)) ?? []) if (await mapped($, folder)) return refusal()
   }
   return null
 }
