@@ -382,13 +382,14 @@ def matches(patterns: Sequence[str], path: str) -> bool:
 
 # --- git ------------------------------------------------------------------------------------------------------------
 # Output decoded utf-8 with surrogateescape: any byte path round-trips. Any failure -> None (callers: full, no reuse).
+# core.longpaths: Windows git reads a file past 260 characters (a landing tree lies deeper than main) as deleted.
 
 def _run_git(cwd: Path, args: Sequence[str], stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes] | None:
     try:
         if stdin is None:
-            return subprocess.run(['git', *args], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
+            return subprocess.run(['git', '-c', 'core.longpaths=true', *args], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True,
                                   timeout=GIT_TIMEOUT_SECONDS, creationflags=NO_WINDOW)
-        return subprocess.run(['git', *args], cwd=cwd, input=stdin, capture_output=True,
+        return subprocess.run(['git', '-c', 'core.longpaths=true', *args], cwd=cwd, input=stdin, capture_output=True,
                               timeout=GIT_TIMEOUT_SECONDS, creationflags=NO_WINDOW)
     except (OSError, subprocess.SubprocessError):
         return None

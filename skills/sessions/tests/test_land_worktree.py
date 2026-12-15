@@ -10,10 +10,10 @@ import sessions_land_branch as branch_land
 import sessions_land_worktree as worktree
 import sessions_store as store
 from helpers import NOW
-from land_helpers import commit, edit, git_ok
+from land_helpers import commit, edit, git_ok, lane_repo
 from sessions_base import Refusal
 from sessions_land_state import LandError
-from test_land_branch import (DB_STAMP, common, head_of, host_view, main_commit, main_state, never,  # noqa: F401
+from test_land_branch import (DB_STAMP, PiRepo, common, head_of, host_view, main_commit, main_state, never,  # noqa: F401
                               passing, repo, stays_in_tmp)
 
 COORDINATOR = '11111111-1111-1111-1111-111111111111'
@@ -65,6 +65,18 @@ def test_a_worktree_branch_lands_and_keeps_its_own_record(repo, branch):
     assert branch_land.branch_record_path(common(repo), branch, 'wt').is_file()
     assert not branch_land.branch_record_path(common(repo), branch).exists()
     assert 'landed already' in refused(repo, branch, sha)
+
+
+def test_a_branch_lands_in_a_project_with_a_deep_path(tmp_path, monkeypatch):
+    """git looks for a file named `<sha>...<sha>` in the landing tree: past 260 characters Windows git stopped there."""
+    deep = tmp_path / ('d' * max(1, 170 - len(str(tmp_path / 'x' / 'work' / 'Main'))))
+    deep.mkdir()
+    base = lane_repo(deep, monkeypatch, agents=())
+    repo = PiRepo(base.main, base.main, base.env, base.base)
+    sha = branch_commit(repo, 'j7')
+    main_commit(repo)
+    assert land(repo, 'j7', sha)[-1].startswith(f'j7: landed {sha} on ')
+    assert git_ok(repo.main, 'log', '--format=%s', '-2').splitlines() == ['job work', 'main moved']
 
 
 @pytest.mark.parametrize('branch', ['main', 'refs/heads/j7', 'j7/../x', 'jx', 'J7', 'j7-Fix', 'j7~1', 'j7@{1}',
