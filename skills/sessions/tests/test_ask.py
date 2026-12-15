@@ -4,7 +4,7 @@ import json
 import pytest
 
 import sessions
-import sessions_handover
+import sessions_ask
 import sessions_store as store
 from helpers import NOW, SID_A, SID_C, alive, cli, crew, me, project, put_file, read_file
 
@@ -285,7 +285,7 @@ def test_unread_answer_cannot_move_to_changed_options_or_job(answered_draft, cha
     original = read_file(root)
     capsys.readouterr()
     with monkeypatch.context() as patch:
-        patch.setattr(sessions_handover, '_write_own', lambda *args: pytest.fail('rewrote the original ask'))
+        patch.setattr(sessions_ask, '_write_own', lambda *args: pytest.fail('rewrote the original ask'))
         with pytest.raises(sessions.Refusal) as refused:
             draft_ask(root, **change)
     assert str(refused.value) == ('The unread answer belongs to the original a12. Nothing changed. '

@@ -165,7 +165,7 @@ def clear_closed_issue_asks(root: Path, env: Mapping[str, str], now: datetime, g
     from this project's checkout. `note`: one line per ask left as it was and why. `caller`, `files`: the ones the
     board already loaded."""
     from sessions_directory import find_caller  # lazy: these import half the skill
-    from sessions_handover import _copies, _drop_copies
+    from sessions_ask import _copies, _drop_copies
     started = clock()
     say, origin = note or (lambda _line: None), origin or _git_origin
     if caller is None:

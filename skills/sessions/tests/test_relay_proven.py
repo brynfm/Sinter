@@ -8,7 +8,7 @@ import pytest
 
 import sessions
 import sessions_coordination
-import sessions_handover
+import sessions_ask
 import sessions_process_chain
 import sessions_relayed
 import sessions_store as store
@@ -124,7 +124,7 @@ def test_relay_why_passes_with_line_when_chain_unavailable(asked, monkeypatch, c
 
 def test_honest_relay_answer_recorded_via_one_check(asked, monkeypatch):
     checks, coordinated_by, recorded = [], [], []
-    real_check, real_relay, real_record = (sessions_handover.coordinator_process, sessions_handover._relay_answer,
+    real_check, real_relay, real_record = (sessions_ask.coordinator_process, sessions_ask._relay_answer,
                                            sessions_relayed.record_relayed)
 
     def check(caller, *rest, **options):
@@ -140,8 +140,8 @@ def test_honest_relay_answer_recorded_via_one_check(asked, monkeypatch):
     def record(conn, conversation_id, observed, text, at, by):
         recorded.append((conversation_id, observed.id, text, by))
         return real_record(conn, conversation_id, observed, text, at, by)
-    monkeypatch.setattr(sessions_handover, 'coordinator_process', check)
-    monkeypatch.setattr(sessions_handover, '_relay_answer', relay_answer)
+    monkeypatch.setattr(sessions_ask, 'coordinator_process', check)
+    monkeypatch.setattr(sessions_ask, '_relay_answer', relay_answer)
     monkeypatch.setattr(sessions_relayed, 'record_relayed', record)
     assert relay(asked) == 0
     assert checks == [SID_C]  # P6-I3: one check, its result the relay's proof
