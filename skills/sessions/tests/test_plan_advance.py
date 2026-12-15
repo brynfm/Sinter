@@ -704,6 +704,21 @@ def test_a_replaced_spent_grant_leaves_one_granted_item_and_never_re_sends_the_o
     assert states(tmp_path) == [('p1', 'done'), ('p2', 'done')]
 
 
+@pytest.mark.parametrize('tasks, spent_on', [('menu work', 'j1'), ('j1 j2', 'j2'), ('j2', 'j2')])
+def test_a_spent_hand_grant_not_only_on_the_items_jobs_returns_it_to_pending(tmp_path, capsys, tasks, spent_on):
+    # j589 (j500 re-review R1, R2): a hand grant replaced p1's unused grant and was spent. A no-job grant clears any
+    # job, one naming another job too may have gone to it, one naming only j2 never covered p1: none proves p1 was
+    # worked, so p1 waits again (pending) when p2 replaces the spent grant.
+    setting(tmp_path)
+    plan(tmp_path, 'add', 'guns', 1, 'j1')
+    advance(tmp_path, capsys)
+    sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'guns', 1, tasks, state_of=alive)
+    assert sessions.run_go(tmp_path, me(tmp_path, sid=SID_A, pid=100), NOW, entry=spent_on, state_of=alive) == 0
+    plan(tmp_path, 'add', 'guns', 1, 'j2')
+    assert [each['name'] for each in advance(tmp_path, capsys, as_json=True)['sends']] == ['guns']
+    assert states(tmp_path) == [('p1', 'pending'), ('p2', 'granted')]
+
+
 def test_take_back_keeps_the_sessions_pending_items(tmp_path, capsys):
     # j500 C3: only the granted item goes; p2, pending for the same session, stays.
     setting(tmp_path)

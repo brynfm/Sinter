@@ -389,16 +389,16 @@ def _waiting(items: list[dict], directory: Directory, files: Mapping[str, Sessio
 
 def _settle_spent(items: list[dict], entry: dict, spent: Grant, row: Row, directory: Directory) -> None:
     """j500 T1: a spent grant replaced in step 3: the session's other granted items leave `granted`, so it holds one
-    (a closed session reserves one place per granted item, `_waiting`). One the spent grant covered (a job it names;
-    a grant naming none covers all, j199) had its clearance spent: done, never sent again. The rest (a hand grant had
-    replaced theirs before it was used) wait again: pending."""
+    (a closed session reserves one place per granted item, `_waiting`). Done (never sent again) only when the spent
+    grant named jobs and every one is the item's: its clearance went to the item. A no-job grant (clears any job, j199)
+    or one naming other jobs too may have gone elsewhere: pending, re-offered (j589)."""
     covered = set(_named(spent.tasks))
     ids = _ids_of(directory, row.session_id)
     for item in items:
         if item is entry or item['state'] != 'granted':
             continue
         if item['sessionId'] in ids or _item_row(item, directory) is row:
-            item['state'] = 'done' if not covered or covered & set(_named(item['tasks'])) else 'pending'
+            item['state'] = 'done' if covered and covered <= set(_named(item['tasks'])) else 'pending'
 
 
 def _blocker(entry: dict, row: Row | None, coordinator: Coordinator, directory: Directory,
