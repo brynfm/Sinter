@@ -21,8 +21,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from sessions_base import (AGREEMENT, command_word, config_root, DATABASE, FILES_DIR, find_transcript, _one_line,
-                           OPENED_FILE, process_state, read_title, Refusal, REOPEN_FILE, SEEN_FILE, _stamp)
+from sessions_base import (AGREEMENT, command_word, config_root, DATABASE, FILES_DIR, _one_line,
+                           OPENED_FILE, process_state, Refusal, REOPEN_FILE, SEEN_FILE, _stamp)
+from sessions_transcript import find_transcript, read_title
 from sessions_files import _claim, _reading, _writing, write_atomic
 from sessions_coordination import agreement_lock
 from sessions_directory import build_directory, Caller, Directory, _session_caller

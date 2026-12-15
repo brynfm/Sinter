@@ -19,10 +19,11 @@ from typing import TYPE_CHECKING
 import sessions_process_chain  # markers_here read at call time
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
-    AGREEMENT, COORDINATOR_PART, FALLBACK, FILES_DIR, find_transcript, _int_or_none, load_records,
-    NOT_RUNNING_DAYS, NOT_SET_UP, _parse_stamp, process_state, PROJECT_PART, read_title, Record, record_state,
-    RecordsUnavailable, Refusal, _same_start, SESSION_ID, session_warmth, _stamp, State, TEMP_MAX_AGE,
-    this_machine_stamp, Warmth, warmth)
+    AGREEMENT, COORDINATOR_PART, FALLBACK, FILES_DIR, _int_or_none, load_records,
+    NOT_RUNNING_DAYS, NOT_SET_UP, _parse_stamp, process_state, PROJECT_PART, Record, record_state,
+    RecordsUnavailable, Refusal, _same_start, SESSION_ID, _stamp, State, TEMP_MAX_AGE,
+    this_machine_stamp)
+from sessions_transcript import find_transcript, read_title, session_warmth, Warmth, warmth
 from sessions_background import background_state, is_working
 from sessions_files import (
     agents_running, _claim, _continued, _key, load_session_files, merge_lookup, MergeLookup, project_agents,

@@ -10,8 +10,9 @@ from pathlib import Path
 from typing import Any
 
 from sessions_base import (
-    FILES_DIR, find_transcript, _parse_moment, REOPEN_CLAIMED_FILE, REOPEN_FAILED_FILE, REOPEN_FILE,
+    FILES_DIR, _parse_moment, REOPEN_CLAIMED_FILE, REOPEN_FAILED_FILE, REOPEN_FILE,
     REOPEN_REFUSED_FILE, REOPEN_WAIT_MINUTES)
+from sessions_transcript import find_transcript
 from sessions_directory import Directory
 
 

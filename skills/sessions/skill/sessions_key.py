@@ -10,8 +10,9 @@ from datetime import datetime
 from pathlib import Path
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from sessions_base import (_stamp, AGREEMENT, find_transcript, NOT_SET_UP, process_state, read_title, Record, Refusal,
+from sessions_base import (_stamp, AGREEMENT, NOT_SET_UP, process_state, Record, Refusal,
                            State)
+from sessions_transcript import find_transcript, read_title
 from sessions_coordination import holder_record, project_coordinator
 from sessions_day import _is_coordinator
 from sessions_directory import build_directory, Caller, find_caller, _session_caller, _terminal_caller

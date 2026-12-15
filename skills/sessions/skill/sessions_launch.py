@@ -29,7 +29,8 @@ import sessions_opened_store as opened
 import sessions_store as store
 import sessions_usage_probe
 from sessions_opened_store import brief_copy  # open imports it from here too
-from sessions_base import config_root, find_transcript, process_state, Refusal, State, unwritable_line, WriteFailed
+from sessions_base import config_root, process_state, Refusal, State, unwritable_line, WriteFailed
+from sessions_transcript import find_transcript
 from sessions_here import run_state
 from sessions_fable import is_fable
 from sessions_files import _reading, project_root

@@ -19,8 +19,9 @@ import urllib.request
 from collections.abc import Mapping
 from pathlib import Path
 
-from sessions_base import (FILETIME_PER_SECOND, NO_WINDOW, PS, PS_ENV, State, _creation_filetime, _kernel32, process_arguments,
+from sessions_base import (FILETIME_PER_SECOND, NO_WINDOW, PS, PS_ENV, State, _creation_filetime, _kernel32,
                            process_creation_time, process_state)
+from sessions_process_arguments import process_arguments
 
 LAUNCH_SECONDS = 60
 PROBE_SECONDS = 2.0  # most one HTTP call to a local server takes (Global Constraints)

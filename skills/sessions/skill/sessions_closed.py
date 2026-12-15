@@ -12,7 +12,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import harness_table
-from sessions_base import read_title, record_state, Refusal, State, SESSION_ID, SID_SHAPE
+from sessions_base import record_state, Refusal, State, SESSION_ID, SID_SHAPE
+from sessions_transcript import read_title
 from sessions_directory import find_caller
 from sessions_files import load_session_files, project_root
 from sessions_harness import default_shell, Item, render, table_refusal, UNWRITABLE_LINE

@@ -14,7 +14,8 @@ from pathlib import Path
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
-    config_root, find_transcript, NOTE_MAX, process_state, read_title, _real, Record, Refusal, Who)
+    config_root, NOTE_MAX, process_state, _real, Record, Refusal, Who)
+from sessions_transcript import find_transcript, read_title
 from sessions_files import asks_on_user, _reading, load_session_files, SessionFile
 from sessions_coordination import Coordinator, grant_for, holder_record, plan_items, project_coordinator
 from sessions_directory import build_directory, Caller, Directory, MERGED_TAB, _mine

@@ -8,7 +8,8 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 
-from sessions_base import process_state, State, Warmth
+from sessions_base import process_state, State
+from sessions_transcript import Warmth
 from sessions_coordination import Coordinator, holder_record, project_coordinator, _queued_of
 from sessions_directory import build_directory, Caller, Directory, Row, send_address, _session_caller, _waits_on
 from sessions_resolve import _retired

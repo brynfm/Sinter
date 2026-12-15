@@ -17,8 +17,9 @@ from pathlib import Path
 
 from sessions_accounts import FABLE_CLOCK_SLACK, Registry, accounts_path, load as load_accounts
 from sessions_base import (
-    DETACHED_PROCESS, _int_or_none, NO_WINDOW, _parse_moment, process_arguments, _stamp, Record, started_to_print,
+    DETACHED_PROCESS, _int_or_none, NO_WINDOW, _parse_moment, _stamp, Record,
     State)
+from sessions_process_arguments import process_arguments, started_to_print
 from sessions_directory import Caller, find_caller
 from sessions_files import project_root, write_atomic
 from sessions_key import is_key, key_sessions

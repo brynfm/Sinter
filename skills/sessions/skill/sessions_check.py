@@ -14,9 +14,10 @@ import sessions_state_dir
 import sessions_store as store
 import sessions_style
 from sessions_base import (
-    AGREEMENT, CLAUDE_DEFAULT_CLEANUP_DAYS, COORDINATOR_PART, FILES_DIR, find_transcript, _int_or_none, load_records,
-    NO_SANDBOX_RULE, PROJECT_PART, READ_ONLY, read_title, _record_data, _record_kind, record_state, RecordsForeign,
+    AGREEMENT, CLAUDE_DEFAULT_CLEANUP_DAYS, COORDINATOR_PART, FILES_DIR, _int_or_none, load_records,
+    NO_SANDBOX_RULE, PROJECT_PART, READ_ONLY, _record_data, _record_kind, record_state, RecordsForeign,
     RecordsUnavailable, Refusal, SANDBOX_RULE_HEADING, SPACES_PART, State, TERMINAL_ONLY, this_machine_stamp)
+from sessions_transcript import find_transcript, read_title
 from sessions_files import load_session_files, project_root
 from sessions_agreement import (
     _agreement_user, _coordinator_part, _heading_at, _in_order, parse_spaces, _project_at, render_agreement,

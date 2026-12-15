@@ -10,7 +10,8 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
-from sessions_base import process_arguments, PS, PS_ENV
+from sessions_base import PS, PS_ENV
+from sessions_process_arguments import process_arguments
 from sessions_strays import runs_pi_cli, _short_name
 
 CHAIN_HOPS_MAX = 64  # parent walk stops here: a loop or a deep tree is never the caller's own chain

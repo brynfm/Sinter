@@ -86,7 +86,9 @@ Run it from the Bash tool, as `python` on Windows and `python3` elsewhere.
 Code: one module per area beside this file (j207); lower parts never import higher ones, in _PARTS order. This file
 keeps check, the parser and dispatch. Find a part by this map (tests/test_types.py keeps it whole), then grep in it:
 
-    sessions_base               constants, errors, time stamps; Claude Code's records: processes, transcripts, warmth
+    sessions_base               constants, errors, time stamps; Claude Code's records: processes
+    sessions_transcript         a conversation's transcript: find it, its title, its last request; warmth
+    sessions_process_arguments  a process's command line as started; a `claude -p` run
     sessions_command_words      a session as a printed command's word: bare name, else its id key (leaf module)
     sessions_files              project root, each session's own file, the database scope a command writes in
     sessions_store              the database, sessions.db
@@ -291,6 +293,8 @@ if __name__ == '__main__' and sys.argv[1:] == ['background', '--hook']:  # revie
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 import outside_hook_process
 import sessions_base
+import sessions_transcript
+import sessions_process_arguments
 import sessions_process_chain
 import sessions_decisions
 import sessions_files
@@ -414,10 +418,11 @@ from sessions_rename import run_rename_project
 from sessions_rename_names import run_rename_names
 from sessions_base import (
     AGREEMENT, BUSY, CLAUDE_DEFAULT_CLEANUP_DAYS, config_root, COORDINATOR_PART, CORE_ROLES, DEFAULT_AT_ONCE, FALLBACK,
-    FILES_DIR, find_transcript, GRANT_MAX, _int_or_none, load_records, NEWER, NO_SANDBOX_RULE, process_state,
-    PROJECT_PART, READ_ONLY, read_title, _record_data, _record_kind, record_state, RecordsForeign, RecordsUnavailable,
+    FILES_DIR, GRANT_MAX, _int_or_none, load_records, NEWER, NO_SANDBOX_RULE, process_state,
+    PROJECT_PART, READ_ONLY, _record_data, _record_kind, record_state, RecordsForeign, RecordsUnavailable,
     Refusal, RUN_MAX, SANDBOX_RULE_HEADING, SPACES_PART, State,
     STOP, SUBAGENT_DAYS, SURVEY_DAYS, TERMINAL_ONLY, this_machine_stamp, unwritable_line, WriteFailed)
+from sessions_transcript import find_transcript, read_title
 from sessions_files import _in_scope, project_root
 from sessions_agreement import (
     _agreement_user, _coordinator_part, _heading_at, _in_order, parse_spaces, _project_at, render_agreement,
@@ -1405,7 +1410,7 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
         return failure[1]
 
 
-_PARTS = (outside_hook_process, sessions_base, sessions_process_chain, sessions_decisions, sessions_files, sessions_agreement, sessions_coordination, sessions_outside_rows, sessions_wake_file, sessions_ag_rows, sessions_pi_caller, sessions_directory, sessions_listing, sessions_resolve,
+_PARTS = (outside_hook_process, sessions_base, sessions_transcript, sessions_process_arguments, sessions_process_chain, sessions_decisions, sessions_files, sessions_agreement, sessions_coordination, sessions_outside_rows, sessions_wake_file, sessions_ag_rows, sessions_pi_caller, sessions_directory, sessions_listing, sessions_resolve,
           sessions_mode,
           sessions_claude_md, sessions_autonomous, sessions_routes, sessions_restore, sessions_park, sessions_workload, sessions_reopen, sessions_state_dir, sessions_setup,
           sessions_project_commands, sessions_day, sessions_usage, sessions_key, sessions_fable, sessions_external, sessions_outside, sessions_ag, sessions_ask_record, sessions_handover, sessions_ask, sessions_digest, sessions_work, sessions_adopt, sessions_stale, sessions_busy, sessions_busy_top, sessions_closed,
