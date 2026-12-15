@@ -636,6 +636,28 @@ class Live(unittest.TestCase):
             # linked keeps its old meaning; only linkState tells a broken link from an empty list.
             self.assertEqual((data["linkState"], data["linked"], data["local"]), ("broken", True, None))
 
+    def test_a_link_that_fails_after_its_lstat_reads_as_broken(self):
+        token = start.identity(self.root)
+        home = self.base / "Home"
+        path = home / "AppData/Local/sinter/workspace/links" / (token + ".sha256")
+        path.parent.mkdir(parents=True)
+        path.write_text(self.pin, encoding="ascii")
+        resolve = Path.resolve
+
+        def vanished(self_path, *args, **kwargs):
+            if self_path == path:
+                raise FileNotFoundError
+            return resolve(self_path, *args, **kwargs)
+        with patch.object(start.tools, "_folders", return_value=(home, home, home)), \
+             patch.object(start.tools, "discover", return_value={}), patch.object(Path, "resolve", vanished):
+            data = start.status(self.root, token)
+        self.assertEqual((data["linkState"], data["linked"]), ("broken", True))
+
+    def test_refusal_names_only_a_reason_from_the_closed_set(self):
+        self.assertEqual(start.refusal(snapshot.Unavailable("x", "row-bound")), start.REFUSAL + " Reason: row-bound.")
+        for reason in ("C:\\private\\path", "other-folder", "", None):
+            self.assertEqual(start.refusal(snapshot.Unavailable("x", reason)), start.REFUSAL)
+
 
 if __name__ == "__main__":
     unittest.main()

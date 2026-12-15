@@ -65,6 +65,12 @@ class StoreContract(unittest.TestCase):
             self.assertTrue(path.is_relative_to(base) and not path.exists())
             sys.path.append(str(SKILL))  # last: never shadows the workspace modules
             self.addCleanup(sys.path.remove, str(SKILL))
+            loaded = set(sys.modules)
+
+            def forget():
+                for name in set(sys.modules) - loaded:
+                    del sys.modules[name]
+            self.addCleanup(forget)
             import sessions_store as store
             self.assertEqual(Path(store.__file__).resolve(), STORE)
             self.assertEqual(store.SCHEMA_VERSION, max(live.SCHEMAS))
@@ -87,3 +93,9 @@ class StoreContract(unittest.TestCase):
                 with self.subTest(table=table), patch.dict(live._QUEUE, {table: drifted}):
                     with self.assertRaises(live.snapshot.Unavailable):
                         live.read(root, expected=pin)
+        # The store modules leave with the test: later tests never see them.
+        self.doCleanups()
+        left = [name for name, module in list(sys.modules.items())
+                if Path(getattr(module, "__file__", None) or HERE).resolve().is_relative_to(SKILL)]
+        self.assertEqual(left, [])
+        self.assertNotIn(str(SKILL), sys.path)

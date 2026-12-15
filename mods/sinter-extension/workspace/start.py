@@ -46,7 +46,7 @@ def require(condition):
 def refusal(error):
     """The one refusal line. A live-read check adds its fixed reason code, never data."""
     reason = error.reason if isinstance(error, snapshot.Unavailable) else None
-    return REFUSAL + (f" Reason: {reason}." if reason else "")
+    return REFUSAL + (f" Reason: {reason}." if reason in live._REASONS else "")
 
 
 def identity(root):
@@ -87,12 +87,19 @@ def linked_pin(root, token):
     match(root, token)
     if os.name != "nt":
         return None
+    # Only a missing folder or link file is "none"; any later failure is a broken link ("").
     try:
         home = tools._folders()[0]
         target = home / "AppData/Local/sinter/workspace/links" / (token + ".sha256")
         require(not target.is_relative_to(root))
         chain = tuple(snapshot._walk(target.parent))
-        before = snapshot._fingerprint(target.lstat())
+        meta = target.lstat()
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, RuntimeError):
+        return ""
+    try:
+        before = snapshot._fingerprint(meta)
         require(before[1] == 64 and target.resolve(strict=True) == target)
         with target.open("rb") as handle:
             require(snapshot._fingerprint(os.fstat(handle.fileno())) == before)
@@ -100,8 +107,6 @@ def linked_pin(root, token):
         require(re.fullmatch(rb"[0-9a-f]{64}", raw))
         require(before == snapshot._fingerprint(target.lstat()) and chain == tuple(snapshot._walk(target.parent)))
         return raw.decode("ascii")
-    except FileNotFoundError:
-        return None
     except (OSError, ValueError, RuntimeError):
         return ""
 
