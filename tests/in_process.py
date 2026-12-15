@@ -31,8 +31,8 @@ def run_script(script, data: bytes = b'', env=None, cwd=None, args=(), patch=Non
     patch(module): changes made to the loaded script before its main() runs."""
     script = Path(script)
     env = dict(os.environ if env is None else env)
-    encoding = env.get('PYTHONIOENCODING') or ('utf-8' if env.get('PYTHONUTF8') == '1' else
-                                               locale.getpreferredencoding(False))
+    io_encoding = env.get('PYTHONIOENCODING', '').split(':')[0]  # `name:errors`, as python reads it
+    encoding = io_encoding or ('utf-8' if env.get('PYTHONUTF8') == '1' else locale.getpreferredencoding(False))
     saved = (dict(os.environ), os.getcwd(), sys.argv, sys.path[:], sys.stdin, sys.stdout, sys.stderr,
              tempfile.tempdir, set(sys.modules))
     stdin, stdout, stderr = _stream(encoding, data or b''), _stream(encoding), _stream(encoding)
