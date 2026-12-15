@@ -153,7 +153,7 @@ def test_queue_lists_and_drops_by_handle(tmp_path, capsys):
         queue(tmp_path, 'guns', drop='j9')
         raise AssertionError('dropping an item guns does not have was not refused')
     except sessions.Refusal as refusal:
-        assert str(refusal) == 'guns has no queued j9: queue guns lists what it has.'
+        assert str(refusal) == 'guns has no queued j9. What it has:\n  sessions.py queue guns'
     assert queue(tmp_path, 'ships') == 0
     assert capsys.readouterr().out == 'ships: nothing queued.\n'
 

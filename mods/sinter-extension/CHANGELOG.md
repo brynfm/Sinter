@@ -7,6 +7,13 @@ Versions 1.2.0 to 1.10.0 were written up afterwards from the commit history, so 
 
 ## Unreleased
 
+## 1.12.3 (2026-12-15)
+
+### Fixed
+
+- When a session cannot reopen, the board's recover and forget commands name it by its id, never by its name, so
+  a name with quotes or other shell characters can no longer break the command or run something else.
+
 ## 1.12.2 (2026-12-15)
 
 ### Fixed

@@ -437,12 +437,14 @@ const goneSummary = (count: number, holding: number, didNotStart = 0): string =>
 }
 // A closed session whose transcript is gone (j157): nothing to reopen; the marker says why and the way out.
 // j404: an opened session that did not start has no conversation to reopen: it says so and what clears it (`forget`).
+// Spec G4: its commands name it by its full id (no resolver pools here to shorten it safely), never by its name.
+const goneCommandId = (id: unknown): string => /^[0-9A-Za-z][0-9A-Za-z-]*$/.test(String(id)) ? String(id) : '<its id>'
 const goneMark = (g: BoardGone): { text: string; title: string; forget?: string } | null => g.opened === 'did not start'
-  ? { text: 'did not start', forget: `forget ${g.name || String(g.id).slice(0, 8)}`,
+  ? { text: 'did not start', forget: `forget ${goneCommandId(g.id)}`,
       title: 'It never started. The row stays until it is forgotten: sessions.py forget.' }
   : g.transcriptGone
   ? { text: 'transcript gone',
-      title: `Its conversation file is gone: sessions.py recover-prompt "${g.name || String(g.id).slice(0, 8)}" rebuilds a starting prompt, or forget it.` }
+      title: `Its conversation file is gone: sessions.py recover-prompt ${goneCommandId(g.id)} rebuilds a starting prompt, or forget it.` }
   : null
 const goneRow = (g: BoardGone, tag = 'li', depth = 0, under: string | null = null): HTMLElement => { const mark = goneMark(g); return h(`${tag}${nestedClass(depth)}`, {}, h('span.name', {}, g.name || `(no name) ${String(g.id).slice(0, 8)}`), underMark(under),
   mark ? h('span.dim', { title: mark.title }, ` ${mark.text} `) : null,

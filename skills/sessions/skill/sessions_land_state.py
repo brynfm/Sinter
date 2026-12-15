@@ -23,6 +23,7 @@ from typing import Any
 from outside_hook_process import pid_view
 from sessions_base import NO_WINDOW, State, process_creation_time, process_state
 from sessions_batch import GIT_SECONDS, _relative, plan_word
+from sessions_land_tests import tests_text
 from sessions_lanes import WINDOWS, LaneRules, _fold, glob_match
 from sessions_worktrees import AGENT_PREFIX, BRANCH_PREFIX, _blocks, owner_in_view
 
@@ -628,4 +629,4 @@ def batch_line(record: BatchRecord) -> str:
 
 def landing_line(task: str, landing: Landing) -> str:
     return (f'Task {task}: landed {landing.land_base}..{landing.head}; rebased {landing.rebased_from} -> '
-            f'{landing.head}; tests: {landing.tests}')
+            f'{landing.head}; tests: {tests_text(landing.tests)}')

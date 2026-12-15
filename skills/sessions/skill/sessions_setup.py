@@ -19,6 +19,7 @@ from sessions_base import (
     AGREEMENT, board_line, CLAUDE_DEFAULT_CLEANUP_DAYS, DATABASE, EXCLUDES, FILES_DIR, _home, KEEP_CONVERSATION_DAYS, NOT_SET_UP,
     NOTE_MAX, _one_line, _plural, process_state, PROJECT_PART, _queue_items, read_text_file, _real, RecordsUnavailable,
     Refusal, SESSION_ID, _stamp, State, SUBAGENT_FILE, WriteFailed)
+from sessions_base import command_word
 from sessions_files import (
     _json_records, load_session_files, _payload, _reading, write_atomic, write_session_file, _writing)
 from sessions_agreement import (
@@ -104,8 +105,10 @@ def run_register(root: Path, env: Mapping[str, str], now: datetime, note_text: s
     if spaces.spaces and not coordinator and not any(row.coordinator for row in mine_rows):
         name = (mine_rows[0].name if mine_rows else None) or _identity(root, env, caller, now)['name']
         where = space_of(spaces, name)
+        # A space lists names, so the command takes one; any but a bare word stays out of it (spec G4).
         print(f'Space: {where}.' if where else
-              f'No space lists {name}: with the user\'s OK, sessions.py space move "{name}" <space>.' if name else
+              f'No space lists "{" ".join(name.split())}".\nWith the user\'s OK: sessions.py space move '
+              f'{command_word(name, "<its name>")} <space>' if name else
               'No space: this session has no name yet; ask the user to /rename it.')
     return 0
 

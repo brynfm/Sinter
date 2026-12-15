@@ -249,16 +249,16 @@ def name_ships(root, name):
     put_file(root, SID_B, 'Craft.', status=status('hull'), pid=101, procStart=str(START + 101), name=name)
 
 
-def test_park_texts_quote_a_name_with_a_space(tmp_path, capsys):
-    # j55 final F1: the command each text hands out must parse.
+def test_park_texts_name_a_name_with_a_space_by_its_id(tmp_path, capsys):
+    # j55 final F1: the command each text hands out must parse; spec G4: never a quoted name, the id's start instead.
     setting(tmp_path)
     name_ships(tmp_path, 'sinter tests')
     capsys.readouterr()
     assert park(tmp_path, 'sinter tests', REASON) == 0
-    assert out_of(capsys)[-1].endswith("until `park 'sinter tests' --off`.")
+    assert out_of(capsys)[-1].endswith(f'until `park {SID_B[:8]} --off`.')
     with pytest.raises(sessions.Refusal) as refused:
         sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'sinter tests', 1, 'j3', state_of=alive)
-    assert str(refused.value) == f"sinter tests is parked ({REASON}): `park 'sinter tests' --off` first, on the user's word."
+    assert str(refused.value) == f"sinter tests is parked ({REASON}): `park {SID_B[:8]} --off` first, on the user's word."
 
 
 def test_unpark_drops_the_release_so_the_session_is_ready_again(tmp_path, capsys):

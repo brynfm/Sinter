@@ -15,7 +15,7 @@ from collections.abc import Callable, Mapping, Sequence
 
 import sessions_notes_store as notes_store
 import sessions_store as store
-from sessions_base import JOB_HANDLE, LINE_MAX, Refusal
+from sessions_base import command_word, JOB_HANDLE, LINE_MAX, Refusal
 
 BY = 'session'  # history's `by`: a session's own command
 REPLACES_WORK_ONLY = ('--replaces folds old jobs under new work: a note (--note, --into, Note:, Into jN:) folds '
@@ -159,9 +159,9 @@ def _why_not(found: sqlite3.Row | None, number: int, made: sqlite3.Row, held: Ma
         return f"it holds folded jobs ({', '.join(f'j{job}' for job in holds)}): a job holding folds never folds"
     if made['id'] in held:
         return f"j{made['id']} is folded under j{held[made['id']]}: a folded job holds no folds"
-    if found['owner'] != made['owner']:
+    if found['owner'] != made['owner']:  # spec G4: `--owner` takes a bare name, else the full id (no pool here)
         return (f"j{number} belongs to {names(found['owner_id'])}: move it first "
-                f"(job j{number} --owner {names(made['owner_id'])})")
+                f"(job j{number} --owner {command_word(names(made['owner_id']), made['owner_id'])})")
     if found['current']:  # every caller, the owner too: job new's flow sets the old current aside before it folds
         return CURRENT_NEVER_FOLDS
     if found['owner'] == caller:

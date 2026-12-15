@@ -36,6 +36,7 @@ from sessions_background import is_working
 from sessions_directory import (build_directory, Caller, _coordinator_instructions, Directory, Dormant,
     find_caller, _holder_name, outside_stand_ins, _owner_name, Row)
 from sessions_listing import _columns, former_names
+from sessions_harness import session_word
 from sessions_resolve import resolve_session
 from sessions_merge_proof import BOARD_ORPHANS, board_orphans
 from sessions_merge_suggest import brief_line as merge_brief_line
@@ -228,8 +229,9 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
         by_id = {row.session_id: row for row in [*directory.running, *outside_stand_ins(directory)]}  # B3a-M4, Pi D7
         for session_id, idle in place_holders(coordinator, directory, holder, caller, now, env, files,
                                                   works).items():
-            name = by_id[session_id].name or by_id[session_id].short_id
-            lines.append(f'{name} cleared and idle {idle} min, holding a place: grant {name} --count 0 frees it')
+            holder_row = by_id[session_id]  # spec G4: name in prose above; the command a bare name, else its id key
+            lines += [f'{holder_row.name or holder_row.short_id} cleared and idle {idle} min, holding a place; this '
+                      f'frees it:', f'  grant {session_word(holder_row.name, session_id, directory, files)} --count 0']
     for row in rows:  # j161: no work, idle long enough: its tab can go (one click in the views, Part 3)
         record = row.record
         if record is not None and record.status_updated_at is not None and can_close(

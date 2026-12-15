@@ -97,9 +97,9 @@ def test_did_not_start_is_top_level_never_nested(tmp_path):
     registered_crew(tmp_path)
     open_child(tmp_path, SID_D, SID_A, 'scout', stamp=STALE)  # no register in OPEN_START_MINUTES
     lines = board(tmp_path).splitlines()
-    scout = at(lines, 'scout: did not start')  # top level: no indent
+    scout = at(lines, '"scout": did not start')  # top level: no indent
     assert not lines[scout - 1].startswith('guns (')
-    assert 'sessions.py forget scout' in lines[scout]
+    assert lines[scout + 1] == f'  sessions.py forget {SID_D} clears it'  # spec G4: whole id, its own line
     data = board_json(tmp_path)
     entry = next(item for item in data['notRunning'] if item['id'] == SID_D)
     assert entry['name'] == 'scout' and entry['opened'] == 'did not start' and entry['parent'] == SID_A

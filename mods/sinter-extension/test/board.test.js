@@ -345,7 +345,7 @@ test('reopenAllowed: only a session the latest board lists as not running, and n
 test('reopenAllowed: a session whose conversation file is gone is refused with the recover-prompt way out (j157)', () => {
   const lost = { board: { sessions: [], notRunning: [{ id: GUNS, name: 'weapons', transcriptGone: true }] } }
   assert.deepEqual(reopenAllowed(lost, GUNS, []),
-    { ok: false, why: 'Its conversation file is gone: sessions.py recover-prompt "weapons" rebuilds a starting prompt, or forget it.' })
+    { ok: false, why: `Its conversation file is gone: sessions.py recover-prompt ${GUNS} rebuilds a starting prompt, or forget it.` })
   const unnamed = { board: { notRunning: [{ id: GUNS, name: null, transcriptGone: true }] } }
   assert.equal(reopenAllowed(unnamed, GUNS, []).ok, false)
   const kept = { board: { notRunning: [{ id: GUNS, name: 'weapons', transcriptGone: false }] } }
@@ -524,11 +524,28 @@ test('openAllTargets: board sessions with a tab here, coordinator first, closed 
   assert.deepEqual(openAllTargets(null, labels, null), [])
 })
 
+// Spec G4: a session titled like a shell command never rides inside a printed command; an odd id gives a placeholder.
+const INJECTED_NAMES = ['x" & calc & "', '$(calc)', '`calc`', 'calc' + String.fromCharCode(10) + '$(calc)',
+  'x' + String.fromCharCode(0x2018) + '; calc; ' + String.fromCharCode(0x2019)]
+const fragmentsOf = name => name.split(String.fromCharCode(10)).join(' ').split(' ').filter(piece => piece && piece !== '"')
+test('reopenAllowed: its commands name a lost or unstarted session by its id, never by its name', () => {
+  for (const name of INJECTED_NAMES) {
+    const lost = reopenAllowed({ board: { sessions: [], notRunning: [{ id: GUNS, name, transcriptGone: true }] } }, GUNS, []).why
+    const unstarted = reopenAllowed({ board: { sessions: [], notRunning: [{ id: GUNS, name, opened: 'did not start' }] } }, GUNS, []).why
+    assert.ok(lost.includes(`sessions.py recover-prompt ${GUNS} `), lost)
+    assert.ok(unstarted.includes(`sessions.py forget ${GUNS} `), unstarted)
+    for (const text of [lost, unstarted]) for (const piece of fragmentsOf(name)) assert.ok(!text.includes(piece), `${piece} in ${text}`)
+  }
+  const odd = 'x;calc'
+  assert.ok(reopenAllowed({ board: { notRunning: [{ id: odd, name: 'w', transcriptGone: true }] } }, odd, []).why
+    .includes('sessions.py recover-prompt <its id> '))
+})
+
 // j404 Task 4 review I1: an opened session that did not start has no conversation to open: never reopened, never opened.
 test('reopenAllowed refuses a did-not-start entry', () => {
   const unstarted = { board: { sessions: [], notRunning: [{ id: GUNS, name: 'weapons', open: 0, doing: null, parent: CO, opened: 'did not start' }] } }
   assert.deepEqual(reopenAllowed(unstarted, GUNS, []),
-    { ok: false, why: 'weapons did not start: nothing to reopen; sessions.py forget "weapons" clears it.' })
+    { ok: false, why: `It did not start: nothing to reopen; sessions.py forget ${GUNS} clears it.` })
   const started = { board: { sessions: [], notRunning: [{ id: GUNS, name: 'weapons', open: 0, doing: null, parent: CO, opened: 'running' }] } }
   assert.deepEqual(reopenAllowed(started, GUNS, []), { ok: true, name: 'weapons' })
 })

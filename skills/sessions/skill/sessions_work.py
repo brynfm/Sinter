@@ -37,6 +37,7 @@ from sessions_coordination import (
     _queue_data, queued_for, _save_coordinator, say_unavailable)
 from sessions_directory import (build_directory, Caller, Directory, _holder_name, _mine, _owner_name,
                                 _session_caller)
+from sessions_harness import session_word
 from sessions_resolve import resolve_session
 from sessions_project_commands import (
     _after_targets, _job_links, _link_facts, _link_tags, _link_words, _linked_line, _project_named)
@@ -108,7 +109,8 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
         number = _queued_handle(drop)
         target = next((item for item in items if item.id == number), None)
         if target is None:
-            raise Refusal(f'{who.name} has no queued j{number}: queue {who.name} lists what it has.')
+            raise Refusal(f'{who.name} has no queued j{number}. What it has:\n'  # spec G4: name prose, command apart
+                          f'  sessions.py queue {session_word(who.name, who.session_id, directory, files)}')
         if target.external is not None:  # j58 R28: one drop path for outside work
             raise Refusal(f'j{number} is outside work: sessions.py external drop j{number} drops it.')
         with _writing(caller.root) as conn:  # D4: a command's drop closes it, after-target or not

@@ -21,6 +21,7 @@ from sessions_directory import build_directory, Directory, find_caller, _identit
 from sessions_resolve import resolve_session, UnknownSession
 from sessions_state import OLD_STATE_NAME, state_dir
 from sessions_handover import _write_own
+from sessions_harness import _pool_ids, short_id
 from sessions_opened_store import brief_ids, drop_briefs, forget_unstarted
 
 NAMES_FREE = 'names {names} are free again'  # forget of a merge target: its retired names (spec M7, R10)
@@ -245,12 +246,16 @@ def run_recover_prompt(root: Path, env: Mapping[str, str], now: datetime, sessio
     if theirs is None:
         raise Refusal(f'{who.name} has no file in this project to recover.')
     present = any(find_transcript(root, sid) is not None for sid in (theirs.session_id, *theirs.former_ids))
-    head = (f'{who.name}: its transcript exists, so resuming it (/resume) may be better than this prompt.' if present
-            else f'{who.name} ({theirs.session_id[:8]}): its transcript is gone. Paste the prompt below into a new '
-                 'session in this project.')
+    # The name is prose only: the prompt is pasted into a chat that runs its commands, so they carry the id key.
+    name = ' '.join(who.name.split())
+    key = short_id(who.session_id, _pool_ids(directory, files))
+    # quoted: a title shaped like the prompt's own `Run python ...` line must not open the output as one
+    head = (f'"{name}": its transcript exists, so resuming it (/resume) may be better than this prompt.' if present
+            else f'"{name}" ({key}): its transcript is gone. Paste the prompt below into a new session in this '
+                 'project.')
     state = 'closed' if present else 'lost'
-    print('\n'.join([head, '', f'You take over the session "{who.name}", whose conversation is {state}. In order:',
-                     f'Run python "{_script_path(root)}" adopt "{who.name}" (the user agreed by pasting this).',
+    print('\n'.join([head, '', f'You take over the session "{name}", whose conversation is {state}. In order:',
+                     f'Run python "{_script_path(root)}" adopt {key} (the user agreed by pasting this).',
                      *rebuild_steps(root, theirs)]))
     return 0
 

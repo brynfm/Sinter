@@ -14,8 +14,9 @@ from pathlib import Path
 
 import sessions_notes_store as notes_store  # beside this script: schema 21's rows (j478)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from sessions_base import (_clock, NOTE_PREVIEW, NOTES_CLOSED_DAYS, NOTES_READ_SHOWN, process_state, Refusal,
-                           REFUSED_SHOWN_HOURS, _stamp, State)
+from sessions_harness import _pool_ids, short_id
+from sessions_base import (_clock, command_word, NOTE_PREVIEW, NOTES_CLOSED_DAYS, NOTES_READ_SHOWN, _one_line,
+                           process_state, Refusal, REFUSED_SHOWN_HOURS, _stamp, State)
 from sessions_files import load_session_files, _own_key, _reading, SessionFile, _writing
 from sessions_directory import build_directory, Caller, Directory, _mine, _owner_name, _session_caller
 from sessions_resolve import resolve_session
@@ -194,15 +195,18 @@ def closed_note_needs(project: Path, directory: Directory, files: Mapping[str, S
     own row is skipped: no session reads notes for it (ledger M-T7-1)."""
     before = _stamp(now - timedelta(days=NOTES_CLOSED_DAYS))
     closed = {entry.session_id: entry for entry in (*directory.dormant, *directory.old)}
+    pool = _pool_ids(directory, files)
     needs: list[dict[str, str]] = []
     for session_id, found in unread_by_session(project, directory, files).items():
         entry = closed.get(session_id)
         if entry is None or entry.coordinator or session_id in directory.aliases or not any(row['created_at'] <= before for row in found):
             continue
-        name = entry.name or entry.short_id
+        name = _one_line(entry.name or '') or entry.short_id  # prose: one line above its command
+        word = command_word(entry.name, short_id(session_id, pool), pool)  # spec G4: bare name, else id key
         handles = ','.join(f"n{row['id']}" for row in found)
-        needs.append({'sig': f'notes:{session_id}:{handles}',
-                      'text': f'notes: {name} (closed) {len(found)} unread: sessions.py notes --for {name}'})
+        needs.append({'sig': f'notes:{session_id}:{handles}',  # the name prose; the command on its own line
+                      'text': f'notes: {name} (closed) {len(found)} unread; the coordinator reads them:\n'
+                              f'  sessions.py notes --for {word}'})
     return needs
 
 

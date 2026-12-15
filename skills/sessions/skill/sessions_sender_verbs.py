@@ -124,7 +124,7 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('triage',): {'words': FREE, 'why': FREE}, ('close-ask',): _SESSION, ('seen',): _SESSION,
     ('batch',): {'plan': FREE, 'task': HANDLE, 'range': HANDLE, 'repo': FREE},
     ('land',): {'plan': FREE, 'item': HANDLE, 'pairs': FREE, 'given_up': HANDLE, 'branch': FREE, 'commit': SHA,
-                'ok': _shape(r'd[0-9]{1,9}')},
+                'ok': _shape(r'd[0-9]{1,9}'), 'tests': CHOICE},
     ('push-main',): {'protected_ok': _shape(r'd[0-9]{1,9}')},  # the coordinator's decided id (j554)
     ('project',): {'words': FREE, 'name': FREE, 'due': STAMP, 'why': FREE, 'start': STAMP, 'lead': HANDLE,
                    'docs': FREE, 'note': FREE, 'rank': NUMBER},
@@ -136,6 +136,7 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('reach',): {'to': FREE},
     ('merge',): {'sources': HANDLE, 'name': FREE, 'note': FREE, 'space': FREE, 'plan': HANDLE},
     ('adopt',): _SESSION, ('forget',): _SESSION, ('recover-prompt',): _SESSION,
+    ('resume',): {'target': HANDLE, 'shell': CHOICE},
     ('space', 'add'): {'name': FREE, 'purpose': FREE, 'members': HANDLE, 'folders': FREE},
     ('space', 'change'): {'name': FREE, 'rename': FREE, 'purpose': FREE, 'members': HANDLE, 'folders': FREE},
     ('space', 'move'): {'session': HANDLE, 'target': FREE}, ('space', 'remove'): {'name': FREE},

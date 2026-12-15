@@ -23,7 +23,8 @@ import shlex
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Mapping
+from types import MappingProxyType
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
@@ -31,7 +32,7 @@ from uuid import uuid4
 
 import sessions_opened_store as opened
 import sessions_store as store
-from sessions_base import board_page, NOT_SET_UP, process_state, read_text_file, Refusal, _stamp, State
+from sessions_base import board_page, command_word, NOT_SET_UP, process_state, read_text_file, Refusal, _stamp, State
 from sessions_directory import build_directory, Caller, find_caller, _mine
 from sessions_files import _reading, _writing, load_session_files, write_atomic
 from sessions_launch import (brief_copy, child_env, env_delta, launch_argv, manual_steps, model_allowed, MODEL_RULE)
@@ -219,9 +220,9 @@ def _refused(why: str) -> tuple[int, str]:
 
 
 def _checked(name: str, brief_file: Path, model: str, running: Mapping[str, str | None],
-             closed: Collection[str] = ()) -> tuple[str, str]:
+             closed: Mapping[str, str] = MappingProxyType({})) -> tuple[str, str]:
     """The brief's text, or why open refuses (then the text is ''). `closed`: the project's closed, not forgotten
-    sessions' names (j427: a second row of the name would show beside the closed one)."""
+    sessions' names -> their ids (j427: a second row of the name would show beside the closed one)."""
     if not name:
         return '', 'the session needs a name (--name).'
     try:
@@ -234,8 +235,10 @@ def _checked(name: str, brief_file: Path, model: str, running: Mapping[str, str 
         return '', f'model {model!r} is outside the model rule ({MODEL_RULE}).'
     if any((held or '').strip().casefold() == name.casefold() for held in running.values()):
         return '', f'a running session is called {name}: pick another name.'
-    if any(held.strip().casefold() == name.casefold() for held in closed):
-        return '', f'{name} is a closed session: reopen it from the board, or sessions.py forget {name} first.'
+    twin = next((session_id for held, session_id in closed.items() if held.strip().casefold() == name.casefold()), None)
+    if twin is not None:  # spec G4: name prose; the command apart, a bare name, else the full id (no pools here)
+        return '', (f'{name} is a closed session: reopen it from the board, or free the name first:\n'
+                    f'  sessions.py forget {command_word(name, twin)}')
     return brief, ''
 
 
@@ -249,7 +252,8 @@ def _opened_text(name: str, uuid: str, route: str, copy: Path, caller_key: int |
 def open_session(project: Path, name: str, brief_file: Path, model: str, caller_key: int | None, runner: Runner,
                  dry_run: bool, *, env: Mapping[str, str] | None = None,
                  running: Mapping[str, str | None] | None = None, now: datetime | None = None,
-                 python: str = sys.executable, unsure: bool = False, closed: Collection[str] = ()) -> tuple[int, str]:
+                 python: str = sys.executable, unsure: bool = False,
+                 closed: Mapping[str, str] = MappingProxyType({})) -> tuple[int, str]:
     """Opens session `name` in `project` with `brief_file` on `model`, its row's parent `caller_key`: (exit code, text
     to print). `running`: the project's running conversation ids -> their names; `unsure`: some session records
     unread, so every running opened session's name stays held (review M3); `closed`: closed sessions' names, refused
@@ -301,8 +305,8 @@ def _spawn(project: Path, name: str, uuid: str, key: int, caller_key: int | None
         return 0, _opened_text(name, uuid, 'vscode', copy, caller_key)
     if answer == DID_NOT_START:
         return 1, (f'{name} did not start: VS Code took the request ({uuid}) but its terminal never said it started; '
-                   f'nothing else opened. Once {opened.OPEN_START_MINUTES} minutes pass with no register, '
-                   f'`sessions.py forget {name}` frees the name.')
+                   f'nothing else opened. Once {opened.OPEN_START_MINUTES} minutes pass with no register, this frees '
+                   f'the name:\n  sessions.py forget {command_word(name, uuid)}')  # whole id: no pool here
     if answer != FAILED:
         answer = runner.console(argv, project, child_env(env))
     if answer == STARTED:
@@ -346,6 +350,7 @@ def run_open(root: Path, env: Mapping[str, str], now: datetime, name: str, brief
     code, text = open_session(caller.root, name, Path(brief_file), model, _caller_key(caller),
                               SystemRunner(env=env) if runner is None else runner, dry_run, env=env, running=running,
                               now=now, unsure=directory.unreadable > 0,
-                              closed=[entry.name for entry in (*directory.dormant, *directory.old) if entry.name])
+                              closed={entry.name: entry.session_id for entry in (*directory.dormant, *directory.old)
+                                      if entry.name})
     print(text)
     return code

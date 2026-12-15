@@ -226,7 +226,8 @@ def closed_scout(root):
     put_file(root, SID_D, 'Scout.')
 
 
-CLOSED_REFUSAL = 'open: refused: scout is a closed session: reopen it from the board, or sessions.py forget scout first.'
+CLOSED_REFUSAL = ('open: refused: scout is a closed session: reopen it from the board, or free the name first:\n'
+                  '  sessions.py forget scout')
 
 
 @pytest.mark.parametrize('dry_run', [False, True])

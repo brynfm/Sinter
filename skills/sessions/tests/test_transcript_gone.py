@@ -121,9 +121,11 @@ def test_check_fails_once_per_lost_session_naming_the_recovery_command(tmp_path,
     put_file(tmp_path, SID_C, 'Maps.', folder=folder, name='maps')
     capsys.readouterr()
     assert sessions.run_check(tmp_path, env) == 1
-    lines = [line for line in capsys.readouterr().out.splitlines() if 'transcript' in line and 'gone' in line]
+    out = capsys.readouterr().out
+    lines = [line for line in out.splitlines() if 'transcript' in line and 'gone' in line]
     assert len(lines) == 1
-    assert lines[0].startswith('FAIL  ') and 'weapons' in lines[0] and 'recover-prompt "weapons"' in lines[0]
+    assert lines[0] == f'FAIL  closed session "weapons" ({SID_E[:8]}): its transcript is gone.'
+    assert f'      recover it in a new session: sessions.py recover-prompt {SID_E[:8]}; ' in out
 
 
 def test_check_names_the_forget_way_out_beside_the_recovery_command(tmp_path, monkeypatch, capsys):
@@ -131,8 +133,8 @@ def test_check_names_the_forget_way_out_beside_the_recovery_command(tmp_path, mo
     put_file(tmp_path, SID_E, 'Weapons.', folder=folder, name='weapons')
     capsys.readouterr()
     sessions.run_check(tmp_path, env)
-    line = next(line for line in capsys.readouterr().out.splitlines() if 'transcript' in line and 'gone' in line)
-    assert "or, closed by choice, sessions.py forget \"weapons\" on the user's word" in line
+    line = next(line for line in capsys.readouterr().out.splitlines() if 'recover-prompt' in line)
+    assert f"or, closed by choice, sessions.py forget {SID_E[:8]} on the user's word" in line
 
 
 def test_check_over_three_lost_sessions_fails_with_one_summary_line(tmp_path, monkeypatch, capsys):
@@ -141,11 +143,13 @@ def test_check_over_three_lost_sessions_fails_with_one_summary_line(tmp_path, mo
         put_file(tmp_path, sid, name.title() + '.', folder=folder, name=name)
     capsys.readouterr()
     assert sessions.run_check(tmp_path, env) == 1
-    lines = [line for line in capsys.readouterr().out.splitlines() if 'lost their transcript' in line]
+    out = capsys.readouterr().out
+    lines = [line for line in out.splitlines() if 'lost their transcript' in line]
     assert len(lines) == 1
     assert lines[0].startswith('FAIL  ')
-    assert '4 closed sessions lost their transcript: alpha, bravo, charlie (+1 more; the listing names them)' in lines[0]
-    assert "or, closed by choice, sessions.py forget \"<name>\" on the user's word" in lines[0]
+    shown = ', '.join(f'"{name}" ({LOST_IDS[name][:8]})' for name in ('alpha', 'bravo', 'charlie'))
+    assert f'4 closed sessions lost their transcript: {shown} (+1 more; the listing names them' in lines[0]
+    assert "or, closed by choice, sessions.py forget <id> on the user's word" in out
 
 
 def test_check_passes_when_every_closed_session_keeps_its_transcript(tmp_path, monkeypatch, capsys):
@@ -206,7 +210,7 @@ def test_recover_prompt_names_the_adopt_command_and_each_rebuild_step(tmp_path, 
     assert recover(tmp_path) == 0
     out = capsys.readouterr().out
     script = sessions._script_path(tmp_path)
-    assert out.index(f'python "{script}" adopt "weapons"') < out.index('jobs')
+    assert out.index(f'python "{script}" adopt {SID_E[:8]} ') < out.index('jobs')
     for step in ('jobs', 'backlog', '"attachments task 6"', 'task 7', note.as_posix(), 'MEMORY.md',
                  'Read only the files', 'confidentiality', 'coordinator in three lines', 'go'):
         assert step in out, step
@@ -282,7 +286,7 @@ def test_recover_prompt_runs_from_the_command_line(tmp_path, capsys):
     setting(tmp_path)
     capsys.readouterr()
     assert sessions.main(['recover-prompt', 'weapons'], {'CLAUDE_CONFIG_DIR': str(tmp_path)}, NOW) == 0
-    assert 'adopt "weapons"' in capsys.readouterr().out
+    assert f'adopt {SID_E[:8]} ' in capsys.readouterr().out
 
 
 def test_adopt_prints_the_rebuild_steps(tmp_path, capsys):

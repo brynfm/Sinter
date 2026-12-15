@@ -21,11 +21,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from sessions_base import (AGREEMENT, config_root, DATABASE, FILES_DIR, find_transcript, OPENED_FILE, process_state,
-                           read_title, Refusal, REOPEN_FILE, SEEN_FILE, _stamp)
+from sessions_base import (AGREEMENT, command_word, config_root, DATABASE, FILES_DIR, find_transcript, _one_line,
+                           OPENED_FILE, process_state, read_title, Refusal, REOPEN_FILE, SEEN_FILE, _stamp)
 from sessions_files import _claim, _reading, _writing, write_atomic
 from sessions_coordination import agreement_lock
-from sessions_directory import build_directory, Caller, _session_caller
+from sessions_directory import build_directory, Caller, Directory, _session_caller
+from sessions_harness import short_id
 from sessions_merge import _counts, MergePlan, plan_merge, _record_names
 from sessions_merge_files import FileChange, not_tracked, not_tracked_lines
 from sessions_merge_fold import fold_source
@@ -40,6 +41,9 @@ NOTHING_LEFT = 'no file left to write'
 CHANGED = 'not written, changed since the plan: {path}'
 NOT_WRITTEN = 'not written: {path} ({error})'
 RERUN = 'run the dry run again for the files left before /rename, then apply its plan: {command}'
+SOURCE_WORD = '<its id>'  # an already merged source no record holds an id of: named in ALREADY above
+SPACE_WORD = '<space>'  # `--space` that is no bare word (spaces have no id form): SPACE_NAMED says it apart
+SPACE_NAMED = '  <space> stands for the space {space}'
 MANIFEST_FAILED = 'manifest.json not updated ({error}): its post hashes are missing; undo goes by its planned ones'
 PROMPT = 'first prompt, for a fresh window named {new}:'
 RENAME = '/rename {new}'
@@ -94,7 +98,7 @@ def apply_merge(root: Path, env: Mapping[str, str], now: datetime, args: argpars
     _quietly(lambda: _drop_dashboard(caller.root, _merged_ids(caller.root, plan.target_id)))
     lines += problems or ([NOTHING_LEFT] if rerun and not written else [])
     if any(not line.startswith('manifest') for line in problems):
-        lines.append(RERUN.format(command=_dry_run(facts.script, args)))
+        lines += _rerun_lines(facts.script, plan, args.space, directory)
     lines += [PROMPT.format(new=plan.new_name), *first_prompt(plan, facts)]
     transcript = find_transcript(config_root(env), caller.session_id)
     if (read_title(transcript, caller.session_id) if transcript else None) != plan.new_name:
@@ -143,9 +147,7 @@ def _record_snapshot(plan: MergePlan) -> _Snapshot:
     """Re-run (Rev 2.1): no database copy; pre-images of the files still to write into the folder of the target's
     merge record holding the already merged sources' ids, each `--from` resolved as the planner does (a name or an id
     start alike: review m6)."""
-    with _reading(plan.caller.root) as conn:
-        records = [record for record in store.merge_records(conn) if record.target == plan.target_id] \
-            if conn is not None else []
+    records = _target_records(plan)
     ids = {sid for text in plan.already_merged for sid in _record_names(records, text, {}).ids}
     found = next((record for record in reversed(records) if any(
         sid in ids for source in record.sources for sid in source.get('ids') or ())),
@@ -156,6 +158,13 @@ def _record_snapshot(plan: MergePlan) -> _Snapshot:
     if plan.files.changes:
         _save_preimages(plan.caller.root, plan.files.changes, folder)
     return _Snapshot(database, folder, ())
+
+
+def _target_records(plan: MergePlan) -> list[store.MergeRecord]:
+    """The target's merge records, oldest first."""
+    with _reading(plan.caller.root) as conn:
+        return [record for record in store.merge_records(conn) if record.target == plan.target_id] \
+            if conn is not None else []
 
 
 def _save_preimages(root: Path, changes: list[FileChange], folder: Path) -> None:
@@ -384,14 +393,22 @@ def _drop_dashboard(root: Path, ids: set[str]) -> None:
 
 # -- the closing text (spec M1 6, M9) -------------------------------------------------------------------------------
 
-def _quoted(text: str) -> str:
-    return f'"{text}"' if not text or any(char.isspace() or char in '"\'' for char in text) else text
-
-
-def _dry_run(script: str, args: argparse.Namespace) -> str:
-    words = [f'--from {_quoted(name)}' for name in args.sources]
-    words += [f'--space {_quoted(args.space)}'] if args.space else []
-    return f'python "{script}" merge ' + ' '.join(words)
+def _rerun_lines(script: str, plan: MergePlan, space: str | None, directory: Directory) -> list[str]:
+    """RERUN, then SPACE_NAMED for a `--space` no bare word (spec G4: no name as free text in a command). A source:
+    its name when one bare word the re-run reads as retired, else its pool-aware id key (`_retired` reads both)."""
+    retired = {name.casefold() for name in plan.names}
+    if plan.sources:
+        sources = [(source.who.name if source.who.name.casefold() in retired else None, source.who.session_id)
+                   for source in plan.sources]
+    else:
+        records = _target_records(plan)
+        sources = [(text, next(iter(_record_names(records, text, {}).ids), '')) for text in plan.already_merged]
+    pool = [*directory.merged.ids, *(sid for _, sid in sources if sid)]
+    words = [f'--from {command_word(name, short_id(sid, pool) if sid else SOURCE_WORD, pool)}'
+             for name, sid in sources]
+    words += [f'--space {command_word(space, SPACE_WORD)}'] if space else []
+    named = [SPACE_NAMED.format(space=_one_line(space))] if space and command_word(space, SPACE_WORD) != space else []
+    return [RERUN.format(command=f'python "{script}" merge ' + ' '.join(words)), *named]
 
 
 def _undo(root: Path, snapshot: _Snapshot) -> list[str]:

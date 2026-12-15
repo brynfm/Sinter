@@ -24,8 +24,8 @@ LONG = CLOSED_LONG_DAYS + 5  # days since the closed owner's last activity: past
 
 
 def refusal(name, number):
-    return (f'{name} is open or was active within {CLOSED_LONG_DAYS} days: tell the owner instead: sessions.py queue '
-            f'{name} --note "<what and why>", or flag it: sessions.py job j{number} --to-triage --why "<line>".')
+    return (f'{name} is open or was active within {CLOSED_LONG_DAYS} days. Tell the owner instead, or flag it:\n'
+            f'  sessions.py queue {name} --note "<what and why>"\n  sessions.py job j{number} --to-triage --why "<line>"')
 
 
 def closed_owner(root, days=LONG, sid=SID_D, name='UI'):
@@ -134,8 +134,8 @@ def test_for_owner_refused_for_started_current_or_set_aside_job(tmp_path):
         with pytest.raises(sessions.Refusal) as refused:
             drop(tmp_path, number)
         assert str(refused.value) == (
-            f'j{number} {why}: only its owner acts on it: tell the owner instead: sessions.py queue UI --note '
-            f'"<what and why>", or flag it: sessions.py job j{number} --to-triage --why "<line>".')
+            f'j{number} {why}: only its owner acts on it. Tell the owner instead, or flag it:\n  sessions.py queue UI '
+            f'--note "<what and why>"\n  sessions.py job j{number} --to-triage --why "<line>"')
     assert database(tmp_path) == before
 
 
@@ -240,8 +240,8 @@ def test_for_owner_retitle_writes_prefixed_history(tmp_path, capsys):
     assert row(tmp_path, number)['title'] == 'Dock lamps'
     assert history(tmp_path, number)[-1] == ('intake', 'session', 'coordinator: retitled from "Dock lights"')
     assert notices(tmp_path) == [('notice', f'coordinator: retitled j{number} "Dock lights" to "Dock lamps": a clearer '
-                                            f'name. Undo: sessions.py job j{number} --for-owner --title "Dock lights" '
-                                            '--why "<line>".')]
+                                            f'name. Undo: sessions.py job j{number} --for-owner --title <the old title '
+                                            'above> --why "<line>".')]
     assert capsys.readouterr().out.splitlines()[0] == f'j{number} is called Dock lamps (was Dock lights) for UI.'
     assert job(tmp_path, [f'j{number}'], for_owner=True, title='Dock lights', why='undo') == 0
     assert row(tmp_path, number)['title'] == 'Dock lights'
