@@ -946,6 +946,40 @@ def test_a_slow_role_lookup_is_skipped_at_the_deadline(tmp_path):
     assert elapsed < start_bound(), elapsed
 
 
+EXE_SEARCH = 'NoDefaultCurrentDirectoryInExePath'  # Windows: set, an exe in the current folder never runs as git
+
+
+def test_the_role_lookup_starts_git_with_no_exe_search_in_the_current_folder(tmp_path):
+    """F-M2: the hook starts git on every Claude start; as every other entry script it sets EXE_SEARCH first, never
+    resting on Claude Code's own env (a git.exe planted in the project would run)."""
+    _, hooks, env, repo = role_scene(tmp_path)
+    env = {name: value for name, value in env.items() if name.casefold() != EXE_SEARCH.casefold()}
+    seen = []
+
+    def patch(module):
+        real = module.role_lines
+
+        def spy(cwd, session, environment):
+            seen.append(os.environ.get(EXE_SEARCH))
+            return real(cwd, session, environment)
+        module.role_lines = spy
+    done = run_script(hooks / 'compact-handoff.py', role_payload('startup', repo), env=env, patch=patch)
+    assert done.returncode == 0 and seen == ['1']
+
+
+def test_a_failing_role_lookup_never_drops_the_path_line(tmp_path):
+    """F-M2: a failure in the role step itself (here role_line raising, as a thread that cannot start would) ->
+    the path line alone, never silence."""
+    _, hooks, env, repo = role_scene(tmp_path)
+
+    def patch(module):
+        def broken(cwd, session, environment):
+            raise RuntimeError("can't start new thread")
+        module.role_line = broken
+    done = run_script(hooks / 'compact-handoff.py', role_payload('startup', repo), env=env, patch=patch)
+    assert (done.returncode, done.stdout.decode('utf-8')) == (0, named(tmp_path) + '\n')
+
+
 def test_role_lines_open_the_db_through_db_uri(tmp_path, monkeypatch):
     """F-M1: the hook's read-only URI is role_identity.db_uri's (a UNC path, a share or a mapped drive, gets the empty
     authority SQLite needs), never a bare as_uri() SQLite refuses there."""

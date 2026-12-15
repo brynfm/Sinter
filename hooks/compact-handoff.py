@@ -131,8 +131,11 @@ def role_lines(cwd: str, session: str, env) -> str:
 
 
 def with_role(named: str, cwd: str, session: str, env) -> str:
-    """The path line, then the role lines when there are any."""
-    role = role_line(cwd, session, env)
+    """The path line, then the role lines when there are any. A failure in the role step -> the path line alone."""
+    try:
+        role = role_line(cwd, session, env)
+    except Exception:
+        role = ''
     return named + '\n' + role if role else named
 
 
@@ -415,6 +418,7 @@ def say(text: str) -> None:
 
 
 def main() -> int:
+    os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')  # Windows: a git.exe in the project never runs
     if os.environ.get('SINTER_USAGE_PROBE') == '1':  # a runner name (sessions_usage_probe sets it): no old-name fallback
         return 0  # j74: `sessions.py usage --fable`'s headless claude, no session of the user's: nothing to feed
     try:
