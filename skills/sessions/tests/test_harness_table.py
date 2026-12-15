@@ -289,8 +289,53 @@ def test_reader_imports_only_stdlib():
     assert not any(isinstance(node, ast.ImportFrom) and node.level for node in ast.walk(tree))
 
 
-@pytest.mark.parametrize('relative', ['skills/sessions/skill/role_identity.py', 'skills/sessions/skill/role_fence.py',
-                                      'skills/sessions/skill/privacy_hooks.py', 'hooks/compact-handoff.py'])
+IDENTITY_PATH_ROOTS = ('skills/sessions/skill/role_identity.py', 'skills/sessions/skill/role_fence.py',
+                       'skills/sessions/skill/privacy_hooks.py', 'hooks/compact-handoff.py')
+def _imported_modules(tree):
+    """Top-level names of absolute imports, and names a relative `from . import x` brings in."""
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names |= {alias.name.split('.')[0] for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            names |= {node.module.split('.')[0]} if node.module and not node.level else set()
+            names |= {alias.name for alias in node.names} if node.level and not node.module else set()
+    return names
+
+
+def _import_closure(roots, folder):
+    """Each root plus every folder/*.py it imports, recursively: what loading a root loads from the skill folder."""
+    found, waiting = set(), list(roots)
+    while waiting:
+        path = waiting.pop()
+        if path in found:
+            continue
+        found.add(path)
+        waiting += [folder / f'{name}.py' for name in _imported_modules(_module_tree(path))
+                    if (folder / f'{name}.py').is_file()]
+    return found
+
+
+IDENTITY_PATH_MODULES = sorted(path.relative_to(REPO).as_posix()
+                               for path in _import_closure([REPO / root for root in IDENTITY_PATH_ROOTS], SKILL))
+
+
+def test_import_closure_follows_skill_imports(tmp_path):
+    (tmp_path / 'root.py').write_text('import os' + chr(10) + 'import middle', encoding='utf-8')
+    (tmp_path / 'middle.py').write_text('from . import leaf', encoding='utf-8')
+    (tmp_path / 'leaf.py').write_text('import root', encoding='utf-8')
+    (tmp_path / 'unused.py').write_text('', encoding='utf-8')
+    found = _import_closure([tmp_path / 'root.py'], tmp_path)
+    assert found == {tmp_path / 'root.py', tmp_path / 'middle.py', tmp_path / 'leaf.py'}
+
+
+def test_identity_path_covers_what_the_roots_load():
+    """compact-handoff.py loads role_note_text; privacy_hooks loads privacy_scan, outside_hook_core and more."""
+    assert {'skills/sessions/skill/role_note_text.py', 'skills/sessions/skill/privacy_scan.py',
+            'skills/sessions/skill/outside_hook_core.py'} <= set(IDENTITY_PATH_MODULES)
+
+
+@pytest.mark.parametrize('relative', IDENTITY_PATH_MODULES)
 def test_identity_path_modules_do_not_import_the_table(relative):
     assert not _names_the_table(_module_tree(REPO / relative))
 
