@@ -40,7 +40,7 @@ const runOf = (part: Part, json: boolean): Ran => {
 const failedCycle = (why: string, number: number): Cycle =>
   ({ board: { exitCode: 1, stdout: JSON.stringify({ error: why }), stderr: '' }, line: { number }, failed: true })
 
-// `tick --json`'s run, or why it gave none, as a Cycle. `number`: the line reading's (live.lineReads at its start).
+// `tick --json`'s run, or why it gave none, as a Cycle. `number`: the line reading's (live.lineReads as the run returned).
 export const cycleOf = (ran: Ran | string, number: number): Cycle => {
   if (typeof ran === 'string') return failedCycle(ran, number)
   if (ran.exitCode !== 0) {
@@ -86,20 +86,21 @@ function tickOnce($: EngineInterface, pane: boolean): Promise<Ran | string> {
 // no `tick` here.
 async function tickTaken($: EngineInterface, tick: Tick, pane: boolean): Promise<Cycle | null> {
   tick.placeChanges = live.placeChanges
-  const number = ++live.lineReads
   const ran = await tickOnce($, pane)
   if (typeof ran !== 'string' && ran.exitCode === 2 && ran.stderr.includes(MISSING)) return null
-  const cycle = cycleOf(ran, number)
+  // Numbered as the run returns: its `here` part runs last, so a line run begun meanwhile read before it (review cut 1 F2).
+  const cycle = cycleOf(ran, ++live.lineReads)
   if (cycle.advance ? movesPlaces(advanceRead(cycle.advance).advance) : cycle.failed) live.placeChanges++
   return cycle
 }
 
-// The rollTheDay step's slot. --pane only for a coordinator whose pane is placed and not hidden (only it gets the part).
+// The rollTheDay step's slot. --pane only for a coordinator whose pane is placed and not hidden (only it gets the part);
+// that state unreadable: no --pane, the cycle goes on (review cut 1 F3).
 // The advance part acted on here, before any later step: its grants are in the database, so they go out whatever
 // becomes of the tick (a step failing, the tick given up, the role gone), and no later than the board read sent them.
 export async function runCycle($: EngineInterface, tick: Tick): Promise<number | undefined> {
   if (live.tickMissing) return rollTheDay($, tick)
-  const pane = live.dashboard !== null && (await paneWanted($))
+  const pane = live.dashboard !== null && (await paneWanted($).catch(() => false))
   const run = live.advanceChain.then(() => tickTaken($, tick, pane))
   live.advanceChain = run.catch(() => {})
   const cycle = await run

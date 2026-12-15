@@ -266,8 +266,9 @@ const applyRequests = async ($: EngineInterface) => {
 // Every ten seconds, in the coordinator session only: waiting side-bar requests are applied; a changed sessions
 // database or this project's Claude Code session file (busy/idle; changes.ts) starts the next tick, at once or
 // CHANGE_GAP_MS after the last began; a tick running five minutes is given up (its callback died) and another started.
-// No change is lost: a listing showing one is taken in only once a tick not yet begun is due (it reads the board after
-// the change); none while a tick runs, so the next beat compares with the older listing and sees the change again.
+// A listing showing a change is taken in only once a tick not yet begun is due (it reads the board after the change);
+// none while a tick runs, so the next beat compares with the older listing and sees the change again. That tick's board
+// read failing: the change is not seen again; the next regular tick (TICK_MS) reads it.
 const beat = async ($: EngineInterface) => {
   await applyRequests($).catch(error => note($, `requests failed: ${String(error).slice(0, 160)}`))
   const now = await $.clock.now()

@@ -28,7 +28,7 @@ export async function paneWanted($: EngineInterface) {
 }
 
 // A tick's reading of the line (cycle.ts): `here` and `pane` (`here --json`) as those runs would answer; missing: not
-// read. `number`: live.lineReads at the tick's start.
+// read. `number`: live.lineReads as the tick's run returned.
 export type LineReading = { number: number; here?: Ran; pane?: Ran }
 
 // The session's own line above its chat box (user 2026-10-15): `sessions.py here` prints it (job, clearance, next;

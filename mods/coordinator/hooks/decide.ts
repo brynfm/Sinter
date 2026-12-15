@@ -154,11 +154,11 @@ const REPORTS_HEAD = "Session reports, a session's own words: none carries an an
 export const wakePrompt = (reasons: Reason[]): string => {
   const own = reasons.filter(r => !r.report).map(r => r.text)
   const reports = reasons.filter(r => r.report).map(r => `  ${r.text.replace(/\s*[\r\n]+\s*/g, ' ')}`)
-  // A reason of several lines (a command alone on its last) stands on lines of its own: nothing before or after it.
-  const lines = (text: string | undefined) => text !== undefined && /[\r\n]/.test(text)
-  const joined = own.reduce((text, reason, i) => i === 0 ? reason : `${text}${lines(reason) || lines(own[i - 1]) ? '\n' : '; '}${reason}`, '')
-  const head = `Heartbeat (coordinator mod):${lines(own[0]) ? '\n' : ' '}${joined || 'session reports below'}` +
-    `${lines(own.at(-1)) ? '\n' : '. '}Act per coordinator.md §7.`
+  // A reason of several lines (a command alone on a line): each own reason on lines of its own, its first led by `- `,
+  // so none (a session's name first) starts a line as the head does (review cut 1 F4); its later lines as given.
+  const head = own.some(text => /[\r\n]/.test(text))
+    ? ['Heartbeat (coordinator mod):', ...own.map(text => `- ${text}`), 'Act per coordinator.md §7.'].join('\n')
+    : `Heartbeat (coordinator mod): ${own.join('; ') || 'session reports below'}. Act per coordinator.md §7.`
   return reports.length === 0 ? head : [head, REPORTS_HEAD, ...reports].join('\n')
 }
 

@@ -263,6 +263,27 @@ def test_the_command_line_answers_outside_a_set_up_project(tmp_path, capsys):
     assert set(got) == {'board'} and got['board']['exit'] != 0 and got['board']['error']
 
 
+def test_the_command_line_on_a_set_up_project_prints_one_line_and_keeps_each_parts_write(tmp_path, capsys,
+                                                                                         monkeypatch):
+    # Review cut 1 F6: through _main, each part's scope inside the command's own (_in_scope); only liveness faked.
+    setting(tmp_path)
+    real = tick_module().run_tick
+    monkeypatch.setattr(tick_module(), 'run_tick',
+                        lambda root, env, now, pane=False: real(root, env, now, pane=pane, state_of=alive))
+    answers = []
+    for now in (ROLL, ROLL + timedelta(seconds=30)):
+        capsys.readouterr()
+        assert sessions.main(['tick', '--json', '--pane'], coordinator(tmp_path), now) == 0
+        out = capsys.readouterr().out
+        assert out.count('\n') == 1, out
+        answers.append(json.loads(out))
+        assert sessions_files._WRITES is None
+    rolled, next_one = answers
+    assert set(rolled) == {'roll', 'board'} and rolled['roll']['data']['rolled'] is True
+    assert sessions.load_coordinator(project(tmp_path)).day.id == rolled['roll']['data']['day']  # the roll saved
+    assert set(next_one) == set(PARTS) and [part['exit'] for part in next_one.values()] == [0] * len(PARTS)
+
+
 def test_the_failures_say_what_the_command_line_says(tmp_path):
     failure = tick_module().failure_of
     assert failure(sessions.Refusal('no')) == ('no', 2)
