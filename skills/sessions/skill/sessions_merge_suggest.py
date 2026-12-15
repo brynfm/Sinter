@@ -13,10 +13,11 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from sessions_base import core_role_of, _parse_moment
+from sessions_base import command_word, core_role_of, _parse_moment
 from sessions_files import _reading
 from sessions_coordination import project_coordinator
 from sessions_directory import _session_caller
+from sessions_harness import short_id
 
 SUGGEST_WINDOW_DAYS = 14  # handovers counted over this many days, back from now
 SUGGEST_HANDOVERS = 5  # a pair with this many in the window, both ways together: a candidate
@@ -26,7 +27,7 @@ SUGGEST_SHOWN = 10  # lines printed; the rest as MORE
 PAIR = '{a} <-> {b}: handovers {ab} / {ba} in {window} d: {command}'
 IDLE = '{name}: idle {days} d{queued}: {command}'
 QUEUED = ', {count} job{s} queued'
-COMMAND = 'in {target}: merge --from {source}'  # merge runs in the target's window, sources by --from
+COMMAND = 'in {target}: merge --from {source}'  # target: prose; source: a session word (spec G4), never its name
 NO_PARTNER = 'merge into a related session or close'
 MORE = '+{count} more'
 NONE = 'No merge candidates.'
@@ -38,6 +39,7 @@ class _Party:
     """A live session that may be listed: never the coordinator, never a core role."""
     key: int
     name: str
+    session_id: str  # its conversation id: the command's key when the name is no bare word
     last: datetime | None = None  # its newest activity: status, start, handover sent or received, stage of its job
     queued: int = 0  # open jobs it owns
     traffic: int = 0  # handovers sent and received in the window, with anyone
@@ -68,7 +70,7 @@ def _parties(conn: store.Connection, holder: str | None) -> dict[int, _Party]:
     for row in conn.execute('SELECT id, conversation_id, name, updated_at, extra FROM sessions WHERE has_file = 1'):
         if row['conversation_id'] == holder or row['id'] in held or _core_role(row['name'], row['extra']):
             continue
-        parties[row['id']] = _Party(row['id'], row['name'] or row['conversation_id'][:8],
+        parties[row['id']] = _Party(row['id'], row['name'] or row['conversation_id'][:8], row['conversation_id'],
                                     updated=_parse_moment(row['updated_at']))
     return parties
 
@@ -129,6 +131,10 @@ def candidates(conn: store.Connection, now: datetime, holder: str | None) -> lis
         totals[(min(sender, receiver), max(sender, receiver))] += count
     pairs = sorted(((total, pair) for pair, total in totals.items() if total >= SUGGEST_HANDOVERS),
                    key=lambda item: (-item[0], *sorted(parties[key].name.casefold() for key in item[1])))
+    pool = [row[0] for row in conn.execute('SELECT conversation_id FROM sessions')]
+
+    def word(party: _Party) -> str:  # `--from`'s argument: bare name, else its id key
+        return command_word(party.name, short_id(party.session_id, pool))
     lines: list[str] = []
     paired: set[int] = set()
     for _, (one, other) in pairs:
@@ -136,7 +142,7 @@ def candidates(conn: store.Connection, now: datetime, holder: str | None) -> lis
         first, second = sorted((parties[one], parties[other]), key=lambda party: party.name.casefold())
         lines.append(PAIR.format(a=first.name, b=second.name, ab=sent[(first.key, second.key)],
                                  ba=sent[(second.key, first.key)], window=SUGGEST_WINDOW_DAYS,
-                                 command=COMMAND.format(target=target.name, source=source.name)))
+                                 command=COMMAND.format(target=target.name, source=word(source))))
         paired.update((one, other))
     idle = [(int((now - party.last).total_seconds() // 86400), party) for party in parties.values()
             if party.key not in paired and party.last is not None]
@@ -148,7 +154,7 @@ def candidates(conn: store.Connection, now: datetime, holder: str | None) -> lis
         partner = min(partners, key=lambda item: (-item[0], *_rank(item[1])))[1] if partners else None
         queued = QUEUED.format(count=party.queued, s='' if party.queued == 1 else 's') if party.queued else ''
         lines.append(IDLE.format(name=party.name, days=days, queued=queued, command=NO_PARTNER if partner is None
-                                 else COMMAND.format(target=partner.name, source=party.name)))
+                                 else COMMAND.format(target=partner.name, source=word(party))))
     return lines
 
 

@@ -20,8 +20,14 @@ from test_board import board, holding_setting
 from test_check import checked_session
 from test_ask_for import ask
 from test_ask_remote import DAY, GRANT, PIPE, QUESTION, STARTS, ask as own_ask, relay, switch
+from test_fold import new_job, own_job
 from test_for_owner import GUNS, TERRAIN, closed_owner, drop, job, made, notices, scene
+from test_merge_apply import apply as merge_apply, refuse_audio, two_files
+from test_merge_plan import NOTE, board as merge_board
+from test_merge_suggest import (database as suggest_database, done as suggest_done, handovers,
+                                lines as suggestion_lines, session as suggest_session, sid_of)
 from test_park import REASON, name_ships, park, setting as park_setting
+from test_printed_command_sources import COMMAND_START, unquoted
 from test_plan_advance import advance, plan, role, send, setting as plan_setting
 from test_notes_commands import TERRAIN, crewed, notes, put_note  # noqa: F401 (crewed: fixture)
 from test_open import board_folder, brief, opening, Runner
@@ -35,25 +41,22 @@ NEWLINE = chr(10)
 TITLES = ['x" & calc & "', '$(calc)', '`calc`', 'calc' + NEWLINE + '$(calc)', f'x{LEFT_QUOTE}; calc; {RIGHT_QUOTE}',
           "it's $(calc)"]
 JOB_TITLES = ['x" & calc & "', '$(calc) lights', '`calc` lamps', f'x{LEFT_QUOTE}; calc; {RIGHT_QUOTE}']
-COMMAND_FORMS = ('sessions.py', 'grant ', 'queue ', 'forget ', 'recover-prompt ', 'space move ', 'park ', 'notes --for',
-                 'ask --for', 'adopt ', '--title')
-SPAN_END = re.compile(r'`|\. |; |, | \(|\)|\.$|$')  # a command ends where its sentence goes on
+SPAN_END = re.compile(r'`|\. |; |, | \(|\)|\.$')  # a command ends where its sentence goes on, outside quotes
 
 
 def command_lines(text):
-    """Every line holding a command or a command form."""
-    return [line for line in text.splitlines() if any(form in line for form in COMMAND_FORMS)]
+    """Every line holding a command start (the source guard's: a form, a flag, a verb opening it)."""
+    return [line for line in text.splitlines() if COMMAND_START.search(line)]
 
 
 def command_spans(text):
-    """Each command in `text`: from a command form to where its sentence goes on (prose around it left out)."""
+    """Each command in `text`: from a command start to where its sentence goes on (prose around it left out); a
+    break mark inside a quoted argument is the argument's."""
     for line in text.splitlines():
-        for form in COMMAND_FORMS:
-            start = line.find(form)
-            while start >= 0:
-                rest = line[start + len(form):]
-                yield form + rest[:SPAN_END.search(rest).start()]
-                start = line.find(form, start + 1)
+        for start in COMMAND_START.finditer(line):
+            rest = line[start.end():]
+            end = SPAN_END.search(unquoted(rest))
+            yield start.group() + rest[:end.start() if end else len(rest)]
 
 
 def command_part(line, start='sessions.py'):
@@ -64,6 +67,12 @@ def command_part(line, start='sessions.py'):
 def assert_clean(parts, name):
     for piece in fragments(name):
         assert not [part for part in parts if piece in part], (piece, parts)
+
+
+def test_a_span_runs_through_a_quoted_argument():
+    """A break mark inside a quoted argument is the argument's text, never the command's end."""
+    spans = list(command_spans('Then sessions.py queue ab12cd34 --note "a, b. c" first.'))
+    assert spans[0] == 'sessions.py queue ab12cd34 --note "a, b. c" first', spans
 
 
 # -- check (whole lines) ---------------------------------------------------------------------------------------------
@@ -440,3 +449,44 @@ def test_at_pc_refusal_names_the_session_by_key(tmp_path, name):
                                             state_of=alive, for_session=SID_A[:13], at_pc=''))  # '': the flag on a new ask
     assert text.endswith(f'sessions.py ask --for {SID_A[:8]} --at-pc a1.'), text
     assert_clean(list(command_spans(text)), name)
+
+
+# -- merge --suggest, a fold's move hint, merge's re-run line: a session by its word (final review F-I1) -------------
+
+@pytest.mark.parametrize('name', TITLES)
+def test_merge_suggest_names_each_source_by_its_key(tmp_path, name):
+    conn = suggest_database(tmp_path)
+    idle, sound = suggest_session(conn, 1, name, 30), suggest_session(conn, 2, 'sound', 0)
+    handovers(conn, idle, sound, 2, days_ago=9)
+    guns, other = suggest_session(conn, 3, 'guns', 0), suggest_session(conn, 4, name, 0)
+    handovers(conn, guns, other, 3)
+    handovers(conn, other, guns, 2)
+    handovers(conn, sound, guns, 1)  # guns the busier: the pair's target
+    suggest_done(conn)
+    commands = [command_part(line, 'merge --from') for line in '\n'.join(suggestion_lines(tmp_path)).splitlines()
+                if 'merge --from' in line]
+    assert sorted(commands) == [f'merge --from {sid_of(1)[:8]}', f'merge --from {sid_of(4)[:8]}'], commands
+
+
+@pytest.mark.parametrize('name', TITLES)
+def test_fold_move_hint_names_the_new_owner_by_its_key(tmp_path, capsys, name):
+    named_crew(tmp_path, SID_B)
+    write_transcript(tmp_path, SID_B, jsonl(title(SID_B, name)))
+    put_file(tmp_path, SID_B, 'Named.', name=name)
+    theirs = own_job(tmp_path, SID_A, 'Guns own job')
+    _, out = new_job(tmp_path, capsys, 'Harbour', [theirs])
+    assert f'(job j{theirs} --owner {SID_B})' in out, out
+    assert_clean(list(command_spans(out)), name)
+
+
+@pytest.mark.parametrize('name', [name for name in TITLES if NEWLINE not in name])  # `--from` reads no line break
+def test_merge_rerun_line_names_a_source_by_its_key(tmp_path, monkeypatch, capsys, name):
+    merge_board(tmp_path, monkeypatch)
+    write_transcript(tmp_path, SID_B, jsonl(title(SID_B, name)))  # SFX retitled: `--from` takes the title
+    _, audio = two_files(tmp_path)
+    refuse_audio(monkeypatch, audio)
+    code, lines = merge_apply(tmp_path, capsys, '--from', name, '--from', 'VFX', '--note', NOTE)
+    rerun = [line for line in lines if line.startswith('run the dry run again')]
+    assert code == 1 and rerun, lines
+    command = command_part(rerun[0], ' merge ')
+    assert command == f' merge --from {SID_B[:8]} --from VFX', command

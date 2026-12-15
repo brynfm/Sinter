@@ -18,12 +18,13 @@ def python_strings(path):
     """Each string literal as [(text, expression)]: literal parts with expression None, fields with their source."""
     tree = ast.parse(path.read_text(encoding='utf-8'))
     inside = {id(part) for node in ast.walk(tree) if isinstance(node, ast.JoinedStr) for part in node.values}
+    inside |= {id(node.value) for node in ast.walk(tree) if isinstance(node, ast.Expr)}  # a docstring: never printed
     for node in ast.walk(tree):
         if isinstance(node, ast.JoinedStr):
             yield node.lineno, [(part.value, None) if isinstance(part, ast.Constant) else
                                 ('', ast.unparse(part.value)) for part in node.values]
         elif isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in inside:
-            if not any(form in node.value for form in COMMAND_FORMS):
+            if not COMMAND_START.search(node.value):
                 continue
             try:
                 parsed = list(string.Formatter().parse(node.value))
@@ -133,6 +134,9 @@ ALLOWED = (
     ('sessions_land_run.py', ' --agents ', 'plan_word(plan, main)', f'a plan path word (land), {SCRIPT}'),
     ('sessions_land_run.py', ' --accept ', 'plan_word(plan, main)', f'a plan path word (land), {SCRIPT}'),
     ('sessions_land_state.py', 'sessions.py land ', 'plan_word(plan, main)', f'a plan path word (land), {SCRIPT}'),
+    ('sessions_land_state.py', '{plan_word(plan, main)} ', 'lane.task', f'a plan task number (land), {SCRIPT}'),
+    ('sessions_land_run.py', '{record.number} ', 'task', f'a plan task number (land), {SCRIPT}'),
+    ('sessions_land_run.py', '{record.number} ', 'lane.task', f'a plan task number (land), {SCRIPT}'),
     ('sessions_pi_session_install.py', 'path "', 'sessions', f'the script path, {SCRIPT}'),
     ('sessions_outside.py', '--apply in ', 'project', f'a project folder in prose after the command, {SCRIPT}'),
     ('waiting.ts', 'is <code>', 'escapeHtml(script)', f'the script path, {SCRIPT}'),
@@ -149,12 +153,15 @@ ALLOWED = (
     ('sessions_route.py', 'relabel ', 'filed', 'a handle (j12, n3) just filed'),
     ('sessions_handover.py', 'ask --ran "', 'run', "the ask's own command text (the user runs it), not a name"),
     ('sessions_handover.py', 'ask --ran "', 'found.run', "the ask's own command text (the user runs it), not a name"),
+    ('sessions_handover.py', ' --done ', 'number_given', "the new ask's number, store.add_ask's int"),
     ('sessions_owner.py', ' --tasks "', 'named', 'job handles (j1, j2)'),
-    ('sessions_owner.py', 'sessions.py queue ', 'named', 'filled by _named(who): a bare name, else its id key'),
+    ('sessions_owner.py', '=  sessions.py queue ', 'named', 'filled by _named(who): a bare name, else its id key'),
     ('sessions_owner.py', 'j{number} ', 'undo_words', 'UNDO_TITLE or --owner _named(owner): fixed or keyed'),
     ('sessions_owner.py', 'the grant to ', 'name', 'prose: "the grant to NAME", the command follows apart'),
     ('sessions_owner.py', 'The grant to ', 'name', 'prose: "The grant to NAME ... is taken back"'),
-    ('sessions_notes.py', 'notes --for ', 'word', 'command_word(name, short_id(...)): bare name, else its key'),
+    ('sessions_notes.py', '=  sessions.py notes --for ', 'word',
+     'command_word(name, short_id(...)): bare name, else its key'),
+    ('sessions_merge_suggest.py', '=in {target}: merge --from ', 'source', 'word(party): bare name, else its key'),
     # '=': the whole text before the field, so the entry covers its one site and no new line in the same file
     ('sessions_day.py', '=Only the coordinator parks another session: `park --reason` parks this one; ask '
                         '{coordinator_name} to park ', 'who.name', 'prose: "ask the coordinator to park NAME"'),
@@ -166,21 +173,38 @@ ALLOWED = (
 
 
 BREAKS = ('. ', ': ', '; ', ', ', '`', ' (', ')')  # the command ended: prose follows
+COMMAND_START = re.compile('|'.join(map(re.escape, COMMAND_FORMS)))  # closed list: wider shapes still open (F-I3)
+QUOTED = re.compile(r'"[^"]*"')
+
+
+def unquoted(tail):
+    """`tail` with each closed quoted argument blanked (same length), cut at one still open: a break mark inside
+    quotes is the argument's text, never the command's end."""
+    return QUOTED.sub(lambda match: 'Q' * len(match.group()), tail).split('"', 1)[0]
+
+
+def runs_on(shape):
+    """Whether the command last started in `shape` (a string's line so far, each field `{}`) runs at its end."""
+    starts = [match.end() for match in COMMAND_START.finditer(shape)]
+    if not starts:
+        return False
+    tail = shape[starts[-1]:]
+    head = unquoted(tail)
+    return not any(mark in head for mark in BREAKS) and (head != tail or not head.endswith('.'))
 
 
 def command_fields(parts):
-    """(text before, field) for each field inside a command: after a command form on the same line of the string,
-    no sentence break between."""
-    line = ''
+    """(text before, field) for each field inside a command (`runs_on`). The shape holds each field as `{}`: its own
+    text (`, `, `)`) never ends the command; the text before keeps the source, as ALLOWED names a site."""
+    line = shape = ''
     for literal, expression in parts:
         if expression is None:
-            line = (line + literal).rsplit('\n', 1)[-1]
+            line, shape = ((text + literal).rsplit('\n', 1)[-1] for text in (line, shape))
             continue
-        ends = [line.rindex(form) + len(form) for form in COMMAND_FORMS if form in line]
-        tail = line[max(ends):] if ends else ''
-        if ends and not any(mark in tail for mark in BREAKS) and not tail.endswith('.'):
+        if runs_on(shape):
             yield line, expression
         line += '{' + expression + '}'
+        shape += '{}'
 
 
 def allowed(path, before, expression):
@@ -235,7 +259,7 @@ def test_the_guard_catches_a_raw_name_after_any_command_form():
 def test_the_guard_judges_the_whole_field_never_a_safe_looking_end(field):
     """Re-review R1-1: a field ending in a safe-looking name or slice is still a name when it is compound."""
     assert unsafe(Path('sessions_new.py'), 'sessions.py park ', field)
-    assert unsafe(Path('sessions_new.py'), 'sessions.py job j', field) or field == 'name_or_id'
+    assert unsafe(Path('sessions_new.py'), 'sessions.py job j', field)
 
 
 def test_an_allowed_history_label_covers_its_own_site_only():
@@ -245,6 +269,37 @@ def test_an_allowed_history_label_covers_its_own_site_only():
     for before in ('Run `park ', 'sessions.py park ', 'then unpark '):
         assert unsafe(Path('sessions_day.py'), before, 'who.name')
     assert unsafe(Path('sessions_adopt.py'), 'sessions.py adopt ', 'who.name')
+
+
+def test_a_session_word_entry_covers_its_own_line_only():
+    """The owner's and the notes' session-word entries are pinned to their one site, as the '=' entries are."""
+    assert not unsafe(Path('sessions_owner.py'), '  sessions.py queue ', 'named')
+    assert not unsafe(Path('sessions_notes.py'), '  sessions.py notes --for ', 'word')
+    assert unsafe(Path('sessions_owner.py'), 'Run sessions.py queue ', 'named')
+    assert unsafe(Path('sessions_notes.py'), 'then sessions.py notes --for ', 'word')
+
+
+def hits_in(code, typescript=False):
+    """The fields the guard flags in `code` (Python source, else TypeScript), as a new file's."""
+    strings = typescript_strings_of(code) if typescript else python_strings(_Text(code))
+    return [field for _, parts in strings for before, field in command_fields(parts)
+            if unsafe(Path('sessions_new.py'), before, field)]
+
+
+@pytest.mark.parametrize('code, field, typescript', [
+    ("""f'sessions.py queue {session_word(who.name, who.session_id, directory)} --note "{who.name}"'""",
+     'who.name', False),
+    ("""f'sessions.py ask --for {_named(who)} --text {who.name}'""", 'who.name', False),
+    ("""const line = `sessions.py queue ${commandName(row)} --note "${row.name}"`;""", 'row.name', True),
+    ("""f'sessions.py send --to {key} --text "Take over: {job.title}"'""", 'job.title', False)])
+def test_a_field_after_a_safe_call_or_inside_a_quoted_argument_is_judged(code, field, typescript):
+    """A safe field's own text (`, `, `)`) or a break mark inside a quoted argument never ends the command."""
+    assert hits_in(code, typescript) == [field]
+
+
+def test_prose_around_a_command_and_a_docstring_stay_unjudged():
+    assert hits_in("f'{who.name} is parked: `park {key} --off` lifts it; ask {who.name} first'") == []
+    assert hits_in('"""A docstring: `sessions.py park {who.name}`."""') == []
 
 
 def typescript_strings_of(text):
