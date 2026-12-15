@@ -178,6 +178,33 @@ def test_board_holding_line_carries_the_longer_key_when_another_id_shares_the_8(
     assert f'\n  grant {SID_A[:13]} --count 0' in board(tmp_path, sid=SID_C, pid=102, brief=True)
 
 
+@pytest.mark.parametrize('length', [8, 13])
+def test_board_holding_line_never_prints_a_name_the_resolver_reads_as_another_id(tmp_path, length):
+    twin = 'deadbeef' + SID_B[8:]  # closed, its transcript kept: in the resolver's first pool
+    name = twin[:length]
+    holding_setting(tmp_path)
+    write_transcript(tmp_path, SID_A, jsonl(title(SID_A, name)))
+    put_file(tmp_path, SID_A, 'Weapons.', name=name)
+    write_transcript(tmp_path, twin, jsonl(title(twin, 'twin')))
+    put_file(tmp_path, twin, 'Twin.', name='twin')
+    word = re.search(r'\n  grant (\S+) --count 0', board(tmp_path, sid=SID_C, pid=102, brief=True)).group(1)
+    env = me(tmp_path, sid=SID_C, pid=102)
+    caller = sessions.find_caller(tmp_path, env)
+    directory = sessions.build_directory(tmp_path, env, NOW, alive, caller=caller)
+    files = sessions.load_session_files(caller.root)
+    assert (word, sessions.resolve_session(directory, word, files=files).session_id) == (SID_A[:8], SID_A)
+
+
+@pytest.mark.parametrize('name', ['deadbeef', 'DEADBEEF', 'deadbeef-f69f', '12345678', '1234-5678'])
+def test_command_word_never_takes_a_name_the_resolver_reads_as_an_id_start(name):
+    assert sessions_base.command_word(name, 'KEY') == 'KEY'
+
+
+@pytest.mark.parametrize('name', ['deadbee', 'deadbeefz', 'decade-cafe-x', 'pi:builder'])
+def test_command_word_keeps_a_short_hex_word_and_any_word_past_hex(name):
+    assert sessions_base.command_word(name, 'KEY') == name
+
+
 # -- needs, refusals, notices (the command part) ---------------------------------------------------------------------
 
 @pytest.mark.parametrize('name', TITLES)

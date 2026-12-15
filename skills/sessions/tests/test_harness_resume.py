@@ -543,6 +543,16 @@ def test_short_id_keeps_eight_unless_another_shares_them():
     assert sessions_harness.short_id(LOST, [LOST, TWIN.upper()]) == LOST[:13]
 
 
+def test_session_word_never_takes_a_name_an_outside_row_id_starts_with(tmp_path):
+    folder = setting(tmp_path)
+    pi_row(tmp_path)
+    directory = sessions.build_directory(tmp_path, env_of(tmp_path), NOW, alive)
+    files = sessions.load_session_files(folder)
+    name = PI_ROW[:12].upper()  # the resolver reads it as the Pi row's id start (casefold)
+    word = sessions_harness.session_word(name, CLOSED, directory, files)
+    assert (word, sessions.resolve_session(directory, word, files=files).session_id) == (CLOSED[:8], CLOSED)
+
+
 def test_modules_import_in_either_order():
     skill = str(Path(sessions_harness.__file__).resolve().parent)
     for first, second in (('sessions_harness', 'sessions_adopt'), ('sessions_adopt', 'sessions_harness')):

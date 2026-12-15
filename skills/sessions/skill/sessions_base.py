@@ -814,8 +814,8 @@ class Who:
     session_id: str
 
 
-# ASCII only: bare in PowerShell and POSIX; no leading dash (argparse would read an option); ':' for outside rows
-COMMAND_WORD = re.compile('[0-9A-Za-z_.][0-9A-Za-z_.:-]*')
+# ASCII, bare in PowerShell, POSIX; no leading dash (an option); ':' outside rows; not 8+ hex/dash (resolver: id first)
+COMMAND_WORD = re.compile(r'(?![0-9A-Fa-f-]{8,}\Z)[0-9A-Za-z_.][0-9A-Za-z_.:-]*')
 
 
 def command_word(name: str | None, key: str) -> str:

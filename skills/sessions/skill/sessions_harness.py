@@ -127,9 +127,13 @@ def short_id(session_id: str, others: Iterable[str]) -> str:
 
 def session_word(name: str | None, session_id: str, directory: Directory,
                  files: Mapping[str, SessionFile] | None = None) -> str:
-    """A session as a printed command's argument (spec G4): its bare name, else its pool-aware id key."""
+    """A session as a printed command's argument (spec G4): its bare name, else its pool-aware id key. A name some
+    pool id starts with (Pi, Antigravity rows too) is no name: the resolver reads an id start first."""
     files = load_session_files(directory.root) if files is None else files
-    return command_word(name, short_id(session_id, _pool_ids(directory, files)))
+    pool = _pool_ids(directory, files)
+    if name and len(name) >= SHORT_ID and any(other.casefold().startswith(name.casefold()) for other in pool):
+        name = None
+    return command_word(name, short_id(session_id, pool))
 
 
 def resume_plan(root: Path, env: Mapping[str, str], now: datetime, target: str,
