@@ -140,8 +140,6 @@ def test_members_rejoin_and_refresh_process(conn):
                                                              roles.member(conn, 'dev', '5'))} == {
         ('coordinator', 12, '122'), ('dev', 12, '122')}
     assert [row.member_id for row in roles.members(conn, 'coordinator')] == ['5']
-    with pytest.raises(sqlite3.IntegrityError):
-        join(conn, 'x', harness='cursor')
 
 
 def test_note_text_over_cap_raises(conn):

@@ -18,7 +18,7 @@ MIRROR_KEYS = ('holder', 'holderPid', 'holderProcStart')  # coordinator.data's h
 ROLE_DDL: tuple[str, ...] = (
     """CREATE TABLE IF NOT EXISTS role_members (
         role TEXT NOT NULL, member_id TEXT NOT NULL, session_row INTEGER,
-        harness TEXT NOT NULL CHECK (harness IN ('claude', 'pi', 'antigravity', 'codex')),
+        harness TEXT NOT NULL,  -- no CHECK: a new harness needs no table rebuild (d230)
         pid INTEGER, proc_start TEXT, label TEXT NOT NULL, joined_at TEXT NOT NULL, joined_how TEXT NOT NULL,
         left_at TEXT, PRIMARY KEY (role, member_id))""",
     """CREATE TABLE IF NOT EXISTS role_bindings (
@@ -142,7 +142,7 @@ def move_seat(conn: Connection, role: str, seen_revision: int | None, *, holder:
                              (role, holder, reserved_for, since, fence_hash, claim_tip))
             except sqlite3.IntegrityError as error:
                 if binding(conn, role) is None:
-                    raise  # not a lost race (NOT NULL, CHECK): a caller bug stays visible
+                    raise  # not a lost race (NOT NULL): a caller bug stays visible
                 raise SeatChanged(role) from error
             return 1
         moved = conn.execute('UPDATE role_bindings SET holder = ?, reserved_for = ?, since = ?, revision = revision + 1, '
