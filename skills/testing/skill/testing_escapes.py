@@ -12,7 +12,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-STAGES = ('spec-review', 'build', 'task-review', 'final-review', 'full-tier', 'install', 'use')
+STAGES = ('spec-review', 'build', 'feature-review', 'task-review', 'final-review', 'full-tier', 'install', 'use')
 COLUMNS = (*STAGES, 'other', 'escapes', 'commits')
 DEFAULT_MONTHS = 3
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)

@@ -78,6 +78,14 @@ def test_an_unknown_stage_counts_as_other_with_its_sha(repo, dated):
     assert result.code == 0
 
 
+def test_feature_review_counts_in_its_own_column(repo, dated):
+    # j596 Q3 B: a feature review is its own stage, never `other`
+    dated('2026-12-01', 'fix', 'Escape: feature-review')
+    rows = table(escapes(repo).out)
+    assert rows['2026-12'].get('feature-review') == 1, rows['2026-12']
+    assert rows['2026-12']['other'] == 0 and rows['2026-12']['escapes'] == 1
+
+
 def test_two_escape_lines_in_one_commit_count_each_stage_once(repo, dated):
     dated('2026-12-01', 'fix', 'Escape: build\nEscape: full-tier\nEscape: build')
     rows = table(escapes(repo).out)
