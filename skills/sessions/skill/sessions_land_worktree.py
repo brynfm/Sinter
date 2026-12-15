@@ -9,7 +9,8 @@ from collections.abc import Mapping
 from pathlib import Path
 
 import sessions_store as store
-from sessions_coordination import project_coordinator
+from sessions_base import config_root
+from sessions_coordination import coordinator_process, project_coordinator
 from sessions_directory import find_caller
 from sessions_files import _reading, load_session_files
 from sessions_land_state import LandError, _text, run_git
@@ -18,12 +19,13 @@ from sessions_store import sanitize
 # Lower case and bounded: a name is a ref, a record file and a folder (j562 review I3).
 NAME = re.compile(r'j[0-9]{1,9}(-[a-z0-9-]{1,32})?|worktree-agent-[a-z0-9]{1,32}')
 OK_ID = re.compile(r'd([0-9]{1,9})')
-SHORT = 8  # hex digits of the commit an OK has to name
+OK_WORD = 'land-ok '  # `decided` writes a line starting so only for the coordinator's own process
+OK_TEXT = OK_WORD + '{branch} {commit}'  # the whole line, so a refusal or a remark never reads as an OK
 
 MERGES = ('{branch}: {base}..{commit} holds merge commits, and a rebase would drop what was fixed in one: rebase '
           '{branch} onto {target} in its own tree and land again.')
 NEEDS_OK = ('A branch you land yourself needs the recorded OK too: --protected-ok --ok d<N>, the decision the '
-            'coordinator logged for this commit (sessions.py decided), its text or --where naming {short}.')
+            'coordinator logged: sessions.py decided "{text}" --where <file>.')
 NO_OK = '--ok {ok}: {why}. Nothing landed.'
 
 
@@ -34,12 +36,12 @@ def merges_refused(main: Path, branch: str, commit: str, base: str, target: str)
                                          target=target.removeprefix('refs/heads/')))
 
 
-def checked_ok(main: Path, env: Mapping[str, str], ok: str | None, commit: str) -> str:
+def checked_ok(main: Path, env: Mapping[str, str], ok: str | None, branch: str, commit: str) -> str:
     """The id, when the decided log holds it, the coordinator recorded it, the landing session is not the coordinator,
-    and it names this commit."""
-    short = commit[:SHORT]
+    and its text is exactly this branch and commit's OK."""
+    wanted = OK_TEXT.format(branch=branch, commit=commit)
     if ok is None:
-        raise LandError(1, NEEDS_OK.format(short=short))
+        raise LandError(1, NEEDS_OK.format(text=wanted))
     found = OK_ID.fullmatch(ok)
     with _reading(main) as conn:
         rows = [] if conn is None or found is None else store.decisions_since(conn, '')
@@ -55,12 +57,13 @@ def checked_ok(main: Path, env: Mapping[str, str], ok: str | None, commit: str) 
         for file in load_session_files(main).values():
             if coordinator.holder == file.session_id or coordinator.holder in file.former_ids:
                 ids |= {file.session_id, *file.former_ids}
-        if find_caller(main, env, need_records=False).session_id in ids:
+        caller = find_caller(config_root(env), env, need_records=False)
+        if caller.session_id in ids or coordinator_process(caller, coordinator) is True:
             why = 'the coordinator cannot OK its own landing'
         elif row['session'] not in ids:
             why = 'it was not recorded by the coordinator'
-        elif short not in f'{row["text"]} {row["where_"]}'.lower():
-            why = f'it does not name this commit ({short})'
+        elif row['text'] != wanted:
+            why = f'its text is not "{wanted}"'
     if why is not None:
         raise LandError(1, NO_OK.format(ok=sanitize(ok), why=why))
     return ok

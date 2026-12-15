@@ -46,7 +46,7 @@ BATCH_OPEN = ('Batch {number} of {plan} is open: land --branch waits for its clo
               'landing now would refuse its next lane.')
 DETACHED = 'Main has no branch checked out (detached HEAD): stop for the owner.'
 CLEAR = ('Once judged, edit {path}: landed -> add its sha to "landed" and set "pending" to null; not landed -> set '
-         '"pending" to null.')  # review M4: the way out of a record the owner judged
+         '"pending" to null (and drop that sha\'s "allowed" entry, if any).')  # review M4: the way out of a record the owner judged
 PENDING_ELSEWHERE = ('{branch}: pending landing of {sha} ({base}..{head}) in {path}, main at {now}: neither landed nor '
                      'at its base: stop for the owner (git log; never guessed). ' + CLEAR)
 HALF_WRITTEN = ("{branch}: pending landing of {sha} in {path} never reached main, but main has uncommitted changes to "
@@ -179,7 +179,7 @@ def _landed(main: Path, common: Path, slot: tuple[str, str], branch: str, commit
         paths = sorted({*touched, *landing})
         allowed = None
         if kind == 'wt' and paths:
-            allowed = {'sha': commit, 'ok': worktree.checked_ok(main, env, ok, commit), 'paths': paths}
+            allowed = {'sha': commit, 'ok': worktree.checked_ok(main, env, ok, branch, commit), 'paths': paths}
         prepared = Prepared(head, commit, tip, tree.resolve(), notes)
         tests = _tested(common / RECORD_FOLDER / OUTPUT.format(kind=kind, role=role), branch, None, prepared, env, runner,
                         wording)
