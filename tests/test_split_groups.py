@@ -1,0 +1,38 @@
+"""A split test group (a target with `keys`) runs when anything its test files import changes."""
+import ast
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'skills' / 'testing' / 'skill'))
+import testing  # noqa: E402
+
+
+def imported(path):
+    for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+        if isinstance(node, ast.Import):
+            yield from (alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            yield node.module
+
+
+def test_every_local_import_of_a_split_group_selects_it():
+    missing = []
+    for target in testing.load_config(ROOT).targets:
+        words = list(target.command)
+        only = next((w.split('=', 1)[1].split() for w in words if w.startswith('python_files=')), None)
+        if not target.keys or only is None:
+            continue
+        folder = ROOT / next(w for w in words if (ROOT / w).is_dir())
+        todo = [p for pattern in only for p in folder.glob(pattern)]
+        seen = set(todo)
+        while todo:
+            for name in imported(todo.pop()):
+                found = folder / f'{name}.py'
+                if found.is_file() and found not in seen:
+                    seen.add(found)
+                    todo.append(found)
+        missing += [f'{target.name}: {relative}' for path in sorted(seen)
+                    if not testing.matches(target.inputs, relative := path.relative_to(ROOT).as_posix())]
+    assert missing == [], 'add these to the group in .claude/tests.json'
