@@ -1,5 +1,6 @@
 """One heavy test run at a time: the OS lock, the wait, and what a waiting run does."""
 import errno
+import hashlib
 import os
 import re
 import subprocess
@@ -10,7 +11,7 @@ import pytest
 import testing_turn
 from conftest import NO_WINDOW, SKILL
 from test_run import project, run_lines, script  # noqa: F401  (the fixture)
-from testing_queue import RESERVE_S, WAITING, Queue
+from testing_queue import CALL_LIMIT_SECONDS, RESERVE_S, WAITING, Queue
 
 SECOND = 10 ** 9
 NOW = 1_800_000_000 * SECOND
@@ -445,3 +446,108 @@ def test_a_ticket_folder_that_cannot_be_made_runs_unqueued_after_the_lock_notes(
     turn, said = testing_turn.Turn(), []
     assert turn.take({'SINTER_TEST_QUEUE_DIR': str(tmp_path / 'file' / 'queue')}, 'p', 0, said.append, key='k') is None
     assert len(said) == 1 and said[0].startswith('cannot take the test turn'), said
+
+
+def key_of(root):
+    """The worktree key as the spec defines it: sha256 of the resolved root."""
+    return hashlib.sha256(str(root.resolve()).encode('utf-8')).hexdigest()
+
+
+def test_the_key_survives_a_commit_that_changes_the_units(project, tmp_path, monkeypatch):
+    heavy(project, monkeypatch)  # a/x.py changed
+    base, where = project.repo.git('rev-parse', 'HEAD'), tmp_path / 'queue'
+    first = holding(where)
+    try:
+        assert project.run('--since', base).code == 75  # units: a
+        [made] = Queue(where).listing()
+        project.repo.write('b/y.py', 'changed\n')
+        project.repo.commit()
+        again = project.run('--since', base)  # units: a and b, a new HEAD
+        [kept] = Queue(where).listing()
+    finally:
+        first.release()
+    assert again.code == 75 and 'testing.py turn --wait' in again.out, again.out
+    key = key_of(project.repo.path)
+    assert (made.key, kept.key, kept.created_ns, kept.path.name) == (key, key, made.created_ns, made.path.name)
+    assert [path.name for path in (where / WAITING).iterdir()] == [made.path.name]
+    assert testing_turn.worktree_key(project.repo.path / 'a' / '..') == key
+
+
+def test_a_light_run_deletes_its_reservation(project, tmp_path):
+    where, first = tmp_path / 'queue', holding(tmp_path / 'queue')
+    env = {'SINTER_TEST_QUEUE_DIR': str(where)}
+    try:
+        for key in (key_of(project.repo.path), 'another worktree'):
+            assert testing_turn.Turn().take(env, 'p', 0, [].append, key=key).endswith(', reserved')
+    finally:
+        first.release()
+    project.repo.write('a/x.py', 'changed\n')
+    assert project.run('--target', 'a', '--plan').code == 0
+    assert len(Queue(where).listing()) == 2  # a plan touches no ticket
+    assert project.run('--target', 'a').code == 0  # light: no turn taken
+    assert [ticket.key for ticket in Queue(where).listing()] == ['another worktree']
+
+
+def test_two_runs_one_worktree_do_not_adopt_a_present_ticket(tmp_path):
+    where, now = tmp_path / 'queue', [NOW]
+    env, first = {'SINTER_TEST_QUEUE_DIR': str(where)}, holding(where)
+    key = testing_turn.worktree_key(tmp_path)
+    waiting = testing_turn.Turn(now_ns=lambda: now[0])
+    assert waiting.poll(queued(where, now), key, now[0], 'p').endswith(', place 1 of 1')
+    for _ in range(2):  # the second run leaves a reservation; its retry adopts that one, never the waiting ticket
+        now[0] += SECOND
+        run = testing_turn.Turn(now_ns=lambda: now[0])
+        found = run.take(env, 'p', 0, [].append, sleep=lambda seconds: None, key=key)
+        assert found.endswith(', place 2 of 2, reserved'), found
+        present, reserved = queued(where, now).listing()
+        assert present.created_ns == waiting.ticket.created_ns and queued(where, now).present(present)
+        assert reserved.key == key and not queued(where, now).present(reserved)
+        assert reserved.created_ns == NOW + SECOND  # made once, then adopted
+    waiting.release()
+    first.release()
+
+
+class ReadOnly(Queue):
+    """A ticket folder this run can read and not write."""
+
+    def join(self, key, expected_s):
+        raise PermissionError(errno.EACCES, 'read-only folder')
+
+
+def test_a_read_only_folder_runs_unqueued_yielding_to_older_present_tickets(tmp_path, monkeypatch):
+    where, now = tmp_path / 'queue', [NOW]
+    older, newer, seen = queued(where, now).join('older', 30.0), [], []
+    monkeypatch.setattr(testing_turn, 'Queue', ReadOnly)
+    naps, clock, step = stepped(now)
+    run, said = testing_turn.Turn(now_ns=lambda: now[0]), []
+
+    def sleep(seconds):
+        first_nap = not naps
+        step(seconds)
+        if first_nap:  # turn.lock free all along, yet the run waited: the older run goes, a younger one comes
+            seen.append(run.descriptor)
+            queued(where, now).leave(older, keep=False, now=now[0])
+            newer.append(queued(where, now).join('newer', 30.0))
+
+    now[0] += SECOND
+    assert run.take({'SINTER_TEST_QUEUE_DIR': str(where)}, 'p', 12.0, said.append, clock=clock, sleep=sleep,
+                    key='k') is None
+    assert seen == [None] and naps == [5] and run.descriptor is not None
+    assert len(said) == 2 and 'running unqueued' in said[0] and said[1].startswith('waiting for another'), said
+    assert queued(where, now).present(newer[0])  # a younger waiting run is not waited for
+    run.release()
+    queued(where, now).leave(newer[0], keep=False, now=now[0])
+
+
+def test_paused_text_names_turn_wait_and_the_place(tmp_path):
+    where, said = tmp_path / 'queue', []
+    first = holding(where)
+    try:
+        found = testing_turn.take_for(testing_turn.Turn(), tmp_path, 700.0, said.append, 'k')
+    finally:
+        first.release()
+    note = testing_turn.paused_note(found)
+    assert note.startswith('PAUSED: another test run holds the machine (another project'), note
+    assert 'reserved (place 1 of 1, lapses after the reservation window' in note and 'RESERVE_S' in note, note
+    assert f'to wait for it: testing.py turn --wait in the foreground ({CALL_LIMIT_SECONDS} s tool timeout)' in note
+    assert any('not waited' in line for line in said), said

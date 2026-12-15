@@ -1625,11 +1625,12 @@ def _turn_or_holder(turn: testing_turn.Turn, config: Config, root: Path, records
         if resolve_argv(argv, os.environ, Path('junit.xml') if junit else None, root, Path('basetemp')) is None:
             continue
         heavy = heavy or _is_heavy(config, records, unit, plan.full)
-        seconds = _expected(records, unit)
-        if seconds is None:
+        if (seconds := _expected(records, unit)) is None:
             seconds = config.full.budget_minutes * 60 if unit == 'full' else config.target(unit).budget_seconds
         expected += seconds or 0.0  # unknown adds nothing: a lower bound
-    return testing_turn.take_for(turn, main_root(root), expected, report.note) if heavy else None
+    key = testing_turn.worktree_key(root)  # one per worktree: a retry adopts its reservation, a light run drops it
+    return testing_turn.take_for(turn, main_root(root), expected, report.note, key) if heavy else \
+        testing_turn.drop_reservation(key)
 
 
 def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:

@@ -4,8 +4,10 @@ starts itself. A folder or filesystem that cannot lock: the run goes on unqueued
 order (testing_queue.py tickets): only the head tries turn.lock; a wait that ends unserved leaves a reservation."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import secrets
 import sys
 import time
@@ -21,6 +23,7 @@ WAIT_SECONDS = 300          # longest wait for the turn; then PAUSED (exit 75), 
 CALL_MARGIN_SECONDS = 30    # CALL_LIMIT_SECONDS less this: room for the wait and the run in one tool call
 ENV = 'SINTER_TEST_TURN'    # the holder's token, in its targets' environment: a run they start takes no turn
 UNLISTED = 'unlisted'       # the token of a holder that could not write turn.info
+RESERVED = re.compile(r'(.*), (place \d+ of \d+), reserved')  # what Turn.take returns when it left a reservation
 
 
 def folder(env: Mapping[str, str]) -> Path:
@@ -48,16 +51,33 @@ def wait_limit(expected: float) -> float:
     return max(0.0, min(WAIT_SECONDS, CALL_LIMIT_SECONDS - CALL_MARGIN_SECONDS - expected))
 
 
-def take_for(turn: Turn, root: Path, expected: float, note: Callable[[str], None]) -> str | None:
-    """A run expected to take `expected` s takes the turn. None: go ahead; else who holds it, the wait noted."""
+def worktree_key(root: Path) -> str:
+    """A worktree's ticket key: the same across commits, so a retry from it adopts its reservation."""
+    return hashlib.sha256(str(Path(root).resolve()).encode('utf-8')).hexdigest()
+
+
+def take_for(turn: Turn, root: Path, expected: float, note: Callable[[str], None], key: str = '') -> str | None:
+    """A run expected to take `expected` s takes the turn, in first-come order when keyed. None: go ahead; else who
+    holds it, the wait noted."""
     limit = wait_limit(expected)
-    holder = turn.take(os.environ, root, limit, note, expected)
+    holder = turn.take(os.environ, root, limit, note, expected, key=key)
     if holder is not None:
         note(f'test turn {wait_note(limit, expected)}')
     return holder
 
 
+def drop_reservation(key: str) -> None:
+    """A run with no heavy unit takes no ticket: it deletes the reservation its worktree left, if any. Never raises."""
+    with suppress(OSError, RuntimeError):  # RuntimeError: no home folder
+        Queue(folder(os.environ)).drop_reservation(key)
+
+
 def paused_note(holder: str) -> str:
+    """The PAUSED line. A reservation: its place and how to wait for it (the caller rules still say hold; it lapses)."""
+    if found := RESERVED.fullmatch(holder):
+        return (f'PAUSED: another test run holds the machine ({found[1]}): reserved ({found[2]}, lapses after the '
+                'reservation window, testing_queue.RESERVE_S); to wait for it: testing.py turn --wait in the '
+                f'foreground ({CALL_LIMIT_SECONDS} s tool timeout)')
     return f'PAUSED: another test run holds the machine ({holder}): run this again when it ends'
 
 
@@ -111,6 +131,15 @@ def held(env: Mapping[str, str]) -> bool:
     except RuntimeError:  # no home folder
         return False
     return False
+
+
+def _older_waiting(queue: Queue, started_ns: int) -> bool:
+    """An unqueued run (no ticket of its own) yields to every ticket made before it started whose owner still waits.
+    Unreadable: nothing to yield to."""
+    try:
+        return any(ticket.created_ns < started_ns and queue.present(ticket) for ticket in queue.listing())
+    except OSError:
+        return False
 
 
 class Turn:
@@ -182,18 +211,22 @@ class Turn:
                 if holder is not None:  # held, by the run that started this one
                     self.nested = True
                 return None  # else the marker outlived its run: this one holds the turn itself
-            queue, unqueued = (Queue(where, self.now_ns, sleep) if key else None), ''
+            queue, readable, unqueued = (Queue(where, self.now_ns, sleep) if key else None), None, ''
+            started_ns = self.now_ns()
             if queue is not None:
                 try:  # ticket first, then the listing: no window between looking and joining
-                    self._join(queue, key, expected, self.now_ns())
-                except OSError as err:  # order lost, turn.lock still holds
-                    queue, unqueued = None, f'test turn queue unavailable ({err}): running unqueued'
+                    self._join(queue, key, expected, started_ns)
+                except OSError as err:  # order lost, turn.lock still holds; tickets it can read still go first
+                    queue, readable = None, queue
+                    unqueued = f'test turn queue unavailable ({err}): running unqueued'
             started, told = clock(), False
             while True:
-                if queue is None:
-                    holder = self.try_take(where, project, expected)
-                else:
+                if queue is not None:
                     holder = self.poll(queue, key, self.now_ns(), project, expected)
+                elif readable is not None and _older_waiting(readable, started_ns):
+                    holder = f'{_holder(where, project)}, older runs waiting first'
+                else:
+                    holder = self.try_take(where, project, expected)
                 if unqueued:  # after the lock's own error note: that one stays first
                     say(unqueued)
                     unqueued = ''
