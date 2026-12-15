@@ -211,7 +211,7 @@ def test_the_plan_is_made_again_after_the_turn_and_kept_if_the_new_one_is_empty(
 
     monkeypatch.setattr(testing, 'plan_run', plan)
     assert project.run('--target', 'a').code == 0
-    assert len(calls) == 2 and [line['name'] for line in run_lines(project)] == ['a']
+    assert len(calls) == 2 and [line['target'] for line in run_lines(project)] == ['a']
 
 
 @pytest.mark.parametrize('nested', [False, True])
