@@ -49,6 +49,19 @@ def wait_limit(expected: float) -> float:
     return max(0.0, min(WAIT_SECONDS, CALL_LIMIT_SECONDS - CALL_MARGIN_SECONDS - expected))
 
 
+def take_for(turn: Turn, root: Path, expected: float, note: Callable[[str], None]) -> str | None:
+    """A run expected to take `expected` s takes the turn. None: go ahead; else who holds it, the wait noted."""
+    limit = wait_limit(expected)
+    holder = turn.take(os.environ, root, limit, note, expected)
+    if holder is not None:
+        note(f'test turn {wait_note(limit, expected)}')
+    return holder
+
+
+def paused_note(holder: str) -> str:
+    return f'PAUSED: another test run holds the machine ({holder}): run this again when it ends'
+
+
 def _lock(descriptor: int) -> None:
     """Takes the lock or raises OSError; never blocks."""
     os.lseek(descriptor, 0, os.SEEK_SET)

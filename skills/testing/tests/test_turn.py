@@ -64,6 +64,22 @@ def test_the_pause_says_why_it_did_or_did_not_wait(limit, expected, words):
     assert words in testing_turn.wait_note(limit, expected)
 
 
+def test_take_for_notes_why_a_held_turn_paused(tmp_path):
+    proc, said = holder(tmp_path / 'queue'), []
+    try:
+        found = testing_turn.take_for(testing_turn.Turn(), tmp_path, 700.0, said.append)
+    finally:
+        proc.kill()
+        proc.wait()
+    assert found and found.startswith('another project')
+    assert any('not waited' in line for line in said), said
+
+
+def test_paused_note_names_the_holder():
+    note = testing_turn.paused_note('this project, since 04:16')
+    assert note.startswith('PAUSED') and 'this project, since 04:16' in note
+
+
 def test_a_killed_holder_frees_the_lock(tmp_path):
     proc = holder(tmp_path)
     try:

@@ -1618,12 +1618,9 @@ def _run(args: argparse.Namespace) -> int:
 
 def _turn_or_holder(turn: testing_turn.Turn, config: Config, root: Path, records: Sequence[Mapping[str, Any]],
                     plan: RunPlan, report: _Report) -> str | None:
-    """A run with a heavy unit that can start takes the machine's test turn, before anything runs. None: go ahead;
-    else who holds it."""
+    """A heavy unit that can start: the machine's test turn, before anything runs. None: go ahead; else its holder."""
     heavy, expected = False, 0.0
-    for unit in plan.units:
-        if unit in plan.reused:
-            continue
+    for unit in (unit for unit in plan.units if unit not in plan.reused):
         argv, junit = _unit_command(config, unit)
         if resolve_argv(argv, os.environ, Path('junit.xml') if junit else None, root, Path('basetemp')) is None:
             continue
@@ -1632,13 +1629,7 @@ def _turn_or_holder(turn: testing_turn.Turn, config: Config, root: Path, records
         if seconds is None:
             seconds = config.full.budget_minutes * 60 if unit == 'full' else config.target(unit).budget_seconds
         expected += seconds or 0.0  # unknown adds nothing: a lower bound
-    if not heavy:
-        return None
-    limit = testing_turn.wait_limit(expected)
-    holder = turn.take(os.environ, main_root(root), limit, report.note, expected)
-    if holder is not None:
-        report.note(f'test turn {testing_turn.wait_note(limit, expected)}')
-    return holder
+    return testing_turn.take_for(turn, main_root(root), expected, report.note) if heavy else None
 
 
 def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
@@ -1685,7 +1676,7 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
     if not args.plan:
         holder = _turn_or_holder(turn, config, root, records, plan, report)
         if holder is not None:
-            report.note(f'PAUSED: another test run holds the machine ({holder}): run this again when it ends')
+            report.note(testing_turn.paused_note(holder))
             if not args.no_record:
                 unit = 'full' if plan.full else next((u for u in plan.units if u not in plan.reused), plan.units[0])
                 _append_lines(folder, [_paused_line(unit, f'test turn held ({holder})')])
