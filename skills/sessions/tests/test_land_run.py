@@ -14,6 +14,7 @@ import sessions
 import sessions_land_run as land_run
 import sessions_land_state as land_state
 import sessions_land_tests as land_tests
+import sessions_outside
 from helpers import NOW, git, patch_all
 from land_helpers import NL, commit, edit, land, lane_repo, land_stays_in_tmp, main_state, plant_lock
 from sessions_base import process_creation_time
@@ -668,3 +669,17 @@ def test_off_landing_rerun_prints_the_same_line(repo, capsys):
     first = landed(repo, runner=never, tests=None)
     assert first[-1].endswith(OFF_LINE)
     assert landed(repo, runner=never, tests=None) == [first[-1]]
+
+
+def test_pi_prefix_matches_the_pi_branch_name():
+    assert sessions_outside.PI_BRANCH.format(role='') == land_tests.PI_BRANCH_PREFIX
+
+
+@pytest.mark.parametrize('call, expected', [
+    (lambda: land_tests.tests_shown(PASSED, None, 'outside-written code'), f'{PASSED} (on: outside-written code)'),
+    (lambda: land_tests.tests_shown(PASSED, 'on', 'set by --tests'), PASSED),
+    (lambda: land_tests.tests_text('off'), 'off at landing (push batch runs the full tier)'),
+    (lambda: land_tests.tests_text(PASSED), PASSED),
+])
+def test_tests_shown_and_text(call, expected):
+    assert call() == expected
