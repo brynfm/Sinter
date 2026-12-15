@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 
+import harness_table
 import role_fence
 import role_identity as identity
 import sessions_claude_md as claude_md
@@ -45,6 +46,8 @@ UNKNOWN_POWER = 'unknown power {power}: one of {powers}'
 NO_HOOK = 'push fence not installed: run `role hook`'
 CODEX_HOLDER = 'holder pushes with its token'
 SEAT_CHANGES = ('claim', 'release', 'takeover')
+UNKNOWN_HARNESS = 'Unknown harness {name}: known are {names}.'
+TABLE_UNREADABLE = 'The harness table cannot be read ({reason}): no role member was written.'
 
 
 def add_role_parser(commands: argparse._SubParsersAction) -> None:
@@ -252,6 +255,17 @@ def _seat_view(conn: sqlite3.Connection | None, role: str) -> dict:
                          'leftAt': m.left_at} for m in members]}
 
 
+def _checked_harness(name: str) -> None:
+    """Spec D3: a member row's harness must be a harnesses.json name (no CHECK in the db, D5). Table unreadable ->
+    refused with its reason; no fallback list."""
+    try:
+        known = harness_table.names()
+    except harness_table.HarnessTableError as damaged:
+        raise Refusal(TABLE_UNREADABLE.format(reason=damaged.reason)) from None
+    if name not in known:
+        raise Refusal(UNKNOWN_HARNESS.format(name=name, names=', '.join(known)))
+
+
 def _join_refusal(caller: Caller, harness: str | None) -> str | None:
     if caller.how == 'worker':
         return WORKER_REFUSED
@@ -265,6 +279,8 @@ def _join_refusal(caller: Caller, harness: str | None) -> str | None:
 def _join(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str, str], stamp: str) -> int:
     if args.harness == 'codex' and not args.label:
         raise Refusal('role join --harness codex needs --label "<chat>"')
+    harness = args.harness or 'claude'  # the name both add_member calls write
+    _checked_harness(harness)  # before any write or owner prompt
     walk = identity.read_walk()
     process = _own_process(root, env) if args.harness != 'codex' else (None, None)
     with _writing(project) as conn:
@@ -277,7 +293,7 @@ def _join(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str,
         if args.harness != 'codex':
             row = caller.session_rows[-1]
             name = conn.execute('SELECT name FROM sessions WHERE id = ?', (row,)).fetchone()
-            roles.add_member(conn, roles.Member(args.role, str(row), row, 'claude', *process,
+            roles.add_member(conn, roles.Member(args.role, str(row), row, harness, *process,
                                                 str(name[0]) if name and name[0] else str(row), stamp, 'session', None))
             _refresh(conn, process, caller)
             _log(conn, stamp, args.role, str(row), 'join', {'harness': 'claude', 'how': caller.how})
@@ -288,7 +304,7 @@ def _join(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str,
     member_id = f'codex-{secrets.token_hex(4)}'
     with _writing(project) as conn:
         if proven:
-            roles.add_member(conn, roles.Member(args.role, member_id, None, 'codex', None, None, args.label, stamp,
+            roles.add_member(conn, roles.Member(args.role, member_id, None, harness, None, None, args.label, stamp,
                                                 'owner', None))
         _log(conn, stamp, args.role, member_id if proven else None, 'join' if proven else 'join refused',
              {'harness': 'codex'} if proven else {'refusal': 'owner proof', 'harness': 'codex'})

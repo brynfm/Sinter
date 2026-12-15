@@ -127,6 +127,7 @@ def resume_argv(name: str, harness_session_id: str) -> list[str] | None:
     resume = get(name).resume
     if not resume.by_id:
         return None
+    assert resume.argv is not None and resume.id_pattern is not None  # _resume: set when by_id
     if not isinstance(harness_session_id, str) or re.fullmatch(SAFE_ID_FORM, harness_session_id) is None:
         raise ValueError(f'{name}: unsafe session id {harness_session_id!r}')
     if re.fullmatch(resume.id_pattern, harness_session_id) is None:
@@ -172,7 +173,7 @@ def _keys(where: str, value: object, expected: tuple[str, ...]) -> dict:
 
 
 def _choice(where: str, value: object, allowed: tuple[str, ...]) -> str:
-    if value not in allowed:
+    if not isinstance(value, str) or value not in allowed:
         raise HarnessTableError(f'{where}: unknown value {value!r} (allowed: {", ".join(allowed)})')
     return value
 
@@ -191,7 +192,9 @@ def _parse(data: dict) -> Table:
     entries = data['harnesses']
     if not isinstance(entries, dict) or not entries:
         raise HarnessTableError('table.harnesses: not a non-empty object')
-    harnesses, process_owner, prefix_owner = {}, {}, {}
+    harnesses: dict[str, Harness] = {}
+    process_owner: dict[str, str] = {}
+    prefix_owner: dict[str, str] = {}
     for name, entry in entries.items():
         if re.fullmatch(NAME_FORM, name) is None:
             raise HarnessTableError(f'harness name {name!r}: not of the form {NAME_FORM}')
@@ -210,7 +213,7 @@ def _parse(data: dict) -> Table:
 
 
 def _harness(name: str, entry: object) -> Harness:
-    _keys(name, entry, HARNESS_KEYS)
+    entry = _keys(name, entry, HARNESS_KEYS)
     label = entry['label']
     if not isinstance(label, str) or not label:
         raise HarnessTableError(f'{name}.label: not a non-empty string')
@@ -236,7 +239,7 @@ def _harness(name: str, entry: object) -> Harness:
 
 def _resume(name: str, value: object) -> Resume:
     where = f'{name}.resume'
-    _keys(where, value, RESUME_KEYS)
+    value = _keys(where, value, RESUME_KEYS)
     by_id = value['by_id']
     if not isinstance(by_id, bool):
         raise HarnessTableError(f'{where}.by_id: not true or false')
