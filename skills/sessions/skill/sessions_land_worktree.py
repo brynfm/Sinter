@@ -8,9 +8,10 @@ import re
 from collections.abc import Mapping
 from pathlib import Path
 
+import sessions_process_chain
 import sessions_store as store
-from sessions_base import config_root
-from sessions_coordination import coordinator_process, project_coordinator
+from sessions_base import config_root, process_state, State
+from sessions_coordination import Coordinator, project_coordinator
 from sessions_directory import find_caller
 from sessions_files import _reading, load_session_files
 from sessions_land_state import LandError, _text, run_git
@@ -27,6 +28,15 @@ MERGES = ('{branch}: {base}..{commit} holds merge commits, and a rebase would dr
 NEEDS_OK = ('A branch you land yourself needs the recorded OK too: --protected-ok --ok d<N>, the decision the '
             'coordinator logged: sessions.py decided "{text}" --where <file>.')
 NO_OK = '--ok {ok}: {why}. Nothing landed.'
+
+
+def coordinator_here(coordinator: Coordinator) -> bool:
+    """This process runs under the role holder's process, by the pid and start time the project's database holds:
+    never by records, ids or folders the environment names (j562 re-review). Ancestry unreadable -> no. A coordinator
+    restarted since it took the role registers again first."""
+    pid, start = coordinator.pid, coordinator.proc_start
+    return (pid is not None and start is not None and process_state(pid, start) is State.RUNNING
+            and sessions_process_chain.chain_state(pid) is True)
 
 
 def merges_refused(main: Path, branch: str, commit: str, base: str, target: str) -> None:
@@ -58,7 +68,7 @@ def checked_ok(main: Path, env: Mapping[str, str], ok: str | None, branch: str, 
             if coordinator.holder == file.session_id or coordinator.holder in file.former_ids:
                 ids |= {file.session_id, *file.former_ids}
         caller = find_caller(config_root(env), env, need_records=False)
-        if caller.session_id in ids or coordinator_process(caller, coordinator) is True:
+        if caller.session_id in ids or coordinator_here(coordinator):
             why = 'the coordinator cannot OK its own landing'
         elif row['session'] not in ids:
             why = 'it was not recorded by the coordinator'

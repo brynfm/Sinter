@@ -18,6 +18,7 @@ from test_land_branch import (DB_STAMP, common, head_of, host_view, main_commit,
 
 COORDINATOR = '11111111-1111-1111-1111-111111111111'
 AUTHOR = '22222222-2222-2222-2222-222222222222'
+COORDINATOR_HERE = worktree.coordinator_here  # the real one: the fixture below replaces it
 
 
 @pytest.fixture(autouse=True)
@@ -25,7 +26,7 @@ def coordinated(monkeypatch):
     monkeypatch.setattr(worktree, 'project_coordinator', lambda project: SimpleNamespace(holder=COORDINATOR))
     monkeypatch.setattr(worktree, 'find_caller', lambda root, env, need_records: SimpleNamespace(
         session_id=env.get('CLAUDE_CODE_SESSION_ID', AUTHOR)))
-    monkeypatch.setattr(worktree, 'coordinator_process', lambda caller, held: False)
+    monkeypatch.setattr(worktree, 'coordinator_here', lambda held: False)
 
 
 def branch_commit(repo, branch, path='tools/alpha.py', text='job', message='job work'):
@@ -121,31 +122,43 @@ def test_an_ok_that_does_not_hold_is_refused(repo, case, why):
     assert why in refused(repo, 'j7', sha, protected_ok=True, **options)
 
 
-@pytest.mark.parametrize('line, coordinator, mine, allowed', [
-    ('land-ok j7 abc', True, True, True),
-    ('land-ok j7 abc', True, None, True),  # process check unavailable: by environment, as other role commands
-    ('land-ok j7 abc', True, False, False),  # any other process, whatever id it carries or records it reads
-    ('land-ok j7 abc', False, True, False),  # no coordinator
-    ('pick sqlite', True, False, True),  # any other decision: anyone's, as before
+@pytest.mark.parametrize('line, coordinator, here, recorder', [
+    ('land-ok j7 abc', True, True, COORDINATOR),
+    ('land-ok j7 abc', True, False, Refusal),  # any other process, or ancestry unreadable
+    ('land-ok j7 abc', False, True, Refusal),  # no coordinator
+    ('pick sqlite', True, False, None),  # any other decision: anyone's, as before
 ])
-def test_only_the_coordinators_process_logs_an_ok(monkeypatch, tmp_path, line, coordinator, mine, allowed):
+def test_only_the_coordinators_process_logs_an_ok(monkeypatch, tmp_path, line, coordinator, here, recorder):
     monkeypatch.setattr(sessions_digest, 'project_coordinator',
                         lambda project: SimpleNamespace(holder=COORDINATOR) if coordinator else None)
-    monkeypatch.setattr(sessions_digest, 'find_caller', lambda root, env: SimpleNamespace())
-    monkeypatch.setattr(sessions_digest, 'coordinator_process', lambda caller, held: mine)
-    if allowed:
-        sessions_digest._refuse_unproven_ok(tmp_path, {}, tmp_path, line)
-    else:
+    monkeypatch.setattr(sessions_digest, 'coordinator_here', lambda held: here)
+    if recorder is Refusal:
         with pytest.raises(Refusal, match='nothing logged'):
-            sessions_digest._refuse_unproven_ok(tmp_path, {}, tmp_path, line)
+            sessions_digest._proven_recorder(tmp_path, line)
+    else:
+        assert sessions_digest._proven_recorder(tmp_path, line) == recorder
+
+
+@pytest.mark.parametrize('pid, start, running, chain, here', [
+    (7, 1, True, True, True),
+    (7, 1, True, None, False),  # ancestry unreadable
+    (7, 1, True, False, False),
+    (7, 1, False, True, False),  # ended, or the pid reused
+    (None, 1, True, True, False),
+    (7, None, True, True, False),
+])
+def test_the_proof_is_the_holders_recorded_process(monkeypatch, pid, start, running, chain, here):
+    state = worktree.State.RUNNING if running else worktree.State.GONE
+    monkeypatch.setattr(worktree, 'process_state', lambda p, s: state)
+    monkeypatch.setattr(worktree.sessions_process_chain, 'chain_state', lambda p: chain)
+    assert COORDINATOR_HERE(SimpleNamespace(pid=pid, proc_start=start)) is here
 
 
 def test_the_decided_command_refuses_an_unproven_ok(repo, monkeypatch, capsys):
     monkeypatch.setattr(sessions_digest, 'project_coordinator', lambda project: SimpleNamespace(holder=COORDINATOR))
-    monkeypatch.setattr(sessions_digest, 'coordinator_process', lambda caller, held: False)
+    monkeypatch.setattr(sessions_digest, 'coordinator_here', lambda held: False)
     monkeypatch.setattr(sessions_digest, '_session_caller', lambda root, env, need_records:
                         SimpleNamespace(root=repo.main, session_id=COORDINATOR))
-    monkeypatch.setattr(sessions_digest, 'find_caller', lambda root, env: SimpleNamespace())
     words = ['decided', f'land-ok j7 {"a" * 40}', '--where', 'docs/x.md']
     assert sessions.main(words, {**repo.env, 'CLAUDE_CODE_SESSION_ID': COORDINATOR}, NOW) != 0
     assert 'nothing logged' in capsys.readouterr().out

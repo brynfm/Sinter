@@ -18,8 +18,8 @@ from sessions_files import group_rows, key_of, _reading, _writing
 from sessions_directory import build_directory, Directory, find_caller, _owner_name, _session_caller
 from sessions_handover import _tied_job
 from sessions_claude_md import mode_label
-from sessions_coordination import BY_PROCESS, coordinator_process, project_coordinator
-from sessions_land_worktree import OK_WORD
+from sessions_coordination import BY_PROCESS, project_coordinator
+from sessions_land_worktree import coordinator_here, OK_WORD
 
 DECIDED_DAYS = 7  # `decided` alone lists this many days back; `digest --since last` with no digest yet starts here
 DIGEST_FOLDER = FILES_DIR / 'digest'  # gitignored with the rest of session-roles (sessions_base.EXCLUDES)
@@ -63,18 +63,16 @@ def _decision_text(row: sqlite3.Row, name: str) -> str:
     return f'{"taste: " if row["taste"] else ""}{row["text"]} (where: {row["where_"]}; {name}{tied})'
 
 
-def _refuse_unproven_ok(root: Path, env: Mapping[str, str], project: Path, line: str) -> None:
-    """A `land-ok` line is an OK `land` trusts (j562): written only by the coordinator's own process, whatever id the
-    environment carries. Records unreadable -> no proof, nothing logged."""
+def _proven_recorder(project: Path, line: str) -> str | None:
+    """A `land-ok` line is an OK `land` trusts (j562): written only by the coordinator's own process, under the role
+    holder's id (a /clear changes the session's, not the role's). None: any other line."""
     if not line.startswith(OK_WORD):
-        return
+        return None
     coordinator = project_coordinator(project)
-    try:
-        proven = coordinator is not None and coordinator_process(find_caller(root, env), coordinator) is not False
-    except RecordsUnavailable:
-        proven = False
-    if not proven:
-        raise Refusal(f'A {OK_WORD.strip()} line is the coordinator\'s: nothing logged. {BY_PROCESS}')
+    if coordinator is None or not coordinator_here(coordinator):
+        raise Refusal(f'A {OK_WORD.strip()} line is the coordinator\'s: nothing logged. {BY_PROCESS} A coordinator '
+                      'restarted since it took the role registers again first.')
+    return coordinator.holder
 
 
 def run_decided(root: Path, env: Mapping[str, str], now: datetime, text: str | None, where: str | None,
@@ -106,10 +104,10 @@ def run_decided(root: Path, env: Mapping[str, str], now: datetime, text: str | N
         raise Refusal(f'Keep --where to one line of {LINE_MAX} characters: the file or commit that holds the '
                       'decision.')
     caller = _session_caller(root, env, need_records=False)
-    _refuse_unproven_ok(root, env, caller.root, line)
+    recorder = _proven_recorder(caller.root, line) or caller.session_id
     tied = _tied_job(caller.root, job) if job is not None else None
     with _writing(caller.root) as conn:
-        number = store.add_decision(conn, _stamp(now), caller.session_id, line, place, taste, tied)
+        number = store.add_decision(conn, _stamp(now), recorder, line, place, taste, tied)
     print(f'Logged d{number}: it shows in the digest under Decided for you.')
     return 0
 
