@@ -4,13 +4,20 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 import pytest
 import testing_turn
 from conftest import NO_WINDOW, SKILL
 from test_run import project, run_lines, script  # noqa: F401  (the fixture)
+from testing_queue import RESERVE_S, WAITING, Queue
 
-HOLDER = ("import sys, time; sys.path.insert(0, sys.argv[1]); import testing_turn; from pathlib import Path\n"
+SECOND = 10 ** 9
+NOW = 1_800_000_000 * SECOND
+JOINER = ("import sys, time; sys.path.insert(0, sys.argv[1]); import testing_queue; from pathlib import Path\n"
+          "testing_queue.Queue(Path(sys.argv[2])).join('dead', 30.0)\n"
+          "print('joined', flush=True); time.sleep(60)")
+HOLDER =("import sys, time; sys.path.insert(0, sys.argv[1]); import testing_turn; from pathlib import Path\n"
           "turn = testing_turn.Turn(); assert turn.try_take(Path(sys.argv[2]), Path('p')) is None\n"
           "if len(sys.argv) > 3:\n"
           "    import subprocess; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(20)'])\n"
@@ -269,3 +276,172 @@ def test_busy_is_asked_after_the_turn_and_never_by_a_nested_run(project, monkeyp
         if first:
             first.release()
     assert bool(asked) is not nested
+
+
+def queued(where, now):
+    """A queue on the clock now[0] (ns); its retry naps are never slept."""
+    return Queue(where, lambda: now[0], lambda seconds: None)
+
+
+def stepped(now):
+    """take's clock and sleep on now[0]: a nap moves the wait clock and the tickets' clock together."""
+    naps = []
+
+    def sleep(seconds):
+        naps.append(seconds)
+        now[0] += round(seconds * SECOND)
+
+    return naps, (lambda: now[0] / SECOND), sleep
+
+
+def holding(where):
+    """A run that holds the turn and has no ticket."""
+    turn = testing_turn.Turn()
+    assert turn.try_take(where, 'p') is None
+    return turn
+
+
+def keys(where, now):
+    return [ticket.key for ticket in queued(where, now).listing()]
+
+
+def eventually(check):
+    """Windows frees a killed process's locks a moment after it ends."""
+    for _ in range(40):
+        if check():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_three_polls_take_the_turn_in_arrival_order(tmp_path):
+    where, now = tmp_path / 'queue', [NOW]
+    queue, first = queued(where, now), holding(where)
+    runs = {name: testing_turn.Turn() for name in 'abc'}
+    for count, name in enumerate('abc', 1):  # arrival order: a, b, c
+        now[0] += SECOND
+        assert runs[name].poll(queue, name, now[0], 'p').endswith(f', place {count} of {count}')
+    first.release()
+    taken = []
+    for _ in 'abc':
+        now[0] += SECOND
+        took = [name for name in 'cba' if name not in taken and runs[name].poll(queue, name, now[0], 'p') is None]
+        taken += took
+        for name in took:
+            runs[name].release()
+    assert taken == ['a', 'b', 'c'] and keys(where, now) == []
+
+
+def test_a_newcomer_behind_a_present_ticket_does_not_jump(tmp_path):
+    where, now = tmp_path / 'queue', [NOW]
+    queue, first = queued(where, now), holding(where)
+    waiter, newcomer = testing_turn.Turn(), testing_turn.Turn()
+    assert waiter.poll(queue, 'w', now[0], 'p').endswith(', place 1 of 1')
+    first.release()  # free, and the waiter has not polled since
+    now[0] += SECOND
+    assert newcomer.poll(queue, 'n', now[0], 'p').endswith(', place 2 of 2') and newcomer.descriptor is None
+    assert waiter.poll(queue, 'w', now[0], 'p') is None and waiter.descriptor is not None
+    waiter.release()
+    newcomer.release()
+
+
+def test_a_timed_out_waiter_keeps_its_place_and_its_retry_adopts_it(tmp_path):
+    where, now = tmp_path / 'queue', [NOW]
+    env, first, said = {'SINTER_TEST_QUEUE_DIR': str(where)}, holding(where), []
+    naps, clock, sleep = stepped(now)
+    waiter = testing_turn.Turn(now_ns=lambda: now[0])
+    found = waiter.take(env, 'p', 12.0, said.append, clock=clock, sleep=sleep, key='w')
+    assert naps == [5, 5, 2] and len(said) == 1 and found.endswith(', place 1 of 1, reserved'), found
+    assert waiter.ticket is None
+    queue, newcomer = queued(where, now), testing_turn.Turn()
+    assert newcomer.poll(queue, 'n', now[0], 'p').endswith(', place 2 of 2')
+    first.release()
+    assert newcomer.poll(queue, 'n', now[0], 'p') is not None and newcomer.descriptor is None  # reserved ahead
+    retry = testing_turn.Turn(now_ns=lambda: now[0])
+    assert retry.take(env, 'p', 0, said.append, key='w') is None and retry.descriptor is not None
+    assert keys(where, now) == ['n']  # adopted, not a new ticket behind the newcomer
+    retry.release()
+    assert newcomer.poll(queue, 'n', now[0], 'p') is None
+    newcomer.release()
+
+
+def test_a_limit_zero_run_leaves_a_reservation_and_says_reserved(tmp_path):
+    where, now = tmp_path / 'queue', [NOW]
+    first, said = holding(where), []
+    run = testing_turn.Turn(now_ns=lambda: now[0])
+    found = run.take({'SINTER_TEST_QUEUE_DIR': str(where)}, 'p', 0, said.append, key='k')
+    assert re.fullmatch(r'this project, since \d\d:\d\d, place 1 of 1, reserved', found), found
+    assert said == [] and run.ticket is None and run.descriptor is None
+    [kept] = queued(where, now).listing()
+    assert (kept.key, kept.touched_ns) == ('k', NOW) and not queued(where, now).present(kept)
+    first.release()
+
+
+def test_leave_keep_true_makes_release_a_noop(tmp_path):
+    where, now = tmp_path / 'queue', [NOW]
+    first = holding(where)
+    reserved = testing_turn.Turn(now_ns=lambda: now[0])
+    assert reserved.take({'SINTER_TEST_QUEUE_DIR': str(where)}, 'p', 0, [].append, key='r').endswith(', reserved')
+    reserved.release()
+    waiter = testing_turn.Turn()
+    assert waiter.poll(queued(where, now), 'w', now[0], 'p') is not None
+    assert keys(where, now) == ['r', 'w']
+    waiter.release()  # a wait cut short: its own ticket goes
+    assert keys(where, now) == ['r']
+    first.release()
+
+
+def test_a_crashed_waiter_blocks_only_reserve_s(tmp_path):
+    where = tmp_path / 'queue'
+    proc = subprocess.Popen([sys.executable, '-c', JOINER, str(SKILL), str(where)], stdout=subprocess.PIPE,
+                            text=True, creationflags=NO_WINDOW)
+    try:
+        assert proc.stdout.readline().strip() == 'joined'
+    finally:
+        proc.kill()
+        proc.communicate()
+    [dead] = Queue(where).listing()
+    now = [dead.touched_ns + SECOND]
+    queue, run = queued(where, now), testing_turn.Turn()
+    assert run.poll(queue, 'k', now[0], 'p').endswith(', place 2 of 2') and run.descriptor is None
+    now[0] = dead.touched_ns + RESERVE_S * SECOND
+    assert eventually(lambda: run.poll(queue, 'k', now[0], 'p') is None)
+    run.release()
+
+
+def test_a_nested_run_creates_no_ticket(tmp_path):
+    where = tmp_path / 'queue'
+    first = take(where)[0]
+    nested = testing_turn.Turn()
+    env = {'SINTER_TEST_QUEUE_DIR': str(where), **first.child_env()}
+    assert nested.take(env, 'p', 0, print, key='k') is None and nested.nested and nested.ticket is None
+    assert not (where / WAITING).exists()
+    first.release()
+
+
+def test_a_reserved_run_that_never_returns_blocks_nobody_after_reserve_s(tmp_path):
+    where, now = tmp_path / 'queue', [NOW]
+    first = holding(where)
+    gone = testing_turn.Turn(now_ns=lambda: now[0])
+    assert gone.take({'SINTER_TEST_QUEUE_DIR': str(where)}, 'p', 0, [].append, key='r').endswith(', reserved')
+    first.release()  # free; the reservation's owner never comes back
+    queue, later = queued(where, now), testing_turn.Turn()
+    now[0] += RESERVE_S * SECOND - SECOND
+    assert later.poll(queue, 'l', now[0], 'p') is not None and later.descriptor is None
+    now[0] += SECOND
+    assert later.poll(queue, 'l', now[0], 'p') is None
+    later.release()
+
+
+def test_a_ticket_folder_that_cannot_be_made_runs_unqueued_after_the_lock_notes(tmp_path):
+    where = tmp_path / 'queue'
+    where.mkdir()
+    (where / WAITING).write_text('')  # no ticket folder can be made here
+    turn, said = testing_turn.Turn(), []
+    assert turn.take({'SINTER_TEST_QUEUE_DIR': str(where)}, 'p', 0, said.append, key='k') is None
+    assert turn.descriptor is not None and len(said) == 1 and 'running unqueued' in said[0], said
+    turn.release()
+    (tmp_path / 'file').write_text('')
+    turn, said = testing_turn.Turn(), []
+    assert turn.take({'SINTER_TEST_QUEUE_DIR': str(tmp_path / 'file' / 'queue')}, 'p', 0, said.append, key='k') is None
+    assert len(said) == 1 and said[0].startswith('cannot take the test turn'), said

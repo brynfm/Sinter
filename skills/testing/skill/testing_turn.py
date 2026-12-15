@@ -1,27 +1,26 @@
 """One heavy test run at a time on this machine, per user: an OS lock on turn.lock, which the OS frees when its holder
 dies (never judged by age or pid). turn.info beside it says who holds it, for the waiting line and for runs the holder
-starts itself. A folder or filesystem that cannot lock: the run goes on unqueued.
-ponytail: no first-come order, a waiter can be overtaken; tickets if waiters starve."""
+starts itself. A folder or filesystem that cannot lock: the run goes on unqueued. A run with a key waits in first-come
+order (testing_queue.py tickets): only the head tries turn.lock; a wait that ends unserved leaves a reservation."""
 from __future__ import annotations
 
-import errno
 import json
 import os
 import secrets
 import sys
 import time
 from collections.abc import Callable, Mapping
+from contextlib import suppress
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from testing_queue import CALL_LIMIT_SECONDS, HELD_ERRNOS, POLL_SECONDS, Queue, Ticket
+
 WAIT_SECONDS = 300          # longest wait for the turn; then PAUSED (exit 75), as for a busy machine
-CALL_LIMIT_SECONDS = 600    # a foreground tool call's limit: the wait leaves room for the run
-CALL_MARGIN_SECONDS = 30
-POLL_SECONDS = 5
+CALL_MARGIN_SECONDS = 30    # CALL_LIMIT_SECONDS less this: room for the wait and the run in one tool call
 ENV = 'SINTER_TEST_TURN'    # the holder's token, in its targets' environment: a run they start takes no turn
 UNLISTED = 'unlisted'       # the token of a holder that could not write turn.info
-HELD_ERRNOS = {errno.EACCES, errno.EAGAIN, errno.EDEADLK}
 
 
 def folder(env: Mapping[str, str]) -> Path:
@@ -90,6 +89,15 @@ def _info(where: Path) -> dict[str, Any]:
     return found if isinstance(found, dict) else {}
 
 
+def _holder(where: Path, project: Path | str) -> str:
+    """Who holds the turn, as turn.info tells; read without touching the lock."""
+    info = _info(where)
+    whose = 'this project' if info.get('project') == str(project) else 'another project'
+    since, until = info.get('since'), info.get('until')
+    free = f', expected free ~{until}' if isinstance(until, str) else ''
+    return f'{whose}, since {since}{free}' if isinstance(since, str) else whose
+
+
 def held(env: Mapping[str, str]) -> bool:
     """Whether a run holds the turn now, without taking it (--plan). False where that cannot be told."""
     try:
@@ -106,12 +114,17 @@ def held(env: Mapping[str, str]) -> bool:
 
 
 class Turn:
-    """This run's state: nothing, a held lock, or a turn taken by the run that started this one."""
+    """This run's state: nothing, a held lock, or a turn taken by the run that started this one; while it waits with a
+    key, its ticket."""
 
-    def __init__(self) -> None:
+    def __init__(self, now_ns: Callable[[], int] = time.time_ns) -> None:
         self.descriptor: int | None = None
         self.token: str | None = None
         self.nested = False
+        self.now_ns = now_ns                # the tickets' clock: wall time, the same in every run
+        self.queue: Queue | None = None
+        self.ticket: Ticket | None = None   # held while waiting; None once taken or left as a reservation
+        self.taken_ticket: Path | None = None  # deleted on taking the turn; release tries once more
 
     def child_env(self) -> dict[str, str]:
         return {ENV: self.token} if self.token and not self.nested else {}
@@ -125,11 +138,7 @@ class Turn:
             os.close(descriptor)
             if err.errno not in HELD_ERRNOS:
                 raise
-            info = _info(where)
-            whose = 'this project' if info.get('project') == str(project) else 'another project'
-            since, until = info.get('since'), info.get('until')
-            free = f', expected free ~{until}' if isinstance(until, str) else ''
-            return f'{whose}, since {since}{free}' if isinstance(since, str) else whose
+            return _holder(where, project)
         self.descriptor, self.token = descriptor, secrets.token_hex(8)
         now = datetime.now()
         info = {'token': self.token, 'project': str(project), 'since': now.strftime('%H:%M')}
@@ -141,10 +150,31 @@ class Turn:
             self.token = UNLISTED  # read-only folder: the lock stands, waiters see no holder details
         return None
 
+    def poll(self, queue: Queue, key: str, now_ns: int, project: Path | str = '',
+             expected: float = 0.0) -> str | None:
+        """One step of a wait in first-come order: join once, else touch the ticket; only the head tries turn.lock.
+        None: held by us now, the ticket gone. Else who holds it, and this run's place. OSError: join or lock failed."""
+        if self.ticket is None:
+            self._join(queue, key, expected, now_ns)
+        else:
+            queue.refresh(self.ticket)
+        ticket, where = self.ticket, queue.tickets.parent
+        if queue.head(ticket) is ticket:
+            holder = self.try_take(where, project, expected)
+            if holder is None:
+                self.taken_ticket = ticket.path
+                self._leave(keep=False, now_ns=now_ns)
+                return None
+        else:  # never touch turn.lock out of turn: a probe at the release instant could take it from the head
+            holder = _holder(where, project)
+        place, count = queue.place(ticket)
+        return f'{holder}, place {place} of {count}'
+
     def take(self, env: Mapping[str, str], project: Path, limit: float, say: Callable[[str], None],
              expected: float = 0.0, clock: Callable[[], float] = time.monotonic,
-             sleep: Callable[[float], None] = time.sleep) -> str | None:
-        """None: go ahead (held, nested, or unqueued after a note). Else who still holds it after `limit` seconds."""
+             sleep: Callable[[float], None] = time.sleep, key: str = '') -> str | None:
+        """None: go ahead (held, nested, or unqueued after a note). Else who still holds it after `limit` seconds;
+        with a key, in first-come order, and the ticket then kept as a reservation (', reserved'). No key: unqueued."""
         try:
             where = folder(env)
             if env.get(ENV) and env[ENV] in (_info(where).get('token'), UNLISTED):
@@ -152,24 +182,56 @@ class Turn:
                 if holder is not None:  # held, by the run that started this one
                     self.nested = True
                 return None  # else the marker outlived its run: this one holds the turn itself
+            queue, unqueued = (Queue(where, self.now_ns, sleep) if key else None), ''
+            if queue is not None:
+                try:  # ticket first, then the listing: no window between looking and joining
+                    self._join(queue, key, expected, self.now_ns())
+                except OSError as err:  # order lost, turn.lock still holds
+                    queue, unqueued = None, f'test turn queue unavailable ({err}): running unqueued'
             started, told = clock(), False
             while True:
-                holder = self.try_take(where, project, expected)
+                if queue is None:
+                    holder = self.try_take(where, project, expected)
+                else:
+                    holder = self.poll(queue, key, self.now_ns(), project, expected)
+                if unqueued:  # after the lock's own error note: that one stays first
+                    say(unqueued)
+                    unqueued = ''
                 if holder is None:
                     return None
                 left = limit - (clock() - started)
                 if left <= 0:
-                    return holder
+                    if queue is None:
+                        return holder
+                    self._leave(keep=True, now_ns=self.now_ns())
+                    return f'{holder}, reserved'
                 if not told:
                     deadline = datetime.now() + timedelta(seconds=left)
                     say(f'waiting for another test run ({holder}), up to {limit:.0f} s (until {deadline:%H:%M:%S})')
                     told = True
                 sleep(min(POLL_SECONDS, left))
         except (OSError, RuntimeError) as err:  # RuntimeError: no home folder
+            self._leave(keep=False, now_ns=self.now_ns())  # running unqueued: a held ticket would block the rest
             say(f'cannot take the test turn ({err}): running without waiting for other runs')
             return None
 
+    def _join(self, queue: Queue, key: str, expected: float, now_ns: int) -> None:
+        self.ticket, self.queue = queue.join(key, expected), queue
+        with suppress(OSError):  # best effort: an error here must not pass for a failed join
+            queue.clean(now_ns)  # litter of runs long gone
+
+    def _leave(self, keep: bool, now_ns: int) -> None:
+        """keep: a reservation, release then does nothing. Else the ticket is deleted."""
+        if self.ticket is not None and self.queue is not None:
+            self.queue.leave(self.ticket, keep, now_ns)
+        self.ticket = None
+
     def release(self) -> None:
+        self._leave(keep=False, now_ns=self.now_ns())  # a wait cut short: its ticket goes
+        if self.taken_ticket is not None:
+            with suppress(OSError):  # gone already, or a reader's handle still refuses the delete
+                os.remove(self.taken_ticket)
+            self.taken_ticket = None
         if self.descriptor is not None:
             os.close(self.descriptor)  # closing frees the lock
             self.descriptor = None
