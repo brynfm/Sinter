@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shlex
+import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -34,6 +35,9 @@ BARE_PATTERNS = {
 # PowerShell reads all five as a single quote; doubling one escapes it (EscapeSingleQuotedStringContent)
 POWERSHELL_QUOTES = "'\u2018\u2019\u201a\u201b"
 BACKSLASH = chr(92)
+# PowerShell 5.1 passes a space-free argument unquoted; a batch shim (python.bat, claude.cmd) lets cmd.exe re-read it
+CMD_SPECIAL = '&^%|<>'
+UNSEEN_CATEGORIES = ('Cc', 'Cf', 'Zl', 'Zp')  # C0, DEL, C1; bidi and zero-width format; line, paragraph separators
 
 
 @dataclass(frozen=True)
@@ -50,9 +54,13 @@ def _quote_path(text: str, shell: str) -> str:
     # PowerShell 5.1 legacy native-arg passing: drops '' args, leaves " unescaped, "...\" eats the close
     if not text or '"' in text or text.endswith(BACKSLASH):
         raise ValueError('path is empty, holds a double quote or ends in a backslash')
-    if any(ord(character) < 32 or ord(character) == 127 for character in text):
-        raise ValueError('path holds a control character')
+    if text.startswith('-'):  # quoted or not, the command reads it as an option
+        raise ValueError('path starts with a dash')
+    if any(unicodedata.category(character) in UNSEEN_CATEGORIES for character in text):
+        raise ValueError('path holds a control, format or line separator character')
     if shell == 'powershell':
+        if any(character in CMD_SPECIAL for character in text):
+            raise ValueError('path holds a character cmd.exe acts on')
         return "'" + ''.join(character * 2 if character in POWERSHELL_QUOTES else character
                              for character in text) + "'"
     return shlex.quote(text)

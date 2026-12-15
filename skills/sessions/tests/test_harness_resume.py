@@ -70,10 +70,15 @@ POWERSHELL_QUOTES = "'\u2018\u2019\u201a\u201b"
 HOSTILE_PATHS = (
     [BACKSLASH.join(['C:', 'Users', 'O\u2019Brien', '.claude', 'sessions.py'])]
     + [BACKSLASH.join(['C:', f'x{quote}; calc; {quote}', 'sessions.py']) for quote in POWERSHELL_QUOTES]
-    + [BACKSLASH.join(['C:', name, 'sessions.py']) for name in ('$(calc)', '`calc`', 'a;calc', '& calc', '%PATH%')]
+    + [BACKSLASH.join(['C:', name, 'sessions.py']) for name in ('$(calc)', '`calc`', 'a;calc')]
     + ["/home/o'k/$(calc)/`calc`/sessions.py"]
 )
+# cmd.exe acts on these when a batch shim (python.bat, claude.cmd) re-reads PowerShell's unquoted argument
+CMD_SPECIAL_PATHS = [BACKSLASH.join(['C:', name, 'sessions.py']) for name in ('& calc', '%PATH%', 'a^b', 'a|b', 'a<b',
+                                                                              'a>b')]
 CONTROL_CHARACTERS = [chr(code) for code in range(32)] + [chr(127)]
+# C1 controls, line and paragraph separators, format characters (bidi override, zero width, byte order mark)
+UNSEEN_CHARACTERS = [chr(0x85), chr(0x9b), chr(0x2028), chr(0x2029), chr(0x202e), chr(0x200b), chr(0xfeff)]
 
 
 def parse_powershell(line):
@@ -235,6 +240,27 @@ def test_render_refuses_a_command_not_starting_with_a_letter_or_digit(text):
 def test_render_refuses_a_control_character_in_a_path(character):
     with pytest.raises(ValueError):
         render_both([Item('python', 'command'), Item(f'a{character}b', 'path')])
+
+
+@pytest.mark.parametrize('character', UNSEEN_CHARACTERS)
+def test_render_refuses_an_unseen_character_in_a_path(character):
+    for shell in ('powershell', 'posix'):
+        with pytest.raises(ValueError):
+            sessions_harness.render([Item('python', 'command'), Item(f'a{character}b', 'path')], shell)
+
+
+@pytest.mark.parametrize('path', ['-c', '-mpdb', '--help', '-'])
+def test_render_refuses_a_path_starting_with_a_dash(path):
+    for shell in ('powershell', 'posix'):  # quoted or not, the command reads it as an option
+        with pytest.raises(ValueError):
+            sessions_harness.render([Item('python', 'command'), Item(path, 'path')], shell)
+
+
+@pytest.mark.parametrize('path', CMD_SPECIAL_PATHS)
+def test_render_refuses_a_cmd_character_in_a_powershell_path_only(path):
+    with pytest.raises(ValueError):
+        sessions_harness.render(script_items(path), 'powershell')
+    assert parse_posix(sessions_harness.render(script_items(path), 'posix')) == [item.text for item in script_items(path)]
 
 
 @pytest.mark.parametrize('item', [Item(123, 'id'), Item(None, 'path'), Item(b'claude', 'flag')])
