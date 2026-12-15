@@ -96,6 +96,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_role               role: show, join, leave, check, hook; role_check, power_refusal, fence (j508)
     sessions_role_seat          role claim and owner takeover: seat moves, holder_gone (j508)
     sessions_harness_verb       harnesses: the harness table (harnesses.json) printed, read-only (j530)
+    sessions_harness            resume lines per harness; render: typed argv items -> one command line, no free text (j531)
     sessions_foreign_store      another project's database, read only as it is: `all`, the board (j552)
     sessions_route              labels (Work:, Note:, Into jN:), label warnings, duplicate checks; pure (j478)
     sessions_labels             labels on queue and backlog add: checks, notes, refused rows, warnings printed (j478)
