@@ -27,7 +27,7 @@ from test_merge_plan import NOTE, board as merge_board
 from test_merge_suggest import (database as suggest_database, done as suggest_done, handovers,
                                 lines as suggestion_lines, session as suggest_session, sid_of)
 from test_park import REASON, name_ships, park, setting as park_setting
-from test_printed_command_sources import COMMAND_START, unquoted
+from test_printed_command_sources import COMMAND_START, LINE_START, unquoted
 from test_plan_advance import advance, plan, role, send, setting as plan_setting
 from test_notes_commands import TERRAIN, crewed, notes, put_note  # noqa: F401 (crewed: fixture)
 from test_open import board_folder, brief, opening, Runner
@@ -45,8 +45,9 @@ SPAN_END = re.compile(r'`|\. |; |, | \(|\)|\.$')  # a command ends where its sen
 
 
 def command_lines(text):
-    """Every line holding a command start (the source guard's: a form, a flag, a verb opening it)."""
-    return [line for line in text.splitlines() if COMMAND_START.search(line)]
+    """Every line holding a command form or a name flag (the source guard's); a bare verb alone (`Day: open since`) is
+    prose. Spans (`command_spans`) start at verbs too."""
+    return [line for line in text.splitlines() if LINE_START.search(line)]
 
 
 def command_spans(text):
@@ -73,6 +74,14 @@ def test_a_span_runs_through_a_quoted_argument():
     """A break mark inside a quoted argument is the argument's text, never the command's end."""
     spans = list(command_spans('Then sessions.py queue ab12cd34 --note "a, b. c" first.'))
     assert spans[0] == 'sessions.py queue ab12cd34 --note "a, b. c" first', spans
+
+
+def test_a_span_starts_at_a_name_flag_or_a_session_verb():
+    """Printed text: a name flag or a session verb starts a command span; a bare verb alone never makes a command line."""
+    assert [span for span in command_spans('guns: idle 9 d: in pm: merge --from $(calc)') if '$(calc' in span]
+    assert [span for span in command_spans('then `resume $(calc)` there') if '$(calc' in span]
+    assert command_lines('Day: open since 11:00 ($(calc): cleared)') == []
+    assert command_lines('in pm: merge --from $(calc)') == ['in pm: merge --from $(calc)']
 
 
 # -- check (whole lines) ---------------------------------------------------------------------------------------------
