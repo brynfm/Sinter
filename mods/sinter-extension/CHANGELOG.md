@@ -7,6 +7,13 @@ Versions 1.2.0 to 1.10.0 were written up afterwards from the commit history, so 
 
 ## Unreleased
 
+## 1.12.2 (2026-12-15)
+
+### Fixed
+
+- When the Workspace panel cannot show the local jobs, it says why: a broken project link, too many open jobs and
+  asks to show, or no session yet in this folder.
+
 ## 1.12.1 (2026-12-15)
 
 ### Fixed
@@ -22,8 +29,6 @@ Versions 1.2.0 to 1.10.0 were written up afterwards from the commit history, so 
   was clicked into at that moment.
 - A close ask left half taken by a window that stopped is put back the next time a window watches the board, or
   cleared when a newer ask is waiting.
-- When the Workspace panel cannot show the local jobs, it says why: a broken project link, too many open jobs and
-  asks to show, or no session yet in this folder.
 
 ## 1.12.0 (2026-12-15)
 
