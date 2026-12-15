@@ -760,6 +760,11 @@
           "action": "copy"
         },
         {
+          "path": "testing_turn.py",
+          "source": "skills/testing/skill/testing_turn.py",
+          "action": "copy"
+        },
+        {
           "path": "testing_argv.py",
           "source": "skills/testing/skill/testing_argv.py",
           "action": "copy"

@@ -240,6 +240,13 @@ def confine_roots(request, monkeypatch, tmp_path_factory, font_registry):
 
 
 @pytest.fixture(autouse=True)
+def test_turn_folder(monkeypatch, tmp_path_factory):
+    """A runner started by a test never takes, or inherits, the machine's test turn."""
+    monkeypatch.setenv('SINTER_TEST_QUEUE_DIR', str(tmp_path_factory.getbasetemp() / 'test-queue'))
+    monkeypatch.delenv('SINTER_TEST_TURN', raising=False)
+
+
+@pytest.fixture(autouse=True)
 def no_process_list(request, monkeypatch):
     """NO_PROCESS_LIST_PREFIXES modules: `sessions_directory._process_rows` reads none (unreadable -> the env test
     alone), never the machine's process list; a test sets its own rows."""

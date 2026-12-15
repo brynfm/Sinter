@@ -30,6 +30,8 @@ def isolated(tmp_path, monkeypatch):
     for name in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'SINTER_NODE', 'SINTER_PI_RUN'):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv('SINTER_TESTS_DIR', str(tmp_path / 'records'))
+    monkeypatch.setenv('SINTER_TEST_QUEUE_DIR', str(tmp_path / 'queue'))  # never the machine's test turn
+    monkeypatch.delenv('SINTER_TEST_TURN', raising=False)
     monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path / 'claude'))
     return tmp_path
 
