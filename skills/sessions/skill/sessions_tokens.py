@@ -749,7 +749,9 @@ def summary(claude: Path, now: datetime, weeks: int = SUMMARY_WEEKS, project: st
         return None
     try:
         count = max(1, weeks)
-        wanted = sessions_tokens_cache.key(db_path(claude), (CHANGES_PATH, Path(__file__)),
+        code = [Path(__file__).with_name(name) for name in ('sessions_tokens.py', 'sessions_tokens_read.py',
+                                                             'sessions_base.py')]  # each shapes the numbers
+        wanted = sessions_tokens_cache.key(db_path(claude), (CHANGES_PATH, *code),
                                            (now.astimezone().date().isoformat(), count, project))
         data = sessions_tokens_cache.cached(state_dir(claude) / 'tokens-summary.json', wanted,
                                             lambda: _summary(connection, now, count, project))

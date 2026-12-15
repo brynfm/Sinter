@@ -104,6 +104,14 @@ def test_a_write_another_day_or_another_scope_sums_again(tmp_path, monkeypatch):
     assert len(calls) == 5
 
 
+def test_the_entry_is_keyed_by_every_file_that_shapes_the_numbers(tmp_path):
+    put(tmp_path, MONDAY, read=1000, output=10, inputs=(1000,))
+    store.summary(tmp_path, NOW)
+    kept = json.loads((store.state_dir(tmp_path) / 'tokens-summary.json').read_text(encoding='utf-8'))
+    stamps = kept['key'][2]  # changes file, then the three code files
+    assert len(stamps) == 4 and all(stamps)
+
+
 @pytest.mark.parametrize('broken', ['garbage', 'folder'])
 def test_an_unusable_cache_file_is_computed_around(tmp_path, broken):
     put(tmp_path, MONDAY, read=1000, output=10, inputs=(1000,))
