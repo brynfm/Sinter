@@ -152,11 +152,11 @@ def test_register_space_hint_carries_a_bare_name(tmp_path, capsys):
 # -- board text (whole lines) ----------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize('name', TITLES)
-def test_board_unstarted_line_forgets_by_id_start(name):
+def test_board_unstarted_line_forgets_by_its_whole_id(name):
     row = sessions_nesting.Unstarted(SID_E, name, None, '2026-10-06T15:00:00Z')
     lines = sessions_nesting.unstarted_lines(row)
     commands = command_lines('\n'.join(lines))
-    assert commands == [f'  sessions.py forget {SID_E[:8]} clears it']
+    assert commands == [f'  sessions.py forget {SID_E} clears it']  # no pool here: the whole id
     assert_clean(commands, name)
 
 
@@ -243,19 +243,19 @@ def test_open_refusal_forgets_a_closed_session_by_key_unless_bare(tmp_path, name
 
 
 @pytest.mark.parametrize('name', ['scout', *TITLES])
-def test_open_did_not_start_forgets_by_id_start_unless_bare(tmp_path, name):
+def test_open_did_not_start_forgets_by_its_whole_id_unless_bare(tmp_path, name):
     board_folder(tmp_path)
     code, text = opening(tmp_path, Runner(vscode=sessions_open.DID_NOT_START), name=name)
     assert code == 1 and 'did not start' in text, text
     uuid = next(word for word in text.replace('(', ' ').replace(')', ' ').split() if len(word) == 36)
-    assert text.endswith(f'\n  sessions.py forget {"scout" if name == "scout" else uuid[:8]}')
+    assert text.endswith(f'\n  sessions.py forget {"scout" if name == "scout" else uuid}')
     if name != 'scout':
         assert_clean(command_lines(text), name)  # whole lines
 
 
 @pytest.mark.parametrize('name', TITLES)
 def test_named_never_quotes_a_name(name):
-    assert sessions_base._named(sessions_base.Who(' '.join(name.split()), SID_E)) == SID_E[:8]
+    assert sessions_base._named(sessions_base.Who(' '.join(name.split()), SID_E)) == SID_E  # no pool: whole id
     assert sessions_base.command_word(name, 'KEY') == 'KEY'
     assert sessions_base.command_word('guns.v2_x-1', 'KEY') == 'guns.v2_x-1'
 

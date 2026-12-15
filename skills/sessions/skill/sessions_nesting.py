@@ -128,11 +128,11 @@ def nest(entries: Sequence[BoardEntry[Item]]) -> list[tuple[BoardEntry[Item], in
 
 
 def unstarted_lines(row: Unstarted) -> list[str]:
-    """The text board's lines for an opened session that did not start: its name quoted, then the command by its id's
-    start on a line of its own (spec G4: no name in a command line)."""
+    """The text board's lines for an opened session that did not start: its name quoted, then the command by its whole
+    id (no pool here for a shorter safe key) on a line of its own (spec G4: no name in a command line)."""
     shown = f'"{" ".join(row.name.split())}"' if row.name else row.session_id[:ID_START]
     return [f'{shown}: did not start (opened {_clock(row.opened_at)}, no register in {OPEN_START_MINUTES} min):',
-            f'{INDENT}sessions.py forget {row.session_id[:ID_START]} clears it']
+            f'{INDENT}sessions.py forget {row.session_id} clears it']
 
 
 def nested_lines(openings: Openings, blocks: Iterable[tuple[str, list[str]]],

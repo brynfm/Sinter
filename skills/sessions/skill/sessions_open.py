@@ -306,7 +306,7 @@ def _spawn(project: Path, name: str, uuid: str, key: int, caller_key: int | None
     if answer == DID_NOT_START:
         return 1, (f'{name} did not start: VS Code took the request ({uuid}) but its terminal never said it started; '
                    f'nothing else opened. Once {opened.OPEN_START_MINUTES} minutes pass with no register, this frees '
-                   f'the name:\n  sessions.py forget {command_word(name, uuid[:opened.ID_START])}')
+                   f'the name:\n  sessions.py forget {command_word(name, uuid)}')  # whole id: no pool here
     if answer != FAILED:
         answer = runner.console(argv, project, child_env(env))
     if answer == STARTED:

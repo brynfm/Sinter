@@ -99,7 +99,7 @@ def test_did_not_start_is_top_level_never_nested(tmp_path):
     lines = board(tmp_path).splitlines()
     scout = at(lines, '"scout": did not start')  # top level: no indent
     assert not lines[scout - 1].startswith('guns (')
-    assert lines[scout + 1] == f'  sessions.py forget {SID_D[:8]} clears it'  # spec G4: by id, its own line
+    assert lines[scout + 1] == f'  sessions.py forget {SID_D} clears it'  # spec G4: whole id, its own line
     data = board_json(tmp_path)
     entry = next(item for item in data['notRunning'] if item['id'] == SID_D)
     assert entry['name'] == 'scout' and entry['opened'] == 'did not start' and entry['parent'] == SID_A

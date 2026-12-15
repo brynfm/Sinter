@@ -825,8 +825,8 @@ def command_word(name: str | None, key: str) -> str:
 
 
 def _named(who: Who) -> str:
-    """A session as a command's argument: bare name, else the start of its id."""
-    return command_word(who.name, who.session_id[:8])
+    """A session as a command's argument: bare name, else its whole id (no pool here for a shorter safe key)."""
+    return command_word(who.name, who.session_id)
 
 
 def _line(label: str, text: str | None) -> str:

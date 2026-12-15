@@ -543,6 +543,16 @@ def test_short_id_keeps_eight_unless_another_shares_them():
     assert sessions_harness.short_id(LOST, [LOST, TWIN.upper()]) == LOST[:13]
 
 
+def test_session_word_takes_the_longer_key_for_an_unnamed_sessions_stand_in(tmp_path):
+    folder = setting(tmp_path)
+    put_file(tmp_path, LOST, 'Closed.')
+    put_file(tmp_path, TWIN, 'Closed.', name='twin')
+    directory = sessions.build_directory(tmp_path, env_of(tmp_path), NOW, alive)
+    files = sessions.load_session_files(folder)
+    word = sessions_harness.session_word(LOST[:8], LOST, directory, files)  # resolve_session's Who.name, no name
+    assert (word, sessions.resolve_session(directory, word, files=files).session_id) == (LOST[:13], LOST)
+
+
 def test_session_word_never_takes_a_name_an_outside_row_id_starts_with(tmp_path):
     folder = setting(tmp_path)
     pi_row(tmp_path)
