@@ -118,20 +118,19 @@ def _transcripts_gone(root: Path, env: Mapping[str, str]) -> list[tuple[bool, st
     # Names are quoted prose on a line of their own; commands carry the id key resolve_session finds (spec G4).
     commands = (f'{LOST_INDENT}recover it in a new session: sessions.py recover-prompt {{key}}; or, closed by choice, '
                 "sessions.py forget {key} on the user's word")
+    pool = _pool_ids(directory, load_session_files(directory.root))
+    keyed = [(entry, short_id(entry.session_id, pool)) for entry in lost]
     if len(lost) > LOST_LINES_MAX:
-        names = ', '.join(_shown(entry) for entry in lost[:LOST_LINES_MAX])
+        names = ', '.join(_shown(entry, key) for entry, key in keyed[:LOST_LINES_MAX])
         return [(False, f'{len(lost)} closed sessions lost their transcript: {names} '
                         f'(+{len(lost) - LOST_LINES_MAX} more; the listing names them; <id> = its id there)\n'
                         + commands.format(key='<id>'))]
-    pool = _pool_ids(directory, load_session_files(directory.root))
-    keyed = [(entry, short_id(entry.session_id, pool)) for entry in lost]
     return [(False, f'closed session {_shown(entry, key)}: its transcript is gone.\n' + commands.format(key=key))
             for entry, key in keyed]
 
 
-def _shown(entry, key: str | None = None) -> str:
-    """A closed session in check's prose: its name quoted, one line, then its id key."""
-    key = key or entry.short_id
+def _shown(entry, key: str) -> str:
+    """A closed session in check's prose: its name quoted, one line, then its pool-aware id key."""
     return f'"{" ".join(entry.name.split())}" ({key})' if entry.name else key
 
 

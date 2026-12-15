@@ -527,7 +527,7 @@ def _for_owner(acting: _Acting, directory: Directory, change: Change, target: Wh
         move_job(conn, number, store.party(conn, moving.session_id, moving.name), stamp, moving.name, owner.name,
                  prefix)
         told = acting.tell(_notice(number, title, 'moved', change.why, f' to {moving.name}', undo=undo,
-                                   undo_words=f'--for-owner --owner {_named(owner)}'))
+                                   undo_words=f'--for-owner --owner {_owner_word(directory, owner)}'))
         return [f'Moved j{number} from {owner.name} to {moving.name} for {owner.name}: {title}.',
                 *replanned.write(conn, stamp), told]
     if change.refold:

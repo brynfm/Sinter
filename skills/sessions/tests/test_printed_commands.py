@@ -107,6 +107,14 @@ def test_check_summary_names_sessions_in_prose_and_its_commands_by_placeholder(t
 
 # Covered in test_recover_prompt_text: the head starts with the quoted name.
 
+
+def test_check_summary_keys_are_the_longer_ones_when_ids_share_the_8(tmp_path, monkeypatch, capsys):
+    twins = {lost[:8] + '-ffff' + lost[13:]: f'twin{index}' for index, lost in enumerate(LOST_IDS.values())}
+    out, _ = check_output(tmp_path, monkeypatch, capsys, {**dict(zip(LOST_IDS.values(), TITLES)), **twins})
+    summary = next(line for line in out.splitlines() if 'lost their transcript' in line)
+    keys = re.findall(r'\(([0-9a-f-]{8,})\)', summary)  # each lost id shares its first 8 with a twin
+    assert keys and all(len(key) == 13 for key in keys), summary
+
 # -- setup / register (whole lines) ----------------------------------------------------------------------------------
 
 @pytest.mark.parametrize('name', TITLES)
@@ -244,45 +252,54 @@ def refused(action):
     return str(refusal.value)
 
 
-def named_crew(root, sid):
+def named_crew(root, sid, twin=False):
     """guns, ships, terrain running (terrain the coordinator); `sid` titled SESSION_NAME."""
     crew(root)
     coordinated(root)
     coordinator_file(root, SID_C, 102, START + 102)
     write_transcript(root, sid, jsonl(title(sid, SESSION_NAME)))
     put_file(root, sid, 'Named.', name=SESSION_NAME)
+    if twin:
+        twin_of(root, sid)
 
 
-def advance_needs(root, capsys):
-    named_crew(root, SID_D)  # closed, a note unread for days: advance's notes need
+def twin_of(root, sid):
+    """A closed session whose id shares `sid`'s first 8 characters: the key grows to 13 (scenes address by 13)."""
+    put_file(root, sid[:8] + '-ffff' + sid[13:], 'Twin.', name='twin')
+
+
+def advance_needs(root, capsys, twin=False):
+    named_crew(root, SID_D, twin)  # closed, a note unread for days: advance's notes need
     put_note(root, SID_D, 'Old one', NOW - timedelta(days=2))
     capsys.readouterr()
     assert sessions.run_advance(root, me(root, sid=TERRAIN[0], pid=TERRAIN[1]), NOW, state_of=alive) == 0
     return capsys.readouterr().out
 
 
-def queue_refusal(root, capsys):
-    named_crew(root, SID_A)
-    return refused(lambda: queue(root, SID_A[:8], drop='j9'))
+def queue_refusal(root, capsys, twin=False):
+    named_crew(root, SID_A, twin)
+    return refused(lambda: queue(root, SID_A[:13], drop='j9'))
 
 
-def ask_for(root, capsys):
-    named_crew(root, SID_A)
+def ask_for(root, capsys, twin=False):
+    named_crew(root, SID_A, twin)
     capsys.readouterr()
-    assert ask(root, why='Which sight first?', for_session=SID_A[:8]) == 0
+    assert ask(root, why='Which sight first?', for_session=SID_A[:13]) == 0
     return capsys.readouterr().out
 
 
-def park_and_grant(root, capsys):
+def park_and_grant(root, capsys, twin=False):
     park_setting(root)
     name_ships(root, SESSION_NAME)
+    if twin:
+        twin_of(root, SID_B)
     capsys.readouterr()
-    assert park(root, SID_B[:8], REASON) == 0
+    assert park(root, SID_B[:13], REASON) == 0
     return capsys.readouterr().out + refused(lambda: sessions.run_grant(
-        root, me(root, sid=SID_C, pid=102), NOW, SID_B[:8], 1, 'j3', state_of=alive))
+        root, me(root, sid=SID_C, pid=102), NOW, SID_B[:13], 1, 'j3', state_of=alive))
 
 
-def open_refusals(root, capsys):
+def open_refusals(root, capsys, twin=False):
     shown = ' '.join(SESSION_NAME.split())
     _, twin = sessions_open._checked(shown, brief(root), 'opus', {}, {shown: SID_D})
     board_folder(root)
@@ -290,15 +307,19 @@ def open_refusals(root, capsys):
     return twin + '\n' + text
 
 
-def for_owner_recent(root, capsys):
+def for_owner_recent(root, capsys, twin=False):
     plan_setting(root)
     closed_owner(root, days=1, name=SESSION_NAME)  # active within CLOSED_LONG_DAYS: refused
+    if twin:
+        twin_of(root, SID_D)
     return refused(lambda: drop(root, made(root, SID_D, JOB_TITLE)))
 
 
-def for_owner_long(root, capsys):
+def for_owner_long(root, capsys, twin=False):
     plan_setting(root)
     closed_owner(root, name=SESSION_NAME)
+    if twin:
+        twin_of(root, SID_D)
     started = refused(lambda: drop(root, made(root, SID_D, JOB_TITLE, current=True)))
     moved, renamed = made(root, SID_D, JOB_TITLE), made(root, SID_D, JOB_TITLE)
     assert job(root, [f'j{moved}'], for_owner=True, owner='ships', why='ships builds it') == 0
@@ -317,6 +338,18 @@ def test_refusals_needs_and_notices_hold_no_session_name_or_job_title_in_a_comma
     assert spans and 'calc' in text, text  # commands printed; the name or title shown, as prose
     assert_clean(spans, SESSION_NAME)
     assert_clean(spans, JOB_TITLE)
+
+
+TWINNED = {'advance_needs': SID_D, 'queue_refusal': SID_A, 'ask_for': SID_A, 'park_and_grant': SID_B,
+           'for_owner_recent': SID_D, 'for_owner_long': SID_D}
+
+
+@pytest.mark.parametrize('scene_name', TWINNED)
+def test_commands_carry_the_longer_key_when_another_id_shares_the_8(tmp_path, capsys, scene_name):
+    """T3b-M2: an 8-character key two ids share resolves to neither; the pool-aware key is 13 then."""
+    sid = TWINNED[scene_name]
+    spans = [span for span in command_spans(SCENES[scene_name](tmp_path, capsys, twin=True)) if sid[:8] in span]
+    assert spans and all(sid[:13] in span for span in spans), spans
 
 
 @pytest.mark.parametrize('module', ['sessions_check', 'sessions_notes', 'sessions_owner', 'sessions_board',
