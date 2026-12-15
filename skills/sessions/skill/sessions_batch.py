@@ -223,9 +223,9 @@ def procedure(batch: Batch, plan: Path, main_tree: Path | None = None, workspace
         f'waits for the owner; 3 = tests could not prove it (unverified, reported); 75 = hold (tell the user once). '
         f"With the tests on, run it with the tool's longest timeout; a run that cannot fit -> background command, "
         f'wait for its notice. `land` is safe to kill and rerun at any step.',
-        "4. Task review on the landing line's `<land_base>..<tip>` (shas: HEAD moves once a later lane lands); the "
-        "review brief quotes the builder's task-end record line (`testing.py status --json`). Fix rounds resume the "
-        "lane's builder in its tree; each round lands again by step 3.",
+        "4. Review: a task review only for a risky lane (controller's call, rules/agents.md Review rounds) on the "
+        "landing line's `<land_base>..<tip>`; its fix rounds resume the lane's builder in its tree, each landing "
+        'again by step 3. Else the feature review follows by that rule.',
         f'5. Close the batch in the main tree once every lane is landed or given up: `sessions.py land --close '
         f'{plan_argument} {batch.number}`; each lane given up adds its flag (`sessions.py land --close {plan_argument} '
         f'{batch.number} --given-up <task id>`, once per lane). The close line goes into progress.md; it holds no '

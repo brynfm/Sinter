@@ -151,10 +151,11 @@ def test_procedure_pins_each_step(tmp_path, capsys, repo):
                    "the tool's longest timeout", 'background command', 'wait for its notice',
                    'safe to kill and rerun'):
         assert phrase in three
-    assert "the landing line's `<land_base>..<tip>` (shas" in four
-    assert "quotes the builder's task-end record line" in four
     assert 'runs the tests only when the setting is on (`--tests on`' in three
     assert '`tests: off at landing (push batch runs the full tier)`' in three
+    assert four.startswith('4. Review: a task review only for a risky lane')  # j596 Q3 B
+    assert "the landing line's `<land_base>..<tip>`; its fix rounds resume the lane's builder" in four
+    assert 'Else the feature review follows by that rule.' in four
     assert 'resume' in four and 'resume' in five
     assert five.index('sessions.py land --close plan.md 1') < five.index('worktrees --clean agent-')
     assert '--given-up <task id>' in five

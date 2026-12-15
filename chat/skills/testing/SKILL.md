@@ -1,7 +1,7 @@
 # testing: run what a change can affect; reuse a passed run on identical content
 
-Two tiers: while working, only the tests a change can affect; the whole suite at key gates (end of a plan or stage,
-before a merge, a release, the user asks). A test checks one behaviour at the least cost: an injected clock, a small
+Two tiers: while working, only the tests a change can affect; the whole suite at key gates (before calling a larger
+piece finished, a release, the user asks). A test checks one behaviour at the least cost: an injected clock, a small
 input; whole-system tests (a real server, a full app) belong to the full tier only.
 
 ## In chat

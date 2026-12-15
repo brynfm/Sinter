@@ -2,7 +2,7 @@
   "about": "docs/2026-11-06-chat-pack-spec.md, docs/2026-11-07-account-pack-spec.md: what sinter.py chat-pack puts in each skill. frontmatter = the packed SKILL.md name and description; variant (body only) or surfaces + the frontmatter generator = its body. pins = sha256 of each source a variant, chat copy or replace edit rewrites: a change refuses the pack until re-read and re-pinned. origins = where a third-party skill came from: its LICENSE.txt and NOTICE.txt. dropped = each skill folder not packed, with why (for = the packed skill that does its job). instructions.pins = sha256 of each rule chat/INSTRUCTIONS.md copies by hand: a rule edit refuses the pack until the copy is re-read.",
   "instructions": {
     "pins": {
-      "rules/testing.md": "8c7a387c9833db07cd1a7640acd0072b5b8f450c878c22a85d4f1f61763b00ce",
+      "rules/testing.md": "a2cff176d7b8af7dad0624f1a0f31b102dbc7339702998da9226d3950090a5a7",
       "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
       "rules/working-with-the-user.md": "abab959a85fd35a98c5d7f0ea275fd1779968e56c03de48d63132c625e7c2b74",
       "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77"
@@ -820,7 +820,7 @@
       "variant_of": "skills/new-project/skill/SKILL.md",
       "pins": {
         "skills/new-project/skill/SKILL.md": "d03a575f43f8319386fde13d77c61d906bfd93fc1b5e3f0eb407691ae0ab2907",
-        "skills/new-project/skill/templates/CLAUDE.md": "7495312739b811b12b08fe2770abf9aae8643581bb2c85e3086858eb33f64049",
+        "skills/new-project/skill/templates/CLAUDE.md": "629c75a5028f53c1a0f86f678012e445bfd7975e827ba0618799f5a29aaee47c",
         "rules/compact-instructions.md": "c716bfb1d4b4978b4487e49843bf3d73d79cfed9d553526e7875d530f27993d1"
       },
       "files": [
@@ -902,7 +902,7 @@
       "pins": {
         "skills/project-design/skill/SKILL.md": "f0e4abea437960fedb09d3fc2c85937a3f10453f17b7e488284c1aebc94d3a69",
         "skills/project-design/skill/design-template.md": "cab42f7c448365beeb3436016f211bf1b6d98e1a7b1668dc46075e1361af2fa7",
-        "skills/project-design/skill/handovers.md": "202c54d26c8e33d588d4aa28e8187716199abacc6e66805ec4277bb6d2503921"
+        "skills/project-design/skill/handovers.md": "5be4694f80493391f7d1ec84f49a92307b139e923f064d98a5a5ad91f7125375"
       },
       "files": [
         {
@@ -1063,7 +1063,7 @@
         "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
         "rules/working-with-the-user.md": "abab959a85fd35a98c5d7f0ea275fd1779968e56c03de48d63132c625e7c2b74",
         "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77",
-        "rules/testing.md": "8c7a387c9833db07cd1a7640acd0072b5b8f450c878c22a85d4f1f61763b00ce",
+        "rules/testing.md": "a2cff176d7b8af7dad0624f1a0f31b102dbc7339702998da9226d3950090a5a7",
         "rules/budget.md": "5a235e1db1313a8770aba82728256665f1568285e503586bbd57197d390a3445",
         "rules/attribution.md": "f0aa7dd1647743e34546a41e227b27806f3d5ca438bd255dd5ed82ea05a5345d"
       }

@@ -24,7 +24,7 @@ def test_rule_names_the_runner_tiers_and_precedence():
     assert text.count('\n# ') == 0
     for needle in ('~/.claude/skills/testing/testing.py', 'run --since <BASE>', '--full --fresh', 'CANNOT RUN',
                    'PAUSED', 'test-driven-development', 'verification-before-completion', 'executing-plans',
-                   'subagent-driven-development'):
+                   'subagent-driven-development', 'push batch'):
         assert needle in text, needle
     assert 'Robin' not in text
 
@@ -37,11 +37,11 @@ def test_rule_confines_a_destructive_test_before_its_first_failing_run():
         assert needle in text, needle
 
 
-def test_fix_proof_is_targeted_and_the_final_pass_runs_the_full_tier():
+def test_fix_proof_is_targeted_and_the_full_tier_runs_per_push_batch():
     text = ' '.join(read('rules/agents.md').split())
     assert 'the suite is green' not in text
     assert 'reads the report and runs the suite' not in text
-    for needle in ('targeted tests', 'full tier', 'never re-runs'):
+    for needle in ('targeted tests', 'full tier', 'never re-runs', 'push batch'):
         assert needle in text, needle
 
 
