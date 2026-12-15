@@ -309,7 +309,7 @@ def _recover_head(reason: str | None) -> str:
     gone = FOLDER_GONE.format(folder='')
     if reason is not None and reason.startswith(gone):
         return FOLDER_GONE_HEAD.format(folder=_one_line(reason[len(gone):]))
-    return ID_UNUSABLE if reason in (ID_NOT_KEPT, None) else reason
+    return ID_UNUSABLE if reason is None or reason == ID_NOT_KEPT else reason
 
 
 def _split_reason(reason: str | None) -> tuple[str | None, bool]:
