@@ -124,6 +124,20 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
                 state_of: Callable[[int, int | None], State] = process_state) -> int:
     """`advance` (D2): finished grants taken back, the plan synced, pending items granted in order while places and
     the total allow; what to send, and what needs the coordinator. One transaction; no write when nothing changes."""
+    answer, lines = _advance(root, env, now, state_of)
+    print(json.dumps(answer) if as_json else '\n'.join(lines) if lines else 'Nothing to advance.')
+    return 0
+
+
+def advance_json(root: Path, env: Mapping[str, str], now: datetime,
+                 state_of: Callable[[int, int | None], State] = process_state) -> dict:
+    """`advance --json`'s answer, as data (tick's advance part too)."""
+    return _advance(root, env, now, state_of)[0]
+
+
+def _advance(root: Path, env: Mapping[str, str], now: datetime,
+             state_of: Callable[[int, int | None], State]) -> tuple[dict, list[str]]:
+    """advance's work: its --json answer and its text lines."""
     with _coordinating(root, env, state_of) as (caller, coordinator):
         directory = build_directory(root, env, now, state_of, caller=caller)
         data = dict(coordinator.data)
@@ -320,19 +334,15 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
             cleared.append({'sessionId': row.session_id if row is not None else grant.session_id, 'name': grant.name,
                             'address': address_of(row), 'left': _grant_left(current, grant, directory),
                             'open': [f'j{n}' for n in _named(grant.tasks) if n in jobs and not closed(n)]})
-        if as_json:
-            print(json.dumps({'released': [{key: r[key] for key in ('sessionId', 'name', 'address')} for r in released],
-                              'sends': sends, 'needs': needs, 'cleared': cleared,
-                              **({'lapsed': lapsed} if lapsed else {})}))
-            return 0
+        answer = {'released': [{key: r[key] for key in ('sessionId', 'name', 'address')} for r in released],
+                  'sends': sends, 'needs': needs, 'cleared': cleared, **({'lapsed': lapsed} if lapsed else {})}
         lines = [r['text'] for r in released]
         lines += [f"Send {s['name']} ({s['address'] or UNKNOWN_ADDRESS.strip('()')}): {s['text']}" for s in sends]
         lines += [f"Needs you: {n['text']}" for n in needs]
         lines += [f"grant lapsed: {g['name']}: its jobs are closed" for g in lapsed]
         if paused and day is not None:
             lines.append(f'{_pause_text(day, now)}: advance grants nothing until then; day resume lifts it.')
-        print('\n'.join(lines) if lines else 'Nothing to advance.')
-        return 0
+        return answer, lines
 
 
 def plan_not_running(items: list[dict], directory: Directory, files: Mapping[str, SessionFile],

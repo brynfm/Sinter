@@ -773,6 +773,22 @@ def run_day_roll(root: Path, env: Mapping[str, str], now: datetime, as_json: boo
     (local), with no day carrying today's local date: today's auto day opens with the last day's at once, total and
     pace (unlimited allowed), the last closed. Grants of sessions on a current job carry, the rest drop with the
     plan. Else `no roll`, nothing changed. Text mode ends with day close's notebook prune hint; json stays one line."""
+    if as_json:
+        print(json.dumps(day_roll_json(root, env, now, state_of)))
+        return 0
+    project, rolled = _day_roll(root, env, now, state_of)
+    if isinstance(rolled, str):
+        print(rolled)
+    else:
+        print(f'rolled: {rolled[1]} dropped: {" ".join(rolled[2]) or "none"}')
+        prune = notebook_line(project, at_close=True)
+        if prune:
+            print(prune)
+    return 0
+
+
+def _day_roll(root: Path, env: Mapping[str, str], now: datetime,
+              state_of: Callable[[int, int | None], State]) -> tuple[Path, tuple[str, int, list[str]] | str]:
     project = find_caller(root, env, need_records=False).root
     rolled: tuple[str, int, list[str]] | str = NO_ROLL
     if read_mode(project) == AUTONOMOUS and f'{_local_moment(now):%H:%M}' >= read_day_start(project):
@@ -781,14 +797,12 @@ def run_day_roll(root: Path, env: Mapping[str, str], now: datetime, as_json: boo
             _fenced(root, env)
         with _coordinating(root, env, state_of) as (caller, coordinator):
             rolled = _roll(caller, coordinator, now)
-    if as_json:
-        done = not isinstance(rolled, str)
-        print(json.dumps({'rolled': done, 'day': rolled[0] if done else None, 'dropped': rolled[2] if done else []}))
-    elif isinstance(rolled, str):
-        print(rolled)
-    else:
-        print(f'rolled: {rolled[1]} dropped: {" ".join(rolled[2]) or "none"}')
-        prune = notebook_line(project, at_close=True)
-        if prune:
-            print(prune)
-    return 0
+    return project, rolled
+
+
+def day_roll_json(root: Path, env: Mapping[str, str], now: datetime,
+                  state_of: Callable[[int, int | None], State] = process_state) -> dict:
+    """`day roll --json`'s answer, as data (tick's roll part too)."""
+    rolled = _day_roll(root, env, now, state_of)[1]
+    done = not isinstance(rolled, str)
+    return {'rolled': done, 'day': rolled[0] if done else None, 'dropped': rolled[2] if done else []}

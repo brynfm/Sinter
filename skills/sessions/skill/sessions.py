@@ -165,6 +165,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_board_text         text board and here presentation
     sessions_board              board, close-ask (j169)
     sessions_here               here, state; the caller's grant go reads
+    sessions_tick               tick: the coordinator mod's cycle in one run: roll, board, advance, line (j597)
     sessions_nesting            board: opened sessions under their parent; parent, opened, did not start (j404)
     sessions_reach              reach: may a model's message go now; a merged source answers with its target (j219)
     sessions_publish            board --publish
@@ -338,6 +339,7 @@ import sessions_board_views
 import sessions_board_text
 import sessions_board
 import sessions_here
+import sessions_tick
 import sessions_reach
 import sessions_publish
 import sessions_decline
@@ -593,6 +595,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_plan(root, env, now, args.action or 'list', session=getattr(args, 'session', None),
                         count=getattr(args, 'count', None), tasks=getattr(args, 'tasks', None),
                         item=getattr(args, 'item', None), before=getattr(args, 'before', None))
+    if args.command == 'tick':  # j597: the mod's cycle; each part its own write scope (sessions_tick)
+        return sessions_tick.run_tick(root, env, now, pane=args.pane)
     if args.command == 'advance':
         return run_advance(root, env, now, as_json=args.json)
     if args.command == 'grant':
@@ -949,6 +953,10 @@ def build_parser() -> argparse.ArgumentParser:
     adding_item.add_argument('--before', help='an item it goes ahead of (p3), not at the end')
     dropping_item = plan_steps.add_parser('drop', help='an item, removed; a granted one takes its grant back')
     dropping_item.add_argument('item', help='its id: p3')
+    ticking = commands.add_parser('tick', help="the coordinator mod's cycle in one run: day roll, board, advance, "
+                                  'its line; one JSON line, each part its own answer')
+    ticking.add_argument('--json', action='store_true', required=True)
+    ticking.add_argument('--pane', action='store_true', help="also here --json's data, for the open pane")
     advancing = commands.add_parser('advance', help='the coordinator, after a Done: finished grants back, the next '
                                                     'pending items granted; what to send and what needs you')
     advancing.add_argument('--json', action='store_true', help='the same as data, for the coordinator mod')
@@ -1389,39 +1397,12 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
 
     try:
         return sessions_pi.after_command(args, _in_scope(lambda: _dispatch(args, root, env, now)))
-    except RecordsForeign as error:
-        say(f"None of the {error.foreign} session record(s) carries this machine's stamp ({error.stamp}), so "
-            f'this script cannot tell which sessions run here.\n{FALLBACK}')
-        return 1
-    except RecordsUnavailable:
-        say(FALLBACK)
-        return 1
-    except Refusal as refusal:
-        say(str(refusal))
-        return 2
-    except WriteFailed as failure:
-        say(unwritable_line(failure) or str(failure))
-        return 1
-    except store.StoreReadOnly as error:
-        say(unwritable_line(error))
-        return 1
-    except store.StoreBusy:
-        say(BUSY)
-        return 2
-    except store.StoreNewer:
-        say(NEWER)
-        return 1
-    except store.StoreDamaged as error:
-        newest = store.newest_backup(error.path.parent) if error.path is not None else None
-        say(f'{error.path} is damaged ({error.detail}): tell the user, and stop. '
-            + (f'The newest backup is {newest}.' if newest is not None else 'There is no backup yet.'))
-        return 1
-    except OSError as error:  # a read-only .claude or a dangling state link: one line; anything else as before
-        answer = unwritable_line(error)
-        if answer is None:
+    except Exception as error:  # noqa: BLE001 - failure_of names the ones with words; the rest raise as before
+        failure = sessions_tick.failure_of(error)
+        if failure is None:
             raise
-        say(answer)
-        return 1
+        say(failure[0])
+        return failure[1]
 
 
 _PARTS = (outside_hook_process, sessions_base, sessions_process_chain, sessions_decisions, sessions_files, sessions_agreement, sessions_coordination, sessions_outside_rows, sessions_wake_file, sessions_ag_rows, sessions_pi_caller, sessions_directory, sessions_listing, sessions_resolve,
@@ -1431,7 +1412,7 @@ _PARTS = (outside_hook_process, sessions_base, sessions_process_chain, sessions_
           sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
           sessions_merge_proof, sessions_merge_suggest, sessions_board_outside, sessions_progress,
           sessions_board_jobs, sessions_board_activity, sessions_board_views, sessions_board_text,
-          sessions_board, sessions_here, sessions_reach, sessions_publish, sessions_decline, sessions_ready, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_check, sessions_worktrees,
+          sessions_board, sessions_here, sessions_tick, sessions_reach, sessions_publish, sessions_decline, sessions_ready, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_check, sessions_worktrees,
           sessions_rename, sessions_rename_names, sessions_export, sessions_lanes, sessions_batch, sessions_land_tests, sessions_land_state, sessions_land_run, sessions_land,
           sessions_merge, sessions_merge_fold, sessions_merge_check, sessions_merge_text, sessions_merge_apply,
           sessions_pi_state, sessions_pi_identity, sessions_pi_models, sessions_pi_job, sessions_pi_runner, sessions_pi_clone, sessions_room, sessions_outside_takeover, sessions_pi_session, sessions_pi_land, sessions_land_branch, sessions_push_main, sessions_pi_tree, sessions_pi_board, sessions_pi, sessions_worktrees_pi,
