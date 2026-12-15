@@ -9,6 +9,7 @@ import sessions
 import sessions_board
 import sessions_files
 import sessions_handover
+import sessions_here
 import sessions_merge_proof as proof
 import sessions_base
 import sessions_coordination
@@ -378,7 +379,7 @@ def test_spoke_typed_own_none_marks_nothing(crewed):
 def test_here_never_marks_lines_shown(crewed, capsys):
     relayed(crewed)
     typed(crewed)
-    assert sessions_board.run_here(crewed, me(crewed, sid=SID_C, pid=102), at(1), state_of=alive, as_json=True) == 0
+    assert sessions_here.run_here(crewed, me(crewed, sid=SID_C, pid=102), at(1), state_of=alive, as_json=True) == 0
     assert [(row['typed_after'], row['shown_at']) for row in logged(crewed)] == [('2026-10-06T21:00:00Z', None)]
 
 

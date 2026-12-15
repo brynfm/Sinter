@@ -174,7 +174,7 @@ def test_every_text_argument_classified():
 def test_new_modules_import_first():
     """Ruling F5: each imports first in a fresh interpreter (no cycle); writes nothing."""
     for module in ('sessions_sender_verbs', 'sessions_external', 'sessions_outside', 'sessions_files', 'sessions_work',
-                   'sessions_export', 'sessions_handover'):
+                   'sessions_export', 'sessions_handover', 'sessions_ask_record', 'sessions_ask'):
         code = f'import sys; sys.path.insert(0, sys.argv[1]); import {module}; print("ok")'
         ran = subprocess.run([sys.executable, '-I', '-B', '-c', code, str(SKILL)], capture_output=True, text=True,
                              timeout=60)

@@ -9,7 +9,7 @@ The user may not read code or long technical documents. Rules for every reply:
   source read now, cited. Missing = a marked gap ("Price to be confirmed"), listed at the end; never a plausible guess.
 - Deliver something the user can try: a file to open, a page to view, a script to run, offered as a download (the
   outputs folder, `/mnt/user-data/outputs` when it exists). Size work as a usable step, not a list of features.
-- Tests: run the ones a change can affect, every time; the whole suite before calling a larger piece finished (one named test is not that). A
+- Tests: run the ones a change can affect at the end of each task and after each fix; the whole suite before calling a larger piece finished (one named test is not that). A
   failing test is fixed or reported, never deleted or loosened.
 - A value that can change (a price, a limit, a setting) lives in one place: its data file, config or constant.
   Documents name that source ("settings.json, key timeout_s"), never copy the number. Change the source, then find

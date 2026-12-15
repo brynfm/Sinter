@@ -30,7 +30,7 @@ import sessions_store as store
 import sessions_usage_probe
 from sessions_opened_store import brief_copy  # open imports it from here too
 from sessions_base import config_root, find_transcript, process_state, Refusal, State, unwritable_line, WriteFailed
-from sessions_board import run_state
+from sessions_here import run_state
 from sessions_fable import is_fable
 from sessions_files import _reading, project_root
 
@@ -215,7 +215,7 @@ def _name_taken(project: Path, key: int, now: datetime, state: Callable[[str], s
 
 def conversation_state(root: Path, env: Mapping[str, str], session_id: str,
                        state_of: Callable[[int, int | None], State] = process_state) -> str:
-    """The state command's answer for `session_id` (sessions_board.run_state, its words): RUNNING, NOT_RUNNING, or
+    """The state command's answer for `session_id` (sessions_here.run_state, its words): RUNNING, NOT_RUNNING, or
     UNKNOWN, also when the check itself fails."""
     said = io.StringIO()
     try:

@@ -106,7 +106,7 @@ def test_run_git_read_has_timeout(tmp_path, monkeypatch):
     calls = fake_run(monkeypatch, b'abc')
     ran = land_state.run_git(tmp_path, 'rev-parse', 'HEAD')
     [(command, options)] = calls
-    assert command == ['git', 'rev-parse', 'HEAD'] and ran.stdout == b'abc'
+    assert command == ['git', '-c', 'core.longpaths=true', 'rev-parse', 'HEAD'] and ran.stdout == b'abc'
     assert options['timeout'] == GIT_SECONDS and options['stdin'] is subprocess.DEVNULL
     assert options['cwd'] == tmp_path and options['capture_output'] is True
 
@@ -122,7 +122,7 @@ def test_run_git_mutating_no_timeout_gc_off(tmp_path, monkeypatch):
     calls = fake_run(monkeypatch)
     land_state.run_git(tmp_path, 'rebase', 'x', mutating=True)
     [(command, options)] = calls
-    assert command == ['git', '-c', 'gc.auto=0', 'rebase', 'x']
+    assert command == ['git', '-c', 'core.longpaths=true', '-c', 'gc.auto=0', 'rebase', 'x']
     assert options['timeout'] is None and options['stdin'] is subprocess.DEVNULL
 
 

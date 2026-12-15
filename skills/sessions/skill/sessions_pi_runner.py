@@ -811,6 +811,7 @@ def launch(state: Path, run: str) -> None:
 
 
 def main(argv: list[str]) -> int:
+    os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')  # Windows: runner_env drops it; no cwd git.exe
     if len(argv) == 3 and argv[0] in ('--launch', '--run'):
         state, name = Path(argv[1]), argv[2]
         return _start_runner(state, name) if argv[0] == '--launch' else run(state, name)

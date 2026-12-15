@@ -61,6 +61,8 @@ import and managed sections intact. Guide edits require owner approval. The test
    unmapped files. Never `paths: ["**"]` for this.
    Seams first: a target per module seam (its interface tests); internals' tests in their own target with
    `tier: full` once stable (check mode step 8).
+   A structural check whose `paths` glob every test file (a static scan of them) takes `"batch_shared": true`:
+   `sessions.py batch` then never reads two tasks' files under it as one component; the runner ignores it.
 9. Project guide (`Done means` and `How work is checked`): targeted per task (`testing.py run --since <BASE>`), full at key gates
    (`testing.py run --full`), the record replaces re-runs.
 10. A project with its own router (a gate script that picks gates from the change) keeps it: the map names its gate

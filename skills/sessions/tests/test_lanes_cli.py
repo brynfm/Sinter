@@ -151,8 +151,9 @@ def test_procedure_pins_each_step(tmp_path, capsys, repo):
                    "the tool's longest timeout", 'background command', 'wait for its notice',
                    'safe to kill and rerun'):
         assert phrase in three
-    assert "the landing line's `<land_base>..<tip>` (shas" in four
-    assert "quotes the landing run's record line" in four
+    assert four.startswith('4. Review: a task review only for a risky lane')  # j596 Q3 B
+    assert "the landing line's `<land_base>..<tip>`; its fix rounds resume the lane's builder" in four
+    assert 'Else the feature review follows by that rule.' in four
     assert 'resume' in four and 'resume' in five
     assert five.index('sessions.py land --close plan.md 1') < five.index('worktrees --clean agent-')
     assert '--given-up <task id>' in five
@@ -323,6 +324,25 @@ def test_test_target_collision_refused(tmp_path, capsys, repo):
     status, out = run(tmp_path, capsys, repo, TWO)
     assert status == 1
     assert 'one test target' in out
+    assert 'mark its target `batch_shared: true` in .claude/tests.json' in out  # j500 T4: the way out
+
+
+def test_batch_shared_target_is_no_collision(tmp_path, capsys, repo):
+    # j500 A2: a structural check whose paths glob every test file (`tools/tests/test_*.py`) runs beside each lane;
+    # the map marks it `batch_shared: true`, and B5 leaves it out. The same target unmarked still refuses.
+    scan = {'name': 'parts', 'paths': ['tools/tests/test_*.py'], 'command': ['python', 'scan.py']}
+    put_map(repo, [scan])
+    assert run(tmp_path, capsys, repo, TWO)[0] == 1
+    put_map(repo, [{**scan, 'batch_shared': True}])
+    status, out = run(tmp_path, capsys, repo, TWO)
+    assert (status, out.splitlines()[0]) == (0, PASS_LINE)
+
+
+def test_batch_shared_must_be_true_or_false(tmp_path, capsys, repo):
+    put_map(repo, [{'name': 'parts', 'paths': ['tools/tests/test_*.py'], 'batch_shared': 'yes'}])
+    status, out = run(tmp_path, capsys, repo, TWO)
+    assert status == 2
+    assert 'batch_shared' in out
 
 
 def test_malformed_tests_json_exit_2(tmp_path, capsys, repo):

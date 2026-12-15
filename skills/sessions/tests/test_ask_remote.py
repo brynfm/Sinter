@@ -9,7 +9,7 @@ import pytest
 
 import sessions
 import sessions_files
-import sessions_handover
+import sessions_ask
 import sessions_relayed
 import sessions_remote
 import sessions_store as store
@@ -272,7 +272,7 @@ def test_ambiguous_coordinator_repeat_cannot_pick_a_legacy_id(legacy_pair, why):
 
 
 def test_explicit_answer_only_reaches_the_named_legacy_id(legacy_pair, monkeypatch):
-    monkeypatch.setattr(sessions_handover, '_place_back', lambda *args: None)
+    monkeypatch.setattr(sessions_ask, '_place_back', lambda *args: None)
     first, second = asks(legacy_pair)
     assert (first['id'], second['id'], second['detail']) == (1, 2, 'C or D')
     assert relay(legacy_pair, 'a2', text='D') == 0
@@ -432,7 +432,7 @@ def test_relay_with_remote_off_from_a_non_holder_is_refused(crewed):
 def test_a_done_between_the_read_and_the_write_refuses_the_relay(crewed, capsys, monkeypatch):
     """R3 (M2): the session closes its ask after the relay read its asks, before the write: no orphan answer."""
     ask(crewed, why=QUESTION)
-    real = sessions_handover.free_text
+    real = sessions_ask.free_text
     closed = []
 
     def close_then_read(flag, value):
@@ -440,7 +440,7 @@ def test_a_done_between_the_read_and_the_write_refuses_the_relay(crewed, capsys,
             closed.append(True)
             ask(crewed, done='a1')
         return real(flag, value)
-    monkeypatch.setattr(sessions_handover, 'free_text', close_then_read)
+    monkeypatch.setattr(sessions_ask, 'free_text', close_then_read)
     capsys.readouterr()
     with pytest.raises(Refusal, match='guns has no a1'):
         relay(crewed, 'a1')
@@ -459,7 +459,7 @@ def test_an_ask_turned_unrelayable_between_the_read_and_the_write_refuses_the_re
     """T4-m1: guns re-asks a1 with --at-pc (or its row turns a command) after the relay read its asks: the write's
     own read refuses, as the read would have."""
     ask(crewed, why=QUESTION)
-    real = sessions_handover.free_text
+    real = sessions_ask.free_text
     changed = []
 
     def change_then_read(flag, value):
@@ -471,7 +471,7 @@ def test_an_ask_turned_unrelayable_between_the_read_and_the_write_refuses_the_re
                 with sessions._writing(project(crewed)) as conn:
                     conn.execute("UPDATE asks SET run = 'git push'")
         return real(flag, value)
-    monkeypatch.setattr(sessions_handover, 'free_text', change_then_read)
+    monkeypatch.setattr(sessions_ask, 'free_text', change_then_read)
     capsys.readouterr()
     with pytest.raises(Refusal, match=re.escape(words)):
         relay(crewed, 'a1')
@@ -497,7 +497,7 @@ def test_relay_rechecks_observed_question_inside_write(drafts, monkeypatch, caps
         return record(conn, *args, **kwargs)
 
     monkeypatch.setattr(sessions_relayed, 'record_relayed', change_then_record)
-    monkeypatch.setattr(sessions_handover, '_place_back', lambda *args: places.append(True))
+    monkeypatch.setattr(sessions_ask, '_place_back', lambda *args: places.append(True))
     capsys.readouterr()
     with pytest.raises(Refusal):
         sessions_files._in_scope(lambda: relay(drafts, 'a1', text='The second one'))

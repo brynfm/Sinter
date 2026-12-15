@@ -624,7 +624,7 @@ def _span_fault(span: FileSpan, tracked: set[str], files: set[str], folders: set
         return ' starts with /; name it from the repo root.'
     if '..' in path.split('/'):
         return ' holds a .. segment; name it from the repo root.'
-    if '/' not in path:
+    if '/' not in path and _fold(path) not in files:  # a tracked root file names itself (j500 A1)
         return ' has no folder; name it from the repo root.'
     if path in ignored:
         return ' is ignored by git.'
@@ -647,6 +647,9 @@ def _span_fault(span: FileSpan, tracked: set[str], files: set[str], folders: set
     return ' is not a tracked file' + ('; new file: list it under Create.' if span.verb == 'Test' else '.')
 
 
+SHARED = '; a structural check over every test file: mark its target `batch_shared: true` in .claude/tests.json.'
+
+
 def _target_problems(prefix: str, members: list[PlanTask], test_paths: list[list[str]] | None) -> list[str]:
     """B5: two members' spans under one test target's paths; a target whose paths hold the exact pattern `**` is a
     catch-all check, not a component, and is skipped (`dir/**` is a component; review I1).
@@ -663,5 +666,5 @@ def _target_problems(prefix: str, members: list[PlanTask], test_paths: list[list
         for position, (first, a) in enumerate(under):
             for second, b in under[position + 1:]:
                 problems.append(f"{prefix}: Task {first.id}'s {_code(a.path)} (line {a.line}) and Task {second.id}'s "
-                                f"{_code(b.path)} (line {b.line}) fall under one test target (paths {listed}).")
+                                f"{_code(b.path)} (line {b.line}) fall under one test target (paths {listed}){SHARED}")
     return problems

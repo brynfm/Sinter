@@ -155,7 +155,8 @@ def test_the_autonomous_fable_line_sits_under_the_full_table():
     line = ('Autonomous project: spec/plan review runs `opus` `xhigh`; final review by the table (`fable` only for the '
             'most demanding work); a stand-in answering for the user runs `opus` `high` (`xhigh` when irreversible or '
             'hard to see); a Fable refusal -> `opus` with the same brief once, same effort, never reworded for Fable (say '
-            'it fell back); `opus` refuses -> `sessions.py ask --job jN`; builders, task reviews, re-reviews unchanged.')
+            'it fell back); `opus` refuses -> `sessions.py ask --job jN`; builders, feature and task reviews, '
+            're-reviews unchanged.')
     assert line in full
     assert 'Autonomous project' not in standard
 

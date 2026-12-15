@@ -13,8 +13,8 @@ import sessions_store as store  # beside this script: the project's sessions dat
 from sessions_base import (ACTIVE_MINUTES, GRANT_MAX, HOLD_IDLE_MINUTES, _line, process_state, Refusal, _stamp,
                            State, UNKNOWN_ADDRESS, Who)
 from sessions_files import asks_on_user, load_session_files, once_saved, _reading, SessionFile, stuck_holds
-from sessions_coordination import (_coordinator_from, Coordinator, Day, _grant, grant_for, _pause_text,
-                                   _plan_named as _named, plan_items, _queued_of, _save_coordinator)
+from sessions_coordination import (clearance, _coordinator_from, Coordinator, Day, _grant, Grant, grant_for,
+                                   _pause_text, _plan_named as _named, plan_items, _queued_of, _save_coordinator)
 from sessions_background import is_working
 from sessions_directory import build_directory, Directory, _holder_name, Row, send_address
 from sessions_outside_rows import OUTSIDE_KINDS, seen_minutes
@@ -254,8 +254,11 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
                     continue
             name = row.name or row.short_id
             gone = [g.session_id for g in current.grants if g.name == name and _grant_row(current, g, directory) is None]
-            for key in gone:
+            spent = grant_for(current, row.session_id, row.record)  # j500 C2: a used-up grant the new one replaces
+            for key in gone + ([spent.session_id] if spent is not None else []):
                 grants.pop(key, None)
+            if spent is not None:
+                _settle_spent(items, entry, spent, row, directory)
             line = _handles(open_jobs)
             grants[row.session_id] = {'name': name, 'count': count, 'tasks': line, 'granted': stamp,
                                       'pid': row.record.pid, 'procStart': str(row.record.proc_start)
@@ -384,6 +387,20 @@ def _waiting(items: list[dict], directory: Directory, files: Mapping[str, Sessio
     return set(waiting[1:] if asked is not None and asked['id'] == '' else waiting)
 
 
+def _settle_spent(items: list[dict], entry: dict, spent: Grant, row: Row, directory: Directory) -> None:
+    """j500 T1: a spent grant replaced in step 3: the session's other granted items leave `granted`, so it holds one
+    (a closed session reserves one place per granted item, `_waiting`). Done (never sent again) only when the spent
+    grant named jobs and every one is the item's: its clearance went to the item. A no-job grant (clears any job, j199)
+    or one naming other jobs too may have gone elsewhere: pending, re-offered (j589)."""
+    covered = set(_named(spent.tasks))
+    ids = _ids_of(directory, row.session_id)
+    for item in items:
+        if item is entry or item['state'] != 'granted':
+            continue
+        if item['sessionId'] in ids or _item_row(item, directory) is row:
+            item['state'] = 'done' if covered and covered <= set(_named(item['tasks'])) else 'pending'
+
+
 def _blocker(entry: dict, row: Row | None, coordinator: Coordinator, directory: Directory,
              closed: Callable[[int], bool], held: set[int], hand: Mapping[str, datetime], root: Path, per_job: bool,
              now: datetime, holding: Callable[[], list[Row]], places: int) -> str | None:
@@ -401,7 +418,8 @@ def _blocker(entry: dict, row: Row | None, coordinator: Coordinator, directory: 
         not per_job or status.stuck_job is None or status.stuck_job in entry_jobs)
     waiting_on = [after for n in open_jobs if n in held for after in _holds(root, n) if after not in open_jobs]
     blocker = ('parked' if park_of(coordinator, row.session_id, file, now) is not None else
-               'holds a grant' if grant_for(coordinator, row.session_id, row.record) is not None else
+               'holds a grant' if clearance(grant_for(coordinator, row.session_id, row.record),
+                                            file.starts if file is not None else ()) > 0 else  # j500 C2: used up = none
                'stuck' if stuck else
                'waits on another session' if file is not None and file.waiting is not None else
                'asks the user' if asks or row.record.waiting_for else

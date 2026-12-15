@@ -221,9 +221,9 @@ def procedure(batch: Batch, plan: Path, main_tree: Path | None = None, workspace
         f'waits for the owner; 3 = tests could not prove it (unverified, reported); 75 = hold (tell the user once). '
         f"Run it with the tool's longest timeout; a run that cannot fit -> background command, wait for its notice. "
         f'`land` is safe to kill and rerun at any step.',
-        "4. Task review on the landing line's `<land_base>..<tip>` (shas: HEAD moves once a later lane lands); the "
-        "review brief quotes the landing run's record line (`testing.py status --json`). Fix rounds resume the lane's "
-        'builder in its tree; each round lands again by step 3.',
+        "4. Review: a task review only for a risky lane (controller's call, rules/agents.md Review rounds) on the "
+        "landing line's `<land_base>..<tip>`; its fix rounds resume the lane's builder in its tree, each landing "
+        'again by step 3. Else the feature review follows by that rule.',
         f'5. Close the batch in the main tree once every lane is landed or given up: `sessions.py land --close '
         f'{plan_argument} {batch.number}`; each lane given up adds its flag (`sessions.py land --close {plan_argument} '
         f'{batch.number} --given-up <task id>`, once per lane). The close line goes into progress.md; it holds no '
@@ -311,7 +311,9 @@ def _ignored(top: Path, paths: list[str]) -> set[str]:
 
 
 def _test_paths(top: Path) -> list[list[str]] | None:
-    """Each test target's `paths` from `.claude/tests.json`; None = the file is absent (no map)."""
+    """Each test target's `paths` from `.claude/tests.json`; None = the file is absent (no map). A target marked
+    `batch_shared: true` (a structural check globbing every test file, run beside each lane) is left out of B5:
+    its command cannot be read for which test files it runs (j500 A2)."""
     path = top / '.claude' / 'tests.json'
     try:
         data = json.loads(path.read_bytes().decode('utf-8-sig'))
@@ -327,5 +329,9 @@ def _test_paths(top: Path) -> list[list[str]] | None:
         paths = target.get('paths') if isinstance(target, dict) else None
         if not isinstance(paths, list) or not all(isinstance(item, str) for item in paths):
             raise _Stop(f'.claude/tests.json: targets[{index}].paths must be a list of strings.')
-        found.append(list(paths))
+        shared = target.get('batch_shared', False)
+        if not isinstance(shared, bool):
+            raise _Stop(f'.claude/tests.json: targets[{index}].batch_shared must be true or false.')
+        if not shared:
+            found.append(list(paths))
     return found

@@ -4,7 +4,7 @@ import json
 import pytest
 
 import sessions
-import sessions_handover
+import sessions_ask
 import sessions_store as store
 from helpers import NOW, SID_A, SID_C, alive, cli, crew, me, project, put_file, read_file
 
@@ -285,7 +285,7 @@ def test_unread_answer_cannot_move_to_changed_options_or_job(answered_draft, cha
     original = read_file(root)
     capsys.readouterr()
     with monkeypatch.context() as patch:
-        patch.setattr(sessions_handover, '_write_own', lambda *args: pytest.fail('rewrote the original ask'))
+        patch.setattr(sessions_ask, '_write_own', lambda *args: pytest.fail('rewrote the original ask'))
         with pytest.raises(sessions.Refusal) as refused:
             draft_ask(root, **change)
     assert str(refused.value) == ('The unread answer belongs to the original a12. Nothing changed. '
@@ -427,6 +427,18 @@ def test_quoted_question_and_options_survive_cli_and_database_round_trip(tmp_pat
     assert 'later' not in item
     assert cli(tmp_path, *fields, **me(tmp_path)) == 0
     assert read_file(tmp_path)['asks'] == [item]
+
+
+def test_an_unpaired_double_quote_is_kept_and_warned_about(tmp_path, capsys):
+    # j500 B: the text arrives whole (the round trip above); a shell that cut it at a quote leaves one unpaired.
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Layout.')
+    cut = 'The README arrived (opening, a fuller "Is it worth installing?'
+    assert cli(tmp_path, 'ask', '--why', cut, **me(tmp_path)) == 0
+    assert read_file(tmp_path)['asks'][0]['why'] == cut
+    assert 'unpaired double quote' in capsys.readouterr().out
+    assert cli(tmp_path, 'ask', '--why', 'Keep "North Star"?', **me(tmp_path)) == 0
+    assert 'unpaired double quote' not in capsys.readouterr().out
 
 
 def test_the_command_line_takes_run_why_and_done(tmp_path, capsys):
