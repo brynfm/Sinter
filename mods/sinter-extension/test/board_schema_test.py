@@ -36,6 +36,10 @@ INSERT INTO notes(owner, origin, title, text) VALUES (1, 'notice', 'Heads up', '
 """
 
 
+def _from_skill(module):
+    return Path(getattr(module, "__file__", None) or HERE).resolve().is_relative_to(SKILL)
+
+
 class StoreContract(unittest.TestCase):
     def test_schemas_pin_store_version(self):
         current = int(re.findall(r"^SCHEMA_VERSION = (\d+)", STORE.read_text(encoding="utf-8"), re.M)[0])
@@ -69,7 +73,8 @@ class StoreContract(unittest.TestCase):
 
             def forget():
                 for name in set(sys.modules) - loaded:
-                    del sys.modules[name]
+                    if _from_skill(sys.modules[name]):
+                        del sys.modules[name]
             self.addCleanup(forget)
             import sessions_store as store
             self.assertEqual(Path(store.__file__).resolve(), STORE)
@@ -93,9 +98,10 @@ class StoreContract(unittest.TestCase):
                 with self.subTest(table=table), patch.dict(live._QUEUE, {table: drifted}):
                     with self.assertRaises(live.snapshot.Unavailable):
                         live.read(root, expected=pin)
-        # The store modules leave with the test: later tests never see them.
+        # The store modules leave with the test: later tests never see them. Standard-library
+        # modules the store pulled in stay, so later imports never make second copies.
+        others = {name for name in set(sys.modules) - loaded if not _from_skill(sys.modules[name])}
         self.doCleanups()
-        left = [name for name, module in list(sys.modules.items())
-                if Path(getattr(module, "__file__", None) or HERE).resolve().is_relative_to(SKILL)]
-        self.assertEqual(left, [])
+        self.assertEqual([name for name, module in list(sys.modules.items()) if _from_skill(module)], [])
+        self.assertLessEqual(others, set(sys.modules))
         self.assertNotIn(str(SKILL), sys.path)

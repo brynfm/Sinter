@@ -615,6 +615,27 @@ class Live(unittest.TestCase):
              patch.object(live, "_inspect", slow(live._inspect)), patch.object(live, "_image", slow(live._image)):
             self.assertEqual(self.read()["open"], 2)
 
+    def test_time_budget_cuts_the_recorded_row_walk(self):
+        # Thousands of recorded rows elsewhere, none kept: the walk visits them all unless cut.
+        old = str(self.base / "old")
+        with closing(sqlite3.connect(self.db)) as db:
+            db.executemany("INSERT INTO sessions VALUES (?,?,'Build',?,1)",
+                           [(key, f"PRIVATE-old-{key}", old) for key in range(3, 3003)])
+            db.commit()
+        clock, compared = [1000.0], [0]
+        here = live._here
+
+        def slow_here(cwd, root):
+            compared[0] += 1
+            clock[0] += live._SECONDS / 50  # each comparison takes a fiftieth of the budget
+            return here(cwd, root)
+        with patch.object(live, "monotonic", lambda: clock[0]), patch.object(live, "_here", slow_here):
+            self.assertIsNone(self.refused().reason)
+        # The progress handler stops the cursor soon after the deadline, not the final check.
+        self.assertLess(compared[0], 500)
+        self.read()
+
+    @unittest.skipUnless(os.name == "nt", "Windows installer link")
     def test_status_tells_a_missing_link_from_a_broken_one(self):
         token = start.identity(self.root)
         home = self.base / "Home"
@@ -636,6 +657,7 @@ class Live(unittest.TestCase):
             # linked keeps its old meaning; only linkState tells a broken link from an empty list.
             self.assertEqual((data["linkState"], data["linked"], data["local"]), ("broken", True, None))
 
+    @unittest.skipUnless(os.name == "nt", "Windows installer link")
     def test_a_link_that_fails_after_its_lstat_reads_as_broken(self):
         token = start.identity(self.root)
         home = self.base / "Home"
