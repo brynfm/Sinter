@@ -11,7 +11,7 @@ import secrets
 import sys
 import time
 from collections.abc import Callable, Mapping
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +20,7 @@ CALL_LIMIT_SECONDS = 600    # a foreground tool call's limit: the wait leaves ro
 CALL_MARGIN_SECONDS = 30
 POLL_SECONDS = 5
 ENV = 'SINTER_TEST_TURN'    # the holder's token, in its targets' environment: a run they start takes no turn
+UNLISTED = 'unlisted'       # the token of a holder that could not write turn.info
 HELD_ERRNOS = {errno.EACCES, errno.EAGAIN, errno.EDEADLK}
 
 
@@ -34,10 +35,8 @@ def folder(env: Mapping[str, str]) -> Path:
     return base / 'sinter' / 'test-queue'
 
 
-def wait_limit(expected: float | None) -> float:
-    """Seconds to wait when the run that follows should take `expected`: the two fit one tool call."""
-    if expected is None:
-        return WAIT_SECONDS
+def wait_limit(expected: float) -> float:
+    """Seconds to wait when the run that follows should take at least `expected`: the two fit one tool call."""
     return max(0.0, min(WAIT_SECONDS, CALL_LIMIT_SECONDS - CALL_MARGIN_SECONDS - expected))
 
 
@@ -69,6 +68,21 @@ def _info(where: Path) -> dict[str, Any]:
     return found if isinstance(found, dict) else {}
 
 
+def held(env: Mapping[str, str]) -> bool:
+    """Whether a run holds the turn now, without taking it (--plan). False where that cannot be told."""
+    try:
+        descriptor = _open(folder(env))
+        try:
+            _lock(descriptor)
+        finally:
+            os.close(descriptor)
+    except OSError as err:
+        return err.errno in HELD_ERRNOS
+    except RuntimeError:  # no home folder
+        return False
+    return False
+
+
 class Turn:
     """This run's state: nothing, a held lock, or a turn taken by the run that started this one."""
 
@@ -98,15 +112,15 @@ class Turn:
             (where / 'turn.info').write_text(json.dumps({'token': self.token, 'project': str(project),
                                                          'since': datetime.now().strftime('%H:%M')}), encoding='utf-8')
         except OSError:
-            pass  # read-only folder: the lock stands, waiters see no holder details
+            self.token = UNLISTED  # read-only folder: the lock stands, waiters see no holder details
         return None
 
     def take(self, env: Mapping[str, str], project: Path, limit: float, say: Callable[[str], None],
              clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep) -> str | None:
         """None: go ahead (held, nested, or unqueued after a note). Else who still holds it after `limit` seconds."""
-        where = folder(env)
         try:
-            if env.get(ENV) and env[ENV] == _info(where).get('token'):
+            where = folder(env)
+            if env.get(ENV) and env[ENV] in (_info(where).get('token'), UNLISTED):
                 holder = self.try_take(where, project)
                 if holder is not None:  # held, by the run that started this one
                     self.nested = True
@@ -120,10 +134,11 @@ class Turn:
                 if left <= 0:
                     return holder
                 if not told:
-                    say(f'waiting for another test run ({holder}), up to {limit:.0f} s')
+                    deadline = datetime.now() + timedelta(seconds=left)
+                    say(f'waiting for another test run ({holder}), up to {limit:.0f} s (until {deadline:%H:%M:%S})')
                     told = True
                 sleep(min(POLL_SECONDS, left))
-        except OSError as err:
+        except (OSError, RuntimeError) as err:  # RuntimeError: no home folder
             say(f'cannot take the test turn ({err}): running without waiting for other runs')
             return None
 

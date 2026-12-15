@@ -1616,8 +1616,8 @@ def _turn_or_holder(turn: testing_turn.Turn, config: Config, root: Path, records
         heavy = heavy or _is_heavy(config, records, unit, plan.full)
         seconds = _expected(records, unit)
         if seconds is None:
-            seconds = None if unit == 'full' else config.target(unit).budget_seconds
-        expected = None if expected is None or seconds is None else expected + seconds
+            seconds = config.full.budget_minutes * 60 if unit == 'full' else config.target(unit).budget_seconds
+        expected += seconds or 0.0  # unknown adds nothing: a lower bound
     if not heavy:
         return None
     return turn.take(os.environ, main_root(root), testing_turn.wait_limit(expected), report.note)
@@ -1669,14 +1669,16 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
         if holder is not None:
             report.note(f'PAUSED: another test run holds the machine ({holder}): run this again when it ends')
             if not args.no_record:
-                _append_lines(folder, [_paused_line('full' if plan.full else plan.units[0], f'test turn held ({holder})')])
+                unit = 'full' if plan.full else next((u for u in plan.units if u not in plan.reused), plan.units[0])
+                _append_lines(folder, [_paused_line(unit, f'test turn held ({holder})')])
             return report.finish(PAUSED_EXIT)
         if turn.descriptor is not None:  # the run that held it may have passed the same content
             records = read_records(folder)
             now = now_utc()
-            flags = plan.size_flags
-            plan = plan_run(config, root, records, args, now)
-            plan.size_flags = flags
+            fresh = plan_run(config, root, records, args, now)
+            if fresh.error is None and not fresh.nothing_to_test:  # else (base gone, committed meanwhile): as planned
+                fresh.size_flags = plan.size_flags
+                plan = fresh
     to_run = [unit for unit in plan.units if unit not in plan.reused]
     if plan.full and to_run and not args.plan and not turn.nested:  # --full or a fallback: the same heavy run
         busy = _busy_reason(os.environ)
@@ -1728,6 +1730,8 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
         else:
             each = [_expected(records, unit) for unit in to_run if unit not in cannot]
             total = None if None in each else sum(e or 0.0 for e in each)
+        if testing_turn.held(os.environ):
+            report.say('test turn held by another run: a heavy run would wait for it')
         report.say(f'plan: nothing run or recorded; expected {_seconds_text(total).replace("?", "unknown")}')
         return report.finish(0)
 
