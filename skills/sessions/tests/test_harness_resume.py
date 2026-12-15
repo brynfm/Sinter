@@ -1,4 +1,5 @@
 """j531: resume lines per harness. Renderer: argv items -> one command line, no free text."""
+import re
 import shlex
 
 import pytest
@@ -18,25 +19,60 @@ FREE_TEXTS = [
     '^',
     'line one\nline two',
     '',
+    # review T1-I3: each defeats a weaker rule (blacklist, re.match + $, \w, Unicode look-alikes)
+    'a;calc',
+    'a|calc',
+    "a'b",
+    '(calc)',
+    '{calc}',
+    '@x',
+    '#x',
+    'a,b',
+    'a<b',
+    'a>b',
+    'a\tb',
+    'a\rb',
+    'claude\n',
+    '\u2013resume',
+    '\u0441laude',
+    '\uff43laude',
+    '\u0663',
+    'a\x00b',
 ]
 BARE_KINDS = ['command', 'flag', 'id', 'verb']
+# Weaker rules FREE_TEXTS must defeat: each accepts at least one sample (review T1-I3)
+WEAK_RULES = {
+    'blacklist': lambda text: re.fullmatch('[^\\s"&$`%^]+', text) is not None,
+    'match with $': lambda text: re.match('[0-9A-Za-z._-]+$', text) is not None,
+    'unicode word': lambda text: re.fullmatch('[\\w.-]+', text) is not None,
+}
+# PowerShell reads all five as a single quote; doubling any one escapes it (review T1-C1)
+POWERSHELL_QUOTES = "'\u2018\u2019\u201a\u201b"
+HOSTILE_PATHS = (
+    [BACKSLASH.join(['C:', 'Users', 'O\u2019Brien', '.claude', 'sessions.py'])]
+    + [BACKSLASH.join(['C:', f'x{quote}; calc; {quote}', 'sessions.py']) for quote in POWERSHELL_QUOTES]
+    + [BACKSLASH.join(['C:', name, 'sessions.py']) for name in ('$(calc)', '`calc`', 'a;calc', '& calc', '%PATH%')]
+    + ["/home/o'k/$(calc)/`calc`/sessions.py"]
+)
+CONTROL_CHARACTERS = [chr(code) for code in range(32)] + [chr(127)]
 
 
 def parse_powershell(line):
-    """Split by PowerShell's single-quote rule: bare words, '...' with '' for one quote."""
+    """Split by PowerShell's single-quote rule: bare words; quoted text between any of POWERSHELL_QUOTES;
+    two quote chars in a row = the second one, literal."""
     words, index = [], 0
     while index < len(line):
         if line[index] == ' ':
             index += 1
             continue
         word = []
-        if line[index] == "'":
+        if line[index] in POWERSHELL_QUOTES:
             index += 1
             while True:
                 assert index < len(line), 'unterminated quote'
-                if line[index] == "'":
-                    if line[index + 1:index + 2] == "'":
-                        word.append("'")
+                if line[index] in POWERSHELL_QUOTES:
+                    if index + 1 < len(line) and line[index + 1] in POWERSHELL_QUOTES:
+                        word.append(line[index + 1])
                         index += 2
                         continue
                     index += 1
@@ -45,7 +81,7 @@ def parse_powershell(line):
                 index += 1
         else:
             while index < len(line) and line[index] != ' ':
-                assert line[index] not in "'\"", 'quote inside a bare word'
+                assert line[index] not in POWERSHELL_QUOTES + '"', 'quote inside a bare word'
                 word.append(line[index])
                 index += 1
         words.append(''.join(word))
@@ -80,13 +116,21 @@ def parse_posix(line):
     return words
 
 
+PARSERS = [('powershell', parse_powershell), ('posix', parse_posix)]
+
+
 def resume_items():
     return [Item('claude', 'command'), Item('--resume', 'flag'), Item(SESSION_ID, 'id')]
 
 
-def script_items():
-    return [Item('python', 'command'), Item(SCRIPT_PATH, 'path'), Item('recover-prompt', 'verb'),
+def script_items(path=SCRIPT_PATH):
+    return [Item('python', 'command'), Item(path, 'path'), Item('recover-prompt', 'verb'),
             Item('0f8fad5b', 'id')]
+
+
+def render_both(items):
+    for shell in ('powershell', 'posix'):
+        sessions_harness.render(items, shell)
 
 
 @pytest.mark.parametrize('shell', ['powershell', 'posix'])
@@ -102,11 +146,24 @@ def test_render_quotes_a_path():
     assert sessions_harness.render(items, 'posix') == 'python ' + shlex.quote(SCRIPT_PATH)
 
 
-@pytest.mark.parametrize('shell, parse', [('powershell', parse_powershell), ('posix', parse_posix)])
+@pytest.mark.parametrize('shell, parse', PARSERS)
 def test_render_round_trips(shell, parse):
     for items in (resume_items(), script_items()):
         line = sessions_harness.render(items, shell)
         assert parse(line) == [item.text for item in items]
+
+
+@pytest.mark.parametrize('shell, parse', PARSERS)
+@pytest.mark.parametrize('path', HOSTILE_PATHS)
+def test_render_round_trips_a_hostile_path(shell, parse, path):
+    items = script_items(path)
+    assert parse(sessions_harness.render(items, shell)) == [item.text for item in items]
+
+
+def test_render_doubles_every_powershell_quote():
+    for quote in POWERSHELL_QUOTES:
+        line = sessions_harness.render([Item('python', 'command'), Item(f'a{quote}b', 'path')], 'powershell')
+        assert line == f"python 'a{quote * 2}b'"
 
 
 @pytest.mark.parametrize('kind', BARE_KINDS)
@@ -118,6 +175,55 @@ def test_render_refuses_free_text(kind, text):
     for shell in ('powershell', 'posix'):
         with pytest.raises(ValueError):
             sessions_harness.render(items, shell)
+
+
+@pytest.mark.parametrize('rule', sorted(WEAK_RULES))
+def test_free_texts_defeat_each_weaker_rule(rule):
+    assert any(WEAK_RULES[rule](text) for text in FREE_TEXTS), f'no sample a {rule} rule would let through'
+
+
+@pytest.mark.parametrize('path', ['', 'C:' + BACKSLASH + 'a"b', '-c "import os"',
+                                  BACKSLASH.join(['C:', 'a b', ''])])
+def test_render_refuses_a_path_powershell_5_would_resplit(path):
+    with pytest.raises(ValueError):
+        render_both([Item('python', 'command'), Item(path, 'path')])
+
+
+@pytest.mark.parametrize('item', [Item('--a.b', 'flag'), Item('-a.b', 'flag'), Item('-a.b', 'verb')])
+def test_render_refuses_a_dot_after_a_leading_dash(item):
+    with pytest.raises(ValueError):
+        render_both([Item('claude', 'command'), item])
+
+
+def test_render_keeps_a_dot_without_a_leading_dash():
+    line = sessions_harness.render([Item('pi.exe', 'command'), Item('a.b', 'verb')], 'posix')
+    assert line == 'pi.exe a.b'
+
+
+@pytest.mark.parametrize('text', ['a.b', 'a_b', '-abc'])
+def test_render_holds_an_id_to_letters_digits_and_dashes(text):
+    with pytest.raises(ValueError):
+        render_both([Item('claude', 'command'), Item(text, 'id')])
+
+
+@pytest.mark.parametrize('text', ['.', '..', '_claude', '-claude'])
+def test_render_refuses_a_command_not_starting_with_a_letter_or_digit(text):
+    with pytest.raises(ValueError):
+        render_both([Item(text, 'command')])
+
+
+@pytest.mark.parametrize('character', CONTROL_CHARACTERS)
+def test_render_refuses_a_control_character_in_a_path(character):
+    with pytest.raises(ValueError):
+        render_both([Item('python', 'command'), Item(f'a{character}b', 'path')])
+
+
+@pytest.mark.parametrize('item', [Item(123, 'id'), Item(None, 'path'), Item(b'claude', 'flag')])
+def test_render_refuses_text_that_is_not_a_string(item):
+    with pytest.raises(ValueError):
+        render_both([Item('claude', 'command'), item])
+    with pytest.raises(ValueError):
+        render_both([Item(item.text, 'command')])
 
 
 @pytest.mark.parametrize('kind', ['flag', 'id', 'verb', 'path'])
