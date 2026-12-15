@@ -400,7 +400,7 @@ const commandId = (id        )         => /^[0-9A-Za-z][0-9A-Za-z-]*$/.test(id) 
 // name here (`labels`) is one Claude Code restored after a VS Code restart, not started until shown: `restored`, its
 // label, for the reopen to bring to the front once state says not running (a new open would start a second copy). One
 // such tab only, and one no other named session could own: else refused, as the wrong session would start.
-const reopenAllowed =(data                                  , id        , labels
+const reopenAllowed = (data                                  , id        , labels
                                                                                             ) => {
   const board = data && data.board
   const closed = board && Array.isArray(board.notRunning) ? board.notRunning : []
