@@ -96,8 +96,10 @@ def render(items: Sequence[Item], shell: str) -> str:
 MODES = ('running', 'resume', 'recover', 'picker', 'none')
 TRANSCRIPT_GONE = 'transcript gone'
 FOLDER_GONE = 'folder gone: {folder}'
+FOLDER_GONE_HEAD = 'folder gone ({folder})'  # the recover line's head: its ': ' is the instruction's
 NO_FOLDER = 'no folder kept'  # the row stores none
 ID_NOT_KEPT = 'id not kept'
+ID_UNUSABLE = 'id not usable'  # recover head for ID_NOT_KEPT: the id stands, the table or renderer refuses it
 UNCHECKED = 'unchecked'  # Sinter cannot see whether the harness still holds that session
 RECORDS_UNREADABLE = 'records unreadable'  # running state unknown: planned as closed
 RUNNING = 'running'
@@ -281,7 +283,7 @@ def _outside_plan(entry: harness_table.Harness, name: str, row_id: str, file: Se
 def plan_lines(plan: Plan, shell: str | None = None) -> list[str]:
     """The plan as printed: names and folders prose, every command line through render."""
     shell = shell or default_shell()
-    folder = plan.cwd or THIS_FOLDER
+    folder = _one_line(plan.cwd or '') or THIS_FOLDER
     head, unread = _split_reason(plan.reason)
     still_open = ([f'Running sessions could not be read: {_one_line(plan.name)} may still be open.']
                   if unread else [])
@@ -295,12 +297,21 @@ def plan_lines(plan: Plan, shell: str | None = None) -> list[str]:
     if plan.mode == 'recover':
         assert plan.recover is not None
         command, path, verb, key = plan.recover
-        return [f'{head}: start a new chat in {folder} and paste what this prints:',
+        return [f'{_recover_head(head)}: start a new chat in {folder} and paste what this prints:',
                 render([Item(command, 'command'), Item(path, 'path'), Item(verb, 'verb'), Item(key, 'id')], shell),
                 *still_open]
     if plan.mode == 'picker':
         return [_picker_line(plan, shell, folder)]
     return [f'{plan.label}: cannot be resumed ({plan.reason}).']
+
+
+def _recover_head(reason: str | None) -> str:
+    """One head per recover reason: the gone folder one line in brackets (no second ': '); ID_NOT_KEPT as the id
+    standing but refused (closed and restore's word)."""
+    gone = FOLDER_GONE.format(folder='')
+    if reason is not None and reason.startswith(gone):
+        return FOLDER_GONE_HEAD.format(folder=_one_line(reason[len(gone):]))
+    return ID_UNUSABLE if reason in (ID_NOT_KEPT, None) else reason
 
 
 def _split_reason(reason: str | None) -> tuple[str | None, bool]:

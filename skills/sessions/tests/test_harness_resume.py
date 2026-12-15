@@ -664,6 +664,36 @@ def test_plan_lines_for_each_mode():
                                       'Running sessions could not be read: weapons may still be open.']
 
 
+RECOVER_ITEMS = ('python', SCRIPT_PATH, 'recover-prompt', '0f8fad5b')
+PASTE = 'start a new chat in C:/work/Acme and paste what this prints:'
+
+
+@pytest.mark.parametrize('reason, head', [
+    ('transcript gone', 'transcript gone'),
+    ('no folder kept', 'no folder kept'),
+    ('id not kept', 'id not usable'),  # the id stands; the table or the renderer refuses it
+    ('folder gone: C:/old' + chr(10) + 'Acme', 'folder gone (C:/old Acme)'),  # one ': ', the folder one line
+    ('folder gone: C:/old; records unreadable', 'folder gone (C:/old)'),
+])
+def test_recover_head_is_one_text_per_reason(reason, head):
+    plan = sessions_harness.Plan('claude', 'Claude Code', 'lost', 'recover', None, 'C:/work/Acme', reason,
+                                 RECOVER_ITEMS, None)
+    assert sessions_harness.plan_lines(plan, 'posix')[0] == f'{head}: {PASTE}'
+
+
+def test_plan_lines_fold_a_folder_to_one_line():
+    folder = 'C:/work/a' + chr(10) + 'b'
+    argv = ('claude', '--resume', SESSION_ID)
+    plan = sessions_harness.Plan
+    resume = plan('claude', 'Claude Code', 'weapons', 'resume', argv, folder, None, None, None)
+    recover = plan('claude', 'Claude Code', 'lost', 'recover', None, folder, 'transcript gone', RECOVER_ITEMS, None)
+    picker = plan('codex', 'Codex', 'Codex', 'picker', None, folder, 'id not kept', None, ('codex', 'resume'))
+    assert sessions_harness.plan_lines(resume, 'posix') == [f'resume: claude --resume {SESSION_ID}  (run in C:/work/a b)']
+    assert sessions_harness.plan_lines(recover, 'posix')[0] == ('transcript gone: start a new chat in C:/work/a b and '
+                                                                 'paste what this prints:')
+    assert sessions_harness.plan_lines(picker, 'posix') == ['Codex keeps its own list: codex resume  (run in C:/work/a b)']
+
+
 @pytest.mark.parametrize('name', INJECTION_TITLES)
 def test_no_command_line_holds_the_session_name(tmp_path, name):
     project(tmp_path)

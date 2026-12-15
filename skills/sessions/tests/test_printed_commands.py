@@ -13,6 +13,7 @@ import sessions
 import sessions_base
 import sessions_coordination
 import sessions_nesting
+import sessions_notes
 import sessions_open
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew, jsonl, me,
                      project, put_file, title, write_record, write_transcript)
@@ -217,6 +218,18 @@ def test_closed_session_notes_need_names_it_by_key(crewed, capsys, name):
     needs = [line for line in capsys.readouterr().out.splitlines() if 'notes --for' in line]
     assert needs and all(line == f'  sessions.py notes --for {SID_D[:8]}' for line in needs)  # whole line
     assert notes(crewed, by=TERRAIN, for_session=SID_D[:8]) == 0
+
+
+def test_closed_session_notes_need_folds_its_name_to_one_line(crewed, capsys):
+    name = 'old' + NEWLINE + 'ui'
+    write_transcript(crewed, SID_D, jsonl(title(SID_D, name)))
+    put_file(crewed, SID_D, 'UI.', name=name)
+    put_note(crewed, SID_D, 'Old one', NOW - timedelta(days=2))
+    directory = sessions.build_directory(crewed, me(crewed, sid=TERRAIN[0], pid=TERRAIN[1]), NOW, alive)
+    files = sessions.load_session_files(project(crewed))
+    needs = sessions_notes.closed_note_needs(project(crewed), directory, files, NOW)
+    assert [need['text'].split(NEWLINE)[0] for need in needs] == [
+        'notes: old ui (closed) 1 unread; the coordinator reads them:']
 
 
 @pytest.mark.parametrize('name', TITLES)
