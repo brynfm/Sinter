@@ -1166,6 +1166,33 @@ def test_a_lock_with_no_readable_pid_is_judged_by_age_only(project):
     assert result.code == 75 and project.ran() == [], result.out
 
 
+def test_a_lock_still_being_deleted_is_waited_for_not_run_past(tmp_path, monkeypatch):
+    # j584: Windows answers PermissionError, not FileExistsError, to an exclusive create while the last holder's lock is
+    # delete-pending (about 1 in 10 contended opens); that once ran the unit with no lock at all.
+    real_open, refused = os.open, []
+
+    def pending(path, flags, *rest):
+        if str(path).endswith('a.lock') and len(refused) < 3:
+            refused.append(1)
+            (tmp_path / 'locks').mkdir(exist_ok=True)
+            (tmp_path / 'locks' / 'a.lock').write_text('pid 1', encoding='utf-8')  # still there while pending
+            raise PermissionError(13, 'delete pending')
+        return real_open(path, flags, *rest)
+
+    monkeypatch.setattr(testing.os, 'open', pending)
+    monkeypatch.setattr(testing.time, 'sleep', lambda seconds: (tmp_path / 'locks' / 'a.lock').unlink(missing_ok=True))
+    assert testing._take_lock(tmp_path, 'a', 600) is None
+    assert len(refused) == 3 and (tmp_path / 'locks' / 'a.lock').read_text(encoding='utf-8') == f'pid {os.getpid()}'
+
+
+def test_a_permission_error_with_no_lock_file_runs_without_one(tmp_path, monkeypatch):
+    def refuse(path, flags, *rest):
+        raise PermissionError(13, 'read-only folder')
+
+    monkeypatch.setattr(testing.os, 'open', refuse)
+    assert testing._take_lock(tmp_path, 'a', 600) is None  # as for any other OSError: the record folder cannot lock
+
+
 def test_a_stale_lock_is_replaced_and_a_finished_run_leaves_none(project):
     lock = project.folder / 'locks' / 'a.lock'
     lock.parent.mkdir(parents=True)

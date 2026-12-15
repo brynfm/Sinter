@@ -1171,6 +1171,8 @@ def _paused_line(unit: str, reason: str) -> dict[str, Any]:
 
 
 LOCK_GRACE_SECONDS = 60
+LOCK_PENDING_TRIES = 40      # a delete-pending lock (Windows): this many waits of LOCK_PENDING_SECONDS, then held
+LOCK_PENDING_SECONDS = 0.05
 
 
 def _pid_running(pid: int) -> bool:
@@ -1212,10 +1214,22 @@ def _take_lock(folder: Path, unit: str, timeout: float) -> str | None:
     path = folder / 'locks' / f'{unit}.lock'
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        for _ in range(2):
+        attempts, pending = 2, 0
+        while attempts > 0:
             try:
                 descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except PermissionError:
+                # Windows: the last holder's lock is delete-pending, so the create is refused though nobody holds it
+                # (j584). The file still there: wait for it to go, bounded. No file: a real fault, run without a lock.
+                if not os.path.lexists(path):
+                    raise
+                pending += 1
+                if pending > LOCK_PENDING_TRIES:
+                    return 'another run'
+                time.sleep(LOCK_PENDING_SECONDS)
+                continue
             except FileExistsError:
+                attempts -= 1
                 try:
                     age = time.time() - path.stat().st_mtime
                     holder = path.read_text(encoding='utf-8', errors='replace').strip() or 'another run'
