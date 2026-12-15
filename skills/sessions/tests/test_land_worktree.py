@@ -69,7 +69,7 @@ def test_a_worktree_branch_lands_and_keeps_its_own_record(repo, branch):
 
 def test_a_branch_lands_in_a_project_with_a_deep_path(tmp_path, monkeypatch):
     """git looks for a file named `<sha>...<sha>` in the landing tree: past 260 characters Windows git stopped there."""
-    deep = tmp_path / ('d' * max(1, 150 - len(str(tmp_path / 'x' / 'work' / 'Main'))))
+    deep = tmp_path / ('d' * max(1, 170 - len(str(tmp_path / 'x' / 'work' / 'Main'))))
     deep.mkdir()
     base = lane_repo(deep, monkeypatch, agents=())
     repo = PiRepo(base.main, base.main, base.env, base.base)
