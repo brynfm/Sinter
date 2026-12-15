@@ -1,5 +1,6 @@
 """Tickets that order runs waiting for the test turn: order from file names, presence from OS locks, reservations,
 adoption, litter. Real locks through different descriptors in one process; clock and sleep injected."""
+import errno
 import json
 import os
 import stat
@@ -240,13 +241,179 @@ def test_litter_needs_a_successful_try_lock_and_age(tmp_path):
     close(held)
 
 
-def test_a_future_stored_time_reads_as_now(tmp_path):
-    reservation(tmp_path, key='far', touched_ns=NOW + 3600 * SECOND, token='aa')
-    reservation(tmp_path, key='near', touched_ns=NOW + POLL_SECONDS * SECOND, token='bb')
-    write_ticket(tmp_path, NOW + 3600 * SECOND, 'cc', '{')  # partial: the name's time stands in, clamped too
-    far, near, partial = queue(tmp_path).listing()
-    assert (far.touched_ns, near.touched_ns, partial.touched_ns) == (NOW, NOW + POLL_SECONDS * SECOND, NOW)
-    assert partial.created_ns == NOW + 3600 * SECOND  # order keeps the name's time
+def test_a_future_touched_ns_in_the_json_reads_as_expired(tmp_path):
+    far = reservation(tmp_path, key='far', touched_ns=NOW + 3600 * SECOND, token='aa')  # written before a step back
+    near = reservation(tmp_path, key='near', touched_ns=NOW + POLL_SECONDS * SECOND, token='bb')
+    waiting = queue(tmp_path)
+    listed_far, listed_near = waiting.listing()
+    assert (listed_far.touched_ns, listed_near.touched_ns) == (0, NOW + POLL_SECONDS * SECOND)
+    assert not waiting.blocking(listed_far, NOW) and waiting.blocking(listed_near, NOW)
+    waiting.clean(NOW)  # expired and lockable: litter
+    assert not far.exists() and near.exists()
+
+
+def test_a_future_named_empty_ticket_keeps_its_place(tmp_path):
+    ahead = NOW + 3600 * SECOND  # a new ticket named newest + 1 after a clock step back, its JSON not written yet
+    empty = write_ticket(tmp_path, ahead, 'cc', '')
+    waiting = queue(tmp_path)
+    seen, = waiting.listing()
+    assert (seen.created_ns, seen.touched_ns) == (ahead, NOW)  # order keeps the name's time; the touch reads as now
+    assert waiting.blocking(seen, NOW)
+    waiting.clean(NOW)
+    assert empty.exists()
+
+
+def test_join_deletes_a_litter_ticket_of_its_key_instead_of_adopting_it(tmp_path):
+    leftover = write_ticket(tmp_path, NOW - 100 * SECOND, 'aa', {'key': 'k', 'touched_ns': 0, 'expected_s': 30.0})
+    waiter = queue(tmp_path, NOW - 50 * SECOND).join('j', 30.0)  # a failed delete left `leftover`; j came after
+    naps = []
+    again = queue(tmp_path, naps=naps).join('k', 30.0)
+    assert again.path != leftover and again.created_ns > waiter.created_ns
+    assert not leftover.exists() and naps == []  # nothing left to wait for
+    close(waiter, again)
+
+
+def test_head_and_place_pass_an_expired_absent_ticket(tmp_path):
+    reservation(tmp_path, touched_ns=NOW)
+    waiting = queue(tmp_path, NOW + RESERVE_S * SECOND)
+    own = waiting.join('m', 30.0)
+    assert waiting.head(own) is own and waiting.place(own) == (1, 1)
+    close(own)
+
+
+def test_clean_reads_the_touch_again_under_the_lock(tmp_path, monkeypatch):
+    late = NOW + LITTER_S * SECOND + SECOND
+    old = reservation(tmp_path, touched_ns=NOW)
+    real_open_locked = testing_queue._open_locked
+
+    def touched_meanwhile(path, *args):  # an adopter came and left between the listing and this lock
+        descriptor = real_open_locked(path, *args)
+        path.write_text(json.dumps({'key': 'k', 'touched_ns': late, 'expected_s': 30.0}), encoding='utf-8')
+        return descriptor
+
+    monkeypatch.setattr(testing_queue, '_open_locked', touched_meanwhile)
+    queue(tmp_path, late).clean(late)
+    assert old.exists()
+
+
+def test_adoption_checks_the_key_again_under_the_lock(tmp_path, monkeypatch):
+    reserved = reservation(tmp_path)
+    real_open_locked = testing_queue._open_locked
+
+    def rekeyed(path, *args):  # the file now holds another key than the listing read
+        descriptor = real_open_locked(path, *args)
+        path.write_text(json.dumps({'key': 'other', 'touched_ns': NOW, 'expected_s': 1.0}), encoding='utf-8')
+        return descriptor
+
+    monkeypatch.setattr(testing_queue, '_open_locked', rekeyed)
+    own = queue(tmp_path).join('k', 30.0)
+    assert own.path != reserved and stored(reserved)['key'] == 'other'
+    close(own)
+
+
+def test_unlock_finds_the_lock_wherever_the_position_moved(tmp_path):
+    path = tmp_path / 'ticket.json'
+    path.write_text('{}', encoding='utf-8')
+    descriptor, other = os.open(path, os.O_RDWR), os.open(path, os.O_RDWR)
+    testing_queue._lock_at(descriptor)
+    os.lseek(descriptor, 0, os.SEEK_SET)  # a JSON write moved the position
+    testing_queue._unlock_at(descriptor)
+    testing_queue._lock_at(other)  # raises while the first lock stands
+    testing_queue._unlock_at(other)
+    os.close(other)
+    os.close(descriptor)
+
+
+def test_join_lists_again_after_a_failed_adoption(tmp_path):
+    held = queue(tmp_path).join('k', 30.0)
+    arrived = []
+
+    def nap(seconds):
+        if not arrived:  # another run joins while this one retries the adoption
+            arrived.append(queue(tmp_path, NOW + 10 * SECOND).join('j', 30.0))
+
+    own = Queue(tmp_path, lambda: NOW, nap).join('k', 30.0)
+    assert own.created_ns > arrived[0].created_ns
+    close(held, own, *arrived)
+
+
+def test_join_adopts_the_oldest_absent_ticket_of_its_key(tmp_path):
+    older = reservation(tmp_path, created_ns=NOW - 50 * SECOND, token='cd')
+    newer = reservation(tmp_path, created_ns=NOW - 40 * SECOND, token='ab')
+    own = queue(tmp_path).join('k', 30.0)
+    assert own.path == older and newer.exists()
+    close(own)
+
+
+def test_refresh_leaks_no_descriptor_when_the_lock_fails(tmp_path, monkeypatch):
+    own = queue(tmp_path).join('k', 30.0)
+    close(own)
+    own.path.unlink()
+    opened, real_open, real_close = set(), os.open, os.close
+
+    def counted_open(*args, **kwargs):
+        descriptor = real_open(*args, **kwargs)
+        opened.add(descriptor)
+        return descriptor
+
+    def counted_close(descriptor):
+        opened.discard(descriptor)
+        real_close(descriptor)
+
+    def unlockable(descriptor, path):
+        raise OSError(errno.ENOLCK, 'no locks here')
+
+    monkeypatch.setattr(os, 'open', counted_open)
+    monkeypatch.setattr(os, 'close', counted_close)
+    monkeypatch.setattr(testing_queue, '_locked', unlockable)
+    queue(tmp_path, NOW + SECOND).refresh(own)
+    monkeypatch.undo()
+    leaked = set(opened)
+    for descriptor in leaked:
+        os.close(descriptor)
+    assert not leaked and own.fd is None
+
+
+def test_a_lock_on_a_file_no_longer_named_is_unlocked_before_close(tmp_path, monkeypatch):
+    reserved = reservation(tmp_path)
+    unlocked, real_unlock = [], testing_queue._unlock_at
+
+    def recorded_unlock(descriptor):
+        unlocked.append(descriptor)
+        real_unlock(descriptor)
+
+    monkeypatch.setattr(testing_queue, '_names', lambda descriptor, path: False)
+    monkeypatch.setattr(testing_queue, '_unlock_at', recorded_unlock)
+    assert testing_queue._open_locked(reserved) is None and len(unlocked) == 1
+
+
+@windows_only
+def test_windows_takes_an_open_handle_as_pinning_the_name(tmp_path, monkeypatch):
+    own = queue(tmp_path).join('k', 30.0)
+    stats, real_stat = [], os.stat
+
+    def recorded_stat(*args, **kwargs):
+        stats.append(args)
+        return real_stat(*args, **kwargs)
+
+    monkeypatch.setattr(os, 'stat', recorded_stat)
+    pinned = testing_queue._names(own.fd, own.path)
+    monkeypatch.undo()
+    assert pinned and stats == []
+    close(own)
+
+
+def test_json_too_deep_or_too_large_keeps_its_place(tmp_path):
+    write_ticket(tmp_path, NOW - 2 * SECOND, 'aa', '[' * 100_000)
+    write_ticket(tmp_path, NOW - 1 * SECOND, 'bb', '{"key": "k", "touched_ns": 1, "expected_s": 1' + '0' * 400 + '}')
+    waiting = queue(tmp_path)
+    listed = waiting.listing()
+    assert [(ticket.token, ticket.touched_ns) for ticket in listed] == [('aa', NOW - 2 * SECOND), ('bb', NOW - SECOND)]
+    own = waiting.join('m', 30.0)
+    assert waiting.head(own).token == 'aa'
+    waiting.clean(NOW)
+    assert len(waiting.listing()) == 3
+    close(own)
 
 
 def test_refresh_recreates_with_the_remembered_created_ns(tmp_path):
@@ -259,7 +426,8 @@ def test_refresh_recreates_with_the_remembered_created_ns(tmp_path):
     own.path.unlink()
     queue(tmp_path, NOW + 2 * SECOND).refresh(own)
     seen, = queue(tmp_path, NOW + 2 * SECOND).listing()
-    assert (seen.created_ns, seen.token, seen.key, seen.touched_ns) == (own.created_ns, own.token, 'k', NOW + 2 * SECOND)
+    assert (seen.created_ns, seen.token, seen.key) == (own.created_ns, own.token, 'k')
+    assert seen.touched_ns == NOW + 2 * SECOND
     assert own.fd is not None and queue(tmp_path).present(seen)
     close(own)
 
