@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import sessions_fold  # beside this script: replaced jobs folded under the new one (j478)
+import sessions_handed  # beside this script: --handed-to, a design-only job closed done (j567)
 import sessions_jobs  # beside this script: job stages (spec 2026-10-15 stage 2)
 import sessions_labels  # beside this script: sender labels on queue and backlog add (j478)
 import sessions_next  # beside this script: next lines as jobs (stage 4)
@@ -141,7 +142,7 @@ def run_backlog(root: Path, env: Mapping[str, str], now: datetime, action: str |
                 state_of: Callable[[int, int | None], State] = process_state, project: str | None = None,
                 phase: str | None = None, text: str | None = None, note_file: str | None = None,
                 work: bool = False, note: bool = False, into: int | None = None,
-                replaces: Sequence[int] | None = None) -> int:
+                replaces: Sequence[int] | None = None, handed_to: str | None = None) -> int:
     """`backlog`: show, add or finish this session's open jobs (j<id>): requests from other sessions and work
     the coordinator queued. done's `note_file`: a Pi sender's job needs it, its outbox gets it (reverse_note).
     add's label (j478 P1): --work, --note, --into jN or the title's first word; `--job j<id>` takes no label."""
@@ -161,23 +162,27 @@ def run_backlog(root: Path, env: Mapping[str, str], now: datetime, action: str |
         if found.id is None:  # pre-database entry: nothing to name in `closed`, so nothing would close (spec W)
             raise Refusal('That entry has no job number yet: run sessions.py backlog, then backlog done j<id>.')
         with _reading(caller.root) as conn:
-            _refuse_unbuilt(store.job(conn, found.id) if conn is not None else None)
+            handed = sessions_handed.check_handed_to(conn, handed_to, found.id)
+            if handed is None:
+                _refuse_unbuilt(store.job(conn, found.id) if conn is not None else None)
         payload = _payload(mine, caller.session_id)
         if isinstance(found, Queued):
             reverse = reverse_note(root, env, now, caller, state_of, found.external, found.id, note_file)
             payload['queueDone'] = (payload['queueDone'] + [found.id])[-QUEUE_DONE_MAX:]
+            _close_handed(caller, found.id, handed, now)
             _write_own(caller, payload, previous, f'finish {found.handle}')
             if reverse is not None and found.external is not None:
                 post_reverse(caller.root, env, now, caller.session_id, found.external, reverse)
             by = (f'from outside {found.external}' if found.external is not None else
                   f'queued by {found.sender.name if found.sender is not None else "the coordinator"}')
-            print(f'Done: {found.job} ({by}). {len(queued) - 1} queued left.')
+            print(f'Done: {found.job} ({by}). {len(queued) - 1} queued left.' + _build_said(handed))
         else:
             place = next(index for index, entry in enumerate(entries) if entry is found)
             payload['backlog'] = payload['backlog'][:place] + payload['backlog'][place + 1:]
+            _close_handed(caller, found.id, handed, now)
             _write_own(caller, payload, previous, f'finish j{found.id}' if found.id is not None else
                        f'remove entry {place + 1}', closed=[found.id] if found.id is not None else ())
-            print(f'Done: {found.job} (from {found.from_name}). {len(entries) - 1} open.')
+            print(f'Done: {found.job} (from {found.from_name}). {len(entries) - 1} open.' + _build_said(handed))
         with _writing(caller.root) as conn:  # the command's transaction (_in_scope): what folded under it unfolds
             said = sessions_fold.unfold_said(conn, found.id, 'backlog done', _stamp(now), _own_key(conn, caller, mine))
         for line in said:
@@ -363,13 +368,16 @@ def _tied_job(root: Path, raw: str, caller: Caller | None = None, mine: SessionF
 
 def run_status(root: Path, env: Mapping[str, str], now: datetime, doing: str | None, upcoming: list[str] | None,
                stuck: str | None, on: str | None = None, job_done: bool | str = False,
-               state_of: Callable[[int, int | None], State] = process_state, job: str | None = None) -> int:
+               state_of: Callable[[int, int | None], State] = process_state, job: str | None = None,
+               handed_to: str | None = None) -> int:
     """`status`: what this session is doing, its next tasks and what it is stuck on, for the coordinator's board.
     Each field given replaces that field, an empty value clears it, and the rest are kept. A stuck line needs `on`:
     `user`, `blocked`, or the session it waits on, stored by id (board truth §3). --job-done closes the current job
     (J11), or the one it names (CIDE #19), alone or with the status write; a --doing line names an untitled current job (J32). --next lines are
     jobs (stage 4): each names one or makes one, and one off the list drops when its job was never started;
     every Refusal comes before any write (R45)."""
+    if handed_to is not None and not job_done:
+        raise Refusal(sessions_handed.FLAG_WITH_DONE)
     if doing is None and upcoming is None and stuck is None and not job_done:
         raise Refusal('status needs --doing, --next, --stuck or --job-done: say what changed.')
     on = (on or '').strip() or None  # --on "" says nothing
@@ -387,7 +395,7 @@ def run_status(root: Path, env: Mapping[str, str], now: datetime, doing: str | N
     mine, previous = _mine(caller, load_session_files(caller.root))
     tied = _tied_job(caller.root, job, caller, mine) if job is not None else None
     if doing is None and upcoming is None and stuck is None:  # --job-done alone: the job closes, the line stays
-        print(_close_current(caller, mine, now, named)[0])
+        print(_close_current(caller, mine, now, named, handed_to)[0])
         sessions_notes.print_unread(caller, mine)
         return 0
     old = mine.status if mine is not None else None
@@ -442,7 +450,7 @@ def run_status(root: Path, env: Mapping[str, str], now: datetime, doing: str | N
         if not _names_ask(stuck_line, [item['id'] for item in payload['asks']]):
             _put_ask(payload, mine, stuck_line, now, blocks=tied, project=caller.root)
     try:
-        closed, closed_id = _close_current(caller, mine, now, named) if job_done else ('', None)
+        closed, closed_id = _close_current(caller, mine, now, named, handed_to) if job_done else ('', None)
     except Refusal as refusal:  # before any write (R45): the status line given is not saved either
         raise Refusal(f'Nothing saved: {refusal}') from refusal
     payload['backlog'] = [entry for entry in payload['backlog'] if entry.get('id', -1) != closed_id]
@@ -601,6 +609,18 @@ def _write_next(caller: Caller, mine: SessionFile | None, listing: sessions_next
     return ' '.join(said), notices
 
 
+def _close_handed(caller: Caller, number: int, handed: sqlite3.Row | None, now: datetime) -> None:
+    """`backlog done --handed-to`: the job closed with its note before the record write, which then finds it
+    closed. One transaction (_in_scope): a failed record write rolls the close back too."""
+    if handed is not None:
+        with _writing(caller.root) as conn:
+            sessions_handed.close_done(conn, number, handed, _stamp(now))
+
+
+def _build_said(handed: sqlite3.Row | None) -> str:
+    return sessions_handed.BUILD_SAID.format(target=handed['id']) if handed is not None else ''
+
+
 def _refuse_unbuilt(found: sqlite3.Row | None) -> None:
     """A job at spec or plan is not done: its plan has not run. j108: one closed on writing its plan left the board
     showing nothing while the plan waited for its grant."""
@@ -608,7 +628,7 @@ def _refuse_unbuilt(found: sqlite3.Row | None) -> None:
         number = found['id']
         raise Refusal(f"j{number} is at {found['stage']}: designed, not built, so not done. Leave it open; the board "
                       f"shows it waiting. Given up: `job j{number} drop`. Built after all: `job j{number} --stage "
-                      f"build`, then done.")
+                      f"build`, then done. Design delivered, build in another job: add --handed-to j<M>.")
 
 
 def _job_done_handle(job_done: bool | str) -> int | None:
@@ -622,7 +642,7 @@ def _job_done_handle(job_done: bool | str) -> int | None:
 
 
 def _close_current(caller: Caller, mine: SessionFile | None, now: datetime,
-                   named: int | None = None) -> tuple[str, int | None]:
+                   named: int | None = None, handed_to: str | None = None) -> tuple[str, int | None]:
     """The current job closed done (`status --job-done`, J11), or the one named; what that said, and the id closed
     (None: none). A named job
     already closed is said, never another closed in its place (CIDE #19: `backlog done B` made A current, and a
@@ -639,19 +659,23 @@ def _close_current(caller: Caller, mine: SessionFile | None, now: datetime,
         found = store.current_job(conn, key) if named is None else store.job(conn, named)
         if named is not None and (found is None or found['owner'] != key):
             raise Refusal(f'j{named} is not a job of yours (sessions.py jobs lists them): nothing closed.')
-        if found is None:
+        handed = sessions_handed.check_handed_to(conn, handed_to, found['id'] if found is not None else 0)
+        if found is None:  # a bad --handed-to is refused whatever the close then does
             return 'No current job to close.', None
         if found['closed_at'] is not None:
             current = store.current_job(conn, found['owner'])
             on = f"your current job is j{current['id']}" if current is not None else 'you have no current job'
             return f"j{named} was already closed ({found['closed_how']}): {found['title']}; {on}: nothing closed.", None
-        _refuse_unbuilt(found)
-        store.close_job(conn, found['id'], 'done', _stamp(now), 'session')
+        if handed is None:
+            _refuse_unbuilt(found)
+            store.close_job(conn, found['id'], 'done', _stamp(now), 'session')
+        else:
+            sessions_handed.close_done(conn, found['id'], handed, _stamp(now))
         unfolded = sessions_fold.unfold_said(conn, found['id'], 'status --job-done', _stamp(now), key)
         after = store.current_job(conn, key)
         unfolded += sessions_fold.pickup(conn, after['id']) if after is not None else []  # the set-aside job back
     return (f"Closed j{found['id']}: {found['title']}." + (f" Current: j{after['id']}." if after is not None else '')
-            + ''.join(f' {line}' for line in unfolded),
+            + _build_said(handed) + ''.join(f' {line}' for line in unfolded),
             found['id'])
 
 

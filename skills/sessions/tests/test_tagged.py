@@ -19,6 +19,7 @@ from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinator_
 from sessions_base import (CLEARED_NOTE, CURRENT_NOTE, KEPT_NOTE, KEPT_QUIET_DAYS, LINK_BY, MERGE_MOVED, MERGE_NOTE,
                            MOVE_NOTE, MOVED_NOTE, MOVED_TO, NEW_NOTE, QUEUED_TO, Refusal, STAGE_2_NOTE, _stamp,
                            TO_TRIAGE_NOTE, TRIAGE_NOTE, UNTOUCHED_DAYS)
+from sessions_handed import DESIGN_NOTE, HANDED_NOTE
 from sessions_fold import (CARRIED, CLOSED_WITH, FOLDED_UNDER, REOPENED_WITH, UNFOLDED_APART, UNFOLDED_BY,
                            UNFOLDED_FROM, UNFOLDED_LEFT)
 from sessions_relabel import RELABELLED
@@ -107,6 +108,8 @@ NOTES = {
     ('sessions_relabel.py', 'RELABELLED.format(note=made)'): ('activity', (_sample(RELABELLED, note=4),)),
     ('sessions_relabel.py', "f'from note n{number}'"): ('activity', ('from note n4',)),
     ('sessions_repeat.py', "f'not a repeat of j{other}'"): ('activity', ('not a repeat of j9',)),
+    ('sessions_handed.py', "HANDED_NOTE.format(target=target['id'])"): ('activity', (_sample(HANDED_NOTE, target=9),)),
+    ('sessions_handed.py', 'DESIGN_NOTE.format(source=source)'): ('activity', (_sample(DESIGN_NOTE, source=9),)),
     ('sessions_work.py', "'dropped from the queue'"): ('activity', ('dropped from the queue',)),
     ('sessions_work.py', "'correction'"): ('activity', ('correction',)),
     ('sessions_work.py', "MERGE_NOTE.format(target=target['id'])"): ('activity', (_sample(MERGE_NOTE, target=9),)),

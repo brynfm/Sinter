@@ -57,6 +57,9 @@ Read when `queue` or `backlog add` refuses or warns, a `notes` or `may repeat` l
 - An intake job never started, untouched UNTOUCHED_DAYS: tagged to triage (computed, no flag stored; out of ready
   counts; `to triage` on the board). Code never closes it: `triage.md`. Still valid: `job j<N> keep --why
   "<reason>"`: untagged for KEPT_QUIET_DAYS.
+- A job at spec or plan is designed, not built: `done` is refused. Its build in another job: `job j<N> done
+  --handed-to j<M>` (also `status --job-done --handed-to j<M>`, `backlog done j<N> --handed-to j<M>`; j<M> open, not
+  j<N>): closes done, note `handed to j<M>`; j<M> gets `design from j<N>`. Given up: `drop`.
 - `job j<N> reopen` undoes any close and makes it current; `--keep-current`: reopened, your current job stays.
 - `job j<N> --title "<new>"`: the old title stays in history (`retitled from "<old>"`).
 - `job j<N> --owner S`: moves it to another session, history and notes with it (yours only).
