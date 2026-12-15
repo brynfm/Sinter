@@ -28,7 +28,8 @@ from sessions_base import (
     process_state, Queued, Record, RecordsUnavailable, Refusal, ROADMAP_DATA_FILE, ROADMAP_FOLDER, SESSION_ID,
     SID_SHAPE, STALE_GAP_MINUTES, STALE_MINUTES, _stamp, State, _stuck_kind, WARM_MINUTES)
 from sessions_files import (agents_running as _agents_running, answered_stuck, Ask, ask_repeats_stuck, asks_on_user, DIALOG_MARK, group_asks, stuck_on_user, load_session_files, _own_key, project_agents, project_gates,
-                            project_limits, project_usage, _reading, SessionFile, Status, write_atomic)
+                            project_limits, project_root, project_usage, _key, _reading, SessionFile, Status,
+                            write_atomic)
 from sessions_agreement import _agreement_owner, project_spaces, space_of
 from sessions_coordination import (_budget, _budget_data, clearance, Coordinator, Grant, grant_for, holder_record,
     holder_running, plan_items, plan_line, _spent_text, project_coordinator, _queued_of, _today_start, _tomorrow)
@@ -739,6 +740,13 @@ def run_state(root: Path, env: Mapping[str, str], session: str | None,
     # Every project's sessions: one running from a worktree or another clone roots elsewhere (review D2).
     directory = build_directory(root, env, datetime.now(timezone.utc), state_of, everything=True, caller=caller)
     running = found in directory.aliases
+    # j552 review M2: a running conversation in a project whose database went unread could have had this id before
+    # a /clear. Only such a project blocks: an unread one with nothing running leaves the answer as it was.
+    if not running and any(row.record is not None and row.record.cwd
+                           and _key(project_root(Path(row.record.cwd))) in directory.unread_projects
+                           for row in directory.running):
+        print('unknown')
+        return 1
     print('running' if running else 'not running')
     return 1 if running else 0
 

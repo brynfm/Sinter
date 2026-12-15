@@ -158,6 +158,9 @@ class Directory:
     # send to an address another session also holds is refused, wherever that session works.
     addresses: Counter = dataclasses.field(default_factory=Counter)
     antigravity: list[OutsideRow] = dataclasses.field(default_factory=list)  # bound Antigravity rows: never dormant/old
+    # Keys (_key) of other projects whose database could not be read this build: their sessions' former ids are
+    # missing from `aliases` (j552 review M2: `state` says unknown for them).
+    unread_projects: frozenset = frozenset()
     pi_sessions: list[OutsideRow] = dataclasses.field(default_factory=list)  # bound Pi rows (Pi spec D1): the same
     merged: MergeLookup = dataclasses.field(default_factory=MergeLookup)  # the caller's project's merges (j219 M7)
     env: Mapping = dataclasses.field(default_factory=dict, repr=False, compare=False)  # the caller's: names Pi state
@@ -287,6 +290,7 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
     caller = caller or find_caller(root, env)
     own_key = _key(caller.root)
     cache: dict[str, dict[str, SessionFile]] = {}
+    unread: set[str] = set()
 
     def files_in(project: Path) -> dict[str, SessionFile]:
         if _key(project) not in cache:
@@ -295,6 +299,7 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
             except store.StoreError:
                 if _key(project) == own_key:
                     raise
+                unread.add(_key(project))
                 cache[_key(project)] = {}  # another project's database busy or damaged: its sessions from Claude
                 # Code's records alone this run (spec J21)
         return cache[_key(project)]
@@ -441,7 +446,8 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
                      files={sid: file for sid, (_, file) in sessions.items()}  # AG files: clearance, take-back
                      | {row.session_id: files_in(caller.root)[row.session_id] for row in [*bound, *pi_bound]},
                      aliases=aliases, everything=everything, old=old, renamed=renamed, addresses=addresses,
-                     antigravity=bound, pi_sessions=pi_bound, merged=merged, env=env)
+                     antigravity=bound, pi_sessions=pi_bound, merged=merged, env=env,
+                     unread_projects=frozenset(unread))
 
 
 def outside_stand_ins(directory: Directory) -> list[Row]:

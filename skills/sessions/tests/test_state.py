@@ -1,11 +1,17 @@
 """Tests for `state`: is a session running? Read-only, for the side bar's reopen (stage D, spec D3, ruling S5): it
 opens a closed conversation only when this says `not running` at that moment."""
+import sqlite3
+
 import pytest
 
 import sessions
+import sessions_directory
+import sessions_store as store
 from helpers import patch_all  # noqa: E402
-from helpers import (NOW, SID_A, SID_C, SID_D, jsonl, project, put_file, title, write_record, write_transcript)
+from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, jsonl, project, put_file, title, write_record,
+                     write_transcript)
 from sessions import State
+from sessions_base import DATABASE
 
 
 def state(root, key, states=None, capsys=None):
@@ -95,3 +101,66 @@ def test_a_session_running_from_another_projects_folder_is_running(tmp_path, cap
     write_record(tmp_path, 103, SID_C, cwd=str(other))
     assert state(tmp_path, SID_C) == 1
     assert capsys.readouterr().out == 'running\n'
+
+
+# j552 review M2: another project's database that cannot be read loses its session files, and with them the ids a
+# running conversation there had before a /clear. Such an id says `unknown`, never `not running`: a reopen would
+# start a second copy of that conversation.
+def other_project(tmp_path):
+    """Another project, Dash, whose running session (process 101) had SID_D before a /clear. Returns its folder."""
+    folder = project(tmp_path, 'Dash')
+    write_record(tmp_path, 100, SID_A)
+    write_record(tmp_path, 101, SID_B, cwd=str(folder))
+    put_file(tmp_path, SID_B, 'Dashboards.', folder=folder, formerIds=[SID_D])
+    return folder
+
+
+def unfit(folder):
+    """Dash's database missing a table its reader needs: StoreUnfit."""
+    conn = sqlite3.connect(folder / DATABASE)
+    try:
+        conn.execute('DROP TABLE waits')
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def busy(monkeypatch):
+    """Every other project's database busy: StoreBusy on its read."""
+    real = sessions_directory.load_session_files
+
+    def reading(folder, foreign=False):
+        if foreign:
+            raise store.StoreBusy(folder / DATABASE, 'database is locked')
+        return real(folder, foreign=foreign)
+
+    monkeypatch.setattr(sessions_directory, 'load_session_files', reading)
+
+
+def unreadable(kind, folder, monkeypatch):
+    if kind == 'unfit':
+        unfit(folder)
+    else:
+        busy(monkeypatch)
+
+
+def test_an_id_a_running_conversation_had_in_another_project_reads_running(tmp_path, capsys):
+    other_project(tmp_path)
+    assert state(tmp_path, SID_D) == 1
+    assert capsys.readouterr().out == 'running\n'
+
+
+@pytest.mark.parametrize('kind', ['unfit', 'busy'])
+def test_an_id_only_an_unreadable_projects_running_conversation_could_hold_is_unknown(tmp_path, capsys, monkeypatch,
+                                                                                      kind):
+    unreadable(kind, other_project(tmp_path), monkeypatch)
+    assert state(tmp_path, SID_D) == 1
+    assert capsys.readouterr().out == 'unknown\n'
+
+
+@pytest.mark.parametrize('kind', ['unfit', 'busy'])
+def test_an_unreadable_project_with_nothing_running_leaves_the_answer_as_it_was(tmp_path, capsys, monkeypatch, kind):
+    unreadable(kind, other_project(tmp_path), monkeypatch)
+    assert state(tmp_path, SID_D, states={101: State.GONE}) == 0
+    assert state(tmp_path, SID_A) == 1
+    assert capsys.readouterr().out == 'not running\nrunning\n'
