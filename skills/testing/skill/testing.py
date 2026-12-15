@@ -1634,7 +1634,11 @@ def _turn_or_holder(turn: testing_turn.Turn, config: Config, root: Path, records
         expected += seconds or 0.0  # unknown adds nothing: a lower bound
     if not heavy:
         return None
-    return turn.take(os.environ, main_root(root), testing_turn.wait_limit(expected), report.note)
+    limit = testing_turn.wait_limit(expected)
+    holder = turn.take(os.environ, main_root(root), limit, report.note, expected)
+    if holder is not None:
+        report.note(f'test turn {testing_turn.wait_note(limit, expected)}')
+    return holder
 
 
 def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
