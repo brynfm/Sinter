@@ -94,7 +94,7 @@ def resolve(lines: Sequence[str], jobs: Sequence[Mapping], closing: int | None =
         key = folded(line)
         if key in seen:
             if strict:
-                raise NextRefused(f'--next "{line}" is there twice: one line, one task.')
+                raise NextRefused(f'"{line}" is in the next list twice: one line, one task.')
             skipped.append(f'"{line}" is there twice: left off')
             continue
         seen.add(key)

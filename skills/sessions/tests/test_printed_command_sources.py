@@ -11,8 +11,10 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 COMMAND_FORMS = ('sessions.py', 'grant ', 'queue ', 'forget ', 'recover-prompt ', 'space move ', 'park ', 'notes --for ',
                  'ask --for ', 'adopt ', '--title', 'plan add ')
-NAME_FLAGS = ('--from ', '--owner ', '--for ', '--space ', '--to ', '--title', '--as ', '--name ')  # take a name
-SESSION_VERBS = ('forget ', 'adopt ', 'recover-prompt ', 'resume ', 'merge ', 'park ', 'unpark ', 'open ', 'plan add ')
+# take a name or a title (`--next`: status's job list, by title or handle)
+NAME_FLAGS = ('--from ', '--owner ', '--for ', '--space ', '--to ', '--title', '--as ', '--name ', '--next ')
+SESSION_VERBS = ('forget ', 'adopt ', 'recover-prompt ', 'resume ', 'merge ', 'park ', 'unpark ', 'open ', 'plan add ',
+                 'role join ')
 TRIGGERS = tuple(dict.fromkeys(COMMAND_FORMS + NAME_FLAGS + SESSION_VERBS))  # each starts a command
 PERCENT = re.compile(r'%(?:\((\w+)\))?[-#0 +]*(?:\*|\d+)?(?:\.(?:\*|\d+))?([diouxXeEfFgGcrsa%])')
 
@@ -392,6 +394,8 @@ ALLOWED = (
         PROSE),
     ('workspace.ts', '=: open its chat in ', 'row.source',
         PROSE),
+    ('sessions_role_seat.py', '=only a Claude member of {role} claims it (role join ', 'role',
+        "the caller's own `role claim` argument, echoed in its own refusal: no other session's text"),
 )
 
 
@@ -550,7 +554,10 @@ def test_prose_around_a_command_and_a_docstring_stay_unjudged():
     ("""COMMAND = 'in {target}: merge --from {source}'""", 'source'),
     ("""f'`send --to {who.name}` first'""", 'who.name'),
     ("""f'run `resume {row.label}` to go on'""", 'row.label'),
-    ("""f'unpark {who.label}'""", 'who.label')])
+    ("""f'unpark {who.label}'""", 'who.label'),
+    ("""f'run `role join {who.name}` there'""", 'who.name'),
+    ("""f'status --next "{job.title}"'""", 'job.title'),
+    ("""f'then sessions_status --next {job.title}'""", 'job.title')])
 def test_a_field_right_after_a_name_flag_or_a_session_verb_is_judged(code, field):
     """A command printed without `sessions.py` and outside the old verb list: a name flag or session verb starts it."""
     assert hits_in(code) == [field]
