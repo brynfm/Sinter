@@ -1322,9 +1322,15 @@ def test_spawn_timeout_kills_the_tree_and_says_so(tmp_path):
         beat = pi.stub.parent / 'beat.txt'
         if sys.platform == 'win32':
             assert beat.exists() and beat.stat().st_size > 0  # the grandchild ran before the kill
-            size = beat.stat().st_size
-            time.sleep(0.6)
-            assert beat.stat().st_size == size  # and stopped with it
+            # and stops with it: the tree kill returns before the grandchild is gone (j538: one more beat under load), so
+            # wait for a quiet 0.6 s, well inside the 10 s a surviving grandchild would keep beating
+            deadline = time.monotonic() + 4
+            while True:
+                size = beat.stat().st_size
+                time.sleep(0.6)
+                if beat.stat().st_size == size:
+                    break
+                assert time.monotonic() < deadline, 'the grandchild still beats'
     finally:  # N1: the grandchild never outlives the test
         if pid_file.exists():
             try:
@@ -1362,7 +1368,7 @@ def log(event):
         try:
             held = os.open(lock, os.O_CREAT | os.O_EXCL)
             break
-        except FileExistsError:
+        except (FileExistsError, PermissionError):  # Windows: the lock just unlinked, not yet gone (j538 flake)
             time.sleep(0.005)
     try:
         with open(here / 'lease-calls.jsonl', 'a', encoding='utf-8') as out:
