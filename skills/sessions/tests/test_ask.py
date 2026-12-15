@@ -429,6 +429,18 @@ def test_quoted_question_and_options_survive_cli_and_database_round_trip(tmp_pat
     assert read_file(tmp_path)['asks'] == [item]
 
 
+def test_an_unpaired_double_quote_is_kept_and_warned_about(tmp_path, capsys):
+    # j500 B: the text arrives whole (the round trip above); a shell that cut it at a quote leaves one unpaired.
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Layout.')
+    cut = 'The README arrived (opening, a fuller "Is it worth installing?'
+    assert cli(tmp_path, 'ask', '--why', cut, **me(tmp_path)) == 0
+    assert read_file(tmp_path)['asks'][0]['why'] == cut
+    assert 'unpaired double quote' in capsys.readouterr().out
+    assert cli(tmp_path, 'ask', '--why', 'Keep "North Star"?', **me(tmp_path)) == 0
+    assert 'unpaired double quote' not in capsys.readouterr().out
+
+
 def test_the_command_line_takes_run_why_and_done(tmp_path, capsys):
     crew(tmp_path)
     put_file(tmp_path, SID_A, 'Weapons.')

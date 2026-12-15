@@ -1173,6 +1173,9 @@ def run_ask(root: Path, env: Mapping[str, str], now: datetime, run: str | None, 
     print(f'In Needs you. On first delivery, {delivery} in one factual line. For status updates, state what is '
           f'pending without repeating the {kind}. End the update with (ask a{number}). {pace} '
           f'Once {when}, use sessions.py ask --done {number}.{same}')
+    if line.count('"') % 2:  # j500 B: kept whole here; a caller's shell quoting cuts at a quote and leaves one
+        print(f'Note: --why holds an unpaired double quote ("). If the text was cut there, `ask --done {number}` '
+              'and ask again with the quote escaped for your shell.')
     return 0
 
 
