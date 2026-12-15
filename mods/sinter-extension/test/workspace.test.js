@@ -96,13 +96,45 @@ test('the start Python is the newest 3.13 or later per user, then for all users,
   present.clear()
   assert.deepEqual(findPython(env, files), { reason: pythonMissing })
   assert(pythonMissing.startsWith('Python 3.13 or newer was not found'))
-  assert(listed.length > 0 && listed.every(folder => folder === user || folder === programs))
+  assert(listed.length > 0 && listed.every(folder => folder === user || folder === programs || folder === win(local, 'Python')))
   assert(checked.every(file => !file.includes('Python312') && !file.includes('Python314t') && !file.includes('Elsewhere')))
   listed.length = 0
   for (const bad of [{}, { LOCALAPPDATA: 'AppData', ProgramFiles: win('', '', 'server', 'share') },
     { LOCALAPPDATA: win('C:', 'Users', '..', 'Other') }])
     assert.deepEqual(findPython(bad, files), { reason: pythonMissing })
   assert.deepEqual(listed, [])
+})
+
+test('the start Python also comes from the Python install manager, after both installer folders, host architecture first', () => {
+  const { findPython, pythonMissing } = require('../workspaceRuntime.js')
+  const win = (...parts) => parts.join(path.win32.sep)
+  const local = win('C:', 'Users', 'Fictional', 'AppData', 'Local'), programs = win('C:', 'Program Files')
+  const user = win(local, 'Programs', 'Python'), manager = win(local, 'Python')
+  // A python.exe exists in every folder listed: the check refuses only one whose folder is absent.
+  const lookup = (folders, arch) => findPython({ LOCALAPPDATA: local, ProgramFiles: programs }, {
+    list(folder) {
+      if (!folders[folder]) throw Object.assign(new Error('missing'), { code: 'ENOENT' })
+      return folders[folder]
+    },
+    check(file) {
+      const folder = path.win32.dirname(file)
+      if (!folders[path.win32.dirname(folder)]?.includes(path.win32.basename(folder))) throw new Error('absent')
+    },
+  }, arch)
+  const odd = ['bin', '_cache', 'pythoncore-3.12-64', 'pythoncore-3.14t-64', 'pythoncore-3.14', 'Python3.14', 'pythoncore-3.14-64.old']
+  assert.deepEqual(lookup({ [manager]: [...odd, 'pythoncore-3.14-64'] }, 'x64'), { python: win(manager, 'pythoncore-3.14-64', 'python.exe') })
+  assert.deepEqual(lookup({ [manager]: odd }, 'x64'), { reason: pythonMissing })
+  assert.deepEqual(lookup({ [user]: ['Python313'], [manager]: ['pythoncore-3.14-64'] }, 'x64'), { python: win(user, 'Python313', 'python.exe') })
+  assert.deepEqual(lookup({ [programs]: ['Python313'], [manager]: ['pythoncore-3.14-64'] }, 'x64'), { python: win(programs, 'Python313', 'python.exe') })
+  const both = ['pythoncore-3.14-32', 'pythoncore-3.14-arm64', 'pythoncore-3.14-64', 'pythoncore-3.13-64']
+  assert.deepEqual(lookup({ [manager]: both }, 'x64'), { python: win(manager, 'pythoncore-3.14-64', 'python.exe') })
+  assert.deepEqual(lookup({ [manager]: both }, 'ia32'), { python: win(manager, 'pythoncore-3.14-32', 'python.exe') })
+  assert.deepEqual(lookup({ [manager]: both }, 'arm64'), { python: win(manager, 'pythoncore-3.14-arm64', 'python.exe') })
+  assert.deepEqual(lookup({ [manager]: ['pythoncore-3.13-64', 'pythoncore-3.14-32'] }, 'x64'), { python: win(manager, 'pythoncore-3.14-32', 'python.exe') })
+  assert.deepEqual(lookup({ [user]: ['Python313-arm64'] }, 'x64'), { python: win(user, 'Python313-arm64', 'python.exe') })
+  assert.deepEqual(lookup({ [user]: ['Python313-32', 'Python313'] }, 'x64'), { python: win(user, 'Python313', 'python.exe') })
+  assert.deepEqual(lookup({ [user]: ['Python313', 'Python313-arm64'] }, 'arm64'), { python: win(user, 'Python313-arm64', 'python.exe') })
+  assert.deepEqual(lookup({ [user]: ['Python313-64', 'Python313-x64', 'Python313-arm64.bak'] }, 'x64'), { reason: pythonMissing })
 })
 
 test('the bridge accepts only the matching project data shape, never agent text as actions', () => {
@@ -544,6 +576,7 @@ test('the workspace view names a missing Python and keeps the general message fo
   a.read=()=>Promise.reject(new Error('Workspace unavailable'))
   await a.run('refresh')
   assert(a.get('none').label.startsWith('Cannot read this workspace.'))
+  assert(!a.get('none').label.includes('3.13')) // any accepted Python version, not one
   a.done()
 })
 

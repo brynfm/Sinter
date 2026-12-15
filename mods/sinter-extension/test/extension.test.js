@@ -4388,7 +4388,7 @@ for (const change of ['disposed', 'folder removed', 'session reassigned', 'repla
   })
 }
 
-test('close publication: a claim temp file a stopped window left is restored or removed once past the hold', t => {
+test('close publication: an old-style claim temp file a stopped window left is restored or removed once its file times pass the hold', t => {
   const { CloseAsks, CLOSE_TEMP_HOLD_MS } = require('../asks.js')
   writeBoard({ ...DATA, board: autoBoard() })
   const folder = dashboard()
@@ -4407,4 +4407,29 @@ test('close publication: a claim temp file a stopped window left is restored or 
   closes.start()
   assert.equal(fs.readFileSync(closeFile(), 'utf8'), 'first ask') // an ask waiting: the old one removed
   assert.deepEqual(fs.readdirSync(folder).filter(f => f.endsWith('.tmp')), [])
+})
+
+test('close publication: a claim temp file carries its claim time, and the sweep ages it by that name', t => {
+  const { CloseAsks, CLOSE_TEMP_HOLD_MS } = require('../asks.js')
+  writeBoard({ ...DATA, board: autoBoard() })
+  const folder = dashboard()
+  let now = Date.now()
+  const closes = new CloseAsks(() => folder, boardView(), { holds: () => false }, () => now)
+  t.after(() => closes.stop())
+  const renamed = []
+  const rename = fs.renameSync
+  t.mock.method(fs, 'renameSync', (from, to) => { renamed.push(path.basename(to)); return rename(from, to) })
+  writeClose(LOST)
+  assert.equal(closes.claim(closeFile(), fs.readFileSync(closeFile(), 'utf8'), () => true), true)
+  assert.match(renamed[0], new RegExp('^[.]close-' + now + '-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[.]tmp$'))
+  const temp = (at, n) => path.join(folder, '.close-' + at + '-00000000-0000-4000-8000-00000000000' + n + '.tmp')
+  fs.writeFileSync(temp(now - CLOSE_TEMP_HOLD_MS - 1000, 1), 'named old')
+  closes.start()
+  assert.equal(fs.readFileSync(closeFile(), 'utf8'), 'named old') // its file times are fresh: the name decides
+  fs.unlinkSync(closeFile())
+  now += CLOSE_TEMP_HOLD_MS + 60_000
+  fs.writeFileSync(temp(now - 1000, 2), 'named recent')
+  closes.start()
+  assert.equal(fs.readFileSync(temp(now - 1000, 2), 'utf8'), 'named recent') // its file times are past the hold: the name decides
+  assert.equal(fs.existsSync(closeFile()), false)
 })

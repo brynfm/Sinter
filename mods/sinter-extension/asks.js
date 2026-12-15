@@ -273,17 +273,20 @@ class CloseAsks extends BoardAsk {
     super.start()
   }
 
-  // claim()'s temp files past CLOSE_TEMP_HOLD_MS (age from the later of mtime and ctime, as a rename may keep mtime):
-  // put back as close.json when none waits (exclusive create: a newer ask is never replaced), else removed.
+  // claim()'s temp files past CLOSE_TEMP_HOLD_MS, aged by the claim time in the name; a name without one (an older
+  // build) by the later of mtime and ctime, as a rename may keep mtime. Put back as close.json when none waits
+  // (exclusive create: a newer ask is never replaced), else removed.
   sweep(folder        )       {
     let names
     try { names = fs.readdirSync(folder) } catch { return }
     for (const name of names) {
-      if (!/^\.close-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(name)) continue
+      const match = /^\.close-(?:(\d{1,15})-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.exec(name)
+      if (!match) continue
       const taken = path.join(folder, name)
       try {
         const info = fs.lstatSync(taken)
-        if (!info.isFile() || this.now() - Math.max(info.mtimeMs, info.ctimeMs) < CLOSE_TEMP_HOLD_MS) continue
+        const claimed = match[1] ? Number(match[1]) : Math.max(info.mtimeMs, info.ctimeMs)
+        if (!info.isFile() || this.now() - claimed < CLOSE_TEMP_HOLD_MS) continue
         const payload = fs.readFileSync(taken)
         try {
           fs.writeFileSync(path.join(folder, CLOSE_ASK), payload, { flag: 'wx' })
@@ -317,7 +320,7 @@ class CloseAsks extends BoardAsk {
     const folder = path.dirname(file)
     if (path.basename(file) !== CLOSE_ASK || this.locate() !== folder) return false
     if (!current || !current() || this.blocked(file, text, retry)) return false
-    const taken = path.join(folder, `.close-${crypto.randomUUID()}.tmp`)
+    const taken = path.join(folder, `.close-${this.now()}-${crypto.randomUUID()}.tmp`) // claim time: the sweep's age
     try {
       // Only publish a verified claim. A replacement may race the rename even after the last PID check.
       if (fs.readFileSync(file, 'utf8') !== text) return false

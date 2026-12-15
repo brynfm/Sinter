@@ -47,7 +47,7 @@ const { RoleHost }
 
 const prefix = 'sinter.workspace.'
 const message = 'Open one trusted local project folder on Windows to use Sinter Workspace.'
-const failed = 'Cannot read this workspace. Check the project folder and the local Python 3.13 installation.'
+const failed = 'Cannot read this workspace. Check the project folder and the local Python installation.'
 const display = (s        )         => s.replace(/\$\(/g, '＄(')
 const normal = (name        ) => name.normalize('NFKC').trim().toLowerCase().replace(/\s+/gu, ' ')
 const safeLabel = (s        )          =>

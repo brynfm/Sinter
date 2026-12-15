@@ -112,22 +112,40 @@ const stamp = (target        , file = false)         => {
   return parts.join('/')
 }
 
-// Python that starts the packaged runtime and planner: only python.org's per-user, then all-users install folder,
-// newest Python3NN (NN >= 13) first, and only a file the stamp check accepts. Never PATH, the py launcher or a
-// project file: board.ts sessionsScript() returns bare `python` for a PATH lookup, not safe for this start.
+// Python that starts the packaged runtime and planner: only python.org's installer folders (per user, then all
+// users), then its install manager's; in each the newest 3.NN (NN >= 13), this machine's architecture first, and
+// only a file the stamp check accepts. Never PATH, the py launcher or a project file: board.ts sessionsScript()
+// returns bare `python` for a PATH lookup, not safe for this start.
 const pythonMissing = 'Python 3.13 or newer was not found. Install it from python.org, then try again.'
 
 const pythonFiles              = { list: folder => fs.readdirSync(folder), check: file => { stamp(file, true) } }
 
-function findPython(env                    = process.env, files              = pythonFiles)                                          {
-  const roots                                   = [[env.LOCALAPPDATA, ['Programs', 'Python']], [env.ProgramFiles, []]]
-  for (const [base, below] of roots) {
+// Installer: Python3NN (x64), Python3NN-32, Python3NN-arm64. Install manager: pythoncore-3.NN-64|32|arm64.
+const installerFolder = (name        )                           => {
+  const match = /^Python3(\d{2})(-32|-arm64)?$/.exec(name)
+  return match ? { minor: Number(match[1]), arch: match[2] === '-32' ? 'ia32' : match[2] === '-arm64' ? 'arm64' : 'x64' } : undefined
+}
+const managerFolder = (name        )                           => {
+  const match = /^pythoncore-3\.(\d{2})-(64|32|arm64)$/.exec(name)
+  return match ? { minor: Number(match[1]), arch: match[2] === '64' ? 'x64' : match[2] === '32' ? 'ia32' : 'arm64' } : undefined
+}
+
+function findPython(env                    = process.env, files              = pythonFiles,
+    arch         = process.arch)                                          {
+  const roots                                                           = [
+    [env.LOCALAPPDATA, ['Programs', 'Python'], installerFolder], [env.ProgramFiles, [], installerFolder],
+    [env.LOCALAPPDATA, ['Python'], managerFolder],
+  ]
+  const rank = (folderArch        ) => [arch, 'x64', 'arm64', 'ia32'].indexOf(folderArch)
+  for (const [base, below, layout] of roots) {
     if (typeof base !== 'string' || !/^[a-zA-Z]:\\[^\\]/.test(base) || path.win32.normalize(base) !== base) continue
     const folder = path.win32.join(base, ...below)
     let names
     try { names = files.list(folder) } catch { continue }
-    const versions = names.map(name => ({ name, minor: Number(/^Python3(\d{2})$/.exec(name)?.[1]) }))
-      .filter(found => found.minor >= 13).sort((a, b) => b.minor - a.minor)
+    const versions = names.flatMap(name => {
+      const found = layout(name)
+      return found && found.minor >= 13 ? [{ name, ...found }] : []
+    }).sort((a, b) => b.minor - a.minor || rank(a.arch) - rank(b.arch))
     for (const { name } of versions) {
       const python = path.win32.join(folder, name, 'python.exe')
       try { files.check(python) } catch { continue }
@@ -141,6 +159,12 @@ const startPython = ()         => {
   const found = findPython()
   if ('reason' in found) throw new Error(found.reason)
   return found.python
+}
+
+// A start file lies outside the open project: no project file runs as the runtime, the planner or their Python.
+const outside = (root        , target        )          => {
+  const rel = path.relative(root, target)
+  return path.isAbsolute(rel) || rel.startsWith('..' + path.sep)
 }
 
 // The text a surface shows for a failed start: the missing Python by name, else its own general message.
@@ -272,8 +296,7 @@ function runtime(v           , extension        )          {
     const script = path.join(extension, 'workspace', 'start.py')
     for (const target of [python, script]) {
       stamp(target, true)
-      const rel = path.relative(binding.root, target)
-      expect(path.isAbsolute(rel) || rel.startsWith('..' + path.sep))
+      expect(outside(binding.root, target))
     }
     return { python, prefix: ['-I', '-B', '-S', script] }
   }
@@ -328,7 +351,8 @@ function runtime(v           , extension        )          {
 
 
 
+
 module.exports = {
   names, tools, runtime, parse, args, bind, stamp, services, connectionArgs, parseConnections, machineArgs, parseReading,
-  capacityArgs, parseCapacity, findPython, startPython, failureText, pythonMissing,
+  capacityArgs, parseCapacity, findPython, startPython, failureText, pythonMissing, outside,
 }

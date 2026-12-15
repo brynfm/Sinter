@@ -112,6 +112,6 @@ editor, choose **Sinter Light** or **Sinter Orbit**. **Set Color Theme** opens t
 
 After an update, save your work and run **Developer: Reload Window** when convenient.
 Check that the extension is enabled in this profile and the Activity Bar has **Sinter** ticked.
-The local workspace needs one trusted Windows folder and Python 3.13 or newer from python.org, installed
-for your user or for all users. In an empty local window you can also run
+The local workspace needs one trusted Windows folder and Python 3.13 or newer from python.org,
+installed for your user, for all users or with the Python install manager. In an empty local window you can also run
 **Sinter: New Project**. Keep unfamiliar folders in Restricted Mode.

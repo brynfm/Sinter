@@ -319,3 +319,25 @@ test('a missing Python is named in the picker; other planner failures keep their
   assert.equal(await g.run(), false)
   assert(g.messages[0].text.startsWith('Choose a new code name'))
 })
+
+test('the planner refuses a Python inside the open project folder', { skip: process.platform !== 'win32' }, async t => {
+  const { installed } = require('../projectPicker.js')
+  const base = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'sinter-python-'))
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }))
+  const project = path.join(base, 'project'), elsewhere = path.join(base, 'elsewhere'), extension = path.join(base, 'extension')
+  const starter = path.join(extension, 'workspace', 'starters', 'new-project')
+  for (const dir of [project, elsewhere, starter]) fs.mkdirSync(dir, { recursive: true })
+  for (const file of [path.join(project, 'python.exe'), path.join(elsewhere, 'python.exe'), path.join(starter, 'project_templates.py')])
+    fs.writeFileSync(file, '', { flag: 'wx' })
+  const started = []
+  t.mock.method(require('node:child_process'), 'execFile', (file, argv, options, callback) => {
+    started.push(file)
+    callback(null, JSON.stringify({ action: 'list', templates: [] }), '')
+  })
+  const bound = () => ({ root: project })
+  await assert.rejects(installed(extension, bound, () => path.join(project, 'python.exe'))({ action: 'list' }))
+  assert.deepEqual(started, [])
+  assert.deepEqual(await installed(extension, bound, () => path.join(elsewhere, 'python.exe'))({ action: 'list' }),
+    { action: 'list', templates: [] })
+  assert.deepEqual(started, [path.join(elsewhere, 'python.exe')])
+})

@@ -602,3 +602,21 @@ test('after its tmux session is killed, a terminal now running another process i
   assert.deepEqual(host.state.get('sinter.openedTerminals'), kept)
   assert.deepEqual(forgotten, [])
 })
+
+test('after its tmux session is killed, a terminal whose map entry is gone or whose pid cannot be read is still closed', async () => {
+  host.platform = 'linux'
+  host.hasTmux = () => true
+  const requests = await openOne()
+  const target = host.window.terminals[0]
+  host.exec = async () => {
+    await host.state.update('sinter.openedTerminals', {}) // the terminal closed with tmux: its entry already forgotten
+    target.processId = { then(_resolve, reject) { reject(new Error('exited')) } }
+    return true
+  }
+  said.length = 0
+  assert.equal(await requests.closeAsked(closeText(), UUID, folder, () => true), true)
+  assert.equal(target.disposed, 1)
+  assert.deepEqual(host.state.get('sinter.openedTerminals'), {})
+  assert.deepEqual(forgotten, [[UUID, folder]])
+  assert.deepEqual(said, ['Closed Claude: weapons (opened), as the coordinator asked.'])
+})

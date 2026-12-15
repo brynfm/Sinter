@@ -470,8 +470,10 @@ class OpenRequests {
         return false
       }
       // Session gone: focus, an expired ask or the client's exit no longer keep the terminal. Only another process in
-      // it, or its pid's entry now naming another launch, does: that terminal and mapping are not this session's.
-      if (await readPid() !== pid || this.opened()[String(pid)]?.id !== id) {
+      // it, or its pid's entry now naming another launch, does. An unreadable pid or an entry already forgotten (the
+      // client exited, terminalClosed ran) is this session ending.
+      const after = await readPid(), mapped = this.opened()[String(pid)]
+      if ((after !== undefined && after !== pid) || (mapped && mapped.id !== id)) {
         this.host.status(`${terminal.name} changed while its session stopped: left open.`)
         return true
       }

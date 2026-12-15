@@ -209,7 +209,8 @@ does not establish that a chat is running. Use the source switch to inspect the 
 progress the workspace can temporarily fall back to that board with a warning. Refresh to retry.
 
 These local controls require native Windows and a supported installation. The VS Code adapter uses
-`%USERPROFILE%\AppData\Local\Programs\Python\Python313\python.exe` for the workspace. The kit's general
+the newest Python 3.13 or later installed from python.org (per-user, all-users or the Python install manager)
+for the workspace. The kit's general
 Python requirement is in [Install](../README.md#install). Tool discovery checks native Claude Code,
 Antigravity CLI and the Windows npm installations of Pi and Codex with system Node.
 **Sinter: Check tools** in Zed reports which it found. Remote, multi-root and untrusted
