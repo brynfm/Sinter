@@ -432,7 +432,8 @@ PRIVATE_NAMES = 'private-names.local.txt'  # the owner's list in the project roo
 def private_names(project: Path) -> list[str]:
     """The project's private names, stdlib only (the installed skill never imports sinterlib). Format source:
     sinterlib/pack.py `_names` and `private_pattern`: one a line, `name = what text says instead`, `#` a comment;
-    prefix kept for holds_private (`~name`, `!name`, privacy_scan's `-phrase`); a line empty past its prefix dropped."""
+    prefix kept (`~name`, `!name`, privacy_scan's `-phrase`): holds_private applies it, _holds_private (strict) drops
+    `~`/`!`; a line empty past its prefix dropped."""
     try:
         lines = (project / PRIVATE_NAMES).read_text(encoding='utf-8-sig').splitlines()  # a BOM is no name's part
     except FileNotFoundError:  # no list: nothing is private
@@ -467,7 +468,7 @@ def _spaced(text: str) -> str:
 
 
 def holds_private(names: Iterable[str], text: str) -> bool:
-    """`text` holds a listed name by the list's rules, through privacy_scan's matcher (the pre-push scan's): `name`
+    """Landing's check: `text` holds a listed name by the list's rules, through privacy_scan's matcher: `name`
     whole word any case, `~name` inside words too, `!name` exact case. Names through _visible; text through _visible
     (a name split by an invisible character) and, when not ASCII, _spaced (a name edged by one). Lazy import: no
     list, no load."""
@@ -480,7 +481,12 @@ def holds_private(names: Iterable[str], text: str) -> bool:
 
 
 def _holds_private(project: Path, text: str) -> bool:
-    return holds_private(private_names(project), text)
+    """Text going outside, strict mode (privacy spec D4: the outbox keeps it): every name, its `~`/`!` dropped, a
+    casefolded substring of the text, both through _visible: any case, inside words too, stricter than the list."""
+    folded = _visible(text).casefold()
+    names = (_visible(name) for name in private_names(project))
+    bodies = ((name[1:] if name[:1] in ('~', '!') else name).casefold() for name in names)
+    return any(body and body in folded for body in bodies)
 
 
 def _shown_outside(project: Path, name: str, session_id: str) -> str:

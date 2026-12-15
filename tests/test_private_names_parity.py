@@ -1,5 +1,5 @@
-"""The sessions skill's stdlib private-names reader keeps sinterlib/pack.py's list format, prefixes included, and its
-check agrees with pack's pattern on the list's rules."""
+"""The sessions skill's stdlib private-names reader keeps sinterlib/pack.py's list format, prefixes included; its
+token check (landing) agrees with pack's pattern on the list's rules; its reply check (strict) holds all pack holds."""
 import importlib
 from pathlib import Path
 
@@ -34,8 +34,8 @@ def test_a_bom_leaves_the_first_name_whole(tmp_path, sessions_external):
     assert sessions_external.private_names(tmp_path) == pack._names(tmp_path) == ['~Alpha', 'Gamma']
 
 
-def test_the_skill_check_holds_every_name_pack_holds(tmp_path, sessions_external):
-    # on the list's own lines the skill is never looser than pack
+def test_the_reply_check_holds_every_name_pack_holds(tmp_path, sessions_external):
+    # on the list's own lines the strict reply check is never looser than pack
     (tmp_path / pack.PRIVATE_NAMES).write_text(chr(10).join(LINES), encoding='utf-8')
     pattern = pack.private_pattern(pack._names(tmp_path))
     for text in ('alphabet soup', 'ask Beta', 'gamma ray', 'DELTA wing', 'see Alpha', 'nothing here'):
@@ -44,7 +44,7 @@ def test_the_skill_check_holds_every_name_pack_holds(tmp_path, sessions_external
 
 
 @pytest.mark.parametrize('entry, text, hit', RULES)
-def test_the_skill_check_agrees_with_pack(tmp_path, sessions_external, entry, text, hit):
+def test_the_token_check_agrees_with_pack(tmp_path, sessions_external, entry, text, hit):
     (tmp_path / pack.PRIVATE_NAMES).write_text(entry + chr(10), encoding='utf-8')
     assert bool(pack.private_pattern(pack._names(tmp_path)).search(text)) is hit
-    assert sessions_external._holds_private(tmp_path, text) is hit
+    assert sessions_external.holds_private(sessions_external.private_names(tmp_path), text) is hit

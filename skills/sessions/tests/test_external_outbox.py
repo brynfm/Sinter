@@ -123,7 +123,7 @@ def test_a_reply_holding_a_private_name_is_refused(crewed):
     registered(crewed)
     private_names(crewed, LF.join(['# the owner list', '~Zorblax # inside words', '!Quimby = a colleague',
                                    'plainname', '']))
-    for text in ('ask zorblaxian about it', 'Quimby said so', 'Plainname too'):
+    for text in ('ask zorblaxian about it', 'QUIMBY said so', 'Plainname too'):
         words = refused(reply, crewed, text)
         assert 'private' in words and 'zorblax' not in words.lower() and 'quimby' not in words.lower()
     assert rows(crewed) == []
@@ -144,12 +144,14 @@ def test_the_private_names_reader_keeps_the_pack_format(tmp_path):
 
 
 @pytest.mark.parametrize('entry, text, holds', [
-    ('Vex', 'a convex shape', False),  # `name`: whole word, any case
+    ('Vex', 'a convex shape', True),  # strict: a plain name inside a longer word too
     ('Vex', 'ask VEX about it', True),
-    ('~Zorb', 'the Zorbtastic build', True),  # `~name`: inside a longer word too
-    ('!Quim', 'QUIM said so', False),  # `!name`: exact case, whole word
-    ('!Quim', 'Quim said so', True)])
-def test_the_private_check_keeps_the_list_rules(tmp_path, entry, text, holds):
+    ('~Zorb', 'the Zorbtastic build', True),
+    ('!Quim', 'QUIM said so', True),  # strict: `!` dropped, any case
+    ('!Quim', 'Quim said so', True),
+    ('Vex', 'a vortex shape', False)])
+def test_the_reply_check_is_strict(tmp_path, entry, text, holds):
+    # privacy spec D4, outbox strict mode: every name, prefix dropped, a casefolded substring; text going outside
     (tmp_path / external.PRIVATE_NAMES).write_text(entry + LF, encoding='utf-8')
     assert external._holds_private(tmp_path, text) is holds
 
@@ -163,7 +165,7 @@ def test_a_zero_width_character_hides_no_whole_word_name(tmp_path):
                                   'ask' + chr(0x3164) + 'vex', chr(0x2122) + 'vex'],
                          ids=['zero-width-space', 'soft-hyphen', 'combining-mark', 'hangul-filler', 'tm-sign'])
 def test_a_character_normalised_away_still_edges_a_whole_word_name(tmp_path, text):
-    # as pack's non-word edge: a dropped or changed character beside a name never glues it into a longer word
+    # a dropped or changed character beside a name hides nothing from the reply check
     (tmp_path / external.PRIVATE_NAMES).write_text('Vex' + LF, encoding='utf-8')
     assert external._holds_private(tmp_path, text) is True
 
