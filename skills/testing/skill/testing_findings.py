@@ -34,17 +34,17 @@ from testing_refs import DRIVE, paths_in
 
 EN_DASH = chr(0x2013)
 RANGE_DASH = r'(?:\.\.|-|' + EN_DASH + ')'
-# Prefix (`T2-`, `RR-`) never an id itself: `M2-M6`, `F1-F3` are ranges. `I-1` = `I1`; `M-a` is literal.
+# A zero is no finding number (j579: `M0` heads a milestone). Prefix (`T2-`, `RR-`) never an id itself: `M2-M6`, `F1-F3` are ranges. `I-1` = `I1`; `M-a` is literal.
 ID = re.compile(
     r'(?<![\w-])(?:'
     r'(?P<prefix>(?:(?![CIMN]\d)(?!(?P<range_letters>[A-Z]{1,3})\d+' + RANGE_DASH + r'(?P=range_letters)-?\d)'
     r'[A-Z]{1,3}\d*-)?)'
-    r'(?P<letters>[A-Z]{1,3}|m)(?P<dash>-?)(?P<first>\d+)'
+    r'(?P<letters>[A-Z]{1,3}|m)(?P<dash>-?)(?P<first>(?!0+(?!\d))\d+)'
     r'(?:' + RANGE_DASH + r'(?P=prefix)?(?P=letters)?(?P=dash)?(?P<last>\d+))?'
     r'|(?P<lettered>[A-Z]{1,3}-[a-z])'
     r')(?![\w-])')
 # Opens a line yet no ID reads it (`I-1a`, `I_1`, `M-ab`, `M-A`, `Minor-1`, `#I2`): unread
-ID_SHAPED = re.compile(r'#?[A-Z]{1,3}(?:[-_.]?\d|-[A-Za-z\d])|(?i:critical|important|minor)-\d')
+ID_SHAPED = re.compile(r'#?[A-Z]{1,3}(?:[-_.]?(?!0+(?!\d))\d|-[A-Za-z\d])|(?i:critical|important|minor)-\d')
 RANGE_MAX = 50  # a wider range is a typo: its first id only
 SEVERITY = {'critical': 'C', 'important': 'I', 'minor': 'M'}
 SEVERITY_LETTERS = frozenset('CIMN')
