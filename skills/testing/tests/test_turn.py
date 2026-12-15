@@ -11,7 +11,7 @@ import pytest
 import testing_turn
 from conftest import NO_WINDOW, SKILL
 from test_run import project, run_lines, script, with_one  # noqa: F401  (the fixture)
-from testing_queue import CALL_LIMIT_SECONDS, RESERVE_S, WAITING, Queue
+from testing_queue import CALL_LIMIT_SECONDS, POLL_SECONDS, RESERVE_S, WAITING, Queue
 
 SECOND = 10 ** 9
 NOW = 1_800_000_000 * SECOND
@@ -613,3 +613,114 @@ def test_paused_text_names_turn_wait_and_the_place(tmp_path):
     assert note.endswith(f'): reserved (place 1 of 1, lapses after {RESERVE_S} s); to wait for it: testing.py turn '
                          f'--wait in the foreground ({CALL_LIMIT_SECONDS} s tool timeout)'), note
     assert any('not waited' in line for line in said), said
+
+
+def wait_turn(where, now, key='w', during=None, env=None):
+    """`turn --wait` on the clock now[0]; during(naps) runs after each nap. (exit code, lines said, naps)."""
+    naps, clock, step = stepped(now)
+    said = []
+
+    def sleep(seconds):
+        step(seconds)
+        if during is not None:
+            during(naps)
+
+    code = testing_turn.wait_turn(env or {'SINTER_TEST_QUEUE_DIR': str(where)}, key, 'p', said.append, clock=clock,
+                                  sleep=sleep, now_ns=lambda: now[0])
+    return code, said, naps
+
+
+def test_turn_wait_exits_0_when_head_and_free_and_leaves_a_reservation(tmp_path):
+    where, now = tmp_path / 'queue', [NOW]
+    first = holding(where)
+    code, said, naps = wait_turn(where, now, during=lambda naps: len(naps) == 2 and first.release())
+    assert code == 0 and naps == [5, 5]
+    assert len(said) == 1 and said[0].startswith('turn --wait: place 1 of 1, waited 10 s') and 'run now' in said[0]
+    [kept] = queued(where, now).listing()
+    assert (kept.key, kept.touched_ns) == ('w', now[0]) and not queued(where, now).present(kept)
+    assert queued(where, now).blocking(kept, now[0] + (RESERVE_S - 1) * SECOND)  # the hand-off window
+    run = holding(where)  # the probe let turn.lock go: the real run takes it
+    run.release()
+
+
+def test_turn_wait_exits_75_on_timeout_and_keeps_the_ticket(tmp_path):
+    where, now = tmp_path / 'queue', [NOW]
+    first, ahead = holding(where), queued(where, now).join('ahead', 30.0)
+    code, said, naps = wait_turn(where, now)
+    first.release()
+    assert code == 75 and sum(naps) == CALL_LIMIT_SECONDS - testing_turn.CALL_MARGIN_SECONDS
+    assert set(naps) == {POLL_SECONDS}
+    assert len(said) == 1 and 'place 2 of 2' in said[0] and 'PAUSED' in said[0], said
+    _, kept = queued(where, now).listing()
+    assert (kept.key, kept.touched_ns) == ('w', now[0]) and not queued(where, now).present(kept)
+    queued(where, now).leave(ahead, keep=False, now=now[0])
+
+
+def test_the_real_run_adopts_what_turn_wait_left_and_takes_the_lock(tmp_path):
+    where, now = tmp_path / 'queue', [NOW]
+    lapsed = queued(where, now).join('lapsed', 30.0)
+    queued(where, now).leave(lapsed, keep=True, now=NOW)  # an older absent ticket
+    now[0] += RESERVE_S * SECOND  # it blocks nobody now; it keeps its place for its own key
+    assert wait_turn(where, now)[0] == 0
+    run = testing_turn.Turn(now_ns=lambda: now[0])  # limit 0: a run too long to wait
+    found = run.take({'SINTER_TEST_QUEUE_DIR': str(where)}, 'p', 0, [].append, sleep=lambda seconds: None, key='w')
+    assert found is None and run.descriptor is not None
+    assert keys(where, now) == ['lapsed']  # adopted, then deleted on taking
+    run.release()
+
+
+def test_a_newcomer_yields_to_the_reservation_during_the_hand_off(tmp_path):
+    where, now = tmp_path / 'queue', [NOW]
+    assert wait_turn(where, now)[0] == 0
+    now[0] += SECOND
+    newcomer = testing_turn.Turn()
+    assert newcomer.poll(queued(where, now), 'n', now[0], 'p').startswith('1 run queued ahead')
+    assert newcomer.descriptor is None
+    run = testing_turn.Turn(now_ns=lambda: now[0])
+    assert run.take({'SINTER_TEST_QUEUE_DIR': str(where)}, 'p', 0, [].append, key='w') is None
+    run.release()
+    assert newcomer.poll(queued(where, now), 'n', now[0], 'p') is None
+    newcomer.release()
+
+
+def test_a_newcomer_takes_after_reserve_s_when_the_real_run_never_comes(tmp_path):
+    where, now = tmp_path / 'queue', [NOW]
+    assert wait_turn(where, now)[0] == 0
+    newcomer = testing_turn.Turn()
+    now[0] += RESERVE_S * SECOND - SECOND
+    assert newcomer.poll(queued(where, now), 'n', now[0], 'p') is not None and newcomer.descriptor is None
+    now[0] += SECOND
+    assert newcomer.poll(queued(where, now), 'n', now[0], 'p') is None
+    newcomer.release()
+
+
+def test_a_present_head_waiting_in_turn_wait_is_not_skipped(tmp_path):
+    where, now = tmp_path / 'queue', [NOW]
+    first, newcomer, polls = holding(where), testing_turn.Turn(), []
+
+    def during(naps):
+        if len(naps) == 1:  # turn --wait waits at the head; a newcomer comes; the holder goes before either polls
+            polls.append(newcomer.poll(queued(where, now), 'n', now[0], 'p'))
+            first.release()
+            polls.append(newcomer.poll(queued(where, now), 'n', now[0], 'p'))
+
+    code, _, naps = wait_turn(where, now, during=during)
+    assert code == 0 and naps == [5] and newcomer.descriptor is None
+    assert len(polls) == 2 and all(found.startswith('1 run queued ahead') for found in polls), polls
+    newcomer.release()
+
+
+def test_turn_wait_in_a_nested_run_exits_0_at_once(tmp_path):
+    where, now = tmp_path / 'queue', [NOW]
+    first = take(where)[0]
+    env = {'SINTER_TEST_QUEUE_DIR': str(where), **first.child_env()}
+    code, _, naps = wait_turn(where, now, env=env)
+    assert code == 0 and naps == [] and not (where / WAITING).exists()
+    first.release()
+
+
+def test_turn_without_wait_is_exit_2(capsys):
+    import testing
+    with pytest.raises(SystemExit) as raised:
+        testing.main(['turn'])
+    assert raised.value.code == 2 and '--wait' in capsys.readouterr().err

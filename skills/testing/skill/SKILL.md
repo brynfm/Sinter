@@ -26,7 +26,8 @@ count, exit 0.
 
 **Exit codes:** 0 = PASS, REUSED, or NOTHING TO TEST. 1 = a failure or timeout: fix it.
 2 = map error, bad `--since`, nothing changed, NOT COVERED: the reason says.
-3 = CANNOT RUN: unverified, report it, never "fix the tests". 75 = PAUSED, machine busy: held, not failed.
+3 = CANNOT RUN: unverified, report it, never "fix the tests". 75 = PAUSED, machine busy: held, not failed;
+heavy runs go first-come; on `reserved`: `testing.py turn --wait` (foreground), then run at once.
 
 **Map** `.claude/tests.json`, version 1: `full` (`budget_minutes`; no `command` = every target), `targets` (name,
 paths, argv `command`, `one`, `tier: full`, `inputs`, budgets, `junit`), `no_tests`, `full_on` (full tier; keys every id), `shared_inputs`.
@@ -35,8 +36,7 @@ paths, argv `command`, `one`, `tier: full`, `inputs`, budgets, `junit`), `no_tes
 
 **Record** (per machine): `{claude}/sinter/tests/<repo>/` (`SINTER_TESTS_DIR`). Reuse = same content id within `reuse_max_age_hours`. `SINTER_TESTS_NOW`: test clock, never in a real run. Pauses add `kind: paused`; runs `peak_rss_bytes`.
 
-**Flags** -> check mode: OVER BUDGET, SLOWER (1.5x
-recent median), FELL BACK (full_on forced full), CHECK DUE (30 days since `checked`, or a raised flag).
+**Flags** -> check mode: OVER BUDGET, SLOWER, FELL BACK, CHECK DUE.
 
 **Modes** (read only the job's file):
 1. `${CLAUDE_SKILL_DIR}/adopt.md`: the project has no `.claude/tests.json`.

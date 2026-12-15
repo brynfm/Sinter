@@ -4,6 +4,7 @@ starts itself. A folder or filesystem that cannot lock: the run goes on unqueued
 order (testing_queue.py tickets): only the head tries turn.lock; a wait that ends unserved leaves a reservation."""
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import os
@@ -92,6 +93,31 @@ def _lock(descriptor: int) -> None:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
+def _unlock(descriptor: int) -> None:
+    os.lseek(descriptor, 0, os.SEEK_SET)
+    if sys.platform == 'win32':
+        import msvcrt
+        msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+
+
+def _lock_free(where: Path) -> bool:
+    """turn.lock is free now: a probe takes it and lets go at once. False only when another run holds it."""
+    try:
+        descriptor = _open(where)
+        try:
+            _lock(descriptor)
+            with suppress(OSError):
+                _unlock(descriptor)  # Windows frees a closed handle's lock only when it gets to it
+        finally:
+            os.close(descriptor)
+    except OSError as err:
+        return err.errno not in HELD_ERRNOS
+    return True
+
+
 def _open(where: Path) -> int:
     where.mkdir(parents=True, exist_ok=True)
     path = where / 'turn.lock'
@@ -119,18 +145,16 @@ def _holder(where: Path, project: Path | str) -> str:
 
 
 def held(env: Mapping[str, str]) -> bool:
-    """Whether a run holds the turn now, without taking it (--plan). False where that cannot be told."""
+    """Whether a run holds the turn now, without keeping it (--plan). False where that cannot be told."""
     try:
-        descriptor = _open(folder(env))
-        try:
-            _lock(descriptor)
-        finally:
-            os.close(descriptor)
-    except OSError as err:
-        return err.errno in HELD_ERRNOS
+        return not _lock_free(folder(env))
     except RuntimeError:  # no home folder
         return False
-    return False
+
+
+def _nested(env: Mapping[str, str], where: Path) -> bool:
+    """Started by the run that holds (or held) the turn: its token is in turn.info, or it could not write one."""
+    return bool(env.get(ENV)) and env[ENV] in (_info(where).get('token'), UNLISTED)
 
 
 def _older_waiting(queue: Queue, started_ns: int) -> bool:
@@ -209,7 +233,7 @@ class Turn:
         self.key = ''  # from here this call owns the ticket: release must not drop a reservation it leaves
         try:
             where = folder(env)
-            if env.get(ENV) and env[ENV] in (_info(where).get('token'), UNLISTED):
+            if _nested(env, where):
                 holder = self.try_take(where, project)
                 if holder is not None:  # held, by the run that started this one
                     self.nested = True
@@ -278,3 +302,55 @@ class Turn:
         if self.key:
             drop_reservation(self.key)  # the module function
             self.key = ''
+
+
+def wait_turn(env: Mapping[str, str], key: str, project: Path | str, say: Callable[[str], None],
+              clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
+              now_ns: Callable[[], int] = time.time_ns) -> int:
+    """`turn --wait`: a present ticket in first-come order, for a flat CALL_LIMIT_SECONDS - CALL_MARGIN_SECONDS. 0: head
+    and turn.lock free: the ticket stays, touched now, for the real run to adopt by key within RESERVE_S (newcomers
+    yield to it meanwhile); the lock is left for that run. 75: still waiting, the ticket kept. One line; no tests run,
+    no record written."""
+    try:
+        where = folder(env)
+        if _nested(env, where):
+            say('turn --wait: started by the run that holds the turn: go ahead')
+            return 0
+        queue = Queue(where, now_ns, sleep)
+        ticket = queue.join(key, 0.0)
+    except (OSError, RuntimeError) as err:  # RuntimeError: no home folder
+        say(f'turn --wait: test turn queue unavailable ({err}): go ahead, unqueued')
+        return 0
+    with suppress(OSError):
+        queue.clean(now_ns())  # litter of runs long gone
+    limit, started = CALL_LIMIT_SECONDS - CALL_MARGIN_SECONDS, clock()
+    try:
+        while True:
+            head, place, count = queue.order(ticket)
+            waited = clock() - started
+            if head is ticket and _lock_free(where):
+                queue.leave(ticket, keep=True, now=now_ns())
+                say(f'turn --wait: place {place} of {count}, waited {waited:.0f} s: free, run now (this worktree '
+                    f'keeps the place {RESERVE_S} s)')
+                return 0
+            if waited >= limit:
+                ahead = f'held ({_holder(where, project)})' if head is ticket else f'{place - 1} queued ahead'
+                say(f'turn --wait: place {place} of {count}, waited {waited:.0f} s: PAUSED, {ahead}; the place is kept')
+                return 75
+            sleep(min(POLL_SECONDS, limit - waited))
+            queue.refresh(ticket)
+    finally:
+        queue.leave(ticket, keep=True, now=now_ns())  # timeout or interruption: a reservation; no-op once left
+
+
+def add_parser(commands: Any) -> None:
+    turn = commands.add_parser('turn', help="the machine's test turn, first-come; runs no tests, writes no record")
+    turn.add_argument('--wait', action='store_true', required=True,
+                      help=f"wait in the foreground (tool timeout {CALL_LIMIT_SECONDS} s) for this worktree's place; "
+                           'exit 0: run at once, 75: still held, the place kept')
+
+
+def command(args: argparse.Namespace) -> int:
+    import testing  # noqa: PLC0415  testing.py imports this module: imported when called, never at load
+    root = testing.repo_root(Path.cwd()) or Path.cwd()
+    return wait_turn(os.environ, worktree_key(root), testing.main_root(root), print)

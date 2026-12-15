@@ -1457,6 +1457,7 @@ def _is_heavy(config: Config, records: Sequence[Mapping[str, Any]], unit: str, f
 
 REVIEW_CHECKS = {'findings': testing_findings, 'done-when': testing_done_when, 'models': testing_models,
                  'escapes': testing_escapes}  # read-only
+MODULE_COMMANDS = {'sizes': testing_sizes, 'turn': testing_turn, **REVIEW_CHECKS}  # each: add_parser, command
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1483,8 +1484,7 @@ def build_parser() -> argparse.ArgumentParser:
     check = commands.add_parser('check-map', help="every file's category; exit 1 when any is unmatched")
     check.add_argument('--tracked', action='store_true', help='tracked files only (ignore untracked)')
     commands.add_parser('checked', help='record a routine check')
-    testing_sizes.add_parser(commands)
-    for module in REVIEW_CHECKS.values():
+    for module in MODULE_COMMANDS.values():
         module.add_parser(commands)
     return parser
 
@@ -1975,10 +1975,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run(args)
     if args.command == 'status':
         return _status(args)
-    if args.command == 'sizes':
-        return testing_sizes.command(args)
-    if args.command in REVIEW_CHECKS:
-        return REVIEW_CHECKS[args.command].command(args)
+    if args.command in MODULE_COMMANDS:
+        return MODULE_COMMANDS[args.command].command(args)
     return _checked()
 
 
