@@ -183,10 +183,14 @@ def caller_sender(env: Mapping[str, str], pi: PiContext, markers: Callable[[], C
     return check.Sender(CLAUDE, None, None)
 
 
-# j571 (j461 S-M1): verbs reading free text from standard input -> the flag that turns the read on (None: always).
-# Counted as free text named STDIN; `--text-file -` stays its argument's (text_file). test_every_stdin_read_classified.
-STDIN_TEXT: dict[tuple[str, ...], str | None] = {('remote',): 'hook', ('after-clear',): None, ('background',): None,
-                                                ('permission',): None, ('fable',): 'hook'}
+# j571 (j461 S-M1): verbs whose standard input reaches a reader (the board) -> the flag that turns the read on (None:
+# always). Counted as free text named STDIN; `--text-file -` stays its argument's (text_file). The exact Stop-hook
+# form `background --hook` runs before this gate: sessions_background.claude_code_caller (S-I1); S6 judges it for a
+# leveled Claude session. test_every_stdin_read_classified.
+STDIN_TEXT: dict[tuple[str, ...], str | None] = {('background',): None}
+# R-M1: hooks reading Claude Code's input only to guard a step, never delivering it: refusing them would switch the
+# guard off (`_hook_main` swallows a refusal).
+HOOK_STDIN = frozenset({('remote',), ('after-clear',), ('permission',), ('fable',)})
 STDIN = 'standard input'
 # j571 (j461 S-M2): argparse `type=` converters giving numbers (or None, a job list): their values carry no text.
 # Any other converter's argument is walked by test_every_text_argument_classified, and its value judged as text.

@@ -4,6 +4,7 @@ import argparse
 import contextlib
 import functools
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -197,14 +198,22 @@ def test_tainted_free_text_refused(monkeypatch, argv):
     refused(*argv)
 
 
-@pytest.mark.parametrize('argv', [['remote', '--hook'], ['after-clear'], ['background', '--hook'],
-                                  ['permission', '--hook'], ['fable', '--hook']])
-def test_tainted_stdin_text_refused(monkeypatch, argv):
-    """j571 (j461 S-M1): a verb reading free text from standard input counts it as free text (S6 gives Claude a level;
-    today Pi and Antigravity callers are refused these verbs earlier)."""
+def test_tainted_stdin_text_refused(monkeypatch):
+    """j571 (j461 S-M1): `background`'s standard input (task descriptions the board shows) counts as free text (S6
+    gives Claude a level; today Pi and Antigravity callers are refused it earlier). The exact Stop-hook form runs
+    before the gate: S-I1's caller check (test_background_gate.py)."""
     use_store(monkeypatch, 'open')
     tainted(monkeypatch)
-    refused(*argv)
+    refused('background', '--hook')
+
+
+@pytest.mark.parametrize('argv', [['remote', '--hook'], ['after-clear'], ['permission', '--hook'], ['fable', '--hook']])
+def test_harness_hook_stdin_never_refused(monkeypatch, argv):
+    """j571 R-M1: these hooks read Claude Code's input to guard a step, never deliver it to a reader; refusing them
+    for a leveled sender would switch the guard off (`_hook_main` swallows a refusal)."""
+    tainted(monkeypatch)
+    opens(monkeypatch, lambda: pytest.fail('store opened'))
+    gate(*argv)
 
 
 def test_stdin_off_is_no_text(monkeypatch):
@@ -214,28 +223,34 @@ def test_stdin_off_is_no_text(monkeypatch):
     gate('fable')
 
 
-# j571 (j461 S-M1): every standard-input read in the skill. A new one: classify it in verbs.STDIN_TEXT (free text) or
-# say here why it is code-made, then update the count.
+# j571 (j461 S-M1, R-M4): every standard-input read in the skill, subfolders too. A new one: classify it in
+# verbs.STDIN_TEXT (text a reader sees) or verbs.HOOK_STDIN, or say here why it is code-made; then update the count.
 STDIN_READS = {
-    'sessions.py': 3,  # remote --hook, after-clear, _hook_input (background, permission, fable --hook): STDIN_TEXT
-    'sessions_background.py': 1,  # background --hook fast path: STDIN_TEXT, and S-I1's caller check
+    'sessions.py': 6,  # remote --hook, after-clear, permission, fable --hook: HOOK_STDIN; background: STDIN_TEXT; the
+    # sixth is _hook_input's own read
+    'sessions_background.py': 1,  # background --hook fast path: S-I1's caller check before any save
     'sessions_files.py': 1,  # `--text-file -`: its argument is classified (text_file)
     'sessions_pi_session.py': 1,  # join --add nonce: read_nonce keeps 64 lowercase hex only (code-made)
-    'prepush_scan.py': 1,  # git's pre-push ref lines, a git hook, no sessions verb
+    'sessions_trust_floor.py': 1,  # the store change's yes typed at the terminal, compared, never stored
+    'prepush_scan.py': 2,  # git's pre-push ref lines, a git hook, no sessions verb
+    'guard_pi.py': 1,  # Pi's guard hook: Pi's tool call JSON, judged, never stored
+    'helper.py': 1,  # store helper: the person's confirmation at the terminal (root helper, no sessions verb)
 }
+STDIN_READ = re.compile(r"sys\.stdin\.buffer\.read\(|read_nonce\(sys\.stdin|getattr\(sys\.stdin, 'buffer'"
+                        r"|(?<![\w.])_hook_input\(\)|(?<![\w.])input\(|sys\.stdin\.read|= sys\.stdin(?!\.isatty)")
 
 
 def test_every_stdin_read_classified():
     found = {}
-    for path in SKILL.glob('*.py'):
-        text = path.read_text(encoding='utf-8')
-        reads = ('sys.stdin.buffer.read(', 'read_nonce(sys.stdin', "getattr(sys.stdin, 'buffer'")
-        count = sum(text.count(read) for read in reads)
+    for path in SKILL.rglob('*.py'):
+        lines = path.read_text(encoding='utf-8').splitlines()
+        count = sum(len(STDIN_READ.findall(line)) for line in lines if not line.lstrip().startswith('def '))
         if count:
             found[path.name] = count
     assert found == STDIN_READS
     for verb, flag in verbs.STDIN_TEXT.items():
         assert flag is None or flag in vars(sessions.build_parser().parse_args([*verb, f'--{flag}'])), verb
+    assert not set(verbs.STDIN_TEXT) & verbs.HOOK_STDIN
 
 
 def test_a_text_converter_is_walked_and_judged():
@@ -426,6 +441,18 @@ def test_released_sender_job_coordinator_data_shows_sender_line(released_job, tm
     items = [item for held in data.get('queue', {}).values() for item in held['items'] if item['id'] == released_job]
     assert items and items[0]['text'] == 'pi work: sender read personal data'
     assert 'payroll' not in json.dumps(data)
+
+
+def test_coordinator_write_back_keeps_a_sender_jobs_body(rig):
+    """j571 R-M3: read_coordinator gives a sender job its title as `text`; writing the data back with that job in
+    `changed` keeps its stored body."""
+    title = check.SENDER_TITLE.format(harness='pi', level='personal')
+    with sessions._writing(rig) as conn:
+        number = store.queue_work(conn, SID_A, 'guns', None, SID_C, 'terrain', title, SECRET, STAMP)
+    data = sessions.load_coordinator(rig).data
+    with sessions._writing(rig) as conn:
+        store.write_coordinator(conn, data, STAMP, changed=[number])
+        assert store.job(conn, number)['text'] == SECRET
 
 
 def test_fold_pickup_line_hides_a_sender_jobs_body(monkeypatch):
