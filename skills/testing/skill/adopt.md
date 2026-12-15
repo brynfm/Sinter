@@ -11,7 +11,8 @@ import and managed sections intact. Guide edits require owner approval. The test
    shell, no globs (list files); `{python}`, `{node}`, `{junit}`, `{basetemp}` placeholders. Pytest:
    `--junitxml={junit}` + `"junit": true` (per-test times feed `slowest`); `--basetemp {basetemp}` (own temp
    folder per target: pytest's shared temp cleanup otherwise bills the next run).
-3. `paths` = the target's own files. `inputs` = files outside it that its tests read or import: grep the tests for
+3. `keys` (optional) = files that change the target's id without selecting it: a part split off a big suite lists
+   the shared code there, so a full run never reuses its old pass. `paths` = the target's own files. `inputs` = files outside it that its tests read or import: grep the tests for
    parent paths, `require(`, imports, fixtures. A doc a test reads goes in that target's `paths`/`inputs`, never
    `no_tests`. A gitignored file never keys an id or selects a target: a test reading one -> un-ignore it, or carry
    its version in `tool_versions`/`env_keys`. A test that skips when an optional tool is missing: add a

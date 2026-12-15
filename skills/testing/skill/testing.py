@@ -86,6 +86,7 @@ class Target:
     fallback: bool = False              # catch-all: selected only by paths no non-fallback target matches
     always: bool = False                # any changed input selects it; never maps a path (category, full id)
     budget_processes: int | None = None  # processes its command may start (Windows count); needs headroom
+    keys: tuple[str, ...] = ()           # files that key its id and never select it: an old pass is not reused
 
 
 @dataclass(frozen=True)
@@ -129,7 +130,7 @@ TOP_KEYS = frozenset({'version', 'full', 'targets', 'no_tests', 'full_on', 'shar
                       'reuse_max_age_hours', 'tool_versions', 'env_keys', 'fileLines'})
 FULL_KEYS = frozenset({'command', 'covers', 'budget_minutes', 'junit', 'timeout_seconds'})
 TARGET_KEYS = frozenset({'name', 'paths', 'command', 'inputs', 'budget_seconds', 'timeout_seconds', 'junit', 'one',
-                         'tier', 'fallback', 'always', 'budget_processes'})
+                         'tier', 'fallback', 'always', 'budget_processes', 'keys'})
 NAME_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*\Z')  # names start file names: logs/<name>-<pid>-<ms>.log
 
 
@@ -255,7 +256,8 @@ def load_config(root: Path) -> Config:
             raise _fail(f'{where}.budget_processes', 'must be a whole number above 0')
         targets.append(Target(name, paths, command, inputs, _optional_positive(raw, 'budget_seconds', where),
                               _optional_positive(raw, 'timeout_seconds', where), junit, one, tier == 'full',
-                              fallback, always, count))
+                              fallback, always, count,
+                              _strings(raw.get('keys', []), f'{where}.keys', globs=True)))
         # Only what changes a result: budget and timeout edits keep reuse; paths and inputs change the id's entries.
         hashes[name] = _config_hash({'command': list(command), 'junit': junit})
 
@@ -839,7 +841,8 @@ def target_id(config: Config, target: Target | str, entries: Mapping[str, str], 
     """The target's input set plus every full_on path (it changes everything: a lockfile bump outside a --since
     range must not leave a pass reusable). Neither is ever category no_tests, so nothing is filtered out."""
     chosen = config.target(target) if isinstance(target, str) else target
-    return _content_id(entries, lambda path: matches(chosen.inputs, path) or matches(config.full_on, path), extras)
+    patterns = chosen.inputs + chosen.keys
+    return _content_id(entries, lambda path: matches(patterns, path) or matches(config.full_on, path), extras)
 
 
 def tree_popen_kwargs() -> dict[str, Any]:
