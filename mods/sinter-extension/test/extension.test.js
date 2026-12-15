@@ -4433,3 +4433,22 @@ test('close publication: a claim temp file carries its claim time, and the sweep
   assert.equal(fs.readFileSync(temp(now - 1000, 2), 'utf8'), 'named recent') // its file times are past the hold: the name decides
   assert.equal(fs.existsSync(closeFile()), false)
 })
+
+test('close publication: the sweep never reads a claim temp file past the size cap; it is deleted, not restored', t => {
+  const { CloseAsks, CLOSE_TEMP_HOLD_MS, CLOSE_TEMP_MAX_BYTES } = require('../asks.js')
+  assert(Number.isSafeInteger(CLOSE_TEMP_MAX_BYTES) && CLOSE_TEMP_MAX_BYTES <= 64 * 1024)
+  writeBoard({ ...DATA, board: autoBoard() })
+  const folder = dashboard()
+  const now = Date.now() + CLOSE_TEMP_HOLD_MS + 60_000
+  const closes = new CloseAsks(() => folder, boardView(), { holds: () => false }, () => now)
+  t.after(() => closes.stop())
+  const big = path.join(folder, '.close-00000000-0000-4000-8000-000000000009.tmp')
+  fs.writeFileSync(big, Buffer.alloc(CLOSE_TEMP_MAX_BYTES + 1, 0x61), { flag: 'wx' })
+  const read = []
+  const readFile = fs.readFileSync
+  t.mock.method(fs, 'readFileSync', (file, ...rest) => { read.push(file); return readFile(file, ...rest) })
+  closes.start()
+  assert.equal(read.includes(big), false)
+  assert.equal(fs.existsSync(big), false)
+  assert.equal(fs.existsSync(closeFile()), false)
+})

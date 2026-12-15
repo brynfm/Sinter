@@ -112,10 +112,11 @@ const stamp = (target: string, file = false): string => {
 }
 
 // Python that starts the packaged runtime and planner: only python.org's installer folders (per user, then all
-// users), then its install manager's; in each the newest 3.NN (NN >= 13), this machine's architecture first, and
-// only a file the stamp check accepts. Never PATH, the py launcher or a project file: board.ts sessionsScript()
+// users), then its install manager's; the first place holding a usable one wins, newest 3.NN (NN >= 13) there,
+// only builds this host runs (its own architecture first), and only a file the stamp check accepts. Never PATH, the py launcher or a project file: board.ts sessionsScript()
 // returns bare `python` for a PATH lookup, not safe for this start.
 const pythonMissing = 'Python 3.13 or newer was not found. Install it from python.org, then try again.'
+const pythonUnusable = 'Python was found but cannot be used from this location (linked or redirected folder).'
 type PythonFiles = { list(folder: string): string[]; check(file: string): void }
 const pythonFiles: PythonFiles = { list: folder => fs.readdirSync(folder), check: file => { stamp(file, true) } }
 type PythonFolder = { minor: number; arch: string }
@@ -135,7 +136,9 @@ function findPython(env: NodeJS.ProcessEnv = process.env, files: PythonFiles = p
     [env.LOCALAPPDATA, ['Programs', 'Python'], installerFolder], [env.ProgramFiles, [], installerFolder],
     [env.LOCALAPPDATA, ['Python'], managerFolder],
   ]
-  const rank = (folderArch: string) => [arch, 'x64', 'arm64', 'ia32'].indexOf(folderArch)
+  // Builds this host runs, best first: x64 never runs arm64; ia32 only 32-bit; arm64 emulates x64, then 32-bit.
+  const runnable = ({ x64: ['x64', 'ia32'], arm64: ['arm64', 'x64', 'ia32'], ia32: ['ia32'] } as Record<string, string[]>)[arch] ?? [arch]
+  let refused = false // a python.exe existed but failed the stamp check
   for (const [base, below, layout] of roots) {
     if (typeof base !== 'string' || !/^[a-zA-Z]:\\[^\\]/.test(base) || path.win32.normalize(base) !== base) continue
     const folder = path.win32.join(base, ...below)
@@ -143,15 +146,19 @@ function findPython(env: NodeJS.ProcessEnv = process.env, files: PythonFiles = p
     try { names = files.list(folder) } catch { continue }
     const versions = names.flatMap(name => {
       const found = layout(name)
-      return found && found.minor >= 13 ? [{ name, ...found }] : []
-    }).sort((a, b) => b.minor - a.minor || rank(a.arch) - rank(b.arch))
+      return found && found.minor >= 13 && runnable.includes(found.arch) ? [{ name, ...found }] : []
+    }).sort((a, b) => b.minor - a.minor || runnable.indexOf(a.arch) - runnable.indexOf(b.arch))
     for (const { name } of versions) {
       const python = path.win32.join(folder, name, 'python.exe')
-      try { files.check(python) } catch { continue }
+      try { files.check(python) } catch (error) {
+        const code = (error as NodeJS.ErrnoException)?.code
+        if (code !== 'ENOENT' && code !== 'ENOTDIR') refused = true
+        continue
+      }
       return { python }
     }
   }
-  return { reason: pythonMissing }
+  return { reason: refused ? pythonUnusable : pythonMissing }
 }
 
 const startPython = (): string => {
@@ -166,9 +173,9 @@ const outside = (root: string, target: string): boolean => {
   return path.isAbsolute(rel) || rel.startsWith('..' + path.sep)
 }
 
-// The text a surface shows for a failed start: the missing Python by name, else its own general message.
+// The text a surface shows for a failed start: the missing or unusable Python by name, else its own general message.
 const failureText = (error: unknown, general: string): string =>
-  error instanceof Error && error.message === pythonMissing ? pythonMissing : general
+  error instanceof Error && (error.message === pythonMissing || error.message === pythonUnusable) ? error.message : general
 
 function bind(v: typeof vs): Folder | undefined {
   try {
@@ -349,9 +356,9 @@ export type { Tool, Row, Snapshot, Status, Folder, Runtime, Launch, Service, Con
 export type RuntimeApi = {
   bind: typeof bind; stamp: typeof stamp; runtime: typeof runtime; tools: typeof tools; names: typeof names; services: typeof services
   findPython: typeof findPython; startPython: typeof startPython; failureText: typeof failureText; pythonMissing: typeof pythonMissing
-  outside: typeof outside
+  pythonUnusable: typeof pythonUnusable; outside: typeof outside
 }
 module.exports = {
   names, tools, runtime, parse, args, bind, stamp, services, connectionArgs, parseConnections, machineArgs, parseReading,
-  capacityArgs, parseCapacity, findPython, startPython, failureText, pythonMissing, outside,
+  capacityArgs, parseCapacity, findPython, startPython, failureText, pythonMissing, pythonUnusable, outside,
 }

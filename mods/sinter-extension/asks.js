@@ -42,6 +42,7 @@ const FOCUS_CLAIM_RETRY_MS = 500 // j348 F4: a refused rename (a lock, a scanner
 const MOST_RAISED = 3 // at once; the mod already sums a crowd into one
 // A close claim holds its `.close-<uuid>.tmp` for milliseconds; one older was left by a window stopped mid-claim.
 const CLOSE_TEMP_HOLD_MS = 10_000
+const CLOSE_TEMP_MAX_BYTES = 64 * 1024 // a close ask is a few hundred bytes; a larger temp is never read, only removed
 
 // A file in the board's folder, watched the side bar open or not; no board yet, looked for again every 30 s.
 // `instant`: also the folder's change events, where the system gives them, so a change is seen at once, not at the
@@ -275,7 +276,7 @@ class CloseAsks extends BoardAsk {
 
   // claim()'s temp files past CLOSE_TEMP_HOLD_MS, aged by the claim time in the name; a name without one (an older
   // build) by the later of mtime and ctime, as a rename may keep mtime. Put back as close.json when none waits
-  // (exclusive create: a newer ask is never replaced), else removed.
+  // (exclusive create: a newer ask is never replaced), else removed. One past CLOSE_TEMP_MAX_BYTES: removed unread.
   sweep(folder        )       {
     let names
     try { names = fs.readdirSync(folder) } catch { return }
@@ -287,6 +288,7 @@ class CloseAsks extends BoardAsk {
         const info = fs.lstatSync(taken)
         const claimed = match[1] ? Number(match[1]) : Math.max(info.mtimeMs, info.ctimeMs)
         if (!info.isFile() || this.now() - claimed < CLOSE_TEMP_HOLD_MS) continue
+        if (info.size > CLOSE_TEMP_MAX_BYTES) { fs.unlinkSync(taken); continue }
         const payload = fs.readFileSync(taken)
         try {
           fs.writeFileSync(path.join(folder, CLOSE_ASK), payload, { flag: 'wx' })
@@ -539,7 +541,7 @@ class FocusAsks extends BoardAsk {
   }
 }
 
-const api = { LOOK_AGAIN_MS, POLL_MS, FOCUS_ASK, CLOSE_TEMP_HOLD_MS, Notices, TerminalAsks, ReopenAsks, CloseAsks, FocusAsks }
+const api = { LOOK_AGAIN_MS, POLL_MS, FOCUS_ASK, CLOSE_TEMP_HOLD_MS, CLOSE_TEMP_MAX_BYTES, Notices, TerminalAsks, ReopenAsks, CloseAsks, FocusAsks }
 module.exports = api
 
 

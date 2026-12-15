@@ -322,7 +322,8 @@ test('a missing Python is named in the picker; other planner failures keep their
 
 test('the planner refuses a Python inside the open project folder', { skip: process.platform !== 'win32' }, async t => {
   const { installed } = require('../projectPicker.js')
-  const base = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'sinter-python-'))
+  // Canonical base: a short (8.3) or linked TEMP would fail the real stamp check on the accepted half.
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'sinter-python-')))
   t.after(() => fs.rmSync(base, { recursive: true, force: true }))
   const project = path.join(base, 'project'), elsewhere = path.join(base, 'elsewhere'), extension = path.join(base, 'extension')
   const starter = path.join(extension, 'workspace', 'starters', 'new-project')
