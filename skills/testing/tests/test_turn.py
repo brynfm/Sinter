@@ -724,3 +724,34 @@ def test_turn_without_wait_is_exit_2(capsys):
     with pytest.raises(SystemExit) as raised:
         testing.main(['turn'])
     assert raised.value.code == 2 and '--wait' in capsys.readouterr().err
+
+
+def test_turn_wait_times_out_as_head_naming_the_holder(tmp_path):
+    where, now = tmp_path / 'queue', [NOW]
+    first = holding(where)
+    code, said, _ = wait_turn(where, now)
+    first.release()
+    assert code == 75 and len(said) == 1 and 'place 1 of 1' in said[0] and 'PAUSED, held (this project' in said[0]
+
+
+def test_turn_wait_with_no_queue_folder_goes_ahead(tmp_path):
+    (tmp_path / 'file').write_text('')
+    code, said, naps = wait_turn(tmp_path / 'file', [NOW])
+    assert code == 0 and naps == [] and len(said) == 1 and 'unavailable' in said[0], said
+
+
+def test_turn_wait_goes_ahead_when_turn_lock_cannot_be_opened(tmp_path, monkeypatch):
+    def refuse(where):
+        raise PermissionError(errno.EACCES, 'read-only')  # an open error, never a held lock
+
+    monkeypatch.setattr(testing_turn, '_open', refuse)
+    code, said, naps = wait_turn(tmp_path / 'queue', [NOW])
+    assert code == 0 and naps == [] and 'run now' in said[0], said  # as the real run: it goes on unqueued
+    assert not testing_turn.held({'SINTER_TEST_QUEUE_DIR': str(tmp_path / 'queue')})
+
+
+def test_turn_wait_from_a_project_keys_its_ticket_by_the_worktree(project, tmp_path):
+    result = project.repo.cli('turn', '--wait')
+    assert result.code == 0 and 'run now' in result.out, result.out + result.err
+    [kept] = Queue(tmp_path / 'queue').listing()
+    assert kept.key == key_of(project.repo.path) == testing_turn.worktree_key(project.repo.path)

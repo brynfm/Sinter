@@ -104,17 +104,20 @@ def _unlock(descriptor: int) -> None:
 
 
 def _lock_free(where: Path) -> bool:
-    """turn.lock is free now: a probe takes it and lets go at once. False only when another run holds it."""
+    """turn.lock is free now: a probe takes it and lets go at once. False only when the lock call says another run
+    holds it; a lock file that cannot be opened cannot tell, and the real run then goes on unqueued: free."""
     try:
         descriptor = _open(where)
-        try:
-            _lock(descriptor)
-            with suppress(OSError):
-                _unlock(descriptor)  # Windows frees a closed handle's lock only when it gets to it
-        finally:
-            os.close(descriptor)
+    except OSError:
+        return True
+    try:
+        _lock(descriptor)
+        with suppress(OSError):
+            _unlock(descriptor)  # Windows frees a closed handle's lock only when it gets to it
     except OSError as err:
         return err.errno not in HELD_ERRNOS
+    finally:
+        os.close(descriptor)
     return True
 
 

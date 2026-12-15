@@ -27,7 +27,7 @@ count, exit 0.
 **Exit codes:** 0 = PASS, REUSED, or NOTHING TO TEST. 1 = a failure or timeout: fix it.
 2 = map error, bad `--since`, nothing changed, NOT COVERED: the reason says.
 3 = CANNOT RUN: unverified, report it, never "fix the tests". 75 = PAUSED, machine busy: held, not failed;
-heavy runs go first-come; on `reserved`: `testing.py turn --wait` (foreground), then run at once.
+heavy runs queue first-come; `turn --wait` (foreground) waits for the place; the rules say when.
 
 **Map** `.claude/tests.json`, version 1: `full` (`budget_minutes`; no `command` = every target), `targets` (name,
 paths, argv `command`, `one`, `tier: full`, `inputs`, budgets, `junit`), `no_tests`, `full_on` (full tier; keys every id), `shared_inputs`.
