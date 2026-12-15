@@ -16,7 +16,7 @@ from typing import Sequence
 import harness_table
 import outside_hook_core
 from sessions_agreement import _script_path
-from sessions_base import command_word, find_transcript, _one_line, process_state, State
+from sessions_base import command_word, find_transcript, _one_line, process_state, Refusal, State
 from sessions_directory import build_directory, Directory, find_caller
 from sessions_files import load_session_files, SessionFile
 from sessions_outside_rows import ended_since_seen, harness_of
@@ -97,6 +97,7 @@ NO_RESUME = 'no resume command'
 UNKNOWN_HARNESS = 'not a known harness'
 REASON_JOIN = '; '
 THIS_FOLDER = 'this folder'  # no stored folder (a member without a row), as `closed` says it
+UNWRITABLE_LINE = 'No command line printed: it cannot be written safely ({reason}).'
 PYTHON = 'python'  # the command name recover-prompt's own lines use (sessions_adopt.rebuild_steps)
 RECOVER_VERB = 'recover-prompt'
 SHORT_ID = 8  # resolve_session's shortest id key
@@ -333,13 +334,27 @@ def add_resume_parser(commands: argparse._SubParsersAction) -> None:
 def run_resume(root: Path, env: Mapping[str, str], now: datetime, target: str, as_json: bool, shell: str | None,
                state_of: Callable[[int, int | None], State] = process_state) -> int:
     """`resume`: read-only; the store's normal read path (it brings this project's own older database forward, as
-    every read verb does). argv, recover and cwd appear here only (spec D4), never on the board or in export."""
-    plan = resume_plan(root, env, now, target, state_of)
-    if as_json:
+    every read verb does). argv, recover and cwd appear here only (spec D4), never on the board or in export. A
+    damaged table or a line render refuses: one-line Refusal, nothing printed."""
+    try:
+        plan = resume_plan(root, env, now, target, state_of)
+        try:
+            lines = None if as_json else plan_lines(plan, shell)
+        except ValueError as refused:  # render: an item outside its safe form (the script path, a table item)
+            raise Refusal(UNWRITABLE_LINE.format(reason=refused)) from None
+    except harness_table.HarnessTableError as damaged:
+        raise table_refusal(damaged) from None
+    if lines is None:
         print(json.dumps({'harness': plan.harness, 'label': plan.label, 'mode': plan.mode,
                           'argv': list(plan.argv) if plan.argv is not None else None, 'cwd': plan.cwd,
                           'reason': plan.reason, 'recover': list(plan.recover) if plan.recover is not None else None}))
         return 0
-    for line in plan_lines(plan, shell):
+    for line in lines:
         print(line)
     return 0
+
+
+def table_refusal(damaged: harness_table.HarnessTableError) -> Refusal:
+    """A damaged harness table as join's one-line refusal (no traceback, no argv run)."""
+    from sessions_role import TABLE_UNREADABLE  # loaded only on this path: sessions_role pulls in the role stack
+    return Refusal(TABLE_UNREADABLE.format(path=harness_table.TABLE_FILE, reason=damaged.reason))

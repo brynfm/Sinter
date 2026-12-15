@@ -24,6 +24,7 @@ from helpers import NOW, SID_A, SID_B, alive, jsonl, me, project, put_file, titl
 from sessions_agreement import _script_path
 from sessions_base import RecordsUnavailable, Refusal
 from sessions_harness import Item
+from sessions_role import TABLE_UNREADABLE
 
 SESSION_ID = '0f8fad5b-d9cb-469f-a165-70867728950e'
 BACKSLASH = chr(92)
@@ -562,6 +563,29 @@ def test_session_word_never_takes_a_name_an_outside_row_id_starts_with(tmp_path)
     word = sessions_harness.session_word(name, CLOSED, directory, files)
     assert (word, sessions.resolve_session(directory, word, files=files).session_id) == (CLOSED[:8], CLOSED)
 
+
+
+def test_resume_refuses_in_one_line_when_the_table_is_damaged(tmp_path, monkeypatch, capsys):
+    setting(tmp_path)
+    path = tmp_path / 'broken.json'
+    path.write_text('{"schema_version": 1, "harnesses": ', encoding='utf-8')
+    monkeypatch.setattr(harness_table, 'TABLE_FILE', path)
+    with pytest.raises(harness_table.HarnessTableError) as damaged:
+        harness_table.names()
+    for as_json in (False, True):
+        with pytest.raises(Refusal) as refused:
+            sessions_harness.run_resume(tmp_path, env_of(tmp_path), NOW, 'weapons', as_json, 'posix', state_of=alive)
+        assert str(refused.value) == TABLE_UNREADABLE.format(path=path, reason=damaged.value.reason)
+    assert capsys.readouterr().out == ''
+
+
+def test_resume_refuses_in_one_line_a_line_render_cannot_write(tmp_path, monkeypatch, capsys):
+    setting(tmp_path)
+    put_file(tmp_path, LOST, 'Closed.', name='lost')  # transcript gone: a recover line with the script path
+    monkeypatch.setattr(sessions_harness, '_script_path', lambda root: 'C:/a"b/sessions.py')
+    with pytest.raises(Refusal) as refused:
+        sessions_harness.run_resume(tmp_path, env_of(tmp_path), NOW, 'lost', False, 'posix', state_of=alive)
+    assert '\n' not in str(refused.value) and capsys.readouterr().out == ''
 
 def test_modules_import_in_either_order():
     skill = str(Path(sessions_harness.__file__).resolve().parent)

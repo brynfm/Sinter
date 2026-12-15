@@ -14,6 +14,7 @@ import sessions_restore
 import sessions_routes
 import sessions_store as store
 from helpers import NOW as RESTORE_NOW, SID_A, SID_B, SID_C, alive, jsonl, project, title, write_transcript
+from sessions_role import TABLE_UNREADABLE
 
 CLOSED_NOW = datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)
 GOLDEN_CLOSED = ('Closed here in the last 30 days (3):\n'
@@ -109,6 +110,30 @@ def test_closed_marks_an_unusable_id(claude, app):
     assert f'    resume: claude --resume {SID_A}  (run in src)' in text  # the rest still listed
 
 
+
+def broken_table(monkeypatch, folder):
+    """harnesses.json cut short: the one-line refusal it must give."""
+    path = folder / 'broken.json'
+    path.write_text('{"schema_version": 1, "harnesses": ', encoding='utf-8')
+    monkeypatch.setattr(harness_table, 'TABLE_FILE', path)
+    with pytest.raises(harness_table.HarnessTableError) as damaged:
+        harness_table.names()
+    return TABLE_UNREADABLE.format(path=path, reason=damaged.value.reason)
+
+
+def test_closed_refuses_in_one_line_when_the_table_is_damaged(claude, app, monkeypatch, tmp_path):
+    expected = broken_table(monkeypatch, tmp_path)
+    with pytest.raises(sessions.Refusal) as refused:
+        closed_fixture(claude, app)
+    assert str(refused.value) == expected and '\n' not in expected
+
+
+def test_closed_never_reads_a_line_render_refuses_as_an_unusable_id(claude, app, monkeypatch):
+    recording(monkeypatch, extra=('--x"y',))  # a table flag render refuses: the table's fault, not the id's
+    with pytest.raises(sessions.Refusal) as refused:
+        closed_fixture(claude, app)
+    assert 'id not usable' not in str(refused.value) and '\n' not in str(refused.value)
+
 # -- restore's console route -----------------------------------------------------------------------------------------
 
 @pytest.fixture
@@ -192,3 +217,14 @@ def test_restore_skips_an_unusable_id_and_opens_the_rest(here, capsys):
     assert [seen for seen in calls.seen if seen[0] == 'resume'] == [('resume', ['claude', '--resume', SID_B])]
     assert capsys.readouterr().out == (LINK_GONE + f'guns ({upper[:8]}) did not open: id not usable\n'
                                        'opened 73239255 in a terminal\n')
+
+
+def test_restore_refuses_in_one_line_when_the_table_is_damaged(here, capsys, monkeypatch):
+    root, folder = here
+    put_list(folder, LIST)
+    expected = broken_table(monkeypatch, root)
+    calls = Calls()
+    with pytest.raises(sessions.Refusal) as refused:
+        restore(root, calls)
+    assert str(refused.value) == expected
+    assert [seen for seen in calls.seen if seen[0] == 'resume'] == []  # nothing opened

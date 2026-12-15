@@ -12,10 +12,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import harness_table
-from sessions_base import read_title, record_state, State, SESSION_ID, SID_SHAPE
+from sessions_base import read_title, record_state, Refusal, State, SESSION_ID, SID_SHAPE
 from sessions_directory import find_caller
 from sessions_files import load_session_files, project_root
-from sessions_harness import default_shell, Item, render
+from sessions_harness import default_shell, Item, render, table_refusal, UNWRITABLE_LINE
 
 CLOSED_DAYS = 30  # fixed window, no flag
 CWD_READ_BYTES = 262_144  # the first user line carries "cwd"; a line can be huge (pasted content), so bound the scan
@@ -134,15 +134,21 @@ def closed_sessions(claude_root: Path, project: Path, skip_ids: frozenset[str], 
 
 
 def _resume_line(session_id: str) -> str | None:
-    """The table's Claude resume line for `session_id` (spec D4); None when the table refuses the id. No fallback."""
+    """The table's Claude resume line for `session_id` (spec D4); None when the table refuses the id. No fallback.
+    A damaged table, or a line render refuses (the table's items: the id passed the table's pattern): Refusal."""
     try:
         argv = harness_table.resume_argv('claude', session_id)
-        if argv is None:
-            return None
-        items = [Item(argv[0], 'command')] + [Item(text, 'id' if text == session_id else 'flag') for text in argv[1:]]
-        return render(items, default_shell())
     except ValueError:
         return None
+    except harness_table.HarnessTableError as damaged:
+        raise table_refusal(damaged) from None
+    if argv is None:
+        return None
+    items = [Item(argv[0], 'command')] + [Item(text, 'id' if text == session_id else 'flag') for text in argv[1:]]
+    try:
+        return render(items, default_shell())
+    except ValueError as refused:
+        raise Refusal(UNWRITABLE_LINE.format(reason=refused)) from None
 
 
 def format_closed(project: Path, sessions: list[ClosedSession], running_known: bool) -> str:
