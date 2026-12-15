@@ -55,20 +55,31 @@ def run_tick(root: Path, env: Mapping[str, str], now: datetime, pane: bool = Fal
     """`tick --json`: one JSON line. `roll` only in the coordinator's own session of an autonomous project (the mod's
     rule); `board` always; `advance` (the day open, not paused: routinedone.ts planOpen), `here` (the line) and with
     --pane `pane` (`here --json`) only when the board names the caller the coordinator. A part is {exit 0, data} or
-    {exit, error}; a missing key was not run. The board is read after the roll and before advance, as before."""
+    {exit, error}; a missing key was not run. The board is read after the roll and before advance, as before.
+    A saved answer the mod must act on ends the run early, so no later part pushes it past the mod's limit (review
+    cut 1 F1): a roll that rolled -> the board alone after it (its write brings the next tick, which advances); an
+    advance that acted (_acted) -> no `here`, `pane` (the mod runs its own `here`)."""
     answer: dict[str, dict] = {}
     if _rolls(root, env, state_of):
         answer['roll'] = _part(lambda: day_roll_json(root, env, now, state_of))
     answer['board'] = _part(lambda: board_json(root, env, now, state_of))
     board = answer['board'].get('data')
-    if board is not None and board['caller']['isCoordinator']:
+    rolled = (answer.get('roll', {}).get('data') or {}).get('rolled') is True
+    if board is not None and board['caller']['isCoordinator'] and not rolled:
         if _plan_open(board.get('day'), now):
             answer['advance'] = _part(lambda: advance_json(root, env, now, state_of))
-        answer['here'] = _part(lambda: here_line(root, env, now, state_of))
-        if pane:
-            answer['pane'] = _part(lambda: here_json(root, env, now, state_of))
+        if not _acted(answer.get('advance')):
+            answer['here'] = _part(lambda: here_line(root, env, now, state_of))
+            if pane:
+                answer['pane'] = _part(lambda: here_json(root, env, now, state_of))
     print(json.dumps(answer))
     return 0
+
+
+def _acted(part: dict | None) -> bool:
+    """An advance answer the mod acts on (routinedone.ts advanceSent): sends to deliver, releases or lapses to note."""
+    data = (part or {}).get('data') or {}
+    return any(data.get(key) for key in ('sends', 'released', 'lapsed'))
 
 
 def _rolls(root: Path, env: Mapping[str, str], state_of: Callable[[int, int | None], State]) -> bool:

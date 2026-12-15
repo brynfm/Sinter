@@ -8,6 +8,7 @@ import pytest
 
 import sessions
 import sessions_day
+import sessions_files
 import sessions_store as store
 from helpers import (SID_A, SID_B, SID_C, START, alive, cli, coordinated, coordinator_file, crew, me, project,
                      put_file)
@@ -65,18 +66,18 @@ def printed(capsys, run, *args, **options):
     return capsys.readouterr().out
 
 
-def separately(root, capsys, env, now, pane):
-    """The four commands the mod ran before, in its order, each as its command prints it."""
-    answers = {
-        'roll': json.loads(printed(capsys, sessions.run_day_roll, root, env, now, as_json=True, state_of=alive)),
-        'board': json.loads(printed(capsys, sessions.run_board, root, env, now, as_json=True, state_of=alive)),
-        'advance': json.loads(printed(capsys, sessions.run_advance, root, env, now, as_json=True, state_of=alive)),
-        'here': printed(capsys, sessions.run_here, root, env, now, state_of=alive).rstrip('\n'),
+def separately(root, capsys, env, now, parts):
+    """The commands the mod ran before for `parts`, in its order, each as its command prints it."""
+    commands = {
+        'roll': lambda: json.loads(printed(capsys, sessions.run_day_roll, root, env, now, as_json=True,
+                                           state_of=alive)),
+        'board': lambda: json.loads(printed(capsys, sessions.run_board, root, env, now, as_json=True, state_of=alive)),
+        'advance': lambda: json.loads(printed(capsys, sessions.run_advance, root, env, now, as_json=True,
+                                              state_of=alive)),
+        'here': lambda: printed(capsys, sessions.run_here, root, env, now, state_of=alive).rstrip('\n'),
+        'pane': lambda: json.loads(printed(capsys, sessions.run_here, root, env, now, as_json=True, state_of=alive)),
     }
-    if pane:
-        answers['pane'] = json.loads(printed(capsys, sessions.run_here, root, env, now, as_json=True,
-                                             state_of=alive))
-    return answers
+    return {part: commands[part]() for part in PARTS if part in parts}
 
 
 def same_root(value, root, other):
@@ -89,19 +90,24 @@ def test_each_part_is_what_its_own_command_prints_on_the_same_project(tmp_path, 
     alone, together = tmp_path / 'alone', tmp_path / 'together'
     for root in (alone, together):
         setting(root)
-    expected = separately(alone, capsys, coordinator(alone), ROLL, pane)
-    got = tick(together, capsys, pane=pane)
-    assert set(got) == set(expected)
-    assert expected['roll']['rolled'] is True  # the roll's write came before the board and advance
-    for part, data in expected.items():
-        assert got[part] == {'exit': 0, 'data': same_root(data, together, alone)}, part
+    # A tick that rolled runs the board alone after it (F1); the next runs every part.
+    every = PARTS if pane else tuple(part for part in PARTS if part != 'pane')
+    for now, parts in ((ROLL, ('roll', 'board')), (ROLL + timedelta(seconds=30), every)):
+        expected = separately(alone, capsys, coordinator(alone), now, parts)
+        got = tick(together, capsys, now=now, pane=pane)
+        assert set(got) == set(expected) == set(parts)
+        assert expected['roll']['rolled'] is (now == ROLL)  # the roll's write came before the board
+        for part, data in expected.items():
+            assert got[part] == {'exit': 0, 'data': same_root(data, together, alone)}, part
 
 
-def test_the_board_follows_the_roll_and_the_line_follows_advance(tmp_path, capsys):
+def test_the_board_follows_the_roll_and_the_next_ticks_line_follows_advance(tmp_path, capsys):
     setting(tmp_path)
     got = tick(tmp_path, capsys)
     assert got['board']['data']['day']['open'] is True and got['board']['data']['day']['since'] == got['roll']['data']['day']
-    assert got['here']['data'].startswith('coordinator') and 'no day open' not in got['here']['data']
+    later = tick(tmp_path, capsys, now=ROLL + timedelta(seconds=30))  # a tick that rolled reads no line (F1)
+    assert list(later) == ['roll', 'board', 'advance', 'here']
+    assert later['here']['data'].startswith('coordinator') and 'no day open' not in later['here']['data']
 
 
 def test_an_attended_project_rolls_nothing_and_a_closed_day_advances_nothing(tmp_path, capsys):
@@ -137,13 +143,14 @@ def test_a_session_not_the_coordinator_gets_the_board_alone_and_no_refusal(tmp_p
 @pytest.mark.parametrize('part, function', [('roll', 'day_roll_json'), ('advance', 'advance_json'),
                                             ('here', 'here_line'), ('pane', 'here_json')])
 def test_a_failed_part_stands_beside_the_others_answers(tmp_path, capsys, monkeypatch, part, function):
-    setting(tmp_path, close=False)  # yesterday's day still open: advance runs even with the roll refused
+    setting(tmp_path, close=False)
+    tick(tmp_path, capsys)  # the day rolled: that tick runs the board alone after it (F1)
 
     def refuse(*_args, **_options):
         raise sessions.Refusal(f'{part} refused')
 
     monkeypatch.setattr(tick_module(), function, refuse)
-    got = tick(tmp_path, capsys, pane=True)
+    got = tick(tmp_path, capsys, now=ROLL + timedelta(seconds=30), pane=True)
     assert got[part] == {'exit': 2, 'error': f'{part} refused'}
     assert [name for name in PARTS if name != part and got[name]['exit'] != 0] == []
     assert set(got) == set(PARTS)
@@ -167,28 +174,76 @@ def test_an_unexpected_failure_is_that_parts_alone(tmp_path, capsys, monkeypatch
     def broken(*_args, **_options):
         raise KeyError('day')
 
+    tick(tmp_path, capsys)  # the day rolled: that tick reads no line (F1)
     monkeypatch.setattr(tick_module(), 'here_line', broken)
-    got = tick(tmp_path, capsys)
+    got = tick(tmp_path, capsys, now=ROLL + timedelta(seconds=30))
     assert got['here'] == {'exit': 1, 'error': "KeyError: 'day'"}
     assert got['advance']['exit'] == 0
 
 
 def test_each_part_keeps_its_own_transaction(tmp_path, capsys, monkeypatch):
-    # A part that fails after its write rolls back alone: the roll before it stays saved.
+    # A part that fails after its write rolls back alone: the roll before it stays saved. The board: the one part
+    # after a roll that rolled (F1); it claims the project as a writing command does (sessions_directory._caller).
     setting(tmp_path)
-    real = sessions.advance_json
+    real = sessions.board_json
 
     def written_then_broken(root, env, now, state_of):
         real(root, env, now, state_of)
+        sessions_files._claim(project(root))
         with sessions._writing(project(root)) as conn:
             store.set_setting(conn, 'mode', 'attended')
         raise RuntimeError('after the write')
 
-    monkeypatch.setattr(tick_module(), 'advance_json', written_then_broken)
+    monkeypatch.setattr(tick_module(), 'board_json', written_then_broken)
     got = tick(tmp_path, capsys)
-    assert got['advance']['exit'] == 1 and got['roll']['data']['rolled'] is True
+    assert got['board']['exit'] == 1 and got['roll']['data']['rolled'] is True
     assert sessions.read_mode(project(tmp_path)) == 'autonomous'  # the failed part's write rolled back
     assert sessions.load_coordinator(project(tmp_path)).day.id == got['roll']['data']['day']  # the roll's kept
+
+
+def test_a_tick_that_rolled_runs_the_board_alone_after_it(tmp_path, capsys):
+    # Review cut 1 F1: a later part passing the mod's limit lost the roll's answer, its wake with it, for the day.
+    # The roll's own database write brings the next tick soon; that one advances and reads the line.
+    setting(tmp_path)
+    got = tick(tmp_path, capsys, pane=True)
+    assert set(got) == {'roll', 'board'} and got['roll']['data']['rolled'] is True
+    assert got['board']['data']['day']['since'] == got['roll']['data']['day']  # the board follows the roll
+    later = tick(tmp_path, capsys, now=ROLL + timedelta(seconds=30), pane=True)
+    assert later['roll']['data']['rolled'] is False and 'advance' in later
+
+
+def acting_advance(monkeypatch, **lists):
+    """advance_json answering `lists` (each key one entry the mod acts on or reads), the rest empty."""
+    entry = {'sessionId': SID_A, 'name': 'guns', 'address': None, 'text': 'Cleared.'}
+    answer = {'released': [], 'sends': [], 'needs': [], 'cleared': [],
+              **{key: [entry] for key, on in lists.items() if on}}
+    monkeypatch.setattr(tick_module(), 'advance_json', lambda *_args, **_options: answer)
+
+
+@pytest.mark.parametrize('acted', ['sends', 'released', 'lapsed'])
+def test_an_advance_that_acted_leaves_the_line_out(tmp_path, capsys, monkeypatch, acted):
+    # Review cut 1 F1: its grants saved, its answer must reach the mod at once (advanceSent sends them; nothing
+    # resends a granted item); the mod's own `here` run draws the line.
+    setting(tmp_path, mode=None, close=False)
+    acting_advance(monkeypatch, **{acted: True})
+    got = tick(tmp_path, capsys, now=YESTERDAY + timedelta(hours=1), pane=True)
+    assert set(got) == {'board', 'advance'} and got['advance']['data'][acted]
+
+
+def test_an_advance_that_only_reads_keeps_the_line(tmp_path, capsys, monkeypatch):
+    setting(tmp_path, mode=None, close=False)
+    acting_advance(monkeypatch, needs=True, cleared=True)
+    got = tick(tmp_path, capsys, now=YESTERDAY + timedelta(hours=1), pane=True)
+    assert set(got) == {'board', 'advance', 'here', 'pane'}
+
+
+def test_a_real_release_leaves_the_line_out_and_stays_saved(tmp_path, capsys):
+    setting(tmp_path, mode=None, close=False)
+    with sessions._writing(project(tmp_path)) as conn:
+        store.close_job(conn, 1, 'done', '2026-10-06T06:30:00Z', 'command')
+    got = tick(tmp_path, capsys, now=YESTERDAY + timedelta(hours=1), pane=True)
+    assert [r['name'] for r in got['advance']['data']['released']] == ['guns'] and set(got) == {'board', 'advance'}
+    assert [g.name for g in sessions.load_coordinator(project(tmp_path)).grants] == ['ships']
 
 
 def test_a_second_tick_with_nothing_changed_writes_nothing(tmp_path, capsys):
