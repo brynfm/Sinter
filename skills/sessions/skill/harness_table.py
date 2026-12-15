@@ -123,7 +123,8 @@ def can(name: str, capability: str) -> bool:
 def resume_argv(name: str, harness_session_id: str) -> list[str] | None:
     """The command line resuming `harness_session_id`, a new list; None when the harness cannot resume by id. The id
     must fullmatch the harness's id_pattern and SAFE_ID_FORM (no leading `-`, no shell characters), else ValueError.
-    Unknown name -> KeyError (from `get`). The only place an id enters a command line."""
+    Unknown name -> KeyError (from `get`). New code builds resume command lines here; sessions_launch,
+    sessions_restore and sessions_closed still build their own Claude resume lines (audit those apart)."""
     resume = get(name).resume
     if not resume.by_id:
         return None
