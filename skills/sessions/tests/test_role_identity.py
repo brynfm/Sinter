@@ -475,6 +475,32 @@ def test_project_db_from_worktree_points_at_main_tree(tmp_path, privacy_git):
     assert identity.project_db(tmp_path / 'plain') is None
 
 
+def test_project_db_from_worktree_of_a_non_ascii_main_tree(tmp_path, privacy_git):
+    """F-I1: git prints the common dir of a linked worktree absolute, in UTF-8 (`Jørg` profile folder); read in the
+    locale's code page it named a folder that does not exist and every fence allowed."""
+    main = tmp_path / 'J\u00f8rg' / 'main'
+    main.mkdir(parents=True)
+    _git('init', '-q', '-b', 'main', cwd=main)
+    _git('commit', '-q', '--allow-empty', '-m', 'first', cwd=main)
+    _git('worktree', 'add', '-q', str(tmp_path / 'tree'), '-b', 'side', cwd=main)
+    assert identity.project_db(tmp_path / 'tree') == (main / identity.PROJECT_DB).resolve()
+
+
+def test_project_db_raises_when_git_output_is_not_utf8(tmp_path, monkeypatch):
+    """F-I1: output that is not UTF-8 is no path: ProjectUnknown (a fence refuses), never a guessed folder. The fake
+    decodes as subprocess would: the asked encoding, else the locale's."""
+    import locale
+
+    def run(command, **kwargs):
+        codec = kwargs.get('encoding') or locale.getpreferredencoding(False)
+        out = b'C:/J\xf8rg/main/.git\n'  # Latin-1: never valid UTF-8
+        return subprocess.CompletedProcess(command, 0, out.decode(codec) if kwargs.get('text') or
+                                           kwargs.get('encoding') else out, '')
+    monkeypatch.setattr(identity.subprocess, 'run', run)
+    with pytest.raises(identity.ProjectUnknown):
+        identity.project_db(tmp_path)
+
+
 @pytest.mark.parametrize('case', ['times out', 'missing', 'refuses the repo', 'says nothing'])
 def test_project_db_raises_when_git_cannot_tell(tmp_path, monkeypatch, case):
     # T2-M4: a failed git is no "not a repo": the fence must refuse on it, never read it as "no db, allow"

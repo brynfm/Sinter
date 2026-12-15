@@ -383,3 +383,20 @@ def test_push_from_worktree_reads_main_tree_db(tmp_path, monkeypatch, privacy_gi
     assert held(main) in capsys.readouterr().err
     assert role_fence.push_gate(tree, {identity.SESSION_ENV: SID_A}) == 0
     assert not (tree / '.claude').exists()
+
+
+def test_push_from_worktree_of_a_non_ascii_main_tree_is_fenced(tmp_path, monkeypatch, privacy_git, capsys):
+    """F-I1: the main tree under a non-ASCII folder (`Jørg`): a push from its linked worktree reads that main tree's
+    db (git's UTF-8 output read as UTF-8), so a non-holder is refused; before, the db was missed and the push allowed."""
+    main = project(tmp_path / 'Jørg')
+    assert git(main, 'init', '-q', '-b', 'main').returncode == 0
+    assert git(main, 'commit', '-q', '--allow-empty', '-m', 'start').returncode == 0
+    excluded(main)
+    seated(main)
+    tree = tmp_path / 'tree'
+    assert git(main, 'worktree', 'add', '-q', '-b', 'side', str(tree)).returncode == 0
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: CLAUDE_WALK)
+    monkeypatch.setattr(identity, 'open_console', never_opened)
+    assert role_fence.push_gate(tree, {identity.SESSION_ENV: SID_B}) == 1
+    assert held(main) in capsys.readouterr().err
+    assert role_fence.push_gate(tree, {identity.SESSION_ENV: SID_A}) == 0

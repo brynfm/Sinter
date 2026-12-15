@@ -565,12 +565,16 @@ def open_console() -> Console | None:
 def project_db(cwd: Path, timeout_s: float = 5.0) -> Path | None:
     """The main tree's sessions.db for `cwd` (a worktree too): `git rev-parse --git-common-dir` -> its parent ->
     .claude/session-roles/sessions.db. Not checked to exist. None = git says cwd is in no repo (no db: a fence
-    allows). Raises ProjectUnknown when git fails, times out, is missing, refuses the repo or prints nothing
-    (T2-M4): a fence refuses on it, never reads it as None."""
+    allows). Raises ProjectUnknown when git fails, times out, is missing, refuses the repo, prints nothing or prints
+    what is not UTF-8 (T2-M4, F-I1): a fence refuses on it, never reads it as None. git prints paths in UTF-8 (Git
+    for Windows too): the locale's code page garbled a non-ASCII main tree's path into a folder that does not exist."""
     try:
-        ran = subprocess.run(['git', 'rev-parse', '--git-common-dir'], cwd=cwd, capture_output=True, text=True,
-                             timeout=timeout_s, stdin=subprocess.DEVNULL, env={**os.environ, 'LC_ALL': 'C'},
+        ran = subprocess.run(['git', 'rev-parse', '--git-common-dir'], cwd=cwd, capture_output=True,
+                             encoding='utf-8', errors='strict', timeout=timeout_s, stdin=subprocess.DEVNULL,
+                             env={**os.environ, 'LC_ALL': 'C'},
                              creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
+    except UnicodeDecodeError as error:  # the bytes only: never echoed (a path)
+        raise ProjectUnknown('git: output is not UTF-8') from error
     except (OSError, subprocess.SubprocessError) as error:
         raise ProjectUnknown(f'git: {error}') from error
     found = ran.stdout.strip()

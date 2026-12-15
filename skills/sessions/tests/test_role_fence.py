@@ -71,6 +71,33 @@ def test_bound_project_role_check_applies_when_git_cannot_name_the_project(tmp_p
     assert [row[0] for row in log_rows(found) if row[0].startswith('power')] == ['power allowed', 'power refused']
 
 
+WORKTREE_CASES = {'git silent, .git a file': ('file', True, role.NO_PROJECT),
+                  'git says no repo, .git a file': ('file', False, role.NO_PROJECT),
+                  'git silent, .git a folder': ('folder', True, None)}
+
+
+@pytest.mark.parametrize('case', list(WORKTREE_CASES))
+def test_entry_fence_in_a_worktree_refused_when_git_cannot_name_its_main_tree(tmp_path, monkeypatch, case):
+    """R1-M1: a linked worktree (`.git` a file) whose git cannot name the main tree: its own db never holds the main
+    tree's binding, so the entry fence refuses (fail closed), never reads that db as unbound. A main tree (`.git` a
+    folder) keeps T4-I1's fallback: its own db is the one holding any binding."""
+    kind, silent, expected = WORKTREE_CASES[case]
+    folder = project(tmp_path)
+    if kind == 'file':
+        (folder / '.git').write_text('gitdir: ../main/.git/worktrees/tree\n', encoding='utf-8')
+    else:
+        (folder / '.git').mkdir()
+    with _writing(folder) as conn:  # the folder's own db: no binding
+        conn.execute('INSERT INTO sessions (conversation_id, name) VALUES (?, ?)', (SID_A, 'acme-a'))
+    if silent:
+        git_silent(monkeypatch)
+    else:
+        monkeypatch.setattr(identity, 'project_db', lambda folder, timeout_s=5.0: None)
+    for power in ('grant', 'queue'):
+        assert role.power_refusal(folder, power, {identity.SESSION_ENV: SID_A}, entry=True) == expected, power
+    assert log_rows(folder) == []
+
+
 ENTRY = {'grant': lambda root, env: sessions.run_grant(root, env, ROLL, 'guns', 1, 'x', state_of=alive),
          'day': lambda root, env: sessions.run_day(root, env, ROLL, 'open', unlimited=True, state_of=alive),
          'day roll': lambda root, env: sessions.run_day_roll(root, env, ROLL, as_json=True, state_of=alive),

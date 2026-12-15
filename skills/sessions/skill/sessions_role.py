@@ -111,15 +111,22 @@ def main_tree(folder: Path) -> Path | None:
     return identity.project_main(db) if isinstance(db, Path) else None
 
 
+def linked_worktree(folder: Path) -> bool:
+    """`folder` is a linked worktree (or a separate git dir): `.git` a file naming the git dir elsewhere."""
+    return (folder / '.git').is_file()
+
+
 def power_refusal(project: Path, power: str, env: Mapping[str, str], fence: str | None = None,
                   entry: bool = False) -> str | None:
     """`role_check` for this process's caller in `project`'s main tree; when bound logs 'power allowed' / 'power
     refused' and refreshes a Claude member's process (spec D1). git cannot name the main tree -> refused; an `entry`
-    fence (grant, queue, day) reads `project`'s own db instead: no binding there -> no-op (T4-I1)."""
+    fence (grant, queue, day) reads `project`'s own db instead: no binding there -> no-op (T4-I1). Never in a linked
+    worktree (R1-M1): its own db never holds the main tree's binding, so git silent there, or saying 'no repo', is
+    refused."""
     role = role_of(power)
     fence = fence if fence is not None else (env.get(FENCE_ENV) or None)
     main = main_tree(project)
-    if main is None and not entry:
+    if main is None and not entry or main in (None, project) and linked_worktree(project):
         return NO_PROJECT
     project = main if main is not None else project
     if not (project / DATABASE).is_file():
