@@ -543,6 +543,10 @@ VFX: closed, 1 held
  "outsideMore": 0,
  "pi": null,
  "piSessions": [],
+ "pids": [
+  100,
+  103
+ ],
  "planNotRunning": [],
  "project": "<root>\\work\\Acme",
  "projectMode": {

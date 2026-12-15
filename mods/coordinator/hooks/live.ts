@@ -4,6 +4,7 @@
 import type { EngineInterface } from 'claude-code'
 import type { Desk, Running } from './agents.ts'
 import type { BoardFableGuard as FableGuard, BoardJob, Here, RequestResult } from './board.ts'
+import type { Stamps } from './changes.ts'
 import type { DayRoll, Memory } from './decide.ts'
 import type { Held, Told } from './fable.ts'
 import type { Platform, Program } from './toast.ts'
@@ -56,7 +57,8 @@ export const live = {
   dueAt: null as number | null, // when `timer` fires
   pokedDuringTick: false,
   beating: false,
-  signature: null as string | null, // the session files' names, times and sizes at the last beat
+  stamps: null as Stamps | null, // the beat's last listing taken in (changes.ts); null: none yet
+  pids: null as number[] | null, // the last board's `pids`; null: none given (older sessions.py), every file counts
   saidHeadless: false,
   budgetAt: null as number | null, // the newest usage reading sessions.py's budget ledger holds
   fableReadAt: null as number | null, // the last `usage --fable` start
@@ -78,6 +80,9 @@ export const live = {
   requestsRetryAt: 0,
   statusLineRunning: false,
   statusLineAgain: false, // asked for while a run was under way: one more run after it
+  lineReads: 0, // line readings begun (a `here` run, a tick): each one's number orders it
+  lineDrawn: 0, // the number of the reading the line last drew: an older one never draws over it
+  tickMissing: false, // the installed sessions.py has no `tick`: this load runs the separate commands
   asked: null as string | null, // the question this mod last made the stuck line, for `asked --answered`
   typedAt: null as number | null, // j377 R1: the user's last typed prompt here (typedByPerson), the dialog check's --typed-at
   askQueue: [] as string[][], // `asked` runs waiting, in order: a clear never overtakes its set
@@ -96,6 +101,8 @@ export const live = {
   paneOption: true, // the `pane` option: open the session pane by itself in VS Code
   paneOpened: false, // checked once this session whether it opens by itself (the store says per conversation)
   paneTimer: false, // a two-minute read is waiting
+  paneReadAt: null as number | null, // when the pane's last own read began: the timed read comes by 5 min after it
+  paneStamps: null as Stamps | null, // listed as that read began (changes.ts); null: none, unlistable, or it failed
   screenShare: null as boolean | null, // D-F5: the switch at the last read; null: none yet
   screenSharePolled: false, // a look at the switch is armed
   screenShareArmedAt: 0, // when it was armed

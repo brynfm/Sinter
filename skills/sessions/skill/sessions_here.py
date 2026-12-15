@@ -34,20 +34,39 @@ def run_here(root: Path, env: Mapping[str, str], now: datetime,
     nothing outside a set-up project or for a caller it cannot place: never a refusal, and writes nothing. --json
     (j116): the line and this session's part of the board, for the mod's pane beside the chat; `null` where the
     line is nothing."""
-    try:
-        caller = _session_caller(root, env, writes=False)
-    except Refusal:
-        if as_json:
-            print('null')
+    if as_json:
+        print(json.dumps(here_json(root, env, now, state_of)))
         return 0
+    line = here_line(root, env, now, state_of)
+    if line is not None:
+        print(line)
+    return 0
+
+
+def _here_caller(root: Path, env: Mapping[str, str]) -> Caller | None:
+    try:
+        return _session_caller(root, env, writes=False)
+    except Refusal:
+        return None  # outside a set-up project, or a caller it cannot place: nothing to say
+
+
+def here_line(root: Path, env: Mapping[str, str], now: datetime,
+              state_of: Callable[[int, int | None], State] = process_state) -> str | None:
+    """`here`'s line, as data (tick's line too); None where `here` prints nothing."""
+    caller = _here_caller(root, env)
+    return None if caller is None else _here_text(root, env, now, state_of, caller, load_session_files(caller.root))
+
+
+def here_json(root: Path, env: Mapping[str, str], now: datetime,
+              state_of: Callable[[int, int | None], State] = process_state) -> dict | None:
+    """`here --json`'s answer, as data (tick's pane part too)."""
+    caller = _here_caller(root, env)
+    if caller is None:
+        return None
     files = load_session_files(caller.root)
     line = _here_text(root, env, now, state_of, caller, files)
-    if not as_json:
-        print(line)
-        return 0
     directory = build_directory(root, env, now, state_of, caller=caller)
-    print(json.dumps(_here_data(board_data(root, caller, directory, files, now, state_of, env), line)))
-    return 0
+    return _here_data(board_data(root, caller, directory, files, now, state_of, env), line)
 
 
 def _here_text(root: Path, env: Mapping[str, str], now: datetime, state_of: Callable[[int, int | None], State],

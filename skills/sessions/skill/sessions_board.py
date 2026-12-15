@@ -467,6 +467,8 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                                             if _sees_outside(caller, holder) else ([], 0))
     data['spaces'] = [{'name': space.name, 'purpose': space.purpose, 'sessions': list(space.sessions),
                        'folders': list(space.folders)} for space in spaces.spaces]
+    # The mod's beat counts a change to Claude Code's `<pid>.json` only for these processes: this project's, running.
+    data['pids'] = sorted({row.record.pid for row in directory.running if row.record is not None})
     data['usage'] = project_usage(caller.root)
     data['tokens'] = _tokens_summary(root, now)
     pi = directory.pi  # j240: the Pi runs, read once for this board
@@ -665,6 +667,26 @@ def run_board(root: Path, env: Mapping[str, str], now: datetime,
     same as data for the coordinator mod (ASCII, so a piped cp1252 stdout never fails); with `--brief`, the page
     without its Jobs block (j55 D4). It clears only the asks for GitHub issues now closed (j189); any session, or a
     subagent, may run it."""
+    if as_json:
+        print(json.dumps(board_json(root, env, now, state_of)))
+        return 0
+    caller, directory, files, relayed = _board_inputs(root, env, now, state_of)
+    print(format_board(root, caller, directory, files, now, state_of, brief=brief, env=env, relayed=relayed))
+    # The text shows the newest only (M3); marked after printing, never failing it.
+    sessions_relayed.mark_shown_quietly(caller.root, _stamp(now), sessions_relayed.newest(relayed))
+    return 0
+
+
+def board_json(root: Path, env: Mapping[str, str], now: datetime,
+               state_of: Callable[[int, int | None], State] = process_state) -> dict:
+    """`board --json`'s answer, as data (tick's board part too); the relayed answers in it marked shown."""
+    caller, directory, files, relayed = _board_inputs(root, env, now, state_of)
+    data = board_data(root, caller, directory, files, now, state_of, env, relayed=relayed)
+    sessions_relayed.mark_shown_quietly(caller.root, _stamp(now), relayed)  # the rows in the data only (M2)
+    return data
+
+
+def _board_inputs(root: Path, env: Mapping[str, str], now: datetime, state_of: Callable[[int, int | None], State]):
     caller = find_caller(root, env)
     if not caller.set_up:
         raise Refusal(NOT_SET_UP)
@@ -672,14 +694,8 @@ def run_board(root: Path, env: Mapping[str, str], now: datetime,
     files = load_session_files(caller.root)
     if sessions_gh_closed.clear_closed_quietly(root, env, now, caller, files):  # j189: asks for closed issues clear
         directory, files = build_directory(root, env, now, state_of, caller=caller), load_session_files(caller.root)
-    relayed = sessions_relayed.relayed_of(caller.root, now, _names_of(directory))  # j377 G10: read once, so
-    if as_json:  # the stamp marks only the rows printed (M2)
-        print(json.dumps(board_data(root, caller, directory, files, now, state_of, env, relayed=relayed)))
-    else:
-        print(format_board(root, caller, directory, files, now, state_of, brief=brief, env=env, relayed=relayed))
-    printed = relayed if as_json else sessions_relayed.newest(relayed)  # text: the newest only (M3)
-    sessions_relayed.mark_shown_quietly(caller.root, _stamp(now), printed)  # after printing; never fails it
-    return 0
+    # j377 G10: read once, so the stamp marks only the rows shown
+    return caller, directory, files, sessions_relayed.relayed_of(caller.root, now, _names_of(directory))
 
 
 def run_close_ask(root: Path, env: Mapping[str, str], now: datetime, session: str,

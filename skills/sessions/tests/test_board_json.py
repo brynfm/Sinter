@@ -393,6 +393,15 @@ def test_an_empty_tab_never_counts_as_working(tmp_path):
     assert board_json(tmp_path)['day']['working'] == before
 
 
+def test_pids_are_this_projects_running_sessions_sorted_never_another_projects_or_a_gone_one(tmp_path):
+    # The mod's beat counts a Claude Code `<pid>.json` change only for these.
+    crew(tmp_path)
+    write_record(tmp_path, 103, SID_D, statusUpdatedAt=1791313200000)  # an empty tab: running here too
+    write_record(tmp_path, 104, '0b7c1e52-6d0a-4c1e-9f3e-2f5b8a9d4e10', cwd=str(project(tmp_path, 'Other')))
+    write_record(tmp_path, 99, '9e2b6f1a-3c4d-4e5f-8a7b-6c5d4e3f2a1b')  # its process gone
+    assert board_json(tmp_path, states={99: State.GONE})['pids'] == [100, 101, 102, 103]
+
+
 def test_a_closed_session_keeps_its_tasks_on_the_board_never_a_requests_text(tmp_path):
     # Spec §8: after a restart the board's Tasks fell from 60-80 to 13; the files still held them.
     crew(tmp_path)

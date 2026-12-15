@@ -9,10 +9,10 @@ import {
 import type { Board } from './board.ts'
 import { beatsForCoordinator } from './heartbeat.ts'
 import { live, note } from './live.ts'
-import { projectRoot, runSessions } from './run.ts'
+import { projectRoot, type Ran, runSessions } from './run.ts'
 
 // Routine Done without a coordinator turn (j549 D3, docs/2026-10-23-routine-done-design.md).
-const ADVANCE_TIMEOUT_MS = 20_000 // a run past this counts as failed and frees the lock
+export const ADVANCE_TIMEOUT_MS = 20_000 // a run past this counts as failed and frees the lock
 const DONE_SETTLE_MS = 5_000 // a Done's sender writes its status just after sending (POKE_MS): advance after that
 const DONE_HELD = 'routine Done: the mod sent the next work'
 export const DONE_CUT_SHORT = 'a Done hold ran out of time: delivered' // the dispatch went on without the hook
@@ -26,14 +26,24 @@ const HELD_DONES_STATE = { plugin: 'coordinator', key: 'heldDones' } as const
 export const planOpen = (day: Board['day'] | null, now: number) =>
   !!day?.open && !(day.pausedUntil && Date.parse(day.pausedUntil) > now)
 
+type AdvanceRead = { advance: Advance | null; why: string }
+
+// An advance run's answer (a tick's advance part too), or why there is none.
+export const advanceRead = (ran: Ran): AdvanceRead => {
+  const advance = parseAdvance(ran.exitCode, ran.stdout)
+  return { advance, why: advance ? '' : `exit ${ran.exitCode}: ${(ran.stdout + ran.stderr).trim().slice(0, 160)}` }
+}
+
+// A failed advance or one that granted: the free places may have moved (live.placeChanges).
+export const movesPlaces = (advance: Advance | null) => advance === null || advance.sends.length > 0
+
 // One `sessions.py advance --json`, given up after ADVANCE_TIMEOUT_MS (a hung run counts as failed). Null: no answer.
-function advanceOnce($: EngineInterface): Promise<{ advance: Advance | null; why: string }> {
+function advanceOnce($: EngineInterface): Promise<AdvanceRead> {
   return new Promise(resolve => {
     const timer = $.clock.after(ADVANCE_TIMEOUT_MS, () => resolve({ advance: null, why: 'timed out' }))
     runSessions($, ['advance', '--json'], ADVANCE_TIMEOUT_MS).then(ran => {
       timer.cancel()
-      const advance = parseAdvance(ran.exitCode, ran.stdout)
-      resolve({ advance, why: advance ? '' : `exit ${ran.exitCode}: ${(ran.stdout + ran.stderr).trim().slice(0, 160)}` })
+      resolve(advanceRead(ran))
     }, error => {
       timer.cancel()
       resolve({ advance: null, why: String(error).slice(0, 160) })
@@ -41,15 +51,20 @@ function advanceOnce($: EngineInterface): Promise<{ advance: Advance | null; why
   })
 }
 
-// Advance, one run at a time (a board read's and a Done's may overlap), then its grants sent as the mod's Carry on is.
+// Advance, one run at a time (a tick's and a Done's may overlap), then its grants sent as the mod's Carry on is.
 export async function advancePlan($: EngineInterface): Promise<Advance | null> {
   // Counted inside the chain: a reopen awaiting the chain sees every advance done before it (review I1).
   const run = live.advanceChain.then(() => advanceOnce($)).then(ran => {
-    if (ran.advance === null || ran.advance.sends.length > 0) live.placeChanges++
+    if (movesPlaces(ran.advance)) live.placeChanges++
     return ran
   })
   live.advanceChain = run.catch(() => {})
-  const { advance, why } = await run
+  return advanceSent($, await run)
+}
+
+// An advance's answer acted on (this file's run, a tick's part): a failure noted once per change; else the names its
+// sessions go by kept, releases and lapses noted, grants sent.
+export async function advanceSent($: EngineInterface, { advance, why }: AdvanceRead): Promise<Advance | null> {
   if (advance === null) {
     if (why !== live.advanceSaid) await note($, `advance failed (${why})`)
     live.advanceSaid = why
