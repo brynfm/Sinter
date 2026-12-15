@@ -271,6 +271,21 @@ def _checked_harness(name: str) -> None:
         raise Refusal(UNKNOWN_HARNESS.format(name=name, names=', '.join(known)))
 
 
+def _claim_gate(project: Path, role: str, env: Mapping[str, str]) -> None:
+    """Spec D5: a claim that would gain the seat needs the claimant's stored harness in the table (Refusal, nothing
+    written). The holder's own claim (kept no-op) and a non-member (the seat module refuses it) pass unchecked."""
+    walk = identity.read_walk()
+    with _reading(project) as conn:
+        if conn is None:
+            return
+        caller = identity.resolve(env, project, walk, conn)
+        mine = _member_of(conn, role, caller, joined=True)
+        found = roles.member(conn, role, mine) if mine is not None else None  # type: ignore[arg-type]
+        seat = roles.binding(conn, role)  # type: ignore[arg-type]
+    if found is not None and not (seat is not None and seat.holder == mine):
+        _checked_harness(found.harness)
+
+
 def _join_refusal(caller: Caller, harness: str | None) -> str | None:
     if caller.how == 'worker':
         return WORKER_REFUSED
@@ -406,5 +421,7 @@ def run_role(root: Path, args: argparse.Namespace, env: Mapping[str, str], now: 
         return _join(root, project, args, env, _stamp(now))
     if verb == 'claim':
         import sessions_role_seat as seat  # it imports this module
+        if not args.takeover:
+            _claim_gate(project, args.role, env)  # takeover checks its target itself
         return (seat.takeover if args.takeover else seat.claim)(root, project, args, env, _stamp(now))
     return _leave(root, project, args.role, env, _stamp(now))

@@ -11,10 +11,11 @@ import role_identity as identity
 import role_note_text as note_text
 import sessions_role as role
 import sessions_role_store as roles
-from helpers import SID_A, SID_B, project
+from helpers import SID_A, SID_B, coordinated, project
 from sessions_base import DATABASE, Refusal
 from sessions_files import _writing
-from test_role_commands import CLAUDE_WALK, SHELL_WALK, Console, check_as, log_rows, never_opened, run, seat
+from test_role_commands import CLAUDE_WALK, SHELL_WALK, Console, check_as, log_rows, move, never_opened, run, \
+    seat
 
 CLAUDE_A = {identity.SESSION_ENV: SID_A}  # sessions row 1
 CODEX_ARGS = ('join', 'coordinator', '--harness', 'codex', '--label', 'chat')
@@ -175,3 +176,43 @@ def test_takeover_refused_when_the_table_is_damaged(folder, tmp_path, monkeypatc
         run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', '2', sid=None)
     assert str(refused.value) == role.TABLE_UNREADABLE.format(reason=damaged.value.reason)
     assert holder_of(folder) == before and log_rows(folder) == logged
+
+
+def test_claim_of_a_vacant_seat_by_a_member_out_of_the_table_refused(folder, tmp_path, monkeypatch):
+    """Ruling (spec D5): the table gates gaining a seat; a claim moves the seat, so it is a gain."""
+    coordinated(tmp_path)
+    seat(folder, holder=None, member_rows=((1, 'claude'), (2, 'claude')))
+    table_without(monkeypatch, tmp_path, 'claude')
+    before, logged = holder_of(folder), log_rows(folder)
+    with pytest.raises(Refusal) as refused:
+        run(tmp_path, 'claim', 'coordinator', sid=SID_B)
+    assert str(refused.value) == role.UNKNOWN_HARNESS.format(name='claude', names='pi, antigravity, codex')
+    assert holder_of(folder) == before and log_rows(folder) == logged
+
+
+def test_holder_out_of_the_table_reclaims_and_keeps_the_seat(folder, tmp_path, monkeypatch, capsys):
+    """The holder's own claim is the kept no-op, not a gain: no table check."""
+    coordinated(tmp_path)
+    seat(folder, member_rows=((1, 'claude'), (2, 'claude')))
+    table_without(monkeypatch, tmp_path, 'claude')
+    assert run(tmp_path, 'claim', 'coordinator') == 0
+    assert 'you already hold coordinator (revision 1)' in capsys.readouterr().out
+    assert holder_of(folder).holder == '1' and holder_of(folder).revision == 1
+
+
+def test_claim_refused_when_the_table_is_damaged(folder, tmp_path, monkeypatch, capsys):
+    coordinated(tmp_path)
+    seat(folder, holder=None, member_rows=((1, 'claude'), (2, 'claude')))
+    broken_table(monkeypatch, tmp_path)
+    with pytest.raises(harness_table.HarnessTableError) as damaged:
+        harness_table.names()
+    before = holder_of(folder)
+    with pytest.raises(Refusal) as refused:
+        run(tmp_path, 'claim', 'coordinator', sid=SID_B)
+    assert str(refused.value) == role.TABLE_UNREADABLE.format(reason=damaged.value.reason)
+    assert holder_of(folder) == before
+    assert run(tmp_path, 'show', 'coordinator') == 0
+    assert capsys.readouterr().out.startswith('coordinator: vacant, revision 1')
+    move(folder, '1')
+    assert role_fence.push_refusal(folder, CLAUDE_A, CLAUDE_WALK, never_opened) is None  # the holder pushes
+    assert check_as(folder, identity.Caller('claude', 'env', (2,), True)) is not None  # a member not holding
