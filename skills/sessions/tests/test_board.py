@@ -114,7 +114,7 @@ def test_brief_leaves_out_a_count_of_nothing(tmp_path):
     assert 'Stuck work' not in text and 'Projects at risk' not in text
 
 
-HOLDING = 'guns cleared and idle 360 min, holding a place: grant guns --count 0 frees it'
+HOLDING = 'guns cleared and idle 360 min, holding a place; this frees it:\n  grant guns --count 0'
 
 
 def holding_setting(tmp_path, at_once=1, ships_next=('fit the guns',), idle_since=1791295200000, total=None,
@@ -147,7 +147,7 @@ def holds_place(tmp_path, states=None):
 
 def test_brief_flags_a_cleared_idle_session_holding_the_place_another_waits_for(tmp_path):
     holding_setting(tmp_path)
-    assert HOLDING in board(tmp_path, sid=SID_C, pid=102, brief=True).splitlines()
+    assert HOLDING in board(tmp_path, sid=SID_C, pid=102, brief=True)
     assert holds_place(tmp_path) is True
 
 
@@ -155,7 +155,7 @@ def test_a_board_read_by_the_waiting_session_flags_the_holder_too(tmp_path):
     # j191 review M4: place_holders excluded the board's reader from ready, not the coordinator, so ships's own board
     # missed that guns held the place ships waits for
     holding_setting(tmp_path)
-    assert HOLDING in board(tmp_path, sid=SID_B, pid=101, brief=True).splitlines()
+    assert HOLDING in board(tmp_path, sid=SID_B, pid=101, brief=True)
 
 
 # j89 M1: the holders' places come from the same env as the day line's (a registry named only in env).
@@ -197,7 +197,7 @@ def test_a_pending_plan_item_blocked_only_by_no_place_free_waits_for_the_place(t
     # j78 I-3: step 3's own test (`_blocker`): ships has no next jobs of its own, only a plan item with an open job.
     holding_setting(tmp_path, ships_next=(), plan=[SHIPS_ITEM])
     job_one(tmp_path)
-    assert HOLDING in board(tmp_path, sid=SID_C, pid=102, brief=True).splitlines()
+    assert HOLDING in board(tmp_path, sid=SID_C, pid=102, brief=True)
     assert holds_place(tmp_path) is True
 
 

@@ -21,11 +21,12 @@ import sessions_fold  # beside this script: an F1 close unfolds what it holds, i
 import sessions_notes_store as notes_store  # beside this script: notes move with a job; the owner's notice
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 import sessions_tagged  # beside this script: never started (ever_current), the coordinator's prefix
-from sessions_base import (CLOSED_LONG_DAYS, CURRENT_NOTE, grant_job_ids, _line, MOVE_NOTE, _named, Refusal,
-                           RETITLED, _stamp, State, TO_TRIAGE_NOTE, Who)
+from sessions_base import (CLOSED_LONG_DAYS, command_word, CURRENT_NOTE, grant_job_ids, _line, MOVE_NOTE, _named,
+                           Refusal, RETITLED, _stamp, State, TO_TRIAGE_NOTE, Who)
 from sessions_coordination import project_coordinator
 from sessions_directory import build_directory, Caller, Directory
 from sessions_files import Ask, _own_key, SessionFile, _writing
+from sessions_harness import session_word
 from sessions_project_commands import _is_coordinator
 from sessions_resolve import resolve_session
 from sessions_sender_verbs import sender_line
@@ -41,12 +42,13 @@ CLOSED_FOR = '{how}: {because}: {why}'  # an F1 close's history (with PREFIX): a
 REOPENED = 'reopened'  # an F1 undo's reopen (with PREFIX): activity, as the owner's own reopen
 FOR_OWNER_PATH = 'coordinator --for-owner'  # unfold_all's path on an F1 close: its undo folds those back
 MOVED_ORIGIN = ' (was {origin})'  # after MOVE_NOTE: a next or handover job moved becomes queued
-# spec F1's refusal, exact; the day count from CLOSED_LONG_DAYS
-CLOSED_LONG_REFUSAL = ('{name} is open or was active within {days} days: tell the owner instead: sessions.py queue '
-                       '{named} --note "<what and why>", or flag it: sessions.py job j{number} --to-triage --why '
-                       '"<line>".')
-STARTED_REFUSAL = ('j{number} {why}: only its owner acts on it: tell the owner instead: sessions.py queue {named} '
-                   '--note "<what and why>", or flag it: sessions.py job j{number} --to-triage --why "<line>".')
+# spec F1's refusals; the day count from CLOSED_LONG_DAYS. Spec G4: the name prose, each command on its own line
+TELL_OR_FLAG = ('Tell the owner instead, or flag it:\n  sessions.py queue {named} --note "<what and why>"\n'
+                '  sessions.py job j{number} --to-triage --why "<line>"')
+CLOSED_LONG_REFUSAL = '{name} is open or was active within {days} days. ' + TELL_OR_FLAG
+# a retitle's undo: the old title stays in the notice's quoted prose, never in the command (spec G4)
+UNDO_TITLE = '--for-owner --title <the old title above>'
+STARTED_REFUSAL = 'j{number} {why}: only its owner acts on it. ' + TELL_OR_FLAG
 COORDINATOR_ONLY = ("{flag} is the coordinator's: tell the job's owner instead: sessions.py queue <session> --note "
                     '"<what and why>".')
 FOR_OWNER_WITH = ('--for-owner goes with job j<id> drop|done|reopen, --title, --owner, --unfold or --refold (an '
@@ -133,10 +135,17 @@ def for_owner_refusal(directory: Directory, owner_id: str, job: sqlite3.Row, sta
     who = owner_who(directory, owner_id)
     last = None if owner_id in directory.aliases else _last_active(directory, owner_id)
     if last is None or (now.astimezone().date() - last).days <= CLOSED_LONG_DAYS:
-        return CLOSED_LONG_REFUSAL.format(name=who.name, named=_named(who), days=CLOSED_LONG_DAYS, number=job['id'])
+        return CLOSED_LONG_REFUSAL.format(name=who.name, named=_owner_word(directory, who), days=CLOSED_LONG_DAYS,
+                                          number=job['id'])
     why = (f"is at {job['stage']}" if job['stage'] != 'intake' else 'is current' if job['current']
            else 'is set aside' if job['set_aside'] else 'was current' if started else None)
-    return None if why is None else STARTED_REFUSAL.format(number=job['id'], why=why, named=_named(who))
+    return None if why is None else STARTED_REFUSAL.format(number=job['id'], why=why,
+                                                           named=_owner_word(directory, who))
+
+
+def _owner_word(directory: Directory, who: Who) -> str:
+    """The owner in a command: its bare name, else its pool-aware id key (owner_who's id-start stand-in not taken)."""
+    return session_word(directory.display.get(who.session_id), who.session_id, directory)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -326,10 +335,10 @@ def _replanned(conn: store.Connection, directory: Directory, number: int, target
         if (isinstance(item, dict) and item.get('state') in sessions_tagged.LIVE_PLAN
                 and isinstance(item.get('sessionId'), str) and isinstance(item.get('tasks'), str)
                 and stale(item['sessionId'], item['tasks'])):
-            alone(item['tasks'], f"plan item {item.get('id')}",
+            alone(item['tasks'], f"plan item {item.get('id')}",  # spec G4: a bare name, else its id key
                   lambda named, count: f"sessions.py plan drop {item.get('id')}, then sessions.py plan add "
-                                       f"{item.get('name') or item['sessionId'][:8]} --count {count} "
-                                       f'--tasks "{named}"')
+                                       f"{session_word(item.get('name'), item['sessionId'], directory)} "
+                                       f'--count {count} --tasks "{named}"')
             plan[index] = {**item, 'sessionId': target.session_id, 'name': target.name, 'state': 'pending',
                            'pid': record.pid if record is not None else None,
                            'procStart': str(record.proc_start) if record is not None and record.proc_start else None}
@@ -339,7 +348,7 @@ def _replanned(conn: store.Connection, directory: Directory, number: int, target
     for key, value in list(grants.items()):
         if isinstance(value, dict) and stale(key, str(value.get('tasks') or '')):
             name = value.get('name') or key[:8]
-            take_back = f'sessions.py grant {name} --count 0'
+            take_back = f'sessions.py grant {command_word(str(name), key)} --count 0'  # spec G4: bare, else its id
             alone(str(value.get('tasks')), f'the grant to {name}', lambda named, count: take_back)
             del grants[key]
             changed['grants'] = grants
@@ -508,7 +517,7 @@ def _for_owner(acting: _Acting, directory: Directory, change: Change, target: Wh
         if not retitle(conn, number, change.title, stamp, BY, prefix):
             return [f'j{number} is already called {change.title}: nothing changed.']
         told = acting.tell(_notice(number, title, 'retitled', change.why, f' to "{change.title}"', undo=undo,
-                                   undo_words=f'--for-owner --title "{title}"'))
+                                   undo_words=UNDO_TITLE))
         return [f'j{number} is called {change.title} (was {title}) for {owner.name}.', told]
     if change.owner is not None:
         moving = _movable(acting, target)
@@ -518,7 +527,7 @@ def _for_owner(acting: _Acting, directory: Directory, change: Change, target: Wh
         move_job(conn, number, store.party(conn, moving.session_id, moving.name), stamp, moving.name, owner.name,
                  prefix)
         told = acting.tell(_notice(number, title, 'moved', change.why, f' to {moving.name}', undo=undo,
-                                   undo_words=f'--for-owner --owner {_named(owner)}'))
+                                   undo_words=f'--for-owner --owner {_owner_word(directory, owner)}'))
         return [f'Moved j{number} from {owner.name} to {moving.name} for {owner.name}: {title}.',
                 *replanned.write(conn, stamp), told]
     if change.refold:

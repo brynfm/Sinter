@@ -4,7 +4,7 @@
     "pins": {
       "rules/testing.md": "a2cff176d7b8af7dad0624f1a0f31b102dbc7339702998da9226d3950090a5a7",
       "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
-      "rules/working-with-the-user.md": "abab959a85fd35a98c5d7f0ea275fd1779968e56c03de48d63132c625e7c2b74",
+      "rules/working-with-the-user.md": "8d3734aa933995788ddd8ebf8eddefa2b2df6bb8ffe21f1419c6081f348bea34",
       "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77"
     }
   },
@@ -730,8 +730,8 @@
       "variant": "chat/skills/testing/SKILL.md",
       "variant_of": "skills/testing/skill/SKILL.md",
       "pins": {
-        "skills/testing/skill/SKILL.md": "ed6fb81261ebc52769cae4bf864309a3b5f8f5ed94b549eaa53d8d80e434a790",
-        "skills/testing/skill/adopt.md": "6e62ec401d29d6497eb9a36a5e178898916c3190d07effd3a963f5c9985c9895"
+        "skills/testing/skill/SKILL.md": "891ed213f3dc545e5dca6b55218b62ded445d6da4ebd81a785a8821cf2ef28fc",
+        "skills/testing/skill/adopt.md": "9adf151db9468c77cf93a569ba07493c34b94b41c9dd86f441628c94a21d34ef"
       },
       "files": [
         {
@@ -755,6 +755,11 @@
           "action": "copy"
         },
         {
+          "path": "testing_due.py",
+          "source": "skills/testing/skill/testing_due.py",
+          "action": "copy"
+        },
+        {
           "path": "testing_job.py",
           "source": "skills/testing/skill/testing_job.py",
           "action": "copy"
@@ -762,6 +767,11 @@
         {
           "path": "testing_turn.py",
           "source": "skills/testing/skill/testing_turn.py",
+          "action": "copy"
+        },
+        {
+          "path": "testing_queue.py",
+          "source": "skills/testing/skill/testing_queue.py",
           "action": "copy"
         },
         {
@@ -1061,7 +1071,7 @@
       "variant_of": "rules/working-with-the-user.md",
       "pins": {
         "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
-        "rules/working-with-the-user.md": "abab959a85fd35a98c5d7f0ea275fd1779968e56c03de48d63132c625e7c2b74",
+        "rules/working-with-the-user.md": "8d3734aa933995788ddd8ebf8eddefa2b2df6bb8ffe21f1419c6081f348bea34",
         "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77",
         "rules/testing.md": "a2cff176d7b8af7dad0624f1a0f31b102dbc7339702998da9226d3950090a5a7",
         "rules/budget.md": "5a235e1db1313a8770aba82728256665f1568285e503586bbd57197d390a3445",

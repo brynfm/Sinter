@@ -1459,6 +1459,7 @@ def _is_heavy(config: Config, records: Sequence[Mapping[str, Any]], unit: str, f
 
 REVIEW_CHECKS = {'findings': testing_findings, 'done-when': testing_done_when, 'models': testing_models,
                  'escapes': testing_escapes}  # read-only
+MODULE_COMMANDS = {'sizes': testing_sizes, 'turn': testing_turn, **REVIEW_CHECKS}  # each: add_parser, command
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1485,8 +1486,7 @@ def build_parser() -> argparse.ArgumentParser:
     check = commands.add_parser('check-map', help="every file's category; exit 1 when any is unmatched")
     check.add_argument('--tracked', action='store_true', help='tracked files only (ignore untracked)')
     commands.add_parser('checked', help='record a routine check')
-    testing_sizes.add_parser(commands)
-    for module in REVIEW_CHECKS.values():
+    for module in MODULE_COMMANDS.values():
         module.add_parser(commands)
     return parser
 
@@ -1620,32 +1620,25 @@ def _run(args: argparse.Namespace) -> int:
 
 def _turn_or_holder(turn: testing_turn.Turn, config: Config, root: Path, records: Sequence[Mapping[str, Any]],
                     plan: RunPlan, report: _Report) -> str | None:
-    """A run with a heavy unit that can start takes the machine's test turn, before anything runs. None: go ahead;
-    else who holds it."""
+    """A heavy unit that can start: the machine's test turn, before anything runs. None: go ahead; else its holder."""
     heavy, expected = False, 0.0
-    for unit in plan.units:
-        if unit in plan.reused:
-            continue
+    for unit in (unit for unit in plan.units if unit not in plan.reused):
         argv, junit = _unit_command(config, unit)
         if resolve_argv(argv, os.environ, Path('junit.xml') if junit else None, root, Path('basetemp')) is None:
             continue
         heavy = heavy or _is_heavy(config, records, unit, plan.full)
-        seconds = _expected(records, unit)
-        if seconds is None:
+        if (seconds := _expected(records, unit)) is None:
             seconds = config.full.budget_minutes * 60 if unit == 'full' else config.target(unit).budget_seconds
         expected += seconds or 0.0  # unknown adds nothing: a lower bound
-    if not heavy:
-        return None
-    limit = testing_turn.wait_limit(expected)
-    holder = turn.take(os.environ, main_root(root), limit, report.note, expected)
-    if holder is not None:
-        report.note(f'test turn {testing_turn.wait_note(limit, expected)}')
-    return holder
+    return testing_turn.take_for(turn, main_root(root), expected, report.note, turn.key) if heavy else \
+        turn.drop_reservation()  # light: now, not at release
 
 
 def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
     report = _Report(args.json)
     root = repo_root(Path.cwd()) or Path.cwd()  # no git: the folder itself (full tier, no reuse)
+    keyed = not args.plan and not testing_turn.nested(os.environ)  # a nested run bypasses the queue
+    turn.key = testing_turn.worktree_key(root) if keyed else ''  # per worktree: a retry adopts its reservation
     try:
         config = load_config(root)
     except ConfigError as err:
@@ -1687,7 +1680,7 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
     if not args.plan:
         holder = _turn_or_holder(turn, config, root, records, plan, report)
         if holder is not None:
-            report.note(f'PAUSED: another test run holds the machine ({holder}): run this again when it ends')
+            report.note(testing_turn.paused_note(holder))
             if not args.no_record:
                 unit = 'full' if plan.full else next((u for u in plan.units if u not in plan.reused), plan.units[0])
                 _append_lines(folder, [_paused_line(unit, f'test turn held ({holder})')])
@@ -1750,8 +1743,8 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
         else:
             each = [_expected(records, unit) for unit in to_run if unit not in cannot]
             total = None if None in each else sum(e or 0.0 for e in each)
-        if testing_turn.held(os.environ):
-            report.say('test turn held by another run: a heavy run would wait for it')
+        for note in testing_turn.plan_notes(os.environ):
+            report.say(note)
         report.say(f'plan: nothing run or recorded; expected {_seconds_text(total).replace("?", "unknown")}')
         return report.finish(0)
 
@@ -1985,10 +1978,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _run(args)
     if args.command == 'status':
         return _status(args)
-    if args.command == 'sizes':
-        return testing_sizes.command(args)
-    if args.command in REVIEW_CHECKS:
-        return REVIEW_CHECKS[args.command].command(args)
+    if args.command in MODULE_COMMANDS:
+        return MODULE_COMMANDS[args.command].command(args)
     return _checked()
 
 

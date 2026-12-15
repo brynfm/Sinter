@@ -39,7 +39,8 @@ def branch_commit(repo, branch, path='tools/alpha.py', text='job', message='job 
 
 def land(repo, branch, sha, protected_ok=False, ok=None, runner=passing, caller=AUTHOR):
     env = {**repo.env, 'CLAUDE_CODE_SESSION_ID': caller}
-    return branch_land.land_branch(repo.main.resolve(), branch, sha, env, NOW, protected_ok, runner, ok=ok)
+    return branch_land.land_branch(repo.main.resolve(), branch, sha, env, NOW, protected_ok, runner, ok=ok,
+                                   tests='on')
 
 
 def refused(repo, branch, sha, **options):
@@ -181,7 +182,7 @@ def test_the_decided_command_refuses_an_unproven_ok(repo, monkeypatch, capsys):
 def test_the_command_takes_ok(repo, monkeypatch, capsys):
     monkeypatch.setattr(branch_land, 'run_tests', passing)
     sha = branch_commit(repo, 'j7', 'hooks/guard.py')
-    words = ['land', '--branch', 'j7', '--commit', sha, '--protected-ok', '--ok', decide(repo, sha)]
+    words = ['land', '--branch', 'j7', '--commit', sha, '--protected-ok', '--ok', decide(repo, sha), '--tests', 'on']
     assert sessions.main(words, {**repo.env, 'CLAUDE_CODE_SESSION_ID': AUTHOR}, NOW) == 0, capsys.readouterr().out
     assert 'protected paths under d' in capsys.readouterr().out
 

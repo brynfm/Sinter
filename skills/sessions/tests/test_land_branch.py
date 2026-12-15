@@ -31,7 +31,8 @@ STAMP = NOW.isoformat(timespec='seconds')
 DB_STAMP = NOW.strftime('%Y-%m-%dT%H:%M:%SZ')
 WORD = 'Zorblat'  # invented: the tmp main tree's names list
 IGNORED = ('.claude/session-roles/', '.claude/worktrees/', 'temp/')  # as a project ignores them: db, trees, outputs
-USAGE_LINE = 'sessions.py land --branch <pi/role|j<N>|worktree-agent-id> --commit <sha> [--protected-ok] [--ok d<N>]'
+USAGE_LINE = ('sessions.py land --branch <pi/role|j<N>|worktree-agent-id> --commit <sha> [--protected-ok] [--ok d<N>] '
+              '[--tests on|off]')
 PROTECTED = ('.pi/settings.json', '.agents/skills/x.md', '.gemini/settings.json', 'AGENTS.md', 'tools/AGENTS.md',
              'hooks/guard.py', 'CLAUDE.md', '.claude/settings.json', '.gitignore', '.claude/tests.json',
              'settings/shared.json', 'rules/x.md', 'mods/board/hooks/x.py', 'docs/CLAUDE.md')  # dev note 2
@@ -161,8 +162,8 @@ def never(tree, since, output, env):
     raise AssertionError('the runner ran')
 
 
-def landed(repo, sha, branch=BRANCH, protected_ok=False, runner=passing):
-    return branch_land.land_branch(repo.main.resolve(), branch, sha, repo.env, NOW, protected_ok, runner)
+def landed(repo, sha, branch=BRANCH, protected_ok=False, runner=passing, tests='on'):
+    return branch_land.land_branch(repo.main.resolve(), branch, sha, repo.env, NOW, protected_ok, runner, tests=tests)
 
 
 def refused(repo, sha, code=1, branch=BRANCH, protected_ok=False, runner=never):
@@ -964,3 +965,24 @@ def test_cli_branch_usage(repo, capsys, words):
     assert land(repo, *[sha if word == 'SHA' else word for word in words]) == 2
     assert USAGE_LINE in said(capsys)
     assert main_state(repo) == before
+
+
+# -- the test run's setting ---------------------------------------------------------------------------
+
+
+def test_a_pi_branch_runs_its_tests_by_default(repo):
+    sha = pi_commit(repo)
+    calls = []
+
+    def runner(tree, since, output, env):
+        calls.append(tree)
+        return 0, PASSED
+    lines = landed(repo, sha, runner=runner, tests=None)
+    assert len(calls) == 1 and lines[-1].endswith(f'; tests: {PASSED} (on: outside-written code)')
+
+
+def test_tests_off_skips_a_pi_branch_run(repo):
+    sha = pi_commit(repo)
+    lines = landed(repo, sha, runner=never, tests='off')
+    assert lines[-1].endswith('; tests: off at landing (push batch runs the full tier)')
+    assert stored(repo)['landed'] == [sha] and head_of(repo.main) != repo.start

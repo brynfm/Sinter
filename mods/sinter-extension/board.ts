@@ -392,6 +392,8 @@ const capWarning = (provider: unknown, usd: unknown): string =>
 const DID_NOT_START = 'did not start'
 const didNotStart = (s: object): boolean => 'opened' in s && s.opened === DID_NOT_START
 
+// A session id as a printed command's argument: bare when its characters are the id pattern's, else a placeholder.
+const commandId = (id: string): string => /^[0-9A-Za-z][0-9A-Za-z-]*$/.test(id) ? id : '<its id>'
 // A reopen click (spec D3), before `state` is asked: the session must be on the latest board as not running. j161: a
 // closed session with no work is only in closedBars (the graph's), so it is looked up there too. j433: a Claude tab of its
 // name here (`labels`) is one Claude Code restored after a VS Code restart, not started until shown: `restored`, its
@@ -406,10 +408,12 @@ const reopenAllowed = (data: DashboardData | null | undefined, id: string, label
   const entry = gone || bars.find(c => c && c.id === id)
   if (!entry) return { ok: false, why: 'That session is not on the board as closed: look again.' }
   const name = entry.name
+  // Spec G4: the command names the session by its full id (the resolver's pools are not here to shorten it safely),
+  // never by its name; the reader knows which session was clicked.
   if (gone && gone.transcriptGone)
-    return { ok: false, why: `Its conversation file is gone: sessions.py recover-prompt "${name || id.slice(0, 8)}" rebuilds a starting prompt, or forget it.` }
+    return { ok: false, why: `Its conversation file is gone: sessions.py recover-prompt ${commandId(id)} rebuilds a starting prompt, or forget it.` }
   if (gone && gone.opened === DID_NOT_START)
-    return { ok: false, why: `${name || id.slice(0, 8)} did not start: nothing to reopen; sessions.py forget "${name || id.slice(0, 8)}" clears it.` }
+    return { ok: false, why: `It did not start: nothing to reopen; sessions.py forget ${commandId(id)} clears it.` }
   // Ledger 4a M1: the mod's reopen skips it too (decide.ts runningNamed); before the tab check, whose tab is the twin's.
   const running = board && Array.isArray(board.sessions) ? board.sessions : []
   if (name && running.some(s => s && s.id !== id && s.name === name))

@@ -24,19 +24,20 @@ from sessions_worktrees import AGENT_PREFIX
 LAND_USAGE = NL.join([
     'Usage: sessions.py land --open <plan.md> <n>',
     '       sessions.py land --agents <plan.md> <n> <task id>=<agent id> ...',
-    '       sessions.py land <plan.md> <task id>',
+    '       sessions.py land <plan.md> <task id> [--tests on|off]',
     '       sessions.py land --accept <plan.md> <n>',
     '       sessions.py land --close <plan.md> <n> [--given-up <task id>]...',
     '       sessions.py land --snapshot <plan.md> <n>',
     '       sessions.py land --status',
-    '       sessions.py land --branch <pi/role|j<N>|worktree-agent-id> --commit <sha> [--protected-ok] [--ok d<N>]'])
+    '       sessions.py land --branch <pi/role|j<N>|worktree-agent-id> --commit <sha> [--protected-ok] [--ok d<N>] '
+    '[--tests on|off]'])
 MODES = ('open', 'agents', 'accept', 'close', 'snapshot', 'status')
 NUMBER = re.compile('[0-9]+')
 
 
 def add_land_parser(commands: argparse._SubParsersAction) -> None:
     """`land`'s subparser (moved out of sessions.py: past its soft size, review M12)."""
-    landing = commands.add_parser('land', help="land a batch's lanes on main one by one, tests run on each: --open, "
+    landing = commands.add_parser('land', help="land a batch's lanes on main one by one, tests per --tests: --open, "
                                                '--agents, <plan> <task>, --accept, --close; --snapshot, --status; '
                                                "--branch: a Pi session's or a worktree branch's commit")
     modes = landing.add_mutually_exclusive_group()
@@ -55,6 +56,9 @@ def add_land_parser(commands: argparse._SubParsersAction) -> None:
                          help='with --branch: protected paths allowed, after the owner said yes to each '
                               "(autonomous project: or the coordinator's recorded OK, where its decision allows)")
     landing.add_argument('--ok', help='with a worktree branch: the decided id (d<N>) the coordinator logged for it')
+    landing.add_argument('--tests', choices=('on', 'off'),
+                         help='with <plan> <task> or --branch: run the tests at landing or not (default: on for pi/ '
+                              'branches, else off: the push batch runs the full tier)')
 
 
 def run_land(folder: Path, args: argparse.Namespace, env: Mapping[str, str], now: datetime) -> int:
@@ -77,7 +81,7 @@ def run_land(folder: Path, args: argparse.Namespace, env: Mapping[str, str], now
         if mode == 'branch':
             import sessions_land_branch as branch_land  # call time: it sits above this part
             print(NL.join(branch_land.land_branch(main, args.branch, args.commit, env, now, args.protected_ok,
-                                                  ok=args.ok)))
+                                                  ok=args.ok, tests=args.tests)))
             return 0
         plan = Path(args.plan)
         plan = (plan if plan.is_absolute() else folder / plan).resolve()  # else read against cwd; printed resolved
@@ -92,7 +96,7 @@ def run_land(folder: Path, args: argparse.Namespace, env: Mapping[str, str], now
         elif mode == 'snapshot':
             print(snapshot_text(main, plan, number))
         else:
-            print(NL.join(land_lane(main, plan, args.item, env, now)))
+            print(NL.join(land_lane(main, plan, args.item, env, now, tests=args.tests)))
         return 0
     except LandError as error:
         print(str(error))
@@ -105,6 +109,8 @@ def run_land(folder: Path, args: argparse.Namespace, env: Mapping[str, str], now
 def _usage(mode: str, args: argparse.Namespace) -> int | None:
     """The batch number the words give (0 where the form has none); None = words the mode does not take."""
     pairs, given_up = list(args.pairs), list(args.given_up)
+    if args.tests is not None and mode not in ('lane', 'branch'):
+        return None
     if mode in ('status', 'branch'):
         words = args.plan is None and args.item is None and not pairs and not given_up
         return 0 if words and (mode == 'status' or (args.branch is not None and args.commit is not None)) else None

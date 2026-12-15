@@ -425,8 +425,8 @@ def test_register_names_the_sessions_space(tmp_path, capsys):
 
 
 def test_register_says_when_no_space_lists_a_renamed_session(tmp_path, capsys):
-    assert registered(tmp_path, capsys, 'rifles', [GAME])[-1] == (
-        'No space lists rifles: with the user\'s OK, sessions.py space move "rifles" <space>.')
+    assert registered(tmp_path, capsys, 'rifles', [GAME])[-2:] == [
+        'No space lists "rifles".', "With the user's OK: sessions.py space move rifles <space>"]
 
 
 def test_register_asks_for_a_name_when_the_session_has_none(tmp_path, capsys):

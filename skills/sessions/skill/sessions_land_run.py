@@ -1,8 +1,8 @@
 """`land <plan> <task>`, one lane landed (landing-gate spec G7, j208): step 1 the record and a pending landing's
 recovery; steps 2-7 main checked against the batch record, the lane's tree checked, its branch rebased onto the batch
-head, its commits checked against the lane's owned files and the project's private names; step 8 the lane's tests;
-steps 9-10 the landing written ahead, main fast-forwarded, the landing recorded. Main changes only by step 9's
-`merge --ff-only`. Part of sessions.py, one module per area (j203)."""
+head, its commits checked against the lane's owned files and the project's private names; step 8 the lane's tests
+(when on: sessions_land_tests); steps 9-10 the landing written ahead, main fast-forwarded, the landing recorded. Main
+changes only by step 9's `merge --ff-only`. Part of sessions.py, one module per area (j203)."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from sessions_external import PRIVATE_NAMES, holds_private, private_names
 from sessions_land_state import (NL, NUL, BatchRecord, LandError, Landing, Lane, _excluded, _text, common_dir,
                                  land_lock, landing_line, lane_branch, lane_tree, no_pending, on_batch_ref, run_git,
                                  snapshot, this_batch, write_record)
+from sessions_land_tests import TESTS_OFF, landing_tests_on, tests_shown
 from sessions_lanes import FileSpan, LaneRules, PlanTask, _fold, load_lane_rules
 from sessions_worktrees import AGENT_FOLDER, AGENT_PREFIX, _blocks
 
@@ -97,10 +98,11 @@ def lane_rules(main: Path) -> LaneRules:
 
 
 def land_lane(main: Path, plan: Path, task: str, env: Mapping[str, str], now: datetime,
-              runner: Runner | None = None) -> list[str]:
+              runner: Runner | None = None, *, tests: str | None = None) -> list[str]:
     """`land <plan> <task>`: the lines to print (notes, then the landing line); each refusal one LandError (exit
     table). The landing lock is held for the whole call; the landing is written ahead as the lane's pending before
-    the merge, so a run killed at any step reruns to the same line. runner None -> run_tests, looked up at call time."""
+    the merge, so a run killed at any step reruns to the same line. runner None -> run_tests, looked up at call time.
+    tests: the `--tests` word (sessions_land_tests); off -> no run, the landing's `tests` field TESTS_OFF."""
     common = common_dir(main)
     with land_lock(common, f'land {plan} {task}', now):
         record = this_batch(common, plan)
@@ -130,8 +132,11 @@ def land_lane(main: Path, plan: Path, task: str, env: Mapping[str, str], now: da
         if lane.state == 'landed' and lane.landings and _tip(main, branch) == lane.landings[-1].head:
             return [landing_line(task, lane.landings[-1])]  # a rerun, or killed after step 10's write
         prepared = prepare_lane(main, plan, record, lane, rules)
-        result = _tested(main / 'temp' / f'batch{record.number}-task-{task}-land.txt', task, branch, prepared, env,
-                         run_tests if runner is None else runner)
+        on, reason = landing_tests_on(branch, tests)
+        result = TESTS_OFF
+        if on:
+            result = tests_shown(_tested(main / 'temp' / f'batch{record.number}-task-{task}-land.txt', task, branch,
+                                   prepared, env, run_tests if runner is None else runner), tests, reason)
         check_main(main, plan, record, rules)
         if _tip(main, branch) != prepared.tip:
             raise LandError(1, LANE_CHANGED.format(task=task))

@@ -50,6 +50,7 @@ SEVERITY = {'critical': 'C', 'important': 'I', 'minor': 'M'}
 SEVERITY_LETTERS = frozenset('CIMN')
 HEADING = re.compile(r'^\s{0,3}#{1,6}\s+(.*)$')
 LEAD = re.compile(r'^\s*(?:>\s*)*(?:[-*+]\s+|\|\s*)?[*_`\[(]*')  # quote, bullet or table cell, then emphasis, code, bracket
+DETAIL = re.compile(r'^\s+[-*+]\s+[*_`]*(?:test|fix)[*_`]*\s*:', re.IGNORECASE)  # sub-bullet of a finding
 NEAR_START = 30  # an item line holding an id this early yet reading none is unread (`- Finding I1: bug`)
 ITEM = re.compile(r'^\s*(?:>\s*)*(?:[-*+]\s|\||\d+[.)]\s|\*\*)')  # bullet, table, numbered, bold: never wrapped prose
 LABEL = re.compile(r"[A-Z0-9][A-Za-z0-9]{0,2}")  # `Fixes A: <sha> (I1)`: a word allowed between fate word and ids
@@ -180,8 +181,13 @@ def review_ids(text: str) -> ReviewIds:
     ids: list[str] = []
     unread: list[tuple[int, str]] = []
     letter = None
+    finding_indent: int | None = None  # indent of the last line that named ids: a `Test:`/`Fix:` bullet deeper is its detail
     for number, line in enumerate(text.splitlines(), 1):
+        indent = len(line) - len(line.lstrip())
+        if finding_indent is not None and indent > finding_indent and DETAIL.match(line):
+            continue
         heading = HEADING.match(line)
+        finding_indent = None
         if heading:
             named, rest = _opening(heading.group(1))
             if not named:
@@ -200,6 +206,7 @@ def review_ids(text: str) -> ReviewIds:
                 named, rest = _opening(line[numbered.end():])
         if named:
             ids.extend(item for item in named if item not in ids)
+            finding_indent = indent
         elif ((UNNAMED.match(line) and not re.search(r':\s*none\b', line, re.IGNORECASE))
               or ID_SHAPED.match(rest) or (ITEM.match(line) and ID.search(line[:NEAR_START]))):
             unread.append((number, line.strip()))
@@ -436,6 +443,9 @@ def command(args: argparse.Namespace) -> int:
         print(f'findings: no such file: {", ".join(absent)}', file=sys.stderr)
         return 2
     verdicts, unread = check(reviews, ledgers)
+    if reviews and not verdicts and not unread and all(path.read_text(encoding='utf-8', errors='replace').strip() for path in reviews):
+        print('findings: no findings in the review(s): nothing to close')  # a clean review passes; an empty file never does
+        return 0
     if not verdicts:
         print('findings: no finding ids found (a finding needs an id such as I1, M2, F9, RR-m1)', file=sys.stderr)
         return 2

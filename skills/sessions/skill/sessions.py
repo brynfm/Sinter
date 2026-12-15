@@ -40,7 +40,7 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py seen <session | all>                  mark it seen now: the board's `finished, not seen` ends (j209)
     sessions.py batch <plan.md>                       prove a plan's `Batch:` mark (tasks run at once), print the steps (j207)
     sessions.py land --open <plan.md> <n> | land --agents <plan.md> <n> <task id>=<agent id> ...  a batch's lanes (j208)
-    sessions.py land <plan.md> <task id>              land one lane on main: rebase, test, merge (j208)
+    sessions.py land <plan.md> <task id> [--tests on|off]  one lane on main: rebase, tests only when --tests on, merge
     sessions.py push-main [--protected-ok d<N>] [--dry-run]  the coordinator: main to origin, fast-forward only (j554)
     sessions.py merge --suggest                       merge candidates for the coordinator: busy pairs, idle sessions
     sessions.py land (--accept | --snapshot | --close [--given-up <task id>]...) <plan.md> <n> | land --status
@@ -87,6 +87,7 @@ Code: one module per area beside this file (j207); lower parts never import high
 keeps check, the parser and dispatch. Find a part by this map (tests/test_types.py keeps it whole), then grep in it:
 
     sessions_base               constants, errors, time stamps; Claude Code's records: processes, transcripts, warmth
+    sessions_command_words      a session as a printed command's word: bare name, else its id key (leaf module)
     sessions_files              project root, each session's own file, the database scope a command writes in
     sessions_store              the database, sessions.db
     sessions_opened_store       opened sessions' rows: parent, opening -> running, merge, forget, stale (j404)
@@ -97,6 +98,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_role               role: show, join, leave, check, hook; role_check, power_refusal, fence (j508)
     sessions_role_seat          role claim and owner takeover: seat moves, holder_gone (j508)
     sessions_harness_verb       harnesses: the harness table (harnesses.json) printed, read-only (j530)
+    sessions_harness            resume lines per harness; render: typed argv items -> one command line, no free text (j531)
     sessions_foreign_store      another project's database, read only as it is: `all`, the board (j552)
     sessions_route              labels (Work:, Note:, Into jN:), label warnings, duplicate checks; pure (j478)
     sessions_labels             labels on queue and backlog add: checks, notes, refused rows, warnings printed (j478)
@@ -202,6 +204,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_export             export --json: projects and jobs as one versioned object for outside readers (j199)
     sessions_lanes              batch: parses a plan's batch marks, task Files and Produces for `sessions.py batch` (j207)
     sessions_batch              batch: the command; its pass lines, run-and-land steps, --lane-paths (j207)
+    sessions_land_tests         land: the test run's setting (--tests on|off, its default and reason)
     sessions_land_state         land: git runner, main tree, batch record, landing lock, lane trees (j208)
     sessions_land_run           land: one lane landed: recovery, main, rebase, owned, names, tests, merge (j208)
     sessions_land               land: the command; --open, --agents, --accept, --close, --status, --snapshot (j208)
@@ -364,6 +367,7 @@ import sessions_rename_names
 import sessions_export
 import sessions_lanes
 import sessions_batch
+import sessions_land_tests
 import sessions_land_state
 import sessions_land_run
 import sessions_land
@@ -395,6 +399,7 @@ import sessions_privacy
 import sessions_trust_cli
 from sessions_role import add_role_parser, run_role
 from sessions_harness_verb import add_harnesses_parser, run_harnesses
+from sessions_harness import add_resume_parser, run_resume
 from sessions_busy import run_busy
 from sessions_closed import run_closed
 from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
@@ -476,6 +481,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         raise Refusal(worker)
     if args.command == 'role' and args.role_verb == 'show':  # j508 D8: read-only, before the Pi and AG gates
         return run_role(root, args, env, now)
+    if args.command == 'resume':  # j531 D4: read-only, before the Pi and AG gates
+        return run_resume(root, env, now, args.target, args.json, args.shell)
     if args.command == 'harnesses':  # j530 D6: read-only table, before the Pi and AG gates
         return run_harnesses(args.json)
     markers = functools.cache(sessions_directory._markers_above)  # one ancestor walk for the Pi and AG gates
@@ -752,6 +759,7 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest='command')
     add_role_parser(commands)
     add_harnesses_parser(commands)
+    add_resume_parser(commands)
     commands.add_parser('all', help="every project's sessions on this machine")
     commands.add_parser('closed', help='conversations closed in this folder, title only (adopting a project)')
     setup = commands.add_parser('setup', help='set this project up, refresh its agreement, or add or remove its '
@@ -1424,7 +1432,7 @@ _PARTS = (outside_hook_process, sessions_base, sessions_process_chain, sessions_
           sessions_merge_proof, sessions_merge_suggest, sessions_board_outside, sessions_progress,
           sessions_board_jobs, sessions_board_activity, sessions_board_views, sessions_board_text,
           sessions_board, sessions_here, sessions_reach, sessions_publish, sessions_decline, sessions_ready, sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_check, sessions_worktrees,
-          sessions_rename, sessions_rename_names, sessions_export, sessions_lanes, sessions_batch, sessions_land_state, sessions_land_run, sessions_land,
+          sessions_rename, sessions_rename_names, sessions_export, sessions_lanes, sessions_batch, sessions_land_tests, sessions_land_state, sessions_land_run, sessions_land,
           sessions_merge, sessions_merge_fold, sessions_merge_check, sessions_merge_text, sessions_merge_apply,
           sessions_pi_state, sessions_pi_identity, sessions_pi_models, sessions_pi_job, sessions_pi_runner, sessions_pi_clone, sessions_room, sessions_outside_takeover, sessions_pi_session, sessions_pi_land, sessions_land_branch, sessions_push_main, sessions_pi_tree, sessions_pi_board, sessions_pi, sessions_worktrees_pi,
           sessions_pi_server_stop, sessions_pi_lease, sessions_pi_billing)

@@ -235,10 +235,11 @@ def test_closed_session_unread_notes_reach_the_coordinator(crewed, capsys):
     put_note(crewed, SID_D, 'New one', NOW - timedelta(hours=2))
     capsys.readouterr()
     assert sessions.run_advance(crewed, env(crewed, TERRAIN), NOW, state_of=alive) == 0
-    assert 'Needs you: notes: UI (closed) 2 unread: sessions.py notes --for UI' in capsys.readouterr().out.splitlines()
+    assert 'Needs you: notes: UI (closed) 2 unread; the coordinator reads them:\n  sessions.py notes --for UI\n' in (
+        capsys.readouterr().out)
     assert sessions.run_advance(crewed, env(crewed, TERRAIN), NOW, as_json=True, state_of=alive) == 0
     needs = json.loads(capsys.readouterr().out)['needs']
-    assert {'sig': f'notes:{SID_D}:n1,n2', 'text': 'notes: UI (closed) 2 unread: sessions.py notes --for UI'} in needs
+    assert {'sig': f'notes:{SID_D}:n1,n2', 'text': 'notes: UI (closed) 2 unread; the coordinator reads them:\n  sessions.py notes --for UI'} in needs
 
 
 def test_closed_session_notes_under_a_day_raise_no_need(crewed, capsys):
@@ -339,7 +340,7 @@ def test_closed_session_notes_under_a_former_id_count(crewed):
     put_note(crewed, FORMER, 'Before the clear', NOW - timedelta(days=2))
     assert next(item for item in board_json(crewed)['closedBars'] if item['id'] == SID_D)['notesUnread'] == 1
     assert [need['text'] for need in closed_needs(crewed)] == [
-        'notes: UI (closed) 1 unread: sessions.py notes --for UI']
+        'notes: UI (closed) 1 unread; the coordinator reads them:\n  sessions.py notes --for UI']
 
 
 def test_closed_notes_need_signature_changes_with_a_new_note(crewed):

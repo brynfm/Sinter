@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
+from sessions_command_words import command_word, COMMAND_WORD  # noqa: F401 -- leaf; re-exported for the printing sites
 from outside_hook_process import (  # noqa: F401 -- the hook's stdlib copy; names re-exported unchanged
     ERROR_INVALID_PARAMETER, FILETIME_PER_SECOND, LSTART_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION, PS, PS_ENV,
     PS_SECONDS, STILL_ACTIVE, State, _creation_filetime, _darwin_state, _int_or_none, _kernel32, _linux_state,
@@ -815,11 +816,8 @@ class Who:
 
 
 def _named(who: Who) -> str:
-    """A session as a command's argument, the same in PowerShell and bash: bare, else single-quoted (no expansion in
-    either); a name with a quote or a leading dash (argparse would read an option) by the start of its id."""
-    if re.fullmatch(r'[\w.][\w.-]*', who.name):
-        return who.name
-    return f"'{who.name}'" if "'" not in who.name and not who.name.startswith('-') else who.session_id[:8]
+    """A session as a command's argument: bare name, else its whole id (no pool here for a shorter safe key)."""
+    return command_word(who.name, who.session_id)
 
 
 def _line(label: str, text: str | None) -> str:

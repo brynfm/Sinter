@@ -16,7 +16,7 @@ import sessions_projects  # beside this script: holds between jobs (spec 2026-10
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_accounts import accounts_path, Account, active, anchors_match, load as load_accounts, Registry
 from sessions_base import (
-    ACTIVE_MINUTES, _clock, DEFAULT_AT_ONCE, GRANT_MAX, _line, _named, notebook_line, _parse_moment, _parse_stamp,
+    ACTIVE_MINUTES, _clock, DEFAULT_AT_ONCE, GRANT_MAX, _line, notebook_line, _parse_moment, _parse_stamp,
     parse_filetime, process_state, Record, Refusal, ROLE_UNREADABLE, _same_start, SESSION_ID, _stamp, State, _text,
     Who)
 from sessions_pace import places_now
@@ -29,6 +29,7 @@ from sessions_coordination import (
     _tomorrow)
 from sessions_directory import (
     build_directory, Caller, Directory, find_caller, _holder_name, _mine, outside_stand_ins, Row, _session_caller)
+from sessions_harness import session_word
 from sessions_resolve import resolve_session
 from sessions_outside_rows import OUTSIDE_KINDS, outside_grant_line
 import sessions_wake_file as wake_file  # write_wake read at call time: the seam tests replace
@@ -429,7 +430,8 @@ def _grant_to(root: Path, env: Mapping[str, str], now: datetime, session: str | 
         return 0
     park = park_of(coordinator, who.session_id, directory.files.get(who.session_id), now)
     if park is not None:
-        raise Refusal(f"{who.name} is parked ({park.reason}): `park {_named(who)} --off` first, on the user's word.")
+        raise Refusal(f"{who.name} is parked ({park.reason}): "
+                      f"`park {session_word(who.name, who.session_id, directory)} --off` first, on the user's word.")
     current = grant_for(coordinator, who.session_id, record)
     gone = _gone_grants(coordinator, directory, who.name)
     raw = coordinator.data.get('grants')
@@ -639,7 +641,8 @@ def run_park(root: Path, env: Mapping[str, str], now: datetime, session: str | N
     took = (f'grant taken back ({taken.left} of {taken.grant.count} left)' if taken.grant is not None
             else 'no grant to take back')
     print(f'Parked {who.name}: {took}' + (f', {", ".join(removed)} removed from the plan' if removed else '')
-          + f'; no ready wake, nudge, place or grant until `park {_named(who)} --off`'
+          + f'; no ready wake, nudge, place or grant until '
+            f'`park {session_word(who.name, who.session_id, directory, files)} --off`'
           + (f' or {when_text(_stamp(moment), now)}' if moment is not None else '') + '.')
     return 0
 

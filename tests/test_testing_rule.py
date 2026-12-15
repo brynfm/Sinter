@@ -104,9 +104,9 @@ def test_a_brief_quotes_the_decision_hits_for_its_topic():
 
 def test_worktrees_names_the_plan_batch_rule():
     # j207 (owner, 2026-11-27): a passed plan batch runs at once; inline and agentless surfaces run in order.
-    agents = read('rules/agents.md')
-    start = agents.index('Worktrees (')
-    worktrees = ' '.join(agents[start:agents.index('\n\n', start)].split())
+    agents = read('skills/sessions/skill/agent-rules.md')
+    start = agents.index('## Worktrees (')
+    worktrees = ' '.join(agents[start:agents.index('\n\n##', start)].split())
     for needle in ('`sessions.py batch', 'passed batch only', 'run the tasks in order',
                    'plan review checks independence', 'up to 3 builders'):
         assert needle in worktrees, needle

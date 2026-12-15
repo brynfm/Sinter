@@ -14,7 +14,7 @@ from sessions_when import when_text  # beside this script: a park end's date whe
 import sessions_relayed  # beside this script: the coordinator's relayed answers (j377)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
-    _clock, find_transcript, _line, _named, _one_line, process_state, read_title, Refusal, RUN_MAX, _stamp, State, Who)
+    _clock, find_transcript, _line, _one_line, process_state, read_title, Refusal, RUN_MAX, _stamp, State, Who)
 from sessions_files import (
     Ask, ask_key, asks_on_user, _folded, free_text, key_of, load_session_files, _payload, SessionFile, _unprintable,
     _writing)
@@ -23,6 +23,7 @@ from sessions_coordination import (
 from sessions_day import _clearance_of, _grant_to
 from sessions_park import park_of
 from sessions_directory import build_directory, Caller, Directory, _mine, Row, send_address, _session_caller
+from sessions_harness import session_word
 from sessions_resolve import resolve_session
 from sessions_ask_record import (  # beside this script: ask records in the payload (j414)
     _ask_ids, _ask_line, _check_ask_scope, _put_ask, _unstick_answered)
@@ -101,8 +102,8 @@ def _place_back(root: Path, env: Mapping[str, str], now: datetime, who: Who, row
     park = park_of(coordinator, who.session_id, directory.files.get(who.session_id), now)
     if park is not None:  # j55: a grant would be refused; it goes on when lifted, not when a place frees
         ends = f', or at {when_text(_stamp(park.until), now)} when it ends' if park.until is not None else ''
-        print(f'No place given back: {who.name} is parked ({park.reason}); it goes on once `park {_named(who)} --off` '
-              f"lifts it, on the user's word{ends}.")
+        print(f'No place given back: {who.name} is parked ({park.reason}); it goes on once '
+              f"`park {session_word(who.name, who.session_id, directory)} --off` lifts it, on the user's word{ends}.")
         return
     try:
         with contextlib.redirect_stdout(io.StringIO()):  # grant's own line asks for a handover: not this one's
@@ -236,7 +237,8 @@ def _ask_for(root: Path, env: Mapping[str, str], now: datetime, name: str, run: 
         _check_ask_scope(same, full)
         if at_pc is not None and not same.at_pc:
             raise Refusal(f'a{same.id} was not marked for the PC. To mark it, use '
-                          f'sessions.py ask --for {_named(who)} --at-pc a{same.id}.')
+                          f'sessions.py ask --for {session_word(who.name, who.session_id, directory, files)} '
+                          f'--at-pc a{same.id}.')
         print(f'{who.name} already asks the user this, as {who.name} a{same.id}: nothing added.')
         return 0
     if questions and not also:
@@ -251,8 +253,9 @@ def _ask_for(root: Path, env: Mapping[str, str], now: datetime, name: str, run: 
     stop = '' if line.endswith(('.', '?', '!', '…')) else '.'
     print(f'Asked the user for {who.name}, as {who.name} a{number_given}: {line}{stop} It shows under {who.name} in '
           f'Needs you until answered; then pass the answer on and mark it done: sessions.py ask --for '
-          f'{_named(who)} --done {number_given}.{_same_as(root, files, [who.session_id], "", line)}')
-    _quote_note(line, f'ask --for {_named(who)} --done {number_given}')
+          f'{session_word(who.name, who.session_id, directory, files)} --done {number_given}.'
+          f'{_same_as(root, files, [who.session_id], "", line)}')
+    _quote_note(line, f'ask --for {session_word(who.name, who.session_id, directory, files)} --done {number_given}')
     return 0
 
 

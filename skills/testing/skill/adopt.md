@@ -59,6 +59,8 @@ import and managed sections intact. Guide edits require owner approval. The test
    A check every change needs (secret scan, licence header) takes `"always": true`: any changed path it reads
    (`paths`, default all, plus `inputs`) selects it; it never counts as mapping a path, so check-map still lists
    unmapped files. Never `paths: ["**"]` for this.
+   Seams first: a target per module seam (its interface tests); internals' tests in their own target with
+   `tier: full` once stable (check mode step 8).
    A structural check whose `paths` glob every test file (a static scan of them) takes `"batch_shared": true`:
    `sessions.py batch` then never reads two tasks' files under it as one component; the runner ignores it.
 9. Project guide (`Done means` and `How work is checked`): targeted per task (`testing.py run --since <BASE>`), full at key gates

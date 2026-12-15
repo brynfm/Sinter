@@ -28,8 +28,11 @@ SCRIPT = ('.ts', '.mts', '.js', '.mjs')
 NO_MODEL = re.compile(r"""['"]?(?:plugin|mcp|doctor|update|auth|install|--version|-v|--help|-h)['"\s,]""")
 PROBE = ('skills/sessions/skill/sessions_usage_probe.py', '*ARGUMENTS')
 # j347 D2: restore's fallback starts claude --resume in a NEW console window (a terminal, no prompt): interactive, no
-# model turn until the user types. Exactly this line; any other start still fails.
-RESUME = ('skills/sessions/skill/sessions_restore.py', "'--resume', str(row['id'])])")
+# model turn until the user types. j531 D4: its argv comes from the harness table: exactly one such call, no other start.
+RESUME_FROM_TABLE = ('skills/sessions/skill/sessions_restore.py', "harness_table.resume_argv('claude'")
+HARNESS_TABLE = ROOT / 'skills' / 'sessions' / 'skill' / 'harnesses.json'
+MODEL_TURN_ITEMS = ('-p', '--print', '--model', '--')  # `--` ends options: what follows is a prompt
+TABLE_WORD = re.compile(r'[0-9A-Za-z._-]+|\{id\}')  # one word or the id placeholder; anything else reads as a prompt
 # j347 D3: the extension's fallback types claude --resume into a VS Code terminal (a real terminal, no prompt): no model
 # turn until the user types. Exactly this sendText line, source and built; any other start still fails.
 RESUME_TERMINAL = (('mods/sinter-extension/reopen.ts', "--resume ' + id)"),
@@ -43,7 +46,7 @@ LIVE_CHILD = ('rehearsal/child.py', "'-p', '--input-format', 'stream-json', '--o
 OPEN_LAUNCH = ('skills/sessions/skill/sessions_launch.py',
                "'-n', name, '--session-id', uuid, '--model', model, '--', first_prompt]")
 # j404: launch's resume of that session once its transcript exists: no prompt, no model turn until the user types (as
-# RESUME). Exactly this argv line in sessions_launch.py.
+# restore's). Exactly this argv line in sessions_launch.py.
 OPEN_RESUME = ('skills/sessions/skill/sessions_launch.py', "'--resume', uuid, '--model', model]")
 
 
@@ -62,7 +65,7 @@ def starts(rel: str, text: str) -> list[str]:
             continue
         for match in pattern.finditer(text):
             rest = match.group('rest') + (' ' if pattern is TEMPLATE else '')  # the template's end closes a word
-            if (NO_MODEL.match(rest) or (rel, rest.split(']')[0].strip()) == PROBE or (rel, rest.strip()) == RESUME
+            if (NO_MODEL.match(rest) or (rel, rest.split(']')[0].strip()) == PROBE
                     or (rel, rest.strip()) in RESUME_TERMINAL or (rel, rest.strip()) in (LIVE_CHILD, OPEN_LAUNCH, OPEN_RESUME)):
                 continue
             if pattern is COMMAND and not re.match(r"""-|['"]""", rest):
@@ -107,10 +110,28 @@ def test_the_scan_catches_a_start_in_a_template_string():
 
 
 def test_each_resume_exception_matches_exactly_once_in_its_file():
-    for rel, rest in (RESUME, *RESUME_TERMINAL, LIVE_CHILD, OPEN_LAUNCH, OPEN_RESUME):
+    for rel, rest in (*RESUME_TERMINAL, LIVE_CHILD, OPEN_LAUNCH, OPEN_RESUME):
         text = (ROOT / rel).read_text(encoding='utf-8')
         hits = [m for pattern in (ARGV, COMMAND) for m in pattern.finditer(text) if m.group('rest').strip() == rest]
         assert len(hits) == 1, f'{rel}: {len(hits)} copies of the allowed resume line'
+
+
+def test_restore_starts_claude_only_through_the_harness_table():
+    rel, call = RESUME_FROM_TABLE
+    text = (ROOT / rel).read_text(encoding='utf-8')
+    assert text.count(call) == 1, f'{rel}: {text.count(call)} calls of {call}'
+    assert not starts(rel, text)
+
+
+def test_table_command_lines_start_no_model_turn():
+    harnesses = json.loads(HARNESS_TABLE.read_text(encoding='utf-8'))['harnesses']
+    lines = [(name, key, entry['resume'][key]) for name, entry in harnesses.items() for key in ('argv', 'picker')
+             if entry['resume'][key] is not None]
+    assert lines, 'no command line in the harness table'
+    for name, key, line in lines:
+        for item in line:
+            assert item not in MODEL_TURN_ITEMS and not item.startswith(('--model=', '--print=')), (name, key, item)
+            assert TABLE_WORD.fullmatch(item), f'{name} {key}: {item!r} reads as a prompt'
 
 
 def test_the_terminal_resume_exception_is_that_one_line_in_that_one_file():

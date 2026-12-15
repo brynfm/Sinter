@@ -433,8 +433,8 @@ def test_cleared_quiet_or_idle_ag_row_holding_the_place_is_named(board, tmp_path
                                                 'at': '2026-10-06T19:00:00Z'})
     capsys.readouterr()
     assert sessions_board.run_board(tmp_path, coordinator_env(tmp_path), NOW, state_of=alive, brief=True) == 0
-    line = (f'{NAME} cleared and idle {held} min, holding a place: grant {NAME} --count 0 frees it')
-    assert (line in capsys.readouterr().out.splitlines()) is (held is not None)
+    lines = f'{NAME} cleared and idle {held} min, holding a place; this frees it:\n  grant {NAME} --count 0'
+    assert (lines in capsys.readouterr().out) is (held is not None)
 
 
 def test_busy_ag_row_fills_the_places(board, tmp_path):
