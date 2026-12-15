@@ -1,11 +1,12 @@
 // The tick's steps, each in its own short timer callback. Run order = register.ts STEP_NAMES (runStep calls by index),
-// not file order: agreement, enginePid, tidy, tokens, the day roll, register.ts's board read, live.json, the budget,
+// not file order: agreement, enginePid, tidy, tokens, cycle.ts's tick (the day roll), register.ts's board read, live.json, the budget,
 // the Fable reading, the page, heavy, think (decide), notify, nudge, wake, remember, publish (the dashboard's data).
 
 import type { EngineInterface } from 'claude-code'
 import { type Advance, digestText } from './advance.ts'
 import { agentsRunning } from './agents.ts'
 import { type Board, type DashboardData, dataScript, type Notice } from './board.ts'
+import type { Cycle } from './cycle.ts'
 import {
   closeAsked, closeChoice, closedNews, decide, type Decision, freshMemory, type Memory, NEWS_KEPT, reopenChoice,
   reopenWritten, TICK_MS, type Toast, wakePrompt,
@@ -15,7 +16,7 @@ import { FABLE_READ_MS, startFableReading } from './fableguard.ts'
 import { type BeforeWake, iso, live, MIN, note } from './live.ts'
 import { PANE_COMMAND, REOPEN_ASK, REOPEN_FAILED } from './pane.ts'
 import { clearCarried, readHeld } from './routinedone.ts'
-import { projectRoot, python, readPid, runSessions, sessionsScript } from './run.ts'
+import { projectRoot, python, type Ran, readPid, runSessions, sessionsScript } from './run.ts'
 import { screenShareOn } from './screenshareflag.ts'
 import { SESSIONS_TOOL_SPEC } from './sessionstool.ts'
 import { headless, showToast } from './showtoast.ts'
@@ -55,6 +56,7 @@ export type Tick = {
   decision?: Decision
   advance?: Advance | null // this tick's `sessions.py advance --json`; absent: not run
   placeChanges?: number // live.placeChanges as the board was read: the reopen choice's places are as of then
+  cycle?: Cycle // this tick's `sessions.py tick --json`; absent: the separate commands ran
   memoryKey?: string
   before?: Omit<BeforeWake, 'news'> // the memory a wake changes, as loaded before decide (F4)
   notices?: Notice[]
@@ -189,33 +191,33 @@ export async function readFable($: EngineInterface, tick: Tick): Promise<number 
 }
 
 // j68: in an autonomous project the mod rolls the day itself at the project's start hour, before it reads the board,
-// so the board shows the new day. The previous board says the mode: a first tick rolls nothing. A failed roll is
-// noted; the tick goes on.
+// so the board shows the new day. A failed roll is noted; the tick goes on. Here the separate commands' path (cycle.ts:
+// an installed sessions.py without `tick`): the previous board says the mode, so a first tick rolls nothing.
 export async function rollTheDay($: EngineInterface, _tick: Tick): Promise<number | undefined> {
   if (!live.dashboard || live.mode !== 'autonomous') return undefined
   try {
-    const ran = await runSessions($, ['day', 'roll', '--json'])
-    const said = (ran.stdout + ran.stderr).trim().split('\n').join(' ').slice(0, 160)
-    if (ran.exitCode !== 0) {
-      await note($, `day roll failed (exit ${ran.exitCode}): ${said}`)
-      return undefined
-    }
-    let reply: { rolled?: unknown; day?: unknown; dropped?: unknown }
-    try {
-      reply = JSON.parse(ran.stdout.trim().split('\n').pop() ?? '')
-    } catch {
-      await note($, `day roll failed: unreadable answer: ${said}`)
-      return undefined
-    }
-    if (reply.rolled === true && typeof reply.day === 'string') {
-      const dropped = Array.isArray(reply.dropped) ? reply.dropped.filter((d): d is string => typeof d === 'string') : []
-      live.roll = { day: reply.day, dropped }
-      await note($, `day rolled: ${reply.day}, dropped ${dropped.join(', ') || 'none'}`)
-    }
+    await takeRoll($, await runSessions($, ['day', 'roll', '--json']))
   } catch (error) {
     await note($, `day roll failed: ${String(error).slice(0, 160)}`)
   }
   return undefined
+}
+
+// `day roll --json`'s answer (a tick's roll part too): a failure noted, a roll kept for decide.
+export async function takeRoll($: EngineInterface, ran: Ran) {
+  const said = (ran.stdout + ran.stderr).trim().split('\n').join(' ').slice(0, 160)
+  if (ran.exitCode !== 0) return note($, `day roll failed (exit ${ran.exitCode}): ${said}`)
+  let reply: { rolled?: unknown; day?: unknown; dropped?: unknown }
+  try {
+    reply = JSON.parse(ran.stdout.trim().split('\n').pop() ?? '')
+  } catch {
+    return note($, `day roll failed: unreadable answer: ${said}`)
+  }
+  if (reply.rolled === true && typeof reply.day === 'string') {
+    const dropped = Array.isArray(reply.dropped) ? reply.dropped.filter((d): d is string => typeof d === 'string') : []
+    live.roll = { day: reply.day, dropped }
+    await note($, `day rolled: ${reply.day}, dropped ${dropped.join(', ') || 'none'}`)
+  }
 }
 
 // j161 4c, every session, its own job only: after its `(jN)` commit, idle the board's closeIdleMinutes (from that

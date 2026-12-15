@@ -78,6 +78,9 @@ export const live = {
   requestsRetryAt: 0,
   statusLineRunning: false,
   statusLineAgain: false, // asked for while a run was under way: one more run after it
+  lineReads: 0, // line readings begun (a `here` run, a tick): each one's number orders it
+  lineDrawn: 0, // the number of the reading the line last drew: an older one never draws over it
+  tickMissing: false, // the installed sessions.py has no `tick`: this load runs the separate commands
   asked: null as string | null, // the question this mod last made the stuck line, for `asked --answered`
   typedAt: null as number | null, // j377 R1: the user's last typed prompt here (typedByPerson), the dialog check's --typed-at
   askQueue: [] as string[][], // `asked` runs waiting, in order: a clear never overtakes its set

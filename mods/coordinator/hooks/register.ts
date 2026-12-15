@@ -12,6 +12,7 @@ import {
   deskStarted, deskStepped,
 } from './agents.ts'
 import { readBoard, type RequestResult } from './board.ts'
+import { runCycle } from './cycle.ts'
 import { clock, TICK_MS } from './decide.ts'
 import { deskSeen, deskTick, jobLevelSeen, paneDesk, reportAgents, withCurrentJob } from './desk.ts'
 import {
@@ -40,7 +41,7 @@ import { askTerminal, pollScreenShare, refreshStatusLine, SCREEN_SHARE_HIDDEN } 
 import { refreshesStatusLine } from './statusline.ts'
 import {
   agreement, budget, copyPage, enginePid, finishedCheck, heavy, notify, nudge, publish, readFable, registerSessionsTool,
-  remember, rollTheDay, type Step, think, type Tick, tidy, tokens, wake, writeLiveList,
+  remember, type Step, think, type Tick, tidy, tokens, wake, writeLiveList,
 } from './steps.ts'
 import { parsePrograms } from './toast.ts'
 import { writeUsage } from './usage.ts'
@@ -87,8 +88,9 @@ const noteReminder = async ($: EngineInterface, caller: Awaited<ReturnType<typeo
   return `${count} unread notes (sessions.py notes)`
 }
 
+// The board: the tick's part (cycle.ts), else a `board --json` run.
 const readTheBoard: Step = async ($, tick) => {
-  const ran = await runSessions($, ['board', '--json'])
+  const ran = tick.cycle?.board ?? (await runSessions($, ['board', '--json']))
   const got = readBoard(ran.exitCode, ran.stdout)
   if ('error' in got) {
     tick.error = got.error
@@ -96,7 +98,7 @@ const readTheBoard: Step = async ($, tick) => {
     return live.dashboard ? undefined : ROLE_RECHECK_MS
   }
   tick.board = got.board
-  tick.placeChanges = live.placeChanges
+  if (!tick.cycle) tick.placeChanges = live.placeChanges // a tick's: taken in the advance chain (cycle.ts)
   live.boardReadAt = await $.clock.now()
   live.jobs = got.board.jobs ?? []
   live.dayOpen = !!got.board.day?.open
@@ -120,8 +122,9 @@ const readTheBoard: Step = async ($, tick) => {
       beat($).catch(error => note($, `beat failed: ${String(error).slice(0, 160)}`).catch(() => {}))
     })
   }
-  // Each board read runs the day plan's routine step (j549 D3): what it grants goes out with no model call.
-  if (live.dashboard && planOpen(got.board.day, live.boardReadAt)) tick.advance = await advancePlan($)
+  // Each board read runs the day plan's routine step (j549 D3): what it grants goes out with no model call. A tick ran
+  // it already, as sessions.py decided, and sent its grants (cycle.ts).
+  if (!tick.cycle && live.dashboard && planOpen(got.board.day, live.boardReadAt)) tick.advance = await advancePlan($)
   await finishedCheck($, got.board).catch(error => note($, `finished check failed: ${String(error).slice(0, 160)}`))
   return live.dashboard ? undefined : ROLE_RECHECK_MS
 }
@@ -140,7 +143,7 @@ const runStep = ($: EngineInterface, index: number, tick: Tick): Promise<number 
     case 3:
       return tokens($, tick)
     case 4:
-      return rollTheDay($, tick)
+      return runCycle($, tick)
     case 5:
       return readTheBoard($, tick)
     case 6:
@@ -192,7 +195,8 @@ const runTick = ($: EngineInterface) => {
   const finish = (ms: number) => {
     if (live.tick !== number) return
     live.tickRunning = false
-    if (live.dashboard !== null) refreshStatusLine($) // the coordinator's line is its day: new with each board
+    // The coordinator's line is its day: new with each board, drawn from the tick's reading when it has one.
+    if (live.dashboard !== null) refreshStatusLine($, tick.cycle?.line)
     schedule($, live.pokedDuringTick ? Math.min(ms, POKE_MS) : ms).catch(() => {})
   }
   const step = (index: number) => {

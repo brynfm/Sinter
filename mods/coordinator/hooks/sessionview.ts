@@ -2,9 +2,10 @@
 // and refreshing, both hidden while screen share is on, and the pane's Open terminal.
 
 import type { EngineInterface } from 'claude-code'
+import type { Here } from './board.ts'
 import { live, note } from './live.ts'
 import { PANE, PANE_TITLE, paneReadError, parseHere, TERMINAL_ASK } from './pane.ts'
-import { projectRoot, readPid, runSessions, STATUS_LINE_TIMEOUT_MS } from './run.ts'
+import { projectRoot, type Ran, readPid, runSessions, STATUS_LINE_TIMEOUT_MS } from './run.ts'
 import { onFromText, readText, screenShareOn } from './screenshareflag.ts'
 
 const PANE_REFRESH_MS = 2 * 60_000 // while the pane is open: ages move, and another session's change may not reach here
@@ -19,10 +20,21 @@ async function paneIsPlaced($: EngineInterface) {
   return (await $.ui.panes()).some(open => open.id === PANE && open.isPlaced)
 }
 
+// The tick's --pane: the pane placed and screen share off (D-F5: nothing read for a pane it would hide).
+export async function paneWanted($: EngineInterface) {
+  return (await paneIsPlaced($)) && !(await screenShareOn($))
+}
+
+// A tick's reading of the line (cycle.ts): `here` and `pane` (`here --json`) as those runs would answer; missing: not
+// read. `number`: live.lineReads at the tick's start.
+export type LineReading = { number: number; here?: Ran; pane?: Ran }
+
 // The session's own line above its chat box (user 2026-10-15): `sessions.py here` prints it (job, clearance, next;
 // the coordinator's day), nothing outside a /sessions project. Off the hook's path, one run at a time; asked for
-// during a run, once more after it. An empty answer or a failed run clears the line.
-export function refreshStatusLine($: EngineInterface) {
+// during a run, once more after it. An empty answer or a failed run clears the line. `given`: a tick's reading, drawn
+// in place of a run when it holds what the pane's state needs; dropped when a run is under way (the run after it
+// reads anew) or a reading begun after it was drawn already.
+export function refreshStatusLine($: EngineInterface, given?: LineReading) {
   if (live.statusLineRunning) {
     live.statusLineAgain = true
     return
@@ -30,8 +42,11 @@ export function refreshStatusLine($: EngineInterface) {
   live.statusLineRunning = true
   $.clock.after(0, async () => {
     try {
+      let reading = given
       do {
         live.statusLineAgain = false
+        const taken = reading
+        reading = undefined
         if (!(await $.fs.exists(`${await projectRoot($)}/.claude/rules/sessions.md`))) return
         await openPaneUnasked($)
         await pollScreenShare($)
@@ -42,29 +57,18 @@ export function refreshStatusLine($: EngineInterface) {
           $.ui.invalidate('ui.render')
           continue
         }
+        if (taken && taken.number < live.lineDrawn) continue
         await readPid($)
         const pane = await paneIsPlaced($)
         live.paneShown = pane
-        let ran = await runSessions($, pane ? ['here', '--json'] : ['here'], STATUS_LINE_TIMEOUT_MS)
-        let line = ''
-        const here = pane && ran.exitCode === 0 ? parseHere(ran.stdout) : undefined
-        if (pane && here !== undefined) {
-          live.here = here
-          live.paneError = null
-          line = here?.line ?? ''
-        } else if (pane) { // the pane keeps its data under a warning; the line comes from plain `here`
-          const error = paneReadError(ran)
-          if (error !== live.paneError) await note($, `pane: ${error}`)
-          live.paneError = error
-          ran = await runSessions($, ['here'], STATUS_LINE_TIMEOUT_MS)
-        }
-        live.screenShare = await screenShareOn($) // j88 N2: the run above can take seconds; the flag may have flipped in it
-        if (pane) $.ui.invalidate('ui.render')
-        if (here === undefined && ran.exitCode === 0) line = ran.stdout.split('\n')[0].trim()
-        live.lineShown = !live.screenShare && line !== ''
-        $.ui.status(live.lineShown ? line : undefined)
-        await pollScreenShare($) // drawn now: looks while there is something to hide
-        if (pane) schedulePaneRead($)
+        const tick = taken?.here?.exitCode === 0 && (!pane || taken.pane) ? taken : undefined
+        const number = tick ? tick.number : ++live.lineReads
+        const ran = tick ? (pane ? tick.pane : tick.here) : await runSessions($, pane ? ['here', '--json'] : ['here'], STATUS_LINE_TIMEOUT_MS)
+        const here = pane && ran ? await paneData($, ran) : undefined
+        // the pane keeps its data under a warning; the line comes from plain `here`
+        const plain = !pane ? ran : here !== undefined ? undefined : tick ? tick.here : await runSessions($, ['here'], STATUS_LINE_TIMEOUT_MS)
+        live.lineDrawn = number
+        await drawLine($, pane, here, plain)
       } while (live.statusLineAgain)
     } catch (error) {
       await note($, `status line failed: ${String(error).slice(0, 160)}`).catch(() => {})
@@ -72,6 +76,31 @@ export function refreshStatusLine($: EngineInterface) {
       live.statusLineRunning = false
     }
   })
+}
+
+// A `here --json` answer kept for the pane; undefined when it gave none (why noted once per change).
+async function paneData($: EngineInterface, ran: Ran) {
+  const here = ran.exitCode === 0 ? parseHere(ran.stdout) : undefined
+  if (here !== undefined) {
+    live.here = here
+    live.paneError = null
+    return here
+  }
+  const error = paneReadError(ran)
+  if (error !== live.paneError) await note($, `pane: ${error}`)
+  live.paneError = error
+  return undefined
+}
+
+// The line drawn from the pane's data, else from plain `here`'s first line; hidden while screen share is on.
+async function drawLine($: EngineInterface, pane: boolean, here: Here | null | undefined, plain: Ran | undefined) {
+  live.screenShare = await screenShareOn($) // j88 N2: the run above can take seconds; the flag may have flipped in it
+  if (pane) $.ui.invalidate('ui.render')
+  const line = here !== undefined ? here?.line ?? '' : plain?.exitCode === 0 ? plain.stdout.split('\n')[0].trim() : ''
+  live.lineShown = !live.screenShare && line !== ''
+  $.ui.status(live.lineShown ? line : undefined)
+  await pollScreenShare($) // drawn now: looks while there is something to hide
+  if (pane) schedulePaneRead($)
 }
 
 // D-F5: a look at the switch every SCREEN_SHARE_POLL_MS while there is something to hide (a line, a pane) or the
