@@ -2,6 +2,8 @@
 registered chat is continued, from what the database and the harness table already hold (spec D1, D3)."""
 from __future__ import annotations
 
+import argparse
+import json
 import os
 import re
 import shlex
@@ -86,6 +88,7 @@ def render(items: Sequence[Item], shell: str) -> str:
 MODES = ('running', 'resume', 'recover', 'picker', 'none')
 TRANSCRIPT_GONE = 'transcript gone'
 FOLDER_GONE = 'folder gone: {folder}'
+NO_FOLDER = 'no folder kept'  # the row stores none
 ID_NOT_KEPT = 'id not kept'
 UNCHECKED = 'unchecked'  # Sinter cannot see whether the harness still holds that session
 RECORDS_UNREADABLE = 'records unreadable'  # running state unknown: planned as closed
@@ -213,6 +216,10 @@ def _folder_kept(folder: str) -> bool:
     return bool(folder) and Path(folder).is_dir()
 
 
+def _folder_reason(folder: str) -> str:
+    return FOLDER_GONE.format(folder=folder) if folder else NO_FOLDER
+
+
 def _with_unread(reason: str | None, unread: bool) -> str | None:
     if not unread:
         return reason
@@ -230,7 +237,8 @@ def _claude_plan(entry: harness_table.Harness, name: str, session_id: str, file:
     if argv is not None:
         return Plan(entry.name, entry.label, name, 'resume', argv, folder, _with_unread(None, unread), None, None)
     key = short_id(session_id, others)
-    reason = (FOLDER_GONE.format(folder=folder) if not kept else TRANSCRIPT_GONE if found is None else ID_NOT_KEPT)
+    # transcript first: the board says 'transcript gone' for the same session (T2-M1)
+    reason = TRANSCRIPT_GONE if found is None else _folder_reason(folder) if not kept else ID_NOT_KEPT
     if not _writable(key):
         return Plan(entry.name, entry.label, name, 'none', None, None, _with_unread(ID_NOT_KEPT, unread), None, None)
     return Plan(entry.name, entry.label, name, 'recover', None, folder if kept else str(project),
@@ -251,7 +259,7 @@ def _outside_plan(entry: harness_table.Harness, name: str, row_id: str, file: Se
         return Plan(entry.name, entry.label, name, 'resume', argv, folder, UNCHECKED, None, picker)
     if picker is not None:
         return Plan(entry.name, entry.label, name, 'picker', None, folder if kept else str(project),
-                    ID_NOT_KEPT if kept else FOLDER_GONE.format(folder=folder), None, picker)
+                    ID_NOT_KEPT if kept else _folder_reason(folder), None, picker)
     return Plan(entry.name, entry.label, name, 'none', None, None, NO_RESUME, None, None)
 
 
@@ -306,3 +314,28 @@ def _picker_line(plan: Plan, shell: str, folder: str) -> str:
     assert plan.picker is not None
     items = [Item(text, 'command' if index == 0 else 'flag') for index, text in enumerate(plan.picker)]
     return f'{plan.label} keeps its own list: {render(items, shell)}  (run in {folder})'
+
+
+# -- the verb (spec D4) ----------------------------------------------------------------------------------------------
+
+def add_resume_parser(commands: argparse._SubParsersAction) -> None:
+    verb = commands.add_parser('resume', help='how a chat is continued: its command line and folder (writes nothing)')
+    verb.add_argument('target', help='a session name or id key, Pi and Antigravity chats included')
+    verb.add_argument('--json', action='store_true', help='harness, label, mode, argv, cwd, reason, recover')
+    verb.add_argument('--shell', choices=SHELLS, help='quoting of the printed lines (default: powershell on Windows, '
+                                                      'posix elsewhere)')
+
+
+def run_resume(root: Path, env: Mapping[str, str], now: datetime, target: str, as_json: bool, shell: str | None,
+               state_of: Callable[[int, int | None], State] = process_state) -> int:
+    """`resume`: read-only; the store's normal read path (it brings this project's own older database forward, as
+    every read verb does). argv, recover and cwd appear here only (spec D4), never on the board or in export."""
+    plan = resume_plan(root, env, now, target, state_of)
+    if as_json:
+        print(json.dumps({'harness': plan.harness, 'label': plan.label, 'mode': plan.mode,
+                          'argv': list(plan.argv) if plan.argv is not None else None, 'cwd': plan.cwd,
+                          'reason': plan.reason, 'recover': list(plan.recover) if plan.recover is not None else None}))
+        return 0
+    for line in plan_lines(plan, shell):
+        print(line)
+    return 0

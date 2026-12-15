@@ -1,5 +1,6 @@
 """j531: resume lines per harness. Renderer: argv items -> one command line, no free text. Plans: tmp project and
 config root (conftest), every state folder a temp one."""
+import hashlib
 import json
 import os
 import re
@@ -15,7 +16,10 @@ import harness_table
 import outside_hook_core as core
 import sessions
 import sessions_directory
+import sessions_export
+import sessions_files
 import sessions_harness
+import sessions_publish
 from helpers import NOW, SID_A, SID_B, alive, jsonl, me, project, put_file, title, write_record, write_transcript
 from sessions_agreement import _script_path
 from sessions_base import RecordsUnavailable, Refusal
@@ -411,6 +415,25 @@ def test_claude_folder_gone_recovers(tmp_path):
         'recover', None, f'folder gone: {away}', str(folder), ('recover-prompt', LOST[:8]))
 
 
+def test_claude_transcript_and_folder_gone_says_transcript_gone(tmp_path):
+    """T2-M1: the board's word for the same session."""
+    folder = setting(tmp_path)
+    put_file(tmp_path, LOST, 'Lost.', name='lost', cwd=str(tmp_path / 'gone'))
+    plan = plan_of(tmp_path, 'lost')
+    assert (plan.mode, plan.reason, plan.cwd) == ('recover', sessions_harness.TRANSCRIPT_GONE, str(folder))
+
+
+def test_no_stored_folder_says_so(tmp_path):
+    """T2-M2: an empty stored folder never prints 'folder gone: ' with nothing after it."""
+    folder = setting(tmp_path)
+    put_file(tmp_path, LOST, 'Lost.', name='lost', cwd='')
+    transcript(tmp_path, LOST)
+    pi_row(tmp_path, cwd='')
+    for target in ('lost', PI_NAME):
+        plan = plan_of(tmp_path, target)
+        assert (plan.reason, plan.cwd) == (sessions_harness.NO_FOLDER, str(folder)), target
+
+
 def test_running_session_plans_running(tmp_path):
     setting(tmp_path)
     plan = plan_of(tmp_path, 'guns')
@@ -595,3 +618,131 @@ def test_no_command_line_holds_the_session_name(tmp_path, name):
                 else:
                     assert name not in line and one_line not in line, line
     assert modes == set(sessions_harness.MODES)
+
+
+# -- the verb (spec D4, T8, T9) ---------------------------------------------------------------------------------------
+
+PI_CALLER = {'PI_CODING_AGENT': 'true', 'PI_SESSION_ID': '7c1e9a20-3b4d-4f5e-8a6b-9c0d1e2f3a4b'}
+AG_CALLER = {'ANTIGRAVITY_CONVERSATION_ID': 'c1'}
+JSON_KEYS = ['harness', 'label', 'mode', 'argv', 'cwd', 'reason', 'recover']
+RESUME_ONLY_KEYS = {'argv', 'recover', 'cwd'}
+RECENT = (NOW - timedelta(days=1)).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def every_mode(tmp_path):
+    """guns running, weapons resumable, lost recoverable, a Pi row (picker), an AG row (none)."""
+    folder = setting(tmp_path)
+    put_file(tmp_path, LOST, 'Lost.', name='lost')
+    pi_row(tmp_path)
+    ag_row(tmp_path)
+    return folder
+
+
+def resumed(tmp_path, capsys, target, as_json=False, shell='posix'):
+    capsys.readouterr()
+    assert sessions_harness.run_resume(tmp_path, env_of(tmp_path), NOW, target, as_json, shell, state_of=alive) == 0
+    out = capsys.readouterr().out
+    return json.loads(out) if as_json else out
+
+
+def outside_env(tmp_path, extra):
+    """A caller without CLAUDE_PID: its folder is the current directory (the test moves there)."""
+    return {'CLAUDE_CONFIG_DIR': str(tmp_path), 'SINTER_AG_STATE': str(tmp_path / 'ag-state'),
+            'SINTER_PI_STATE': str(tmp_path / 'pi-state'), **extra}
+
+
+def snapshot(tmp_path):
+    return {str(path.relative_to(tmp_path)): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in sorted(tmp_path.rglob('*')) if path.is_file()}
+
+
+def keys_in(value):
+    if isinstance(value, dict):
+        return set(value) | {key for item in value.values() for key in keys_in(item)}
+    if isinstance(value, list):
+        return {key for item in value for key in keys_in(item)}
+    return set()
+
+
+def test_resume_prints_each_mode(tmp_path, capsys):
+    folder = every_mode(tmp_path)
+    script = shlex.quote(_script_path(tmp_path))
+    assert resumed(tmp_path, capsys, 'guns') == 'guns is running.\n'
+    assert resumed(tmp_path, capsys, 'weapons') == f'resume: claude --resume {CLOSED}  (run in {folder})\n'
+    assert resumed(tmp_path, capsys, 'lost') == (
+        f'transcript gone: start a new chat in {folder} and paste what this prints:\n'
+        f'python {script} recover-prompt {LOST[:8]}\n')
+    assert resumed(tmp_path, capsys, PI_NAME) == f'Pi keeps its own list: pi --resume  (run in {folder})\n'
+    assert resumed(tmp_path, capsys, AG_NAME) == 'Antigravity: cannot be resumed (no resume command).\n'
+
+
+def test_resume_json_shape(tmp_path, capsys):
+    folder = every_mode(tmp_path)
+    for target in ('guns', 'weapons', 'lost', PI_NAME, AG_NAME):
+        assert list(resumed(tmp_path, capsys, target, as_json=True)) == JSON_KEYS, target
+    assert resumed(tmp_path, capsys, 'weapons', as_json=True) == {
+        'harness': 'claude', 'label': 'Claude Code', 'mode': 'resume', 'argv': ['claude', '--resume', CLOSED],
+        'cwd': str(folder), 'reason': None, 'recover': None}
+    assert resumed(tmp_path, capsys, 'lost', as_json=True) == {
+        'harness': 'claude', 'label': 'Claude Code', 'mode': 'recover', 'argv': None, 'cwd': str(folder),
+        'reason': 'transcript gone', 'recover': ['python', _script_path(tmp_path), 'recover-prompt', LOST[:8]]}
+
+
+def test_resume_runs_for_a_pi_caller_and_an_antigravity_caller(tmp_path, monkeypatch, capsys):
+    """Dispatched before the Pi and AG gates (spec D4, F7); `role join` from the same caller stays refused."""
+    folder = every_mode(tmp_path)
+    monkeypatch.chdir(folder)
+    for markers, extra in ((set(), PI_CALLER), ({'agy'}, {}), (set(), AG_CALLER)):
+        monkeypatch.setattr(sessions_directory, '_markers_above', lambda found=markers: set(found))
+        said = outside_env(tmp_path, extra)
+        capsys.readouterr()
+        assert sessions.main(['resume', 'weapons', '--shell', 'posix'], said, NOW) == 0, extra or markers
+        assert capsys.readouterr().out == f'resume: claude --resume {CLOSED}  (run in {folder})\n'
+        assert sessions.main(['role', 'join', 'coordinator'], said, NOW) == 2, extra or markers
+
+
+def test_resume_unknown_target_is_refused(tmp_path, monkeypatch, capsys):
+    folder = every_mode(tmp_path)
+    monkeypatch.chdir(folder)
+    said = outside_env(tmp_path, {})
+    capsys.readouterr()
+    assert sessions.main(['resume', 'nobody'], said, NOW) == 2
+    text = capsys.readouterr().out
+    assert 'nobody' in text and 'resume:' not in text
+    assert sessions.main(['resume', 'nobody', '--json'], said, NOW) == 2
+    assert list(json.loads(capsys.readouterr().out)) == ['error']
+
+
+def test_resume_writes_nothing(tmp_path, monkeypatch, capsys):
+    folder = every_mode(tmp_path)
+    monkeypatch.chdir(folder)
+    before = snapshot(tmp_path)
+    database = str((folder / sessions_files.DATABASE).relative_to(tmp_path))
+    assert database in before
+    for target in ('guns', 'weapons', 'lost', PI_NAME, AG_NAME):
+        for as_json in (False, True):
+            resumed(tmp_path, capsys, target, as_json=as_json)
+            assert sessions.main(['resume', target] + (['--json'] if as_json else []), outside_env(tmp_path, {}),
+                                 NOW) == 0
+    assert snapshot(tmp_path) == before
+
+
+def test_board_and_export_hold_no_resume_data(tmp_path, capsys):
+    """T9: argv, recover and cwd appear only in `resume`: not in board --json, the dashboard's data, export."""
+    folder = every_mode(tmp_path)
+    put_file(tmp_path, LONE, 'Lone.', name='lone', updatedAt=RECENT)  # transcript gone, closed lately: board hint
+    capsys.readouterr()
+    assert sessions.run_board(tmp_path, me(tmp_path), NOW, alive, as_json=True) == 0
+    board = json.loads(capsys.readouterr().out)
+    dashboard = sessions_publish.dashboard_data(board, None, NOW)
+    assert sessions_export.run_export(tmp_path, me(tmp_path), NOW, True, None, None, True) == 0
+    exported = json.loads(capsys.readouterr().out)
+    script = _script_path(tmp_path)
+    for data in (board, dashboard, exported):
+        text = json.dumps(data)
+        assert not keys_in(data) & RESUME_ONLY_KEYS
+        assert not re.search(r'--resume [0-9A-Za-z-]+|recover-prompt [0-9a-f]{8}', text), text
+        assert script not in text and json.dumps(script)[1:-1] not in text
+    assert sessions.run_board(tmp_path, me(tmp_path), NOW, alive) == 0
+    assert 'transcript gone: recover-prompt' in capsys.readouterr().out
+    assert sessions_harness.resume_plan(tmp_path, me(tmp_path), NOW, 'lone', state_of=alive).cwd == str(folder)

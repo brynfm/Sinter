@@ -384,6 +384,7 @@ import sessions_privacy
 import sessions_trust_cli
 from sessions_role import add_role_parser, run_role
 from sessions_harness_verb import add_harnesses_parser, run_harnesses
+from sessions_harness import add_resume_parser, run_resume
 from sessions_busy import run_busy
 from sessions_closed import run_closed
 from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
@@ -462,6 +463,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         raise Refusal(worker)
     if args.command == 'role' and args.role_verb == 'show':  # j508 D8: read-only, before the Pi and AG gates
         return run_role(root, args, env, now)
+    if args.command == 'resume':  # j531 D4: read-only, before the Pi and AG gates
+        return run_resume(root, env, now, args.target, args.json, args.shell)
     if args.command == 'harnesses':  # j530 D6: read-only table, before the Pi and AG gates
         return run_harnesses(args.json)
     markers = functools.cache(sessions_directory._markers_above)  # one ancestor walk for the Pi and AG gates
@@ -736,6 +739,7 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest='command')
     add_role_parser(commands)
     add_harnesses_parser(commands)
+    add_resume_parser(commands)
     commands.add_parser('all', help="every project's sessions on this machine")
     commands.add_parser('closed', help='conversations closed in this folder, title only (adopting a project)')
     setup = commands.add_parser('setup', help='set this project up, refresh its agreement, or add or remove its '
