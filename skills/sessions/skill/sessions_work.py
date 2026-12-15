@@ -41,6 +41,7 @@ from sessions_resolve import resolve_session
 from sessions_project_commands import (
     _after_targets, _job_links, _link_facts, _link_tags, _link_words, _linked_line, _project_named)
 from sessions_external import _one_line as external_one_line, frame_external, title_of
+from sessions_handed import FLAG_WITH_DONE, BUILD_SAID, check_handed_to, close_done
 from sessions_handover import _ids_of, _queued_handle, _refuse_unbuilt
 from sessions_park import park_key
 from sessions_sender_verbs import sender_line  # j325 Q1: a sender title hides its body
@@ -394,14 +395,15 @@ def run_job(root: Path, env: Mapping[str, str], now: datetime, words: Iterable[s
             state_of: Callable[[int, int | None], State] = process_state, agent_seen: str | None = None,
             why: str | None = None, not_repeat: bool = False, replaces: Sequence[int] | None = None,
             unfold: bool = False, keep_current: bool = False, for_owner: bool = False, because: str | None = None,
-            to_triage: bool = False, owner: str | None = None, refold: bool = False) -> int:
+            to_triage: bool = False, owner: str | None = None, refold: bool = False,
+            handed_to: str | None = None) -> int:
     """`job`: this session's current job, or one by handle with its history; the session's corrections (spec stage
     2): --stage (any direction), done, drop, new, current, reopen (CIDE #19), --merge, --title; its project and
     phase, and what it comes after (projects spec); --not-repeat clears a possible-repeat flag (j478). --event-file,
     --agent-seen: the mod's reports. --keep-current: with reopen, the current job stays current (j478 F7)."""
     words = list(words)
     alone = not (words or not_repeat or unfold or keep_current or for_owner or to_triage or refold) and all(
-        value is None for value in (stage, title, merge, project, phase, after, why, replaces, because, owner))
+        value is None for value in (stage, title, merge, project, phase, after, why, replaces, because, owner, handed_to))
     if agent_seen is not None:
         if not alone or event_file is not None:
             raise Refusal('--agent-seen takes nothing else.')
@@ -417,6 +419,8 @@ def run_job(root: Path, env: Mapping[str, str], now: datetime, words: Iterable[s
         raise Refusal('--why is the reason for a drop, a keep, --for-owner or --to-triage, one line: job j<id> drop '
                       '--why "<reason>", '
                       'job j<id> keep --why "<why it is still valid>".')
+    if handed_to is not None and action != 'done':
+        raise Refusal(FLAG_WITH_DONE)
     if action == 'keep' and (handle is None or why is None):  # j478 B: owner only, checked at the write
         raise Refusal('job keep takes the job and why it is still valid: job j<id> keep --why "<line>".')
     kept = _line('--why', why) if action == 'keep' else ''  # every check before the first write
@@ -545,16 +549,21 @@ def run_job(root: Path, env: Mapping[str, str], now: datetime, words: Iterable[s
                                      for edge in holds)
                 print(f'j{number} comes after {waits_on}, still open: started on the word given.', file=sys.stderr)
         else:
-            if action == 'done':
+            handed = check_handed_to(conn, handed_to, number) if action == 'done' else None
+            if action == 'done' and handed is None:
                 _refuse_unbuilt(found)
             how = 'done' if action == 'done' else 'dropped'
             note = _line('--why', why) if why is not None else ''
             _say(sessions_fold.folded_lines(conn, number))  # spec S: the folded list first, then the close
             together = sessions_fold.close_folded(conn, number, how, stamp, 'session')
-            store.close_job(conn, number, how, stamp, 'session', note)
+            if handed is not None:
+                close_done(conn, number, handed, stamp)
+            else:
+                store.close_job(conn, number, how, stamp, 'session', note)
             promoted = store.current_job(conn, key)
             print(f"Closed j{number} ({how}): {found['title']}."
-                  + (f" Current: j{promoted['id']}." if promoted is not None else ''))
+                  + (f" Current: j{promoted['id']}." if promoted is not None else '')
+                  + (BUILD_SAID.format(target=handed['id']) if handed is not None else ''))
             _say(sessions_fold.closed_lines(conn, number, together))
             if promoted is not None and found['current']:  # the set-aside job back; not current: no pickup (M-T9-3)
                 _say(sessions_fold.pickup(conn, promoted['id']))

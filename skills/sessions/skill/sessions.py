@@ -101,6 +101,7 @@ keeps check, the parser and dispatch. Find a part by this map (tests/test_types.
     sessions_repeat             backlog copies caught, possible-repeat flags set and cleared (j478)
     sessions_notes              notes, note: reading notes; unread lines and counts, refused rows on the board (j478)
     sessions_fold               --replaces: old jobs folded under the new one; pickup lines, close together, unfold (j478)
+    sessions_handed             --handed-to: a design-only job closed done, handed to the job that builds it (j567)
     sessions_tagged             untouched intake jobs tagged to triage, live; admin history notes (j478 B)
     sessions_relabel            relabel: job <-> note in one step, who may, the owner told; reopen undoes it (j478)
     sessions_owner              retitle: a job's new title, the old one kept in history (j478 F3)
@@ -491,11 +492,12 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
                            getattr(args, 'number', None), project=getattr(args, 'project', None),
                            phase=getattr(args, 'phase', None), text=getattr(args, 'text', None),
                            note_file=getattr(args, 'note_file', None), replaces=getattr(args, 'replaces', None),
-                           **sessions_labels.flags_of(args))
+                           handed_to=getattr(args, 'handed_to', None), **sessions_labels.flags_of(args))
     if args.command == 'wait':
         return run_wait(root, env, now, args.on, args.job, args.then, args.done)
     if args.command == 'status':
-        return run_status(root, env, now, args.doing, args.upcoming, args.stuck, args.on, args.job_done, job=args.job)
+        return run_status(root, env, now, args.doing, args.upcoming, args.stuck, args.on, args.job_done, job=args.job,
+                          handed_to=args.handed_to)
     if args.command == 'state':
         return run_state(root, env, args.session)
     if args.command == 'open':
@@ -629,7 +631,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
                        args.phase, args.after, agent_seen=args.agent_seen, why=args.why,
                        not_repeat=args.not_repeat, replaces=args.replaces, unfold=args.unfold,
                        keep_current=args.keep_current, for_owner=args.for_owner, because=args.because,
-                       to_triage=args.to_triage, owner=args.owner, refold=args.refold)
+                       to_triage=args.to_triage, owner=args.owner, refold=args.refold, handed_to=args.handed_to)
     if args.command == 'triage':
         return run_triage(root, env, now, args.words, args.hints, args.why, args.done)
     if args.command == 'notes':
@@ -785,6 +787,8 @@ def build_parser() -> argparse.ArgumentParser:
     done.add_argument('number', help='the finished job, by its handle (j7)')
     done.add_argument('--note-file', help='what you did, for a job from a Pi session (needed then): it reaches its '
                       'outbox')
+    done.add_argument('--handed-to', metavar='J<ID>', help='a design-only job (spec, plan) done: the open job that '
+                      'builds it')
     wait = commands.add_parser('wait', help='record that this session waits on another, or no longer does')
     which = wait.add_mutually_exclusive_group(required=True)
     which.add_argument('--on', help='the session waited on: name, or id start')
@@ -802,6 +806,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "job's plan items wait")
     status.add_argument('--job-done', nargs='?', const=True, default=False, metavar='J<ID>',
                         help='close your current job (at its end), or the one named')
+    status.add_argument('--handed-to', metavar='J<ID>', help='with --job-done: a design-only job (spec, plan) done; '
+                        'the open job that builds it')
     board = commands.add_parser('board', help="what every session here is doing, on one page, for the coordinator")
     outputs = board.add_mutually_exclusive_group()
     outputs.add_argument('--json', action='store_true', help='the same as data, for the coordinator mod')
@@ -1003,6 +1009,8 @@ def build_parser() -> argparse.ArgumentParser:
     working.add_argument('--merge', help='close it as merged into this job (j<id>), which becomes current')
     working.add_argument('--why', help='with drop: the reason; keep: why still valid; --for-owner, --to-triage: what the '
                                        'owner reads; one line, kept in its history')
+    working.add_argument('--handed-to', metavar='J<ID>', help='with done: a design-only job (spec, plan) done; the open '
+                         'job that builds it')
     working.add_argument('--not-repeat', action='store_true', dest='not_repeat',
                          help='clear its possible-repeat flag (the job is not a repeat of the one it names)')
     sessions_fold.add_replaces_flag(working)
