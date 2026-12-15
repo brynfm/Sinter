@@ -47,6 +47,16 @@ def test_the_coordinator_files_a_question_on_the_sessions_card_not_its_own(proje
         'the answer on and mark it done: sessions.py ask --for guns --done 2.\n')
 
 
+def test_an_unpaired_double_quote_in_a_question_for_a_session_is_warned_about(project, capsys):
+    # j500 T5: as the own ask: the text kept as given, a note naming this ask's done step.
+    cut = 'Approve the "pad-l1 sheet?'
+    capsys.readouterr()
+    assert ask(project, why=cut) == 0
+    assert asks(project, SID_A) == [(2, '', cut)]
+    note = capsys.readouterr().out.splitlines()[-1]
+    assert 'unpaired double quote' in note and '`ask --for guns --done 2`' in note
+
+
 @pytest.mark.parametrize('name, written', [
     ('gates & perf', "--for 'gates & perf' --done"),  # single quotes: literal in PowerShell and bash
     ("Robin's ships", f'--for {SID_B[:8]} --done'),  # a quote inside: by the start of its id

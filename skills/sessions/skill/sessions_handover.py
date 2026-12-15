@@ -986,6 +986,7 @@ def _ask_for(root: Path, env: Mapping[str, str], now: datetime, name: str, run: 
     print(f'Asked the user for {who.name}, as {who.name} a{number_given}: {line}{stop} It shows under {who.name} in '
           f'Needs you until answered; then pass the answer on and mark it done: sessions.py ask --for '
           f'{_named(who)} --done {number_given}.{_same_as(root, files, [who.session_id], "", line)}')
+    _quote_note(line, f'ask --for {_named(who)} --done {number_given}')
     return 0
 
 
@@ -1173,10 +1174,15 @@ def run_ask(root: Path, env: Mapping[str, str], now: datetime, run: str | None, 
     print(f'In Needs you. On first delivery, {delivery} in one factual line. For status updates, state what is '
           f'pending without repeating the {kind}. End the update with (ask a{number}). {pace} '
           f'Once {when}, use sessions.py ask --done {number}.{same}')
-    if line.count('"') % 2:  # j500 B: kept whole here; a caller's shell quoting cuts at a quote and leaves one
-        print(f'Note: --why holds an unpaired double quote ("). If the text was cut there, `ask --done {number}` '
-              'and ask again with the quote escaped for your shell.')
+    _quote_note(line, f'ask --done {number}')
     return 0
+
+
+def _quote_note(line: str, done: str) -> None:
+    """j500 B: --why is kept whole here; a caller's shell quoting that cuts at a quote leaves one unpaired."""
+    if line.count('"') % 2:
+        print(f'Note: --why holds an unpaired double quote ("). If the text was cut there, `{done}` and ask again '
+              'with the quote escaped for your shell.')
 
 
 def _queued_handle(text: str) -> int:
