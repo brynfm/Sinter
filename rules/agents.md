@@ -40,8 +40,8 @@ Effort by task; pass it on every agent, never inherit:
 - `high`: bug fixes and edge-case builds, hard or cross-cutting builds, debugging, feature reviews, routine spec or plan
   review. Sessions stay at `high`.
 - `medium`: mechanical edits (renames, doc or data edits), bounded and fully specified builds (the brief names files,
-  signatures, tests), re-reviews. `haiku` when it ends under its price break (pricing page: prompts up to 100k), else
-  `sonnet`.
+  signatures, tests; model as the Build row), re-reviews. Mechanical edits only: `haiku` when it ends under its price
+  break (pricing page: prompts up to 100k), else `sonnet`.
 - `low`: read-only search and lookups only; never work that writes.
 - Never `max` by default (never Sonnet at `max`: costlier per build than Opus `xhigh`, 2026-10-24).
 - Unsure -> the higher.
