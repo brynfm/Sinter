@@ -48,9 +48,19 @@ PRE_SINTER_COMMIT: str | None = '09e36a6e21324ed0fdef0b8ce76ea2d16ba4be56'
 # j214 D1: the rebuilt public tip (j489). It and its ancestors pass C6, C7 and the audit's C5 though no publish
 # commits; their content is still audited. None -> none accepted (fails closed). Once set, never back to None (C6
 # would refuse every rebuilt commit), the old-identity removal follow-up included. Set with REBUILT_FIXTURE_BLOBS only.
-REBUILT_TIP: str | None = None
+REBUILT_TIP: str | None = 'b657a95fe8945fded143ec4a0b2f87810fa49d2c'
 # Handover blob ids of j489's reviewed C3 accepts: in a rebuilt commit the audit notes them; anywhere else C3 fails.
-REBUILT_FIXTURE_BLOBS: frozenset[str] = frozenset()
+REBUILT_FIXTURE_BLOBS: frozenset[str] = frozenset({
+    '135aaac03f788fdb2b497bf4940ae6e4afe1e85b',
+    '288a478e3ebb6ecf13905db2584f57eaf2de4783',
+    '54ef7ca9fffbb8387e4f158877dcf61b3b6c0563',
+    '55b1298c91f6dbd5c364e233ef8096bca85adc4f',
+    '664292d8d84038f5a8414f97b43fda08fba70d12',
+    'b02138eb5e20e2103d847fae982e22e4a8069c6e',
+    'bdb2e8340e2b882058c81df5e69df798a945a4a1',
+    'c44cea4613074128744f8cb5fbd745255a5cd66a',
+    'ce607fc0d3373a7b8293acf960a136d3a10919ee',
+})
 # Inherited variables that would point git at another repo, index, object store or attribute source.
 DROPPED_VARIABLES = {'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
                      'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_ATTR_SOURCE', 'GIT_EXTERNAL_DIFF'}
