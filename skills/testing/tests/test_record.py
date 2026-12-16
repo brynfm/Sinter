@@ -55,6 +55,19 @@ def history(target: str, values: list[float], key: str = 'seconds', other: float
     return lines
 
 
+def test_an_overlapped_run_is_never_judged_slower(tmp_path, repo, simple_map):
+    config = budget_config(repo, simple_map)  # a 10 s
+    overlapped = history('b', [10] * 6 + [30])
+    overlapped[-1]['overlap'] = [0]
+    assert status_of(tmp_path, config, overlapped, 'overlapped')['flags']['slower'] == []
+    alone = history('b', [10] * 6 + [30])
+    alone[-1]['overlap'] = []  # an empty list: no other slot held, judged as before
+    assert status_of(tmp_path, config, alone, 'alone')['flags']['slower'] == ['b']
+    over = run_line('a', seconds=30)
+    over['overlap'] = [1]
+    assert status_of(tmp_path, config, [over], 'over')['flags']['over_budget'] == []
+
+
 def test_torn_line_skipped(tmp_path, repo, simple_map, monkeypatch):
     monkeypatch.setenv('SINTER_TESTS_NOW', stamp(NOW))  # the hand-made line stays inside the 90-day trim
     folder = tmp_path / 'torn'

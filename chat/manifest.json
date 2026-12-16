@@ -775,6 +775,16 @@
           "action": "copy"
         },
         {
+          "path": "testing_launch.py",
+          "source": "skills/testing/skill/testing_launch.py",
+          "action": "copy"
+        },
+        {
+          "path": "testing_slots.py",
+          "source": "skills/testing/skill/testing_slots.py",
+          "action": "copy"
+        },
+        {
           "path": "testing_queue.py",
           "source": "skills/testing/skill/testing_queue.py",
           "action": "copy"

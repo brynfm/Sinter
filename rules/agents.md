@@ -84,7 +84,7 @@ command with its BASE; grep first, each range once, at most 150 lines, test outp
 quotes the decision-hit lines for its topic (`sessions.py go`, `grant`, `queue` print them; else
 `knowledge.py find --decisions`): work that redoes or contradicts one -> ask the user first. The guard mod caps
 context (`agentContextCap`): at 80% the agent hears it, at the cap its tool calls are refused and it reports.
-More (`Context cap: Nk`, the rule-file load per file read, usage watch, extra lines for an agent type other than `lean-worker`): sessions skill `agent-rules.md`.
+More (`Context cap: Nk`, the rule-file load per file read, usage watch, extra lines for an agent type other than `lean-worker`, a command-guard review's brief): sessions skill `agent-rules.md`.
 
 Name a model by alias only (`fable`, `opus`, `sonnet`, `haiku`), never a version or dated id, in an agent call, setting,
 skill or script: a version stays behind. Settings for every model go top-level, never under `modelSettings.<model>`.

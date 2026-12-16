@@ -1001,7 +1001,7 @@ def busy_stub(project, answers):
     import testing_budget
     asked: list = []
 
-    def gate(env, argv):
+    def gate(env, argv, **options):
         asked.append(list(argv))
         busy = answers[min(len(asked), len(answers)) - 1] == 75
         return testing_budget.Gate(pause='stub busy') if busy else testing_budget.GO
@@ -1354,3 +1354,9 @@ def test_the_plan_estimate_ignores_partly_reused_full_lines(project):
     assert project.run('--full').code == 0
     records = project.lines()
     assert testing._expected(records, 'full') is None
+
+
+def test_launch_code_lives_in_its_own_module():
+    import testing_launch
+    assert testing.run_command is testing_launch.run_command and testing.Outcome is testing_launch.Outcome
+    assert testing.kill_tree is testing_launch.kill_tree

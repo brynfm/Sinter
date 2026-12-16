@@ -6,18 +6,21 @@ import os
 import stat
 import sys
 import threading
+import types
 from pathlib import Path
 
 import pytest
 import testing_queue
 from testing_queue import (ADOPT_RETRY_S, DELETE_RETRY_S, LITTER_S, POLL_SECONDS, RESERVE_S, RETRY_STEP_S, WAITING,
                            Queue)
+from testing_slots import Need
 
 SECOND = 10 ** 9
 NOW = 1_800_000_000 * SECOND
 WINDOWS = sys.platform == 'win32'
 posix_only = pytest.mark.skipif(WINDOWS, reason='POSIX flock and inode semantics')
 windows_only = pytest.mark.skipif(not WINDOWS, reason='Windows byte-range lock')
+NO_NEED = {'slots': None, 'reserve_bytes': 0, 'record_folder': '', 'units': []}  # a ticket joined without a need
 
 
 def queue(where: Path, at: int = NOW, naps: list | None = None) -> Queue:
@@ -74,7 +77,7 @@ def test_a_second_descriptor_sees_a_present_ticket(tmp_path):
 @windows_only
 def test_a_present_tickets_json_reads_while_locked(tmp_path):
     own = queue(tmp_path).join('k', 42.0)
-    assert stored(own.path) == {'key': 'k', 'touched_ns': NOW, 'expected_s': 42.0}
+    assert stored(own.path) == {'key': 'k', 'touched_ns': NOW, 'expected_s': 42.0, **NO_NEED}
     queue(tmp_path, NOW + SECOND).refresh(own)  # rewritten under the lock
     seen, = queue(tmp_path, NOW + SECOND).listing()
     assert (seen.key, seen.touched_ns, seen.expected_s) == ('k', NOW + SECOND, 42.0)
@@ -115,7 +118,7 @@ def test_join_adopts_an_absent_ticket_of_the_key_keeping_created_ns(tmp_path):
     again = queue(tmp_path, NOW + 2 * SECOND).join('k', 40.0)
     assert (again.created_ns, again.token, again.path) == (first.created_ns, first.token, first.path)
     assert again.fd is not None and other.created_ns > again.created_ns
-    assert stored(again.path) == {'key': 'k', 'touched_ns': NOW + 2 * SECOND, 'expected_s': 40.0}
+    assert stored(again.path) == {'key': 'k', 'touched_ns': NOW + 2 * SECOND, 'expected_s': 40.0, **NO_NEED}
     seen, _ = queue(tmp_path, NOW + 2 * SECOND).listing()
     assert queue(tmp_path).present(seen)
     close(again, other)
@@ -495,3 +498,150 @@ def test_inode_check_drops_a_replaced_file(tmp_path, monkeypatch):
     assert replaced and own.path == reserved
     assert os.fstat(own.fd).st_ino == os.stat(own.path).st_ino
     close(own)
+
+
+def need_of(ticket) -> tuple:
+    return ticket.slots, ticket.reserve_bytes, ticket.record_folder, ticket.units
+
+
+def test_a_ticket_keeps_its_need(tmp_path):
+    own = queue(tmp_path).join('k', 30.0, Need(2, 5 << 30, 'f', ('a',)))
+    seen, = queue(tmp_path).listing()
+    assert need_of(seen) == need_of(own) == (2, 5 << 30, 'f', ('a',))
+    close(own)
+
+
+def test_a_refresh_keeps_the_need(tmp_path):
+    own = queue(tmp_path).join('k', 30.0, Need(2, 3 << 30, 'f', ('a', 'b')))
+    queue(tmp_path, NOW + SECOND).refresh(own)
+    queue(tmp_path, NOW + SECOND).leave(own, keep=True, now=NOW + SECOND)
+    seen, = queue(tmp_path, NOW + SECOND).listing()
+    assert need_of(seen) == (2, 3 << 30, 'f', ('a', 'b'))
+
+
+def test_an_old_ticket_without_a_need_reads_as_all_slots(tmp_path):
+    reservation(tmp_path)
+    write_ticket(tmp_path, NOW - 40 * SECOND, 'cd', {'key': 'bad', 'touched_ns': NOW, 'expected_s': 1.0, 'slots': True,
+                                                     'reserve_bytes': 'x', 'record_folder': 3, 'units': ['a', 4]})
+    old, bad = queue(tmp_path).listing()
+    assert need_of(old) == need_of(bad) == (None, 0, '', ())
+
+
+def test_adopting_without_a_need_keeps_the_stored_one(tmp_path):
+    first = queue(tmp_path).join('k', 30.0, Need(2, 4 << 30, 'f', ('a',)))
+    queue(tmp_path).leave(first, keep=True, now=NOW)
+    again = queue(tmp_path, NOW + SECOND).join('k', 0.0)
+    assert again.path == first.path and need_of(again) == (2, 4 << 30, 'f', ('a',))
+    seen, = queue(tmp_path, NOW + SECOND).listing()
+    assert need_of(seen) == (2, 4 << 30, 'f', ('a',))
+    close(again)
+
+
+def test_restore_puts_the_place_back_as_a_reservation(tmp_path):
+    first = queue(tmp_path).join('a', 30.0, Need(1, 2 << 30, 'f', ('u',)))
+    second = queue(tmp_path).join('b', 30.0)
+    queue(tmp_path).leave(first, keep=False, now=NOW)
+    assert not first.path.exists()
+    assert queue(tmp_path).restore(first, NOW) is True
+    assert first.fd is None and not queue(tmp_path).present(first)
+    head, place, count = queue(tmp_path).order(second)
+    assert (head.token, place, count) == (first.token, 2, 2)
+    assert need_of(head) == (1, 2 << 30, 'f', ('u',)) and head.touched_ns == NOW
+    again = queue(tmp_path, NOW + SECOND).join('a', 30.0)
+    assert again.path == first.path and again.fd is not None
+    close(second, again)
+
+
+def test_restore_never_overwrites_a_present_file(tmp_path):
+    own = queue(tmp_path).join('k', 30.0, Need(2, 1 << 30))
+    before = own.path.read_bytes()
+    stale = testing_queue.Ticket(created_ns=own.created_ns, token=own.token, key='other', touched_ns=NOW,
+                                 expected_s=1.0, path=own.path)
+    assert queue(tmp_path, NOW + SECOND).restore(stale, NOW + SECOND) is False
+    assert own.path.read_bytes() == before
+    close(own)
+
+
+def test_a_restored_place_is_whole_when_its_name_appears(tmp_path, monkeypatch):
+    """An old ticket's file never shows empty under its name: a reader would take the name's time, litter, and a
+    clean then deletes the place."""
+    old = NOW - 3 * LITTER_S * SECOND
+    lost = testing_queue.Ticket(created_ns=old, token='ab', key='k', touched_ns=0, expected_s=1.0,
+                                path=tmp_path / WAITING / f'{old:020d}-ab.json', slots=1)
+    seen = []
+
+    def look():  # what a run reading or cleaning the queue at this instant finds
+        seen.extend((ticket.key, ticket.touched_ns) for ticket in queue(tmp_path).listing())
+        queue(tmp_path).clean(NOW)
+
+    real_open, real_rename, real_link = os.open, os.rename, getattr(os, 'link', None)
+
+    def opened(path, flags, *rest):
+        descriptor = real_open(path, flags, *rest)
+        if Path(path) == lost.path and flags & os.O_EXCL:
+            look()
+        return descriptor
+
+    def renamed(source, target, *rest):
+        real_rename(source, target, *rest)
+        if Path(target) == lost.path:
+            look()
+
+    def linked(source, target, *rest):
+        real_link(source, target, *rest)
+        if Path(target) == lost.path:
+            look()
+
+    monkeypatch.setattr(testing_queue.os, 'open', opened)
+    monkeypatch.setattr(testing_queue.os, 'rename', renamed)
+    if real_link is not None:
+        monkeypatch.setattr(testing_queue.os, 'link', linked)
+    assert queue(tmp_path).restore(lost, NOW) is True
+    monkeypatch.undo()
+    assert seen and all(found == ('k', NOW) for found in seen)
+    assert [ticket.key for ticket in queue(tmp_path).listing()] == ['k']
+
+
+def test_the_posix_naming_links_whole_and_never_replaces(tmp_path, monkeypatch):
+    """POSIX names a restored place by a hard link (rename there replaces a file). NTFS links too: the branch runs on
+    Windows."""
+    monkeypatch.setattr(testing_queue, 'sys', types.SimpleNamespace(platform='linux'))  # _name_once's branch only
+    lost = testing_queue.Ticket(created_ns=NOW - SECOND, token='ab', key='k', touched_ns=0, expected_s=1.0,
+                                path=tmp_path / WAITING / f'{NOW - SECOND:020d}-ab.json', slots=1)
+    assert queue(tmp_path).restore(lost, NOW) is True
+    whole = lost.path.read_bytes()
+    assert [path.name for path in lost.path.parent.iterdir()] == [lost.path.name]  # the spare name went
+    spare = tmp_path / 'other.new'
+    spare.write_bytes(b'{"key": "x"}')
+    with pytest.raises(FileExistsError):
+        testing_queue._name_once(spare, lost.path)
+    assert lost.path.read_bytes() == whole
+    monkeypatch.undo()
+    [seen] = queue(tmp_path).listing()
+    assert (seen.key, seen.touched_ns, seen.slots) == ('k', NOW, 1)
+
+
+def test_restore_rewrites_its_own_leftover_that_blocks_nobody(tmp_path):
+    """A leave whose delete was refused leaves the file touched 0: the same key may stand there again."""
+    left = write_ticket(tmp_path, NOW - 50 * SECOND, 'ab', {'key': 'k', 'touched_ns': 0, 'expected_s': 1.0})
+    lost = testing_queue.Ticket(created_ns=NOW - 50 * SECOND, token='ab', key='k', touched_ns=0, expected_s=1.0,
+                                path=left, slots=2, units=('u',))
+    assert queue(tmp_path).restore(lost, NOW) is True
+    seen, = queue(tmp_path).listing()
+    assert (seen.key, seen.touched_ns, seen.slots, seen.units) == ('k', NOW, 2, ('u',))
+    other = write_ticket(tmp_path, NOW - 40 * SECOND, 'cd', {'key': 'x', 'touched_ns': 0, 'expected_s': 1.0})
+    before = other.read_bytes()
+    stranger = testing_queue.Ticket(created_ns=NOW - 40 * SECOND, token='cd', key='k', touched_ns=0, expected_s=1.0,
+                                    path=other)
+    assert queue(tmp_path).restore(stranger, NOW) is False
+    assert other.read_bytes() == before
+
+
+def test_a_ticket_too_large_to_read_keeps_its_key_and_needs_every_slot(tmp_path):
+    units = tuple(f'unit-{index:06d}' for index in range(8000))  # well past READ_LIMIT as JSON
+    whole = queue(tmp_path).join('whole', 30.0, Need(None, 0, 'f', units))
+    some = queue(tmp_path).join('some', 30.0, Need(2, 1 << 30, 'f', units))
+    first, second = queue(tmp_path).listing()
+    assert (first.key, first.slots, first.units) == ('whole', None, ())
+    assert (second.key, second.slots, second.units) == ('some', None, ())
+    close(whole, some)

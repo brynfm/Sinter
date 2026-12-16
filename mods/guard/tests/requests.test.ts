@@ -299,8 +299,8 @@ describe('G11: long crafted cd commands are judged in linear time', () => {
   }
 })
 
-// j441: an absolute bound passed a quadratic cd walk on a fast machine; a ratio holds on any machine (growth.ts: sizes
-// interleaved, measured again under load, j538).
+// An absolute bound passed a quadratic cd walk on a fast machine; a ratio holds on any machine (growth.ts: sizes
+// interleaved, measured again under load).
 test('G10, G11 (j441): a crafted cd walk four times as long is judged in at most six times as long', async () => {
   const crafted = (size: number) => ('cd ' + 'a/'.repeat(200) + '; ').repeat(400 * size) + 'echo >r; '.repeat(2000 * size)
   expect(await growth(crafted, command => judged(command))).toBeLessThan(growthBound())
@@ -687,4 +687,49 @@ describe('G11 (j452): crafted classes and braces: the line check is linear', () 
       expect(await growth(shape, command => requestsLine(command, 'C:/Work/App'))).toBeLessThan(GROWTH_BOUND)
     })
   }
+})
+
+// `cat` writing a quoted heredoc to a file, and nothing else in the call, is file text, as the Write tool
+// writes it: only the header line is judged. Every other heredoc shape stays refused.
+const heredoc = (header: string, ...body: string[]) => [header, ...body, 'EOF'].join(NEWLINE)
+const SCRIPT = "p = os.path.join(root, '.claude', 'session-roles', f'{name}.json')"
+const RUN_HEADERS = [
+  'cat > tool.py <<EOF', "bash <<'EOF'", "python - <<'EOF' > out.txt", "cat <<'EOF' | bash", "tee tool.py <<'EOF'",
+  "cat > >(bash) <<'EOF'", "cat > /dev/tcp/localhost/8080 <<'EOF'", "cat > /proc/self/fd/1 <<'EOF'",
+  "cat > $OUT <<'EOF'", "cd x && cat > tool.py <<'EOF'",
+  // review M1: other ways to write /dev and /proc, pipes and hosts; M2: a target that can be the budget file
+  "cat > /./proc/self/fd/1 <<'EOF'", "cat > //proc/self/fd/1 <<'EOF'", "cat > ~/../../proc/1/fd/0 <<'EOF'",
+  "cat > ../../proc/1/fd/0 <<'EOF'", "cat > //./pipe/x <<'EOF'", "cat > /DEV/tcp/localhost/80 <<'EOF'",
+  "cat > pi/models.json <<'EOF'", "cat > ./pi/MODELS~1.JSO <<'EOF'",
+]
+
+describe('G11: a quoted heredoc that only writes a file is judged by its header', () => {
+  for (const header of ["cat > tool.py <<'EOF'", "cat <<'EOF' > C:/Work/App/scripts/tool.py", 'cat >> notes.md <<"EOF"']) {
+    test(`allows: ${header}`, async () => {
+      const body = [SCRIPT, `open('${REQUESTS}/a.json')`, 'sessions.py pi models budget x 5']
+      expect(await judged(heredoc(header, ...body))).toBeNull()
+    })
+  }
+  const refused: [string, string, string?][] = [
+    ...RUN_HEADERS.map(header => [header, heredoc(header, `echo > ${REQUESTS}/a.json`)] as [string, string]),
+    ['a target in the request folder', heredoc(`cat > ${REQUESTS}/a.json <<'EOF'`, '{}')],
+    ['a session inside the request folder', heredoc("cat > a.json <<'EOF'", '{}'), `C:/Work/App/${REQUESTS}`],
+    ['a command after the delimiter', heredoc("cat > tool.py <<'EOF'", 'x', 'EOF', `cp a ${REQUESTS}/`, "cat <<'EOF'")],
+    ['a command after the end', heredoc("cat > tool.py <<'EOF'", SCRIPT) + NEWLINE + `cp a ${REQUESTS}/`],
+    ['no end', ["cat > tool.py <<'EOF'", `echo > ${REQUESTS}/a.json`].join(NEWLINE)],
+    ['carriage returns', heredoc("cat > tool.py <<'EOF'", `echo > ${REQUESTS}/a.json`).split(NEWLINE).join('\r\n')],
+  ]
+  for (const [label, command, cwd] of refused) {
+    test(`refuses: ${label}`, async () => expect(await judged(command, 'bash', cwd)).toContain('guard G11'))
+  }
+  // review I1: PowerShell has no heredoc; there the body lines are commands
+  test('refuses: the shape in PowerShell', async () => {
+    const command = heredoc("cat > tool.py <<'EOF'", `Set-Content ${REQUESTS}/a.json 1`)
+    expect(await judged(command, 'powershell')).toContain('guard G11')
+  })
+  test('allows: a target under a drive or /tmp', async () => {
+    for (const target of ['/c/Work/App/a.py', '/tmp/a.py', '~/a.py']) {
+      expect(await judged(heredoc(`cat > ${target} <<'EOF'`, SCRIPT))).toBeNull()
+    }
+  })
 })

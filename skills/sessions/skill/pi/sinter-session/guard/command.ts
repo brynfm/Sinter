@@ -134,7 +134,7 @@ export const judgeCommand = async (
   if (written) return written
   const named = claudeText(command, folder(home)) // G10 raw half: before the parse, so a parse crash cannot hide it
   if (named) return named
-  const capped = requestsLine(command, folder(cwd) ?? null) // G11: the whole line, before the parse too
+  const capped = requestsLine(command, folder(cwd) ?? null, shell) // G11: the whole line, before the parse too
   if (capped) return capped
   const report = async (error: unknown) => {
     try {

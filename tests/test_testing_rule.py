@@ -112,6 +112,16 @@ def test_worktrees_names_the_plan_batch_rule():
         assert needle in worktrees, needle
 
 
+def test_a_command_guard_review_brief_names_the_shell_quoting_forms():
+    agents = read('skills/sessions/skill/agent-rules.md')
+    brief = ' '.join(agents[agents.index('## The brief, the rest'):].split())
+    for needle in ('command-parsing guard', 'backslash escape', 'line continuation', "ANSI-C `$'...'`",
+                   'locale `$"..."`', 'heredoc delimiter', 'backtick escape', "here-strings `@'...'@`",
+                   'typographic quotes', '`--%`', 'names the covering test or reports the gap'):
+        assert needle in brief, needle
+    assert "a command-guard review's brief" in ' '.join(read('rules/agents.md').split())
+
+
 def test_a_fix_to_landed_work_carries_its_escape_stage():
     agents = read('rules/agents.md')
     rounds = ' '.join(agents[agents.index('Review rounds:'):agents.index('Agent type:')].split())

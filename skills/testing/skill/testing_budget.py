@@ -85,15 +85,26 @@ def read_memory(platform: str | None = None, source: Callable[[], Any] | None = 
     return None
 
 
+def workers_gib(workers: int) -> float:
+    """Memory `workers` pytest workers take (an in-process run counts as one), floor not included."""
+    return max(workers, 1) * PER_WORKER_GIB
+
+
 def need_gib(workers: int) -> float:
     """Physical memory a run of `workers` pytest workers needs free (an in-process run counts as one)."""
-    return FLOOR_GIB + max(workers, 1) * PER_WORKER_GIB
+    return FLOOR_GIB + workers_gib(workers)
+
+
+def room_gib(memory: Memory) -> float:
+    """Memory a test run may take: physical, and commit at COMMIT_FACTOR times the need, less the floor. The busy
+    gate and the test slots' memory check read this one room."""
+    room = memory.avail_gib if memory.commit_gib is None else min(memory.avail_gib, memory.commit_gib / COMMIT_FACTOR)
+    return room - FLOOR_GIB
 
 
 def fit_workers(memory: Memory) -> int:
-    """Most workers the memory holds: physical past the floor, and commit at COMMIT_FACTOR times the need."""
-    room = memory.avail_gib if memory.commit_gib is None else min(memory.avail_gib, memory.commit_gib / COMMIT_FACTOR)
-    return max(math.floor((room - FLOOR_GIB) / PER_WORKER_GIB), 0)
+    """Most workers the room holds."""
+    return max(math.floor(room_gib(memory) / PER_WORKER_GIB), 0)
 
 
 def _program(token: str) -> str:
@@ -233,18 +244,22 @@ def _short_text(memory: Memory) -> str:
 
 
 def gate(load: Mapping[str, Any], command: Sequence[str] | None,
-         memory: Callable[[], Memory | None] | None = None, cpus: Mapping[str, int] | None = None) -> Gate:
+         memory: Callable[[], Memory | None] | None = None, cpus: Mapping[str, int] | None = None,
+         ignore_cpu: bool = False) -> Gate:
     """Pause only for a named heavy program, a GPU at its limit, or memory short of one worker; else fewer pytest
     workers when memory holds fewer than asked or CPU is at its limit; else as asked. `load` = the sessions skill's `busy
     --json`: {} (no sessions skill, no answer) -> as asked; no `busy_at` (an older skill) -> its own verdict. Memory:
-    `memory` (default read_memory), else the busy reading's GiB."""
+    `memory` (default read_memory), else the busy reading's GiB. `ignore_cpu`: the CPU limb is skipped (a later run's
+    CPU never pauses or throttles an earlier one); memory, named programs and GPU still apply."""
     if not load:
         return GO
     limits = load.get('busy_at')
     if not isinstance(limits, dict):
         reasons = load.get('reasons')
-        text = ', '.join(str(reason) for reason in reasons) if isinstance(reasons, list) else ''
-        return Gate(pause=text or 'the machine is busy') if load.get('busy') is True else GO
+        reasons = [str(reason) for reason in reasons] if isinstance(reasons, list) else []
+        if ignore_cpu and reasons and all(reason.startswith('CPU at') for reason in reasons):
+            return GO
+        return Gate(pause=', '.join(reasons) or 'the machine is busy') if load.get('busy') is True else GO
     running = load.get('running')
     if isinstance(running, list) and running:
         return Gate(pause=', '.join(f'{name} runs' for name in running))
@@ -266,7 +281,7 @@ def gate(load: Mapping[str, Any], command: Sequence[str] | None,
     if fit is not None and fit < used:
         used, why = fit, ['memory']
     cpu, cpu_limit = _number(load.get('cpu')), _number(limits.get('cpu'))
-    if cpu is not None and cpu_limit is not None and cpu >= cpu_limit and used > CPU_BUSY_WORKERS:
+    if not ignore_cpu and cpu is not None and cpu_limit is not None and cpu >= cpu_limit and used > CPU_BUSY_WORKERS:
         used, why = CPU_BUSY_WORKERS, [*why, 'cpu']
     if used >= asked:
         return GO

@@ -1,6 +1,7 @@
 """Tickets that order the runs waiting for the test turn: one file per run in <queue>/waiting/, named
-<created_ns:020d>-<token>.json, holding JSON {key, touched_ns, expected_s}. Order comes from the name only. A ticket
-whose owner holds its OS lock is present; an absent one is a reservation: it blocks others for RESERVE_S after its
+<created_ns:020d>-<token>.json, holding JSON {key, touched_ns, expected_s, slots, reserve_bytes, record_folder,
+units}: the last four = the run's slot need (slots null or missing = every slot). Order comes from the name only. A
+ticket whose owner holds its OS lock is present; an absent one is a reservation: it blocks others for RESERVE_S after its
 written touched_ns, its key may adopt it, and once untouched for LITTER_S any run deletes it. turn.lock stays the only
 truth of who holds the turn: a queue failure loses order, never adds a holder. No pid, no mtime in any decision."""
 from __future__ import annotations
@@ -16,7 +17,9 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypeVar
+from typing import NamedTuple, TypeVar
+
+from testing_slots import ALL, Need
 
 if sys.platform == 'win32':
     import msvcrt
@@ -49,6 +52,30 @@ class Ticket:
     expected_s: float
     path: Path
     fd: int | None = None   # set while this process holds the ticket's lock
+    slots: int | None = None    # the run's need (testing_slots.Need); None = every slot
+    reserve_bytes: int = 0
+    record_folder: str = ''
+    units: tuple[str, ...] = ()
+
+
+class Fields(NamedTuple):
+    """What a ticket file holds."""
+    key: str
+    touched_ns: int
+    expected_s: float
+    slots: int | None
+    reserve_bytes: int
+    record_folder: str
+    units: tuple[str, ...]
+
+
+def _set_need(ticket: Ticket, need: Need) -> None:
+    ticket.slots, ticket.reserve_bytes = need.slots, need.reserve_bytes
+    ticket.record_folder, ticket.units = need.record_folder, tuple(need.units)
+
+
+def _plain_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
 
 
 def _lock_at(descriptor: int) -> None:
@@ -135,38 +162,64 @@ def _read_path(path: Path) -> bytes:
         os.close(descriptor)
 
 
-def _fields(data: bytes, created_ns: int, now: int) -> tuple[str, int, float]:
-    """key, touched_ns, expected_s. A touched_ns written later than now + POLL_SECONDS reads as 0, expired: a clock
-    stepped back must not stall the queue. What cannot be read (a write in progress, a partial file) keeps the
-    place: touched_ns = the name's created_ns, under the same rule (a name ahead of such a clock blocks nobody and is
-    litter once lockable: a creator dead before its first write never stalls the queue)."""
+def _fields(data: bytes, created_ns: int, now: int) -> Fields:
+    """A touched_ns written later than now + POLL_SECONDS reads as 0, expired: a clock stepped back must not stall
+    the queue. What cannot be read (a write in progress, a partial file) keeps the place: touched_ns = the name's
+    created_ns, under the same rule (a name ahead of such a clock blocks nobody and is litter once lockable: a creator
+    dead before its first write never stalls the queue). A need field missing or malformed (older versions write
+    none) reads as testing_slots.ALL's: slots None = every slot, the safe side; slots below 1 too."""
     ahead = now + POLL_SECONDS * SECOND_NS
     try:
         found = json.loads(data.decode('utf-8'))
         if not isinstance(found, dict):
             raise ValueError('not an object')
-        key, touched, expected = found.get('key'), found.get('touched_ns'), found.get('expected_s')
+        expected = found.get('expected_s')
         expected_s = float(expected) if isinstance(expected, (int, float)) and not isinstance(expected, bool) else 0.0
     except (ValueError, OverflowError, RecursionError):
-        key, touched, expected_s = None, None, 0.0
-    if isinstance(touched, int) and not isinstance(touched, bool):
+        found, expected_s = {}, 0.0
+    key, touched, slots = found.get('key'), found.get('touched_ns'), found.get('slots')
+    reserve, folder, units = found.get('reserve_bytes'), found.get('record_folder'), found.get('units')
+    if _plain_int(touched):
         touched_ns = 0 if touched > ahead else touched
     else:
         touched_ns = 0 if created_ns > ahead else created_ns
-    return (key if isinstance(key, str) else ''), touched_ns, expected_s
+    units_ok = isinstance(units, list) and all(isinstance(unit, str) for unit in units)
+    return Fields(key if isinstance(key, str) else '', touched_ns, expected_s,
+                  slots if _plain_int(slots) and slots >= 1 else ALL.slots,
+                  reserve if _plain_int(reserve) and reserve >= 0 else ALL.reserve_bytes,
+                  folder if isinstance(folder, str) else ALL.record_folder,
+                  tuple(units) if units_ok else ALL.units)
 
 
-def _write(descriptor: int, ticket: Ticket) -> None:
-    """Rewrites the JSON from offset 0 (never at LOCK_OFFSET), so readers can read it while it is locked. Best
-    effort: a reader of a partial file keeps its place."""
-    data = json.dumps({'key': ticket.key, 'touched_ns': ticket.touched_ns,
-                       'expected_s': ticket.expected_s}).encode('utf-8')
-    with suppress(OSError):
+def _write(descriptor: int, ticket: Ticket) -> bool:
+    """Rewrites every field from offset 0 (never at LOCK_OFFSET), so readers can read it while it is locked; a field
+    left out here is lost at the next refresh. Best effort (False: not written): a reader of a partial file keeps its
+    place. Units only matter to a run of some slots: every slot needs none. Too long to read back (READ_LIMIT): written
+    as needing every slot, so the key and time still read."""
+    fields = {'key': ticket.key, 'touched_ns': ticket.touched_ns, 'expected_s': ticket.expected_s,
+              'slots': ticket.slots, 'reserve_bytes': ticket.reserve_bytes, 'record_folder': ticket.record_folder,
+              'units': list(ticket.units) if ticket.slots is not None else []}
+    data = json.dumps(fields).encode('utf-8')
+    if len(data) > READ_LIMIT:
+        data = json.dumps({**fields, 'slots': ALL.slots, 'units': []}).encode('utf-8')
+    try:
         os.lseek(descriptor, 0, os.SEEK_SET)
         written = 0
         while written < len(data):
             written += os.write(descriptor, data[written:])
         os.ftruncate(descriptor, len(data))
+    except OSError:
+        return False
+    return True
+
+
+def _name_once(source: Path, target: Path) -> None:
+    """Gives `source`'s file the name `target` too, whole and at once; FileExistsError when `target` exists (never
+    replaced). Windows: rename refuses an existing target. POSIX: rename replaces, a hard link does not."""
+    if sys.platform == 'win32':
+        os.rename(source, target)
+    else:
+        os.link(source, target)
 
 
 def _litter(touched_ns: int, now: int) -> bool:
@@ -200,7 +253,8 @@ class Queue:
                 data = _read_path(path)
             except OSError:
                 continue
-            found.append(Ticket(created_ns, match[2], *_fields(data, created_ns, now), path))
+            found.append(Ticket(created_ns=created_ns, token=match[2], path=path,
+                                **_fields(data, created_ns, now)._asdict()))
         return sorted(found, key=_order)
 
     def present(self, ticket: Ticket) -> bool:
@@ -223,14 +277,17 @@ class Queue:
         """Present, or absent and touched less than RESERVE_S ago. The time is checked first: no probe needed."""
         return now - ticket.touched_ns < RESERVE_S * SECOND_NS or self.present(ticket)
 
-    def join(self, key: str, expected_s: float) -> Ticket:
-        """This run's ticket, its lock held: the absent ticket of `key` adopted (place kept), else a new one after
-        every listed ticket. OSError: this folder cannot hold tickets."""
+    def join(self, key: str, expected_s: float, need: Need | None = None) -> Ticket:
+        """This run's ticket, its lock held: the absent ticket of `key` adopted (place kept; its stored need kept when
+        `need` is None), else a new one after every listed ticket, holding `need` or ALL. OSError: this folder cannot
+        hold tickets."""
         listed = self.listing()
         if any(ticket.key == key for ticket in listed):
             adopted = self._adopt(listed, key)
             if adopted is not None:
                 adopted.touched_ns, adopted.expected_s = self.now_ns(), float(expected_s)
+                if need is not None:
+                    _set_need(adopted, need)
                 _write(adopted.fd, adopted)
                 return adopted
             listed = self.listing()  # the retries took time: newer tickets may have come
@@ -248,9 +305,57 @@ class Queue:
             with suppress(OSError):
                 os.remove(path)
             raise
-        ticket = Ticket(created_ns, token, key, now, float(expected_s), path, descriptor)
+        ticket = Ticket(created_ns=created_ns, token=token, key=key, touched_ns=now, expected_s=float(expected_s),
+                        path=path, fd=descriptor)
+        _set_need(ticket, need or ALL)
         _write(descriptor, ticket)
         return ticket
+
+    def restore(self, ticket: Ticket, now: int) -> bool:
+        """Makes `ticket`'s file again under its own name, as a reservation touched `now` holding its fields: a place
+        given up by mistake stands again. Written under a spare name first and then given the ticket's name, never
+        over an existing file: an empty file under an old name would read as litter, and a clean would delete it. A
+        file left there by this key's own failed delete (touched 0, blocks nobody) is rewritten under its lock.
+        False: another file holds the name, or the file cannot be made or written. Never raises."""
+        ticket.touched_ns = now
+        spare = ticket.path.with_name(f'{ticket.path.name}.{secrets.token_hex(4)}.new')  # never a ticket name
+        try:
+            self.tickets.mkdir(mode=0o700, parents=True, exist_ok=True)
+            descriptor = os.open(spare, os.O_RDWR | os.O_CREAT | os.O_EXCL | OPEN_FLAGS, 0o600)
+        except OSError:
+            return False
+        try:
+            written = _write(descriptor, ticket)
+        finally:
+            os.close(descriptor)
+        try:
+            if not written:
+                return False
+            _name_once(spare, ticket.path)
+            return True
+        except FileExistsError:
+            return self._rewrite_leftover(ticket)
+        except OSError:
+            return False
+        finally:
+            with suppress(OSError):
+                os.remove(spare)
+
+    def _rewrite_leftover(self, ticket: Ticket) -> bool:
+        """The file under `ticket`'s name is this key's own, touched 0: it takes the ticket's fields. Else untouched."""
+        try:
+            descriptor = _open_locked(ticket.path)
+        except OSError:
+            return False
+        if descriptor is None:
+            return False
+        try:
+            found = _fields(_read(descriptor), ticket.created_ns, ticket.touched_ns)
+            return bool(ticket.key) and found.key == ticket.key and found.touched_ns == 0 and _write(descriptor, ticket)
+        except OSError:
+            return False
+        finally:
+            _release(descriptor)
 
     def order(self, own: Ticket) -> tuple[Ticket | None, int, int]:
         """One listing, at most one probe per ticket: the head (oldest blocking ticket: only it may try the turn), own
@@ -316,7 +421,7 @@ class Queue:
             if descriptor is None:
                 continue
             try:  # read again under the lock: an adopter may have touched it since the listing
-                touched_ns = _fields(_read(descriptor), ticket.created_ns, now)[1]
+                touched_ns = _fields(_read(descriptor), ticket.created_ns, now).touched_ns
             except OSError:
                 touched_ns = now
             if _litter(touched_ns, now):
@@ -331,7 +436,8 @@ class Queue:
 
     def _adopt(self, listed: list[Ticket], key: str, retry_s: float = ADOPT_RETRY_S) -> Ticket | None:
         """Locks the oldest absent ticket of `key`, retrying over readers' brief probes for up to ADOPT_RETRY_S.
-        Litter met under the lock is deleted, never adopted: its place has lapsed."""
+        Litter met under the lock is deleted, never adopted: its place has lapsed. The adopted ticket carries the need
+        read under the lock."""
         mine = [ticket for ticket in listed if key and ticket.key == key]
 
         def attempt() -> Ticket | bool | None:
@@ -341,14 +447,15 @@ class Queue:
                     continue
                 now = self.now_ns()
                 try:  # one read under the lock: the listing may be stale
-                    found_key, touched_ns, _ = _fields(_read(descriptor), ticket.created_ns, now)
+                    found = _fields(_read(descriptor), ticket.created_ns, now)
                 except OSError:
-                    found_key, touched_ns = '', now
-                if _litter(touched_ns, now):
+                    found = None
+                if found is not None and _litter(found.touched_ns, now):
                     self._delete_held(descriptor, ticket.path, 0.0)
                     mine.remove(ticket)
-                elif found_key == key:
+                elif found is not None and found.key == key:
                     ticket.fd = descriptor
+                    _set_need(ticket, Need(found.slots, found.reserve_bytes, found.record_folder, found.units))
                     return ticket
                 else:
                     _release(descriptor)

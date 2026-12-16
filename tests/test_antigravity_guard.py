@@ -1541,6 +1541,50 @@ def test_g11_j509_extglob_ordinary_lines_run(line):
     assert guard.requests_line_refusal(line, 'C:/Dev/Acme') is None
 
 
+# requests.ts fileTextHeader: the cases of mods/guard/tests/requests.test.ts, both ways.
+BOARD_FOLDER = '.claude/session-roles/dashboard/requests'
+
+
+def heredoc_line(header, *body):
+    return '\n'.join([header, *body, 'EOF'])
+
+
+@pytest.mark.parametrize('header', ["cat > tool.py <<'EOF'", "cat <<'EOF' > C:/Dev/Acme/scripts/tool.py",
+                                    'cat >> notes.md <<"EOF"'])
+def test_g11_a_heredoc_that_only_writes_a_file_runs(header):
+    line = heredoc_line(header, f"open('{BOARD_FOLDER}/a.json')", "os.path.join('.claude', 'session-roles', f'{n}')")
+    assert guard.requests_line_refusal(line, 'C:/Dev/Acme', bash=True) is None
+    assert 'guard G11' in guard.requests_line_refusal(line, 'C:/Dev/Acme')  # review I1: PowerShell has no heredoc
+
+
+@pytest.mark.parametrize('line', [
+    *(heredoc_line(header, f'echo > {BOARD_FOLDER}/a.json') for header in (
+        'cat > tool.py <<EOF', "bash <<'EOF'", "python - <<'EOF' > out.txt", "cat <<'EOF' | bash", "tee tool.py <<'EOF'",
+        "cat > >(bash) <<'EOF'", "cat > /dev/tcp/localhost/8080 <<'EOF'", "cat > /proc/self/fd/1 <<'EOF'",
+        "cat > $OUT <<'EOF'", "cd x && cat > tool.py <<'EOF'", "cat > /./proc/self/fd/1 <<'EOF'",
+        "cat > //proc/self/fd/1 <<'EOF'", "cat > ~/../../proc/1/fd/0 <<'EOF'", "cat > ../../proc/1/fd/0 <<'EOF'",
+        "cat > //./pipe/x <<'EOF'", "cat > /DEV/tcp/localhost/80 <<'EOF'", "cat > pi/models.json <<'EOF'",
+        "cat > ./pi/MODELS~1.JSO <<'EOF'")),
+    heredoc_line(f"cat > {BOARD_FOLDER}/a.json <<'EOF'", '{}'),
+    heredoc_line("cat > tool.py <<'EOF'", 'x', 'EOF', f'cp a {BOARD_FOLDER}/', "cat <<'EOF'"),
+    heredoc_line("cat > tool.py <<'EOF'", 'x') + f'\ncp a {BOARD_FOLDER}/',
+    f"cat > tool.py <<'EOF'\necho > {BOARD_FOLDER}/a.json",
+    heredoc_line("cat > tool.py <<'EOF'", f'echo > {BOARD_FOLDER}/a.json').replace('\n', '\r\n'),
+])
+def test_g11_every_other_heredoc_stays_refused(line):
+    assert 'guard G11' in (guard.requests_line_refusal(line, 'C:/Dev/Acme', bash=True) or '')
+
+
+def test_g11_a_session_inside_the_folder_stays_refused():
+    assert guard.requests_line_refusal(heredoc_line("cat > a.json <<'EOF'", '{}'), f'C:/Dev/Acme/{BOARD_FOLDER}', bash=True)
+
+
+@pytest.mark.parametrize('target', ['/c/Dev/Acme/a.py', '/tmp/a.py', '~/a.py'])
+def test_g11_a_target_under_a_drive_or_tmp_runs(target):
+    line = heredoc_line(f"cat > {target} <<'EOF'", f"open('{BOARD_FOLDER}/a.json')")
+    assert guard.requests_line_refusal(line, 'C:/Dev/Acme', bash=True) is None
+
+
 G11_J452_CRAFTED = [
     pytest.param(lambda size: 'cp x ' + times('.claude/s[e]ssion-roles/d[a]shboard/r{e,x}', 1500 * size),
                  id='spelled-folder-run'),

@@ -188,10 +188,13 @@ def _full_by_head(full_runs: Sequence[tuple[datetime, Mapping[str, Any]]]) -> di
 
 
 def _loaded(record: Mapping[str, Any]) -> bool:
-    """The run started on a loaded machine (the probe's reading), or ran fewer pytest workers than asked (`workers`):
-    OVER BUDGET and SLOWER never judge it, and it is no baseline for another run. No reading: judged as before."""
+    """The run started on a loaded machine (the probe's reading), ran fewer pytest workers than asked (`workers`), or
+    overlapped another heavy run (`overlap` non-empty): OVER BUDGET and SLOWER never judge it, and it is no baseline
+    for another run. No reading: judged as before."""
     cpu = _number(record.get('cpu_percent'))
-    return (cpu is not None and cpu >= LOAD_CPU_PERCENT) or isinstance(record.get('workers'), dict)
+    overlap = record.get('overlap')
+    return ((cpu is not None and cpu >= LOAD_CPU_PERCENT) or isinstance(record.get('workers'), dict)
+            or (isinstance(overlap, list) and bool(overlap)))
 
 
 def _reuse_counts(record: Mapping[str, Any]) -> dict[str, Any]:

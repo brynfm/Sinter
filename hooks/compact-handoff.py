@@ -72,8 +72,9 @@ KEEP_USED = 5  # used notes a session folder keeps: recent notes to look back on
 IDLE_DAYS = 30  # a session folder untouched this long is over: its used notes go
 IDLE_SCAN_LIMIT = 200  # session folders examined per run: a huge handoffs folder cannot stall a compaction
 USED_NOTE = re.compile(r'handoff\.used-[0-9]{8}-[0-9]{6}\.md')  # the rename's name in main(), no other file
-ROLE_DB_SECONDS = 0.3  # j508 D8: git lookup and db open each; every Claude start pays it
-ROLE_DEADLINE_SECONDS = 1.0  # the whole role lookup; later -> no role line (Windows git can outlive its timeout)
+# j508 D8: the one limit of the whole role lookup, git and db included (no shorter one each: a loaded machine starts git
+# slowly); later -> no role line (Windows git can outlive its timeout). Every Claude start pays it.
+ROLE_DEADLINE_SECONDS = 1.0
 
 
 STATE_NAME = 'sinter'  # the product's state folder name under <claude>, ~/.gemini, %LOCALAPPDATA%, ~/.local/state
@@ -118,10 +119,10 @@ def role_lines(cwd: str, session: str, env) -> str:
             sys.path.append(str(skill))  # after stdlib and this folder: shadows nothing
         import role_identity
         import role_note_text
-        database = role_identity.project_db(Path(cwd), timeout_s=ROLE_DB_SECONDS)
+        database = role_identity.project_db(Path(cwd), timeout_s=ROLE_DEADLINE_SECONDS * 0.8)  # under the deadline: git is killed here
         if database is None or not database.is_file():
             return ''
-        conn = sqlite3.connect(role_identity.db_uri(database.resolve()), uri=True, timeout=ROLE_DB_SECONDS)
+        conn = sqlite3.connect(role_identity.db_uri(database.resolve()), uri=True, timeout=ROLE_DEADLINE_SECONDS)
         try:
             return '\n'.join(role_note_text.session_role_lines(conn, session))
         finally:

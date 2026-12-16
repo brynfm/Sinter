@@ -30,6 +30,7 @@
 // the folder.
 // Budget: `sessions.py` (any path), then `pi`, `models` and at once `budget` or `apply` (sets budgets from a file), in
 // one command.
+// a heredoc body that `cat` only writes to a file is not part of the line (fileTextHeader).
 // Accepted false refusals: any other command naming the folder (awk, sed, tee, xargs, ag, ack, `python -m json.tool`,
 // ForEach-Object, Out-File, a cd before the read), any line but a plain read holding `dashboard` then `requests`
 // (`src/dashboard/requests/`, a commit message saying so), a `2>&1` or `2>/dev/null`, a continued line, `grep -o`,
@@ -755,9 +756,32 @@ const spelledReadings = (joined: string): string[] => {
   return texts
 }
 
+// `cat` writing a quoted heredoc to a plain file path, and nothing else in the call, puts file text where
+// the Write tool could (which judges the path only): the header line alone is then judged, so a target or a session in
+// the folder is still refused. Anything else comes back whole, and every call of another shell (PowerShell has no
+// heredoc: the body lines are commands). DATA_TARGET takes no `$`, `(`, quote or backslash; no `..`, `//` or `/./` and
+// no root but a drive, /tmp or `~/` (so no /dev, /proc, pipe or host); nothing holding `models` (the budget file,
+// which a relative path from its folder would write unnamed).
+const DATA_TARGET = String.raw`>{1,2}[ \t]*(?![-&])(?![^ \t<]*(?:\.\.|//|/\./|[Mm][Oo][Dd][Ee][Ll][Ss]))` +
+  String.raw`(?:[A-Za-z]:/|/[A-Za-z]/|/tmp/|~/)?(?![/~])[A-Za-z0-9_./:~-]+`
+const DATA_MARK = String.raw`<<[ \t]*(['"])(?<end>\w+)\1`
+const DATA_HEADERS = [
+  new RegExp(String.raw`^[ \t]*cat[ \t]+${DATA_MARK}[ \t]*${DATA_TARGET}[ \t]*$`),
+  new RegExp(String.raw`^[ \t]*cat[ \t]*${DATA_TARGET}[ \t]*<<[ \t]*(['"])(?<end>\w+)\1[ \t]*$`),
+]
+const fileTextHeader = (command: string): string => {
+  if (command.includes('\r')) return command
+  const lines = command.replace(/\n+$/, '').split('\n')
+  const header = lines[0] ?? ''
+  const end = DATA_HEADERS.map(pattern => pattern.exec(header)?.groups?.['end']).find(found => found !== undefined)
+  // the first line that is the delimiter ends the heredoc: it must be the call's last
+  return end !== undefined && lines.indexOf(end, 1) === lines.length - 1 ? header : command
+}
+
 // G11 for a shell line (header): needs no parse, so judgeCommand runs it before one. cwd: the session's folder
 // (command.ts folder), null when unknown. G5: again with extglob groups as braces; only adds refusals.
-export const requestsLine = (raw: string, cwd: string | null): string | null => {
+export const requestsLine = (command: string, cwd: string | null, shell?: 'bash' | 'powershell'): string | null => {
+  const raw = shell === 'bash' ? fileTextHeader(command) : command
   const said = lineVerdict(raw, raw, cwd)
   if (said !== null) return said
   const braced = extglobAsBraces(raw)

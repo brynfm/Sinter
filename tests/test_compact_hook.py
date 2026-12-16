@@ -857,7 +857,12 @@ def start_with_role(tmp, source, **db):
         data = role_payload('clear', repo, NEW_SESSION)
     else:
         data = role_payload(source, repo)
-    return run_hook(tmp, hooks, data, env)
+    return run_hook(tmp, hooks, data, env, patch=unhurried)
+
+
+def unhurried(hook):
+    """A test of what the role line says never races the clock (a loaded machine): the deadline has its own tests."""
+    hook.ROLE_DEADLINE_SECONDS = 30.0
 
 
 @pytest.mark.parametrize('source', ['startup', 'resume', 'clear', 'clear-record-no-note', 'clear-note', 'compact'])
@@ -869,6 +874,32 @@ def test_role_line_holder_on_each_source(tmp_path, source):
     assert lines[0].startswith(PATH_LINE)
     assert lines[1].startswith(HOLDER_LINE) and 'since 2026-12-14T10:00' in lines[1]
     assert 'tips: main abc' in text and ROLE_TEXT in text
+
+
+# Appended to the copied role_identity: git answers only under a limit near the deadline (unhurried: 30 s) and
+# below it, so a short limit of its own, or none left to kill git before the hook gives up, both time out.
+SLOW_GIT = '''
+
+_real_project_db = project_db
+def project_db(cwd, timeout_s=5.0):
+    if not 20 <= timeout_s < 30:
+        raise subprocess.TimeoutExpired('git', timeout_s)
+    return _real_project_db(cwd, timeout_s=30)
+'''
+
+
+def test_a_git_slower_than_a_quiet_one_still_gets_the_role_line(tmp_path):
+    """A loaded machine starts git slowly: any answer inside the role deadline counts, no shorter limit of its own."""
+    _, hooks, env, repo = role_scene(tmp_path)
+    identity = tmp_path / 'config' / 'skills' / 'sessions' / 'role_identity.py'
+    identity.write_text(identity.read_text(encoding='utf-8') + SLOW_GIT, encoding='utf-8')
+    hook = hooks / 'compact-handoff.py'  # its own process, as the stall test below; the copy lifts its own deadline
+    lifted = hook.read_bytes().replace(b'ROLE_DEADLINE_SECONDS = 1.0', b'ROLE_DEADLINE_SECONDS = 30.0')
+    assert lifted != hook.read_bytes()
+    hook.write_bytes(lifted)
+    done = subprocess.run([sys.executable, str(hook)], input=role_payload('startup', repo), capture_output=True,
+                          env=env, timeout=60)
+    assert done.stdout.decode('utf-8').splitlines()[1].startswith(HOLDER_LINE)
 
 
 def test_role_line_member_not_holding(tmp_path):
@@ -992,7 +1023,9 @@ def test_role_lines_open_the_db_through_db_uri(tmp_path, monkeypatch):
         built.append(path)
         return role_identity.Path(path).resolve().as_uri() + '?mode=ro'
     monkeypatch.setattr(role_identity, 'db_uri', spy, raising=False)
-    assert hook_module().role_lines(str(repo), SESSION, env).startswith(HOLDER_LINE)
+    hook = hook_module()
+    unhurried(hook)
+    assert hook.role_lines(str(repo), SESSION, env).startswith(HOLDER_LINE)
     assert built == [repo.resolve() / ROLE_DB]
 
 
@@ -1006,6 +1039,6 @@ def test_role_line_from_worktree_of_a_non_ascii_main_tree(tmp_path):
         subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *args], cwd=main, check=True,
                        capture_output=True, timeout=60, env=quiet)
     role_db(main / ROLE_DB)
-    done = run_hook(tmp_path, hooks, role_payload('startup', tmp_path / 'tree'), env)
+    done = run_hook(tmp_path, hooks, role_payload('startup', tmp_path / 'tree'), env, patch=unhurried)
     lines = done.stdout.decode('utf-8').splitlines()
     assert lines[0] == named(tmp_path) and lines[1].startswith(HOLDER_LINE)

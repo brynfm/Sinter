@@ -15,9 +15,13 @@ over-budget, slower or process-count runs it names). The testing role runs it; f
    in a shared build folder: copy the test exe out first; run in place it blocks another session's link (LNK1104).
    OVER PROCESSES / MORE PROCESSES (Windows: processes the target's command started, record key `processes`, a conhost.exe per hidden console included): a test
    or script that starts one per case -> call in process or batch; meant -> set or raise `budget_processes`.
-   One heavy run at a time on this machine (`testing_turn.py`): a second one waits (`WAIT_SECONDS`), then PAUSED 75.
+   Heavy runs take test slots (`testing_turn.py`): the count comes from the machine (`testing_slots.py` constants;
+   env overrides `SINTER_TEST_SLOTS`, `SINTER_TEST_WORKERS`, `SINTER_TEST_RESERVE_THREADS`); a run takes the slots
+   its `-n` needs, the full tier all; a unit another worktree of the repo is running waits. A run that finds no free
+   slots waits (`WAIT_SECONDS`), then PAUSED 75.
    Not covered: direct pytest, live hooks, a sandbox with no writable state folder (lock file absent), WSL beside
-   Windows, containers, an older installed runner.
+   Windows, containers, an older installed runner; an older runner overlaps from its side (a new run never overlaps
+   an old one).
 4. FELL BACK: the top paths that forced full runs -> map them (target `paths`/`inputs`, `full_on`, `no_tests`).
    `testing.py check-map` until exit 0.
 5. Dependents re-derived (manifests, `.uplugin`, `cargo metadata`); tests' outside reads re-grepped into `inputs`.

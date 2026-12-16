@@ -10,6 +10,9 @@ import time
 from typing import Any
 
 SAMPLE_SECONDS = 0.5
+# What a recorded peak measures: 'tree' = the whole process tree (Windows, sampled); 'largest' = the largest single
+# child (POSIX ru_maxrss). Records are machine-local: a line without peak_scope was measured this way.
+PEAK_SCOPE = 'tree' if sys.platform == 'win32' else 'largest'
 
 try:
     import psutil  # type: ignore

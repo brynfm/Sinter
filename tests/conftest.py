@@ -244,6 +244,9 @@ def test_turn_folder(monkeypatch, tmp_path_factory):
     """A runner started by a test never takes, or inherits, the machine's test turn."""
     monkeypatch.setenv('SINTER_TEST_QUEUE_DIR', str(tmp_path_factory.getbasetemp() / 'test-queue'))
     monkeypatch.delenv('SINTER_TEST_TURN', raising=False)
+    monkeypatch.setenv('SINTER_TEST_SLOTS', '1')  # one heavy run at a time, whatever this machine's slots
+    for name in ('SINTER_TEST_WORKERS', 'SINTER_TEST_RESERVE_THREADS'):
+        monkeypatch.delenv(name, raising=False)
 
 
 @pytest.fixture(autouse=True)

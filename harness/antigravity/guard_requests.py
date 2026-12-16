@@ -707,9 +707,32 @@ def _extglob_as_braces(text):
     return ''.join(pieces)
 
 
-def requests_line_refusal(command, cwd):
+# requests.ts fileTextHeader: `cat` writing a quoted heredoc to a plain file path, and nothing else in the call,
+# is file text; the header line alone is judged. Bash only; the target rules are requests.ts DATA_TARGET's.
+_DATA_TARGET = (r'>{1,2}[ \t]*(?![-&])(?![^ \t<]*(?:\.\.|//|/\./|[Mm][Oo][Dd][Ee][Ll][Ss]))'
+                r'(?:[A-Za-z]:/|/[A-Za-z]/|/tmp/|~/)?(?![/~])[A-Za-z0-9_./:~-]+')
+_DATA_MARK = r'''<<[ \t]*(['"])(?P<end>\w+)\1'''
+_DATA_HEADERS = (re.compile(rf'[ \t]*cat[ \t]+{_DATA_MARK}[ \t]*{_DATA_TARGET}[ \t]*', re.ASCII),
+                 re.compile(rf'[ \t]*cat[ \t]*{_DATA_TARGET}[ \t]*{_DATA_MARK}[ \t]*', re.ASCII))
+
+
+def _file_text_header(command):
+    if '\r' in command:
+        return command
+    lines = command.rstrip('\n').split('\n')
+    header = lines[0]
+    match = next(filter(None, (pattern.fullmatch(header) for pattern in _DATA_HEADERS)), None)
+    # the first line that is the delimiter ends the heredoc: it must be the call's last
+    if match and match['end'] in lines[1:] and lines.index(match['end'], 1) == len(lines) - 1:
+        return header
+    return command
+
+
+def requests_line_refusal(command, cwd, bash=False):
     """G11 for a shell line (requests.ts requestsLine): needs no parse. cwd: the session's folder, None if unknown.
     G5: again with extglob groups as braces; only adds refusals."""
+    if bash:
+        command = _file_text_header(command)
     said = _line_verdict(command, command, cwd)
     if said is not None:
         return said

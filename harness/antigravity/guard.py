@@ -693,7 +693,7 @@ def judge(payload, home, platform='linux'):
         return None
     command, cwd = found
     # G10, G11: raw text, before any parse
-    named = claude_text_refusal(command, home) or requests_line_refusal(command, cwd)
+    named = claude_text_refusal(command, home) or requests_line_refusal(command, cwd, platform != 'win32')
     if named:
         return named
     windows = platform == 'win32'

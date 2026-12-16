@@ -64,7 +64,7 @@ describe('a shell command writing the sessions database outside sessions.py is r
   }
 
   // T7-N2: the inline Python forms bound their gaps; one long line stays linear (was seconds at 200 KB, quadratic).
-  // A growth ratio, not a time limit (j538): full size 200 KB, the scaled line four times its own size.
+  // A growth ratio, not a time limit: full size 200 KB, the scaled line four times its own size.
   const long = (unit: string) => (size: number) => 'import sessions_store ' + unit.repeat(Math.ceil((200_000 * size) / unit.length))
   for (const unit of ['python3.12.1.1 -q ', 'python ', '|  python3.1.1.1.1']) {
     test(`a long line of ${JSON.stringify(unit)} is judged in linear time`, async () => {

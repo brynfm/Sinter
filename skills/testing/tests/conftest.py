@@ -32,6 +32,9 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv('SINTER_TESTS_DIR', str(tmp_path / 'records'))
     monkeypatch.setenv('SINTER_TEST_QUEUE_DIR', str(tmp_path / 'queue'))  # never the machine's test turn
     monkeypatch.delenv('SINTER_TEST_TURN', raising=False)
+    monkeypatch.setenv('SINTER_TEST_SLOTS', '1')  # one heavy run at a time unless a test asks for more slots
+    for name in ('SINTER_TEST_WORKERS', 'SINTER_TEST_RESERVE_THREADS'):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path / 'claude'))
     return tmp_path
 

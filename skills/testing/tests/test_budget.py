@@ -101,6 +101,18 @@ def test_need_and_fit_follow_the_floor_and_the_share_per_worker():
     assert testing_budget.fit_workers(Memory(FLOOR + 10 * EACH, commit)) == 3
 
 
+def test_room_and_fit_agree():
+    """The slot memory check and the busy gate read one room: avail, or commit / COMMIT_FACTOR, less the floor."""
+    commit = testing_budget.COMMIT_FACTOR * testing_budget.need_gib(3)
+    for memory in (Memory(FLOOR + 4.5 * EACH, None), Memory(FLOOR + 10 * EACH, commit)):
+        room = testing_budget.room_gib(memory)
+        assert testing_budget.fit_workers(memory) == int(room // EACH)
+    assert testing_budget.room_gib(Memory(FLOOR + 4.5 * EACH, None)) == 4.5 * EACH
+    assert testing_budget.room_gib(Memory(FLOOR + 10 * EACH, commit)) == 3 * EACH
+    assert testing_budget.workers_gib(0) == testing_budget.workers_gib(1) == EACH
+    assert testing_budget.workers_gib(4) == 4 * EACH
+
+
 def test_the_timeout_scale_is_capped():
     assert Gate(asked=64, workers=0).scale == testing_budget.MAX_TIMEOUT_SCALE
     assert Gate(asked=3, workers=2).scale == 1.5
@@ -144,6 +156,36 @@ def test_no_sessions_skill_or_an_older_one_answers_as_before():
     older = testing_budget.gate({'busy': True, 'reasons': ['CPU at 99%']}, PYTEST, memory=refused)
     assert older.pause == 'CPU at 99%' and older.workers is None
     assert testing_budget.gate({'busy': False, 'cpu': 99.0}, PYTEST, memory=refused) == GO
+
+
+def test_ignore_cpu_keeps_the_asked_workers():
+    eight = [*PYTEST[:-1], '8']
+    assert testing_budget.gate(load(cpu=97.0), eight, memory=roomy, ignore_cpu=True) == GO
+    assert testing_budget.gate(load(cpu=97.0), eight, memory=roomy) == Gate(asked=8, workers=2, why='cpu')
+
+
+def test_ignore_cpu_still_pauses_for_a_named_program():
+    assert testing_budget.gate(load(running=['blender'], cpu=97.0), PYTEST, memory=roomy,
+                               ignore_cpu=True).pause == 'blender runs'
+    assert testing_budget.gate(load(gpu=90.0), PYTEST, memory=roomy, ignore_cpu=True).pause == 'GPU at 90%'
+
+
+def test_ignore_cpu_still_lowers_workers_for_memory():
+    assert testing_budget.gate(load(cpu=97.0), PYTEST, memory=free_for(3),
+                               ignore_cpu=True) == Gate(asked=4, workers=3, why='memory')
+
+
+def test_ignore_cpu_drops_a_legacy_cpu_only_pause():
+    def refused():
+        raise AssertionError('memory was read')
+
+    cpu_only = {'busy': True, 'reasons': ['CPU at 97%']}
+    assert testing_budget.gate(cpu_only, PYTEST, memory=refused, ignore_cpu=True) == GO
+    assert testing_budget.gate(cpu_only, PYTEST, memory=refused).pause == 'CPU at 97%'
+    memory_full = {'busy': True, 'reasons': ['memory at 95%']}
+    assert testing_budget.gate(memory_full, PYTEST, memory=refused, ignore_cpu=True).pause == 'memory at 95%'
+    both = {'busy': True, 'reasons': ['CPU at 97%', 'memory at 95%']}
+    assert testing_budget.gate(both, PYTEST, memory=refused, ignore_cpu=True).pause == 'CPU at 97%, memory at 95%'
 
 
 def test_no_gib_reading_falls_back_to_the_memory_percent_verdict():

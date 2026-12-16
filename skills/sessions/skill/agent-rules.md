@@ -1,6 +1,7 @@
 # Agent rules, on demand
 
-Read when spawning an agent in a worktree, briefing an agent type other than `lean-worker`, or closing an agent's task.
+Read when spawning an agent in a worktree, briefing an agent type other than `lean-worker` or a command-guard review, or
+closing an agent's task.
 The always-loaded agents rule keeps the model table, effort, review rounds and the brief's first lines.
 
 ## Worktrees (each holds its own build output; only an unchanged one is removed by itself)
@@ -28,3 +29,10 @@ compacts, else split it; a project keeps that load small (`knowledge.py check`, 
 resume the same agent, not a new one. A brief for an agent type other than `lean-worker` (which carries them) adds:
 finish the whole task (ordinary obstacles worked through, deliberate blockers left and reported); a one-line update
 every few tool calls; a report: result + pointer (status, commits, run lines, open items, path to the details), for a reader who has not seen its tool calls.
+A final or risky-task review of a command-parsing guard (shell text in, allow or refuse): the brief lists the quoting
+forms of every shell it judges, and for each the reviewer names the covering test or reports the gap.
+- bash: backslash escape, line continuation, ANSI-C `$'...'`, locale `$"..."`, single and double quotes, heredoc
+  delimiter, joined or empty pieces (`r''m`), `$(...)` and backticks inside double quotes, re-quoting (`bash -c`,
+  `eval`, `powershell -Command`), quote characters inside `#` comments.
+- PowerShell: backtick escape and line continuation, here-strings `@'...'@` and `@"..."@`, doubled quotes inside a
+  string, typographic quotes (U+2018 to U+201F) as quotes, stop-parsing `--%`.
