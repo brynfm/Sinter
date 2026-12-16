@@ -22,6 +22,8 @@
     python sinter.py new [TEMPLATE]            list project templates or see the proposed roles and checks
     python sinter.py hardware [--json]         read local capacity once, without testing or installing a model
     python sinter.py doctor --json              read-only survey of this machine before any install
+    python sinter.py update [--apply | --check] update this git clone from origin and reinstall; plan first
+                                              (--check [--max-age-hours H]: background check, cache only)
     python sinter.py migrate [--apply] [--rehearse DIR]   an old install's state and settings to the new names;
                                               plan first (--rollback, --end, --clean, --verify: its undo and close)
     python sinter.py clear-allow [--apply]      remove allow rules the machine list does not name; plan first
@@ -91,6 +93,9 @@ from sinterlib import publish_repo  # noqa: E402
 from sinterlib import rollback as rolling  # noqa: E402
 from sinterlib import status as statusing  # noqa: E402
 from sinterlib import uninstall as uninstalling  # noqa: E402
+from sinterlib import update as updating  # noqa: E402
+from sinterlib import update_check  # noqa: E402
+from sinterlib import update_move  # noqa: E402
 
 
 def run_python(command: str) -> bool:
@@ -222,6 +227,15 @@ def build_parser(sinter_dir=HERE) -> argparse.ArgumentParser:
         '--json', action='store_true', help='print the readings as one JSON object')
     sub.add_parser('doctor', help='read-only survey of this machine before any install').add_argument(
         '--json', action='store_true', help='the only output: one JSON object')
+    update_parser = sub.add_parser('update', help='update this git clone from origin and reinstall; plan first')
+    update_mode = update_parser.add_mutually_exclusive_group()
+    update_mode.add_argument('--apply', action='store_true', help='move this clone onto origin, then install from it')
+    update_mode.add_argument('--check', action='store_true',
+                             help='background check: fetch privately, write the update cache the board reads; '
+                                  'never moves a branch')
+    update_parser.add_argument('--max-age-hours', type=float, metavar='H',
+                               help=f'with --check: skip when the cache is younger (default '
+                                    f'{update_check.DEFAULT_MAX_AGE_HOURS:g})')
     window = sub.add_parser('account-window', help='the shortcut line for a second Claude account (INSTALL.md)')
     window.add_argument('--name', required=True, help='the account folder suffix: .claude-<name>, Code-<name>')
     window.add_argument('--print', action='store_true', required=True, help='print the line (the only action)')
@@ -264,7 +278,10 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
     python_ok = run_python if python_ok is None else python_ok
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-    args = build_parser(sinter_dir=sinter_dir).parse_args(argv)
+    parser = build_parser(sinter_dir=sinter_dir)
+    args = parser.parse_args(argv)
+    if args.command == 'update' and args.max_age_hours is not None and not args.check:
+        parser.error('--max-age-hours needs --check')
     now = now or datetime.now()
 
     if args.command == 'new':  # no installer context, session registration or account access
@@ -297,6 +314,12 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
             return 1
         print(json.dumps(found, indent=2, ensure_ascii=False))
         return 0
+
+    if args.command == 'update':  # before _context: its own record check; the plan fetches only privately
+        if args.check:  # no record check: a background runner learns of an update before any refusal
+            hours = update_check.DEFAULT_MAX_AGE_HOURS if args.max_age_hours is None else args.max_age_hours
+            return update_check.check(sinter_dir, env, now, hours)
+        return update_move.apply(sinter_dir, env) if args.apply else updating.main_plan(sinter_dir, env)
 
     if args.command == 'migrate':  # before _context: an old install's record makes install's context refuse
         if not (args.rollback is not None or args.end or args.clean or args.verify):  # undo stays open (j462)

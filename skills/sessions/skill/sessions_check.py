@@ -9,13 +9,15 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 
+import sessions_base  # PID_ONE_COMM read at call time (a test seam)
 import sessions_privacy
 import sessions_state_dir
 import sessions_store as store
 import sessions_style
 from sessions_base import (
     AGREEMENT, CLAUDE_DEFAULT_CLEANUP_DAYS, COORDINATOR_PART, FILES_DIR, _int_or_none, load_records,
-    NO_SANDBOX_RULE, PROJECT_PART, READ_ONLY, _record_data, _record_kind, record_state, RecordsForeign,
+    NO_SANDBOX_RULE, process_out_of_view, PROJECT_PART, READ_ONLY, _record_data, _record_kind, record_state,
+    RecordsForeign,
     RecordsUnavailable, Refusal, SANDBOX_RULE_HEADING, SPACES_PART, State, TERMINAL_ONLY, this_machine_stamp)
 from sessions_transcript import find_transcript, read_title
 from sessions_files import load_session_files, project_root
@@ -162,15 +164,18 @@ def run_check(root: Path, env: Mapping[str, str]) -> int:
         if own is None:
             results.append((False, 'this session\'s own record was not found (run check from inside a session)'))
         else:
-            if own.out_of_view:  # CIDE #5: no process outside the sandbox can be checked from inside it
+            pid_one = f'pid 1 here: {sessions_base.PID_ONE_COMM() or "unreadable"}' if own.out_of_view else ''
+            if process_out_of_view(own):  # CIDE #5: no process outside the sandbox can be checked from inside it
                 results.append((True, f'this session (pid {own.pid}) runs outside this command\'s PID namespace '
-                                      '(the Bash sandbox): its record is trusted, its process not checked'))
+                                      f'(the Bash sandbox, {pid_one}): its record is trusted, its process not checked'))
             else:
                 state = record_state(own)
                 timed = own.proc_start is not None
                 results.append((state is State.RUNNING and timed,
                                 f'this session (pid {own.pid}) is judged {state.value}'
-                                + ('' if timed else ', with no start time to check it by')))
+                                + ('' if timed else ', with no start time to check it by')
+                                + (f' (its record names another PID namespace, but this command runs in no Bash '
+                                   f'sandbox, {pid_one}: judged by its process)' if pid_one else '')))
             transcript = find_transcript(root, own.session_id)
             title = read_title(transcript, own.session_id) if transcript else None
             results.append((transcript is not None,

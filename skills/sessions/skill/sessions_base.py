@@ -476,10 +476,76 @@ def load_records(root: Path, stamp: str) -> tuple[list[Record], int]:
     return records, unreadable
 
 
+INITIAL_PID_NAMESPACE = 'pid:[4026531836]'  # PROC_PID_INIT_INO: the kernel's first PID namespace, fixed since 3.8
+
+
+SANDBOX_PID_ONE = 'bwrap'  # Claude Code's Linux Bash sandbox: bubblewrap runs as pid 1 of the namespace it makes
+
+
+def _pid_one_comm(read: Callable[[str], str] = _read_proc) -> str | None:
+    """The name of pid 1 in this process's PID namespace (/proc/1/comm); None when unreadable."""
+    try:
+        return read('/proc/1/comm').strip()
+    except (OSError, ValueError):
+        return None
+
+
+PID_ONE_COMM: Callable[[], str | None] = _pid_one_comm  # test seam: read as sessions_base.PID_ONE_COMM
+
+
+def _below_first_namespace(levels: Callable[[], int] | None, readlink: Callable[[str], str]) -> bool:
+    """NSpid depth over 1, or, as bubblewrap mounts its own /proc (NSpid then shows one level), a pid namespace link
+    other than the kernel's first one's. Unreadable -> False."""
+    if levels is None:
+        import sessions_process_chain  # at call time: it imports this module
+        levels = sessions_process_chain._ns_levels
+    with contextlib.suppress(OSError, ValueError):
+        if levels() > 1:
+            return True
+    with contextlib.suppress(OSError):
+        return readlink('/proc/self/ns/pid') != INITIAL_PID_NAMESPACE
+    return False
+
+
+def _live_nested(platform: str = sys.platform, levels: Callable[[], int] | None = None,
+                 readlink: Callable[[str], str] = os.readlink,
+                 pid_one: Callable[[], str | None] | None = None) -> bool:
+    """This process runs in the Bash sandbox's own PID namespace, read live from the kernel, never from a record:
+    below the kernel's first namespace AND that namespace's pid 1 is bubblewrap. A container, devcontainer or WSL2
+    session (pid 1 init, systemd, docker-init, a shell) is not nested: its own records are in view, so an out-of-view
+    one there is crafted. Not Linux, or unreadable -> False. `levels` None = sessions_process_chain._ns_levels;
+    `pid_one` None = PID_ONE_COMM."""
+    if not platform.startswith('linux') or not _below_first_namespace(levels, readlink):
+        return False
+    return (pid_one or PID_ONE_COMM)() == SANDBOX_PID_ONE
+
+
+_nested_seen: list[bool] = []  # _live_nested once per run: a process keeps its PID namespace
+
+
+def _nested_once() -> bool:
+    if not _nested_seen:
+        _nested_seen.append(_live_nested())
+    return _nested_seen[0]
+
+
+PID_NAMESPACE_NESTED: Callable[[], bool] = _nested_once  # test seam: read as sessions_base.PID_NAMESPACE_NESTED
+
+
+def process_out_of_view(record: Record) -> bool:
+    """The one rule for "this record's process cannot be checked from here": this process really runs in a nested PID
+    namespace (live kernel read; a record's pidDomain is writable by any same-user process, so never enough alone)
+    and the record is this machine's from another namespace (the Bash sandbox, CIDE #5). Another machine's record is
+    never loaded, so never matches. Accepted risk: a process that makes its own PID namespace (its pid 1 bwrap, or a
+    fake one named bwrap) and forges CLAUDE_PID gets env identity, as the sandbox does; nothing stronger is provable
+    from inside a namespace."""
+    return record.out_of_view and PID_NAMESPACE_NESTED()
+
+
 def record_state(record: Record, state_of: Callable[[int, int | None], State] = process_state) -> State:
     """A record's process state by `state_of`; unverified when out of view (CIDE #5): the sandbox sees none of the
     host's processes, and `updatedAt` moves only on a status change, so an idle session's age proves nothing."""
-    return State.UNVERIFIED if record.out_of_view else state_of(record.pid, record.proc_start)
+    return State.UNVERIFIED if process_out_of_view(record) else state_of(record.pid, record.proc_start)
 
 
 def _same_start(first: int, second: int) -> bool:

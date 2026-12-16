@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import pytest
 
 import sessions
+import sessions_base
 import sessions_directory
 from helpers import SID_A, SID_B, SID_C, SID_D, STAMP, START, State, project, write_record
 
@@ -183,9 +184,10 @@ def test_no_machine_id_never_counts_as_this_machine(tmp_path):
         sessions.load_records(tmp_path, 'linux::pid:[4026532494]')
 
 
-def test_a_record_out_of_view_is_unverified_whatever_its_pid_reads():
+def test_a_record_out_of_view_is_unverified_whatever_its_pid_reads(monkeypatch):
     # The sandbox sees none of the host's processes, and `updatedAt` moves only on a status change, so an idle
     # session's age proves nothing: the record exists, its process cannot be checked.
+    monkeypatch.setattr(sessions_base, 'PID_NAMESPACE_NESTED', lambda: True)  # this process runs inside one
     seen = []
 
     def gone(pid, start):

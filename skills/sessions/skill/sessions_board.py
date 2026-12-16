@@ -58,6 +58,7 @@ from sessions_pace import places_now
 from sessions_park import Park, park_of
 from sessions_spend import spend_advice
 from sessions_raised import raised_data, start_refresh_when_due
+from sessions_sinter_update import update_notice
 from sessions_remote import _name as _asker_name, read_remote
 import sessions_tokens  # the token view's summary (j743): read from its store, never a scan
 from sessions_nesting import nested_lines, read_openings, unstarted_data  # j404: opened sessions under their parent
@@ -127,7 +128,9 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
         running = holder_running(coordinator, caller.records, state_of)
         who = (f'coordinator {_holder_name(root, coordinator, caller.records)} '
                f'({"running" if running else "not running"})')
-    lines = [f'{caller.root.name or caller.root}: {who}. {now.astimezone().strftime("%Y-%m-%d %H:%M")}.']
+    notice = update_notice(os.environ if env is None else env)  # top line, brief too: an update waits
+    lines = [notice['line']] if notice is not None else []
+    lines.append(f'{caller.root.name or caller.root}: {who}. {now.astimezone().strftime("%Y-%m-%d %H:%M")}.')
     from sessions_trust_check import board_store_lines
     lines.extend(board_store_lines(os.environ if env is None else env, project=caller.root))
     mode = mode_label(caller.root)
@@ -481,6 +484,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     data['accounts'] = board_entries(registry, now, {anchor: dataclasses.asdict(item) for anchor, item in
                                                      spend_advice(registry, now, week_days).items()})
     data['fableGuard'] = board_guard(os.environ if env is None else env, now)  # j116 D8: the attended verdict
+    data['sinter_update'] = update_notice(os.environ if env is None else env)  # the dashboard's line and button
     # j108 D3: the marker of each key session (autonomous project); {} otherwise
     marks = board_marks(caller.root, os.environ if env is None else env, now, caller.records, state_of)
     limits = project_limits(caller.root)

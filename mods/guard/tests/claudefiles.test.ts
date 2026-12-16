@@ -252,13 +252,14 @@ describe('G10 (M3): a long run of config-folder segments in one piece is judged 
 
 // j477: a long folder name alone cannot justify scanning it again for every relative word. A late
 // protected word must still be judged, including a sensitive file reached only through its folder.
-const COST_WALKS: [string, Shape][] = [
-  ['named folder', n => 'cd .claude; ' + ('cd ' + 'a/'.repeat(24) + '; ').repeat(80 * n) + 'show ./note.txt; '.repeat(240 * n)],
-  ['alternating parents', n => 'cd ' + 'a/'.repeat(3600 * n) + '; ' + 'cd b; cd ..; '.repeat(128 * n)],
+// The third value sizes the timed text only: `alternating parents` at 1 takes a few ms, too little to time under load.
+const COST_WALKS: [string, Shape, number][] = [
+  ['named folder', n => 'cd .claude; ' + ('cd ' + 'a/'.repeat(24) + '; ').repeat(80 * n) + 'show ./note.txt; '.repeat(240 * n), 1],
+  ['alternating parents', n => 'cd ' + 'a/'.repeat(3600 * n) + '; ' + 'cd b; cd ..; '.repeat(128 * n), 4],
 ]
 describe('G10 (j477): folder cost and late refusals', () => {
   const words = (command: string) => claudeWords(parse(command, 'bash', { cwd: 'C:/Work/App', home: HOME }))
-  for (const [name, shape] of COST_WALKS) {
+  for (const [name, shape, times] of COST_WALKS) {
     test(name, async () => {
       const line = shape(1)
       expect(words(line)).toBeNull()
@@ -269,7 +270,7 @@ describe('G10 (j477): folder cost and late refusals', () => {
       // Wildcards are limited to the home config. The same name elsewhere must stay allowed.
       expect(words(end + 'show hist*')).toBeNull()
       expect(words(line + 'cd ~/.claude; cd b; cd ..; show hist*')).not.toBeNull()
-      expect(await growth(shape, words)).toBeLessThan(GROWTH_BOUND)
+      expect(await growth(size => shape(times * size), words)).toBeLessThan(GROWTH_BOUND)
     })
   }
 })

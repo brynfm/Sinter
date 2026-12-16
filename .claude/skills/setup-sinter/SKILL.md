@@ -1,12 +1,12 @@
 ---
 name: setup-sinter
-description: Use when the user asks to set up or install Sinter on this machine, or is given Sinter's repository link and asked to install it; never for Sinter development.
+description: Use when the user asks to set up or install Sinter on this machine, or is given Sinter's repository link and asked to install it, or to update, upgrade or pull Sinter; never for Sinter development.
 ---
 
 # setup-sinter: install Sinter on this machine, guided
 
 Session folder holds `sinter.py` -> `<sinter>` = it; else read `elsewhere.md` beside this file first (where Sinter is,
-location, sandbox stop). Doctor fields are jq-style: `.claude_dir.record_machine` = that key of `doctor --json`.
+location, sandbox stop). Asked to update, upgrade or pull: `## Update`. Doctor fields are jq-style: `.claude_dir.record_machine` = that key of `doctor --json`.
 
 Talking to the user: plain words, short; ONE decision per message (4e's preferences: one list), each with a
 recommendation and why (from the probe). Every path quoted in commands (`"<sinter>"`, `"<root>"`: a space is likely).
@@ -33,8 +33,7 @@ Apple's 3.9 as `python3`). First one where `<cmd> -c "import sys; print(sys.vers
 `$env:SANDBOX_RUNTIME`).
 - Old install (doctor, status or install says so): the user closes every Claude window and in their own
   terminal runs `sinter.py migrate`, `--apply`, then install. Stop.
-- `.claude_dir.record_machine` set: say "Sinter is installed here as `<name>`; nothing to set up." Stop. (Update path:
-  step 7's update lines.)
+- `.claude_dir.record_machine` set: say "Sinter is installed here as `<name>`; nothing to set up." Stop.
 - `.git.present` false: Windows `winget install Git.Git`; Ubuntu `sudo apt install git`; macOS
   `xcode-select --install` (its `python3` is 3.9: step 0 still needs python.org). Stop.
 - `.claude.present` false: no `claude` binary found for `marketplace add` (this session is Claude Code): copies path,
@@ -172,14 +171,15 @@ record's); the user reads and posts it, never post.
 
 ## 7. End
 
-One paragraph to the user: what was installed (rules kept, mods or copies, skills); projects go in `"<root>"`; update:
-- a clone: `git -C "<sinter>" pull`, then `<py> "<sinter>/sinter.py" install --harness claude`, read it, then `--apply`;
-- a zip: rename the old folder away, unpack the new zip at the same path (the install records that path), then the
-  same two install commands.
-Then, each its own line:
+One paragraph to the user: what was installed (rules kept, mods or copies, skills); projects go in `"<root>"`; to
+update later, ask for it (`## Update`). Then, each its own line:
 - A line from WHY.md, "What the session team costs and buys". Full install. Templates start with the Coordinator.
   Keep existing teams and user choices.
 - Board = `<project>/.claude/session-roles/dashboard/index.html` (workspace style: the folder's), written by the
   coordinator (no coordinator mod: `sessions.py board --publish --loop`); VS Code shows it in Sinter's side bar,
   elsewhere open it in a browser, Claude Code on the web has none; never build another.
 - "Start your first project now: say "new project" in an empty folder." An existing project: `/sessions` there.
+
+## Update
+
+Step 0 for `<py>`, then `update.md` beside this file; skip steps 1-7.

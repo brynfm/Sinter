@@ -17,6 +17,7 @@ import type { PageThemeApi } from './themeFiles'
 import type { ReopenApi } from './reopen'
 import type { RouteApi } from './route'
 import type { SeenApi } from './seen'
+import type { SinterUpdateApi } from './sinterUpdate'
 import type { BoardHost, ViewPlacesApi } from './viewPlaces'
 
 const vscode: typeof import('vscode') = require('vscode')
@@ -43,9 +44,11 @@ const { publishTheme, selection, themeRoots }: PageThemeApi = require('./themeFi
 const { STATE_TIMEOUT_MS, Reopener }: ReopenApi = require('./reopen.js')
 const { SESSION_ID, OPEN_COMMAND, claudeTabs }: RouteApi = require('./route.js')
 const { SeenStamp }: SeenApi = require('./seen.js')
+const { installedClone, startUpdateChecks, askToUpdate }: SinterUpdateApi = require('./sinterUpdate.js')
 type OpenRoute = InstanceType<RouteApi['OpenRoute']>
 
 const PAGE_FILES = ['index.html', 'style.css', 'app.js']
+const pythonNow = (): string => sessionsScript(process.env, process.platform, os.homedir()).python
 const READY_TIMEOUT_MS = 15_000 // sessions.py ready --json reads the same, once per look while no board is found
 const READY_GAP_START_MS = 60_000 // the same answer twice running: the next ask waits this long, then doubles to the cap
 const READY_GAP_MAX_MS = 300_000
@@ -191,6 +194,7 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
       if (message && message.type === 'close') this.close(message.id)
       if (message && message.type === 'openAll') void this.openAll()
       if (message && message.type === 'setCap') this.setCap(message.provider, message.usd)
+      if (message && message.type === 'updateSinter') void askToUpdate(vscode.window, this.latest, pythonNow(), process.env, os.homedir())
     })
     if (first || !this.folder) this.show()
     else this.paintPage(host.webview, this.folder)
@@ -691,14 +695,8 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
 
   // guide/index.html in the clone that `sinter.py install` recorded (<config>/sinter/installed.json, key sinter).
   openGuide(): void {
-    let page: string | null = null
-    try {
-      const config = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude') // as sessionsScript
-      const record = JSON.parse(fs.readFileSync(path.join(config, 'sinter', 'installed.json'), 'utf8'))
-      if (record && typeof record.sinter === 'string' && record.sinter) page = path.join(record.sinter, 'guide', 'index.html')
-    } catch {
-      // No record or unreadable: told below.
-    }
+    const clone = installedClone(process.env, os.homedir())
+    const page = clone ? path.join(clone, 'guide', 'index.html') : null
     if (!page || !fs.existsSync(page)) {
       void vscode.window.showInformationMessage('No Sinter guide found: run sinter.py install.')
       return
@@ -754,6 +752,7 @@ function activate(context: vs.ExtensionContext, stopAbove: string = os.homedir()
   opens.start(POLL_MS)
   board.writeTheme()
   context.subscriptions.push(
+    startUpdateChecks(pythonNow, process.env, os.homedir()), // Sinter update check: now and every 6 h
     preferences.subscribe(() => board.writeTheme()),
     vscode.window.registerWebviewViewProvider('claudeBoard.view', board),
     vscode.commands.registerCommand('claudeBoard.openInBrowser', () => board.openInBrowser()),

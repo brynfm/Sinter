@@ -23,7 +23,8 @@ import sessions_store as store  # beside this script: the project's sessions dat
 from sessions_base import (
     AGREEMENT, AGREEMENT_LOCK_FILE, COORDINATOR_FILE, DEFAULT_AT_ONCE, DEFAULT_WEEK_DAYS,
     FILES_DIR, LOCK_STALE_SECONDS, LOCK_WAIT_SECONDS, _number, parse_filetime, _parse_moment, _parse_stamp,
-    process_state, _queue_items, record_state, QUEUE_ORPHAN_DAYS, Queued, Record, Refusal, _same_start, SESSION_ID, _stamp, State,
+    process_out_of_view, process_state, _queue_items, record_state, QUEUE_ORPHAN_DAYS, Queued, Record, Refusal,
+    _same_start, SESSION_ID, _stamp, State,
     _text, WEEK_DAYS, WINDOW_SLACK, WriteFailed, JOB_HANDLE)
 from sessions_files import load_session_files, _own_key, _reading, SessionFile, Start, _writing
 from sessions_agreement import _coordinator_part
@@ -473,10 +474,13 @@ def say_unavailable() -> None:
 def own_process(caller: Caller, state_of: Callable[[int, int | None], State] = process_state,
                 chain: Chain | None = None) -> tuple[Record | None, bool]:
     """(proven own record, unavailable). Proven = the record CLAUDE_PID picked runs (UNVERIFIED never counts for
-    authority) and its pid is in this process's chain. Chain unreadable -> (that record, True): env identity."""
+    authority) and its pid is in this process's chain. Chain unreadable, or the record's process out of view (the
+    Bash sandbox: the rule `check` applies) -> (that record, True): env identity, never a proof."""
     own = caller.own
     if own is None:
         return None, False
+    if process_out_of_view(own):
+        return own, True
     state = (chain or CHAIN)(own.pid, caller)
     if state is None:
         return own, True

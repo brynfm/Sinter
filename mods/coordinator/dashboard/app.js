@@ -353,6 +353,18 @@ const roadmapLink = (board                                 )                    
   return { missing: false, title: `Open the roadmap page, written ${new Date(board.roadmapAt).toLocaleString()}` }
 }
 
+// The board's Sinter update line; in the side bar with an Update Sinter button. The button only asks: the extension
+// shows VS Code's own confirm, and only that runs the update.
+const renderSinterUpdate = (board                          )       => {
+  const el = document.getElementById('sinter-update') // an older index.html has none
+  if (!el) return
+  const update = board ? board.sinter_update : null
+  el.hidden = !update
+  fill(el, update ? [h('span', {}, update.line), vscode ? h('span.ctls', {}, h('button.ctl', { type: 'button',
+    title: 'Asks first, then runs python sinter.py update --apply in a terminal',
+    onclick: () => vscode.postMessage({ type: 'updateSinter' }) }, 'Update Sinter')) : null] : null)
+}
+
 const renderHeader = (board              , needs        )       => {
   byId('project').textContent = board ? board.projectName : 'Session board'
 
@@ -360,6 +372,8 @@ const renderHeader = (board              , needs        )       => {
   const roadmapState = roadmapLink(board)
   roadmap.title = roadmapState.title
   if (!roadmapState.missing) roadmap.textContent = 'Roadmap' // a page has come since a click said to run it
+
+  renderSinterUpdate(board)
 
   const coLine = byId('coordinator')
   const co = board ? coordinatorLine(board) : null
@@ -2961,7 +2975,7 @@ if (typeof module === 'object' && module.exports)
     stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD, GRAPH_FLOOR, closedColumns, openMeText, canCloseMark, unseenMark, closeControl,
     jobsByStage, jobsBySession, jobRow, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
     jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
-    projectTasks, projectsOf, keepFocus, keepVisibleFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens, renderPiSpend, piCapRefused, PI_CAP_USD_MOST,
+    projectTasks, projectsOf, keepFocus, keepVisibleFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens, renderPiSpend, piCapRefused, renderSinterUpdate, PI_CAP_USD_MOST,
     troubleLines, goneSummary, goneMark, goneRow, sessionRow, reopenTitle, nestRows, nestedClass, groupNested, spaceRows, otherParent, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle }
 
 // The page itself, drawn only with a DOM: a test load has none and stops at the exports above.

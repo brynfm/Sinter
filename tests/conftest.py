@@ -21,7 +21,8 @@ from pathlib import Path
 import pytest
 
 CONFINED_PREFIXES = ('test_migrate', 'test_rename_map', 'test_old_names', 'test_stub', 'test_window_',
-                     'test_rehearsal_seam', 'test_publish_scanner', 'test_publish_repo', 'test_publish_metadata')
+                     'test_rehearsal_seam', 'test_publish_scanner', 'test_publish_repo', 'test_publish_metadata',
+                     'test_update')
 NO_PROCESS_LIST_PREFIXES = ('test_publish_repo', 'test_publish_metadata')  # --config-changed's terminal gate (P5)
 SESSIONS_SKILL = Path(__file__).resolve().parent.parent / 'skills' / 'sessions' / 'skill'
 ROOT_VARIABLES = ('CLAUDE_CONFIG_DIR', 'USERPROFILE', 'HOME', 'LOCALAPPDATA', 'APPDATA')

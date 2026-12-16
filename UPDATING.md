@@ -2,9 +2,22 @@
 
 ## Update a clone
 
-Run `git -C "<sinter>" pull`, then `sinter.py install`, then `sinter.py install --apply`. The install brings this
-machine up to the Sinter folder. `--apply` refuses while a shipped file has uncommitted changes, since install copies
-the folder as it is: commit the change, or pass `--uncommitted` to send it anyway.
+Run `python sinter.py update` in the Sinter folder. It fetches from origin and shows the plan: the branch it updates,
+the commit it moves to and why, the new commits, the git steps, and the installs that follow. It changes no branch.
+
+Then run `python sinter.py update --apply`. It moves the clone onto origin's line and runs `sinter.py install --apply`
+for each install made from this folder, so the machine matches the updated folder.
+
+The update refuses, and changes nothing, while the clone has uncommitted changes, commits of its own that origin does
+not have, or a merge or rebase under way. The refusal says what to do. If origin's history was replaced, `--apply`
+first keeps your old line as a branch named `sinter-before-update-<date>-<time>`.
+
+A clone from before `sinter.py update` existed updates by hand: run `git -C "<sinter>" pull`, then `sinter.py
+install`, then `sinter.py install --apply`. `--apply` refuses while a shipped file has uncommitted changes, since
+install copies the folder as it is: commit the change, or pass `--uncommitted` to send it anyway. If the pull says
+`refusing to merge unrelated histories`, the history on origin was replaced: clone Sinter again into a new folder and
+install from there (the install then records the new folder). Keep the old folder until you have copied out anything
+of yours.
 
 ## Update from a zip
 
@@ -42,7 +55,8 @@ Everything on the public repository's `main` has been proven this way. The publi
 so a clone of it installs without this check.
 
 If you cloned the public repository while it still had a `good` branch, an install may say that `origin/good` is left
-from a replaced history. Run `git fetch --prune origin`, then install again.
+from a replaced history. Run `python sinter.py update`, then `python sinter.py update --apply`: it moves the clone to
+the new history, keeps your old line as a branch, and installs again.
 
 The check applies to clones of a repository that has a `good` branch, such as a development repository with a canary
 machine of your own. There, the other machines install only what the canary installed cleanly. When a clone is ahead

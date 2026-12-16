@@ -20,6 +20,7 @@
 
 
 
+
 const vscode                          = require('vscode')
 const fs                           = require('node:fs')
 const path                             = require('node:path')
@@ -44,9 +45,11 @@ const { publishTheme, selection, themeRoots }               = require('./themeFi
 const { STATE_TIMEOUT_MS, Reopener }            = require('./reopen.js')
 const { SESSION_ID, OPEN_COMMAND, claudeTabs }           = require('./route.js')
 const { SeenStamp }          = require('./seen.js')
+const { installedClone, startUpdateChecks, askToUpdate }                  = require('./sinterUpdate.js')
 
 
 const PAGE_FILES = ['index.html', 'style.css', 'app.js']
+const pythonNow = ()         => sessionsScript(process.env, process.platform, os.homedir()).python
 const READY_TIMEOUT_MS = 15_000 // sessions.py ready --json reads the same, once per look while no board is found
 const READY_GAP_START_MS = 60_000 // the same answer twice running: the next ask waits this long, then doubles to the cap
 const READY_GAP_MAX_MS = 300_000
@@ -192,6 +195,7 @@ class BoardView extends Reopener                                   {
       if (message && message.type === 'close') this.close(message.id)
       if (message && message.type === 'openAll') void this.openAll()
       if (message && message.type === 'setCap') this.setCap(message.provider, message.usd)
+      if (message && message.type === 'updateSinter') void askToUpdate(vscode.window, this.latest, pythonNow(), process.env, os.homedir())
     })
     if (first || !this.folder) this.show()
     else this.paintPage(host.webview, this.folder)
@@ -692,14 +696,8 @@ class BoardView extends Reopener                                   {
 
   // guide/index.html in the clone that `sinter.py install` recorded (<config>/sinter/installed.json, key sinter).
   openGuide()       {
-    let page                = null
-    try {
-      const config = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude') // as sessionsScript
-      const record = JSON.parse(fs.readFileSync(path.join(config, 'sinter', 'installed.json'), 'utf8'))
-      if (record && typeof record.sinter === 'string' && record.sinter) page = path.join(record.sinter, 'guide', 'index.html')
-    } catch {
-      // No record or unreadable: told below.
-    }
+    const clone = installedClone(process.env, os.homedir())
+    const page = clone ? path.join(clone, 'guide', 'index.html') : null
     if (!page || !fs.existsSync(page)) {
       void vscode.window.showInformationMessage('No Sinter guide found: run sinter.py install.')
       return
@@ -755,6 +753,7 @@ function activate(context                     , stopAbove         = os.homedir()
   opens.start(POLL_MS)
   board.writeTheme()
   context.subscriptions.push(
+    startUpdateChecks(pythonNow, process.env, os.homedir()), // Sinter update check: now and every 6 h
     preferences.subscribe(() => board.writeTheme()),
     vscode.window.registerWebviewViewProvider('claudeBoard.view', board),
     vscode.commands.registerCommand('claudeBoard.openInBrowser', () => board.openInBrowser()),

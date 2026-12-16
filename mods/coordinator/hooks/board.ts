@@ -314,6 +314,7 @@ export type Board = {
   // The accounts the board tracks, then those it asks about (j276 D8); [] with none, absent in older data.
   accounts?: BoardAccount[]
   fableGuard?: BoardFableGuard | null // j116 D8: the attended Fable verdict; null with no registry, absent in older data
+  sinter_update?: BoardSinterUpdate | null // Sinter update waiting for the installed clone; null: none; absent in older data
   gates?: string[] // the project's gate patterns (sessions.py gates): a command matching one moves its
   // session's job to gates
   jobs?: BoardJob[] // open, closed today, the newest 50 closed (sessions.py board --json)
@@ -552,6 +553,13 @@ export type BoardAccount = {
 export type RequestResult = { id: string; ok: boolean; said: string; at: string }
 
 export type Usage = { percentUsed: number; resetsAt: string | null }
+
+// The update check's cache as the board reads it (sessions_sinter_update.py): forward or replaced, clone unmoved.
+export type BoardSinterUpdate = {
+  class: 'forward' | 'replaced'
+  incoming: number | null // commits waiting; null for a replaced history
+  line: string // the text board's top line, word for word
+}
 
 // j116 D2: `sessions.py fable --json`'s verdict on the Fable meter (percent of the in-plan Fable allowance) against the
 // share (SINTER_FABLE_SHARE). Steps and spawns read it per session (hooks/fable.ts); the board carries the attended one.

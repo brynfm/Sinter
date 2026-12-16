@@ -2617,12 +2617,13 @@ test('a page with no data keeps the System fold, so a browser tab keeps its them
 test('the wide header: the gauges span every row and a last row takes their extra height, so no gap opens between the lines (j105 T2 review M3)', () => {
   const css = rulesOf(dashFile('style.css'))
   const wide = css.slice(css.indexOf('@media (min-width: 760px)'))
-  assert.match(wide, /[.]w-head [{][^}]*grid-template-rows: repeat[(]5, auto[)] 1fr/)
+  assert.match(wide, /[.]w-head [{][^}]*grid-template-rows: repeat[(]6, auto[)] 1fr/)
   assert.match(wide, /[.]w-head > [.]gauges [{][^}]*grid-row: 1 [/] -1/)
-  // Five lines at most sit in the first column: the name row, the stale flag, the coordinator, the warnings, the day.
+  // Six lines at most sit in the first column: the name row, the stale flag, the Sinter update, the coordinator, the
+  // warnings, the day.
   const html = dashFile('index.html')
   const head = html.slice(html.indexOf('id="head"'), html.indexOf('id="gauges"'))
-  assert.equal((head.match(/class="(head-top|stale-row|head-line)"/g) || []).length, 5)
+  assert.equal((head.match(/class="(head-top|stale-row|head-line)"/g) || []).length, 6)
 })
 
 // ---- j105 T3: controls without brackets, the copy of design 1.5 (D11, D12) ------------------------------------------
@@ -3584,4 +3585,49 @@ test('sessionRow: its background lines lead the body, folded or open; none in da
 
 test('backgroundBoxes: a hollow box per running background task, at most ten; none for none or older data', () => {
   assert.deepEqual([undefined, null, 0, -1, 1, 3, 14].map(page.backgroundBoxes), [0, 0, 0, 0, 1, 3, 10])
+})
+
+// ---- Sinter update: the board's line, and in the side bar a button that asks the extension (it confirms) ---------
+
+const UPDATE = { class: 'forward', incoming: 3, line: 'Sinter update available: 3 new (python sinter.py update)' }
+
+test('the Sinter update line sits in the header, above the coordinator line', () => {
+  assert.ok(inOrder(dashFile('index.html'), ['head', 'stale-row', 'sinter-update', 'coordinator']))
+})
+
+test('renderSinterUpdate in the side bar: line and an Update Sinter button only when the board has one; the click posts updateSinter alone', () => {
+  const { side, posted } = sideBarPage()
+  const dom = fakeDom(['sinter-update'])
+  const el = dom.byId['sinter-update']
+  withDom(dom, () => {
+    for (const shown of [null, undefined]) {
+      side.renderSinterUpdate({ ...board([]), sinter_update: shown })
+      assert.equal(el.hidden, true)
+      assert.equal(el.children.length, 0)
+    }
+    side.renderSinterUpdate(null)
+    assert.equal(el.hidden, true)
+    side.renderSinterUpdate({ ...board([]), sinter_update: UPDATE })
+    assert.equal(el.hidden, false)
+    assert.ok(el.textContent.includes(UPDATE.line), el.textContent)
+    const buttons = nodesIn(el, n => n.tag === 'button')
+    assert.equal(buttons.length, 1)
+    assert.equal(buttons[0].textContent, 'Update Sinter')
+    buttons[0].listeners.click({ stopPropagation() {} })
+    assert.deepEqual(posted, [{ type: 'updateSinter' }])
+    side.renderSinterUpdate({ ...board([]), sinter_update: null })
+    assert.equal(el.hidden, true)
+    assert.equal(nodesIn(el, n => n.tag === 'button').length, 0)
+  })
+})
+
+test('renderSinterUpdate in a browser: the line, no button; an older page without the element draws nothing', () => {
+  const dom = fakeDom(['sinter-update'])
+  withDom(dom, () => {
+    page.renderSinterUpdate({ ...board([]), sinter_update: UPDATE })
+    assert.equal(dom.byId['sinter-update'].hidden, false)
+    assert.ok(dom.byId['sinter-update'].textContent.includes(UPDATE.line))
+    assert.equal(nodesIn(dom.byId['sinter-update'], n => n.tag === 'button').length, 0)
+  })
+  withDom(fakeDom([]), () => assert.doesNotThrow(() => page.renderSinterUpdate({ ...board([]), sinter_update: UPDATE })))
 })

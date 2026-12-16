@@ -17,6 +17,7 @@ import privacy_managed  # noqa: E402
 import privacy_scan  # noqa: E402
 import role_identity  # noqa: E402
 import sessions  # noqa: E402
+import sessions_base  # noqa: E402
 import sessions_busy  # noqa: E402
 import sessions_busy_top  # noqa: E402
 import sessions_coordination  # noqa: E402
@@ -254,6 +255,14 @@ def chain_is_honest(monkeypatch):
     monkeypatch.setattr(sessions_coordination, 'CHAIN', lambda pid, caller: caller.own is not None
                         and pid == caller.own.pid)
     monkeypatch.setattr(sessions_coordination, '_unavailable_said', False)
+
+
+@pytest.fixture(autouse=True)
+def pid_namespace_not_nested(monkeypatch):
+    """Tests model a host session: never the runner's own PID namespace (a sandboxed runner would read as nested).
+    Sandbox tests set sessions_base.PID_NAMESPACE_NESTED to True."""
+    monkeypatch.setattr(sessions_base, 'PID_NAMESPACE_NESTED', lambda: False)
+    monkeypatch.setattr(sessions_base, 'PID_ONE_COMM', lambda: None, raising=False)  # never the runner's /proc/1
 
 
 @pytest.fixture(autouse=True)

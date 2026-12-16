@@ -7,6 +7,12 @@ Versions 1.2.0 to 1.10.0 were written up afterwards from the commit history, so 
 
 ## Unreleased
 
+### Added
+
+- The extension checks for a Sinter update in the background when it starts and every 6 hours. When one is waiting,
+  the session board shows it with an Update Sinter button; VS Code asks you to confirm, then runs the update in a
+  terminal where you see what it does.
+
 ## 1.12.3 (2026-12-15)
 
 ### Fixed

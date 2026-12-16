@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+import sessions_base
 import sessions_coordination as coordination
 import sessions_external as external
 import sessions_process_chain as chain
@@ -127,6 +128,7 @@ def test_unverified_holder_chain_true_is_not(tmp_path, monkeypatch):
 
 def test_sandboxed_coordinator_unverified_holder_chain_none_is_none(tmp_path, monkeypatch):
     monkeypatch.setattr(coordination, 'CHAIN', lambda pid, caller: None)
+    monkeypatch.setattr(sessions_base, 'PID_NAMESPACE_NESTED', lambda: True)  # the kernel: this process is nested
     own = record(100, SID_A, out_of_view=True)  # the sandbox sees no host process: UNVERIFIED (I1)
     assert coordinator_process(caller(tmp_path, own), holding(), judged(State.RUNNING)) is None
 
@@ -134,6 +136,7 @@ def test_sandboxed_coordinator_unverified_holder_chain_none_is_none(tmp_path, mo
 def test_holder_running_clause_out_of_view_holder_beside_running_own_is_not(tmp_path, monkeypatch):
     # T2-m4a: own record RUNNING, so own_process proves; the refusal comes from the holder's UNVERIFIED state alone
     monkeypatch.setattr(coordination, 'CHAIN', lambda pid, caller: True)
+    monkeypatch.setattr(sessions_base, 'PID_NAMESPACE_NESTED', lambda: True)  # out of view needs a nested caller
     own = record(100, SID_B)
     held = record(100, SID_A, out_of_view=True)
     assert coordinator_process(caller(tmp_path, own, held), holding(start=START + LATER), judged(State.RUNNING)) is False

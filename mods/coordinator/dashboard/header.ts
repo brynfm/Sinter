@@ -77,6 +77,18 @@ const roadmapLink = (board: Pick<Board, 'roadmapAt'> | null): { missing: boolean
   return { missing: false, title: `Open the roadmap page, written ${new Date(board.roadmapAt).toLocaleString()}` }
 }
 
+// The board's Sinter update line; in the side bar with an Update Sinter button. The button only asks: the extension
+// shows VS Code's own confirm, and only that runs the update.
+const renderSinterUpdate = (board: Board | null | undefined): void => {
+  const el = document.getElementById('sinter-update') // an older index.html has none
+  if (!el) return
+  const update = board ? board.sinter_update : null
+  el.hidden = !update
+  fill(el, update ? [h('span', {}, update.line), vscode ? h('span.ctls', {}, h('button.ctl', { type: 'button',
+    title: 'Asks first, then runs python sinter.py update --apply in a terminal',
+    onclick: () => vscode.postMessage({ type: 'updateSinter' }) }, 'Update Sinter')) : null] : null)
+}
+
 const renderHeader = (board: Board | null, needs: Need[]): void => {
   byId('project').textContent = board ? board.projectName : 'Session board'
 
@@ -84,6 +96,8 @@ const renderHeader = (board: Board | null, needs: Need[]): void => {
   const roadmapState = roadmapLink(board)
   roadmap.title = roadmapState.title
   if (!roadmapState.missing) roadmap.textContent = 'Roadmap' // a page has come since a click said to run it
+
+  renderSinterUpdate(board)
 
   const coLine = byId('coordinator')
   const co = board ? coordinatorLine(board) : null

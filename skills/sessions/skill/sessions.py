@@ -182,6 +182,7 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_style              check: the work-style lines, split-board warnings (j226)
     sessions_check              check: run_check and its lines (records, agreement, retention, spaces, sandbox, lost transcripts)
     sessions_raised             raise, raised: Sinter work noticed in any project (j1)
+    sessions_sinter_update      the board's Sinter update line, from the update check's cache
     sessions_gh_closed          ask --check-closed; the board's clearing of asks for closed GitHub issues (j189)
     sessions_busy               busy
     sessions_busy_top           which programs use the CPU or memory: process table snapshots

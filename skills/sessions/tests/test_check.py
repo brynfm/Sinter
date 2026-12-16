@@ -128,19 +128,35 @@ def test_check_says_how_many_records_the_folder_holds(tmp_path, monkeypatch, cap
             f"1 unreadable (stamp {STAMP}, computed)") in capsys.readouterr().out
 
 
-def test_check_inside_the_bash_sandbox_trusts_this_sessions_record(tmp_path, monkeypatch, capsys):  # CIDE #5
-    # From inside the sandbox every record the host wrote carries another PID namespace of this machine.
+def other_namespace_check(tmp_path, monkeypatch, capsys, nested, pid_one):
+    """check, every record the host wrote carrying another PID namespace of this machine; the kernel says `nested`,
+    pid 1 of this namespace is named `pid_one`."""
     _, env = checked_session(tmp_path, monkeypatch)
     for path in (tmp_path / 'sessions').glob('*.json'):
         data = json.loads(path.read_text(encoding='utf-8'))
         path.write_text(json.dumps({**data, 'pidDomain': 'linux:0f1e2d3c:pid:[4026531836]'}), encoding='utf-8')
     sandboxed = lambda platform, hostname: 'linux:0f1e2d3c:pid:[4026532494]'  # noqa: E731
     monkeypatch.setattr(sessions_base, 'machine_stamp', sandboxed)  # this_machine_stamp's, on Linux
+    monkeypatch.setattr(sessions_base, 'PID_NAMESPACE_NESTED', lambda: nested)
+    monkeypatch.setattr(sessions_base, 'PID_ONE_COMM', lambda: pid_one, raising=False)
     capsys.readouterr()
     sessions.run_check(tmp_path, env)
-    out = capsys.readouterr().out
+    return capsys.readouterr().out
+
+
+def test_check_inside_the_bash_sandbox_trusts_this_sessions_record(tmp_path, monkeypatch, capsys):  # CIDE #5
+    out = other_namespace_check(tmp_path, monkeypatch, capsys, True, 'bwrap')
     assert "1 session record(s): 0 this machine's sessions, 1 this machine's from another PID namespace" in out
-    assert "runs outside this command's PID namespace (the Bash sandbox): its record is trusted" in out
+    assert ("runs outside this command's PID namespace (the Bash sandbox, pid 1 here: bwrap): its record is "
+            'trusted') in out
+
+
+def test_check_in_a_container_says_what_pid_one_it_read(tmp_path, monkeypatch, capsys):
+    # Not the sandbox (pid 1 docker-init): the record's namespace mark is not trusted; check says what it read.
+    out = other_namespace_check(tmp_path, monkeypatch, capsys, False, 'docker-init')
+    assert 'its record is trusted' not in out
+    assert ('its record names another PID namespace, but this command runs in no Bash sandbox, pid 1 here: '
+            'docker-init: judged by its process') in out
 
 
 

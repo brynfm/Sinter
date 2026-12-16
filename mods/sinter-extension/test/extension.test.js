@@ -62,6 +62,10 @@ const fake = {
   activeTerminalChanged: () => {}, // onDidChangeActiveTerminal's listener (the latest window's)
   editorChanged: () => {}, // onDidChangeActiveTextEditor's listener (the latest window's)
   selectionChanged: () => {}, // onDidChangeTextEditorSelection's listener (the latest window's)
+  spawns: [], // spawn calls: [file, args, options]
+  unrefs: 0, // how many spawned children were let go
+  asked: [], // showInformationMessage calls in full: [text, ...options and buttons]
+  choice: undefined, // what the next showInformationMessage resolves to (a button's label; undefined: dismissed)
 }
 // The opened tab arrives after editor.open resolved, present and in front in one tab event (VS Code rebuilding the
 // whole model: a group new to the extension host).
@@ -104,6 +108,11 @@ require('node:child_process').execFile = (file, args, options, callback) => {
   if (fake.hold) fake.held = reply
   else reply()
   return {}
+}
+// spawn, for the update check: recorded, never run.
+require('node:child_process').spawn = (file, args, options) => {
+  fake.spawns.push([file, args, options])
+  return { on: () => {}, unref: () => { fake.unrefs++ } }
 }
 // A terminal: what was shown, and what was typed into it (text, whether Enter followed).
 const terminal = (name, pid = fake.pid) => ({ name, shown: 0, typed: [], disposed: 0, processId: Promise.resolve(pid),
@@ -154,7 +163,11 @@ const vscode = {
       fake.serializers.set(viewType, serializer)
       return { dispose() {} }
     },
-    showInformationMessage: text => { fake.told.push(text); return Promise.resolve() },
+    showInformationMessage: (text, ...rest) => {
+      fake.told.push(text)
+      fake.asked.push([text, ...rest])
+      return Promise.resolve(fake.choice)
+    },
     showWarningMessage: text => { fake.warnings.push(text); return Promise.resolve() },
     get terminals() { return fake.terminals },
     get activeTerminal() { return fake.activeTerminal },
@@ -323,6 +336,10 @@ beforeEach(() => {
   fake.activeTerminalChanged = () => {}
   fake.editorChanged = () => {}
   fake.selectionChanged = () => {}
+  fake.spawns = []
+  fake.unrefs = 0
+  fake.asked = []
+  fake.choice = undefined
   context = makeContext()
   activate(context)
 })
@@ -584,6 +601,18 @@ function withConfig(body) {
     fs.rmSync(config, { recursive: true, force: true })
   }
 }
+async function withConfigAsync(body) {
+  const config = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-board-guide-'))
+  const before = process.env.CLAUDE_CONFIG_DIR
+  process.env.CLAUDE_CONFIG_DIR = config
+  try {
+    await body(config)
+  } finally {
+    if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR
+    else process.env.CLAUDE_CONFIG_DIR = before
+    fs.rmSync(config, { recursive: true, force: true })
+  }
+}
 
 test('the guide button opens the page named by installed.json', () => {
   withConfig(config => {
@@ -591,6 +620,7 @@ test('the guide button opens the page named by installed.json', () => {
     const page = path.join(clone, 'guide', 'index.html')
     fs.mkdirSync(path.dirname(page), { recursive: true })
     fs.writeFileSync(page, '')
+    fs.writeFileSync(path.join(clone, 'sinter.py'), '') // a real clone: the record names only one
     fs.mkdirSync(path.join(config, 'sinter'))
     fs.writeFileSync(path.join(config, 'sinter', 'installed.json'), JSON.stringify({ sinter: clone }))
     open()
@@ -887,6 +917,174 @@ test('an old page\'s pi-cap request writes no request file (j438)', () => {
   const v = ready(crew())
   v.say({ type: 'request', kind: 'pi-cap', provider: 'anthropic', usd: 25.5 })
   assert.equal(fs.existsSync(requests()), false)
+})
+
+// ---- Sinter update: the check in the background; the board's button asks VS Code's own confirm before any run -----
+
+const UPDATE_LINE = 'Sinter update available: 3 new (python sinter.py update)'
+const withUpdate = { ...DATA, board: { ...DATA.board, sinter_update: { class: 'forward', incoming: 3, line: UPDATE_LINE } } }
+const settled = () => new Promise(r => setImmediate(r))
+// A temp config whose installed.json names a clone holding sinter.py.
+const recordClone = config => {
+  const clone = path.join(config, 'clone')
+  fs.mkdirSync(clone, { recursive: true })
+  fs.writeFileSync(path.join(clone, 'sinter.py'), '')
+  fs.mkdirSync(path.join(config, 'sinter'), { recursive: true })
+  fs.writeFileSync(path.join(config, 'sinter', 'installed.json'), JSON.stringify({ sinter: clone }))
+  return clone
+}
+// The extension started again in this config: what its activation spawned.
+const startedIn = () => {
+  for (const s of context.subscriptions) s.dispose()
+  fake.spawns = []
+  fake.unrefs = 0
+  context = makeContext()
+  activate(context)
+}
+
+test('update check: no install record, or one without the sinter key, spawns nothing', () => {
+  withConfig(() => {
+    startedIn()
+    assert.deepEqual(fake.spawns, [])
+  })
+  for (const text of ['{}', '{"sinter": ""}', '{"sinter": 3}', '{', '{"sinter": "clone"}', '{"sinter": "-cimport os"}']) {
+    withConfig(config => {
+      fs.mkdirSync(path.join(config, 'sinter'))
+      fs.writeFileSync(path.join(config, 'sinter', 'installed.json'), text)
+      startedIn()
+      assert.deepEqual(fake.spawns, [], text)
+    })
+  }
+})
+
+test('update check on activation: python, the clone\'s sinter.py update --check, detached, no window, let go', () => {
+  withConfig(config => {
+    const clone = recordClone(config)
+    startedIn()
+    const { python } = sessionsScript(process.env, process.platform, os.homedir())
+    assert.deepEqual(fake.spawns, [[python, [clone + '/sinter.py', 'update', '--check', '--max-age-hours', '5'],
+      { cwd: clone, detached: true, stdio: 'ignore', windowsHide: true }]])
+    assert.equal(fake.unrefs, 1)
+  })
+})
+
+test('update check: again every 6 hours, and no more once the extension stops', () => {
+  withConfig(config => {
+    recordClone(config)
+    for (const s of context.subscriptions) s.dispose() // before the mock: its clearInterval cannot clear real timers
+    context = makeContext()
+    mock.timers.enable({ apis: ['setInterval'] })
+    try {
+      startedIn()
+      assert.equal(fake.spawns.length, 1)
+      mock.timers.tick(6 * 3600_000 - 1)
+      assert.equal(fake.spawns.length, 1)
+      mock.timers.tick(1)
+      assert.equal(fake.spawns.length, 2)
+      for (const s of context.subscriptions) s.dispose()
+      context = makeContext() // afterEach disposes this one
+      mock.timers.tick(6 * 3600_000)
+      assert.equal(fake.spawns.length, 2)
+    } finally {
+      mock.timers.reset()
+    }
+  })
+})
+
+test('Update Sinter: the page message alone opens a modal confirm and runs nothing; dismissed, no terminal', async () => {
+  await withConfigAsync(async config => {
+    recordClone(config)
+    const v = ready(withUpdate)
+    v.say({ type: 'updateSinter' })
+    await settled()
+    assert.deepEqual(fake.asked, [[UPDATE_LINE, { modal: true }, 'Update Sinter']])
+    assert.deepEqual(fake.created, [])
+  })
+})
+
+test('Update Sinter: the confirm clicked opens the Sinter update terminal running update --apply in the clone', async () => {
+  await withConfigAsync(async config => {
+    const clone = recordClone(config)
+    const v = ready(withUpdate)
+    fake.choice = 'Update Sinter'
+    v.say({ type: 'updateSinter' })
+    await settled()
+    const { python } = sessionsScript(process.env, process.platform, os.homedir())
+    assert.deepEqual(fake.created, [{ name: 'Sinter update', cwd: clone, shellPath: python,
+      shellArgs: [clone + '/sinter.py', 'update', '--apply'] }])
+    assert.equal(named('Sinter update').shown, 1)
+  })
+})
+
+test('Update Sinter: no update on the board, or no install record: no confirm, no terminal', async () => {
+  await withConfigAsync(async config => {
+    recordClone(config)
+    fake.choice = 'Update Sinter'
+    const v = ready(DATA)
+    v.say({ type: 'updateSinter' })
+    await settled()
+    assert.deepEqual(fake.asked, [])
+    assert.deepEqual(fake.created, [])
+  })
+  await withConfigAsync(async () => {
+    fake.choice = 'Update Sinter'
+    const v = ready(withUpdate)
+    v.say({ type: 'updateSinter' })
+    await settled()
+    assert.deepEqual(fake.created, [])
+    assert.ok(fake.asked.every(([, ...rest]) => rest.length === 0), 'no confirm offered')
+  })
+})
+
+test('Update Sinter: a record that is not an absolute folder holding sinter.py gets no confirm and no terminal', async () => {
+  for (const value of ['clone', '-cimport os', 'missing']) {
+    await withConfigAsync(async config => {
+      fake.asked = []
+      fake.choice = 'Update Sinter'
+      const named = value === 'missing' ? path.join(config, 'nothing-here') : value
+      fs.mkdirSync(path.join(config, 'sinter'), { recursive: true })
+      fs.writeFileSync(path.join(config, 'sinter', 'installed.json'), JSON.stringify({ sinter: named }))
+      const v = ready(withUpdate)
+      v.say({ type: 'updateSinter' })
+      await settled()
+      assert.deepEqual(fake.created, [], value)
+      assert.ok(fake.asked.every(([, ...rest]) => rest.length === 0), value)
+    })
+  }
+})
+
+test('Update Sinter: a second click while its terminal runs is ignored; once it has ended, a click asks again', async () => {
+  await withConfigAsync(async config => {
+    recordClone(config)
+    const v = ready(withUpdate)
+    fake.choice = 'Update Sinter'
+    v.say({ type: 'updateSinter' })
+    await settled()
+    v.say({ type: 'updateSinter' })
+    await settled()
+    assert.equal(fake.created.length, 1)
+    assert.equal(fake.asked.length, 1)
+    named('Sinter update').exitStatus = { code: 0 }
+    v.say({ type: 'updateSinter' })
+    await settled()
+    assert.equal(fake.asked.length, 2)
+    assert.equal(fake.created.length, 2)
+  })
+})
+
+test('a page message of a type the extension does not know runs nothing', async () => {
+  await withConfigAsync(async config => {
+    recordClone(config)
+    fake.choice = 'Update Sinter'
+    const v = ready(withUpdate)
+    const before = fake.spawns.length
+    for (const type of ['updateSinterNow', 'update', 'runUpdate', 'UpdateSinter'])
+      v.say({ type, shellPath: 'python', shellArgs: ['sinter.py', 'update', '--apply'] })
+    await settled()
+    assert.deepEqual(fake.asked, [])
+    assert.deepEqual(fake.created, [])
+    assert.equal(fake.spawns.length, before)
+  })
 })
 
 // ---- Reopen: a closed session's conversation, only after sessions.py state says it is not running (stage D) ---------
