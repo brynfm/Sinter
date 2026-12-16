@@ -263,6 +263,8 @@ def pid_namespace_not_nested(monkeypatch):
     Sandbox tests set sessions_base.PID_NAMESPACE_NESTED to True."""
     monkeypatch.setattr(sessions_base, 'PID_NAMESPACE_NESTED', lambda: False)
     monkeypatch.setattr(sessions_base, 'PID_ONE_COMM', lambda: None, raising=False)  # never the runner's /proc/1
+    monkeypatch.setattr(sessions_base, 'PID_ONE_ARGV', lambda: None, raising=False)
+    monkeypatch.setattr(sessions_base, 'SANDBOX_RUNTIME_SET', lambda: False, raising=False)  # never the runner's env
 
 
 @pytest.fixture(autouse=True)

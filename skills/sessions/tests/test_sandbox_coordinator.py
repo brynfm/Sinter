@@ -133,6 +133,71 @@ def test_pid_one_comm_reads_proc_one():
     assert sessions_base._pid_one_comm(unreadable) is None
 
 
+# Claude Code's sandbox runtime (Linux, managed sandbox; reading 2026-12-16, `ps -o pid,comm,args -p 1,2,3`):
+#     1 3      /proc/self/fd/3 /bin/bash -c exec 3<&- || exit 126; source .../shell-snapshots/snapshot-bash-....sh ...
+#     2 bash   /bin/bash -c exec 3<&- || exit 126; ...
+# pid 1 is the runtime's fd exec, so the kernel names it '3'; SANDBOX_RUNTIME=1 is set.
+RUNTIME_COMM = '3'
+RUNTIME_ARGV = ['/proc/self/fd/3', '/bin/bash', '-c',
+                'exec 3<&- || exit 126; source .../shell-snapshots/snapshot-bash-....sh ...']
+
+
+def runtime(monkeypatch, comm=RUNTIME_COMM, argv=RUNTIME_ARGV, flag=True):
+    monkeypatch.setattr(sessions_base, 'PID_ONE_COMM', lambda: comm, raising=False)
+    monkeypatch.setattr(sessions_base, 'PID_ONE_ARGV', lambda: argv, raising=False)
+    monkeypatch.setattr(sessions_base, 'SANDBOX_RUNTIME_SET', lambda: flag, raising=False)
+
+
+def test_live_nested_knows_the_sandbox_runtime_fd_exec(monkeypatch):
+    runtime(monkeypatch)
+    assert sessions_base._live_nested('linux', lambda: 1, lambda path: 'pid:[4026532494]') is True
+    assert sessions_base._live_nested('linux', lambda: 1, lambda path: INITIAL_PID_NAMESPACE) is False  # not nested
+
+
+@pytest.mark.parametrize('argv, flag', [
+    (RUNTIME_ARGV, False),  # the runtime's own flag missing: an fd exec alone is not enough
+    (None, True),  # /proc/1/cmdline unreadable
+    (['/proc/self/fd/3', '/usr/bin/python3', '-c', 'x'], True),  # pid 1 runs no shell
+    (['/proc/self/fd/3', '/bin/bash', 'script.sh'], True),  # a shell, but no -c command
+    (['/proc/self/fd/x', '/bin/bash', '-c', 'x'], True),  # not an fd number
+    (['/proc/self/fd/3x', '/bin/bash', '-c', 'x'], True),  # the fd path must be the whole argv[0]
+    (['/tmp/proc/self/fd/3', '/bin/bash', '-c', 'x'], True),  # nor found inside a longer path
+    (['/proc/self/fd/٣', '/bin/bash', '-c', 'x'], True),  # a non-ASCII digit is no fd number
+    (['/proc/self/fd/3', '/usr/bin/fish', '-c', 'x'], True),  # a shell outside the runtime's set
+    (['/proc/self/fd/3', '/bin/ksh', '-c', 'x'], True),
+    (['/proc/self/fd/3'], True),  # nothing after the fd
+    (['/sbin/init', '/bin/bash', '-c', 'x'], True),  # a container's pid 1
+])
+def test_live_nested_refuses_what_is_not_the_runtime(monkeypatch, argv, flag):
+    runtime(monkeypatch, argv=argv, flag=flag)
+    assert sessions_base._live_nested('linux', lambda: 1, lambda path: 'pid:[4026532494]') is False
+
+
+def test_runtime_flag_alone_is_not_the_sandbox(monkeypatch):
+    # SANDBOX_RUNTIME=1 can be set by anyone: with pid 1 a container's init it proves nothing.
+    runtime(monkeypatch, comm='docker-init', argv=['/sbin/docker-init', '--', 'bash'], flag=True)
+    assert sessions_base._live_nested('linux', lambda: 1, lambda path: 'pid:[4026532494]') is False
+
+
+def test_pid_one_argv_reads_proc_one_cmdline():
+    read = []
+
+    def cmdline(path):
+        read.append(path)
+        return '\0'.join(RUNTIME_ARGV) + '\0'
+
+    def unreadable(path):
+        raise OSError('no /proc/1')
+    assert sessions_base._pid_one_argv(cmdline) == RUNTIME_ARGV and read == ['/proc/1/cmdline']
+    assert sessions_base._pid_one_argv(unreadable) is None
+
+
+def test_sandbox_runtime_flag_reads_the_environment():
+    assert sessions_base._sandbox_runtime_set({'SANDBOX_RUNTIME': '1'}) is True
+    assert sessions_base._sandbox_runtime_set({'SANDBOX_RUNTIME': '0'}) is False
+    assert sessions_base._sandbox_runtime_set({}) is False
+
+
 def test_host_judges_an_out_of_view_record_by_its_process(monkeypatch):
     seen = []
 
@@ -279,6 +344,21 @@ def test_live_sandbox_bwrap_pid_one_coordinator_grant_passes_with_line(tmp_path,
     live(monkeypatch, SANDBOX, 'bwrap')
     assert grant(tmp_path, terrain(tmp_path)) == 0
     assert capsys.readouterr().err.count(UNAVAILABLE_LINE) == 1
+
+
+def test_live_sandbox_runtime_pid_one_coordinator_grant_passes_with_line(tmp_path, monkeypatch, capsys):
+    sandboxed(tmp_path, monkeypatch)
+    live(monkeypatch, SANDBOX, RUNTIME_COMM)
+    runtime(monkeypatch)
+    assert grant(tmp_path, terrain(tmp_path)) == 0
+    assert capsys.readouterr().err.count(UNAVAILABLE_LINE) == 1
+
+
+def test_live_sandbox_runtime_without_its_flag_refused(tmp_path, monkeypatch):
+    sandboxed(tmp_path, monkeypatch)
+    live(monkeypatch, SANDBOX, RUNTIME_COMM)
+    runtime(monkeypatch, flag=False)
+    refused_day_and_grant(tmp_path, terrain(tmp_path))
 
 
 def test_live_sandbox_pid_one_unreadable_is_not_nested_refused(tmp_path, monkeypatch):

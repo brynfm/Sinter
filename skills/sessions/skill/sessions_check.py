@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 
-import sessions_base  # PID_ONE_COMM read at call time (a test seam)
+import sessions_base  # pid_one_shown reads its seams at call time
 import sessions_privacy
 import sessions_state_dir
 import sessions_store as store
@@ -164,7 +164,7 @@ def run_check(root: Path, env: Mapping[str, str]) -> int:
         if own is None:
             results.append((False, 'this session\'s own record was not found (run check from inside a session)'))
         else:
-            pid_one = f'pid 1 here: {sessions_base.PID_ONE_COMM() or "unreadable"}' if own.out_of_view else ''
+            pid_one = f'pid 1 here: {sessions_base.pid_one_shown()}' if own.out_of_view else ''
             if process_out_of_view(own):  # CIDE #5: no process outside the sandbox can be checked from inside it
                 results.append((True, f'this session (pid {own.pid}) runs outside this command\'s PID namespace '
                                       f'(the Bash sandbox, {pid_one}): its record is trusted, its process not checked'))

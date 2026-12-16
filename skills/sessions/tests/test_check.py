@@ -159,6 +159,14 @@ def test_check_in_a_container_says_what_pid_one_it_read(tmp_path, monkeypatch, c
             'docker-init: judged by its process') in out
 
 
+def test_check_names_pid_ones_command_when_its_name_is_an_fd_number(tmp_path, monkeypatch, capsys):
+    # The sandbox runtime's pid 1 is named '3': check shows its command too, so a misread is legible.
+    monkeypatch.setattr(sessions_base, 'PID_ONE_ARGV', lambda: ['/proc/self/fd/3', '/bin/bash', '-c', 'x'],
+                        raising=False)
+    out = other_namespace_check(tmp_path, monkeypatch, capsys, False, '3')
+    assert 'no Bash sandbox, pid 1 here: 3 (/proc/self/fd/3 /bin/bash -c): judged by its process' in out
+
+
 
 # -- CIDE #9: check says when Bash is sandboxed, which commands then need the user's own terminal, and whether the
 # sessions state can be written
