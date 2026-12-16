@@ -25,9 +25,10 @@ import sessions_repeat  # beside this script: the backlog copy check (j478)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 import sessions_triage  # beside this script: the Triage first line (j478 T)
 from sessions_base import (
-    _cut, _cut_text, grant_job_ids, JOB_HANDLE, _line, LINE_MAX, _one_line, process_arguments, process_state,
-    started_to_print, QUEUE_DONE_MAX, Queued, Refusal, _same_start, SESSION_ID, _stamp, State, STATUS_NEXT_MAX,
+    _cut, _cut_text, grant_job_ids, JOB_HANDLE, _line, LINE_MAX, _one_line, process_state,
+    QUEUE_DONE_MAX, Queued, Refusal, _same_start, SESSION_ID, _stamp, State, STATUS_NEXT_MAX,
     _stuck_kind, STUCK_ON_WORDS, _trim_job, UNBUILT, _unstuck, Who, WriteFailed)
+from sessions_process_arguments import process_arguments, started_to_print
 from sessions_files import (
     ASK_NAME, Entry, _folded, _input_text, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
     _still_in, _unlink_text_file_once_saved, write_session_file, _writing)

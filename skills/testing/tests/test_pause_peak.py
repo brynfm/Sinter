@@ -9,7 +9,7 @@ from test_run import project, run_lines, script  # noqa: F401  (the fixture)
 
 
 def busy_json_stub(tmp_path, reading: str):
-    """A sessions.py: `busy` exits 75 saying BUSY stub; `busy --json` prints `reading`."""
+    """A sessions.py whose `busy --json` prints `reading` (the runner asks only that); `busy` exits 75."""
     stub = tmp_path / 'claude' / 'skills' / 'sessions' / 'sessions.py'
     stub.parent.mkdir(parents=True, exist_ok=True)
     stub.write_text("import sys\n"
@@ -22,12 +22,12 @@ def busy_json_stub(tmp_path, reading: str):
 
 
 def test_a_busy_full_tier_records_a_paused_line_with_the_load(project, tmp_path):
-    busy_json_stub(tmp_path, '{"busy": true, "cpu": 97.5, "memory": 80.0}')
+    busy_json_stub(tmp_path, '{"busy": true, "reasons": ["BUSY stub"], "cpu": 97.5, "memory": 80.0}')
     assert project.run('--full').code == 75
     [line] = project.lines()
     assert line['kind'] == 'paused' and line['unit'] == 'full'
     assert 'BUSY stub' in line['reason']
-    assert line['load'] == {'busy': True, 'cpu': 97.5, 'memory': 80.0}
+    assert line['load'] == {'busy': True, 'reasons': ['BUSY stub'], 'cpu': 97.5, 'memory': 80.0}
     assert line['time'] and 'who' in line
 
 

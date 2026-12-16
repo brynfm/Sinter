@@ -14,7 +14,8 @@ from sessions_when import when_text  # beside this script: a park end's date whe
 import sessions_relayed  # beside this script: the coordinator's relayed answers (j377)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
-    _clock, find_transcript, _line, _one_line, process_state, read_title, Refusal, RUN_MAX, _stamp, State, Who)
+    _clock, _line, _one_line, process_state, Refusal, RUN_MAX, _stamp, State, Who)
+from sessions_transcript import find_transcript, read_title
 from sessions_files import (
     Ask, ask_key, asks_on_user, _folded, free_text, key_of, load_session_files, _payload, SessionFile, _unprintable,
     _writing)

@@ -12,7 +12,8 @@ from datetime import datetime
 from pathlib import Path
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
-from sessions_base import config_root, find_transcript, process_state, read_title
+from sessions_base import config_root, process_state
+from sessions_transcript import find_transcript, read_title
 from sessions_files import _reading
 from sessions_agreement import project_spaces
 from sessions_directory import build_directory, Directory, _session_caller

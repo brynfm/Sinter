@@ -17,7 +17,8 @@ from typing import Sequence
 import harness_table
 import outside_hook_core
 from sessions_agreement import _script_path
-from sessions_base import find_transcript, _one_line, process_state, Refusal, State
+from sessions_base import _one_line, process_state, Refusal, State
+from sessions_transcript import find_transcript
 from sessions_command_words import command_word, SHORT_ID
 from sessions_directory import build_directory, Directory, find_caller
 from sessions_files import load_session_files, SessionFile

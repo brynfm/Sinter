@@ -13,8 +13,9 @@ from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 
-from sessions_base import (config_root, FILES_DIR, find_transcript, process_state, read_last_request,
-                           RequestNotInTail, TRANSCRIPT_TAIL, _parse_moment)
+from sessions_base import (config_root, FILES_DIR, process_state,
+                           _parse_moment)
+from sessions_transcript import find_transcript, read_last_request, RequestNotInTail, TRANSCRIPT_TAIL
 from sessions_files import load_session_files
 from sessions_agreement import _script_path
 from sessions_directory import build_directory, Directory, _mine, _session_caller

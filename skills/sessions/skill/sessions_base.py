@@ -1,4 +1,4 @@
-"""Constants, errors, time stamps, and Claude Code's own records: processes, transcripts, warmth.
+"""Constants, errors, time stamps, and Claude Code's own records: processes.
 Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
@@ -8,7 +8,6 @@ import dataclasses
 import decimal
 import errno
 import json
-import mmap
 import os
 import re
 import socket
@@ -183,13 +182,10 @@ GRANT_MAX = 10
 ACTIVE_MINUTES = 10
 RELAY_LOG_HOURS = 48  # a relayed answer's board line outlives this once seen (j377 G10)
 RELAY_BOARD_LINES = 10  # the text board's relayed answers: the newest this many, the rest counted (board --json: all)
-START_SETTLE_SECONDS = 30  # a state set this soon after the session started is its first, not the user talking
 # Warm and cold (spec 2026-10-17): a model request keeps the prompt cache 60 min; a message to a session idle longer
 # re-writes its whole context. A cold write this small is cheap, so such a session counts as warm.
 WARM_MINUTES = 55
 CHEAP_CONTEXT = 50_000
-TRANSCRIPT_TAIL = 256 * 1024  # how much of a transcript's end is read for its last request
-REQUEST_NEEDLE = b'"usage"'  # a line worth parsing for a request: whatever its spacing or key order
 STALE_MINUTES = 30  # a status line this old, with work after it, may be out of date (board truth §4)
 STALE_GAP_MINUTES = 5  # work this long past the line: a line left at a task's start, not one written on stopping
 # Stuck work (j42 T3, from OpenRig): unclaimed this long -> flagged on the board; STUCK_NEEDS_YOU_TIMES as long -> Needs you.
@@ -213,7 +209,6 @@ CLAUDE_DEFAULT_CLEANUP_DAYS = 30
 SUBAGENT_DAYS = 30
 SUBAGENT_FILE = re.compile(r'(agent-[0-9A-Za-z]+)\.(?:jsonl|meta\.json)')
 TEMP_MAX_AGE = timedelta(days=1)  # a write stopped part way leaves a .tmp file; no write takes a day
-TITLE_NEEDLE = b'"type":"custom-title"'
 HIDDEN_KINDS = frozenset({'daemon', 'daemon-worker'})
 SESSION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')
 SID_SHAPE = '00000000-0000-0000-0000-000000000000'  # a full conversation id, as Claude Code writes one
@@ -487,264 +482,10 @@ def record_state(record: Record, state_of: Callable[[int, int | None], State] = 
     return State.UNVERIFIED if record.out_of_view else state_of(record.pid, record.proc_start)
 
 
-PROCESS_COMMAND_LINE_INFORMATION = 60  # NtQueryInformationProcess's class for the command line, Windows 8.1 on
-
-
-def _windows_arguments(pid: int) -> list[str] | None:
-    import ctypes
-    from ctypes import wintypes
-
-    class UnicodeString(ctypes.Structure):
-        _fields_ = (('Length', wintypes.USHORT), ('MaximumLength', wintypes.USHORT), ('Buffer', ctypes.c_void_p))
-
-    ntdll = ctypes.WinDLL('ntdll')
-    ntdll.NtQueryInformationProcess.restype = wintypes.LONG
-    ntdll.NtQueryInformationProcess.argtypes = (wintypes.HANDLE, wintypes.ULONG, ctypes.c_void_p, wintypes.ULONG,
-                                                ctypes.POINTER(wintypes.ULONG))
-    shell32 = ctypes.WinDLL('shell32')
-    shell32.CommandLineToArgvW.restype = ctypes.POINTER(ctypes.c_wchar_p)
-    shell32.CommandLineToArgvW.argtypes = (wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_int))
-    kernel32 = _kernel32()
-    kernel32.LocalFree.restype = ctypes.c_void_p
-    kernel32.LocalFree.argtypes = (ctypes.c_void_p,)
-    handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
-    if not handle:
-        return None
-    try:
-        size = wintypes.ULONG()
-        ntdll.NtQueryInformationProcess(handle, PROCESS_COMMAND_LINE_INFORMATION, None, 0, ctypes.byref(size))
-        if not size.value:
-            return None
-        buffer = ctypes.create_string_buffer(size.value)  # a UNICODE_STRING, its text after it in this buffer
-        if ntdll.NtQueryInformationProcess(handle, PROCESS_COMMAND_LINE_INFORMATION, buffer, size,
-                                           ctypes.byref(size)) != 0:
-            return None
-        text = UnicodeString.from_buffer(buffer)
-        line = ctypes.wstring_at(text.Buffer, text.Length // 2) if text.Buffer else ''
-    finally:
-        kernel32.CloseHandle(handle)
-    count = ctypes.c_int()
-    argv = shell32.CommandLineToArgvW(line, ctypes.byref(count))
-    if not argv:
-        return None
-    try:
-        return [argv[index] for index in range(count.value)]
-    finally:
-        kernel32.LocalFree(ctypes.cast(argv, ctypes.c_void_p))
-
-
-def process_arguments(pid: int) -> list[str] | None:
-    """A process's command line as it was started, `argv[0]` first; None when it cannot be read (gone, not ours, or
-    a platform not read here)."""
-    if sys.platform == 'win32':
-        return _windows_arguments(pid)
-    if sys.platform.startswith('linux'):
-        try:
-            with open(f'/proc/{pid}/cmdline', 'rb') as file:
-                raw = file.read()
-        except OSError:
-            return None
-        return raw.decode(errors='replace').split('\0')[:-1] or None
-    return None
-
-
-def started_to_print(arguments: list[str]) -> bool:
-    """A `claude -p` run: no person at a prompt, whatever its record says. One a session starts inherits the
-    session's environment, so its record reads `interactive`, entrypoint `claude-vscode` (j631 live check
-    2026-10-27)."""
-    return any(word in ('-p', '--print') for word in arguments[1:])
-
-
 def _same_start(first: int, second: int) -> bool:
     """Two records of one process: a FILETIME may drift by a float's rounding; macOS whole seconds by one; Linux
     ticks match exactly."""
     return abs(first - second) <= {'win32': FILETIME_PER_SECOND, 'darwin': 1}.get(sys.platform, 0)
-
-
-def find_transcript(root: Path, session_id: str) -> Path | None:
-    """The conversation's transcript, found by glob: the project-folder naming is Claude Code's own.
-
-    If two project folders hold it, the most recently written wins.
-    """
-    if not SESSION_ID.fullmatch(session_id):
-        return None
-    newest, newest_time = None, -1.0
-    for path in (root / 'projects').glob(f'*/{session_id}.jsonl'):
-        try:
-            modified = path.stat().st_mtime
-        except OSError:
-            continue  # gone between the glob and the stat
-        if path.is_file() and modified > newest_time:
-            newest, newest_time = path, modified
-    return newest
-
-
-def read_title(transcript: Path, session_id: str) -> str | None:
-    """The conversation's latest name: None if no title line was ever written, '' if the latest cleared it.
-
-    Claude Code re-writes the title line only once per user prompt, so during a long piece of work
-    the latest one can be tens of MB from the end (37.2 MB in guns, 2026-10-06). rfind over a memory
-    map finds it in milliseconds. Each hit is checked by parsing its whole line: title text quoted
-    inside a message is JSON-escaped and cannot match, a title-shaped object nested in another line
-    fails the type check, and a line carrying another conversation's id (a fork's parent) is skipped.
-
-    While the file is open (milliseconds), Windows refuses to truncate a mapped file, and Python's open
-    handle refuses a rename or delete. That is harmless while Claude Code only appends to transcripts; if
-    it ever rewrites them in place, read the tail in chunks instead of mapping the whole file.
-    """
-    try:
-        with open(transcript, 'rb') as handle:
-            if os.fstat(handle.fileno()).st_size == 0:
-                return None
-            with mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as view:
-                end = len(view)
-                while end > 0:
-                    hit = view.rfind(TITLE_NEEDLE, 0, end)
-                    if hit < 0:
-                        return None
-                    start = view.rfind(b'\n', 0, hit) + 1
-                    stop = view.find(b'\n', hit)
-                    found = _title_in_line(view[start:len(view) if stop < 0 else stop], session_id)
-                    if found is not None:
-                        return found
-                    end = start
-                return None
-    except (OSError, ValueError):
-        return None
-
-
-def _title_in_line(raw: bytes, session_id: str) -> str | None:
-    """The title one line sets ('' when it clears the title), or None when the line is not a title line."""
-    try:
-        entry = json.loads(raw)
-    except ValueError:
-        return None
-    if not isinstance(entry, dict) or entry.get('type') != 'custom-title':
-        return None
-    if entry.get('sessionId') != session_id or not isinstance(entry.get('customTitle'), str):
-        return None
-    return _one_line(entry['customTitle'])
-
-
-class RequestNotInTail(LookupError):
-    """read_last_request: the transcript is longer than its tail and the tail holds no request. The last one, if the
-    conversation has one, lies further back (a huge tool result after it), so "none" would be a guess."""
-
-
-def read_last_request(transcript: Path) -> tuple[datetime, int] | None:
-    """The session's newest model request in its transcript's last TRANSCRIPT_TAIL bytes: when it began, and the
-    prompt it carried (input + cache read + cache write tokens). A response is a row per content block, all with one
-    `message.id`, the last stamped when the response ended; the cache's hour runs from the request, so the time is the
-    earliest of those rows (a row with no id stands alone). None: none in a transcript read whole (an empty or new
-    conversation), or the newest row's time cannot be read (never an older request's time for it). Raises OSError when
-    the file cannot be read, and RequestNotInTail when a longer file's tail holds none.
-
-    Read from the end by rfind, as read_title does. A line the tail cuts at its start, and a line half written (the
-    session is appending), fail to parse and are passed over."""
-    with open(transcript, 'rb') as handle:
-        size = os.fstat(handle.fileno()).st_size
-        handle.seek(max(0, size - TRANSCRIPT_TAIL))
-        tail = handle.read()
-    end = len(tail)
-    latest: tuple[int, str | None] | None = None  # the newest request's prompt, and its response's id
-    began: datetime | None = None  # the earliest row of that response
-    while end > 0:
-        hit = tail.rfind(REQUEST_NEEDLE, 0, end)
-        if hit < 0:
-            break
-        start = tail.rfind(b'\n', 0, hit) + 1
-        stop = tail.find(b'\n', hit)
-        found = _request_in_line(tail[start:len(tail) if stop < 0 else stop])
-        end = start
-        if found is None:
-            continue
-        at, context, response = found
-        if latest is None:
-            if at is None:
-                return None
-            latest, began = (context, response), at
-            if response is None:
-                break
-        elif response != latest[1]:
-            break  # the response before
-        elif at is not None and began is not None:
-            began = min(began, at)
-    if latest is not None and began is not None:
-        return began, latest[0]
-    if size > TRANSCRIPT_TAIL:
-        raise RequestNotInTail
-    return None
-
-
-def _request_in_line(raw: bytes) -> tuple[datetime | None, int, str | None] | None:
-    """The row's time, the prompt size and the response id (`message.id`) of the model request one line records; None
-    when the line is no request of the session: not an assistant row, a subagent's (its own prompt, not the session's),
-    an API error's, or one that carried no tokens."""
-    try:
-        row = json.loads(raw)
-    except ValueError:
-        return None
-    message = row.get('message') if isinstance(row, dict) else None
-    if (not isinstance(row, dict) or row.get('type') != 'assistant' or row.get('isSidechain') is True
-            or row.get('isApiErrorMessage') is True or not isinstance(message, dict)
-            or message.get('model') == '<synthetic>' or not isinstance(message.get('usage'), dict)):
-        return None
-    tokens = (message['usage'].get(key) for key in ('input_tokens', 'cache_read_input_tokens',
-                                                    'cache_creation_input_tokens'))
-    context = sum(count for count in tokens if isinstance(count, int) and not isinstance(count, bool) and count > 0)
-    response = message.get('id')
-    return (_parse_moment(row.get('timestamp')), context,
-            response if isinstance(response, str) and response else None) if context > 0 else None
-
-
-def warmth(state: str, last_request_at: datetime | None, context_tokens: int | None,
-           now: datetime) -> tuple[bool, int | None]:
-    """Whether a message to a session would re-write its prompt cache (it is cold), and the whole minutes since its
-    last request (None when not known). Only an idle record can be cold: a running turn, a prompt waiting (the
-    message lands when the user answers, a write that happens anyway) or a state not known is warm. So is a session
-    whose last request is under WARM_MINUTES old, or not known, or whose prompt is under CHEAP_CONTEXT (a cold write
-    that small costs little). Any doubt: warm."""
-    idle = None if last_request_at is None else max(0, int((now - last_request_at).total_seconds() // 60))
-    if idle is None or state != 'idle' or idle < WARM_MINUTES:
-        return False, idle
-    return (context_tokens is None or context_tokens >= CHEAP_CONTEXT), idle
-
-
-@dataclasses.dataclass(frozen=True)
-class Warmth:
-    """A running session's warmth: see `warmth`. `context`: the prompt of its last request, tokens; `last_request_at`:
-    when it was made (None: not known)."""
-    cold: bool = False
-    idle_minutes: int | None = None
-    context: int | None = None
-    last_request_at: datetime | None = None
-
-    @property
-    def warm_until(self) -> datetime | None:
-        """When a wake starts to re-write its cache (j290): the last request plus WARM_MINUTES; None: not known."""
-        return None if self.last_request_at is None else self.last_request_at + timedelta(minutes=WARM_MINUTES)
-
-
-def session_warmth(record: Record, transcript: Path | None, now: datetime) -> Warmth:
-    """A running session's warmth from its transcript's last request. No transcript, or no request in it (an empty
-    tab, a conversation new after /clear): warm. A transcript that cannot be read, or whose tail holds no request
-    though the file is longer: the record's last state change stands for the request, unless it was set as the
-    process started (a reload restarts every session, and each sets its first state) or is missing: then warm. File
-    times say nothing: a reload or a queued line appends with no request."""
-    at: datetime | None = None
-    context: int | None = None
-    if transcript is not None:
-        try:
-            found = read_last_request(transcript)
-        except (OSError, RequestNotInTail):
-            changed, started = record.status_updated_at, record.started_at
-            settle = timedelta(seconds=START_SETTLE_SECONDS)
-            if changed is not None and (started is None or abs(changed - started) > settle):
-                at = changed
-        else:
-            at, context = found if found is not None else (None, None)
-    cold, idle = warmth(record.status, at, context, now)
-    return Warmth(cold=cold, idle_minutes=idle, context=context, last_request_at=at)
 
 
 def _home() -> Path | None:

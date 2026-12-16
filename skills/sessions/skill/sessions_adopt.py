@@ -10,8 +10,9 @@ from datetime import datetime
 from pathlib import Path
 
 from sessions_base import (
-    find_transcript, FORMER_IDS_MAX, LINE_MAX, NOT_SET_UP, _plural, process_state, QUEUE_DONE_MAX, read_title,
+    FORMER_IDS_MAX, LINE_MAX, NOT_SET_UP, _plural, process_state, QUEUE_DONE_MAX,
     _parse_stamp, Refusal, SESSION_ID, _stamp, State, Who)
+from sessions_transcript import find_transcript, read_title
 from sessions_agreement import _script_path
 from sessions_outside_rows import is_outside
 from sessions_files import (

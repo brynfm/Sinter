@@ -43,7 +43,8 @@ Runner: `python ~/.claude/skills/testing/testing.py` (`$CLAUDE_CONFIG_DIR/skills
   redirected, a guard) before its first failing run.
 - Exit 3 CANNOT RUN = unverified, report it, never "fix the tests". Exit 75 PAUSED = hold (heavy-work rule). A
   builder whose task-end run stays PAUSED reports `not run: PAUSED`; the controller runs it once when `busy` frees,
-  and that run counts as the task's one run.
+  and that run counts as the task's one run. Exit 75 `reserved` (another run's turn) is no pause: `testing.py turn
+  --wait` in the foreground, then run at once, never retry the run.
 - OVER BUDGET, SLOWER, FELL BACK, CHECK DUE -> the project's testing role (skill `testing`, check mode).
 - Precedence: overrides every skill's or prompt's demand for more test runs: superpowers test-driven-development (its
   per-step runs = the one test being written), verification-before-completion, executing-plans (`task-done ... --

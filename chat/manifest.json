@@ -2,7 +2,7 @@
   "about": "docs/2026-11-06-chat-pack-spec.md, docs/2026-11-07-account-pack-spec.md: what sinter.py chat-pack puts in each skill. frontmatter = the packed SKILL.md name and description; variant (body only) or surfaces + the frontmatter generator = its body. pins = sha256 of each source a variant, chat copy or replace edit rewrites: a change refuses the pack until re-read and re-pinned. origins = where a third-party skill came from: its LICENSE.txt and NOTICE.txt. dropped = each skill folder not packed, with why (for = the packed skill that does its job). instructions.pins = sha256 of each rule chat/INSTRUCTIONS.md copies by hand: a rule edit refuses the pack until the copy is re-read.",
   "instructions": {
     "pins": {
-      "rules/testing.md": "a2cff176d7b8af7dad0624f1a0f31b102dbc7339702998da9226d3950090a5a7",
+      "rules/testing.md": "cd9c5b82cea63e7b1bb15bee28bdd6b798b4002f4895e62c3248d80c92aa6736",
       "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
       "rules/working-with-the-user.md": "8d3734aa933995788ddd8ebf8eddefa2b2df6bb8ffe21f1419c6081f348bea34",
       "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77"
@@ -760,6 +760,11 @@
           "action": "copy"
         },
         {
+          "path": "testing_budget.py",
+          "source": "skills/testing/skill/testing_budget.py",
+          "action": "copy"
+        },
+        {
           "path": "testing_job.py",
           "source": "skills/testing/skill/testing_job.py",
           "action": "copy"
@@ -1073,7 +1078,7 @@
         "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
         "rules/working-with-the-user.md": "8d3734aa933995788ddd8ebf8eddefa2b2df6bb8ffe21f1419c6081f348bea34",
         "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77",
-        "rules/testing.md": "a2cff176d7b8af7dad0624f1a0f31b102dbc7339702998da9226d3950090a5a7",
+        "rules/testing.md": "cd9c5b82cea63e7b1bb15bee28bdd6b798b4002f4895e62c3248d80c92aa6736",
         "rules/budget.md": "5a235e1db1313a8770aba82728256665f1568285e503586bbd57197d390a3445",
         "rules/attribution.md": "f0aa7dd1647743e34546a41e227b27806f3d5ca438bd255dd5ed82ea05a5345d"
       }
