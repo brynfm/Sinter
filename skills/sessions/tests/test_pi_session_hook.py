@@ -23,6 +23,7 @@ import pytest
 
 import outside_hook_core as core
 import outside_hook_cost as cost
+import outside_hook_paths as path_rules
 import outside_hook_process as process
 import sessions
 import sessions_ag
@@ -45,6 +46,7 @@ from test_ag_verbs import (CHAT_A, DAY, GRANTED, PREFIX, ROLE, STAMP, ag, ag_env
 
 SKILL = Path(__file__).resolve().parents[1] / 'skill'
 CORE_FILE = SKILL / 'outside_hook_core.py'
+PATHS_FILE = SKILL / 'outside_hook_paths.py'
 COST_FILE = SKILL / 'outside_hook_cost.py'
 PROCESS_FILE = SKILL / 'outside_hook_process.py'
 GUARD_FILE = SKILL / 'pi' / 'guard_pi.py'
@@ -186,17 +188,18 @@ def fence(tmp_path):
            'PI_CODING_AGENT_DIR': str(tmp_path / 'agent'), 'SINTER_PI_STATE': str(tmp_path / 'pi-state')}
     for name in ('CLAUDE_CONFIG_DIR', 'PI_CODING_AGENT_DIR', 'SINTER_PI_STATE'):
         Path(env[name]).mkdir()
-    return SimpleNamespace(main=main, tree=tree, scratch=scratch, temp=temp, env=env, roots=core.write_deny_roots(env))
+    return SimpleNamespace(main=main, tree=tree, scratch=scratch, temp=temp, env=env,
+                           roots=path_rules.write_deny_roots(env))
 
 
 def judge(fence, raw, cwd=None, roots=None):
-    return core.judge_write(raw, str(fence.tree if cwd is None else cwd), str(fence.tree), str(fence.scratch),
-                            fence.roots if roots is None else roots, core.PI_PROTECTED)
+    return path_rules.judge_write(raw, str(fence.tree if cwd is None else cwd), str(fence.tree), str(fence.scratch),
+                                  fence.roots if roots is None else roots, path_rules.PI_PROTECTED)
 
 
 def denied(answer) -> str:
     allowed, reason = answer
-    assert allowed is False and isinstance(reason, str) and reason.startswith(core.WRITE_REFUSED), answer
+    assert allowed is False and isinstance(reason, str) and reason.startswith(path_rules.WRITE_REFUSED), answer
     return reason
 
 
@@ -221,8 +224,8 @@ def junction(link: Path, target: Path) -> None:
 
 def test_deny_names_are_the_pi_protected_set():
     """The deny set's source: sessions_ag.PROTECTED plus .pi/ and AGENTS.md (the Pi harness's protected set)."""
-    assert core.AG_PROTECTED == sessions_ag.PROTECTED == sessions_outside.AG.protected
-    assert core.PI_PROTECTED == sessions_ag.PROTECTED + ('.pi/', 'AGENTS.md') == sessions_outside.PI.protected
+    assert path_rules.AG_PROTECTED == sessions_ag.PROTECTED == sessions_outside.AG.protected
+    assert path_rules.PI_PROTECTED == sessions_ag.PROTECTED + ('.pi/', 'AGENTS.md') == sessions_outside.PI.protected
 
 
 def test_main_tree_write_blocked(fence):
@@ -265,7 +268,7 @@ def test_claude_config_and_pi_dirs_blocked(fence):
         denied(judge(fence, raw))
     # under an allowed root too: the Pi agent folder in the tree, the Claude config folder in the scratch folder
     inside = {**env, 'PI_CODING_AGENT_DIR': str(fence.tree / 'agent'), 'CLAUDE_CONFIG_DIR': str(fence.scratch / 'cfg')}
-    roots = core.write_deny_roots(inside)
+    roots = path_rules.write_deny_roots(inside)
     reason = denied(judge(fence, os.path.join('agent', 'extensions', 'x.ts'), roots=roots))
     assert 'which a Pi session on the board never writes' in reason, reason  # the deny-root rule, not another
     denied(judge(fence, str(fence.scratch / 'cfg' / 'settings.json'), roots=roots))
@@ -275,7 +278,8 @@ def test_claude_config_and_pi_dirs_blocked(fence):
     # the defaults: <home>/.claude and <home>/.pi/agent
     home = Path(env['HOME'])
     plain = {'HOME': str(home), 'USERPROFILE': str(home), 'SINTER_PI_STATE': env['SINTER_PI_STATE']}
-    assert core.write_deny_roots(plain) == (home / '.claude', home / '.pi' / 'agent', Path(env['SINTER_PI_STATE']))
+    assert path_rules.write_deny_roots(plain) == (home / '.claude', home / '.pi' / 'agent',
+                                                  Path(env['SINTER_PI_STATE']))
 
 
 def test_junction_to_claude_blocked(fence):
@@ -407,7 +411,7 @@ def test_tree_on_a_subst_drive_stays_writable(fence, monkeypatch):
     monkeypatch.setattr(os.path, 'isdir', lambda path: original_isdir(through_subst(path)))
 
     def judge_given(raw):
-        return core.judge_write(raw, given, given, str(fence.scratch), fence.roots, core.PI_PROTECTED)
+        return path_rules.judge_write(raw, given, given, str(fence.scratch), fence.roots, path_rules.PI_PROTECTED)
 
     assert judge_given('src/a.py') == (True, real(fence.tree / 'src' / 'a.py'))
     assert judge_given(given + BACKSLASH + 'new.txt') == (True, real(fence.tree / 'new.txt'))
@@ -421,11 +425,11 @@ def test_tree_on_a_subst_drive_stays_writable(fence, monkeypatch):
 def test_deny_root_case_folded_on_macos(fence):
     """Review M2: macOS volumes fold case by default, so a deny root inside the tree is matched case-blind there (Pi's
     agent folder at <tree>/agent: `AGENT/x` lands in it). Linux keeps exact case (`AGENT` is another folder)."""
-    roots = core.write_deny_roots({**fence.env, 'PI_CODING_AGENT_DIR': str(fence.tree / 'agent')})
+    roots = path_rules.write_deny_roots({**fence.env, 'PI_CODING_AGENT_DIR': str(fence.tree / 'agent')})
 
     def judge_on(platform, raw):
-        return core.judge_write(raw, str(fence.tree), str(fence.tree), str(fence.scratch), roots, core.PI_PROTECTED,
-                                platform=platform)
+        return path_rules.judge_write(raw, str(fence.tree), str(fence.tree), str(fence.scratch), roots,
+                                      path_rules.PI_PROTECTED, platform=platform)
 
     for raw in ('AGENT/extensions/x.ts', 'Agent/x.ts', 'agent/x.ts'):
         assert 'which a Pi session on the board never writes' in denied(judge_on('darwin', raw)), raw
@@ -448,9 +452,11 @@ def test_unresolvable_denied(fence, monkeypatch):
     that never settles, realpath failing."""
     for raw in (None, 5, '', 'a' + chr(0) + 'b'):
         denied(judge(fence, raw))
-    denied(core.judge_write('x.py', 'relative', 'relative', str(fence.scratch), fence.roots, core.PI_PROTECTED))
+    denied(path_rules.judge_write('x.py', 'relative', 'relative', str(fence.scratch), fence.roots,
+                                  path_rules.PI_PROTECTED))
     gone = fence.tree / 'gone'
-    denied(core.judge_write('x.py', str(gone), str(gone), str(fence.scratch), fence.roots, core.PI_PROTECTED))
+    denied(path_rules.judge_write('x.py', str(gone), str(gone), str(fence.scratch), fence.roots,
+                                  path_rules.PI_PROTECTED))
     denied(judge(fence, 'x.py', cwd='relative'))
     calls = iter(range(10 ** 6))
     with monkeypatch.context() as patch:
@@ -470,7 +476,7 @@ def test_unresolvable_denied(fence, monkeypatch):
 # -- the core under `python -I` (N1): each script puts its own folder and the one above on sys.path ---------------
 
 PROBE = ('import runpy, sys; runpy.run_path(sys.argv[1]); '
-         "print(sys.modules['outside_hook_core'].__file__)")
+         "print(sys.modules['outside_hook_core'].__file__); print(sys.modules['outside_hook_paths'].__file__)")
 
 
 def probe(script: Path, cwd: Path) -> subprocess.CompletedProcess:
@@ -487,6 +493,7 @@ def test_guard_pi_imports_core_under_isolated_mode(tmp_path):
     (install / 'pi').mkdir(parents=True)
     shutil.copy2(GUARD_FILE, install / 'pi' / GUARD_FILE.name)
     shutil.copy2(CORE_FILE, install / CORE_FILE.name)
+    shutil.copy2(PATHS_FILE, install / PATHS_FILE.name)
     clone = tmp_path / 'clone'
     (clone / 'src').mkdir(parents=True)
     (clone / 'src' / 'a.py').write_text('x = 1\n', encoding='utf-8')
@@ -500,7 +507,7 @@ def test_guard_pi_imports_core_under_isolated_mode(tmp_path):
         assert json.loads(done.stdout) == {'block': False, 'path': real(clone / 'src' / 'a.py')}
         found = probe(guard, elsewhere)
         assert found.returncode == 0, found.stderr
-        assert Path(found.stdout.strip()) == core_file
+        assert [Path(line) for line in found.stdout.splitlines()] == [core_file, core_file.with_name(PATHS_FILE.name)]
 
 
 def test_pi_hook_imports_core_under_isolated_mode(tmp_path):
@@ -511,7 +518,7 @@ def test_pi_hook_imports_core_under_isolated_mode(tmp_path):
     elsewhere.mkdir()
     extension = tmp_path / 'agent' / 'extensions' / 'sinter-session'
     extension.mkdir(parents=True)
-    shared = (CORE_FILE, COST_FILE, PROCESS_FILE)
+    shared = (CORE_FILE, PATHS_FILE, COST_FILE, PROCESS_FILE)
     for source in (HOOK_FILE, *shared):
         shutil.copy2(source, extension / source.name)
     script = 'import runpy, sys; runpy.run_path(sys.argv[1]); ' + '; '.join(
@@ -877,7 +884,7 @@ def test_path_reads_binding_from_state_not_db(harness, joined, hook, tmp_path, m
     assert path(str(tree / 'src' / 'a.py')) == (0, real(tree / 'src' / 'a.py') + '\n')
     assert path(str(core.scratch_dir(row) / 'report.md'))[0] == 0
     for refused in (path(str(joined / 'src' / 'x.py')), path('src/x.py'), path('x', chat=''), path('x', tail=())):
-        assert refused[0] == 2 and refused[1].startswith(core.WRITE_REFUSED), refused
+        assert refused[0] == 2 and refused[1].startswith(path_rules.WRITE_REFUSED), refused
     assert 'outside your tree' in path('src/x.py')[1]
     assert path('x', env={**hook_env(tmp_path), core.AGENT_DIR_ENV: 'file:///C:/a%2fb'})[0] == 2  # no deny root
     state_path = core.state_file(tmp_path / 'pi-state', row)

@@ -35,7 +35,11 @@ def sample(tmp_path, monkeypatch):
     monkeypatch.setattr(reader, 'honour_verdict', lambda path, role, platform: None)
     monkeypatch.setattr(honour, 'elevation_verdict', lambda platform, data: None)
     monkeypatch.setattr(reader, '_ELEVATION', {})
-    return SimpleNamespace(config=config, env={'CLAUDE_CONFIG_DIR': str(config)}, store=store, project=project)
+    kit = tmp_path / 'kit'
+    kit.mkdir()
+    (kit / 'helper.ps1').write_text('kit helper\n', encoding='utf-8')  # a built Windows helper unless a test removes it
+    monkeypatch.setattr(floor, 'KIT', kit)
+    return SimpleNamespace(config=config, env={'CLAUDE_CONFIG_DIR': str(config)}, store=store, project=project, kit=kit)
 
 
 def test_check_untrusted_says_why(sample, monkeypatch):
@@ -111,6 +115,21 @@ def test_check_warns_g12_off_without_mod(sample, plugins, off):
     assert ('G12 off: guard mod not enabled' in check.store_check_lines(sample.env)) is off
 
 
+@pytest.mark.parametrize('managed,user,off', [(True, None, False), (True, False, False), (False, True, True),
+                                              (None, True, False)])
+def test_check_g12_reads_managed_settings_first(sample, monkeypatch, tmp_path, managed, user, off):
+    """The admin kit enables the guard in managed settings, which the user file need not repeat; a managed value
+    wins over the user's (final review M2)."""
+    import sessions_setup
+    folder = tmp_path / 'managed'
+    monkeypatch.setattr(sessions_setup, 'managed_folders', lambda: [folder])
+    if managed is not None:
+        write(folder / 'managed-settings.json', {'enabledPlugins': {'guard@sinter-mods': managed}})
+    if user is not None:
+        write(sample.config / 'settings.json', {'enabledPlugins': {'guard@sinter-mods': user}})
+    assert ('G12 off: guard mod not enabled' in check.store_check_lines(sample.env)) is off
+
+
 def test_check_missing_or_ambiguous_settings_do_not_enable_guard(sample):
     warning = 'G12 off: guard mod not enabled'
     assert warning in check.store_check_lines(sample.env)
@@ -132,6 +151,14 @@ def test_board_unconfirmed_line(sample, tmp_path, monkeypatch):
         'schema': 1, 'project': 'marker:' + '1' * 32, 'roots': [str(sample.project)], 'marks': {'/first/': 'own'}})
     assert check.board_store_lines(sample.env, project=sample.project) == ['1 mark unconfirmed']
     assert not sample.config.exists()
+
+
+def test_board_says_windows_helper_not_built(sample):
+    """No helper.ps1 in the kit: one line saying the marks stay restricted, never 'unconfirmed' (no verb clears it)."""
+    marks(sample.project, '/first/', '/second/')
+    (sample.kit / 'helper.ps1').unlink()
+    assert check.board_store_lines(sample.env, project=sample.project) == [
+        '2 marks restricted: the Windows store helper is not built yet']
 
 
 def test_board_untrusted_store_why_line(sample, monkeypatch):

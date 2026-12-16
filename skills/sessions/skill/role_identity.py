@@ -315,7 +315,7 @@ def marker(proc: Proc) -> str | None:
         script = _node_script(_command_arguments(proc.command))
         if script is not None and PI_CLI.search(script) is not None:
             return 'pi'
-        if CODEX_PACKAGE in proc.command.replace('\\', '/').lower():
+        if script is not None and CODEX_PACKAGE + '/' in script.replace('\\', '/').lower():
             return 'codex'
     return None
 

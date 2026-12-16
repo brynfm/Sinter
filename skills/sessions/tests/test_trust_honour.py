@@ -127,7 +127,7 @@ def test_parent_delete_on_itself_fails():
     assert honour.sddl_verdict(parent.replace('O:SY', f'O:{USER}'), 'parent', TRUSTED)
 
 
-def test_unknown_ace_type_counts_as_allow():
+def test_unknown_ace_type_fails_and_object_aces_judged():
     base = _sddl('store_created.txt')
     assert honour.sddl_verdict(base + '(XA;;FA;;;BU;(WIN://SYSAPPID Contains "a)(A;;FR;;;BU"))', 'store', TRUSTED)
     assert honour.sddl_verdict(base + '(OA;;FA;bf967aba-0de6-11d0-a285-00aa003049e2;;BU)', 'store', TRUSTED)

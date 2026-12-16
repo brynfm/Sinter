@@ -92,6 +92,25 @@ def test_release_hash_none_when_unpublished(tmp_path, git_env):
     assert store_hash.release_helper_hashes(plain) == NULLS  # no clone (a zip): no release hash
 
 
+def test_release_hash_from_the_old_shared_ref_until_the_new_exists(tmp_path, git_env):
+    """An earlier product name's shared ref answers while the new one is absent; the new one wins once made."""
+    repo = new_repo(tmp_path)
+    commit(repo, {PY: b'old name release\n'})
+    git(repo, 'update-ref', publish.OLD_SHARED_REF, 'HEAD')
+    assert store_hash.release_helper_hashes(repo) == {'helper.ps1': None, 'helper.py': sha(b'old name release\n')}
+    commit(repo, {PY: b'new name release\n'})
+    git(repo, 'update-ref', publish.SHARED_REF, 'HEAD')
+    assert store_hash.release_helper_hashes(repo) == {'helper.ps1': None, 'helper.py': sha(b'new name release\n')}
+
+
+def test_release_hash_none_when_the_helper_path_is_a_folder(tmp_path, git_env):
+    """The shared ref holds a tree where a helper file belongs: no blob, no release hash (never a tree's bytes)."""
+    repo = new_repo(tmp_path)
+    commit(repo, {PS1 + '/inner.txt': b'a folder named helper.ps1\n', PY: b'py\n'})
+    git(repo, 'update-ref', publish.SHARED_REF, 'HEAD')
+    assert store_hash.release_helper_hashes(repo) == {'helper.ps1': None, 'helper.py': sha(b'py\n')}
+
+
 def installed(world) -> dict:
     return json.loads((world.claude / 'sinter' / 'installed.json').read_text(encoding='utf-8'))
 

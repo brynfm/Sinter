@@ -272,6 +272,14 @@ def test_damaged_fingerprints_set_writes_nothing_list_still_lists(state, monkeyp
     assert 'TIER_UP haiku' not in out  # unknown which entries are unstable: none suggested
 
 
+def test_value_empty_after_sanitising_refused(state):
+    """A control-only model name is no value: never stored as a bare `reply:`."""
+    _entries(state, haiku=('mechanical',))
+    with pytest.raises(ValueError):
+        observe(state, 'haiku', 'reply:‮​', NOW)
+    assert not (state / fingerprint.FINGERPRINTS_FILE).exists()
+
+
 def test_reply_value_and_seen_list_capped(state, monkeypatch):
     _entries(state, haiku=('mechanical',))
     long = 'reply:' + '\u202e' + 'm' * 1000

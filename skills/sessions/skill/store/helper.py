@@ -893,10 +893,22 @@ def _sudoers_texts(path: Path, depth: int, seen: set) -> List[str]:
             raise _Unread(str(target))
         try:
             names = sorted(os.listdir(target))
-            files = [name for name in names if '.' not in name and not name.endswith('~')
-                     and stat.S_ISREG(os.stat(target / name).st_mode)]
+        except FileNotFoundError:
+            continue  # sudo skips a missing #includedir folder
         except OSError:
             raise _Unread(str(target)) from None
+        files = []
+        for name in names:
+            if '.' in name or name.endswith('~'):
+                continue
+            try:
+                mode = os.stat(target / name).st_mode
+            except FileNotFoundError:
+                continue  # gone since listed, or a dangling symlink: sudo skips it too
+            except OSError:
+                raise _Unread(str(target / name)) from None
+            if stat.S_ISREG(mode):
+                files.append(name)
         for name in files:
             texts += _sudoers_texts(target / name, depth + 1, seen)
     return texts

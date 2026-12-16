@@ -199,10 +199,10 @@ def _lower(state: Path, entry: str) -> str:
 def observe(state: Path, entry: str, value: str, now: datetime) -> Observation:
     """One observed value for `entry` (R10): `same` (current, or the baseline), `seen` (back to a value seen before:
     no reset), `new` (reset + note), `unstable` (a change while flapping: more than flapK in flapWindowHours)."""
+    value, now = sanitize(value)[:VALUE_STORED_MOST], _utc(now)  # sanitised first: control-only is empty
     namespace = value.split(':', 1)[0]
     if namespace not in NAMESPACES or value == f'{namespace}:':
         raise ValueError(f'a fingerprint value is probe:<hash> or reply:<model>, not {value!r}')
-    value, now = sanitize(value)[:VALUE_STORED_MOST], _utc(now)
     with models_lock(state, now):
         data = _load(state)
         record = data['entries'].setdefault(entry, {})

@@ -31,16 +31,24 @@ const fastest = async (text: string, judge: Judge, rounds: number, now: () => nu
 // time(scale factor) / time(scale 1) for one shape. At or over growthBound(factor), both scales measured again (up to
 // MEASURES_MAX in all, TIME_LIMIT_MS) at the same size and each one's fastest time kept, then one ratio: noise only adds time, so the lower of two ratios
 // would favour a slow scale-1 time (parallel load hit x6.26 on linear code). now: ms, injected by growth.test.ts.
+// maxLength: every timed text stays under it (a guard's unread-refusal line: a text over it times the refusal, not the
+// judgement); the floor doubling stops below it, a scaled text at or over it at BASE throws.
 export const growth = async (
   shape: Shape,
   judge: Judge,
   factor = 4,
   now: () => number = () => performance.now(),
+  maxLength?: number,
 ): Promise<number> => {
   const started = now()
   let size = BASE
+  const scaledLength = shape(factor * size).length
+  if (maxLength !== undefined && scaledLength >= maxLength) {
+    throw new Error(`growth: scaled text ${scaledLength} characters, at or over the cap ${maxLength}: shrink the shape`)
+  }
+  const underCap = (next: number) => maxLength === undefined || shape(factor * next).length < maxLength
   let single = await fastest(shape(size), judge, 3, now)
-  while (single < FLOOR_MS && size < 1) {
+  while (single < FLOOR_MS && size < 1 && underCap(size * 2)) {
     size *= 2
     single = await fastest(shape(size), judge, 3, now)
   }

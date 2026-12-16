@@ -23,7 +23,9 @@ COPIES = {'index.ts': SKILL / 'pi' / 'sinter-session' / 'index.ts',
           'config.ts': SKILL / 'pi' / 'sinter-session' / 'config.ts',
           'board.ts': SKILL / 'pi' / 'sinter-session' / 'board.ts',
           'pi_session_hook.py': SKILL / 'pi' / 'pi_session_hook.py',
-          'outside_hook_core.py': SKILL / 'outside_hook_core.py', 'outside_hook_cost.py': SKILL / 'outside_hook_cost.py',
+          'outside_hook_core.py': SKILL / 'outside_hook_core.py',
+          'outside_hook_paths.py': SKILL / 'outside_hook_paths.py',
+          'outside_hook_cost.py': SKILL / 'outside_hook_cost.py',
           'outside_hook_process.py': SKILL / 'outside_hook_process.py',
           **{f'guard/{name}': SKILL / 'pi' / 'sinter-session' / 'guard' / name for name in install.GUARD}}  # j363 D1
 
@@ -189,19 +191,21 @@ def test_worker_argv_keeps_ne(tmp_path):
 
 
 def test_installed_core_equals_source(tmp_path, agent, clean_prefix):
-    """Each installed copy equals its source, both core files included (T9-a); the installed hook, run alone under
-    `python -I`, loads both core files from its own folder."""
+    """Each installed copy equals its source, every core file included (T9-a); the installed hook, run alone under
+    `python -I`, loads each core file from its own folder."""
     assert verb(tmp_path, agent) == 0
     folder = install.extension_dir(agent)
     for name, source in COPIES.items():
         assert (folder / name).read_bytes() == source.read_bytes(), name
     script = ('import runpy, sys; runpy.run_path(sys.argv[1]); '
-              "print(sys.modules['outside_hook_core'].__file__); print(sys.modules['outside_hook_cost'].__file__)")
+              "print(sys.modules['outside_hook_core'].__file__); print(sys.modules['outside_hook_paths'].__file__); "
+              "print(sys.modules['outside_hook_cost'].__file__)")
     found = subprocess.run([sys.executable, '-I', '-c', script, str(folder / 'pi_session_hook.py')],
                            capture_output=True, text=True, cwd=tmp_path, timeout=60,
                            creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
     assert found.returncode == 0, found.stderr
     assert [Path(line) for line in found.stdout.splitlines()] == [folder / 'outside_hook_core.py',
+                                                                   folder / 'outside_hook_paths.py',
                                                                    folder / 'outside_hook_cost.py']
 
 

@@ -338,7 +338,7 @@ def test_the_shim_passes_private_when_present(tmp_path):
 def keep_case(guard, monkeypatch):
     """darwin: POSIX realpath keeps the given case while the volume folds it; settle stubbed to keep case here."""
     monkeypatch.setattr(guard, '_settle', lambda path, windows: os.path.abspath(path))
-    monkeypatch.setattr(guard.core, 'settle', lambda path, windows: os.path.abspath(path))
+    monkeypatch.setattr(guard.path_rules, 'settle', lambda path, windows: os.path.abspath(path))
 
 
 def ask_on(guard, rig, platform, tool, source, **tool_input):
@@ -362,7 +362,8 @@ def test_alias_of_the_private_folder_refused_by_identity(guard, rig, monkeypatch
     keep_case(guard, monkeypatch)
     alias = rig.tmp / 'alias'
     link_folder(alias, rig.state / 'private')
-    assert guard.core.names_below(str(alias / 'j7-2'), str(rig.state / 'private'), False) is None  # text: no match
+    # text: no match
+    assert guard.path_rules.names_below(str(alias / 'j7-2'), str(rig.state / 'private'), False) is None
     reason = assert_denied(ask_on(guard, rig, 'linux', 'read', rig.tmp, path=str(alias / 'j7-2' / 'secret.txt')))
     assert "another private run's files" in reason
     assert_denied(ask_on(guard, rig, 'linux', 'write', rig.tmp, path=str(alias / f'{RUN}.agent' / 'auth.json'),

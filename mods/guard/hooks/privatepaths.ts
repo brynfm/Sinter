@@ -73,10 +73,13 @@ export const unpairedRefusal = (word: string): string =>
   `guard G12: \`${shown(word)}\` has too many braces and commas to tell how bash pairs them on a line with quotes, ` +
   'escapes or substitutions: write the names out, or split the brace group.'
 export const TOO_MANY =
-  'guard G12: this line has too many folders, redirects or wildcard folders to check for marked paths; split it into shorter commands.'
+  'guard G12: this line has too many folders, redirects, wildcard folders or wildcard matches to check for marked paths; split it into shorter commands.'
 
 class Refused {
-  constructor(readonly reason: string) {}
+  readonly reason: string
+  constructor(reason: string) {
+    this.reason = reason
+  }
 }
 
 // ---- The list's file and shape.
@@ -325,6 +328,8 @@ type Context = {
   globWork: number
   braceChars: number
   plain: boolean // UNQUOTED_LINE: no reading but the plain one (FR-I2)
+  covered: Map<string, Covered[]> // per listed folder and its state: names stepped once per line
+  expanded: Map<string, Walked> // per folder, last name and mode: one walk for a repeated wildcard word
 }
 
 const spotOf = (context: Context, dir: string | null): Spot | null => {
@@ -461,7 +466,38 @@ const routeOf = (context: Context, spot: Spot | null, raw: string): Route | null
 const refusalOf = (kind: 'marked' | 'guarded' | null, word: string): string | null =>
   kind === 'marked' ? markedRefusal(word) : kind === 'guarded' ? protectedRefusal(word) : null
 
+// A listed name some mode covers, in listing order. kind: MARKED, GUARDED, or HOLDING (a folder holding a guarded
+// entry: a destroying mode's alone).
+const HOLDING = 4
+type Covered = { entry: string; tokens: Token[]; dot: boolean; kind: number }
+// A wildcard word's walk: its answer and the glob work it cost, charged again on every repeat.
+type Walked = { found: Covered | null; work: number }
+
+// A folder's covered names, each stepped once per line from `state` (review N2: each wildcard word re-stepped the
+// whole listing, 800 words x 10k names = 9 s). Bounded: MAX_LISTED folders x LIST_MAX names.
+const coveredOf = (context: Context, route: Route, state: State, listing: readonly string[], key: string): Covered[] => {
+  const known = context.covered.get(key)
+  if (known !== undefined) return known
+  const { machine } = context
+  const covered: Covered[] = []
+  for (const entry of listing) {
+    if (entry === '.' || entry === '..') continue
+    const tokens = literalTokens(nameOf(entry, 1, route.fold, route.windows))
+    const after = step(machine, state, tokens)
+    const kind =
+      after.hits & MARKED ? MARKED
+      : after.hits & GUARDED ? GUARDED
+      : after.live.some(id => machine.kinds[machine.entry[id]] === GUARDED) ? HOLDING
+      : 0
+    if (kind !== 0) covered.push({ entry, tokens, dot: entry.startsWith('.'), kind })
+  }
+  context.covered.set(key, covered)
+  return covered
+}
+
 // A wildcard that could meet an entry: its folder's names decide (skipsDots: Bash's `*` and `?` skip a leading dot).
+// Every name walked is metered, a cached repeat at its first walk's cost (bound trips as if re-walked: j325);
+// past MAX_GLOB_WORK the line is refused whole.
 const expansionRefusal = (context: Context, route: Route, state: State, tokens: Token[], word: string, mode: Mode, skipsDots: boolean) => {
   const folder = route.where()
   if (context.listings === undefined) {
@@ -471,17 +507,33 @@ const expansionRefusal = (context: Context, route: Route, state: State, tokens: 
   }
   const listing = context.listings.get(folder) ?? null
   if (listing === null || listing.length > LIST_MAX) return unlistedRefusal(word)
-  const dotted = (route.last ?? '').startsWith('.')
-  for (const entry of listing) {
-    if (entry === '.' || entry === '..' || (skipsDots && !dotted && entry.startsWith('.'))) continue
-    const name = literalTokens(nameOf(entry, 1, route.fold, route.windows))
-    const kind = coverOf(context.machine, step(context.machine, state, name), mode)
-    if (kind === null) continue
-    context.globWork += tokens.length * name.length
-    if (context.globWork > MAX_GLOB_WORK) return unlistedRefusal(word)
-    if (meet(tokens, name)) return expandedRefusal(word, entry, kind === 'marked')
+  const skips = skipsDots && !(route.last ?? '').startsWith('.')
+  // The state is part of the key: the names' kinds follow from it, not from the folder's text alone.
+  const key = `${folder}\0${route.fold}\0${route.windows}\0${state.hits}\0${state.live.join(',')}`
+  const asked = `${key}\0${route.last}\0${mode.guard}\0${mode.destroys}\0${skips}`
+  let walked = context.expanded.get(asked)
+  if (walked === undefined) {
+    walked = { found: null, work: 0 }
+    for (const covered of coveredOf(context, route, state, listing, key)) {
+      const applies =
+        !(skips && covered.dot) &&
+        (covered.kind === MARKED || (mode.guard && (covered.kind === GUARDED || mode.destroys)))
+      const cost = applies ? tokens.length * covered.tokens.length : 1
+      walked.work += cost
+      context.globWork += cost
+      if (context.globWork > MAX_GLOB_WORK) throw new Refused(TOO_MANY)
+      if (applies && meet(tokens, covered.tokens)) {
+        walked.found = covered
+        break
+      }
+    }
+    context.expanded.set(asked, walked)
+  } else {
+    context.globWork += walked.work
+    if (context.globWork > MAX_GLOB_WORK) throw new Refused(TOO_MANY)
   }
-  return null
+  const { found } = walked
+  return found === null ? null : expandedRefusal(word, found.entry, found.kind === MARKED)
 }
 
 const judgeRoute = (context: Context, route: Route, word: string, mode: Mode, skipsDots: boolean): string | null => {
@@ -678,6 +730,8 @@ export function judgePrivatePaths(parsed: Parsed, command: string, paths: GuardP
     globWork: 0,
     braceChars: 0,
     plain: UNQUOTED_LINE.test(command),
+    covered: new Map(),
+    expanded: new Map(),
   }
   try {
     const commands = commandsOf(parsed, command, options.shell)
@@ -703,7 +757,7 @@ export function judgePrivatePaths(parsed: Parsed, command: string, paths: GuardP
 export const protectedPath = (path: string, paths: GuardPaths, fold = false): boolean => {
   const machine = machineOf({ marked: [], writeProtected: paths.writeProtected }, fold)
   if (machine.names.length === 0 || path.length > MAX_PATH_CHARS) return false
-  const context: Context = { machine, posix: path.startsWith('/'), fold, wanted: new Set(), spots: new Map(), folderChars: 0, globWork: 0, braceChars: 0, plain: true }
+  const context: Context = { machine, posix: path.startsWith('/'), fold, wanted: new Set(), spots: new Map(), folderChars: 0, globWork: 0, braceChars: 0, plain: true, covered: new Map(), expanded: new Map() }
   const spot = spotFrom(context, path)
   return spot !== null && (spot.states[spot.states.length - 1].hits & GUARDED) !== 0
 }

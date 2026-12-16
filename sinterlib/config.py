@@ -739,10 +739,11 @@ def desired(ctx: Context) -> dict:
     # outside the sandbox). A files-only install has neither.
     # j506: copy the new dependencies before apply.py and config.py. Rollback reverses this order, so even a
     # stopped update or rollback leaves the old or new notice able to import both modules.
-    # The installed notice also resolves OS-backed deny paths. Keep the reader and its two imports in
+    # The installed notice also resolves OS-backed deny paths. Keep the reader and its imports in
     # the notice's own trusted layout, before any importer, so it never imports from a project checkout.
     if not files_only(ctx) and (ctx.sinter / 'sinterlib/notice.py').is_file():
-        for name in ('outside_hook_core.py', 'outside_hook_privacy.py', 'outside_hook_high_water.py'):
+        for name in ('outside_hook_core.py', 'outside_hook_paths.py', 'outside_hook_privacy.py',
+                     'outside_hook_high_water.py'):
             source = f'skills/sessions/skill/{name}'
             script = ctx.sinter / source
             if script.is_file():

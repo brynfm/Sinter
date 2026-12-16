@@ -173,6 +173,51 @@ def test_reused_writes_no_line(project):
     assert len(project.ran()) == 4 and len(project.lines()) == 6
 
 
+def test_a_whole_tier_reuse_on_a_new_head_records_a_full_line_for_it(project):
+    """push-main needs a passed full line on the exact sha it pushes: after a docs-only commit the whole tier is
+    reused and a full line for the new head records it (marked reused, nothing rerun). Its covers keep the executed
+    pass's time, so the age cap still counts from that run; the same head again writes nothing."""
+    first = project.run('--full')
+    assert first.code == 0 and project.ran() == ['a', 'b'], first.out
+    executed = project.lines()[-1]
+    project.repo.write('docs/x.md', 'edited\n')
+    two = project.repo.commit()
+    project.at(hours=23)
+    again = project.run('--full')
+    assert again.code == 0 and line_of('REUSED', 'full', again.out) and project.ran() == ['a', 'b'], again.out
+    line = project.lines()[-1]
+    assert line['target'] == 'full' and line['head'] == two and line['passed'] is True and line['exit'] == 0, line
+    assert line['reused'] == ['a', 'b'] and line['whole_reuse'] is True, line
+    assert line['full_id'] == executed['full_id'] is not None, line
+    assert {name: entry['time'] for name, entry in line['covers_ids'].items()} == {'a': executed['time'],
+                                                                                   'b': executed['time']}, line
+    entry = json.loads(project.repo.cli('status', '--json').out)['full_by_head'][two]
+    assert entry['passed'] is True and entry['exit'] == 0 and entry['full_id'] and entry['covered'] == 2, entry
+    count = len(project.lines())
+    assert project.run('--full').code == 0 and len(project.lines()) == count  # same head: no second line
+    project.at(hours=25)
+    late = project.run('--full')  # past the age cap of the run that executed: runs again
+    assert late.code == 0 and project.ran() == ['a', 'b', 'a', 'b'], late.out
+
+
+def test_a_full_pass_failed_since_on_the_same_content_is_never_reused_whole(project):
+    """A --fresh full run that fails on the content an earlier full pass proved (a flaky test) outranks that pass: after
+    a docs-only commit, --full reruns the failing target and records no passed full line for the new head."""
+    project.repo.write('a/t.py', script('a', body="if os.environ.get('FLAKY_FAIL'):\n    sys.exit(1)"))
+    project.repo.commit()
+    assert project.run('--full').code == 0
+    project.mp.setenv('FLAKY_FAIL', '1')
+    project.at(hours=1)  # the failure comes after the pass, as on a real clock
+    assert project.run('--full', '--fresh').code == 1
+    project.repo.write('docs/x.md', 'edited\n')
+    two = project.repo.commit()
+    again = project.run('--full')
+    assert again.code == 1 and not line_of('REUSED', 'full', again.out) and line_of('RUN', 'a', again.out), again.out
+    last = project.lines()[-1]
+    assert last['target'] == 'full' and last['head'] == two and last['passed'] is False, last
+    assert json.loads(project.repo.cli('status', '--json').out)['full_by_head'][two]['passed'] is False
+
+
 def test_reuse_refused_on_changed_command(project):
     project.repo.write('a/x.py', 'changed\n')
     assert project.run('--since', 'HEAD').code == 0

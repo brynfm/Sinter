@@ -229,6 +229,13 @@ private names on your lists, your home path, keys and secret files. `sessions.py
 `--apply` turns it on; `sessions.py privacy off` removes the hooks. [PRIVACY.md](PRIVACY.md) covers the name lists,
 marking a file private and publishing a checked copy of a private project.
 
+Marks have three levels, `own`, `personal` and `restricted`, and a destination (a site or service data may go to)
+has a trust of `open`, `org` or `machine`. `sessions.py privacy rules` shows the lowest trust each level may go to,
+and `sessions.py trust` lists the destinations you have set. Both live in a machine store that only an administrator
+can change, so Claude cannot loosen them. On Linux and macOS, run `sessions.py store setup` once in your own terminal,
+after you publish and install. It asks for one admin prompt and fills in default rules. On Windows the store helper
+is not built yet: `store setup` says so, and every mark stays `restricted` until it is.
+
 ## Removing Sinter
 
 `sinter.py uninstall` shows what would come out and changes nothing. `sinter.py uninstall --apply` removes the files

@@ -7,8 +7,6 @@ Stores are tmp folders judged as on Windows through the honour stubs (test_trust
 import json
 import sys
 
-import pytest
-
 import outside_hook_privacy as privacy
 import sessions_pi
 import sessions_pi_private as private
@@ -147,6 +145,10 @@ def test_gate_unconfirmed_mark_needs_machine(monkeypatch, tmp_path, deny_setting
     view = trusted_view(monkeypatch, tmp_path, {'pi:orgm': 'machine'}, floors=floors)
     passed = gate_on(data_file(project), 'orgm', view, deny_settings)
     assert (passed.level, passed.trust) == ('restricted', 'machine')
+    held = [(PROJECT, [project], {'notes/': 'own', 'data/': 'own'})]  # control: the same floor holding data/
+    passed = gate_on(data_file(project), 'orgm', trusted_view(monkeypatch, tmp_path, {'pi:orgm': 'org'}, floors=held),
+                     deny_settings)
+    assert (passed.level, passed.trust) == ('own', 'org')
 
 
 def test_gate_identity_only_floor_needs_machine(monkeypatch, tmp_path, deny_settings):
@@ -184,7 +186,11 @@ def test_result_dir_floor_only_mark_inside_floor_folder(monkeypatch, tmp_path):
     assert private.result_dir(source, 'j7-1', view) == root / 'data' / 'pi-out' / 'j7-1'
     assert private.result_dir(root / 'data' / 'sub' / 'x.csv', 'j7-2', view) == root / 'data' / 'pi-out' / 'j7-2'
     text = refused('refused-out', private.result_dir, source, 'j7-1', ABSENT)  # without the store: under no mark
-    assert 'mark its folder first' in text
+    assert 'under no mark' in text
+    pattern = [(PROJECT, [root], {'data/people.csv': 'own'})]  # a floor-only file pattern: no folder for the result
+    text = refused('refused-out', private.result_dir, source, 'j7-3', trusted_view(monkeypatch, tmp_path, {},
+                                                                                     floors=pattern))
+    assert 'by file or pattern only' in text
 
 
 def test_result_dir_uses_the_gate_store(rig, tmp_path, monkeypatch, capsys):

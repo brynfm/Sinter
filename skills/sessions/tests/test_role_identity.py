@@ -128,6 +128,16 @@ def test_markers_match_sessions_strays_on_same_rows():
     assert {'pi', 'codex', 'antigravity', 'claude', None} <= seen
 
 
+def test_a_command_naming_the_codex_package_is_no_codex():
+    """Only node's script argument counts: a shell, npm or linter naming the package is no Codex."""
+    for name, command in (('bash', 'bash -c "npm install -g @openai/codex"'),
+                          ('node.exe', 'node.exe eslint node_modules/@openai/codex/bin/codex.js'),
+                          ('node', 'node /usr/lib/node_modules/npm/bin/npm-cli.js install -g @openai/codex')):
+        row = strays.Process(pid=20, parent=21, name=name, age=1.0, handles=None, command=command)
+        assert identity.marker(proc(20, 21, name, 5, command)) is None, command
+        assert not strays.is_codex(row), command
+
+
 def test_codex_helper_exes_mark_codex():
     # this machine, 2026-12-14 (task 2 report): the Codex app runs codex-code-mode-host.exe and the sandbox service
     for name in ('codex-code-mode-host.exe', 'codex-windows-sandbox-service.exe', 'Codex.EXE'):

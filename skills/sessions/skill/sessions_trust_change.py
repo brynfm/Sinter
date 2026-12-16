@@ -531,6 +531,17 @@ def helper_name(platform: str) -> str:
     return 'helper.ps1' if platform == 'win32' else 'helper.py'
 
 
+# Kit without helper.ps1: install records a null hash, so "publish, install, then store setup" would loop.
+HELPER_ABSENT = 'the Windows store helper is not built yet'
+HELPER_NOT_BUILT = f'{HELPER_ABSENT}: marks stay restricted meanwhile; nothing to run'
+
+
+def helper_not_built(kit_helper: Path, platform: str, release_hash: str | None = None) -> bool:
+    """Windows and the kit ships no helper.ps1: no verb can make or change a store there. A recorded release hash
+    means install saw one: a missing file then is an unreadable kit, not an unbuilt helper."""
+    return platform == 'win32' and release_hash is None and not kit_helper.exists()
+
+
 def recorded_helper_hash(installed: Path, platform: str) -> str | None:
     """installed.json `storeHelper` {"helper.ps1": hex | null, "helper.py": hex | null} (F6), this platform's entry;
     None when null, missing or unreadable (R19 then refuses the kit helper)."""
@@ -555,6 +566,8 @@ def choose_helper(store: Path, kit_helper: Path, release_hash: str | None, platf
                              f'administrator removes the folder, then `sessions.py store setup`')
         if _store_helper_matches(store, name, platform):
             return 'store', store / name
+    if helper_not_built(kit_helper, platform, release_hash):
+        raise ValueError(HELPER_NOT_BUILT)
     return 'kit', _released_kit(kit_helper, release_hash, name)
 
 
@@ -711,6 +724,8 @@ def launch_helper(change: Path, change_sha256: str, choice: tuple[str, Path], re
     kind, helper = choice[0], Path(os.path.abspath(choice[1]))
     if kind not in ('store', 'kit'):
         raise ValueError(f'helper choice {kind!r}: store or kit')
+    if kind == 'kit' and helper_not_built(helper, platform, release_hash):
+        raise ValueError(HELPER_NOT_BUILT)
     if kind == 'kit' and release_hash is None:
         raise ValueError(f'no release hash recorded for {helper_name(platform)}: publish, install, then store setup')
     env = elevation_env(platform)

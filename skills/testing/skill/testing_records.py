@@ -172,6 +172,21 @@ def _line_facts(record: Mapping[str, Any]) -> dict[str, Any]:
             **({'reason': reason} if isinstance(reason, str) else {})}
 
 
+def _full_by_head(full_runs: Sequence[tuple[datetime, Mapping[str, Any]]]) -> dict[str, Any]:
+    """Each head's last full line (time order): push-main and install ask it whether their sha passed the full tier.
+    full_id None: the content changed while the tests ran (or had no id), so the line proves no head. covered: the
+    targets its covers_ids proves (all-skipped ones are left out of it); 0 proves nothing."""
+    by_head: dict[str, Any] = {}
+    for moment, record in full_runs:
+        facts, fid, covers = _line_facts(record), record.get('full_id'), record.get('covers_ids')
+        if facts['head'] is not None:
+            by_head[facts['head']] = {'time': stamp(moment), 'passed': record.get('passed') is True,
+                                      'exit': facts['exit'], 'full_id': fid if isinstance(fid, str) else None,
+                                      'covered': len(covers) if isinstance(covers, dict) else 0,
+                                      **({'reason': facts['reason']} if 'reason' in facts else {})}
+    return by_head
+
+
 def _loaded(record: Mapping[str, Any]) -> bool:
     """The run started on a loaded machine (the probe's reading), or ran fewer pytest workers than asked (`workers`):
     OVER BUDGET and SLOWER never judge it, and it is no baseline for another run. No reading: judged as before."""
@@ -224,12 +239,13 @@ def _status_from(records: Sequence[Mapping[str, Any]], config: Config | None, ro
         if own and (_number(own[-1][1]['seconds']) or 0.0) > budget:
             over.append(name)
 
-    last_full = None
-    if full_runs:
-        moment, record = full_runs[-1]
+    executed_full = [(moment, record) for moment, record in full_runs if record.get('whole_reuse') is not True]
+    last_full = None  # a whole-tier reuse line ran nothing (0 s): last_full and OVER BUDGET read executed runs only
+    if executed_full:
+        moment, record = executed_full[-1]
         last_full = {'time': stamp(moment), 'seconds': _number(record['seconds']) or 0.0,
                      'passed': record.get('passed') is True, **_line_facts(record), **_reuse_counts(record)}
-    over_budget('full', full_runs, config.full.budget_minutes * 60 if config is not None else None)
+    over_budget('full', executed_full, config.full.budget_minutes * 60 if config is not None else None)
     names = [t.name for t in config.targets] if config is not None else \
         sorted({record['target'] for _, record in runs if record['target'] != 'full'})
     targets: dict[str, Any] = {}
@@ -299,6 +315,7 @@ def _status_from(records: Sequence[Mapping[str, Any]], config: Config | None, ro
         due = now - checked > timedelta(days=WINDOW_DAYS) or any(moment > checked for moment in raised)
     return {'version': 1, 'root': Path(os.path.abspath(root)).as_posix(), 'updated': stamp(now),
             'budget_minutes': config.full.budget_minutes if config is not None else None, 'last_full': last_full,
+            'full_by_head': _full_by_head(full_runs),
             'checked': stamp(checked) if checked is not None else None, 'targets': targets,
             'flags': {'over_budget': over, 'slower': slower, 'over_processes': over_processes,
                       'more_processes': more_processes, 'fell_back': len(forced), 'fell_back_top': top,
@@ -436,9 +453,29 @@ def full_reuse(config: Config, records: Sequence[Mapping[str, Any]], fid: str | 
             continue
         entries = [_cover(record, name) for name in own]
         if all(e is not None and e.get('config') == config.hashes[n] and e.get('id') == tids.get(n)
-               and _entry_young(config, e, now) for n, e in zip(own, entries)):
+               and _entry_young(config, e, now) for n, e in zip(own, entries)) \
+                and not _full_failed_since(config, records, record, own, tids):
             return record
     return None
+
+
+def _full_failed_since(config: Config, records: Sequence[Mapping[str, Any]], record: Mapping[str, Any],
+                       own: Sequence[str], tids: Mapping[str, str | None]) -> bool:
+    """A failed run on the content `record` proved, after its earliest pass (a flaky test): a failed full line with its
+    full id and config, or a failed own-target line on its id. No readable pass time: failed (never reused on doubt)."""
+    texts = (record.get('time'), *(pass_time(record, name) for name in own))
+    parsed = [(moment, text) for text in texts if (moment := parse_time(text)) is not None]
+    if len(parsed) != len(texts):
+        return True
+    since, since_text = min(parsed, key=lambda pair: pair[0])
+    for other in records:
+        moment = parse_time(other.get('time'))
+        if other.get('kind') == 'run' and other.get('target') == 'full' and other.get('passed') is False \
+                and other.get('full_id') == record.get('full_id') and other.get('config') == config.hashes['full'] \
+                and (moment is None or moment >= since):  # a tie (one clock second) refuses: never reused on doubt
+            return True
+    return any(tids.get(name) is not None and _failed_since(config, records, name, tids[name], since_text)
+               for name in own)
 
 
 # --- text: what status and run say about the record -----------------------------------------------------------------

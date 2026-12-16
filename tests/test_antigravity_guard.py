@@ -976,35 +976,40 @@ def test_g11_raw_half_denies_without_the_windows_dialect(home, monkeypatch):
         assert said['decision'] == 'deny' and 'guard G11' in said['reason']
 
 
-# Growth ratio: tests/growth.py. The cd walk with `>r` is the j441 test below.
+# Growth ratio: tests/growth.py. The cd walk with `>r` is the j441 test below. A shape holding a `requests` part (the
+# word, or a glob such as `r*` that reads as it) passes MAX_LINE as growth's cap: a longer line is refused unread, so it
+# would time the refusal, not the judgement. The cap stops the size doubling before the scaled text reaches it.
+MAX_LINE = guard.requests_line_refusal.__globals__['_MAX_LINE']  # guard_requests.py's
 G11_CRAFTED = [
-    pytest.param(lambda size: 'echo x > ' + times('session-roles/dashboard/', 4000 * size), id='dashboard-run'),
-    pytest.param(lambda size: 'python sessions.py ' + times('pi models ', 10000 * size), id='pi-models-run'),
-    pytest.param(lambda size: 'cat ' + times('session-roles/', 7000 * size), id='session-roles-run'),
-    pytest.param(lambda size: 'cp x ' + times('.claude/session-roles/dashboard/r*', 3000 * size), id='r-star-run'),
+    pytest.param(lambda size: 'echo x > ' + times('session-roles/dashboard/', 4000 * size), None, id='dashboard-run'),
+    pytest.param(lambda size: 'python sessions.py ' + times('pi models ', 10000 * size), None, id='pi-models-run'),
+    pytest.param(lambda size: 'cat ' + times('session-roles/', 7000 * size), None, id='session-roles-run'),
+    pytest.param(lambda size: 'cp x ' + times('.claude/session-roles/dashboard/r*', 3000 * size), MAX_LINE,
+                 id='r-star-run'),
     # I5: each redirect resolved in its own command's folder; R5: the same, four times as many (before j452)
-    pytest.param(lambda size: times('cd a; ', 400 * size) + times('echo >x ', 400 * size), id='cd-then-redirects'),
-    pytest.param(lambda size: times('cd a; ', 1600 * size) + times('echo >x ', 1600 * size), id='more-cd-then-redirects'),
-    pytest.param(lambda size: 'cd .claude/session-roles/' + times('a/../', 6000 * size) + ' && cat requests',
+    pytest.param(lambda size: times('cd a; ', 400 * size) + times('echo >x ', 400 * size), None,
+                 id='cd-then-redirects'),
+    pytest.param(lambda size: times('cd a; ', 1600 * size) + times('echo >x ', 1600 * size), None,
+                 id='more-cd-then-redirects'),
+    pytest.param(lambda size: 'cd .claude/session-roles/' + times('a/../', 6000 * size) + ' && cat requests', MAX_LINE,
                  id='parents-in-a-cd'),
 ]
 
 
 @pytest.mark.parametrize('platform', ['win32', 'linux'])
-@pytest.mark.parametrize('shape', G11_CRAFTED)
-def test_g11_long_crafted_commands_are_linear(shape, platform, home):
-    single, quadruple, ratio = growth(shape, lambda command: g10(command, home, platform))
+@pytest.mark.parametrize('shape, cap', G11_CRAFTED)
+def test_g11_long_crafted_commands_are_linear(shape, cap, platform, home):
+    single, quadruple, ratio = growth(shape, lambda command: g10(command, home, platform), max_length=cap)
     assert ratio < GROWTH_BOUND, (single, quadruple)
 
 
 @pytest.mark.parametrize('platform', ['win32', 'linux'])
 def test_g11_cd_walk_then_requests_is_linear(platform, home):
-    """cd targets walked once each. Full 8008 characters: at factor 8 the longest text stays under _MAX_LINE (64 KB),
-    over which a line holding `requests` is refused unread, nothing walked. Factor 8: quadratic code (cee71968) shows
-    x6.5 at 4, x19.5-19.8 at 8."""
+    """cd targets walked once each. Full 8008 characters: at factor 8 the longest text (64064) stays under MAX_LINE.
+    Factor 8: quadratic code (cee71968) shows x6.5 at 4, x19.5-19.8 at 8."""
     def shape(size):
         return times('cd ' + 'a/' * 250 + '; ', 8 * size) + times('echo >requests; ', 248 * size)
-    single, scaled, ratio = growth(shape, lambda command: g10(command, home, platform), 8)
+    single, scaled, ratio = growth(shape, lambda command: g10(command, home, platform), 8, max_length=MAX_LINE)
     assert ratio < growth_bound(8), (single, scaled)
 
 

@@ -320,7 +320,7 @@ const budgetRun = (visible: string): string | null => {
   return null
 }
 
-const MAX_LINE = 64 * 1024
+export const MAX_LINE = 64 * 1024
 const BACKSLASHES = /\\/g
 // A path built at run time: a variable, a substitution, a brace, a join, a glob, a cmd `%VAR%` (V3: a lone `%` is not),
 // an extglob group (G5; `?(` `*(` `+(` hold a glob character already).

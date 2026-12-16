@@ -50,6 +50,18 @@ def test_refuses_ai_agent_pi_only():
     assert pi_env_marked({'AI_AGENT': 'pi'}) and not pi_env_marked({'AI_AGENT': 'other'})
 
 
+def test_ai_agent_value_ignores_case_and_padding():
+    refused({'AI_AGENT': ' Pi \n'})
+    assert not pi_env_marked({'AI_AGENT': 'pipe'}) and not pi_env_marked({'AI_AGENT': ''})
+
+
+def test_env_keys_exact_case_off_windows(monkeypatch):
+    import sessions_pi_caller
+    monkeypatch.setattr(sessions_pi_caller.sys, 'platform', 'linux')
+    assert not pi_env_marked({'pi_coding_agent': 'true', 'Sinter_Pi_Mark': 'ab12', 'ai_agent': 'pi'})
+    assert pi_env_marked({'PI_CODING_AGENT': 'true'}) and pi_env_marked({'AI_AGENT': 'pi'})
+
+
 def test_refuses_codex_ancestor():
     refused({}, chain('codex.exe'))
     refused({}, chain('codex'))

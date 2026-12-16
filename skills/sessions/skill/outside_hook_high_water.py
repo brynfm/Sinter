@@ -177,6 +177,7 @@ def _missing(folder: Path) -> bool:
     try:
         mode = os.stat(folder).st_mode
     except FileNotFoundError:
+        _no_file_above(folder)
         return True
     if not stat.S_ISDIR(mode):
         raise NotADirectoryError(f'not a folder: {folder}')
@@ -189,4 +190,18 @@ def _names(folder: Path) -> list[str] | None:
         with os.scandir(folder) as entries:
             return [entry.name for entry in entries]
     except FileNotFoundError:
+        _no_file_above(folder)
         return None
+
+
+def _no_file_above(folder: Path) -> None:
+    """Raises NotADirectoryError when the nearest existing ancestor is no folder: Windows reports a path under a
+    file as not found, which must not read as missing (Q4)."""
+    for parent in folder.parents:
+        try:
+            mode = os.stat(parent).st_mode
+        except FileNotFoundError:
+            continue
+        if not stat.S_ISDIR(mode):
+            raise NotADirectoryError(f'not a folder: {parent}')
+        return

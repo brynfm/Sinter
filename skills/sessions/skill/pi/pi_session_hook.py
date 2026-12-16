@@ -1,7 +1,7 @@
 """Sinter's Pi session hook (Pi sessions spec D3, D5, D6, D8): called by the sinter-session Pi extension, stdlib
-only, never imports sessions.py; its shared rules live in outside_hook_core.py, outside_hook_cost.py and
-outside_hook_process.py, found beside this file (Pi's install: <Pi agent dir>/extensions/sinter-session/) or one
-folder above (the repo and the Claude install keep them above pi/).
+only, never imports sessions.py; its shared rules live in outside_hook_core.py, outside_hook_paths.py,
+outside_hook_cost.py and outside_hook_process.py, found beside this file (Pi's install: <Pi agent
+dir>/extensions/sinter-session/) or one folder above (the repo and the Claude install keep them above pi/).
 `python -I` puts none of them on sys.path: this file does, after the standard library.
 
 CLI: `pi_session_hook.py <event> <session id> <cwd> <session file> [-- <value>]`.
@@ -48,6 +48,7 @@ for _folder in (_HERE, os.path.dirname(_HERE)):
     if _folder not in sys.path:
         sys.path.append(_folder)  # after the standard library: a planted json.py never wins
 import outside_hook_core as core  # noqa: E402
+import outside_hook_paths as path_rules  # noqa: E402
 import outside_hook_cost as cost  # noqa: E402
 import outside_hook_process as process  # noqa: E402
 
@@ -218,25 +219,25 @@ def placeholder(data: Mapping[str, Any] | None) -> bool:
 def path_answer(session_id: str, cwd: str, raw: str, env: Mapping[str, str]) -> tuple[int, str]:
     """(0, '') unbound; (0, resolved path) or (2, reason) bound (spec D6, owner decision Q4). Never the database."""
     if not session_id:
-        return 2, f'{core.WRITE_REFUSED}: no Pi session id: the session cannot be told'
+        return 2, f'{path_rules.WRITE_REFUSED}: no Pi session id: the session cannot be told'
     row = core.row_id(session_id, core.PI_PREFIX)
     state = core.state_file(core.pi_state_dir(env), row)
     data = read_state(state)
     if data is None:
-        return 2, f'{core.WRITE_REFUSED}: the session state {state} is damaged: its binding cannot be told'
+        return 2, f'{path_rules.WRITE_REFUSED}: the session state {state} is damaged: its binding cannot be told'
     if binding_unknown(data):
-        return 2, f'{core.WRITE_REFUSED}: the session state {state} holds a binding of unknown shape: join again'
+        return 2, f'{path_rules.WRITE_REFUSED}: the session state {state} holds a binding of unknown shape: join again'
     bound = bound_of(data)
     if bound is None:
         return 0, ''
     tree = bound.get(core.BOUND_TREE)
     if not isinstance(tree, str) or not tree:
-        return 2, f'{core.WRITE_REFUSED}: no tree recorded for {bound[core.BOUND_NAME]}: join again'
+        return 2, f'{path_rules.WRITE_REFUSED}: no tree recorded for {bound[core.BOUND_NAME]}: join again'
     try:
-        roots = core.write_deny_roots(env, cwd=Path(cwd))
+        roots = path_rules.write_deny_roots(env, cwd=Path(cwd))
     except ValueError as error:
-        return 2, f'{core.WRITE_REFUSED}: {error}'
-    allowed, text = core.judge_write(raw, cwd, tree, core.scratch_dir(row), roots, core.PI_PROTECTED)
+        return 2, f'{path_rules.WRITE_REFUSED}: {error}'
+    allowed, text = path_rules.judge_write(raw, cwd, tree, core.scratch_dir(row), roots, path_rules.PI_PROTECTED)
     return (0, text) if allowed else (2, text)
 
 
@@ -730,11 +731,11 @@ def main(argv: list[str], env: Mapping[str, str] | None = None, out: TextIO | No
     if event == PATH_EVENT:
         try:
             code, text = path_answer(argv[1], argv[2], argv[5], env) if len(argv) == 6 and shaped else (
-                2, f'{core.WRITE_REFUSED}: the hook needs path <session id> <cwd> <session file> -- <path>')
+                2, f'{path_rules.WRITE_REFUSED}: the hook needs path <session id> <cwd> <session file> -- <path>')
         except Exception as error:  # fail closed on anything
-            code, text = 2, f'{core.WRITE_REFUSED}: the hook failed ({type(error).__name__}: {error})'
+            code, text = 2, f'{path_rules.WRITE_REFUSED}: the hook failed ({type(error).__name__}: {error})'
         if text:
-            _write(out, text[:core.WRITE_REASON_MAX] if code else text + '\n')
+            _write(out, text[:path_rules.WRITE_REASON_MAX] if code else text + '\n')
             if code:
                 _write(out, '\n')
         return code
@@ -745,7 +746,7 @@ def main(argv: list[str], env: Mapping[str, str] | None = None, out: TextIO | No
         except Exception as error:  # fail closed on anything: never read as unbound
             code, text = 2, f'{TREE_UNKNOWN}: the hook failed ({type(error).__name__}: {error})'
         if text:
-            _write(out, (text[:core.WRITE_REASON_MAX] if code else text) + '\n')
+            _write(out, (text[:path_rules.WRITE_REASON_MAX] if code else text) + '\n')
         return code
     if event not in EVENTS or not shaped:
         return 0

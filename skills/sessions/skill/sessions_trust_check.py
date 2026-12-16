@@ -9,6 +9,7 @@ from pathlib import Path
 import outside_hook_core as core
 import outside_hook_privacy as privacy
 import outside_hook_store as reader
+import privacy_sandbox
 import sessions_trust_change as change
 import sessions_trust_floor as floor
 from sessions_base import config_root
@@ -86,7 +87,7 @@ def store_check_lines(env: Mapping[str, str]) -> list[str]:
     else:
         lines.append('elevation: not checked')
     try:
-        written = json.loads(floor.write_guard_paths(env, floor.here()).read_text(encoding='utf-8'))
+        written = json.loads(floor.write_guard_paths(env).read_text(encoding='utf-8'))
     except (OSError, ValueError, RecursionError):
         lines.append('guard paths: refresh failed')
     else:
@@ -94,12 +95,24 @@ def store_check_lines(env: Mapping[str, str]) -> list[str]:
         marked = written.get('marked') if isinstance(written, dict) else None
         if not isinstance(marked, list) or not marked:  # review part 2 G6: as written; Sinter state alone guards no file
             lines.append('G12 has no entries: no path marked private')
-    settings = reader._parsed(config / 'settings.json')
-    plugins = settings.get('enabledPlugins') if settings else None
-    ids = ('guard@sinter-mods', 'guard@cide-mods')
-    if not isinstance(plugins, dict) or not any(plugins.get(key) is True for key in ids):
+    if not _guard_enabled(config):
         lines.append('G12 off: guard mod not enabled')
     return lines
+
+
+def _guard_enabled(config: Path) -> bool:
+    """The first file naming the guard decides: managed settings (the admin kit enables it there) before the user's."""
+    ids = ('guard@sinter-mods', 'guard@cide-mods')
+    try:
+        managed = privacy_sandbox.managed_scope_files(config)
+    except OSError:  # a drop-in folder present but unreadable: its value unknown, the user file alone
+        managed = []
+    for path in [*managed, config / 'settings.json']:
+        settings = reader._parsed(path)
+        plugins = settings.get('enabledPlugins') if settings else None
+        if isinstance(plugins, dict) and any(key in plugins for key in ids):
+            return any(plugins.get(key) is True for key in ids)
+    return False
 
 
 def board_store_lines(env: Mapping[str, str], *, project: Path | None = None) -> list[str]:
@@ -113,4 +126,7 @@ def board_store_lines(env: Mapping[str, str], *, project: Path | None = None) ->
         count = len(floor.unconfirmed(project if project is not None else Path.cwd(), view))
     except (privacy.ConfigUnreadable, OSError, ValueError, RecursionError):
         return ['marks unreadable: treated as restricted']
-    return [f'{count} mark{"s" if count != 1 else ""} unconfirmed'] if count else []
+    plural = 's' if count != 1 else ''
+    if count and state != 'trusted' and floor.helper_not_built():  # no verb can confirm them: say why, once
+        return [f'{count} mark{plural} restricted: {change.HELPER_ABSENT}']
+    return [f'{count} mark{plural} unconfirmed'] if count else []

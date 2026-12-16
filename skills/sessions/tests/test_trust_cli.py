@@ -411,6 +411,7 @@ def test_setup_keeps_values_the_store_holds(monkeypatch, tmp_path, capsys):
     code, said = run(capsys, 'setup')  # ELEVATE refuses: nothing to launch
     assert code == 0, said
     assert 'nothing to add' in said
+    assert 'with marks found: each confirmed, or said above why not' in said  # T10 R1 N3: not all confirmed
 
 
 def test_update_helper_change_carries_full_text(monkeypatch, tmp_path, capsys):
@@ -447,7 +448,7 @@ def test_update_helper_offers_unconfirmed_marks(monkeypatch, tmp_path, capsys):
     """Spec D2 l.201-202 (review M1): the helper update is an elevated verb: it offers this repo's unconfirmed marks
     (Q-B, skippable); taken, they join its one admin prompt and the minted marker follows the helper's yes."""
     released(monkeypatch, tmp_path)
-    machine_store(monkeypatch, tmp_path)
+    store = machine_store(monkeypatch, tmp_path)
     repo = config(new_repo(Path.cwd()), [('/data/', 'own')])
     git_history(monkeypatch, commits=None)  # no commit yet: a marker id is minted for the floor
     batches = helper(monkeypatch)
@@ -466,6 +467,23 @@ def test_update_helper_offers_unconfirmed_marks(monkeypatch, tmp_path, capsys):
     minted = changes(batches[1], 'floor-root')[0]['project']
     assert (repo / floor.MARKER).read_text(encoding='utf-8').strip() == minted
     assert floor.guard_paths_file(terminal()).is_file()
+    # T10 R1 N1: the mixed batch passes helper.py's own prepare; it checks oldSha256 against its own name, so the
+    # store holds the same bytes as helper.py too
+    (store / 'helper.py').write_bytes((store / 'helper.ps1').read_bytes())
+    helper_prepares(store, batches[1])
+
+
+def test_windows_helper_not_built_refusals(monkeypatch, tmp_path, capsys):
+    """Kit without helper.ps1: setup, --update-helper and a change verb say the helper is not built yet, never the
+    publish-install-setup loop; nothing written."""
+    released(monkeypatch, tmp_path, recorded=False)
+    (floor.KIT / 'helper.ps1').unlink()
+    for words in (('setup',), ('setup', '--update-helper')):
+        code, said = run(capsys, *words)
+        assert code != 0 and 'Windows store helper is not built yet' in said and 'publish' not in said, said
+    code, said = main(capsys, 'privacy', 'rules', 'set', 'own', 'machine')
+    assert code != 0 and 'Windows store helper is not built yet' in said and 'store setup' not in said, said
+    assert not (state_folder() / floor.CHANGE_FOLDER).exists()
 
 
 def test_update_helper_refuses_unreleased_kit(monkeypatch, tmp_path, capsys):
@@ -812,6 +830,24 @@ def test_kit_chosen_over_mismatched_store_helper_adds_helper_update(monkeypatch,
     assert 'reads trust:' not in said  # review M5: no doubled prefix
 
 
+def test_setup_and_floor_verbs_add_helper_update_when_kit_chosen(monkeypatch, tmp_path, capsys):
+    """T11 C2: store setup and the floor verbs carry the kit's helper-update too, as the trust verbs do."""
+    release = released(monkeypatch, tmp_path)
+    store = machine_store(monkeypatch, tmp_path)
+    (store / 'helper.ps1').write_bytes(b'exit 0 # changed\n')
+    repo = new_repo(Path.cwd())
+    config(repo, [('/data/', 'own')])
+    git_history(monkeypatch)
+    batches = helper(monkeypatch)  # applies nothing: the mark stays unconfirmed for the second verb
+    run(capsys, 'setup')
+    main(capsys, 'privacy', 'confirm')
+    assert len(batches) == 2, batches
+    for batch in batches:
+        assert batch[0]['kind'] == 'helper-update' and batch[0]['newSha256'] == release
+        assert [change['kind'] for change in batch].count('helper-update') == 1
+        assert 'floor' in [change['kind'] for change in batch]
+
+
 def test_trust_changes_need_a_trusted_store(monkeypatch, tmp_path, capsys):
     released(monkeypatch, tmp_path)
     pi_entry('http://127.0.0.1:8080/v1')
@@ -895,6 +931,20 @@ def test_trust_remove_removes_entries_labelled_dest(monkeypatch, tmp_path, capsy
     assert now[:12] in said and old[:12] in said
 
 
+def test_trust_remove_by_label_keeps_other_labels(monkeypatch, tmp_path, capsys):
+    """T11 R1 N1: a label-only removal (DEST gone) leaves an entry labelled otherwise in place."""
+    pi_entry('http://127.0.0.1:8080/v1')
+    gone = box_fields()._replace(base_url='http://127.0.0.1:9999/v1')
+    kept = box_fields()._replace(base_url='http://127.0.0.1:9998/v1')
+    store = machine_store(monkeypatch, tmp_path, trust=[stored(gone, 'org', 'pi:gone'), stored(kept, 'org', 'pi:other')])
+    batches = applying_helper(monkeypatch, store)
+    code, said = main(capsys, 'trust', 'remove', 'pi:gone')
+    assert code == 0, said
+    assert [change['identity'] for change in batches[0]] == [privacy.identity_of(gone)]
+    held = json.loads((store / 'trust.json').read_text(encoding='utf-8'))['destinations']
+    assert list(held) == [privacy.identity_of(kept)] and held[privacy.identity_of(kept)]['label'] == 'pi:other'
+
+
 @pytest.mark.parametrize('destination', ['pi:gone', 'local:gone', 'claude:fri-0900'])
 def test_trust_remove_unresolvable_destination_by_label(monkeypatch, tmp_path, capsys, destination):
     """Review M3: DEST that no longer resolves (Pi entry gone, local provider removed) -> its entries removed by label;
@@ -967,6 +1017,28 @@ def test_trust_unknown_destination_form_refused(monkeypatch, tmp_path, capsys):
         code, said = main(capsys, 'trust', *words)
         assert code != 0 and 'names no destination' in said and 'pi:<entry>' in said, (words, said)
     assert batches == []
+
+
+def test_trust_list_names_older_and_unread_entries(monkeypatch, tmp_path, capsys):
+    """T11 R1 N3: an entry labelled DEST at older fields beside the confirmed current one says so and names the verb
+    that clears it. T11 F2: an entry the store does not read (level out of its set, key not its fields' identity)
+    says it is ignored and no verb removes it."""
+    pi_entry('https://a.example.org/v1')
+    first = box_fields()
+    pi_entry('https://b.example.org/v1')
+    older = privacy.identity_of(first)
+    bad_level = stored(first._replace(base_url='https://c.example.org/v1'), 'everything', 'pi:box')
+    bad_key = {'0' * 64: next(iter(stored(first, 'org', 'pi:gone').values()))}
+    machine_store(monkeypatch, tmp_path, trust=[stored(first, 'org', 'pi:box'), stored(box_fields(), 'machine', 'pi:box'),
+                                                bad_level, bad_key])
+    code, said = main(capsys, 'trust')
+    assert code == 0, said
+    [stale] = [line for line in rows_starting(said, '"pi:box"') if older[:12] in line]
+    assert 'older fields of pi:box' in stale and 'sessions.py trust set pi:box LEVEL' in stale, said
+    [unread] = [line for line in rows_starting(said, '"pi:box"') if older[:12] not in line]
+    [gone] = rows_starting(said, '"pi:gone"')
+    for row in (unread, gone):
+        assert 'ignored' in row and 'by hand' in row and 'trust remove' not in row, row
 
 
 def test_trust_list_entry_no_destination_resolves_to(monkeypatch, tmp_path, capsys):

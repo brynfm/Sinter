@@ -245,3 +245,9 @@ def test_step_8_licence_carries_the_manifest_field_and_both_spdx_lines():
     assert not missing, missing
     assert sum(text().count(line) for line in ('`SPDX-License-Identifier: <id>`',
                                                '`SPDX-FileCopyrightText: <year> <holder>`')) == 2
+
+
+def test_template_placeholders_and_names_order_use_the_outline_headings():
+    # j480: j328 rerun notes (placeholder lines, full vs one page headings)
+    assert_marks('## Output', ("Replace each `<...>` placeholder line with the section's content, How's guidance paragraph included",))
+    assert_marks('## Depth', ('Names is asked after What it is and Who it is for; one page: What and who',))

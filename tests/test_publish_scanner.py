@@ -17,7 +17,8 @@ BACKSLASH = chr(92)
 # scanner module -> add it here.
 SCANNER_MODULES = ('skills/sessions/skill/privacy_scan.py', 'skills/sessions/skill/privacy_readings.py',
                    'skills/sessions/skill/privacy_terms.py', 'skills/sessions/skill/privacy_text.py',
-                   'skills/sessions/skill/outside_hook_privacy.py', 'skills/sessions/skill/outside_hook_core.py')
+                   'skills/sessions/skill/outside_hook_privacy.py', 'skills/sessions/skill/outside_hook_core.py',
+                   'skills/sessions/skill/outside_hook_paths.py')
 # The privacy git hooks (j277 T5, T6): the push-safety list holds them too.
 HOOK_MODULES = ('skills/sessions/skill/privacy_hooks.py', 'skills/sessions/skill/privacy_hooks_install.py',
                 'skills/sessions/skill/privacy_commits.py', 'skills/sessions/skill/privacy_config.py')

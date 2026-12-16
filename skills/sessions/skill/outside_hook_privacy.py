@@ -1,7 +1,8 @@
 """Privacy levels (j277; spec D22 S1-S3, plan P1, P2, P8, P10, P14): a path's effective level from every mark covering
 it, the machine store as a view, and the fields naming where a model call goes.
 
-Stdlib plus outside_hook_core only, never imports a sessions module (hooks and the Pi side load it by itself).
+Stdlib plus outside_hook_paths (and the outside_hook_core it imports) only, never imports a sessions module (hooks
+and the Pi side load it by itself).
 Levels `own < personal < restricted`; trust `open < org < machine`; anything unknown counts the strictest."""
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, Protocol
 
-import outside_hook_core as core
+import outside_hook_paths as path_rules
 
 Level = Literal['own', 'personal', 'restricted']
 LEVELS: tuple[Level, ...] = ('own', 'personal', 'restricted')
@@ -340,8 +341,8 @@ def level_of(path: Path, store: StoreView, platform: str = sys.platform, strict:
     walk = _Walk(store, platform == 'win32', platform in ('win32', 'darwin'), set(), strict)
     lexical = os.path.abspath(path)
     try:
-        real = core.settle(lexical, walk.windows)
-    except core.Denied:
+        real = path_rules.settle(lexical, walk.windows)
+    except path_rules.Denied:
         return 'restricted'
     found: Level | None = None
     for candidate in dict.fromkeys((lexical, real)):
@@ -467,8 +468,8 @@ def _linked_level(entry: os.DirEntry[str], owned: bool, walk: _Walk) -> Level | 
     if not owned:
         return 'restricted'
     try:
-        level = _judge(core.settle(entry.path, walk.windows), walk)
-    except core.Denied:
+        level = _judge(path_rules.settle(entry.path, walk.windows), walk)
+    except path_rules.Denied:
         return 'restricted'
     return level or 'restricted' if walk.strict else level
 
@@ -489,8 +490,10 @@ CREDENTIAL_PARTS = ('key', 'token', 'secret', 'auth', 'pass', 'pwd', 'session', 
 DEFAULT_PORTS = {'http': 80, 'https': 443}
 REDACTED = '<redacted>'
 # `Name: value`: an RFC 9110 token, then a colon; `host:port` (1 to 5 digits, nothing else) is none (T5 round 2)
-HEADER_FORM = re.compile(r"([!#$%&'*+.^_`|~0-9A-Za-z-]+)\s*:(?![0-9]{1,5}\Z)")
+# unless Name is an exact CREDENTIAL_HEADERS name (`Authorization:123`)
+HEADER_FORM = re.compile(r"([!#$%&'*+.^_`|~0-9A-Za-z-]+)\s*:((?![0-9]{1,5}\Z))?")
 USER_INFO = re.compile(r'([A-Za-z][A-Za-z0-9+.-]*://)[^/?#\s]*@')  # to the authority's last `@`, as urlsplit reads it
+BARE_USER_INFO = re.compile(r'\A[^\s/@:]+:[^\s/@]*@(?=[^\s/@])')  # scheme-less `user:pw@host`: user info dropped
 MODEL_FILE_KEYS = ('baseUrl', 'api', 'headers')  # model-level keys lifted to the provider in the per-run file
 
 
@@ -547,13 +550,17 @@ def redacted_argv(argv: tuple[str, ...]) -> list[str]:
         else:
             shown.append(argument)
         hide_next = argument.startswith('-') and not equals and is_credential_header(argument.lstrip('-'))
-    return [USER_INFO.sub(r'\1', text) for text in shown]
+    return [BARE_USER_INFO.sub('', USER_INFO.sub(r'\1', text)) for text in shown]
 
 
 def _credential_header(argument: str) -> str | None:
     """`Name: <redacted>` when `argument` is shaped `Name: value` and Name is a credential header, else None."""
     shaped = HEADER_FORM.match(argument)
-    return f'{shaped.group(1)}: {REDACTED}' if shaped and is_credential_header(shaped.group(1)) else None
+    if shaped is None or not is_credential_header(shaped.group(1)):
+        return None
+    if shaped.group(2) is None and shaped.group(1).strip().casefold() not in CREDENTIAL_HEADERS:
+        return None  # host:port shaped, a name only partly credential-like (`auth.example.com:443`)
+    return f'{shaped.group(1)}: {REDACTED}'
 
 
 def _hidden(value: str) -> str:

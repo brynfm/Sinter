@@ -96,6 +96,22 @@ def test_a_larger_factor_scales_the_run_and_the_bound(clock):
     assert ratio >= growth.growth_bound(8), (single, scaled)  # x9.2 at 4 -> about x32 at 8
 
 
+def test_the_floor_doubling_stops_before_a_scaled_text_would_reach_the_cap(clock):
+    """Scale 1 at BASE costs 0.006 s: doubled once to 2000 characters; the next doubling's scaled text (16000) reaches
+    the cap 12000."""
+    single, scaled, ratio = growth.growth(shape, clock.judge(lambda n: 6e-6 * n, lambda call, n: 1.0), 4,
+                                          lambda: clock.now, lambda: clock.now, max_length=12000)
+    assert clock.lengths == [1000] * 3 + [2000] * 3 + [8000, 2000, 8000]
+    assert ratio == pytest.approx(4.0, rel=1e-6), (single, scaled)
+
+
+def test_a_scaled_text_at_or_over_the_cap_is_an_error_never_a_timing(clock):
+    with pytest.raises(ValueError, match='4000 characters.*cap 4000'):
+        growth.growth(shape, clock.judge(linear, lambda call, n: 1.0), 4, lambda: clock.now, lambda: clock.now,
+                      max_length=4000)
+    assert all(n < 4000 for n in clock.lengths), clock.lengths
+
+
 def test_the_default_clock_ignores_sleep():
     started = cpu_clock.thread_seconds()
     time.sleep(0.2)

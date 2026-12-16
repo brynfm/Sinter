@@ -64,6 +64,10 @@ Terms used on this page:
 7. `python "<sinter>/sinter.py" status` reads clean when the install is done. If it shows `recorded but missing here:
    settings:...` after step 5, a Claude Code command rewrote settings.json without one of Sinter's keys: run step 4
    again. A later `claude plugin` command can do the same, so check status after running one.
+8. Optional, Linux and macOS: after install, run `sessions.py store setup` in
+   your own terminal. It sets up the admin-protected store for privacy rules and destination trust, with one admin
+   prompt. `sessions.py check` reports the store's state. On Windows the store helper is not built yet, so
+   `store setup` only says so. Marks stay `restricted` meanwhile, and there is nothing to run.
 
 ### VS Code on one machine, Claude Code on another
 

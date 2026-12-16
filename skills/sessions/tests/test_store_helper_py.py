@@ -757,6 +757,25 @@ def test_py_sudoers_includes_followed(tmp_path, helper):
     assert helper.sudo_timestamp(VERSION, texts) == 'global'
 
 
+def test_py_sudoers_missing_includedir_and_vanished_entry_skipped(tmp_path, helper, monkeypatch):
+    """T8 R1 M1: sudo skips a missing #includedir folder and an entry gone between listing and reading (a dangling
+    symlink); the scan does the same, so neither turns the answer `unknown`."""
+    main, folder = tmp_path / 'sudoers', tmp_path / 'sudoers.d'
+    folder.mkdir()
+    (folder / 'one').write_text('Defaults:bob !tty_tickets\n', encoding='ascii')
+    (folder / 'dangling').write_text('', encoding='ascii')
+    main.write_text(f'Defaults env_reset\n#includedir {tmp_path / "gone"}\n@includedir {folder}\n', encoding='ascii')
+    real_stat = helper.os.stat
+
+    def stat(path, *args, **kwargs):
+        if Path(path).name == 'dangling':
+            raise FileNotFoundError(path)
+        return real_stat(path, *args, **kwargs)
+    monkeypatch.setattr(helper.os, 'stat', stat)
+    texts = helper.sudoers_texts(main)
+    assert texts is not None and len(texts) == 2 and 'bob' in texts[1]
+
+
 def test_py_sudoers_unread_include_unknown(tmp_path, helper):
     """T8 review M1: a sudoers file the scan cannot read or resolve may hold !tty_tickets: None -> `unknown`, never
     `tty`. A folder inside an included folder is skipped, as sudo skips it."""
@@ -765,7 +784,7 @@ def test_py_sudoers_unread_include_unknown(tmp_path, helper):
     main.write_bytes(f'Defaults env_reset\n#includedir {folder}\n'.encode('ascii'))
     assert helper.sudoers_texts(main) == [main.read_bytes().decode('ascii')]
     (tmp_path / 'sudoers.%h').write_text('Defaults env_reset\n', encoding='ascii')  # sudo reads sudoers.<host>
-    for line in ('#include missing', f'@includedir {tmp_path / "gone"}', '@include sudoers.%h'):
+    for line in ('#include missing', f'@includedir {tmp_path / "sudoers"}', '@include sudoers.%h'):  # a file: unlistable
         main.write_text(f'Defaults env_reset\n{line}\n', encoding='ascii')
         assert helper.sudoers_texts(main) is None, line
     assert helper.sudoers_texts(tmp_path / 'absent') is None

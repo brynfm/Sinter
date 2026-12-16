@@ -186,7 +186,9 @@ def adopt(ctx, record, item_id: str) -> list:
             target, label = ctx.sinter / 'settings' / 'shared.json', 'settings/shared.json'
             data = read_json(target, 'The shared settings')
             holder = data
-        owned_settings.write(holder, live_entry, unexpand(value, ctx.values))
+        held = owned_settings.read(holder, live_entry)  # its own lines keep their spelling (unexpand's keep)
+        keep = frozenset(line for line in held if isinstance(line, str)) if isinstance(held, list) else frozenset()
+        owned_settings.write(holder, live_entry, unexpand(value, ctx.values, keep))
         applying._save_json(target, data)
         record.settings[entry_id] = {'path': list(live_entry.path), 'hook': False, 'value': value}
         applying.write_bytes(planning.record_path(ctx.data), planning.record_json(record))

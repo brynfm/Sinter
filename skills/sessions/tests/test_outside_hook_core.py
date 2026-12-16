@@ -252,6 +252,18 @@ def test_lock_refused_when_its_folder_cannot_be_made(tmp_path):
     assert not core.lock(blocker / 'sessions' / 'x.json.lock')
 
 
+def test_locked_names_a_folder_failure_apart_from_busy(tmp_path):
+    """No lock folder is no contender: its own error, the cause named; still a LockBusy for callers catching that."""
+    blocker = tmp_path / 'file'
+    blocker.write_text('', encoding='utf-8')
+    ran = []
+    with pytest.raises(core.LockUnavailable) as raised:
+        with core.locked(blocker / 'sessions' / 'x.json.lock', 0.05):
+            ran.append(True)
+    assert ran == [] and 'lock folder not made' in str(raised.value)
+    assert issubclass(core.LockUnavailable, core.LockBusy)
+
+
 def test_locked_never_runs_its_body_without_the_lock(tmp_path):
     """T1b-M2: a lock another holder has -> LockBusy before the body; the holder's lock stays."""
     lock = tmp_path / 'x.json.lock'

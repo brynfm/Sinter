@@ -4,11 +4,15 @@ recorded `push-ok <sha>`. Part of sessions.py, one module per area (j203)."""
 
 from __future__ import annotations
 
+import json
 import subprocess
+import sys
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import Any
 
 import sessions_land_worktree as worktree
+from sessions_base import NO_WINDOW
 from sessions_land_state import NL, LandError, _text, main_tree, run_git
 from sessions_pi_land import PROTECTED_BRANCH, _folded, protected_paths
 from sessions_store import sanitize
@@ -34,9 +38,19 @@ NEEDS_OK = ('REFUSED: protected paths; the coordinator logs sessions.py decided 
             'push-main --protected-ok d<N>.')
 NO_OK = '--protected-ok {ok}: {why}. Nothing pushed.'
 OWNER_ONLY = "owner-only (the owner's typed yes before the OK): {paths}"
+# The full pass (decision 2026-12-15 testing overhaul): the testing record's full run on the exact sha pushed.
+NO_FULL_PASS = ('REFUSED: no passed full run on {sha}: run testing.py run --full on main, or push-main '
+                "--unproven-tests d<N> on the owner's recorded yes. Nothing pushed.")
+NO_PROOF = 'REFUSED: cannot check the full pass on {sha}: {why}. Nothing pushed.'
+NO_UNPROVEN_OK = '--unproven-tests {ok}: {why}. Nothing pushed.'
+UNPROVEN_TEXT = worktree.PUSH_OK_WORD + '{sha} unproven-tests'  # a push-ok line: only the coordinator logs it
+UNPROVEN = "tests: unproven (owner's yes)"
+STATUS_TIMEOUT_SECONDS = 60  # status --json reads the record only: seconds
+PASSED_EXITS = (0, 2)  # P5's rule; a passed full line records exit 0 today (the runner's exit is never recorded)
 
 
-def run_push_main(folder: Path, env: Mapping[str, str], ok: str | None, dry_run: bool) -> int:
+def run_push_main(folder: Path, env: Mapping[str, str], ok: str | None, dry_run: bool,
+                  unproven: str | None = None) -> int:
     """`push-main`: prints each step's result and one refusal at most; exit 0 pushed or nothing to push, 1 refused,
     2 protected paths with no OK or not the main tree."""
     try:
@@ -49,7 +63,9 @@ def run_push_main(folder: Path, env: Mapping[str, str], ok: str | None, dry_run:
         print(NL.join(_shown(line) for line in _text(_git(main, 'log', '--oneline', f'{base}..{sha}').stdout)
                       .split('\n')))
         covered = _covered(main, env, ok, base, sha)
-        done = f'{sha[:SHORT]} to origin/main' + (f', covered by {covered}.' if covered is not None else '.')
+        unproven_ok = _tests_checked(main, env, unproven, sha)
+        done = (f'{sha[:SHORT]} to origin/main' + (f', covered by {covered}' if covered is not None else '')
+                + (f'; {UNPROVEN}' if unproven_ok else '') + '.')
         if dry_run:
             print(f'Dry run: would push {done}')
             return 0
@@ -158,3 +174,65 @@ def _covered(main: Path, env: Mapping[str, str], ok: str | None, base: str, sha:
     if why is not None:
         raise LandError(1, NO_OK.format(ok=sanitize(ok), why=why))
     return ok
+
+
+def _tests_checked(main: Path, env: Mapping[str, str], unproven: str | None, sha: str) -> bool:
+    """True: the owner's recorded yes stands in for the full pass (`--unproven-tests d<N>`, the coordinator's
+    `push-ok <sha> unproven-tests`, checked as _covered checks its OK); False: the record holds a passed full run on
+    `sha`; else refused. The record is asked only without the flag."""
+    if unproven is not None:
+        why = worktree.ok_refusal(main, env, unproven, UNPROVEN_TEXT.format(sha=sha), own_refused=False)
+        if why is not None:
+            raise LandError(1, NO_UNPROVEN_OK.format(ok=sanitize(unproven), why=why))
+        return True
+    if not full_passed(_full_runs(main, env, sha).get(sha)):
+        raise LandError(1, NO_FULL_PASS.format(sha=sha[:SHORT]))
+    return False
+
+
+def full_passed(run: object) -> bool:
+    """A head's full line from status --json's full_by_head is a pass: passed, exit 0 or 2, a full_id (None: content
+    changed mid-run), at least one covered target, not `all skipped`. Anything else, a bool count included, is not.
+    sinterlib/full_pass.passed holds the same rule (tests/test_full_pass.py pins both)."""
+    if not isinstance(run, dict):
+        return False
+    code, covered = run.get('exit'), run.get('covered')
+    return (run.get('passed') is True and type(code) is int and code in PASSED_EXITS
+            and isinstance(run.get('full_id'), str) and type(covered) is int and covered > 0
+            and run.get('reason') != 'all skipped')
+
+
+def _full_runs(main: Path, env: Mapping[str, str], sha: str) -> Mapping[str, Any]:
+    """`testing.py status --json`'s full_by_head (each head's last full line), run in the main tree; refused when the
+    runner is missing, fails, hangs or prints no such object: the check could not prove the pass. Call-time import:
+    the runner lookup (never the repo's copy) loads only here."""
+    import sessions_land_run
+
+    def refused(why: str) -> LandError:
+        return LandError(1, NO_PROOF.format(sha=sha[:SHORT], why=why))
+    runner = sessions_land_run.runner_path(env)
+    if runner is None:
+        tried = ', '.join(map(str, sessions_land_run.runner_candidates(env)))
+        raise refused(f'testing.py not found (tried {_shown(tried)})')
+    command = 'testing.py status --json'
+    try:
+        ran = subprocess.run([sys.executable, str(runner), 'status', '--json'], cwd=main, env=dict(env),
+                             stdin=subprocess.DEVNULL, capture_output=True, timeout=STATUS_TIMEOUT_SECONDS,
+                             creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
+    except subprocess.TimeoutExpired:
+        raise refused(f'{command} did not answer in {STATUS_TIMEOUT_SECONDS} s') from None
+    except OSError as error:
+        raise refused(f'{command} could not start: {_shown(str(error))}') from None
+    if ran.returncode != 0:
+        said = [line for line in _text(ran.stderr).splitlines() if line.strip()]
+        raise refused(f'{command} exited {ran.returncode}' + (f': {_shown(said[-1])}' if said else ''))
+    try:
+        status = json.loads(ran.stdout.decode('utf-8', errors='replace'))
+    except (ValueError, RecursionError):  # RecursionError: nesting too deep to parse
+        status = None
+    if not isinstance(status, dict):
+        raise refused(f'{command} printed no JSON object')
+    runs = status.get('full_by_head')
+    if not isinstance(runs, dict):
+        raise refused(f'{command} holds no full_by_head (an older testing.py: install Sinter again)')
+    return runs

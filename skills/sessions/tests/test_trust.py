@@ -223,6 +223,14 @@ def test_host_port_argument_is_no_header():
         'proxy', 'keycloak:8080', '-H', 'X-Api-Key: <redacted>', '-H', 'X-Api-Key: <redacted>']
 
 
+def test_port_shaped_credential_header_and_schemeless_user_info_redacted():
+    """T5 round 2 M1: an exact credential header name keeps no digit-only value (`Authorization:123`); a scheme-less
+    `user:pw@host` loses its user info; a plain host:port stays."""
+    start = ('proxy', '-H', 'Authorization:123', 'user:pw@h.example:8080', 'keycloak:8080', 'git@h.example:repo')
+    assert json.loads(privacy.identity_json(BASE._replace(start=start)))['start'] == [
+        'proxy', '-H', 'Authorization: <redacted>', 'h.example:8080', 'keycloak:8080', 'git@h.example:repo']
+
+
 def test_header_form_credentials_redacted():
     """T5 review M2: a header-shaped argument (`-H 'Authorization: Bearer X'`, `--header=X-Api-Key: S`) keeps the
     header name, never a credential header's value; a URL (`http://...`: name `http`) and a routing header stay."""

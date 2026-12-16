@@ -197,7 +197,8 @@ def test_status_json_shape(tmp_path, repo, simple_map):
                          checked_line(0.5)])
     status = testing.rebuild_status(folder, config, tmp_path, NOW)
     assert json.loads((folder / 'status.json').read_text(encoding='utf-8')) == status
-    assert set(status) == {'version', 'root', 'updated', 'budget_minutes', 'last_full', 'checked', 'targets', 'flags'}
+    assert set(status) == {'version', 'root', 'updated', 'budget_minutes', 'last_full', 'full_by_head', 'checked',
+                           'targets', 'flags'}
     assert status['version'] == 1 and status['root'] == Path(os.path.abspath(tmp_path)).as_posix()
     assert status['updated'] == stamp(NOW) and status['budget_minutes'] == 5
     facts = {'head': '0' * 40, 'exit': 0, 'who': {'session': None, 'pid': None}}
@@ -211,6 +212,37 @@ def test_status_json_shape(tmp_path, repo, simple_map):
     assert set(status['flags']) == {'over_budget', 'slower', 'over_processes', 'more_processes', 'fell_back', 'fell_back_top', 'check_due', 'spikes'}
     no_config = testing.rebuild_status(folder, None, tmp_path, NOW)
     assert no_config['budget_minutes'] is None and list(no_config['targets']) == ['a']
+
+
+def test_full_by_head_holds_each_heads_last_full_run(tmp_path):
+    """push-main and install ask whether the sha they push or install passed the full tier: each head's last full
+    line, its time, passed, exit, full_id (None: content changed mid-run), covered (targets its covers_ids proves:
+    skipped ones left out) and reason (when set); a target line or a line with no head is not one."""
+    first, second, third = '1' * 40, '2' * 40, '4' * 40
+    covers = {'a': {'id': 'x', 'config': 'c'}, 'b': {'id': 'y', 'config': 'c'}}
+    lines = [{**run_line('full', 4), 'head': first}, {**run_line('full', 3, passed=False), 'head': first},
+             {**run_line('full', 2), 'head': second, 'reason': 'all skipped', 'full_id': 'f2', 'covers_ids': covers},
+             {**run_line('full', 1.8), 'head': third, 'full_id': 'f3', 'covers_ids': {}},
+             {**run_line('a', 1.5), 'head': '3' * 40}, {**run_line('full', 1), 'head': None}]
+    status = status_of(tmp_path, None, lines, 'by-head')
+    assert status['full_by_head'] == {
+        first: {'time': stamp(NOW - timedelta(days=3)), 'passed': False, 'exit': 1, 'full_id': None, 'covered': 0},
+        second: {'time': stamp(NOW - timedelta(days=2)), 'passed': True, 'exit': 0, 'full_id': 'f2', 'covered': 2,
+                 'reason': 'all skipped'},
+        third: {'time': stamp(NOW - timedelta(days=1.8)), 'passed': True, 'exit': 0, 'full_id': 'f3', 'covered': 0}}
+    assert status_of(tmp_path, None, [], 'none')['full_by_head'] == {}
+
+
+def test_a_whole_tier_reuse_line_neither_clears_over_budget_nor_shows_as_last_full(tmp_path, repo, simple_map):
+    """A whole-tier reuse line (nothing ran: 0 s) proves its head for push-main, never a run's time: OVER BUDGET and
+    last_full read the run that executed."""
+    config = budget_config(repo, simple_map)  # full budget 5 min
+    reused_head = '5' * 40
+    lines = [run_line('full', 2, seconds=600),
+             {**run_line('full', 1, seconds=0.0), 'head': reused_head, 'reused': ['a', 'b'], 'whole_reuse': True}]
+    status = status_of(tmp_path, config, lines, 'whole-reuse')
+    assert status['flags']['over_budget'] == ['full'] and status['last_full']['seconds'] == 600, status
+    assert status['full_by_head'][reused_head]['passed'] is True
 
 
 def test_checked_appends_a_line(repo, simple_map, monkeypatch):

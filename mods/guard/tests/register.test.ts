@@ -502,6 +502,26 @@ test('G12: a command naming a marked path, or writing privacy.json, is refused w
   expect(seen).toEqual(['cat data/report.xlsx'])
 })
 
+// The macOS case fold is wired from $.session.info(): a name in another case meets the mark there, never on Linux.
+const POSIX_LIST = { '/home/robin/.claude/sinter/guard-paths.json': JSON.stringify({ marked: ['/home/robin/proj/data/salary.xlsx'], writeProtected: [] }) }
+
+test('G12: on macOS a marked path written in another case is refused', async ($, on) => {
+  const { seen } = world(on, { linux: true, texts: POSIX_LIST })
+  on('session.info', () => ({ value: { platform: 'macos' } }))
+  const read = await $.tool.call({ tool: 'Bash', command: 'cat data/SALARY.xlsx' })
+  expect(read.deny).toContain('guard G12')
+  expect(seen).toEqual([])
+})
+
+test('G12: on Linux a marked path written in another case is another file', async ($, on) => {
+  const { seen } = world(on, { linux: true, texts: POSIX_LIST })
+  on('session.info', () => ({ value: { platform: 'linux' } }))
+  await $.tool.call({ tool: 'Bash', command: 'cat data/SALARY.xlsx' })
+  const exact = await $.tool.call({ tool: 'Bash', command: 'cat data/salary.xlsx' })
+  expect(exact.deny).toContain('guard G12')
+  expect(seen).toEqual(['cat data/SALARY.xlsx'])
+})
+
 // Review F4: the exempt sessions.py is the one under CLAUDE_CONFIG_DIR, not home's.
 test('G12: only the config folder\'s sessions.py privacy command is exempt', async ($, on) => {
   const { seen } = world(on, { env: CONFIG_ENV, texts: { [`${CONFIG}/sinter/guard-paths.json`]: GUARD_LIST } })

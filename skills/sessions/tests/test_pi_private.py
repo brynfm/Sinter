@@ -284,6 +284,17 @@ def test_s4_refuses_model_level_baseurl_off_loopback(tmp_path, deny_settings):
     refused('refused-local-only', gate_on, outside_file(tmp_path), 'qwen', ABSENT, deny_settings)
 
 
+def test_s4_query_or_fragment_only_difference_passes_path_refused(tmp_path, deny_settings):
+    """T3 M1: a model URL differing only by query or fragment is the same local endpoint; another path is not."""
+    record = local_setup()
+    for url in (record.base_url + '?trace=1', record.base_url + '#models'):
+        local_setup(record, {'baseUrl': record.base_url, 'models': [{'id': MODEL_ID, 'baseUrl': url}]})
+        assert gate_on(outside_file(tmp_path), 'qwen', ABSENT, deny_settings).trust == 'machine', url
+    other_path = record.base_url.rsplit('/', 1)[0] + '/other'
+    local_setup(record, {'baseUrl': record.base_url, 'models': [{'id': MODEL_ID, 'baseUrl': other_path}]})
+    refused('refused-local-only', gate_on, outside_file(tmp_path), 'qwen', ABSENT, deny_settings)
+
+
 def test_s4_pass_trust_is_machine(tmp_path, deny_settings):
     record = local_setup()
     local_setup(record, {'baseUrl': record.base_url, 'apiKey': '$KEY',

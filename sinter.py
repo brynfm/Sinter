@@ -72,6 +72,7 @@ from sinterlib import contribute  # noqa: E402
 from sinterlib import core_pieces  # noqa: E402
 from sinterlib import doctor  # noqa: E402
 from sinterlib import extensions  # noqa: E402
+from sinterlib import full_pass  # noqa: E402
 from sinterlib import guide  # noqa: E402
 from sinterlib import install_doc  # noqa: E402
 from sinterlib import machine_tokens  # noqa: E402
@@ -472,7 +473,9 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
                 failed = checked[-1] == statusing.CHECK_FAIL
                 if not failed and not args.skip_editor_extensions:  # a partial canary update never proves a full kit
                     checked[:0] = proven.prove(sinter_dir, canary, context.harness, dirty,
-                                               statusing.EXTENSIONS_FAILED in more)
+                                               statusing.EXTENSIONS_FAILED in more) + full_pass.lines(
+                        sinter_dir, env, canary, context.harness, dirty,
+                        statusing.EXTENSIONS_FAILED in more)  # a warning only: never refuses
                 lines += checked
         elif args.command == 'status':
             if not record.machine:

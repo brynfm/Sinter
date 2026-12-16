@@ -50,6 +50,8 @@ MARKER_HELD = ('The endpoint of {provider} answers, but its down marker {path} c
                'what holds it, then run again.')
 FINGERPRINT_UNWRITABLE = ("{provider}'s model fingerprint cannot be recorded ({detail}): the run is refused and its "
                           'server lease dropped. Close what holds the file, then run again.')
+FINGERPRINT_UNWRITABLE_UP = ("{provider}'s model fingerprint cannot be recorded ({detail}): the run is refused. "
+                             'Close what holds the file, then run again.')  # always-on: no lease to drop
 MODELS_CHANGED = 'The model list changed while this run started (pi local setup or pi models set): run again.'
 NOT_LEASED = ('Pi run {run} started, but its hold on the local model server of {provider} did not move to its runner '
               '({why}): asked the run to stop (pi status {run}).')
@@ -186,7 +188,10 @@ def _endpoint(env: Mapping[str, str], now: datetime, local: LocalProvider, lease
     status, body = _get(local.base_url.rstrip('/') + MODELS_ROUTE, key)
     if status == 200:
         _clear_marker(marker, local.name)
-        fingerprint.at_health(state_dir(env), local, key, served_ids(body), sessions_pi_server.HTTP_GET, now)
+        try:
+            fingerprint.at_health(state_dir(env), local, key, served_ids(body), sessions_pi_server.HTTP_GET, now)
+        except OSError as error:  # an unwritable record: a refusal, never a traceback
+            raise Refusal(FINGERPRINT_UNWRITABLE_UP.format(provider=local.name, detail=error)) from None
         return None
     mine, found = {'root': root_key(lease.root), 'job': lease.job}, _down_jobs(marker)
     if mine in found:

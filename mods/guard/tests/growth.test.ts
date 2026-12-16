@@ -77,3 +77,25 @@ describe('growth.ts (j509 FR-M9): CPU load on two measurements of linear code', 
     expect(clock.lengths.length).toBe(9)
   })
 })
+
+describe('growth.ts: a length cap keeps every timed text under it', () => {
+  test('the floor doubling stops before a scaled text would reach the cap', async () => {
+    // scale 1 at BASE costs 6 ms: doubled once to 2000 characters; the next one's scaled text (16000) reaches 12000
+    const clock = fakeClock()
+    const ratio = await growth(shape, clock.judge(n => 0.006 * n, steady), 4, clock.now, 12000)
+    expect(clock.lengths).toEqual([1000, 1000, 1000, 2000, 2000, 2000, 8000, 2000, 8000])
+    expect(Math.abs(ratio - 4)).toBeLessThan(1e-6)
+  })
+  test('a scaled text at or over the cap is an error, never a timing', async () => {
+    const clock = fakeClock()
+    let said = ''
+    try {
+      await growth(shape, clock.judge(linear, steady), 4, clock.now, 4000)
+    } catch (error) {
+      said = String(error)
+    }
+    expect(said).toContain('4000 characters')
+    expect(said).toContain('cap 4000')
+    expect(clock.lengths.every(n => n < 4000)).toBe(true)
+  })
+})

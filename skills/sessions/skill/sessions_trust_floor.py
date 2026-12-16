@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -58,14 +59,35 @@ NO_STORE = ('no trusted machine store: every mark counts restricted, so there is
             'administrator runs sessions.py store setup first')
 NO_STORE_LOWER = ('no trusted machine store: privacy.json alone holds the level; every mark counts restricted until '
                   'sessions.py store setup confirms it')
+KIT_OVER_STORE = ("store: the store's helper fails its check (honour or helper.sha256): this admin prompt also "
+                  "replaces it with this release's helper (its full text shown)")
+NO_STORE_UNTRUSTED = ('the machine store fails its honour check (untrusted): every mark counts restricted; '
+                      'sessions.py check says why')
 WORKTREE = ("a linked worktree (its .git is a file) borrows its main tree's floor, raise-only: confirm, lower or unmark "
             'in the main tree')
-REPOINT = "store: this project's floor is recorded at another folder; the admin prompt re-points it here"
+UNKNOWN_FLOOR_LEVEL = ('store: the floor holds this mark at a level the helper does not know (hand-edited), so it '
+                       'cannot take it out; run sessions.py privacy confirm on the same path first (it resets the '
+                       'floor to restricted), then unmark again; nothing changed')
+REPOINT = "store:this project's floor is recorded at another folder; the admin prompt re-points it here"
 MARKER_UNWRITTEN = ('store: applied, but the project marker could not be written in {name} ({why}): the floor holds at '
                     'this folder; moved, its marks count restricted until confirmed again')
 OUTCOME = {1: 'store: declined at the admin prompt; nothing changed',
            2: 'store: the helper refused the change (exit 2); nothing changed',
            3: 'store: the store changed since this was planned (exit 3); nothing changed, run again'}
+
+
+def helper_not_built() -> bool:
+    return trust_change.helper_not_built(KIT / trust_change.helper_name(PLATFORM), PLATFORM)
+
+
+def no_store_text(store: StoreView, lowering: bool) -> str:
+    """Why confirm or lower finds no store; never sends an untrusted store or a helper-less Windows to store setup."""
+    if getattr(store, 'reason', None) == 'untrusted':
+        return NO_STORE_UNTRUSTED
+    if helper_not_built():
+        held = 'privacy.json alone holds the level; ' if lowering else ''
+        return f'no trusted machine store: {held}{trust_change.HELPER_NOT_BUILT}'
+    return NO_STORE_LOWER if lowering else NO_STORE
 
 
 def _answer(question: str) -> str:
@@ -163,6 +185,17 @@ def _records(store: StoreView) -> list[store_reader.FloorRecord]:
     return store.floor_records() if isinstance(store, store_reader.TrustedStore) else []
 
 
+def _raw_marks(store: StoreView, project: str) -> dict[str, Level | None]:
+    """`project`'s floor marks as the helper compares `old` (T10 C1): an out-of-set level reads None (helper.py
+    `_known`), never the read side's fail-closed `restricted`, which the helper would call stale."""
+    files = store.files() if isinstance(store, store_reader.TrustedStore) else {}
+    for name, raw in files.items():
+        data = trust_change.shaped(name, raw) if name.startswith(store_reader.FLOOR_DIR + '/') else None
+        if data is not None and data.get('project') == project:
+            return {str(path): level if level in LEVELS else None for path, level in data['marks'].items()}
+    return {}
+
+
 def floor_changes(root: Path, store: StoreView, paths: Iterable[str], new: Level | None) -> list[Change]:
     """Floor changes setting each path to `new` (None = unmark) at `root`, plus a `floor-root` when the root is not
     yet pinned: a new record, or the project's record re-pointed here (old roots still holding it kept)."""
@@ -194,7 +227,7 @@ def floor_batch(root: Path, store: StoreView, targets: Mapping[str, Level | None
         changes.append({'kind': 'floor-root', 'project': project, 'old': list(record.roots) if record else None,
                         'new': [*kept, real]})
         pinned = real
-    held = dict(record.marks) if record else {}
+    held = _raw_marks(store, project) if record else {}
     for path, new in targets.items():
         stored = next((pattern for pattern in held if _folded(pattern) == _folded(path)), path)
         if held.get(stored) != new:
@@ -226,11 +259,12 @@ def offer_unconfirmed(roots: Iterable[Path], store: StoreView | None = None, ski
 
 
 def merged(changes: Iterable[Change]) -> list[Change]:
-    """One floor change per (project, path), the first kept (a verb and its offer both add one). One `floor-root` per
+    """One floor change per (project, path), the first kept (a verb and its offer both add one), at the highest level
+    any names (two clones of one project; an unmark stays an unmark). One `floor-root` per
     project: a later root of it (a second clone) folds into the first's `new` (T10 review I1: every root the batch
     confirms marks at is pinned). Other kinds pass as they are. Two projects' `floor-root` pinning one folder:
     refused, nothing launched (T9 review I1: later verbs would edit one record only)."""
-    seen: set[tuple[str, str]] = set()
+    seen: dict[tuple[str, str], Change] = {}
     pins: dict[str, Change] = {}
     kept: list[Change] = []
     for change in changes:
@@ -245,9 +279,14 @@ def merged(changes: Iterable[Change]) -> list[Change]:
             first['new'] += [text for text in change['new'] if _key(text) not in held]
             continue
         if change['kind'] == 'floor':
-            if (change['project'], change['path']) in seen:
+            earlier = seen.get((change['project'], change['path']))
+            if earlier is None:
+                change = seen[(change['project'], change['path'])] = {**change}
+            else:  # two clones of one project: the higher level holds both; an unmark (None) stays as sent
+                if earlier['new'] is not None and change['new'] is not None and \
+                        level_rank(change['new']) > level_rank(earlier['new']):
+                    earlier['new'] = change['new']
                 continue
-            seen.add((change['project'], change['path']))
         kept.append(change)
     pinned: dict[str, str] = {}
     for pin in pins.values():
@@ -256,13 +295,39 @@ def merged(changes: Iterable[Change]) -> list[Change]:
     return kept
 
 
+def helper_update(release: str, store_root: Path) -> Change:
+    """A `helper-update` to the kit helper at the release hash (refused otherwise); old = the store helper's sha256
+    (null: none)."""
+    name = trust_change.helper_name(PLATFORM)
+    kit, held = KIT / name, store_root / name
+    try:
+        data = kit.read_bytes()
+        text = data.decode('utf-8')
+    except (OSError, UnicodeDecodeError) as error:
+        raise Refusal(f'store: kit helper {kit} unreadable ({type(error).__name__})') from None
+    if hashlib.sha256(data).hexdigest() != release:
+        raise Refusal(f'store: kit helper {kit}: sha256 is not the recorded release hash; install the release')
+    try:
+        old = hashlib.sha256(held.read_bytes()).hexdigest() if privacy.is_present(held) else None
+    except OSError as error:
+        raise Refusal(f'store: {held} unreadable ({type(error).__name__})') from None
+    return {'kind': 'helper-update', 'oldSha256': old, 'newSha256': release, 'text': text}
+
+
 def run_batch(changes: list[Change], env: Mapping[str, str]) -> bool:
-    """One admin prompt for `changes` (R19 helper choice); True once the helper applied them, else says why."""
+    """One admin prompt for `changes` (R19 helper choice); True once the helper applied them, else says why. The kit
+    chosen over a held store helper that fails its check: a kit helper applies a batch only with a helper-update to
+    itself, so every verb's batch carries one (T6 note)."""
     state = core.state_dir(config_root(env))
     release = trust_change.recorded_helper_hash(state / 'installed.json', PLATFORM)
+    name = trust_change.helper_name(PLATFORM)
     try:
-        choice = trust_change.choose_helper(privacy.STORE_ROOT_OF(PLATFORM), KIT / trust_change.helper_name(PLATFORM),
-                                            release, PLATFORM)
+        root = privacy.STORE_ROOT_OF(PLATFORM)
+        choice = trust_change.choose_helper(root, KIT / name, release, PLATFORM)
+        if (choice[0] == 'kit' and release is not None and privacy.is_present(root / name)
+                and not any(change['kind'] == 'helper-update' for change in changes)):
+            print(KIT_OVER_STORE)
+            changes = [helper_update(release, root), *changes]
         path, sha = trust_change.write_change_file(changes, state / CHANGE_FOLDER)
     except ValueError as error:
         raise Refusal(f'store: {error}') from None
@@ -329,7 +394,7 @@ def _write(path: Path, text: str) -> None:
         raise Refusal(f'{path.name}: {CHANGED}')
 
 
-def _floor_level(top: Path, store: StoreView, pattern: str) -> str | None:
+def _floor_level(top: Path, store: StoreView, pattern: str) -> Level | None:
     """The level the floor pinned at `top` holds for `pattern`; None: no trusted store, or not held."""
     pinned = store.floor_for_root(Path(top)) if store.trusted else None
     return next((level for held, level in (pinned.marks if pinned else {}).items()
@@ -381,7 +446,7 @@ def run_privacy_floor(root: Path, env: Mapping[str, str], now: datetime, args: a
     verb = args.privacy_verb
     if verb == 'guard-paths':
         try:
-            write_guard_paths(env, here())
+            write_guard_paths(env)  # known_roots holds this repo
         except OSError as error:
             raise Refusal(f'guard paths: not written ({type(error).__name__})') from None
         print('guard paths: written')
@@ -394,13 +459,16 @@ def run_privacy_floor(root: Path, env: Mapping[str, str], now: datetime, args: a
     minted: dict[str, str] = {}
     if verb == 'confirm':
         if not store.trusted:
-            raise Refusal(NO_STORE)
+            raise Refusal(no_store_text(store, lowering=False))
         named = [stored_pattern(top, target) for target in args.paths]
         try:
             targets = named or unconfirmed(top, store)
         except ConfigUnreadable as why:
             raise Refusal(f'{CONFIG} cannot be read ({why})') from None
-        batch = floor_batch(top, store, {pattern: levels[pattern] for pattern in targets}, minted)
+        # confirm never lowers a floor: max(file, floor); only `lower` brings one down
+        raised = {pattern: max(levels[pattern], _floor_level(top, store, pattern) or levels[pattern], key=level_rank)
+                  for pattern in targets}
+        batch = floor_batch(top, store, raised, minted)
         batch += offer_unconfirmed([top], store, skip=targets, minted=minted) if named else []
         if not batch:
             print('privacy confirm: nothing to confirm (every mark is in the floor at its level)')
@@ -414,7 +482,7 @@ def run_privacy_floor(root: Path, env: Mapping[str, str], now: datetime, args: a
                       f'PATH --level L --apply')
     if not store.trusted:
         _set_level(top, pattern, args.level, floored=False)
-        print(NO_STORE_LOWER)
+        print(no_store_text(store, lowering=True))
         refresh_guard_paths(env, [top])
         return 0
     batch = floor_batch(top, store, {pattern: args.level}, minted)
@@ -460,6 +528,8 @@ def unmark_floor(top: Path, env: Mapping[str, str], pattern: str) -> bool:
         return True
     minted: dict[str, str] = {}
     batch = floor_batch(top, store, {pattern: None}, minted)
+    if not any(change['kind'] == 'floor' for change in batch):  # held at an out-of-set level: old null, new null
+        raise Refusal(UNKNOWN_FLOOR_LEVEL)
     batch += offer_unconfirmed([top], store, skip=[pattern], minted=minted)
     return _finish(top, env, batch) != 1  # applied (a marker unwritten too): privacy.json follows the store
 
@@ -507,10 +577,11 @@ def listed_roots(path: Path) -> list[Path]:
 
 
 def write_guard_paths(env: Mapping[str, str], roots: Iterable[Path] = ()) -> Path:
-    """The guard's list rewritten (temp + replace); raises OSError when it cannot be."""
+    """The guard's list rewritten (temp + replace); raises OSError when it cannot be. Projects: `roots` plus every one
+    setup knows (security review F2: a list a file tool emptied is rebuilt, not only re-read)."""
     path = guard_paths_file(env)
     store = privacy.current_store(PLATFORM)
-    found = [*roots, *listed_roots(path), *(Path(text) for record in _records(store) for text in record.roots)]
+    found = [*roots, *known_roots(env, store)]
     projects: dict[str, Path] = {}
     for root in found:
         for form in (os.path.abspath(root), os.path.realpath(root)):

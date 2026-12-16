@@ -327,6 +327,14 @@ def test_unreadable_folder_is_restricted(tmp_path, monkeypatch):
     assert reader.read_level('pi-a') == 'restricted' and reader.max_level_with_prefix('ag-') == 'restricted'
 
 
+def test_folder_under_a_file_is_restricted(tmp_path, monkeypatch):
+    """Q4: a high-water folder whose parent is a file (Windows reports path-not-found) is no missing folder."""
+    blocker = tmp_path / 'a-file'
+    blocker.write_bytes(b'')
+    monkeypatch.setattr(reader, 'ROOT', blocker / 'high-water')
+    assert reader.read_level('pi-a') == 'restricted' and reader.max_level_with_prefix('ag-') == 'restricted'
+
+
 def test_read_level_lists_no_folder(monkeypatch):
     """M3: read_level looks the id's record and marker up by name: no folder listed, so its cost stays flat however
     many ids were ever raised. A folder whose lookup is denied still reads `restricted` (Q4)."""

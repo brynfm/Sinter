@@ -235,6 +235,24 @@ def test_lower_without_helper_refused(monkeypatch, tmp_path, capsys):
     assert levels(repo) == [('/data/', 'restricted')]
 
 
+def test_no_store_texts_name_their_cause(monkeypatch, tmp_path, capsys):
+    """No helper.ps1 in the kit: confirm and lower say the Windows helper is not built yet; an untrusted store points
+    at check. Neither sends the person to store setup (it cannot help there)."""
+    repo = new_repo(Path.cwd())
+    (repo / 'secret-plans').mkdir()
+    assert run(capsys, 'mark', 'secret-plans', '--apply')[0] == 0
+    monkeypatch.setattr(floor, 'KIT', tmp_path / 'kit')
+    code, said = run(capsys, 'confirm')
+    assert code == 2 and 'Windows store helper is not built yet' in said and 'store setup' not in said, said
+    code, said = run(capsys, 'lower', 'secret-plans', '--level', 'own')
+    assert code == 0 and 'not built yet' in said and 'store setup' not in said, said
+    (tmp_path / 'kit').mkdir()
+    (tmp_path / 'kit' / 'helper.ps1').write_text('kit helper\n', encoding='utf-8')
+    monkeypatch.setattr(privacy, 'current_store', lambda platform: privacy.NoTrustedStore('untrusted'))
+    code, said = run(capsys, 'confirm')
+    assert code == 2 and 'honour check' in said and 'store setup' not in said, said
+
+
 def test_lower_and_unmark_without_store_in_terminal(monkeypatch, tmp_path, capsys):
     """Spec D2: no store -> lower and unmark write privacy.json in the owner's terminal, no admin prompt (the conftest
     refuses ELEVATE); nothing printed names the mark (D20, review M2)."""
@@ -266,6 +284,46 @@ def test_lower_brings_a_floor_above_the_file_down(monkeypatch, tmp_path, capsys)
     assert batches == [[{'kind': 'floor', 'project': PROJECT, 'root': real, 'path': '/data/', 'old': 'personal',
                          'new': 'own'}]]
     assert levels(repo) == [('/data/', 'own')] and '/data/' not in said  # D20 (review M2)
+
+
+def test_floor_change_old_reads_as_the_helper_does(monkeypatch, tmp_path, capsys):
+    """T10 C1: an out-of-set level in the floor file is `old` null, as helper.py reads it (`_known`); the read side's
+    fail-closed `restricted` made every lower or unmark of it exit 3 stale."""
+    repo = new_repo(Path.cwd())
+    config(repo, [('/data/', 'restricted')])
+    real = os.path.realpath(repo)
+    machine_store(monkeypatch, tmp_path, floors=[(PROJECT, [Path(real)], {'/data/': 'Own'})])
+    git_history(monkeypatch)
+    batches = helper(monkeypatch)
+    code, said = run(capsys, 'lower', '/data/', '--level', 'personal')
+    assert code == 0, said
+    assert batches == [[{'kind': 'floor', 'project': PROJECT, 'root': real, 'path': '/data/', 'old': None,
+                         'new': 'personal'}]]
+
+
+def test_confirm_path_never_lowers_a_floor(monkeypatch, tmp_path, capsys):
+    """T9 F1 ruling: `confirm PATH` keeps max(file, floor); only `lower` brings a floor down (ELEVATE refused)."""
+    repo = new_repo(Path.cwd())
+    config(repo, [('/data/', 'own')])
+    machine_store(monkeypatch, tmp_path, floors=[(PROJECT, [Path(os.path.realpath(repo))], {'/data/': 'personal'})])
+    git_history(monkeypatch)
+    code, said = run(capsys, 'confirm', '/data/')
+    assert code == 0 and 'nothing to confirm' in said, said
+
+
+def test_confirm_sends_an_out_of_set_floor_level_as_restricted(monkeypatch, tmp_path, capsys):
+    """A hand-edited floor level (`Restricted`) reads restricted; confirm sends that valid level, never the raw text the
+    helper refuses (exit 2)."""
+    repo = new_repo(Path.cwd())
+    config(repo, [('/data/', 'personal')])
+    real = os.path.realpath(repo)
+    machine_store(monkeypatch, tmp_path, floors=[(PROJECT, [Path(real)], {'/data/': 'Restricted'})])
+    git_history(monkeypatch)
+    batches = helper(monkeypatch)
+    code, said = run(capsys, 'confirm', '/data/')
+    assert code == 0, said
+    assert batches == [[{'kind': 'floor', 'project': PROJECT, 'root': real, 'path': '/data/', 'old': None,
+                         'new': 'restricted'}]]
 
 
 def test_confirm_with_nothing_to_pin_launches_nothing(monkeypatch, tmp_path, capsys):
@@ -367,6 +425,24 @@ def test_unmark_through_the_helper(monkeypatch, tmp_path, capsys):
     assert applied == [[unmarking]] and privacy.marks_at(repo) == []
 
 
+def test_unmark_of_an_out_of_set_floor_level_says_confirm_first(monkeypatch, tmp_path, capsys):
+    """A hand-edited floor level the helper cannot take out (old and new both null is invalid): refused with the way
+    through (confirm resets it to restricted), privacy.json untouched, the path never named (D20)."""
+    repo = new_repo(Path.cwd())
+    (repo / 'data').mkdir()
+    assert run(capsys, 'mark', 'data', '--apply')[0] == 0
+    real = os.path.realpath(repo)
+    machine_store(monkeypatch, tmp_path, floors=[(PROJECT, [Path(real)], {'/data/': 'Restricted'})])
+    git_history(monkeypatch)
+    batches = helper(monkeypatch)
+    code, said = run(capsys, 'unmark', 'data', '--apply')
+    assert code == 2 and 'privacy confirm' in said and '/data/' not in said, said
+    assert batches == [] and levels(repo) == [('/data/', 'restricted')]
+    code, said = run(capsys, 'confirm', 'data')
+    assert code == 0 and batches == [[{'kind': 'floor', 'project': PROJECT, 'root': real, 'path': '/data/',
+                                       'old': None, 'new': 'restricted'}]], said
+
+
 def test_linked_worktree_takes_no_floor_change(monkeypatch, tmp_path):
     """Review M8 (deviation 5): a linked worktree (`.git` file) refuses floor changes and is offered nothing."""
     worktree = config(tmp_path / 'worktree', [('/data/', 'own')])
@@ -417,6 +493,20 @@ def test_repoint_keeps_a_second_clone(monkeypatch, tmp_path, capsys):
     real = os.path.realpath(repo)
     assert batches == [[{'kind': 'floor-root', 'project': PROJECT, 'old': [str(clone), str(gone)],
                          'new': [str(clone), real]}]]
+
+
+def test_wiped_guard_list_rebuilt_from_known_roots(tmp_path):
+    """Security review F2: a list emptied by a file tool is rebuilt from every project setup knows (this repo), not
+    only from the wiped file, whichever project's mark triggers the rewrite."""
+    repo = config(new_repo(Path.cwd()), [('/data/', 'own')])
+    other = config(tmp_path / 'other', [('/notes/', 'own')])
+    env = {'CLAUDE_CONFIG_DIR': str(tmp_path / 'config-root')}
+    path = floor.write_guard_paths(env, [repo])
+    path.write_text('{"marked": [], "writeProtected": []}', encoding='utf-8')
+    floor.write_guard_paths(env, [other])
+    data = json.loads(path.read_text(encoding='utf-8'))
+    assert f'{repo.as_posix()}/data' in data['marked']
+    assert f'{repo.as_posix()}/.claude/privacy.json' in data['writeProtected']
 
 
 def test_handoffs_protected_in_the_state_folder(tmp_path):
@@ -522,6 +612,19 @@ def test_one_minted_id_per_batch(monkeypatch, tmp_path, capsys):
     assert len(pins) == 1 and {change['project'] for change in batches[0]} == {pins[0]['project']}
     assert sorted(change['path'] for change in batches[0] if change['kind'] == 'floor') == ['/data/', '/notes/']
     assert (repo / floor.MARKER).read_text(encoding='utf-8').strip() == pins[0]['project']
+
+
+def test_two_clones_marking_one_pattern_take_the_higher_level():
+    """T10 F1: two clones of one project offer one pattern at two levels: the floor takes the higher (whichever comes
+    first), so neither clone's mark is left unconfirmed; an unmark (new null) is kept as sent, never raised."""
+    project = 'marker:' + 'a' * 32
+
+    def change(root, new):
+        return {'kind': 'floor', 'project': project, 'root': root, 'path': '/data/', 'old': None, 'new': new}
+    for first, second in (('own', 'restricted'), ('restricted', 'own')):
+        kept = floor.merged([change('/one', first), change('/two', second)])
+        assert [item['new'] for item in kept] == ['restricted'], (first, second)
+    assert [item['new'] for item in floor.merged([change('/one', None), change('/two', 'personal')])] == [None]
 
 
 def test_two_projects_pinning_one_root_refused(tmp_path):

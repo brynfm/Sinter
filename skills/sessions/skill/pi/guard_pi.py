@@ -3,7 +3,8 @@
 Called by sinter-guard.ts on every tool call: `python -I guard_pi.py --clone C --brief B [--private F]`,
 `{toolName, input}` JSON on stdin; prints `{"block": true, "reason": R}` or `{"block": false, "path": P}`. Standalone
 stdlib: runs under the run's python from the guard config, imports nothing of sessions_*; the path resolver is
-outside_hook_core's (Pi plan T7), found beside this folder or one above it (`python -I` puts neither on sys.path).
+outside_hook_paths (Pi plan T7; it imports outside_hook_core), each found beside this folder or one above it
+(`python -I` puts neither on sys.path).
 Private run (j277 spec S6, `--private` = runs/<run>.private.json): roots = the run folder (read, write) + the real
 private path (read-only, each call judged by outside_hook_privacy.level_of against the run's trust); the rest of the
 private folder (sibling runs, the agent dir: P11) refused. Pi's own writes (agent dir) are no tool calls: never seen here.
@@ -31,7 +32,7 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 for _folder in (_HERE, os.path.dirname(_HERE)):  # Pi install: the core beside; repo and Claude install: one above pi/
     if _folder not in sys.path:
         sys.path.append(_folder)  # after the standard library: a planted json.py never wins
-import outside_hook_core as core  # noqa: E402
+import outside_hook_paths as path_rules  # noqa: E402
 
 TOOLS: dict[str, frozenset[str]] = {  # spec D5 key allowlist; any other key -> deny
     'read': frozenset({'path', 'offset', 'limit'}),
@@ -68,12 +69,12 @@ class PrivateRun(NamedTuple):
     trust: Trust  # anything outside outside_hook_privacy.TRUSTS refused
 
 
-Denied = core.Denied  # a judged refusal; its text goes back to the worker
-_bad_character = core.bad_character
-_check_drive_names = core.check_drive_names
-_settle = core.settle
-_strip_verbatim = core.strip_verbatim
-_fold = core.fold
+Denied = path_rules.Denied  # a judged refusal; its text goes back to the worker
+_bad_character = path_rules.bad_character
+_check_drive_names = path_rules.check_drive_names
+_settle = path_rules.settle
+_strip_verbatim = path_rules.strip_verbatim
+_fold = path_rules.fold
 
 
 def judge(payload: dict, clone: str, brief: str, platform: str = sys.platform, private: PrivateRun | None = None,
@@ -142,7 +143,7 @@ def _private_path(payload: Any, clone: str, brief: str, platform: str, private: 
 def _under(path: str, root: str, fold_case: bool) -> list[str] | None:
     """Names of `path` below `root` ([] = root itself), None when outside: as text, case-folded on folding volumes,
     else by identity of an existing ancestor (another case or Unicode form of the same folder: review C1)."""
-    names = core.names_below(path, root, fold_case)
+    names = path_rules.names_below(path, root, fold_case)
     if names is not None:
         return names
     root_id, head, tail = _identity(root), path, list[str]()
@@ -166,7 +167,7 @@ def _identity(path: str) -> tuple[int, int] | None:
 
 
 def _privacy() -> ModuleType:
-    """outside_hook_privacy, found as the core is; loaded for a private run only (a clone run never needs it)."""
+    """outside_hook_privacy, found as the path rules are; loaded for a private run only (a clone run never needs it)."""
     import outside_hook_privacy
     return outside_hook_privacy
 
@@ -316,7 +317,7 @@ def _check_drive(joined: str, roots: tuple[str, ...], windows: bool) -> None:
 
 def _names_inside(resolved: str, root: str, windows: bool) -> list[str]:
     """Names below the clone root ([] = the root itself); outside -> deny."""
-    names = core.names_below(resolved, root, windows)
+    names = path_rules.names_below(resolved, root, windows)
     if names is None:
         raise Denied('path is outside the clone')
     return names
@@ -324,9 +325,9 @@ def _names_inside(resolved: str, root: str, windows: bool) -> list[str]:
 
 def _check_name(name: str, windows: bool) -> None:
     """No .git or .pi below the clone, by any alias; every platform (macOS folds case too)."""
-    if core.protected_component(name, HIDDEN_NAMES, HIDDEN_SHORT_STEMS):
+    if path_rules.protected_component(name, HIDDEN_NAMES, HIDDEN_SHORT_STEMS):
         raise Denied(f'{name!r}: .git and .pi are off limits')
-    if windows and core.is_device_name(name):
+    if windows and path_rules.is_device_name(name):
         raise Denied(f'{name!r} is a Windows device name')
 
 

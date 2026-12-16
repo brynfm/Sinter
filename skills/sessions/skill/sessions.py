@@ -41,7 +41,7 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py batch <plan.md>                       prove a plan's `Batch:` mark (tasks run at once), print the steps (j207)
     sessions.py land --open <plan.md> <n> | land --agents <plan.md> <n> <task id>=<agent id> ...  a batch's lanes (j208)
     sessions.py land <plan.md> <task id> [--tests on|off]  one lane on main: rebase, tests only when --tests on, merge
-    sessions.py push-main [--protected-ok d<N>] [--dry-run]  the coordinator: main to origin, fast-forward only (j554)
+    sessions.py push-main [--protected-ok d<N>] [--unproven-tests d<N>] [--dry-run]  the coordinator: main to origin, on a full pass (j554)
     sessions.py merge --suggest                       merge candidates for the coordinator: busy pairs, idle sessions
     sessions.py land (--accept | --snapshot | --close [--given-up <task id>]...) <plan.md> <n> | land --status
     sessions.py roadmap                               the project's roadmap page, a static file; prints its path
@@ -590,7 +590,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'land':
         return run_land(Path.cwd(), args, env, now)
     if args.command == 'push-main':
-        return sessions_push_main.run_push_main(Path.cwd(), env, args.protected_ok, args.dry_run)
+        return sessions_push_main.run_push_main(Path.cwd(), env, args.protected_ok, args.dry_run, args.unproven_tests)
     if args.command == 'project':
         return run_project(root, env, now, args.words, args.name, args.due, args.why, args.start, args.lead,
                            args.anyway, docs=args.docs, note=args.note, as_json=args.json, rank=args.rank)

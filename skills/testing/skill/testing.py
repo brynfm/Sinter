@@ -50,7 +50,7 @@ import testing_budget
 import testing_job
 import testing_turn
 from testing_peak import wait_with_peak
-from testing_records import (LOAD_CPU_PERCENT, SLOWER_HISTORY, STATUS_FILE, _append_lines, _flag_texts, _number,
+from testing_records import (LOAD_CPU_PERCENT, SLOWER_HISTORY, STATUS_FILE, _append_lines, _cover, _flag_texts, _number,
                              _remove_old_files, _reuse_text, _seconds_text, _spike_text, _status_from, _status_lines,
                              _who, full_reuse, now_utc, pass_time, read_records, rebuild_status, stamp, target_reuse)
 
@@ -1865,7 +1865,9 @@ def _record_lines(config: Config, root: Path, plan: RunPlan, to_run: Sequence[st
     """A line per executed target, and a full line when the full tier executed a command. An id whose content
     changed while the tests ran (another session's edit) is recorded as None: that run is never reused."""
     executed = [outcomes[u] for u in to_run if outcomes[u].word in ('PASS', 'FAIL')]
-    if not executed and not (tier_line and plan.full and plan.partial_reuse):
+    whole = next(iter(plan.reused.values())) if tier_line and plan.full and not plan.partial_reuse \
+        and not to_run and plan.reused else None  # the passed full line a --full run reused whole
+    if not executed and not (tier_line and plan.full and plan.partial_reuse) and whole is None:
         return []
     fid, tids = None, dict.fromkeys(plan.target_ids)
     if plan.entries is not None:
@@ -1891,6 +1893,14 @@ def _record_lines(config: Config, root: Path, plan: RunPlan, to_run: Sequence[st
                 **({} if outcome.processes is None else {'processes': outcome.processes}),
                 **({} if outcome.workers is None else {'workers': outcome.workers})}
 
+    if whole is not None:  # push-main asks for a full line on its exact sha: a reuse on another head records one
+        if whole.get('head') == head:
+            return []
+        covers = {name: {**entry, 'time': pass_time(whole, name)} for name in (whole.get('covers_ids') or {})
+                  if (entry := _cover(whole, name)) is not None}  # the executed pass's time: the age cap stays
+        reused = line('full', config.full.command or (), config.hashes['full'], None, covers,
+                      Outcome('full', 'PASS', 0, 0.0, now_utc(), test_seconds=0.0), True)
+        return [{**reused, 'reused': sorted(plan.reused), 'whole_reuse': True}]  # times nothing: status skips it
     lines = [line(o.name, config.target(o.name).command, config.hashes[o.name], tids.get(o.name), None, o,
                   o.word == 'PASS') for o in executed if o.name != 'full']
     if plan.full and tier_line:

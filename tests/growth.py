@@ -46,16 +46,25 @@ def _fastest(text, judge, rounds, clock, wall):
     return best
 
 
-def growth(shape, judge, factor=4, clock=cpu_clock.thread_seconds, wall=time.perf_counter):
+def growth(shape, judge, factor=4, clock=cpu_clock.thread_seconds, wall=time.perf_counter, max_length=None):
     """time(scale factor) / time(scale 1) for one shape: (single, scaled, ratio). At or over growth_bound(factor),
     both scales measured again at the same size, up to RETRIES times, each one's fastest time kept, then one ratio:
     noise only adds time, so the lower of two ratios would favour a slow scale-1 time (parallel load hit x6.26 on linear
     code); quadratic code stays over the bound on every retry. Order per measurement: scaled, scale 1, scaled, so a
-    change in the machine's speed falls on both. clock, wall: seconds, injected by tests/test_growth.py."""
-    clock()  # the first call calibrates (cpu_clock): never inside a timed round
+    change in the machine's speed falls on both. clock, wall: seconds, injected by tests/test_growth.py. max_length:
+    every timed text stays under it (a guard's unread-refusal line: a text over it times the refusal, not the
+    judgement); the floor doubling stops below it, a scaled text at or over it at BASE raises."""
     size = BASE
+    scaled_length = len(shape(factor * size))
+    if max_length is not None and scaled_length >= max_length:
+        raise ValueError(f'growth: scaled text {scaled_length} characters, at or over the cap {max_length}: '
+                         'shrink the shape')
+
+    def under_cap(next_size):
+        return max_length is None or len(shape(factor * next_size)) < max_length
+    clock()  # the first call calibrates (cpu_clock): never inside a timed round
     single = _fastest(shape(size), judge, 3, clock, wall)
-    while single < FLOOR_SECONDS and size < 1:
+    while single < FLOOR_SECONDS and size < 1 and under_cap(size * 2):
         size *= 2
         single = _fastest(shape(size), judge, 3, clock, wall)
     small, big = shape(size), shape(factor * size)

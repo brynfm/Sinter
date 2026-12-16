@@ -125,7 +125,7 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('batch',): {'plan': FREE, 'task': HANDLE, 'range': HANDLE, 'repo': FREE},
     ('land',): {'plan': FREE, 'item': HANDLE, 'pairs': FREE, 'given_up': HANDLE, 'branch': FREE, 'commit': SHA,
                 'ok': _shape(r'd[0-9]{1,9}'), 'tests': CHOICE},
-    ('push-main',): {'protected_ok': _shape(r'd[0-9]{1,9}')},  # the coordinator's decided id (j554)
+    ('push-main',): {'protected_ok': _shape(r'd[0-9]{1,9}'), 'unproven_tests': _shape(r'd[0-9]{1,9}')},  # decided ids
     ('project',): {'words': FREE, 'name': FREE, 'due': STAMP, 'why': FREE, 'start': STAMP, 'lead': HANDLE,
                    'docs': FREE, 'note': FREE, 'rank': NUMBER},
     ('jobs',): {'since': STAMP}, ('gates',): {'patterns': FREE},

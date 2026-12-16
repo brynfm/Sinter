@@ -26,6 +26,13 @@ def coordinated(monkeypatch):
     monkeypatch.setattr(worktree, 'coordinator_here', lambda held: True)  # the pusher is the coordinator
 
 
+@pytest.fixture(autouse=True)
+def full_pass(monkeypatch):
+    """Every sha asked holds a passed full run: the record check has its own tests (test_push_main_full_pass)."""
+    monkeypatch.setattr(push_main, '_full_runs', lambda main, env, sha: {sha: {'passed': True, 'exit': 0,
+                                                                          'full_id': 'f', 'covered': 1}})
+
+
 @pytest.fixture
 def origin(repo, tmp_path):
     """A bare origin under tmp_path holding main as the repo has it now."""

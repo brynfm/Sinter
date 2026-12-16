@@ -57,6 +57,20 @@ def test_guard_list_deny_follows_a_moved_config_folder(tmp_path):
     assert not expected.startswith('Edit(~')
 
 
+def test_adopt_keeps_a_lists_literal_config_denies(tmp_path):
+    """Default install: {claude_rule} = ~/.claude, so the literal ~/.claude lines expand alike; adopt keeps the
+    list's own spelling, never rewrites them into {claude_rule} forms (final review M1)."""
+    world = World(tmp_path)
+    deny = [*COMMON[:2], GUARD_LIST]
+    world.machine({'system': 'windows', 'root': '{home}/dev', 'python': 'python', 'skills': [], 'third_party': [],
+                   'rules': ['one'], 'settings': {'permissions': {'deny': deny}}})
+    assert world.run('install', '--machine', 'home', '--apply')[0] == 0
+    code, out = world.run('adopt', 'settings:permissions.deny')
+    assert code == 0, out
+    kind = json.loads((world.sinter / 'machines' / 'home.json').read_text(encoding='utf-8'))
+    assert kind['settings']['permissions']['deny'] == deny
+
+
 def test_guard_list_deny_in_the_default_config_folder(tmp_path):
     kind = json.loads((ROOT / 'machines' / 'windows.json').read_text(encoding='utf-8'))
     home = tmp_path / 'home'
@@ -75,6 +89,32 @@ def test_high_water_rule_matches_reader(platform, tmp_path, monkeypatch):
     with monkeypatch.context() as scope:
         scope.setattr(p.sys, 'platform', platform)
         assert p.high_water_rule_value({'HOME': str(home)}) == p.rule_form(expected, home)
+
+
+@pytest.mark.parametrize('platform,expected', [('win32', '~/AppData/Local/sinter/high-water'),
+                                               ('linux', '~/.local/state/sinter/high-water')])
+def test_high_water_rule_in_the_profile_is_the_literal_home_form(platform, expected, tmp_path, monkeypatch):
+    """The spelling Claude Code receives when the install home is the OS profile (final review M4)."""
+    profile = tmp_path / 'profile'
+    monkeypatch.setattr(p, 'PROFILE_DIR', lambda: profile)
+    monkeypatch.setattr(p, 'PASSWD_HOME', lambda: profile)
+    with monkeypatch.context() as scope:
+        scope.setattr(p.sys, 'platform', platform)
+        assert p.high_water_rule_value({'HOME': str(profile), 'USERPROFILE': str(profile)}) == expected
+
+
+def test_profile_lookup_failure_refusal_names_cause_and_remedy(monkeypatch):
+    """A uid with no passwd entry (a container run as `--user N`): install refuses, saying why and what to do."""
+    from sinterlib import config
+
+    def missing():
+        raise OSError('no passwd entry for uid 1000')
+    monkeypatch.setattr(p, 'PROFILE_DIR', missing)
+    monkeypatch.setattr(p, 'PASSWD_HOME', missing)
+    with pytest.raises(config.Refusal) as refused:
+        p.high_water_rule_value({'HOME': '/home/x'})
+    text = str(refused.value)
+    assert 'no OS profile entry' in text and 'passwd' in text and 'install as a user that has one' in text
 
 
 @pytest.mark.parametrize('replace', [True, False])
@@ -97,7 +137,7 @@ def test_installed_notice_imports_its_own_high_water_reader(tmp_path):
     world = World(tmp_path)
     for module in (ROOT / 'sinterlib').glob('*.py'):
         world.sinter_file('sinterlib/' + module.name, module.read_bytes())
-    names = ('outside_hook_high_water.py', 'outside_hook_core.py', 'outside_hook_privacy.py')
+    names = ('outside_hook_high_water.py', 'outside_hook_core.py', 'outside_hook_paths.py', 'outside_hook_privacy.py')
     for name in names:
         path = 'skills/sessions/skill/' + name
         world.sinter_file(path, (ROOT / path).read_bytes())
@@ -110,7 +150,7 @@ notice = Path.cwd()
 sys.path.insert(0, str(notice))
 from sinterlib import placeholders as p, publish_checks
 reader = publish_checks._skill_module('outside_hook_high_water')
-for name in ('outside_hook_high_water', 'outside_hook_core', 'outside_hook_privacy'):
+for name in ('outside_hook_high_water', 'outside_hook_core', 'outside_hook_paths', 'outside_hook_privacy'):
     assert Path(sys.modules[name].__file__).parent == notice / 'skills/sessions/skill'
 reader.PROFILE_DIR = reader.PASSWD_HOME = lambda: notice / 'sample'
 assert p.PROFILE_DIR() == p.PASSWD_HOME() == notice / 'sample'

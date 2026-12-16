@@ -498,6 +498,18 @@ def test_always_on_marker_not_removable_is_a_refusal(rig, capsys):
     assert 'down marker' in capsys.readouterr().out and pi_state.read_run(rig.state, 'j7-1') is None
 
 
+def test_always_on_unwritable_fingerprint_is_a_refusal(rig, monkeypatch, capsys):
+    """The endpoint is up but the fingerprint record cannot be written: a refusal, never a traceback."""
+    install(rig.state, local_provider('always-on'))
+    rig.machine.up = True
+
+    def unwritable(*args, **kwargs):
+        raise PermissionError('denied')
+    monkeypatch.setattr(run_local.fingerprint, 'at_health', unwritable)
+    assert run(rig) == 2
+    assert 'fingerprint' in capsys.readouterr().out and pi_state.read_run(rig.state, 'j7-1') is None
+
+
 def test_runner_ended_before_hand_over_shows_its_end(rig, monkeypatch, capsys):
     """M4: the runner ended the run (and dropped the lease) before pi run handed the lease over: its summary shows,
     no stop is asked."""

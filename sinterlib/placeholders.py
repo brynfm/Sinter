@@ -44,8 +44,10 @@ def high_water_rule_value(env) -> str:
     from sinterlib import config
     try:
         base = PROFILE_DIR() / 'AppData' / 'Local' if sys.platform == 'win32' else PASSWD_HOME() / '.local' / 'state'
-    except OSError as error:
-        raise config.Refusal('Cannot locate the OS profile for high-water protection.') from error
+    except OSError as error:  # kept a refusal (final review M3 ruling): a deny list without high-water is weaker
+        raise config.Refusal(f'Cannot locate the OS profile for high-water protection ({error}): this user has no '
+                             'OS profile entry (on Linux, no passwd line, as in a container run with --user N). Add '
+                             'one, or install as a user that has one.') from error
     if not base.is_absolute():
         raise config.Refusal('High-water protection requires an absolute OS profile path.')
     return rule_form(base / 'sinter' / 'high-water', config.home_dir(env))
@@ -81,10 +83,13 @@ def expand(value, values: dict):
     return value
 
 
-def unexpand(value, values: dict):
+def unexpand(value, values: dict, keep=frozenset()):
     """expand's inverse for adopt, path placeholders only, longest text first ({claude} before {home}). Map rule forms
-    back only for whole managed lines. A rule root may be '~' and is never a path substitution."""
+    back only for whole managed lines. A rule root may be '~' and is never a path substitution. A string in `keep`
+    (the target list's own lines) stays as spelled: `Read(~/.claude/...)` never turns into a {claude_rule} form."""
     if isinstance(value, str):
+        if value in keep:
+            return value
         for line in RULE_LINES:
             if value == expand(line, values):
                 return line
@@ -93,9 +98,9 @@ def unexpand(value, values: dict):
                 value = value.replace(values[name], '{' + name + '}')
         return value
     if isinstance(value, list):
-        return [unexpand(item, values) for item in value]
+        return [unexpand(item, values, keep) for item in value]
     if isinstance(value, dict):
-        return {key: unexpand(item, values) for key, item in value.items()}
+        return {key: unexpand(item, values, keep) for key, item in value.items()}
     return value
 
 

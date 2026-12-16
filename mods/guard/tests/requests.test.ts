@@ -1,7 +1,7 @@
 import type { On } from 'claude-code'
 import { describe, expect, mock, test } from 'claude-code/testing'
 import { judgeCommand, type GuardFs, type Shell } from '../hooks/command.ts'
-import { requestsLine } from '../hooks/requests.ts'
+import { MAX_LINE, requestsLine } from '../hooks/requests.ts'
 import { GROWTH_BOUND, growth, growthBound, type Shape } from './growth.ts'
 
 // G11 (j422): a paid spending cap is raised only by the user. A model may not write into a board's request folder
@@ -255,37 +255,47 @@ test('G11: a parse that throws still meets the raw half (a redirect into the fol
   expect((await raw('python sessions.py pi models budget x')) ?? '').toContain('guard G11')
 })
 
-// Growth ratio: growth.ts. The cd walk with `>r` is the j441 test below.
-const CRAFTED: [string, Shape][] = [
+// Growth ratio: growth.ts. The cd walk with `>r` is the j441 test below. A shape holding a `requests` part (the word,
+// or a glob such as `r*` that reads as it) passes MAX_LINE as growth's cap: a longer line is refused unread, so it
+// would time the refusal, not the judgement. The cap stops the size doubling before the scaled text reaches it.
+const CRAFTED: [string, Shape, number?][] = [
   ['a session-roles/dashboard/ run', size => 'echo x > ' + 'session-roles/dashboard/'.repeat(4000 * size)],
   ['a pi models run', size => 'python sessions.py ' + 'pi models '.repeat(10000 * size)],
   ['a session-roles/ run', size => 'cat ' + 'session-roles/'.repeat(7000 * size)],
-  ['a dashboard/r* run', size => 'cp x ' + '.claude/session-roles/dashboard/r*'.repeat(3000 * size)],
-  ['a/../ run in a cd', size => 'cd .claude/session-roles/' + 'a/../'.repeat(6000 * size) + ' && cat requests'],
+  ['a dashboard/r* run', size => 'cp x ' + '.claude/session-roles/dashboard/r*'.repeat(3000 * size), MAX_LINE],
+  [
+    'a/../ run in a cd',
+    size => 'cd .claude/session-roles/' + 'a/../'.repeat(6000 * size) + ' && cat requests',
+    MAX_LINE,
+  ],
 ]
 
 describe('G11: long crafted commands are judged in linear time', () => {
-  for (const [label, shape] of CRAFTED) {
-    test(label, async () => expect(await growth(shape, command => judged(command))).toBeLessThan(GROWTH_BOUND))
+  for (const [label, shape, cap] of CRAFTED) {
+    test(label, async () => {
+      expect(await growth(shape, command => judged(command), 4, undefined, cap)).toBeLessThan(GROWTH_BOUND)
+    })
   }
 })
 
 // Factor 8: quadratic code (cee71968) shows x6.6-7.5 at 4, x21-24 at 8. About 0.7 s each in the runner.
-const CD_CRAFTED: [string, Shape][] = [
+const CD_CRAFTED: [string, Shape, number?][] = [
   // I5: each redirect resolved in its own command's folder only; R5: the same, four times as many (before j452)
   ['cd a then redirects', size => 'cd a; '.repeat(400 * size) + 'echo >x '.repeat(400 * size)],
   ['more cd a then redirects', size => 'cd a; '.repeat(1600 * size) + 'echo >x '.repeat(1600 * size)],
-  // cd targets walked once each. Full 8008 characters: at factor 8 the longest text stays under MAX_LINE (64 KB), over
-  // which a line holding `requests` is refused unread, nothing walked
+  // cd targets walked once each. Full 8008 characters: at factor 8 the longest text (64064) stays under MAX_LINE
   [
     'a cd walk then >requests',
     size => ('cd ' + 'a/'.repeat(250) + '; ').repeat(8 * size) + 'echo >requests; '.repeat(248 * size),
+    MAX_LINE,
   ],
 ]
 
 describe('G11: long crafted cd commands are judged in linear time', () => {
-  for (const [label, shape] of CD_CRAFTED) {
-    test(label, async () => expect(await growth(shape, command => judged(command), 8)).toBeLessThan(growthBound(8)))
+  for (const [label, shape, cap] of CD_CRAFTED) {
+    test(label, async () => {
+      expect(await growth(shape, command => judged(command), 8, undefined, cap)).toBeLessThan(growthBound(8))
+    })
   }
 })
 

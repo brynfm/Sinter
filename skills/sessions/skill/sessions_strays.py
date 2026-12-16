@@ -43,8 +43,8 @@ PYTHON_PROGRAM = re.compile(r'python[\d.]*|py')
 # What --stop may end with no tool call's mark: a search, its shell gone, past MANY_HANDLES. Never another program.
 SEARCHES = {'find', 'grep', 'rg', 'ag', 'ack', 'fd', 'du', 'ls', 'tree'}
 SHELLS = {'bash', 'sh', 'zsh', 'dash', 'cmd', 'powershell', 'pwsh', 'conhost', 'tee', 'tail', 'head', 'cat'}
+CODEX_PACKAGE = '@openai/codex'  # Codex CLI's npm package: a folder in node's script argument (slashes forward)
 # Pi's entry script as node's script argument: <package>/dist/[bundle/]cli.js (package.json bin.pi), either slash
-CODEX_PACKAGE = '@openai/codex'  # Codex CLI's npm package: its path in a `node` command line (slashes forward)
 PI_CLI = re.compile(r'pi-coding-agent[\\/]dist[\\/](?:[^\\/]+[\\/])*cli\.js\Z', re.IGNORECASE)
 # node's own options whose value is the next argument (node --help); one left out only hides a Pi so started, which
 # pi.cmd and Pi's shebang never do
@@ -220,9 +220,13 @@ def agy_above(pid: int, rows: list[Process]) -> int | None:
 
 
 def is_codex(row: Process) -> bool:
-    """Codex CLI: its own exe (`codex`, `codex.exe`), or a command naming its npm package (`node` on its bin script).
-    Unverified on a machine running Codex (plan T1 S-X): built from the package layout only."""
-    return _short_name(row.name) == 'codex' or CODEX_PACKAGE in row.command.replace('\\', '/').lower()
+    """Codex CLI: its own exe (`codex`, `codex.exe`), or `node` whose script argument sits in its npm package (a
+    shell or linter naming the package is no Codex). Unverified on a machine running Codex (plan T1 S-X): built from
+    the package layout only."""
+    if _short_name(row.name) != 'node':
+        return _short_name(row.name) == 'codex'  # pin data, checked against harnesses.json by the pin test
+    script = node_script(command_arguments(row.command))
+    return script is not None and CODEX_PACKAGE + '/' in script.replace('\\', '/').lower()
 
 
 def codex_above(pid: int, rows: list[Process]) -> int | None:

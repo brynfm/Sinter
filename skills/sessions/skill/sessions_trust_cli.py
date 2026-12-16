@@ -49,7 +49,7 @@ Change = trust_change.Change
 Destination = tuple[str, DestinationFields, str | None]  # label, fields, plan (None: no account)
 TRIES = 3
 NOTHING = ('store setup: nothing to add (rules: held; trust entries: {held} held, {skipped} skipped, counting open; '
-           '{projects} project(s) with marks found). A project marked elsewhere is found when store setup or '
+           '{projects} project(s) with marks found: each confirmed, or said above why not). A project marked elsewhere is found when store setup or '
            'sessions.py privacy confirm runs in its folder')
 ACCOUNT_HARNESSES = {'ag': 'antigravity', 'codex': 'codex'}  # S1: account_fields refuses them (F15)
 DEST_FORMS = 'DEST is pi:<entry>, local:<provider>, claude:<account key>, ag:<label> or codex:<label>'
@@ -62,8 +62,6 @@ NO_STORE_LIST = 'trust: no trusted machine store ({reason}): every destination c
 PRIVATE_LOCAL = ('; pi run --private still counts a pi local setup entry at its recorded local address as machine '
                  '(PRIV S4)')  # review M1: the D23 gate's branch for an absent or untrusted store
 UNPARSEABLE = 'store: {name} does not parse; sessions.py store setup resets it (its entries are lost)'
-KIT_OVER_STORE = ("store: the store's helper fails its check (honour or helper.sha256): this admin prompt also "
-                  "replaces it with this release's helper (its full text shown)")
 
 
 def add_store_parser(commands: argparse._SubParsersAction) -> None:
@@ -380,10 +378,12 @@ def _floors(env: Mapping[str, str], store: store_reader.TrustedStore | None) -> 
 
 def _update_helper(env: Mapping[str, str]) -> int:
     name = trust_change.helper_name(floor.PLATFORM)
+    if floor.helper_not_built():
+        raise Refusal(f'store: {trust_change.HELPER_NOT_BUILT}')
     release = _release(env)
     if release is None:
         raise Refusal(f'store: no release hash recorded for {name}: publish, install, then store setup')
-    change = _helper_update(release)
+    change = floor.helper_update(release, _store_root())
     if change['oldSha256'] == release:
         print('store: the store helper is already this release\'s helper; nothing to update')
         return 0
@@ -391,40 +391,6 @@ def _update_helper(env: Mapping[str, str]) -> int:
           f'full text')
     roots = floor.here()
     return floor.apply_batch(env, floor.merged([change, *_offered(roots)]), roots)
-
-
-def _helper_update(release: str) -> Change:
-    """A `helper-update` to the kit helper at the release hash (refused otherwise); old = the store helper's sha256
-    (null: none)."""
-    name = trust_change.helper_name(floor.PLATFORM)
-    kit, held = floor.KIT / name, _store_root() / name
-    try:
-        data = kit.read_bytes()
-        text = data.decode('utf-8')
-    except (OSError, UnicodeDecodeError) as error:
-        raise Refusal(f'store: kit helper {kit} unreadable ({type(error).__name__})') from None
-    if hashlib.sha256(data).hexdigest() != release:
-        raise Refusal(f'store: kit helper {kit}: sha256 is not the recorded release hash; install the release')
-    try:
-        old = hashlib.sha256(held.read_bytes()).hexdigest() if privacy.is_present(held) else None
-    except OSError as error:
-        raise Refusal(f'store: {held} unreadable ({type(error).__name__})') from None
-    return {'kind': 'helper-update', 'oldSha256': old, 'newSha256': release, 'text': text}
-
-
-def _kit_over_store(env: Mapping[str, str]) -> list[Change]:
-    """T6 note: R19 picks the kit helper over a store helper that fails its check; a kit helper applies a batch only
-    with a helper-update to itself, so the batch carries one. [] when the store's helper is chosen or none is held."""
-    root, name = _store_root(), trust_change.helper_name(floor.PLATFORM)
-    release = _release(env)
-    try:
-        choice, _ = trust_change.choose_helper(root, floor.KIT / name, release, floor.PLATFORM)
-    except ValueError as error:
-        raise Refusal(f'store: {error}') from None
-    if choice == 'store' or release is None or not privacy.is_present(root / name):
-        return []
-    print(KIT_OVER_STORE)
-    return [_helper_update(release)]
 
 
 def _offered(roots: list[Path], store: privacy.StoreView | None = None) -> list[Change]:
@@ -442,7 +408,10 @@ def _changing_store(name: str) -> tuple[store_reader.TrustedStore, dict[str, obj
     unparseable -> refused here (the helper would refuse it: setup resets it)."""
     view = privacy.current_store(floor.PLATFORM)
     if not isinstance(view, store_reader.TrustedStore):
-        raise Refusal(NO_STORE_UNTRUSTED if view.reason == 'untrusted' else NO_STORE.format(reason=view.reason))
+        if view.reason == 'untrusted':
+            raise Refusal(NO_STORE_UNTRUSTED)
+        raise Refusal(f'store: {trust_change.HELPER_NOT_BUILT}' if floor.helper_not_built() else
+                      NO_STORE.format(reason=view.reason))
     documents: dict[str, object] = {file: trust_change.shaped(file, raw) for file, raw in view.files().items()}
     if name in documents and documents[name] is None:
         raise Refusal(UNPARSEABLE.format(name=name))
@@ -521,23 +490,31 @@ def _labelled(documents: Mapping[str, object], name: str, identity: str | None) 
     for key, entry in sorted(entries.items()) if isinstance(entries, dict) else ():
         if key == identity or not isinstance(entry, dict) or entry.get('label') != name:
             continue
-        level, fields = entry.get('level'), store_reader.fields_from_record(entry.get('fields'))
-        if fields is None or level not in TRUSTS:
-            continue
-        try:
-            if privacy.identity_of(fields) != key:
-                continue
-        except privacy.ResolveRefused:
-            continue
-        found.append(trust_change.trust_change(fields, name, cast(Trust, level), None))
+        read = _store_reads(key, entry)
+        if read is not None:
+            found.append(trust_change.trust_change(read[0], name, read[1], None))
     return found
 
 
+def _store_reads(key: str, entry: object) -> tuple[privacy.DestinationFields, Trust] | None:
+    """outside_hook_store's rule: the entry's fields and level when the store reads it (level in its set, key =
+    identity_of its fields); None: it grants nothing and no change can name it."""
+    if not isinstance(entry, dict):
+        return None
+    level, fields = entry.get('level'), store_reader.fields_from_record(entry.get('fields'))
+    if fields is None or level not in TRUSTS:
+        return None
+    try:
+        return (fields, cast(Trust, level)) if privacy.identity_of(fields) == key else None
+    except privacy.ResolveRefused:
+        return None
+
+
 def _apply(env: Mapping[str, str], changes: list[Change], store: store_reader.TrustedStore) -> int:
-    """`changes`, the kit's helper-update when needed and this repo's offered marks: one admin prompt (apply_batch)."""
+    """`changes` and this repo's offered marks: one admin prompt (apply_batch; run_batch adds the kit's
+    helper-update when needed)."""
     roots = floor.here()
-    batch = [*_kit_over_store(env), *changes]
-    return floor.apply_batch(env, floor.merged([*batch, *_offered(roots, store)]), roots)
+    return floor.apply_batch(env, floor.merged([*changes, *_offered(roots, store)]), roots)
 
 
 def _reread(verb: str, read: list[tuple[str, str, str]], code: int) -> int:
@@ -552,9 +529,22 @@ def _reread(verb: str, read: list[tuple[str, str, str]], code: int) -> int:
     return 1 if wrong else code
 
 
+def _unlisted_note(label: str, unread: bool, named: bool) -> str:
+    """A store entry no destination here resolves to: ignored (no verb names it), older fields of a destination here
+    (its verbs clear it), or neither."""
+    if unread:
+        return ('(ignored: the store cannot read this entry, so it grants nothing; no verb can name it: an '
+                'administrator removes it from trust.json by hand)')
+    if named:
+        return (f'(older fields of {label}: sessions.py trust set {label} LEVEL clears it; trust remove {label} '
+                f'removes every {label} entry)')
+    return '(no destination here resolves to it)'
+
+
 def _list(env: Mapping[str, str]) -> int:
     view = privacy.current_store(floor.PLATFORM)
     labels: dict[str, str] = {}  # identity -> the label its trust.json entry holds
+    unread: set[str] = set()  # keys the store does not read (_store_reads): no verb can name them
     if isinstance(view, store_reader.TrustedStore):
         raw = view.files().get(store_reader.TRUST_JSON)
         document = trust_change.shaped(store_reader.TRUST_JSON, raw) if raw is not None else None
@@ -564,6 +554,8 @@ def _list(env: Mapping[str, str]) -> int:
         for key, entry in (entries.items() if isinstance(entries, dict) else ()):
             label = entry.get('label') if isinstance(entry, dict) else None
             labels[key] = label if isinstance(label, str) else ''
+            if _store_reads(key, entry) is None:
+                unread.add(key)
     else:
         local = PRIVATE_LOCAL if view.reason in ('absent', 'untrusted') else ''
         print(NO_STORE_LIST.format(reason=view.reason) + local)
@@ -589,8 +581,10 @@ def _list(env: Mapping[str, str]) -> int:
     for label_or_none, reason in failed:  # models.json unreadable: its text names a path, so not printed
         rows.append((label_or_none, '-' * 12, f'not resolved ({reason})') if label_or_none is not None else
                     ('pi:*', '-' * 12, "not listed: Sinter's Pi model list cannot be read (sessions.py pi models)"))
-    rows += [(trust_change.shown(labels[key]), key[:12], f'{view.trust_for_identity(key)} (no destination here '
-              'resolves to it)') for key in sorted(labels) if key not in listed]
+    names = {label for label, _fields, _plan in destinations}
+    rows += [(trust_change.shown(labels[key]), key[:12], f'{view.trust_for_identity(key)} '
+              + _unlisted_note(labels[key], key in unread, labels[key] in names))
+             for key in sorted(labels) if key not in listed]
     if not rows:
         print('trust: no destination (Pi entry, local provider, tracked Claude account) and no store entry')
         return 0

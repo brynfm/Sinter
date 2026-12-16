@@ -392,7 +392,8 @@ def test_a_canary_install_that_checks_clean_moves_good_before_the_check_line(tmp
     head = ref(world.sinter, 'HEAD')
     code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
     assert code == 0, out
-    assert out.splitlines()[-2:] == [proven_line(head), 'Check: pass'], out
+    assert out.splitlines()[-3::2] == [proven_line(head), 'Check: pass'], out  # the full-pass line between
+    assert out.splitlines()[-2].startswith(f'Full pass: unknown on {head[:12]} ('), out  # no testing.py here
     assert ref(world.sinter, 'refs/heads/good') == head
 
 
@@ -461,7 +462,7 @@ def test_without_origin_good_and_on_the_canary_there_is_no_gate(tmp_path):
     code, out = world.run('install', '--machine', 'home')
     assert code == 0 and 'Not yet installed' not in out, out
     code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)  # HEAD not pushed: not proven
-    assert code == 0 and out.splitlines()[-2:] == [NOT_PROVEN, 'Check: pass'], out
+    assert code == 0 and out.splitlines()[-3::2] == [NOT_PROVEN, 'Check: pass'], out  # the full-pass line between
     push(world.sinter, 'main')
     world.sinter_file('rules/one.md', '# One\n\nNot committed.\n')
     code, out = world.run('install', '--machine', 'home', '--apply', '--uncommitted', now=NOW)

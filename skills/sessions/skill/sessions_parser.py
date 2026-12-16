@@ -382,6 +382,9 @@ def build_parser() -> argparse.ArgumentParser:
                                                     "protected paths need its recorded OK")
     pushing.add_argument('--protected-ok', dest='protected_ok', metavar='d<N>',
                          help='the decided id the coordinator logged: "push-ok <full sha>"')
+    pushing.add_argument('--unproven-tests', dest='unproven_tests', metavar='d<N>',
+                         help='no full pass needed, on the owner\'s yes: the decided id of '
+                              '"push-ok <full sha> unproven-tests"')
     pushing.add_argument('--dry-run', action='store_true', dest='dry_run', help='check and report, push nothing')
     projecting = commands.add_parser('project', help='a delivery date and its tasks: new "<name>", or p<id> to show, '
                                                      'change, close or reopen it')

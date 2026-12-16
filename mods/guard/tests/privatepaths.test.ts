@@ -390,6 +390,32 @@ describe('fix 1: I3 a wildcard is judged by its folder listing', () => {
     expect(judged('cat {a,{b,c}}', 'bash', PATHS, ROOT, listed([[ROOT, ['src']]]))).toBe(null)
     expect(judged('cat data/{salary}.xlsx')).toBe(null) // no comma: a literal name
   })
+  // T20 N2: a folder's names are stepped once per line; words that meet nothing still let a later one be judged.
+  test('repeated and distinct wildcard words in one listed folder are each judged', () => {
+    expect(judged('cat data/r* data/r* ./data/x* data/sal*', 'bash', PATHS, ROOT, listed([DATA]))).toBe(
+      expandedRefusal('data/sal*', 'salary.xlsx', true),
+    )
+  })
+  test('wildcard work past its bound refuses the line as too many (N2)', () => {
+    const keys = Array.from({ length: LIST_MAX }, (_, at) => `file-${at}.key`)
+    const line = `cat ${Array.from({ length: 40 }, (_, at) => `data/s${at}*`).join(' ')}`
+    expect(judged(line, 'bash', PATHS, ROOT, listed([[`${ROOT}/data`, keys]]))).toBe(TOO_MANY)
+  })
+  // j325 landing check (ab1fb342): a cached repeat is charged its first walk's work, so the bound trips where
+  // pre-ab1fb342 code (every repeat re-walked and metered) refused for cost. One walk here: ~258k units.
+  test('repeated identical wildcard words are metered on every repeat: refused for cost as before', () => {
+    const keys = Array.from({ length: LIST_MAX }, (_, at) => `file-${at}.key`)
+    const line = (repeats: number) => `cat ${Array.from({ length: repeats }, () => 'data/s*').join(' ')}`
+    expect(judged(line(4), 'bash', PATHS, ROOT, listed([[`${ROOT}/data`, keys]]))).toBe(null)
+    expect(judged(line(20), 'bash', PATHS, ROOT, listed([[`${ROOT}/data`, keys]]))).toBe(TOO_MANY)
+    expect(TOO_MANY).toContain('too many')
+  })
+  test('a repeated wildcard word still matches a marked name at every repeat', () => {
+    const data = listed([DATA])
+    for (const line of ['cat data/sal* data/sal*', 'cat data/r* data/sal* data/r* data/sal*', 'cat ./data/r* data/r* data/sal*']) {
+      expect(judged(line, 'bash', PATHS, ROOT, data)).toBe(expandedRefusal('data/sal*', 'salary.xlsx', true))
+    }
+  })
 })
 
 // I2: linear on long lines (growth.ts ratio). Folders stay under MAX_PATH_CHARS at four times full size.
@@ -407,6 +433,23 @@ const CRAFTED: [string, Shape, (line: string) => unknown][] = [
     size => {
       crowd = Array.from({ length: (LIST_MAX / 4) * size }, (_, at) => `file-${at}.txt`)
       return 'cat data/s*'
+    },
+    line => judged(line, 'bash', PATHS, ROOT, new Map([[`${ROOT}/data`, crowd]])),
+  ],
+  [
+    // T20 N2/N6: words and folder grow together; each word re-walking the listing was quadratic
+    'distinct wildcard words in a listed folder (N2)',
+    size => {
+      crowd = Array.from({ length: (LIST_MAX / 4) * size }, (_, at) => `file-${at}.txt`)
+      return `cat ${WORDS(200 * size, at => `data/s${at}*`)}`
+    },
+    line => judged(line, 'bash', PATHS, ROOT, new Map([[`${ROOT}/data`, crowd]])),
+  ],
+  [
+    'one wildcard word repeated in a listed folder (N6)',
+    size => {
+      crowd = Array.from({ length: (LIST_MAX / 4) * size }, (_, at) => `file-${at}.key`)
+      return `cat ${WORDS(200 * size, () => 'data/s*')}`
     },
     line => judged(line, 'bash', PATHS, ROOT, new Map([[`${ROOT}/data`, crowd]])),
   ],

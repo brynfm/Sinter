@@ -482,6 +482,22 @@ def test_launch_kit_when_store_helper_missing_or_mismatched(tmp_path, honour, el
                                                                        digest])
 
 
+def test_windows_helper_not_built_says_so(tmp_path, honour, elevated):
+    """No helper.ps1 in the kit (Windows helper not built): never the publish-install-setup loop; marks restricted."""
+    missing = tmp_path / 'kit' / 'helper.ps1'
+    with pytest.raises(ValueError, match='Windows store helper is not built yet') as raised:
+        change_module.choose_helper(tmp_path / 'store', missing, None, 'win32')
+    assert 'publish' not in str(raised.value) and 'restricted' in str(raised.value)
+    with pytest.raises(ValueError, match='unreadable'):  # install recorded a hash: one shipped, the file went missing
+        change_module.choose_helper(tmp_path / 'store', missing, FAKE_SHA, 'win32')
+    path, digest = _change(tmp_path)
+    with pytest.raises(ValueError, match='Windows store helper is not built yet'):
+        change_module.launch_helper(path, digest, ('kit', missing), None, 'win32')
+    with pytest.raises(ValueError, match='publish, install, then store setup'):  # POSIX ships helper.py: unchanged
+        change_module.choose_helper(tmp_path / 'store', tmp_path / 'kit' / 'helper.py', None, 'linux')
+    assert elevated == []
+
+
 def test_launch_kit_needs_release_hash(tmp_path, honour, elevated):
     kit, release = _kit(tmp_path)
     with pytest.raises(ValueError, match='publish, install, then store setup'):
