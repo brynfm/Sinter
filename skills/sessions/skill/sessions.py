@@ -66,7 +66,7 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py account track|set|moved|not-now|never|reset|retire WHICH [--plan P] [--size N] [--name TEXT] [--into WHICH]
     sessions.py check                                 does it work on this machine?
     sessions.py role show|join|claim|release|leave|check|hook [ROLE|POWER]   project roles: holder, members (j508)
-    sessions.py msg join --label L|admit CODE|revoke MEMBER|leave|members [--json]   chat members: Codex by code (S2)
+    sessions.py msg join --label L|admit CODE|revoke MEMBER|leave|trust [on|off]|members [--json]   chat members: Codex by code or trust (S2)
     sessions.py msg send --to WHO --text T|--text-file F|inbox [--peek] [--after mN]|read mN|sent [--all]   messages (S2)
     sessions.py worktrees [--clean] [NAME ...] [--brief] [--into BRANCH]   agent worktrees; --clean removes merged,
                                                       clean ones: NAME (its agent done), else those idle a day
@@ -102,10 +102,15 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_role_store         schema 22's rows: role members, seats, release notes, role log (j508)
     sessions_msg_store          schema 23's rows: chat members, messages, msg log, job harness columns (S2 D1)
     sessions_msg_members        msg join, admit, revoke, leave, members; speaker: who a msg caller is (S2 D2)
+    sessions_msg_trust          msg trust: the user's one yes per project; who it lets in (S2, j686)
+    sessions_msg_task           a coordinator's task to a Codex chat: who may send it, its header and limits (S2, j686)
+    sessions_msg_ring           the doorbell: a stored message starts its Codex chat's turn (S2, j686)
+    sessions_codex_chats        Codex's own chat files, read only: thread id, folder, who started it (S2, j686)
     sessions_msg                msg: the parser and the sub-verb dispatch (S2)
     sessions_role               role: show, join, leave, check, hook; role_check, power_refusal, fence (j508)
     sessions_role_seat          role claim and owner takeover: seat moves, holder_gone (j508)
     sessions_harness_verb       harnesses: the harness table (harnesses.json) printed, read-only (j530)
+    sessions_msg_unread         messages waiting for a session: advance's need, the unread line, held roles (S2, j684)
     sessions_msg_send           msg send, inbox, read, sent; the message frame, caps, dedupe (S2 D3, D4)
     sessions_harness            resume lines per harness; render: typed argv items -> one command line, no free text (j531)
     sessions_role_lines         role lines: seat state, chat mode, how each member continues a role; role show lines (j529)
@@ -649,7 +654,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'backup':
         return run_backup(root, env, now)
     if args.command == 'busy':
-        return run_busy(env, args.json)
+        return run_busy(env, args.json, args.ignore_disk)
     if args.command == 'routes':
         return run_routes(env, Path.home(), now, args.fresh, args.json)
     if args.command == 'closed':

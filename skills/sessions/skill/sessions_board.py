@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import sessions_gh_closed  # beside this script: asks for closed GitHub issues clear (j189)
+import sessions_msg_trust  # beside this script: the Codex trust switch's line (j686)
 import sessions_notes  # beside this script: unread notes per session, refused messages (j478)
 import sessions_owner  # beside this script: close-ask on a closed session (j478 F5)
 from sessions_when import when_text  # beside this script: a park or pause stamp's date when not today (j478 F4)
@@ -264,6 +265,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     more = [f'  +{len(relayed) - len(newest)} more (board --json)'] if len(newest) < len(relayed) else []
     lines += ['Relayed answers:', *(f'  {sessions_relayed.relay_line(item, BOARD_LINE_MAX - 2)}'
                                     for item in newest), *more] if relayed else []
+    lines += sessions_msg_trust.board_lines(caller.root)  # S2 j686: only while on
     if _sees_outside(caller, holder):  # j478: refused unlabelled messages, the coordinator's (and the user's)
         lines += sessions_notes.refused_lines(sessions_notes.refused_rows(root, caller.root, directory, now))
     if brief:

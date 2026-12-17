@@ -3,6 +3,7 @@
 import os
 import sys
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -73,7 +74,29 @@ def test_json_says_why(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out) == {
         'busy': True, 'running': ['blender'], 'cpu': 91.0, 'memory': 40.0, 'gpu': None,
         'reasons': ['blender runs'], 'top': [], 'strays': [], 'handles': None,
-        'avail_gib': 6.5, 'commit_avail_gib': 12.0, 'busy_at': sessions_busy.BUSY_AT}
+        'avail_gib': 6.5, 'commit_avail_gib': 12.0, 'busy_at': sessions_busy.BUSY_AT,
+        'disks': []}
+
+
+@pytest.mark.real_machine_readers
+@pytest.mark.parametrize('total, free, held', [(2000, 49, True), (2000, 51, False), (200, 19, True), (200, 21, False)])
+def test_a_low_disk_holds_heavy_work_at_fifty_gib_or_a_tenth_of_a_small_one(tmp_path, capsys, total, free, held):
+    settings(tmp_path)
+    space = SimpleNamespace(total=total * sessions_busy.GIB, free=free * sessions_busy.GIB)
+    code = sessions.run_busy({'CLAUDE_CONFIG_DIR': str(tmp_path)}, load=lambda: dict(LOW), machine=lambda: ([], None),
+                             processes_top=dict, disks=lambda env: sessions_busy.disk_rows(env, lambda path: space))
+    out = capsys.readouterr().out
+    assert code == (sessions.MACHINE_BUSY if held else 0)
+    assert (f'has {free} GiB free' in out and 'sessions.py worktrees' in out) is held
+    assert sessions.run_busy({'CLAUDE_CONFIG_DIR': str(tmp_path)}, ignore_disk=True, load=lambda: dict(LOW),
+                             machine=lambda: ([], None), processes_top=dict, disks=lambda env: [{'low': True}]) == 0
+
+
+@pytest.mark.real_machine_readers
+def test_a_disk_that_cannot_be_read_never_holds_work(tmp_path):
+    def unreadable(path):
+        raise OSError('no such volume')
+    assert sessions_busy.disk_rows({'CLAUDE_CONFIG_DIR': str(tmp_path)}, unreadable) == []
 
 
 def test_json_memory_unknown_is_null_and_the_exit_is_unchanged(tmp_path, capsys):

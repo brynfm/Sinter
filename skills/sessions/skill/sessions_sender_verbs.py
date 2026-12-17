@@ -188,6 +188,7 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('role', 'release'): {'role': HANDLE, 'to': HANDLE, 'text': FREE, 'text_file': FREE, 'fence': HANDLE},
     ('role', 'leave'): {'role': HANDLE}, ('role', 'check'): {'power': HANDLE, 'fence': HANDLE, 'project': FREE},
     ('msg', 'join'): {'label': FREE}, ('msg', 'admit'): {'code': _admit_code}, ('msg', 'revoke'): {'member': _member_id},
+    ('msg', 'trust'): {'state': CHOICE},
 }
 
 # Every other path with free text is 'broadcast' (board text or a Claude reader). 'named': the target resolves only in

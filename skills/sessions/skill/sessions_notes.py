@@ -12,6 +12,8 @@ from typing import TypedDict
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import sessions_msg_store as msg_store  # beside this script: schema 23's rows (S2)
+import sessions_msg_unread as msg_unread  # beside this script: messages waiting for a session (S2, j684)
 import sessions_notes_store as notes_store  # beside this script: schema 21's rows (j478)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_harness import _pool_ids, short_id
@@ -144,11 +146,15 @@ def job_note_lines(conn: store.Connection, job: int) -> list[str]:
 
 
 def print_unread(caller: Caller, mine: SessionFile | None) -> None:
-    """The unread line backlog, jobs and status print (no-mod path; the mod adds the same at start)."""
+    """The unread lines backlog, jobs and status print: notes (no-mod path; the mod adds the same at start), and
+    messages from other chats (S2, j684)."""
     with _reading(caller.root) as conn:
         count = notes_store.unread_count(conn, _keys(conn, _own_ids(caller, mine))) if conn is not None else 0
+    messages = _waiting_messages(caller, mine)
     if count:
         print(UNREAD_LINE.format(count=count))
+    if messages:
+        print(msg_unread.unread_line(messages))
 
 
 def _board_sessions(directory: Directory) -> list[str]:
@@ -208,6 +214,24 @@ def closed_note_needs(project: Path, directory: Directory, files: Mapping[str, S
                       'text': f'notes: {name} (closed) {len(found)} unread; the coordinator reads them:\n'
                               f'  sessions.py notes --for {word}'})
     return needs
+
+
+def _waiting_messages(caller: Caller, mine: SessionFile | None) -> list[int]:
+    """The messages waiting for the caller's session, in the store the msg verbs open: a worktree's session is a row of
+    the main tree's. That store unknown or not readable: none, the command asked for still runs."""
+    project = msg_store.readable_root(caller.root)
+    if project is None:
+        return []
+    try:
+        with _reading(project) as conn:
+            return msg_unread.unread_ids(conn, _keys(conn, _own_ids(caller, mine))) if conn is not None else []
+    except (Refusal, store.StoreError):
+        return []
+
+
+def message_needs(caller: Caller, mine: SessionFile | None) -> list[dict[str, str]]:
+    """advance's need: messages from other chats wait for the coordinator asking (S2, j684)."""
+    return msg_unread.message_needs(_waiting_messages(caller, mine))
 
 
 class RefusedRow(TypedDict):

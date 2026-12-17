@@ -130,7 +130,7 @@ def test_bare_busy_allowed(tmp_path, capsys, monkeypatch, walk, caller):
     env, table = CALLERS[caller]
     walk(table)
     ran = []
-    patch_all(monkeypatch, 'run_busy', lambda given_env, as_json=False: ran.append(as_json) or 0)
+    patch_all(monkeypatch, 'run_busy', lambda given_env, as_json=False, ignore_disk=False: ran.append(as_json) or 0)
     assert cli(tmp_path, 'busy', **env) == 0
     assert OUTSIDE_VERBS not in capsys.readouterr().out
     assert ran == [False]

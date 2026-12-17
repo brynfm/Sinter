@@ -217,6 +217,7 @@ PROSE = 'prose: a sentence for a person, the verb a word in it, no command line'
 GIT = 'prose: a git merge and its branch or commit, not a session'
 # (file, the text just before, field, why it may stand there): reviewed one by one; a new site is reviewed the same way
 ALLOWED = (
+    ('sessions_msg_members.py', 'msg admit ', 'code', f'six letters make_code drew, {SCRIPT}'),
     ('pispend.ts', 'models budget ', 'provider', f'Pi provider name (Pi config), {SCRIPT}'),
     ('pispend.ts', 'plan-clear ', 'row.provider', f'Pi provider name (Pi config), {SCRIPT}'),
     ('outside_hook_plan.py', 'plan-clear ', 'provider', f'Pi provider name (Pi config), {SCRIPT}'),

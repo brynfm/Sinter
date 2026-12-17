@@ -16,7 +16,7 @@ from sessions_files import asks_on_user, load_session_files, once_saved, _readin
 from sessions_coordination import (clearance, _coordinator_from, Coordinator, Day, _grant, Grant, grant_for,
                                    _pause_text, _plan_named as _named, plan_items, _queued_of, _save_coordinator)
 from sessions_background import is_working
-from sessions_directory import build_directory, Directory, _holder_name, Row, send_address
+from sessions_directory import build_directory, Directory, _holder_name, _mine, Row, send_address
 from sessions_outside_rows import OUTSIDE_KINDS, seen_minutes
 from sessions_resolve import resolve_session
 from sessions_decisions import print_decisions
@@ -323,6 +323,8 @@ def _advance(root: Path, env: Mapping[str, str], now: datetime,
                                   'text': open_me_text(name, work)})
         # 6. Needs you (j478 P1): a closed session's note unread over NOTES_CLOSED_DAYS: the coordinator reads it.
         needs += sessions_notes.closed_note_needs(caller.root, directory, files, now)
+        # 7. Messages from other chats wait for this coordinator (S2, j684): one wake per newest id.
+        needs += sessions_notes.message_needs(caller, _mine(caller, files)[0])
         paused = day is not None and day.open and day.paused_at(now)
 
         if changed:

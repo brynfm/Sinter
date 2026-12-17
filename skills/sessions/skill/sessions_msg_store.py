@@ -17,7 +17,7 @@ from pathlib import Path
 
 import role_identity as identity
 from role_identity import HARNESSES  # S1's harness names, the only ones written (plan rev 2.1 R3)
-from sessions_base import STAMP_FORMAT, Refusal, _stamp
+from sessions_base import DATABASE, STAMP_FORMAT, Refusal, _stamp
 from sessions_store import Connection, StoreError, classified
 import harness_table
 
@@ -185,6 +185,16 @@ def msg_root(caller_root: Path) -> Path:
     return main if (main / AGREEMENT).is_file() else caller_root
 
 
+def readable_root(caller_root: Path) -> Path | None:
+    """msg_root for a command that only adds a line of messages to its own output and goes on without it: None when
+    that store is unknown or not there. A main tree runs no git."""
+    try:
+        project = caller_root if (caller_root / '.git').is_dir() else msg_root(caller_root)
+    except Refusal:
+        return None
+    return project if (project / DATABASE).is_file() else None
+
+
 def require_hash(field: str, value: str | None, *, optional: bool = False) -> None:
     """ValueError unless `value` is a sha256 hex digest (64 lowercase hex; None too when `optional`). Every writer of
     thread_hash or code_hash calls it first (review T2-I1). The message names the field, never the value."""
@@ -225,6 +235,13 @@ def chat_member_by_thread(conn: Connection, thread_hash: str) -> ChatMember | No
         found = conn.execute(f'SELECT {_MEMBER} FROM chat_members WHERE thread_hash = ? AND state IN (?, ?)',
                              (thread_hash, *LIVE)).fetchone()
     return ChatMember(*found) if found is not None else None
+
+
+def was_revoked(conn: Connection, thread_hash: str) -> bool:
+    """Someone here ended this thread's membership (a pending row ended only to make room does not count)."""
+    with classified(conn.path):
+        return conn.execute("SELECT 1 FROM chat_members WHERE thread_hash = ? AND state = 'revoked' AND "
+                            "ended_by != 'expired' LIMIT 1", (thread_hash,)).fetchone() is not None
 
 
 def insert_pending(conn: Connection, row: ChatMember) -> None:

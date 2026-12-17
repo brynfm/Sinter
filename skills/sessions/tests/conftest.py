@@ -21,8 +21,10 @@ import sessions_base  # noqa: E402
 import sessions_busy  # noqa: E402
 import sessions_busy_top  # noqa: E402
 import sessions_caller_proof  # noqa: E402
+import sessions_codex_chats  # noqa: E402
 import sessions_coordination  # noqa: E402
 import sessions_directory  # noqa: E402
+import sessions_msg_ring  # noqa: E402
 import sessions_pi_billing  # noqa: E402
 import sessions_pi_identity  # noqa: E402
 import sessions_pi_models  # noqa: E402
@@ -136,6 +138,7 @@ def no_real_gpu_or_server(request, tmp_path, monkeypatch):
         monkeypatch.setattr(sessions_busy, 'available_ram_gb', _refuse('sessions_busy.available_ram_gb'))
         monkeypatch.setattr(sessions_busy, 'gpu_cards', _refuse('sessions_busy.gpu_cards'))  # j374 fit
         monkeypatch.setattr(sessions_busy, 'memory_headroom', _refuse('sessions_busy.memory_headroom'))
+        monkeypatch.setattr(sessions_busy, 'disk_rows', lambda env: [])  # this machine's free space decides no test
         for seam in ('_windows', '_linux', '_darwin'):  # snapshot() then answers {}
             monkeypatch.setattr(sessions_busy_top, seam, _refuse(f'sessions_busy_top.{seam}'))
     for module, seam in ((sessions_pi_server, 'SPAWN'), (sessions_pi_server, 'HTTP_GET'),
@@ -211,6 +214,14 @@ def user_view_walk(monkeypatch):
     for key in list(os.environ):
         if key.upper().startswith('CODEX_'):
             monkeypatch.delenv(key, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def codex_seams(tmp_path, monkeypatch):
+    """j686: no test reads the machine's Codex chats or rings one (a ring spends the user's allowance)."""
+    monkeypatch.setattr(sessions_codex_chats, 'sessions_folder', lambda env: tmp_path / 'codex-sessions')
+    monkeypatch.setattr(sessions_msg_ring, 'codex_program', lambda: None)
+    monkeypatch.setattr(sessions_msg_ring, 'run', _refuse('codex queue'))
 
 
 @pytest.fixture(autouse=True)

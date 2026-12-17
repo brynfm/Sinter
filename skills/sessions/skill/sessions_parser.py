@@ -546,9 +546,11 @@ def build_parser() -> argparse.ArgumentParser:
     surveying.add_argument('--days', type=int, default=SURVEY_DAYS,
                            help=f'count commits from this many days back (default {SURVEY_DAYS})')
     commands.add_parser('check', help='does this work on this machine?')
-    busy = commands.add_parser('busy', help='is this machine free for costly work? exit 75 when a heavy program runs '
-                                            'or CPU, memory or GPU is loaded')
-    busy.add_argument('--json', action='store_true', help='one JSON line: busy, running, cpu, memory, gpu, reasons')
+    busy = commands.add_parser('busy', help='is this machine free for costly work? exit 75 when a heavy program runs, '
+                                            'memory is at its limit or a disk is low')
+    busy.add_argument('--json', action='store_true', help='one JSON line: busy, running, cpu, memory, gpu, reasons, '
+                                                         'disks')
+    busy.add_argument('--ignore-disk', action='store_true', help='low disk never holds it: a step that writes little')
     routing = commands.add_parser('routes', help="does the installed Claude Code still have the open command and link "
                                                  "Sinter opens sessions by? exit 1 when one is gone, 3 when none installed")
     routing.add_argument('--fresh', action='store_true', help='check again even when the record names this version')
@@ -583,7 +585,8 @@ def build_parser() -> argparse.ArgumentParser:
     worktrees.add_argument('names', nargs='*', metavar='NAME',
                            help='only these (folder name, agent id or path): their agent is done')
     worktrees.add_argument('--clean', action='store_true', help='remove the ones on their own branch, every commit on '
-                                                              'the main branch, tree clean, and named or idle a day; '
+                                                              'the main branch, tree clean, and named, idle a day, or '
+                                                              'an hour with 1 GB or more of build output; '
                                                               'report the rest')
     worktrees.add_argument('--brief', action='store_true', help='one line when any need attention, else nothing')
     worktrees.add_argument('--into', help="the branch agents' work goes to (default: the main tree's)")

@@ -1,5 +1,6 @@
 """busy (j208): is this machine free for costly work? A heavy program the user named running, or CPU, memory or GPU
-loaded, says busy, so a session holds a full build, a whole test suite, a render or a large download.
+loaded, or a disk it writes to low, says busy, so a session holds a full build, a whole test suite, a render or a large
+download.
 Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -24,6 +26,12 @@ MACHINE_BUSY = 75  # EX_TEMPFAIL: try again later, as a project's own gate pause
 # Percent in use at which the machine counts as loaded. Memory: ~90% is usual with many sessions open (measured
 # 89-92% here, 2026-10-17, nothing heavy running), so only near exhaustion counts.
 BUSY_AT = {'cpu': 85.0, 'memory': 95.0, 'gpu': 85.0}
+# Free GiB under which heavy work holds: room for what is already running to finish, never a cap on use (owner
+# 2026-12-17). Measured: an agent worktree with its build output holds 5 GiB (2026-10-28: 22, 114 GiB) to 14 GiB
+# (j188: 2, 28.6 GB), so three at once need up to 43; at the 300 MB/s seen 2026-12-17, 50 GiB lasts under 3 minutes.
+# A small disk (hosted machine, laptop) holds at the share instead, else it would always read busy.
+LOW_DISK_GIB = 50.0
+LOW_DISK_SHARE = 0.10
 LOAD_NAMES = {'cpu': 'CPU', 'memory': 'memory', 'gpu': 'GPU'}
 SAMPLE_SECONDS = 0.5  # CPU use is measured over this long
 NAMES_CUT = sys.platform.startswith('linux')  # `ps -o comm=` there cuts a name at COMM_CHARS (review C-F19)
@@ -301,6 +309,32 @@ def machine_load() -> dict[str, float | None]:
     return {'cpu': cpu, 'memory': memory, 'gpu': _gpu_load()}
 
 
+def _temp_folder() -> Path:
+    """The temp folder named; gettempdir() alone moves on from one whose disk is completely full."""
+    named = (Path(value) for key in ('TMPDIR', 'TEMP', 'TMP') if (value := os.environ.get(key)))
+    return next((path for path in named if path.is_dir()), None) or Path(tempfile.gettempdir())
+
+
+def disk_rows(env: Mapping[str, str], usage: Callable[[Path], Any] = shutil.disk_usage) -> list[dict[str, Any]]:
+    """Each disk work here writes to (this folder's, the temp folder's, Claude's config folder's), once: its name, GiB
+    free, the GiB under which heavy work holds, whether it is low. One that cannot be read is left out."""
+    rows: dict[int, dict[str, Any]] = {}
+    for place in (Path.cwd, _temp_folder, lambda: config_root(env)):
+        try:
+            folder = place()
+            device = folder.stat().st_dev
+            if device in rows:
+                continue
+            space = usage(folder)
+        except (OSError, ValueError):
+            continue
+        limit = min(LOW_DISK_GIB, space.total / GIB * LOW_DISK_SHARE)
+        free = space.free / GIB
+        rows[device] = {'disk': folder.drive or folder.as_posix(), 'free_gib': round(free, 1),
+                        'hold_under_gib': round(limit, 1), 'low': free < limit}
+    return list(rows.values())
+
+
 def _is_heavy(name: str, want: str, prefix: bool) -> bool:
     """A process name (lower case) is a heavy program named `want` (`want*` when prefix). Where names are cut, a name
     of exactly COMM_CHARS matches a longer exact `want` by its start: `UnrealEditor-Cmd` lists as `UnrealEditor-Cm`."""
@@ -329,19 +363,25 @@ def busy_reasons(env: Mapping[str, str], processes: Callable[[], list[str] | Non
     return _measure(env, processes, load)[2]
 
 
-def run_busy(env: Mapping[str, str], as_json: bool = False,
+def run_busy(env: Mapping[str, str], as_json: bool = False, ignore_disk: bool = False,
              processes: Callable[[], list[str] | None] = running_programs,
              load: Callable[[], dict[str, float | None]] = machine_load,
              machine: Callable[[], tuple[list[Stray], int | None]] = machine_state,
              processes_top: Callable[[], Table] = snapshot, clock: Callable[[], float] = time.monotonic,
-             headroom: Callable[[], tuple[float | None, float | None]] | None = None) -> int:
+             headroom: Callable[[], tuple[float | None, float | None]] | None = None,
+             disks: Callable[[Mapping[str, str]], list[dict[str, Any]]] | None = None) -> int:
     """`busy`: 0 and `Free: ...` when the machine has room for costly work; MACHINE_BUSY and why when a heavy
-    program runs or memory is at its limit (CPU and GPU load never hold work). Names tool calls still running long (sessions_strays); those
-    never make it busy: a wrong guess there would hold every session's work until someone stopped it. --json adds
+    program runs, memory is at its limit or a disk is low (disk_rows; CPU and GPU load never hold work). Names tool calls still running long (sessions_strays); those
+    never make it busy: a wrong guess there would hold every session's work until someone stopped it. --ignore-disk:
+    for a step that writes little (reopening a chat), low disk never holds it. --json adds
     free memory in GiB and the limits (`busy_at`): the test runner decides from them, never from `busy`."""
     before, started = processes_top(), clock()
     running, measured, reasons = _measure(env, processes, load)
     reasons = [reason for reason in reasons if not reason.startswith(('CPU at', 'GPU at'))]  # load never holds work
+    space = [] if ignore_disk else (disks or disk_rows)(env)  # read at call time: the tests' conftest stub applies
+    low = [row for row in space if row['low']]
+    reasons += [f"disk {row['disk']} has {row['free_gib']:g} GiB free (holds under {row['hold_under_gib']:g})"
+                for row in low]
     full = [key for key in ('memory', 'cpu') if (measured.get(key) or 0) >= BUSY_AT[key]]
     using: list[dict[str, Any]] = []
     if full:  # before machine(): its own queries must not count
@@ -351,13 +391,17 @@ def run_busy(env: Mapping[str, str], as_json: bool = False,
         avail, commit = (headroom or memory_headroom)()  # read at call time: the tests' conftest stub applies
         print(json.dumps({'busy': bool(reasons), 'running': running, **{key: measured.get(key) for key in BUSY_AT},
                           'reasons': reasons, 'top': using, 'strays': stray_json(long_running), 'handles': handles,
-                          'avail_gib': avail, 'commit_avail_gib': commit, 'busy_at': BUSY_AT}))
+                          'avail_gib': avail, 'commit_avail_gib': commit, 'busy_at': BUSY_AT,
+                          'disks': space}))
         return MACHINE_BUSY if reasons else 0
     if reasons:
         print(f'Busy: {", ".join(reasons)}. Hold costly work (a full build, a whole test suite, a render, a large '
               'download): do lighter work, tell the user once.')
         if using:
             print(top_line(using, full[0]))
+        if low:
+            print('To free disk: sessions.py worktrees (in each project) lists its worktrees with their size; --clean '
+                  'removes merged ones.')
     else:
         known = [f'{LOAD_NAMES[key]} {measured[key]:g}%' for key in BUSY_AT if measured.get(key) is not None]
         print(f'Free: {", ".join(known)}.' if known else 'Free: load unknown.')

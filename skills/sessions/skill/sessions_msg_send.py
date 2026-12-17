@@ -15,7 +15,10 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import sessions_msg_members as members
+import sessions_msg_ring as msg_ring
 import sessions_msg_store as msg_store
+import sessions_msg_task as msg_task
+import sessions_msg_unread as msg_unread
 import sessions_role_store as roles
 import sessions_sender_verbs as sender_verbs
 import sessions_store as store
@@ -99,6 +102,7 @@ class SenderFacts:
     label: str  # chat label (Codex) or session name (Claude, Pi); '' when none
     session_id: str | None  # a Claude or Pi conversation id: a non-Claude reader sees _shown_outside of it
     state: str  # 'now', 'left' or 'revoked'
+    is_task: bool = False  # the store's mark, written when the coordinator sent it (j686)
 
 
 # -- the parser and handlers (Task 3's `msg` parser wires these) ------------------------------------------------------
@@ -106,7 +110,8 @@ class SenderFacts:
 def add_parsers(subparsers: argparse._SubParsersAction) -> None:
     send = subparsers.add_parser('send', help='store a message for a member, a Claude session or role:<role>')
     send.add_argument('--to', required=True, help='a member id, a Claude session, or role:<role>')
-    send.add_argument('--kind', choices=msg_store.KINDS, default='note', help='a label only (default note)')
+    send.add_argument('--kind', choices=(*msg_store.KINDS, msg_task.TASK), default='note',
+                      help="a label only (default note); task: the coordinator's ordinary work for one Codex chat")
     send.add_argument('--reply-to', dest='reply_to', help='m<N>: the message this answers')
     text = send.add_mutually_exclusive_group(required=True)
     text.add_argument('--text')
@@ -123,30 +128,20 @@ def add_parsers(subparsers: argparse._SubParsersAction) -> None:
 Handler = Callable[[Path, argparse.Namespace, Mapping[str, str], datetime], int]  # Task 3's order
 
 
-def _exit(run: Callable[[], int]) -> int:
-    """Review T4-I1: a refusal exits 1 with its one line (sessions_tick maps a raised Refusal to 2); caught here,
-    outside every transaction, so the write rolled back first."""
-    try:
-        return run()
-    except Refusal as refusal:
-        print(refusal)
-        return 1
-
-
 def _send(root: Path, args: argparse.Namespace, env: Mapping[str, str], now: datetime) -> int:
-    return _exit(lambda: run_send(root, env, now, args.to, args.kind, args.reply_to, args.text, args.text_file))
+    return run_send(root, env, now, args.to, args.kind, args.reply_to, args.text, args.text_file)
 
 
 def _inbox(root: Path, args: argparse.Namespace, env: Mapping[str, str], now: datetime) -> int:
-    return _exit(lambda: run_inbox(root, env, now, args.peek, args.after))
+    return run_inbox(root, env, now, args.peek, args.after)
 
 
 def _read(root: Path, args: argparse.Namespace, env: Mapping[str, str], now: datetime) -> int:
-    return _exit(lambda: run_read(root, env, now, args.message_id))
+    return run_read(root, env, now, args.message_id)
 
 
 def _sent(root: Path, args: argparse.Namespace, env: Mapping[str, str], now: datetime) -> int:
-    return _exit(lambda: run_sent(root, env, now, args.all))
+    return run_sent(root, env, now, args.all)
 
 
 HANDLERS: dict[str, Handler] = {'send': _send, 'inbox': _inbox, 'read': _read, 'sent': _sent}
@@ -167,6 +162,8 @@ def run_send(root: Path, env: Mapping[str, str], now: datetime, to: str, kind: s
             raise Refusal(NO_STORE)
         who = members.speaker(env, project, conn, walk, now=now)
         target = _target(conn, project, who, to)
+        if kind == msg_task.TASK:
+            _check_task(conn, who, target)
         if reply is not None:
             _check_reply(conn, who, reply)
     clean = _message_text(folder, project, env, target, text, text_file)
@@ -177,12 +174,17 @@ def run_send(root: Path, env: Mapping[str, str], now: datetime, to: str, kind: s
     if target.codex_or_role and any(_holds_private(at, clean) for at in {project, folder}):  # T4-M10: both lists  # D4: any sender; an unreadable list refuses
         raise Refusal(PRIVATE_IN_MESSAGE)
     sender_verbs.judge_named(target.key, now, clean)  # D4: the resolved reader, before any write (file_sent's order)
-    body_hash =hashlib.sha256(clean.encode('utf-8')).hexdigest()
+    is_task = kind == msg_task.TASK  # its own dedupe key: the same words as a question are another message
+    body_hash = hashlib.sha256(((msg_task.TASK + '\0' if is_task else '') + clean).encode('utf-8')).hexdigest()
+    kind = msg_task.STORED_KIND if is_task else kind
     stamp = _stamp(now)
+    chat: msg_store.ChatMember | None = None  # the Codex chat to ring (j686)
     with _writing(project) as conn:  # the checks again where they count: a state may have moved since the read
         who = members.speaker(env, project, conn, walk, now=now)
         if _target(conn, project, who, to) != target:  # review T4-M3: the reader the checks judged, or none
             raise Refusal(RECIPIENT_MOVED)
+        if is_task:
+            _check_task(conn, who, target)
         if reply is not None:
             _check_reply(conn, who, reply)
         found =msg_store.find_duplicate(conn, who.member_id, target.to_member, target.to_role, kind, reply, body_hash,
@@ -196,9 +198,18 @@ def run_send(root: Path, env: Mapping[str, str], now: datetime, to: str, kind: s
             msg_store.log(conn, stamp, who.member_id, 'send', {'id': found, 'kind': kind, 'proof': who.proof,
                                                                'to': target.to_member or ROLE_PREFIX + str(target.to_role)})
             stored = True
+            if is_task:
+                msg_task.mark(conn, stamp, who.member_id, found)
+            if target.to_member is not None and target.codex_or_role:
+                chat = msg_store.chat_member(conn, target.to_member)
+                count = msg_store.count_uncollected(conn, to_member=target.to_member)
+                held_back = msg_ring.claim(conn, target.to_member, found, now)
         else:
             stored = False
     print(STORED.format(id=found, recipient=target.shown) if stored else ALREADY.format(id=found))
+    if chat is not None:  # after the write: the message is kept whatever the ring does
+        print(msg_ring.NOT_RUNG.format(why=held_back) if held_back is not None else
+              msg_ring.ring(env, project, chat, found, count, now, is_task))
     return 0
 
 
@@ -221,6 +232,7 @@ def run_inbox(root: Path, env: Mapping[str, str], now: datetime, peek: bool, aft
         else:
             rows, total = _addressed_after(conn, who.member_id, held, start, INBOX_SHOWN_MAX)
         shown = _fit(conn, project, who, rows)
+        closing = _closing(conn, [message for message, _ in shown])
         collected = [message.id for message, _ in shown if message.collected_at is None]
         if not peek and collected:
             msg_store.collect(conn, collected, stamp, who.member_id)
@@ -230,7 +242,7 @@ def run_inbox(root: Path, env: Mapping[str, str], now: datetime, peek: bool, aft
         return 0
     for _, lines in shown:
         print('\n'.join(lines))
-    print(AGREEMENT_LINE)
+    print(closing)
     if total > len(shown):
         command = 'msg inbox' if start is None else f'msg inbox --after m{shown[-1][0].id}'
         print(MORE.format(count=total - len(shown), command=command))
@@ -253,11 +265,12 @@ def run_read(root: Path, env: Mapping[str, str], now: datetime, message_id: str)
         if message is None or not (message.from_member == who.member_id or _receives(who, held, message)):
             raise Refusal(NO_MESSAGE.format(id=number))
         lines = frame(message, who, project, _sender_facts(conn, message))
+        closing = _closing(conn, [message])
         if _receives(who, held, message) and message.collected_at is None:
             msg_store.collect(conn, [number], stamp, who.member_id)
             msg_store.log(conn, stamp, who.member_id, 'collect', {'ids': [number], 'proof': who.proof})
     print('\n'.join(lines))
-    print(AGREEMENT_LINE)
+    print(closing)
     return 0
 
 
@@ -286,21 +299,17 @@ def run_sent(root: Path, env: Mapping[str, str], now: datetime, all_: bool) -> i
 # -- who reads what ---------------------------------------------------------------------------------------------------
 
 def held_roles(conn: Connection, speaker: members.Speaker) -> tuple[str, ...]:
-    """The roles whose messages `speaker` reads now: the S1 seats it holds, and 'coordinator' when that role has no
-    binding and the coordinator record's holder is the speaker's own session (spec D3: the mirror, read now)."""
-    held = set(msg_store.roles_held_by(conn, speaker.member_id))
-    if speaker.session_row is not None and roles.COORDINATOR not in held \
-            and roles.binding(conn, roles.COORDINATOR) is None:
-        data = store.read_coordinator(conn)
-        holder = data.get('holder') if isinstance(data, dict) else None
-        with classified(conn.path):
-            if isinstance(holder, str) and store._key_of(conn, holder) == speaker.session_row:
-                held.add(roles.COORDINATOR)
-    return tuple(sorted(held))
+    """The roles whose messages `speaker` reads now."""
+    return msg_unread.held_roles(conn, speaker.member_id, speaker.session_row)
 
 
 def _receives(who: members.Speaker, held: Sequence[str], message: msg_store.Message) -> bool:
     return message.to_member == who.member_id or (message.to_role is not None and message.to_role in held)
+
+
+def _check_task(conn: Connection, who: members.Speaker, target: Target) -> None:
+    msg_task.check_sender(who.harness, who.session_row, held_roles(conn, who),
+                          target.to_member is not None and target.codex_or_role)
 
 
 def _check_reply(conn: Connection, who: members.Speaker, number: int) -> None:
@@ -339,6 +348,14 @@ def _fit(conn: Connection, project: Path, who: members.Speaker,
     return shown
 
 
+def _closing(conn: Connection, shown: Sequence[msg_store.Message]) -> str:
+    """The inbox's last word: which ids are tasks, by the store's mark."""
+    tasks = [f'm{message.id}' for message in shown if msg_task.is_task(conn, message)]
+    if not tasks:
+        return AGREEMENT_LINE
+    return (msg_task.CLOSING if len(tasks) == 1 else msg_task.CLOSING_MORE).format(tasks=', '.join(tasks))
+
+
 # -- the frame ---------------------------------------------------------------------------------------------------------
 
 def _sender_facts(conn: Connection, message: msg_store.Message) -> SenderFacts:
@@ -352,13 +369,14 @@ def _sender_facts(conn: Connection, message: msg_store.Message) -> SenderFacts:
                            (int(message.from_member),)).fetchone() if message.from_member.isdigit() else None
     if row is None:
         return SenderFacts('', None, 'left')
-    return SenderFacts(row['name'] or '', row['conversation_id'], 'now' if row['has_file'] else 'left')  # T4-M9
+    return SenderFacts(row['name'] or '', row['conversation_id'], 'now' if row['has_file'] else 'left',  # T4-M9
+                       msg_task.is_task(conn, message))
 
 
 def frame(message: msg_store.Message, reader: members.Speaker, project: Path, sender: SenderFacts) -> list[str]:
     """Spec D4: the header (FRAME), a line of labels (kind, reply-to, role), then each body line behind BODY_PREFIX,
     re-cleaned (the store is same-user writable), tabs as spaces, cut at BODY_WIDTH. A Claude or Pi sender's name as
-    _shown_outside gives it to a non-Claude reader."""
+    _shown_outside gives it to a non-Claude reader. A task (j686) has its own header and limits."""
     if sender.session_id is not None and msg_store.membership(reader.harness) != msg_store.SESSION:
         label = _shown_outside(project, sender.label, sender.session_id)
     else:
@@ -366,7 +384,11 @@ def frame(message: msg_store.Message, reader: members.Speaker, project: Path, se
     lines = [FRAME.format(id=message.id, harness=_one_line(sanitize(message.from_harness)),
                           label=_one_line(sanitize(label)) or '-', member=_one_line(sanitize(message.from_member)),
                           project=_one_line(project.name), state=sender.state)]
-    about = [f'kind {_one_line(sanitize(message.kind))}']  # review T4-M5: every stored field re-cleaned
+    if sender.is_task:
+        lines = [msg_task.HEADER.format(id=message.id, project=_one_line(project.name)),
+                 f'  from {_one_line(sanitize(label)) or "-"} ({_one_line(sanitize(message.from_member))})',
+                 '  ' + msg_task.LIMITS]
+    about = [f'kind {msg_task.TASK if sender.is_task else _one_line(sanitize(message.kind))}']  # review T4-M5: every stored field re-cleaned
     if message.reply_to is not None:
         about.append(f'reply to m{message.reply_to}')
     if message.to_role is not None:

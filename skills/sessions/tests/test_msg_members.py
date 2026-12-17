@@ -19,7 +19,7 @@ import sessions_role_store as roles
 import sessions_store as store
 import sessions_user_view
 from helpers import NOW, SID_A, SID_B, SID_C, project, put_file
-from sessions_base import Refusal, _stamp
+from sessions_base import BUSY, DATABASE, Refusal, _stamp
 from test_role_identity import MARKER_ROWS, here, proc
 
 THREAD = 'thread-0001-fixture'
@@ -161,7 +161,7 @@ def test_codex_joins_gets_code_pending_row(rig):
     said = rig.out()
     code = rig.code_of(said)
     assert set(code) <= set(members.ADMIT_ALPHABET) and len(code) == members.CODE_LENGTH
-    assert members.CARRY_CODE in said
+    assert members.CARRY_CODE.format(code=code) in said and members.CARRY_ONLY in said
     [row] = rig.rows()
     assert re.fullmatch(r'codex-[0-9a-f]{8}', row.member_id)
     assert (row.harness, row.label, row.state, row.joined_at) == ('codex', 'Reviewer', 'pending', STAMP)
@@ -447,15 +447,25 @@ def test_worker_inherited_claude_or_pi_env_refused(rig):
     assert [row.member_id for row in rig.rows()] == [member] and rig.chat().state == 'member'
 
 
+def test_claude_under_codex_is_a_worker_a_plain_claude_a_session(rig):
+    """j684 (security, j682): S1's resolve stops at the nearest Claude; a Codex chat's nested `claude -p` holding a
+    registered session sends, reads, joins and leaves as nobody."""
+    for walk, thread in ((CLAUDE_UNDER_CODEX, None), (CLAUDE_UNDER_CODEX, THREAD), (CLAUDE, THREAD), (CLAUDE, '')):
+        assert rig.refusal(walk, thread, CLAUDE_CODE_SESSION_ID=SID_A) == members.WORKER_NO_MEMBERSHIP, (walk, thread)
+        for verb in (lambda **env: rig.join('Twice', thread, **env), lambda **env: rig.leave(thread, **env)):
+            assert verb(walk=walk, CLAUDE_CODE_SESSION_ID=SID_A) == (1, members.WORKER_NO_MEMBERSHIP + chr(10))
+    assert rig.speaker(CLAUDE, CLAUDE_CODE_SESSION_ID=SID_A) == members.Speaker(
+        str(rig.row_a), 'claude', 'Alpha', rig.row_a)
+    assert rig.rows() == []
+
+
 def test_codex_env_id_under_claude_walk_ignored(rig):
     rig.member()
     assert rig.refusal(CLAUDE, THREAD) == members.NOT_MEMBER
     assert rig.speaker(TERMINAL, THREAD).proof == members.ENV_ONLY  # d410: a cut walk + thread id is the chat
     assert rig.refusal(PI, THREAD) == members.NOT_MEMBER
-    assert rig.speaker(CLAUDE, THREAD, CLAUDE_CODE_SESSION_ID=SID_A) == members.Speaker(
-        str(rig.row_a), 'claude', 'Alpha', rig.row_a)
-    assert rig.join('Twice', THREAD, walk=CLAUDE, CLAUDE_CODE_SESSION_ID=SID_A) == (1, members.CODEX_ONLY + chr(10))
-    assert rig.leave(walk=CLAUDE, CLAUDE_CODE_SESSION_ID=SID_A) == (1, members.CODEX_ONLY + chr(10))
+    assert rig.join('Twice', None, walk=CLAUDE, CLAUDE_CODE_SESSION_ID=SID_A) == (1, members.CODEX_ONLY + chr(10))
+    assert rig.leave(None, walk=CLAUDE, CLAUDE_CODE_SESSION_ID=SID_A) == (1, members.CODEX_ONLY + chr(10))
     assert len(rig.rows()) == 1 and rig.chat().state == 'member'
 
 
@@ -467,7 +477,7 @@ def test_join_leave_name_codex_only_to_a_proven_claude_only(rig):
                       (CODEX_UNDER_AG, {})):
         assert rig.join('Chat', THREAD, walk=walk, **env) == (1, members.NOT_MEMBER + chr(10)), (walk, env)
         assert rig.leave(walk=walk, **env) == (1, members.NOT_MEMBER + chr(10)), (walk, env)
-    assert rig.join('Chat', THREAD, walk=CLAUDE, CLAUDE_CODE_SESSION_ID=SID_A) == (1, members.CODEX_ONLY + chr(10))
+    assert rig.join('Chat', None, walk=CLAUDE, CLAUDE_CODE_SESSION_ID=SID_A) == (1, members.CODEX_ONLY + chr(10))
     assert rig.rows() == []
 
 
@@ -566,13 +576,15 @@ def test_members_listing_no_code_no_hash_shown_outside_names(rig):
     assert said.splitlines() == [
         'Claude sessions:', f'  Alpha ({rig.row_a})', f'  Beta ({rig.row_b})', f'  Robin box ({row_c})',
         'Codex chats:', f'  Two ({member}): member since {_stamp(minutes(1))}, last use never',
-        f'  One ({pending.member_id}): pending until {_stamp(minutes(2 + members.ADMIT_CODE_MINUTES))}']
+        f'  One ({pending.member_id}): pending until {_stamp(minutes(2 + members.ADMIT_CODE_MINUTES))}',
+        members.msg_trust.UNTRUSTED]
     exit_code, shown = rig.listing(CODEX, as_json=True, thread=OTHER)
     data = json.loads(shown)
     assert [entry['name'] for entry in data['claude']] == ['Alpha', 'Beta', SID_C[:8]]
     assert data['codex'][0] == {'id': member, 'label': 'Two', 'state': 'member', 'admitted': _stamp(minutes(1)),
-                                'last_use': None, 'until': None, 'proof': 'walk'}
+                                'last_use': None, 'until': None, 'proof': 'walk', 'by_trust': False}
     assert 'Robin' not in shown
+    assert 'Robin' not in rig.listing(CLAUDE_UNDER_CODEX, CLAUDE_CODE_SESSION_ID=SID_A)[1]  # j684: an outside reader
     assert rig.listing(None)[1].count(SID_C[:8]) == 1  # an unreadable walk is an outside reader too
     for text in (said, shown):
         for secret in (code, THREAD, OTHER, sha(THREAD), sha(OTHER), pending.code_hash):
@@ -589,7 +601,7 @@ def test_expired_pending_row_frees_its_label_and_lists_expired(rig):
     fresh = rig.chat(OTHER)
     assert rig.join('Reviewer', THREAD, now=later) == (1, members.LABEL_TAKEN.format(label='Reviewer') + chr(10))
     exit_code, said = rig.listing(CLAUDE, now=later, CLAUDE_CODE_SESSION_ID=SID_A)
-    assert exit_code == 0 and said.splitlines()[-2:] == [f'  Reviewer ({old.member_id}): code expired at {expires}',
+    assert exit_code == 0 and said.splitlines()[-3:-1] == [f'  Reviewer ({old.member_id}): code expired at {expires}',
                                                          f'  reviewer ({fresh.member_id}): pending until {fresh_until}']
     data = json.loads(rig.listing(CLAUDE, as_json=True, now=later, CLAUDE_CODE_SESSION_ID=SID_A)[1])
     assert [(entry['id'], entry['state'], entry['until']) for entry in data['codex']] == [
@@ -654,6 +666,9 @@ def test_cut_walk_codex_chat_by_thread_id_env_only_proof(rig):
     assert members.run_admit(rig.tmp, rig.env(THREAD), NOW, rig.code_of(said)) == 1 and owner.prompts == []
     assert rig.out().strip() == members.ONLY_USER_ADMITS and rig.chat().state == 'pending'
     assert rig.admit(rig.code_of(said))[0] == 0
+    member, thread = rig.chat().member_id, {members.CODEX_THREAD_ENV: THREAD}
+    assert rig.revoke(member, sid=None, walk=CUT_WALK, **thread) == (1, members.ONLY_MEMBERS_REVOKE + chr(10))
+    assert owner.prompts == [] and rig.chat().state == 'member'  # R-M3
     found = rig.speaker(CUT_WALK, THREAD)
     assert (found.member_id, found.proof) == (rig.chat().member_id, members.ENV_ONLY)
     assert rig.speaker(CODEX, THREAD).proof == members.WALK
@@ -710,7 +725,7 @@ def test_member_verbs_print_stored_fields_cleaned(rig):
 def test_usage_lists_every_msg_verb():
     """Review F-M4."""
     lines = [line for line in sessions.__doc__.splitlines() if 'sessions.py msg ' in line]
-    for verb in ('join', 'admit', 'revoke', 'leave', 'members', 'send', 'inbox', 'read', 'sent'):
+    for verb in ('join', 'admit', 'revoke', 'leave', 'members', 'send', 'inbox', 'read', 'sent', 'trust'):
         assert any(re.search(rf'[ |]{verb}\b', line) for line in lines), verb
 
 
@@ -740,7 +755,8 @@ def test_store_the_sandbox_cannot_write_refused_with_one_line(rig):
     """T0 191952: a sandboxed chat in a worktree cannot write the main tree's store: exit 1, one line naming the
     folder, no id."""
     rig.walk(CODEX)
-    for error in (store.StoreReadOnly(rig.project, 'attempt to write a readonly database'), PermissionError(13, 'denied')):
+    denied = PermissionError(13, 'denied', str(rig.project / DATABASE))
+    for error in (store.StoreReadOnly(rig.project, 'attempt to write a readonly database'), denied):
         def opener(project_folder, error=error):
             raise error
         rig.monkeypatch.setattr(sessions_files, '_open_write', opener)
@@ -748,3 +764,17 @@ def test_store_the_sandbox_cannot_write_refused_with_one_line(rig):
         said = rig.out()
         assert said == sessions_msg.CANNOT_WRITE.format(folder=rig.project) + chr(10), said
         assert THREAD not in said and sha(THREAD) not in said
+
+
+def test_other_errors_keep_their_own_words(rig):
+    """R-M1: a locked store says busy, another file's PermissionError is raised; R-M2: a refusal prints cleaned."""
+    def run(error):
+        def handler(root, args, env, now):
+            raise error
+        rig.monkeypatch.setitem(sessions_msg.HANDLERS, 'inbox', handler)
+        return sessions.main(['msg', 'inbox'], rig.env(THREAD), NOW), rig.out()
+    assert run(sqlite3.OperationalError('database is locked')) == (2, BUSY + chr(10))
+    with pytest.raises(PermissionError):
+        run(PermissionError(13, 'denied', str(rig.tmp / 'body.txt')))
+    stored = Refusal('held by Evil' + chr(10) + 'Injected' + chr(27) + '[2J')
+    assert run(stored) == (1, 'held by Evil Injected[2J' + chr(10))

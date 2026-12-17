@@ -468,7 +468,7 @@ async function reopen($: EngineInterface, tick: Tick) {
   }
   const heldByAdvance = `reopen of ${choice.target.name} held: an advance since the board read granted or failed`
   if (await placesMoved()) return note($, heldByAdvance)
-  const busy = await runSessions($, ['busy'], 30_000)
+  const busy = await runSessions($, ['busy', '--ignore-disk'], 30_000) // a chat writes little
   if (busy.exitCode !== 0) { // m1: only a clean 0 lets it go; 75 busy, else the check itself failed
     await note($, `reopen of ${choice.target.name} held: ` + (busy.exitCode === 75
       ? 'sessions.py busy says the machine is busy' : `sessions.py busy failed (exit ${busy.exitCode})`))

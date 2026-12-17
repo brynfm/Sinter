@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+import sessions_msg
 import sessions_msg_members as members
 import sessions_msg_send as msg
 import sessions_msg_store as msg_store
@@ -135,7 +136,7 @@ def header(number, harness, label, member, state='now', folder='Acme'):
 
 def test_round_trip_send_peek_inbox_sent_collected(world, capsys):
     assert world.send(world.a, X) == 0
-    assert capsys.readouterr().out.strip() == msg.STORED.format(id=1, recipient=f'Reviewer ({X})')
+    assert capsys.readouterr().out.splitlines()[0] == msg.STORED.format(id=1, recipient=f'Reviewer ({X})')
     assert world.inbox(X, peek=True) == 0
     out = capsys.readouterr().out.splitlines()
     assert out[0] == header(1, 'claude', 'Builder', str(world.a))
@@ -192,7 +193,7 @@ def test_retry_within_dedupe_one_row_collected_or_not(world, capsys):
 def test_after_window_second_row(world, capsys):
     world.send(world.a, X)
     world.send(world.a, X, now=NOW + timedelta(seconds=msg.MSG_DEDUPE_SECONDS + 1))
-    assert capsys.readouterr().out.splitlines()[-1] == msg.STORED.format(id=2, recipient=f'Reviewer ({X})')
+    assert msg.STORED.format(id=2, recipient=f'Reviewer ({X})') in capsys.readouterr().out.splitlines()
     assert len(world.rows()) == 2
 
 
@@ -228,7 +229,7 @@ def test_dedupe_race_one_row(world, monkeypatch, capsys):
         thread.join(60)
     assert results == [0, 0]
     assert len(world.rows()) == 1
-    assert sorted(capsys.readouterr().out.splitlines()) == sorted(
+    assert sorted(line for line in capsys.readouterr().out.splitlines() if 'ung' not in line) == sorted(
         [msg.STORED.format(id=1, recipient=f'Reviewer ({X})'), msg.ALREADY.format(id=1)])
 
 
@@ -558,7 +559,7 @@ def test_handlers_take_parsed_arguments(world, capsys):
 def test_handler_refusals_exit_1(world, capsys):
     """Review T4-I1: a refusal is exit 1 and its one line, whatever the dispatch around (sessions_tick maps to 2)."""
     def run(env, *argv):
-        return msg.HANDLERS[argv[0]](world.root, msg_parser().parse_args(['msg', *argv]), env, NOW)
+        return sessions_msg.run_msg(world.root, msg_parser().parse_args(['msg', *argv]), env, NOW)
     worker = {'FAKE_WORKER': '1', 'CLAUDE_CONFIG_DIR': str(world.root)}
     assert run(worker, 'inbox') == 1 and capsys.readouterr().out.strip() == WORKER
     for number in range(msg.UNCOLLECTED_PER_PAIR):

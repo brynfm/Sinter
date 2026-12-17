@@ -81,6 +81,38 @@ def test_a_bare_clean_keeps_a_merged_one_active_today_and_sweeps_it_once_idle_a_
     assert not path.exists() and 'worktree-agent-a2' not in branches(repo)
 
 
+def with_build(path: Path, size: int = 4096) -> Path:
+    (path / 'target').mkdir()
+    (path / 'target' / 'big.bin').write_bytes(b'0' * size)
+    return path
+
+
+def test_a_bare_clean_removes_a_merged_one_with_big_build_output_at_once_and_nothing_less_sure(repo, capsys, monkeypatch):
+    monkeypatch.setattr(sessions_worktrees, 'BIG_BUILD', 4096)
+    merged = with_build(agent(repo, 'agent-b1', 'one\n'))
+    small = with_build(agent(repo, 'agent-b2', 'two\n'), 100)
+    noted = with_build(agent(repo, 'agent-b3', 'three\n'))
+    (noted / 'notes').mkdir()
+    (noted / 'notes' / 'report.md').write_text('evidence\n', encoding='utf-8')
+    dirty = with_build(agent(repo, 'agent-b4', 'four\n'))
+    (dirty / 'base.txt').write_text('edited\n', encoding='utf-8')
+    git(repo, 'cherry-pick', '-x', *(f'worktree-agent-b{index}' for index in range(1, 5)))
+    unmerged = with_build(agent(repo, 'agent-b5', 'five\n'))
+    building = with_build(agent(repo, 'agent-b6'))  # nothing committed yet: its agent may be building now
+    forwarded = with_build(agent(repo, 'agent-b7'))
+    git(forwarded, 'reset', '-q', '--hard', 'HEAD~1')
+    git(forwarded, 'merge', '-q', '--ff-only', 'main')  # main's commits, none of its own
+    resumed = with_build(agent(repo, 'agent-b8', 'eight\n'))
+    git(repo, 'cherry-pick', '-x', 'worktree-agent-b8')
+    quiet = NOW + timedelta(hours=sessions_worktrees.QUIET_HOURS, minutes=10)
+    assert run(repo, clean=True) == 0
+    assert merged.exists()  # written to within the hour
+    os.utime(resumed / 'target' / 'big.bin', (quiet.timestamp() - 60,) * 2)  # built in again since its last commit
+    assert run(repo, now=quiet, clean=True) == 0
+    assert not merged.exists() and 'worktree-agent-b1' not in branches(repo)
+    assert all(path.exists() for path in (small, noted, dirty, unmerged, building, forwarded, resumed))
+
+
 def test_a_name_may_be_the_agent_id_or_the_worktree_path(repo):
     first = agent(repo, 'agent-a3', 'one\n')
     second = agent(repo, 'agent-a4', 'two\n')
@@ -704,6 +736,18 @@ def test_worktrees_that_are_not_an_agents_are_never_touched(repo, tmp_path, caps
     assert run(repo, now=LATER, clean=True) == 0
     assert mine.exists() and beside.exists() and {'feature', 'beside'} <= branches(repo)
     assert 'No agent worktrees' in capsys.readouterr().out
+
+
+def test_the_listing_shows_other_worktrees_with_size_and_state(repo, tmp_path, capsys):
+    beside = tmp_path / 'beside'
+    git(repo, 'worktree', 'add', '-q', '--detach', str(beside), 'HEAD')  # as Codex makes them
+    with_build(beside, 3 * sessions_worktrees.MB)
+    (beside / 'new.txt').write_text('x', encoding='utf-8')
+    (beside / 'notes').mkdir()
+    (beside / 'notes' / 'r.md').write_text('evidence', encoding='utf-8')
+    assert run(repo) == 0
+    line = next(line for line in capsys.readouterr().out.splitlines() if beside.as_posix() in line)
+    assert 'no branch  3.0 MB (3.0 MB build output)  1 uncommitted change; ignored files not build output: notes/' in line
 
 
 def test_run_from_inside_an_agent_worktree_reads_the_main_tree(repo, capsys):

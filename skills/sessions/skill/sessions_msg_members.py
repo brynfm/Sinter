@@ -15,6 +15,7 @@ from pathlib import Path
 
 import role_identity as identity
 import sessions_msg_store as msg_store
+import sessions_msg_trust as msg_trust
 import sessions_user_view as user_view  # process_walk read through the module: tests set the walk there
 from role_fence import ROLE_POWERS
 from role_identity import Caller, Proc
@@ -49,8 +50,12 @@ SUBAGENT_REFUSED = 'a Codex sub-agent cannot use msg; its chat can'
 NOT_MEMBER = 'not a member of this project'
 WAITING = 'waiting for admission until {time}'
 WAIT_EXPIRED = 'your admission code expired at {time}: run msg join for a new one'
+JOINED_BY_TRUST = 'joined {label} ({member}): the user trusts the Codex chats of this folder'
+ONLY_USER_TRUSTS = 'Only the user turns Codex trust on or off, in a Claude chat of this project.'
 ADMITTED = 'messages only: no role, no work, no approval'
-CARRY_CODE = 'Only the user carries this code: they type it in a Claude chat of this project. Do not write it anywhere.'
+CARRY_CODE = ('Show the user this line, word for word, then carry on with your task: Give this to any Claude chat of '
+              'this project to let me message them: sessions.py msg admit {code}')  # says itself what to run
+CARRY_ONLY = 'Only the user carries this code. Do not write it anywhere else.'
 CODEX_ONLY = 'only a Codex chat joins or leaves; a Claude session registered here is a member already'
 ALREADY_MEMBER = 'this chat is a member already ({member})'
 LABEL_SHAPE = 'a label is 1 to 40 of letters, digits, space, dot, underscore and hyphen'
@@ -120,13 +125,22 @@ def _claude_row(caller: Caller) -> int | None:
 
 
 def _admitter_row(env: Mapping[str, str], walk: list[Proc] | None, caller: Caller) -> int | None:
-    """admit and revoke (T3-I1): the proven Claude row only when no other harness marker (UNPROVEN too) sits anywhere
-    in the walk and the env holds no Codex thread id. S1's resolve looks no higher than the nearest Claude: a Codex
-    chat's nested `claude -p` would else admit itself or revoke others."""
+    """Every msg verb's Claude caller (T3-I1, j684): the proven Claude row only when no other harness marker (UNPROVEN
+    too) sits anywhere in the walk and the env holds no Codex thread id. S1's resolve looks no higher than the nearest
+    Claude: a Codex chat's nested `claude -p` would else admit itself, revoke others, or send and read as a session."""
     row = _claude_row(caller)
     if row is None or walk is None or identity._has_key(env, CODEX_THREAD_ENV):
         return None
     return None if any(identity.marker(proc) not in (None, 'claude') for proc in walk) else row
+
+
+def _session_row(env: Mapping[str, str], walk: list[Proc] | None, caller: Caller) -> int | None:
+    """The Claude session calling send, inbox, read, sent, join or leave; None: no proven one. A proven one under
+    another harness is a worker."""
+    row = _admitter_row(env, walk, caller)
+    if row is None and _claude_row(caller) is not None:
+        raise Refusal(WORKER_NO_MEMBERSHIP)
+    return row
 
 
 def _codex_worker(walk: list[Proc]) -> bool:
@@ -145,7 +159,7 @@ def codex_how(env: Mapping[str, str], walk: list[Proc] | None, caller: Caller) -
     d410): a cut walk with no marker at all (sandboxed desktop), the thread id set, no Claude, Pi or other harness env
     key; residual: a local process can learn a thread id (rollout file names). 'worker'. SUBAGENT (ruling d411):
     CODEX_SESSION_ENV set and not the thread id (T0: only a sub-agent). 'none': not a Codex chat. Grants nothing:
-    admission still needs the user's code."""
+    admission still needs the user's code, or the project's trust switch (j686)."""
     if walk is None:
         return 'none'
     thread = (env.get(CODEX_THREAD_ENV) or '').strip()
@@ -183,7 +197,7 @@ def speaker(env: Mapping[str, str], project: Path, conn: Connection, walk: list[
     row by thread hash. Refusal: NO_THREAD, WORKER_NO_MEMBERSHIP, NOT_MEMBER (unreadable walk, anonymous, Pi, AG, no
     row), WAITING (pending; WAIT_EXPIRED once `now` passes its code's expiry)."""
     caller = identity.resolve(env, project, walk, conn)
-    row = _claude_row(caller)
+    row = _session_row(env, walk, caller)
     if row is not None:
         with classified(conn.path):
             found = conn.execute('SELECT name FROM sessions WHERE id = ?', (row,)).fetchone()
@@ -208,7 +222,7 @@ def _codex_thread(env: Mapping[str, str], project: Path, conn: Connection,
     """join and leave: the Codex caller's (thread hash, proof); a proven Claude session: CODEX_ONLY; any other: _thread_hash's
     refusal (NOT_MEMBER names no route, T3-M3)."""
     caller = identity.resolve(env, project, walk, conn)
-    if _claude_row(caller) is not None:
+    if _session_row(env, walk, caller) is not None:
         raise Refusal(CODEX_ONLY)
     return _thread_hash(env, walk, caller)
 
@@ -294,7 +308,8 @@ def run_join(root: Path, env: Mapping[str, str], now: datetime, label: str) -> i
         chat = msg_store.chat_member_by_thread(conn, thread_hash)
         if chat is not None and chat.state == 'member':
             return _say(ALREADY_MEMBER.format(member=chat.member_id))
-        if chat is not None and (chat.code_expires or '') > stamp:
+        trusted = msg_trust.lets_in(env, project, conn, thread_hash)
+        if not trusted and chat is not None and (chat.code_expires or '') > stamp:
             return _say(WAITING.format(time=chat.code_expires))
         problem = _label_refusal(conn, project, name, chat.member_id if chat is not None else None, stamp)
         if problem is None and chat is None:
@@ -311,8 +326,16 @@ def run_join(root: Path, env: Mapping[str, str], now: datetime, label: str) -> i
                                                                 code_hash(code), expires, stamp, None, None, None,
                                                                 None))
         msg_store.log(conn, stamp, member_id, 'join', {'again': chat is not None, 'proof': proof})
+        if trusted:  # j686: the project's one yes stands in for the code
+            msg_store.set_state(conn, member_id, 'member', stamp, msg_trust.BY_TRUST)
+            msg_store.log(conn, stamp, member_id, 'admit', {'by': msg_trust.BY_TRUST})
+    if trusted:
+        print(JOINED_BY_TRUST.format(label=_clean(name), member=member_id))
+        print(ADMITTED)
+        return 0
     print(f'admission code {code}, valid until {expires}')
-    print(CARRY_CODE)
+    print(CARRY_CODE.format(code=code))
+    print(CARRY_ONLY)
     return 0
 
 
@@ -371,6 +394,30 @@ def run_admit(root: Path, env: Mapping[str, str], now: datetime, code: str) -> i
         msg_store.log(conn, stamp, chat.member_id, 'admit', {'by': who})
     print(f'admitted {_clean(chat.label)} ({_clean(chat.member_id)}), joined {_clean(chat.joined_at)}')
     print(ADMITTED)
+    return 0
+
+
+def run_trust(root: Path, env: Mapping[str, str], now: datetime, state: str | None) -> int:
+    """`msg trust`: the switch's state, to anyone. `on` / `off`: who may admit (a Claude session registered here, on
+    the user's typed word, or the owner at the console)."""
+    project = _project(root, env)
+    if project is None:
+        return _say(NO_STORE)
+    if state is not None:
+        walk = user_view.process_walk()
+        with _reading(project) as conn:
+            caller = identity.resolve(env, project, walk, conn)
+        row = _admitter_row(env, walk, caller)
+        if row is None and (caller.harness is not None or not _console_owner(env, walk, f'turn Codex trust {state}')):
+            return _say(ONLY_USER_TRUSTS)
+        with _writing(project) as conn:
+            msg_trust.switch(conn, state == 'on', _stamp(now), str(row) if row is not None else OWNER)
+    with _reading(project) as conn:
+        if conn is None:
+            return _say(NO_STORE)
+        print(msg_trust.line(conn))
+    if state == 'off':
+        print(msg_trust.STAYS)
     return 0
 
 
@@ -442,16 +489,17 @@ def run_members(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
             sessions = [(int(row[0]), str(row[1] or ''), str(row[2])) for row in found]
         chats = [(chat, msg_store.last_use(conn, chat.member_id), msg_store.last_proof(conn, chat.member_id))
                  for chat in msg_store.live_members(conn)]
-    inside = _claude_row(caller) is not None or user_view.is_user_view(env.get(identity.SESSION_ENV), walk, env)
+        trust, trust_line = msg_trust.since(conn), msg_trust.line(conn)
+    inside = _admitter_row(env, walk, caller) is not None or user_view.is_user_view(env.get(identity.SESSION_ENV), walk, env)
     claude = [{'id': str(row), 'name': _clean((name if inside else _shown_outside(project, name, sid)) or str(row))}
               for row, name, sid in sessions]
     stamp = _stamp(now)
     codex = [{'id': _clean(chat.member_id), 'label': _clean(chat.label),  # F-M3: the store is same-user writable
               'state': EXPIRED if _expired(chat, stamp) else _clean(chat.state), 'admitted': _kept(chat.admitted_at),
               'last_use': _kept(last), 'until': _clean(chat.code_expires) if chat.state == 'pending' else None,
-              'proof': _kept(proof)} for chat, last, proof in chats]
+              'proof': _kept(proof), 'by_trust': chat.admitted_by == msg_trust.BY_TRUST} for chat, last, proof in chats]
     if as_json:
-        print(json.dumps({'claude': claude, 'codex': codex}))
+        print(json.dumps({'claude': claude, 'codex': codex, 'trust_since': trust}))
         return 0
     shown = {'member': 'member since {admitted}, last use {last}', 'pending': 'pending until {until}',
              EXPIRED: 'code expired at {until}'}
@@ -460,6 +508,8 @@ def run_members(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
              'Codex chats:']
     lines += [f"  {entry['label']} ({entry['id']}): " + shown.get(str(entry['state']), '{state}').format(
         admitted=entry['admitted'], last=entry['last_use'] or 'never', until=entry['until'], state=entry['state'])
-        + proofs.get(str(entry['proof']), '') for entry in codex] or ['  none']
+        + proofs.get(str(entry['proof']), '') + (' (joined by trust)' if entry['by_trust'] else '')
+        for entry in codex] or ['  none']
+    lines.append(trust_line)
     print('\n'.join(lines))
     return 0

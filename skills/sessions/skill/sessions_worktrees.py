@@ -9,9 +9,11 @@ reflogs: commits reset away or made on a detached HEAD too; an amend's replaced 
 (`git cherry`: merged or cherry-picked; a squash of several commits does not match them, and a merge commit not on the
 main branch cannot be judged: kept), and its agent done: named by the controller (`--clean agent-<id>`, its task
 closed) or idle a day. A builder resumed for review fixes works on in the same worktree after its first commits merge,
-so recent activity keeps an unnamed one. Everything else is kept and reported, never deleted. Agent branches whose
+so recent activity keeps an unnamed one, except one holding BIG_BUILD or more of build output: its commits merged and
+nothing there written for QUIET_HOURS, it goes without the day's wait (owner 2026-12-17: ~200 GB of leftovers filled a disk in a day). Everything else is kept and reported, never deleted. Agent branches whose
 worktree is gone are listed, never deleted. The full listing gives each tree's size on disk and their total (j188: an
-asset-heavy repo's two trees held 28.6 GB unseen); --brief walks no folder. Run from a workspace board root (j232,
+asset-heavy repo's two trees held 28.6 GB unseen), then every other worktree of the repository with its size and state
+(Codex's, a person's: never removed here); --brief walks no folder. Run from a workspace board root (j232,
 design D3), it covers every repository below holding `.claude/worktrees`, each under its relative path. Part of
 sessions.py, one module per area (j207)."""
 
@@ -39,6 +41,10 @@ BRANCH_PREFIX = 'worktree-'  # the Agent tool's branch for folder NAME: worktree
 NAMES_SHOWN = 3  # names a brief line lists before "..."
 FILES_SHOWN = 20  # ignored paths a named clean lists before "..."
 MB = 1024 * 1024
+# Build output at which a merged tree waits no day: a build tree holds 5 GiB on average (2026-10-28: 22, 114 GiB), a
+# script project's caches a few MB, so 1 GiB tells them apart.
+BIG_BUILD = 1024 * MB
+QUIET_HOURS = 1  # such a tree written to since (git or build output) may hold a resumed builder: no lock says so
 REFLOG_STAMP = re.compile(r'@\{(\d+)\}')
 # Ignored content a removal deletes unlisted: an ignored folder with one of these names, or a file with one of these
 # suffixes, is build output or a cache (regenerated). Any other ignored file (a report or evidence under Sinter's ignored
@@ -96,6 +102,7 @@ class AgentWorktree:
     ignored_paths: list[str] = field(default_factory=list)  # every ignored status entry at the scan (the re-read compares)
     loose: list[str] = field(default_factory=list)  # ignored entries that are not build output: a bulk clean keeps it
     loose_size: tuple[int, int] | None = None  # (files, bytes) of `loose`, measured for a named tree only
+    big_build: int = 0  # bytes of build output when that is BIG_BUILD or more and its own commits are merged; else 0
     reasons: list[str] = field(default_factory=list)  # why it is kept whoever asks; empty = merged and clean
     outcome: str = ''  # what --clean did
     lock_reason: str = ''  # git's lock reason, when locked
@@ -110,9 +117,10 @@ class AgentWorktree:
         return None if self.active is None else max(0.0, (now - self.active) / 3600)
 
     def waiting(self, now: float) -> bool:
-        """Merged and clean, but active in the last day and not named: its agent may be resumed."""
+        """Merged and clean, but active in the last day and not named: its agent may be resumed. Big build output ends
+        the wait."""
         idle = self.idle_hours(now)
-        return not self.reasons and not self.named and (idle is None or idle < STALE_HOURS)
+        return not self.reasons and not self.named and not self.big_build and (idle is None or idle < STALE_HOURS)
 
     def removable(self, now: float) -> bool:
         return not self.reasons and not self.waiting(now) and (self.named or not self.loose)
@@ -211,9 +219,14 @@ def _path_is_link(path: Path) -> bool:
 
 
 def _walk(top: Path) -> tuple[int, int]:
-    """(files, bytes) under folder `top`, sizes from the folder reads' own data (Windows: no call per file). A symlink
+    return _walk_newest(top)[:2]
+
+
+def _walk_newest(top: Path) -> tuple[int, int, float]:
+    """(files, bytes, newest file time) under folder `top`, from the folder reads' own data (Windows: no call per file). A symlink
     or junction is neither followed nor counted (pnpm's junctions: files twice; one to an outside store: all of it)."""
     files = size = 0
+    newest = 0.0
     folders = [str(top)]
     while folders:
         try:
@@ -225,13 +238,15 @@ def _walk(top: Path) -> tuple[int, int]:
                         if entry.is_dir(follow_symlinks=False):
                             folders.append(entry.path)
                         else:
-                            size += entry.stat(follow_symlinks=False).st_size
+                            found = entry.stat(follow_symlinks=False)
+                            size += found.st_size
+                            newest = max(newest, found.st_mtime)
                             files += 1
                     except OSError:
                         pass
         except OSError:
             pass
-    return files, size
+    return files, size, newest
 
 
 def _measure(root: Path, paths: Sequence[str]) -> tuple[int, int]:
@@ -371,9 +386,10 @@ def _admin_stamps(path: Path) -> list[float]:
 
 
 def scan(cwd: Path, now: float, into: str | None = None,
-         names: Sequence[str] = ()) -> tuple[Path, str, list[AgentWorktree], set[str]]:
+         names: Sequence[str] = (), sizes: bool = False) -> tuple[Path, str, list[AgentWorktree], set[str]]:
     """The main tree, the branch agents' work goes to (`into`, default the main tree's), its agent worktrees (only the
-    `names` given, if any), each with the reasons it is kept, and every branch checked out anywhere."""
+    `names` given, if any), each with the reasons it is kept, and every branch checked out anywhere. `sizes`: measure build output too
+    (walks folders: never for --brief)."""
     listed = _git(cwd, 'worktree', 'list', '--porcelain')
     if listed.returncode != 0:
         raise Refusal(f'{cwd.as_posix()} is not in a git repository: run worktrees from the project.')
@@ -399,7 +415,26 @@ def scan(cwd: Path, now: float, into: str | None = None,
     if missing:
         raise Refusal(f"No agent worktree {', '.join(sorted(missing))} here: `worktrees` lists them.")
     checked_out = {branch for block in blocks if (branch := _short(block.get('branch')))}
-    return main, into, [_judge(main, into, tree) for tree in candidates], checked_out
+    trees = [_judge(main, into, tree) for tree in candidates]
+    for tree in trees if sizes else []:
+        tree.big_build = _merged_build(main, tree, now)
+    return main, into, trees, checked_out
+
+
+def _merged_build(main: Path, tree: AgentWorktree, now: float) -> int:
+    """`big_build` of a judged tree. 0 unless the agent made a commit there (a fast-forward to the main branch is none:
+    it may be building its first) and neither git nor a build wrote there in the last QUIET_HOURS."""
+    if tree.reasons or tree.named:
+        return 0
+    log = (_reflog(main, f'refs/heads/{tree.branch}') or []) + (_reflog(tree.path, 'HEAD') or [])
+    if not any(subject.startswith('commit') for _, _, subject in log):
+        return 0
+    size, newest = 0, max([stamp for _, stamp, _ in log if stamp is not None] + _admin_stamps(tree.path), default=now)
+    for entry in tree.ignored_paths:
+        if _is_build(entry):
+            _, entry_size, entry_newest = _walk_newest(tree.path / entry)
+            size, newest = size + entry_size, max(newest, entry_newest)
+    return size if size >= BIG_BUILD and now - newest >= QUIET_HOURS * 3600 else 0
 
 
 def _judge(main: Path, into: str, tree: AgentWorktree) -> AgentWorktree:
@@ -512,6 +547,8 @@ def _clean(main: Path, into: str, trees: list[AgentWorktree], now: float) -> Non
         changed = _changed_since_scan(main, into, tree)
         if tree.owner_live and not changed and _own_commits(main, tree) != 0:
             changed = 'commits of its own'
+        if tree.big_build and not changed and not _merged_build(main, tree, now):
+            changed = 'in use again'
         if changed:
             tree.reasons.append(f'changed since the scan: {changed}')
             continue
@@ -594,7 +631,8 @@ def brief_line(trees: list[AgentWorktree], now: float) -> str:
     if not parts:
         return ''
     return (f"Agent worktrees here: {len(trees)} ({'; '.join(parts)}). {_command()} worktrees --clean NAME removes "
-            f"one once its agent is done and its work is on the main branch; bare --clean, those idle a day; it "
+            f"one once its agent is done and its work is on the main branch; bare --clean, those idle a day, or "
+            f"an hour with {BIG_BUILD // (1024 * MB)} GB or more of build output; it "
             f"reports the rest (CIDE #22).")
 
 
@@ -649,6 +687,45 @@ def _report(main: Path, into: str, trees: list[AgentWorktree], checked_out: set[
         from sessions_worktrees_pi import left_lines  # function level: it imports the land modules
         for line in left_lines(main, into, [main, *boards]):
             print(line)
+        for line in [] if clean else _other_lines(main, into):
+            print(line)
+
+
+def _other_lines(main: Path, into: str) -> list[str]:
+    """Every worktree that is not an agent's or a Pi role's (Codex's, a person's), with its size and state: reported so
+    a full disk has no unseen holder, never removed here. A listed Pi role's tree is its session's; left_lines has the
+    left ones."""
+    from sessions_worktrees_pi import is_pi_name
+    folder = main.joinpath(*AGENT_FOLDER).resolve()
+    rows, total = [], 0
+    for block in _blocks(_git(main, 'worktree', 'list', '--porcelain').stdout)[1:]:
+        path = Path(block['worktree'])
+        if path.resolve().parent == folder and (path.name.startswith(AGENT_PREFIX) or is_pi_name(path.name)):
+            continue
+        if 'prunable' in block or not path.is_dir():
+            rows.append(f"  {path.as_posix()}  folder not found (gone, or its drive is not mounted)"
+                        f"{'; locked' if 'locked' in block else ''}")
+            continue
+        size = _measure(path, ['.'])[1]
+        total += size
+        dirty, ignored = _status(path)
+        head = block.get('HEAD', '')
+        unmerged = _cherry(main, into, head)
+        merges = _git(main, 'rev-list', '--count', '--merges', head, '--not', f'refs/heads/{into}')  # cherry skips them
+        build = _measure(path, [entry for entry in ignored if _is_build(entry)])[1]
+        loose = [entry for entry in ignored if not _is_build(entry)]
+        state = (['locked'] if 'locked' in block else []) + \
+            (['git status failed'] if dirty < 0 else [_plural(dirty, 'uncommitted change')] if dirty else []) + \
+            (['git cherry failed'] if unmerged is None or merges.returncode != 0 else
+             ([f"{_plural(len(unmerged), 'commit')} not on {into}"] if unmerged else []) +
+             ([f"{_plural(int(merges.stdout), 'merge commit')} not on {into}"] if merges.stdout.strip() != '0' else []))
+        state = (state or ['nothing unmerged']) + ([f'ignored files not build output: {_listed(loose)}'] if loose else [])
+        rows.append(f"  {path.as_posix()}  {_short(block.get('branch')) or 'no branch'}  {_megabytes(size)} "
+                    f"({_megabytes(build)} build output)  {'; '.join(state)}")
+    if not rows:
+        return []
+    return ['Other worktrees (never removed here; each goes when its owner is done with it):', *rows,
+            f'  On disk: {_megabytes(total)} in all.']
 
 
 def workspace_root(cwd: Path) -> Path | None:
@@ -733,7 +810,7 @@ def _run_workspace(root: Path, stamp: float, clean: bool, brief: bool, into: str
     for repo in repos:
         relative = _label(root, repo)
         try:
-            main, branch, trees, checked_out = scan(repo, stamp, into, wanted.get(repo, ()))
+            main, branch, trees, checked_out = scan(repo, stamp, into, wanted.get(repo, ()), not brief)
         except Refusal as refused:
             if not brief or into:
                 print(f'{relative}: skipped: {refused}')
@@ -758,7 +835,7 @@ def run_worktrees(cwd: Path, now: datetime, clean: bool = False, brief: bool = F
     from sessions_worktrees_pi import is_pi_name, run_named  # T4b-M8: pi-<role> trees, named only
     pi_names = [name for name in names if is_pi_name(name)]
     names = [name for name in names if not is_pi_name(name)]
-    main, into, trees, checked_out = scan(cwd, stamp, into, names)
+    main, into, trees, checked_out = scan(cwd, stamp, into, names, not brief)
     if pi_names:  # refusals before any removal; agent trees untouched unless named too
         run_named(main, into, pi_names, clean, [main])
         if not names:

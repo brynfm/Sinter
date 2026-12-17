@@ -27,7 +27,8 @@ PLACES = ('projects folder', 'Documents')
 DOCUMENTS_WARN = 'Documents is often synced'  # option 3: iCloud (macOS), OneDrive (Windows) may sync it
 HOME_REPO_PHRASE = 'never offer the default again'  # home itself a git repo: default refused as inside_repo
 DEFAULT_CLONE_RE = re.compile(r'clone\b[^.]*(\bdefault\b|~/sinter)')  # \b before ~ never matches after a space
-AGENTS_LIMIT = 3800  # characters: every agent opening the clone loads it whole (3500, then +300 for the role line)
+AGENTS_LIMIT = 5100  # characters: every agent opening the clone loads it whole (3500, +300 role line, +250 what each
+# tool gets, +1050 messages with the Claude chats)
 WINDOWS_CLONES = (f'git clone <url> "$env:USERPROFILE\\{DEFAULT_FOLDER}"',  # PowerShell
                   f'git clone <url> "$USERPROFILE/{DEFAULT_FOLDER}"')  # Git Bash
 

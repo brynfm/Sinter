@@ -149,8 +149,8 @@ been checked. The label is in progress. Checking the contrast comes next.
 - Benchmarks: a kit in `benchmark/` for measuring what Sinter costs and whether a change improved it. A clone has it;
   a zip leaves it out.
 
-The full setup runs in Claude Code, Coder workspaces included; Claude chat, Claude Code on the web and Google
-Antigravity take a part of it, as the table below shows.
+Sinter supports Claude Code, Google Antigravity, Codex and Pi. The full setup runs in Claude Code, Coder workspaces
+included; Claude chat, Claude Code on the web, Antigravity, Codex and Pi take a part of it, as the table below shows.
 
 ## Where it runs
 
@@ -162,6 +162,8 @@ Antigravity take a part of it, as the table below shows.
 | Claude chat (claude.ai, desktop app's Chat tab) | Pasted into a Project, and the working-habits skill | Most | No | No | Build the pack with `python sinter.py chat-pack` in a clone, then chat/HOW-TO.md |
 | Coder workspaces (Linux) | Yes | Yes | Yes | Yes | INSTALL.md, "Coder workspaces" |
 | Google Antigravity | Most, in one AGENTS.md | Most | No | A guard only (stops bare `python`, whole-drive searches and shell reads of Claude's login file and history; not yet checked live) | INSTALL.md, "Google Antigravity" |
+| OpenAI Codex | A short set (optional install) | Two (optional install) | Project messages and roles | A command guard (optional install) | Messages: in the project, a Codex chat runs `sessions.py msg join`. The smaller optional install: INSTALL.md, "OpenAI Codex" |
+| Pi | No | No | Joins the project's board; waking it for messages works | No | "Pi and local models" below |
 
 Chat, the web and Antigravity leave out the skills that need Claude Code on your own machine, such as sessions.
 chat/HOW-TO.md lists the chat skills, and INSTALL.md lists what Antigravity leaves out.

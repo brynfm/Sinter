@@ -413,7 +413,10 @@ Problems: open an issue on this repository, and leave out private details.
 
 ## OpenAI Codex
 
-Sinter can give OpenAI Codex a short set of its rules, two skills (knowledge and sinter-roles) and a command guard. It
+A Codex chat can exchange messages with a project's Claude sessions and hold project roles. For messages it runs
+`sessions.py msg join` in the project, and the project's `AGENTS.md` can tell it to.
+
+This section is the optional install, smaller than Claude Code's and Antigravity's. Sinter can give OpenAI Codex a short set of its rules, two skills (knowledge and sinter-roles) and a command guard. It
 needs Sinter installed for Claude Code on the same machine first.
 
 Run every command from the project folder Codex will work in, not from the Sinter folder: the plan checks that
@@ -461,10 +464,12 @@ environment; git commands that would change a shared checkout, and `git push` in
 Testing is left out: the testing skill and rule keep their run record outside the project, where Codex's sandbox
 cannot write. The session that lands the work runs the tests.
 
-What does not work: Codex as coordinator, the mods (side bar, heartbeat, screen share, statusline), messages and
-wake-ups through `codex queue`, busy and idle state on the board, spend caps, Codex workers and agent files, the
-compaction handoff, and Codex plugin packaging. Only `install` and `uninstall` take `--harness codex`; every other
-command says it is not built for Codex yet.
+A message sent to a Codex chat wakes it through `codex queue`; this has worked in the Codex desktop app and is not yet
+tried in the VS Code extension or the terminal.
+
+What does not work: Codex as coordinator, the mods (side bar, heartbeat, screen share, statusline), busy and idle state
+on the board, spend caps, Codex workers and agent files, the compaction handoff, and Codex plugin packaging. Only
+`install` and `uninstall` take `--harness codex`; every other command says it is not built for Codex yet.
 
 A Codex chat can be a member of a project role; you join it and move the seat from your own terminal:
 `sessions.py role join <role> --harness codex --label "<chat name>"`, adding `--new` when the role does not exist yet.
