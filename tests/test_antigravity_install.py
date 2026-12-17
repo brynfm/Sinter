@@ -164,7 +164,7 @@ def test_bad_harness_value_refuses(tmp_path):
     world = World(tmp_path)
     skills_list(world, harness='gemini')
     code, out = world.run('install', '--machine', 'home')
-    assert code == 1 and 'must be "claude" or "antigravity"' in out
+    assert code == 1 and 'must be "claude", "antigravity" or "codex"' in out
 
 
 def test_antigravity_record_and_data_dir(tmp_path):

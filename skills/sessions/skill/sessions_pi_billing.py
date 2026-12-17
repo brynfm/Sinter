@@ -1,15 +1,17 @@
 """`pi session billing --provider P` (j484 spec D4): how an interactive Pi session's provider bills, recorded for the
 hook's cost pass. Sinter's extension calls it (async, never blocking a turn). Kind: a PROVIDER_ENV variable of P set
-in this env -> `key` (Pi bills that key); P outside PLAN_PROVIDERS and anthropic -> `key`, Pi not started (R14);
-else `pi auth check --provider P --json --no-refresh` (BILLING_PROBE, BILLING_PROBE_SECONDS, R4): ready + oauth on a
-plan provider -> `plan`, ready + oauth on anthropic -> `key` + CLAUDE_POLICY_LINE, ready + api_key -> `key`, anything
-else -> `unknown` (never plan: fail closed). Under the state lock append `[stamp, kind]` to `billing[P]`, keeping the
-last BILLING_KEPT by stamp (injected UTC ms, R5). A late reservation cannot precede settled evidence. Only negative
-results can use the next logical millisecond. Skipped writes report `recorded: false`, exit 0. Pi caller gate and
-refusals as the lease verb. Output: one JSON line `{provider, kind, recorded, line, key}`. Part of sessions.py (j207)."""
+in this env -> `key` (Pi bills that key; ANTHROPIC_OAUTH_TOKEN adds CLAUDE_POLICY_LINE); P outside PLAN_PROVIDERS and
+anthropic -> `key`, Pi not started (R14); else `pi auth check --provider P --json --no-refresh` (BILLING_PROBE,
+BILLING_PROBE_SECONDS, R4): ready + oauth on a plan provider -> `plan`, ready + oauth on anthropic -> `key` +
+CLAUDE_POLICY_LINE, ready + api_key -> `key`, anything else -> `unknown` (never plan: fail closed). Under the state
+lock append `[stamp, kind]` to `billing[P]`, keeping the last BILLING_KEPT by stamp (injected UTC ms, R5). A late
+reservation cannot precede settled evidence. Only negative results can use the next logical millisecond. Skipped
+writes report `recorded: false`, exit 0. Pi caller gate and refusals as the lease verb. Output: one JSON line
+`{provider, kind, recorded, line, key}`. Part of sessions.py (j207)."""
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import subprocess
@@ -21,11 +23,11 @@ from typing import Any
 
 import outside_hook_core as core
 import outside_hook_cost as cost
+import outside_hook_plan as plans
 from sessions_base import Refusal
 from sessions_outside_rows import STATE_LOCK_WAIT_S
-from sessions_pi_lease import _session
 from sessions_pi_models import HOME_PROVIDER, PROVIDER_ENV, _auth_answer, _probe_pi
-from sessions_pi_state import PLAN_PROVIDERS, PROVIDER
+from sessions_pi_state import PLAN_PROVIDERS, PROVIDER, Budget, Models
 from sessions_store import sanitize
 
 BILLING_PROBE_SECONDS = 30  # R4: below the extension's spawn timeout, so a hung Pi still records unknown
@@ -36,6 +38,7 @@ CLAUDE_POLICY_LINE = ("Pi logs in to anthropic by a Claude subscription login: S
                       "workers, and this session's anthropic use counts as anthropic dollars. To bill an API key "
                       'instead: /login anthropic with an API key.')
 CLAUDE_OAUTH_KEY = 'billing:anthropic:oauth'
+CLAUDE_OAUTH_ENV = 'ANTHROPIC_OAUTH_TOKEN'  # a PROVIDER_ENV['anthropic'] name: a Claude subscription token
 BAD_PROVIDER = ("{provider!r} is not a provider name Pi prints (lowercase letters, digits, '.', '_', '-'): pass the "
                 'provider of the model as `pi --list-models` shows it: pi session billing --provider PROVIDER.')
 
@@ -48,10 +51,22 @@ def default_probe(argv: list[str]) -> tuple[int, str]:
 BILLING_PROBE: Callable[[list[str]], tuple[int, str]] = default_probe  # the seam tests replace (conftest I3)
 
 
+def api_billed(provider: str, models: Models, billing: str = 'key') -> bool:
+    """A Pi worker's provider bills per token (D1): a zero cost with tokens = catalog miss. A local one never spends
+    (D5), nor a plan login (j484 D3)."""
+    return billing != 'plan' and provider not in models.local
+
+
+def run_budget(budget: Budget, billing: str) -> Budget:
+    """The caps a worker run applies: a plan run bills no dollars (j484 D3), so its count caps alone."""
+    return dataclasses.replace(budget, monthly_usd=None, max_run_usd=None) if billing == 'plan' else budget
+
+
 def run_billing(env: Mapping[str, str], now: datetime, provider: str) -> int:
     """Probe P's billing, record it, print `{provider, kind, recorded, line, key}`; key `billing:<P>:<kind>`, or
     CLAUDE_OAUTH_KEY with the policy line (the extension shows a key once per session). Refusal before any probe or
     write: not a Pi caller (the lease verb's texts), a provider name outside sessions_pi_state.PROVIDER."""
+    from sessions_pi_lease import _session  # call time: its import chain sets process env; the runner imports this
     session = _session(env)
     if not PROVIDER.fullmatch(provider):
         raise Refusal(BAD_PROVIDER.format(provider=sanitize(provider)[:NAME_SHOWN_MOST]))
@@ -69,8 +84,9 @@ def run_billing(env: Mapping[str, str], now: datetime, provider: str) -> int:
 
 def probe_kind(env: Mapping[str, str], provider: str) -> tuple[str, str | None]:
     """(kind, policy line or None) for `provider`, as the module docstring orders it."""
-    if any(env.get(name) for name in PROVIDER_ENV.get(provider, ())):
-        return 'key', None
+    names = [name for name in PROVIDER_ENV.get(provider, ()) if env.get(name)]
+    if names:  # ruling T5-M2: a Claude OAuth token in the env is a Claude login: key + the policy line
+        return 'key', CLAUDE_POLICY_LINE if CLAUDE_OAUTH_ENV in names else None
     if provider not in PLAN_PROVIDERS and provider != HOME_PROVIDER:
         return 'key', None
     try:
@@ -193,7 +209,7 @@ def _record(path: Path, provider: str, stamp: str, kind: str | None,
                     and data.get(core.KEY_PROJECT) == selected.get('project')
                     and data.get(core.KEY_BOUND) == selected.get('bound')
                     and core.KEY_ENDED_AT not in data and core.KEY_SUCCESSOR not in data)
-        eligible = same and cost.latest_kind(billing, provider, now) == 'plan'
+        eligible = same and plans.latest_kind(billing, provider, now) == 'plan'
         # A newer observation wins the gate, but an earlier registered answer can still close a request.
         probes = cost._probes(billing.get(provider))
         superseded = same and bool(probes) and probes[-1][0] > datetime.fromisoformat(stamp)
@@ -206,7 +222,7 @@ def _record(path: Path, provider: str, stamp: str, kind: str | None,
         return None
     if expected is not None:
         route = data if selected is None else {**data, core.KEY_MODEL: expected[0]}
-        if not eligible or cost.plan_provider(route, expected[1]) != provider:
+        if not eligible or plans.plan_provider(route, expected[1]) != provider:
             return None
     return data
 
@@ -293,4 +309,6 @@ def _history_order(entry: list[str]) -> tuple[str, bool]:
 
 
 def _entry_ok(entry: object) -> bool:
-    return isinstance(entry, list) and len(entry) == 2 and isinstance(entry[0], str) and entry[1] in KINDS
+    """A kept item: [stamp that parses, kind]; any other dropped alone (ruling T5-M1: never kept as a string)."""
+    return (isinstance(entry, list) and len(entry) == 2 and cost._moment(entry[0]) is not None
+            and entry[1] in KINDS)

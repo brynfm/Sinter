@@ -1,5 +1,6 @@
 """The command guard's Windows dialect (PowerShell, cmd): split from guard.py (plan B Global Constraints), and the
-word helpers both dialects share. Imports nothing of guard.py's: guard.py loads this file by path and imports from it.
+word helpers both dialects share, and G5's drive search (both dialects).
+Imports nothing of guard.py's: guard.py loads this file by path and imports from it.
 Stdlib only, Python 3.10+."""
 import base64
 import fnmatch
@@ -58,6 +59,10 @@ class CalledWord(str):
     """The first word of a command a call operator (`&`) opened: `& $env:X` runs it, `$env:X` alone prints it."""
 
 
+class StringWord(str):
+    """The first word of a command opened by a quote or `@'`/`@"`: a string PowerShell prints, never a program (GR-1)."""
+
+
 def _windows_parse(command, cmd=False):
     """[(argv, piped)] per simple command of a PowerShell/cmd line; None when a quote is left open. Split on ; && ||
     | & and a newline; a leading `&` is dropped (the word is a CalledWord); piped = fed by `|` or `<`. Quotes: "" with
@@ -67,18 +72,19 @@ def _windows_parse(command, cmd=False):
     result = []
     argv = []
     token = []
-    started = quoted = skip_target = piped = reads_file = called = False
+    started = quoted = skip_target = piped = reads_file = called = string = False
 
     def end_token():
-        nonlocal token, started, quoted, skip_target, called
+        nonlocal token, started, quoted, skip_target, called, string
         if started:
             if skip_target:
                 skip_target = False
             else:
                 word = ''.join(token)
-                argv.append(CalledWord(word) if called and not argv else word)
+                argv.append(CalledWord(word) if called and not argv else StringWord(word) if string and not argv
+                            else word)
                 called = False
-        token, started, quoted = [], False, False
+        token, started, quoted, string = [], False, False, False
 
     def end_segment(next_piped):
         nonlocal argv, piped, skip_target, reads_file, called
@@ -94,6 +100,7 @@ def _windows_parse(command, cmd=False):
         char = command[index]
         following = command[index + 1:index + 2]
         if char == "'" or char == '"':
+            string = string or not started or token == ['@']
             quoted = started = True
             index += 1
             while True:
@@ -172,6 +179,116 @@ def windows_segments(command):
     """[argv] per simple command of a PowerShell/cmd line (_windows_parse); [] when unparsable = allowed."""
     parsed = _windows_parse(command)
     return [] if parsed is None else [argv for argv, _ in parsed]
+
+
+# --- POSIX line reader for the Codex profile (G-8, GR-1); AG reads POSIX lines with guard.segments alone ---
+
+_DELIMITER_STOPS = ' \t\r\n;|&<>()'
+SHELL_EXPANDS = re.compile(r'[$`\\%]')  # a shell reading this text expands or escapes it: what runs is unknown
+
+
+def _delimiter(text, at):
+    """(heredoc delimiter word with its quotes removed, index after it); '' when none."""
+    while at < len(text) and text[at] in ' \t':
+        at += 1
+    word = []
+    while at < len(text) and text[at] not in _DELIMITER_STOPS:
+        char = text[at]
+        if char in '\'"':
+            close = text.find(char, at + 1)
+            if close < 0:
+                return '', len(text)
+            word.append(text[at + 1:close])
+            at = close + 1
+        elif char == '\\' and at + 1 < len(text):
+            word.append(text[at + 1])
+            at += 2
+        else:
+            word.append(char)
+            at += 1
+    return ''.join(word), at
+
+
+def _here_word(text, at):
+    """GR-1: `<<<`'s word from at -> (its text, None when the shell expands it: $, backtick, backslash; index after
+    it); None: a quote left open."""
+    while at < len(text) and text[at] in ' \t':
+        at += 1
+    start, parts = at, []
+    while at < len(text) and text[at] not in _DELIMITER_STOPS:
+        if text[at] in '\'"':
+            close = text.find(text[at], at + 1)
+            if close < 0:
+                return None
+            parts.append(text[at + 1:close])
+            at = close + 1
+        else:
+            parts.append(text[at:at + 2] if text[at] == '\\' else text[at])
+            at += len(parts[-1])
+    return (None if SHELL_EXPANDS.search(text[start:at]) else ''.join(parts)), at
+
+
+def posix_lines(text):
+    """[(line, [here-string words, heredoc bodies])] split on unquoted newlines; each `<<`/`<<-`/`<<<` rewritten as a
+    plain `<` (the rest of its line judged); bodies taken out (None: a word the shell expands). None: left open."""
+    lines, line, pending, here = [], [], [], []
+    quote, word_start, at = None, True, 0
+    while at < len(text):
+        char = text[at]
+        if quote == "'" or (quote == '"' and char not in '"\\'):
+            quote = None if char == quote else quote
+            line.append(char)
+            at += 1
+        elif char == '\\':
+            line.append(text[at:at + 2])
+            at += 2
+        elif char in '\'"':
+            quote = None if quote == char else char
+            line.append(char)
+            at += 1
+        elif char == '#' and word_start:
+            end = text.find('\n', at)
+            at = len(text) if end < 0 else end
+        elif char == '\n':
+            at += 1
+            bodies = []
+            for delimiter, tabs in pending:
+                body = []
+                while True:
+                    if at >= len(text):
+                        return None
+                    end = text.find('\n', at)
+                    end = len(text) if end < 0 else end
+                    raw, at = text[at:end], end + 1
+                    if (raw.rstrip('\r').lstrip('\t') if tabs else raw.rstrip('\r')) == delimiter:
+                        break
+                    body.append(raw)
+                bodies.append('\n'.join(body))
+            lines.append((''.join(line), here + bodies))
+            line, pending, here, word_start = [], [], [], True
+            continue
+        elif text.startswith('<<<', at):
+            found = _here_word(text, at + 3)
+            if found is None:
+                return None
+            here.append(found[0])
+            at = found[1]
+            line.append(' < _heredoc_ ')
+        elif text.startswith('<<', at):
+            tabs = text.startswith('<<-', at)
+            delimiter, at = _delimiter(text, at + (3 if tabs else 2))
+            if not delimiter:
+                return None
+            pending.append((delimiter, tabs))
+            line.append(' < _heredoc_ ')
+        else:
+            line.append(char)
+            at += 1
+        word_start = char in ' \t;|&(' or (char == '\n')
+    if quote or pending:
+        return None
+    lines.append((''.join(line), here))
+    return lines
 
 
 def _env_refs(argv):
@@ -497,6 +614,124 @@ def windows_drive_path(path, cwd, home, posix=True):
         return True
     home_folder = _comparable(home)
     return target == home_folder or target == posixpath.dirname(home_folder)
+
+
+# G5 POSIX (and the search dispatch for both dialects): moved from guard.py (size split); guard.py keeps the
+# fail-open wrapper _drive_search, which calls search_refusal through guard.py's own name.
+MAX_DEPTH = 3  # `find / -maxdepth 2`: a bounded look at the top of a drive stays allowed
+HOME_VARIABLE = re.compile(r'^\$\{?(HOME|USERPROFILE)\}?$')
+
+
+def _is_absolute(path):
+    return path.startswith('/') or re.match(r'^[A-Za-z]:/', path) is not None  # drive form: a test's tmp home
+
+
+def drive_path(path, cwd, home):
+    """Whether path names the filesystem root, a drive, the home folder or its parent. Posix strings only: os.path
+    would map `/` to a drive on Windows."""
+    if path == '':
+        return False
+    text = re.sub(r'(/\*+)+$', '/', path)
+    if HOME_VARIABLE.match(text.rstrip('/')):
+        return True
+    if re.match(r'^/+$', text) or re.match(r'^/mnt/[a-zA-Z]/*$', text):
+        return True
+    if re.search(r'[$`*?]', text):
+        return False
+    if text == '~' or text.startswith('~/'):
+        text = home + text[1:]
+    if not _is_absolute(text):
+        if cwd is None or not _is_absolute(cwd):
+            return False
+        text = cwd + '/' + text
+    target = posixpath.normpath(text).rstrip('/')
+    if target == '' or re.match(r'^[A-Za-z]:$', target):
+        return True
+    home_folder = posixpath.normpath(home).rstrip('/')
+    return target == home_folder or target == posixpath.dirname(home_folder)
+
+
+def _flags(args):
+    return [arg for arg in args if arg.startswith('-')]
+
+
+def _words(args):
+    return [arg for arg in args if not arg.startswith('-')]
+
+
+def _or_here(roots):
+    return roots if roots else ['.']
+
+
+def _bounded(args, flag):
+    for position, arg in enumerate(args):
+        if arg == flag:
+            try:
+                return int(args[position + 1]) <= MAX_DEPTH
+            except (IndexError, ValueError):
+                return False
+    return False
+
+
+def _find_roots(args):
+    if _bounded(args, '-maxdepth'):
+        return None
+    index = 0
+    while index < len(args) and re.match(r'^-([HLP]|O[0-9]*|D)$', args[index]):
+        index += 2 if args[index] == '-D' else 1
+    roots = []
+    while index < len(args) and not re.match(r'^[-(!]', args[index]):
+        roots.append(args[index])
+        index += 1
+    return _or_here(roots)
+
+
+def _past_pattern(args, named):
+    """Words past the pattern: the first word is the pattern unless a flag gave it."""
+    words = _words(args)
+    return _or_here(words if any(re.match(named, flag) for flag in _flags(args)) else words[1:])
+
+
+def _search_roots(name, args, dialect=False):
+    """The folders a command searches through recursively, as typed; None when it is no recursive search. dialect:
+    True = PowerShell, 'cmd' = cmd, False = POSIX."""
+    if dialect and name in WINDOWS_SEARCHES:
+        return windows_search_roots(name, args, dialect is True, MAX_DEPTH)
+    if name == 'find':
+        return _find_roots(args)
+    if name in ('grep', 'egrep', 'fgrep', 'zgrep'):
+        recursive = any(re.match(r'^-[a-zA-Z]*[rR]', arg) or re.match(r'^--(dereference-)?recursive$', arg)
+                        for arg in args)
+        return _past_pattern(args, r'^(-[a-zA-Z]*[ef]|--regexp(=.*)?|--file(=.*)?)$') if recursive else None
+    if name in ('rg', 'fd', 'fdfind'):
+        return _past_pattern(args, r'^(-e|-f|--regexp(=.*)?|--file(=.*)?|--files)$')
+    if name in ('du', 'tree'):
+        return _or_here(_words(args))
+    if name == 'ls':  # -R, also combined (-lR, -1R), or --recursive down to --rec (j439 M4, review M3)
+        return _or_here(_words(args)) if posix_recursive(args) else None
+    if name == 'dir':  # Git Bash's dir: the mod's rule (/s, /?, -R)
+        return windows_search_roots('dir', args, False, MAX_DEPTH, posix=True)
+    return None
+
+
+def search_refusal(argv, cwd, home, dialect=False, host_windows=None):
+    """G5: a recursive search over a whole drive or home folder. dialect: the command's (True PowerShell, 'cmd',
+    False POSIX); host_windows (default: dialect is Windows): paths judged as Windows paths (a Git Bash program on
+    Windows too)."""
+    name = program_name(argv[0], bool(dialect))
+    roots = _search_roots(name, argv[1:], dialect)
+    if roots is None:
+        return None
+    if bool(dialect) if host_windows is None else host_windows:
+        root = next((path for path in roots if windows_drive_path(path, cwd, home, not dialect)), None)
+    else:
+        root = next((path for path in roots if drive_path(path, cwd, home)), None)
+    if root is None:
+        return None
+    return (
+        f'guard G5: `{name} {root}` searches a whole drive or home folder. It can run for hours, slows everything '
+        'on this machine, and keeps running after the agent that started it is gone. Search the folder the file is '
+        "in. Sinter's skills are in ~/.gemini/config/plugins/sinter/skills/<name>.")
 
 
 def windows_location(argv, cwd, home, posix=False, git_bash=False):

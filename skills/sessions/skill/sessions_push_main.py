@@ -40,7 +40,9 @@ NO_OK = '--protected-ok {ok}: {why}. Nothing pushed.'
 OWNER_ONLY = "owner-only (the owner's typed yes before the OK): {paths}"
 # The full pass (decision 2026-12-15 testing overhaul): the testing record's full run on the exact sha pushed.
 NO_FULL_PASS = ('REFUSED: no passed full run on {sha}: run testing.py run --full on main, or push-main '
-                "--unproven-tests d<N> on the owner's recorded yes. Nothing pushed.")
+                "--unproven-tests d<N> on the owner's recorded yes. A run with uncommitted changes proves nothing: "
+                'commit or stash them (line endings alone: git add --renormalize . and commit), then run testing.py '
+                'run --full again. Nothing pushed.')
 NO_PROOF = 'REFUSED: cannot check the full pass on {sha}: {why}. Nothing pushed.'
 NO_UNPROVEN_OK = '--unproven-tests {ok}: {why}. Nothing pushed.'
 UNPROVEN_TEXT = worktree.PUSH_OK_WORD + '{sha} unproven-tests'  # a push-ok line: only the coordinator logs it
@@ -192,14 +194,15 @@ def _tests_checked(main: Path, env: Mapping[str, str], unproven: str | None, sha
 
 def full_passed(run: object) -> bool:
     """A head's full line from status --json's full_by_head is a pass: passed, exit 0 or 2, a full_id (None: content
-    changed mid-run), at least one covered target, not `all skipped`. Anything else, a bool count included, is not.
+    changed mid-run), committed_tree true (it tested the sha's committed tree), at least one covered target, not `all
+    skipped`. Anything else, a bool count included, is not.
     sinterlib/full_pass.passed holds the same rule (tests/test_full_pass.py pins both)."""
     if not isinstance(run, dict):
         return False
     code, covered = run.get('exit'), run.get('covered')
     return (run.get('passed') is True and type(code) is int and code in PASSED_EXITS
-            and isinstance(run.get('full_id'), str) and type(covered) is int and covered > 0
-            and run.get('reason') != 'all skipped')
+            and isinstance(run.get('full_id'), str) and run.get('committed_tree') is True
+            and type(covered) is int and covered > 0 and run.get('reason') != 'all skipped')
 
 
 def _full_runs(main: Path, env: Mapping[str, str], sha: str) -> Mapping[str, Any]:

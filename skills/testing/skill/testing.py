@@ -41,20 +41,23 @@ import testing_done_when
 import testing_escapes
 import testing_findings
 import testing_models
+import testing_once
+import testing_select
 import testing_sizes
 from testing_argv import NODE_FALLBACKS, _env_get, _find_bash, _resolve_node, env_value, resolve_argv
 from testing_argv import cannot_start_reason as _cannot_start_reason
 import testing_budget
+import testing_lanes
 import testing_peak
-import testing_slots
 import testing_turn
 from testing_launch import (FAIL_CONTEXT_LINES, FAIL_MARKS, FAIL_SHOWN_LINES, NO_WINDOW, PAUSED_EXIT, POSIX_NICE,
                             TAIL_LINES, WINDOWS, Outcome, _log_failures, _log_lines, _log_tail, junit_all_skipped,
-                            junit_ran_nothing, junit_times, kill_tree, run_command, test_popen_kwargs,
+                            junit_ran_nothing, junit_times, kill_tree, run_command, start_command, test_popen_kwargs,
                             tree_popen_kwargs)
 from testing_records import (LOAD_CPU_PERCENT, SLOWER_HISTORY, STATUS_FILE, _append_lines, _cover, _flag_texts, _number,
                              _remove_old_files, _reuse_text, _seconds_text, _spike_text, _status_from, _status_lines,
-                             _who, full_reuse, now_utc, pass_time, read_records, rebuild_status, stamp, target_reuse)
+                             _who, full_reuse, now_utc, pass_time, read_records, rebuild_status, stamp, target_reuse,
+                             committed_tree, proven_heads)
 
 # Windows: a git.exe in the starting folder must not run in place of git; Claude Code sets this, a plain terminal does not.
 os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')
@@ -89,6 +92,7 @@ class Target:
     always: bool = False                # any changed input selects it; never maps a path (category, full id)
     budget_processes: int | None = None  # processes its command may start (Windows count); needs headroom
     keys: tuple[str, ...] = ()           # files that key its id and never select it: an old pass is not reused
+    alone: bool = False                  # lanes: runs with no other unit, last; outside its config hash
 
 
 @dataclass(frozen=True)
@@ -98,6 +102,7 @@ class Full:
     budget_minutes: float
     timeout_seconds: float | None
     junit: bool
+    side_by_side: bool = False       # opt-in: the full tier runs its units in lanes (testing_lanes); outside the hash
 
 
 @dataclass(frozen=True)
@@ -130,9 +135,9 @@ class Config:
 
 TOP_KEYS = frozenset({'version', 'full', 'targets', 'no_tests', 'full_on', 'shared_inputs', 'slowest',
                       'reuse_max_age_hours', 'tool_versions', 'env_keys', 'fileLines'})
-FULL_KEYS = frozenset({'command', 'covers', 'budget_minutes', 'junit', 'timeout_seconds'})
+FULL_KEYS = frozenset({'command', 'covers', 'budget_minutes', 'junit', 'timeout_seconds', 'side_by_side'})
 TARGET_KEYS = frozenset({'name', 'paths', 'command', 'inputs', 'budget_seconds', 'timeout_seconds', 'junit', 'one',
-                         'tier', 'fallback', 'always', 'budget_processes', 'keys', 'batch_shared'})
+                         'tier', 'fallback', 'always', 'budget_processes', 'keys', 'batch_shared', 'alone', 'note'})
 NAME_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*\Z')  # names start file names: logs/<name>-<pid>-<ms>.log
 
 
@@ -259,8 +264,8 @@ def load_config(root: Path) -> Config:
             raise _fail(f'{where}.budget_processes', 'must be a whole number above 0')
         targets.append(Target(name, paths, command, inputs, _optional_positive(raw, 'budget_seconds', where),
                               _optional_positive(raw, 'timeout_seconds', where), junit, one, tier == 'full',
-                              fallback, always, count,
-                              _strings(raw.get('keys', []), f'{where}.keys', globs=True)))
+                              fallback, always, count, _strings(raw.get('keys', []), f'{where}.keys', globs=True),
+                              _flag(raw, 'alone', where)))
         # Only what changes a result: budget and timeout edits keep reuse; paths and inputs change the id's entries.
         hashes[name] = _config_hash({'command': list(command), 'junit': junit})
 
@@ -318,7 +323,7 @@ def load_config(root: Path) -> Config:
 
     return Config(
         full=Full(full_command, covers, budget_minutes, _optional_positive(full_raw, 'timeout_seconds', 'full'),
-                  full_junit),
+                  full_junit, _flag(full_raw, 'side_by_side', 'full')),
         targets=tuple(targets),
         no_tests=_strings(data.get('no_tests', []), 'no_tests', globs=True),
         full_on=_strings(data.get('full_on', []), 'full_on', globs=True),
@@ -1101,6 +1106,9 @@ class RunPlan:
     partial_reuse: bool = False         # a full tier that reuses some targets one by one (no whole-tier pass)
     touched: tuple[str, ...] = ()       # the changed paths (--since, --files): their size flags print and record
     size_flags: list[dict[str, Any]] = field(default_factory=list)  # testing_sizes.flagged: {path, lines, status}
+    narrowed: dict[str, testing_select.Narrowed] = field(default_factory=dict)  # targeted: test files per target
+    picks: dict[str, list[str]] = field(default_factory=dict)  # target -> the changed paths that selected it
+    proven: frozenset[str] = frozenset()  # heads already proven by a clean full pass: a whole reuse adds no line
 
 
 def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], args: argparse.Namespace,
@@ -1117,6 +1125,8 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
     changed_count = 0
     touched: tuple[str, ...] = ()
     not_running: dict[str, str] = {}
+    narrowed: dict[str, testing_select.Narrowed] = {}
+    picks: dict[str, list[str]] = {}
     if args.full:
         scope = 'full tier (--full)'
     elif getattr(args, 'target', None):
@@ -1146,6 +1156,11 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
                 uncovered = selection.uncovered
                 if uncovered:
                     scope += f'; {len(uncovered)} not covered by any target'
+                picks = {n: [p for p in touched if matches(config.target(n).inputs, p)] for n in names}
+                narrowed = testing_select.narrow(root, {n: (config.target(n).command, config.target(n).paths)
+                                                        for n in names}, picks)
+                not_running.update({n: testing_select.NO_TEST_READS for n in names if narrowed[n].files == ()})
+                names = [n for n in names if narrowed[n].files != ()]
     entries = tree_entries(root)
     if args.plan and config.tool_versions:  # a dry run runs none of a project's commands; the id needs their output
         notes.append('tool_versions not checked: --plan runs no command, so no id and nothing shows as reused')
@@ -1164,9 +1179,10 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
             error = f'nothing changed {source}: nothing to test; if code changed, the base is wrong'
         else:  # paths changed that no target reads: nothing can be affected, nothing is proven
             nothing_to_test = True
-            not_running = {t.name: ('inputs changed: waits for the full tier (tier: full)' if t.full_only
-                                                        else 'no changed path reaches it')
-                           for t in config.targets}
+            not_running = {**{t.name: ('inputs changed: waits for the full tier (tier: full)' if t.full_only
+                                                           else 'no changed path reaches it')
+                              for t in config.targets},
+                           **{n: why for n, why in not_running.items() if why == testing_select.NO_TEST_READS}}
     reused: dict[str, Mapping[str, Any]] = {}
     partial_reuse = False
     if full:
@@ -1178,18 +1194,16 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
         not_running = {t.name: 'left out (--except)' for t in config.targets if t.name in excepted}
         if record is None and reuse and config.full.command is None:  # a target with a pass on this code is not rerun
             for unit in units:
-                found = target_reuse(config, records, unit, tids.get(unit), now)
-                if found is not None:
+                if (found := target_reuse(config, records, unit, tids.get(unit), now)) is not None:
                     reused[unit] = found
             partial_reuse = bool(reused)
     else:
         units = names
         for name in names:
-            found = target_reuse(config, records, name, tids[name], now) if reuse else None
-            if found is not None:
+            if reuse and (found := target_reuse(config, records, name, tids[name], now)) is not None:
                 reused[name] = found
     return RunPlan(full, scope, notes, units, reused, not_running, tuple(forced), entries, extras, fid, tids, uncovered, error, nothing_to_test, partial_reuse,
-                   touched)
+                   touched, narrowed=narrowed, picks=picks, proven=proven_heads(records))
 
 
 def except_problem(config: Config, args: argparse.Namespace) -> str | None:
@@ -1211,11 +1225,23 @@ def except_problem(config: Config, args: argparse.Namespace) -> str | None:
     return None
 
 
-def _unit_command(config: Config, unit: str) -> tuple[tuple[str, ...], bool]:
+def _unit_command(config: Config, unit: str, plan: RunPlan | None = None,
+                  root: Path | None = None) -> tuple[tuple[str, ...], bool]:
+    """The unit's argv; a narrowed target's (plan and root given): only its chosen test files."""
     if unit == 'full':
         return config.full.command or (), config.full.junit
     target = config.target(unit)
+    files = plan.narrowed[unit].files if plan is not None and unit in plan.narrowed else None
+    if files and root is not None:
+        return testing_select.narrow_argv(target.command, files, root), target.junit
     return target.command, target.junit
+
+
+def _unit_expected(records: Sequence[Mapping[str, Any]], plan: RunPlan, unit: str) -> float | None:
+    """Expected seconds; a narrowed target's: the whole target's median times its share of the test files."""
+    seconds = _expected(records, unit)
+    narrowed = plan.narrowed.get(unit)
+    return None if seconds is None else round(seconds * (narrowed.share if narrowed else 1.0), 3)
 
 
 def _timeout(config: Config, unit: str) -> float:
@@ -1236,7 +1262,8 @@ def _timeout(config: Config, unit: str) -> float:
 def _expected(records: Sequence[Mapping[str, Any]], unit: str) -> float | None:
     """Median wall seconds of the unit's last 10 passed runs ('full': the whole tier's); None without history."""
     seconds = [s for r in records if r.get('kind') == 'run' and r.get('target') == unit and r.get('passed') is True
-               and not r.get('reused') and (s := _number(r.get('seconds'))) is not None][-SLOWER_HISTORY:]
+               and not r.get('reused') and not r.get('files')  # a narrowed run times part of the target
+               and (s := _number(r.get('seconds'))) is not None][-SLOWER_HISTORY:]
     return round(statistics.median(seconds), 3) if seconds else None
 
 
@@ -1269,6 +1296,9 @@ def build_parser() -> argparse.ArgumentParser:
     pick.add_argument('--target', nargs='+', metavar='NAME', help='exactly these targets: no selection, no full-tier fallback')
     pick.add_argument('--one', nargs=2, metavar=('TARGET', 'TEST'),
                       help="one named test through the target's `one` command: never escalates, reuses and records nothing")
+    pick.add_argument('--failed', action='store_true', help="only what the job's one targeted run failed")
+    run.add_argument('--job', metavar='ID', help='the job this targeted run is for (else SINTER_JOB, the branch, '
+                     'the commits since REF); "none": not a job\'s run')
     run.add_argument('--fresh', action='store_true', help='reuse nothing')
     run.add_argument('--plan', action='store_true', help='print selection, reuse and expected time; run nothing')
     run.add_argument('--no-record', action='store_true', help='write no record (CI)')
@@ -1413,27 +1443,6 @@ def _run(args: argparse.Namespace) -> int:
         turn.release()  # after the record lines and status: a waiting run reuses them
 
 
-def _turn_or_holder(turn: testing_turn.Turn, config: Config, root: Path, records: Sequence[Mapping[str, Any]],
-                    plan: RunPlan, report: _Report) -> str | None:
-    """A heavy unit that can start: the machine's test slots its units need, before anything runs. None: go ahead;
-    else their holder. The need comes from the -n each unit is launched with, never a degraded count."""
-    heavy, expected, startable = False, 0.0, []
-    for unit in (unit for unit in plan.units if unit not in plan.reused):
-        argv, junit = _unit_command(config, unit)
-        resolved = resolve_argv(argv, os.environ, Path('junit.xml') if junit else None, root, Path('basetemp'))
-        if resolved is None:
-            continue
-        startable.append((unit, resolved[0]))
-        heavy = heavy or _is_heavy(config, records, unit, plan.full)
-        if (seconds := _expected(records, unit)) is None:
-            seconds = config.full.budget_minutes * 60 if unit == 'full' else config.target(unit).budget_seconds
-        expected += seconds or 0.0  # unknown adds nothing: a lower bound
-    if not heavy:
-        return turn.drop_reservation()  # light: now, not at release
-    need = testing_slots.run_need(startable, records, os.environ, plan.full, str(record_dir(root, os.environ)))
-    return testing_turn.take_for(turn, main_root(root), expected, report.note, turn.key, need)
-
-
 def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
     report = _Report(args.json)
     root = repo_root(Path.cwd()) or Path.cwd()  # no git: the folder itself (full tier, no reuse)
@@ -1456,8 +1465,11 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
     if getattr(args, 'one', None):
         return _run_one(config, root, args, report)
     folder = record_dir(root, os.environ)
+    turn.records = None if args.no_record else folder  # its wait for the turn: waits.jsonl beside runs.jsonl
     records = read_records(folder)
     now = now_utc()
+    if getattr(args, 'failed', False):
+        return _run_failed(config, root, args, report, records, folder)
     plan = plan_run(config, root, records, args, now)
     if plan.error is not None:
         message = f'{plan.error}; pick --since REF, --files, --target NAME or --full'
@@ -1474,11 +1486,21 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
             report.say(text)
         report.say('NOTHING TO TEST: no target reads the changed paths (nothing run, nothing proven)')
         for name, why in plan.not_running.items():
-            if 'full tier' in why:
+            if 'full tier' in why or why == testing_select.NO_TEST_READS:
                 report.say(f'  {name}  {why}')
         return report.finish(0)
+    job = None
+    if not (args.full or args.no_record or args.plan or turn.nested):  # one targeted run per job
+        job = testing_once.job_id(root, args.job, args.since, os.environ)
+        done = None if job is None else testing_once.last_run(records, job)
+        if done is not None and any(unit not in plan.reused for unit in plan.units):
+            message = testing_once.refusal(job, done)
+            print(message, file=sys.stderr)
+            if args.json:
+                print(json.dumps({'exit': 2, 'error': message}))
+            return 2
     if not args.plan:
-        holder = _turn_or_holder(turn, config, root, records, plan, report)
+        holder = testing_lanes.turn_or_holder(turn, config, root, records, plan, report, sys.modules[__name__])
         if holder is not None:
             report.note(testing_turn.paused_note(holder))
             if not args.no_record:
@@ -1498,24 +1520,27 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
                 fresh.size_flags = plan.size_flags
                 plan = fresh
     to_run = [unit for unit in plan.units if unit not in plan.reused]
+    cannot: dict[str, str] = {}
+    for unit in to_run:
+        argv, junit = _unit_command(config, unit, plan, root)
+        if resolve_argv(argv, os.environ, Path('junit.xml') if junit else None, root, Path('basetemp')) is None:
+            cannot[unit] = _cannot_start_reason(argv, os.environ)
     gates: dict[str, testing_budget.Gate] = {}  # unit -> the machine's answer, asked before it runs
-    if plan.full and to_run and not args.plan and not turn.nested:  # --full or a fallback: the same heavy run
-        gates[to_run[0]] = _busy_gate(os.environ, _unit_command(config, to_run[0])[0])
-        busy = gates[to_run[0]].pause
-        if busy is not None:
+    lanes = testing_lanes.lane_count(config.full.side_by_side and plan.full, len(turn.descriptors), turn.slot_count)
+    ctx = testing_lanes.LaneContext(config, root, folder, folder, records, plan, turn, report, args, cannot, gates,
+                                    not args.no_record, lanes, sys.modules[__name__])
+    first = testing_lanes.first_unit(ctx, to_run)
+    if plan.full and first is not None and not args.plan and not turn.nested:  # --full or a fallback: one heavy run
+        gates[first] = _busy_gate(os.environ, _unit_command(config, first, plan, root)[0])
+        if (busy := gates[first].pause) is not None:
             report.note(f'PAUSED: the machine is busy ({busy}): the full tier waits for a free machine'
                         + _place_kept(turn))
             if not args.no_record:
                 _append_lines(folder, [_paused_line('full', busy)])
             return report.finish(PAUSED_EXIT)
-    cannot: dict[str, str] = {}
-    for unit in to_run:
-        argv, junit = _unit_command(config, unit)
-        if resolve_argv(argv, os.environ, Path('junit.xml') if junit else None, root, Path('basetemp')) is None:
-            cannot[unit] = _cannot_start_reason(argv, os.environ)
 
     report.data.update(scope=plan.scope, full=plan.full, selected=plan.units, not_running=plan.not_running,
-                       sizeFlags=plan.size_flags)
+                       sizeFlags=plan.size_flags, files={u: list(n.files) for u, n in plan.narrowed.items() if n.files})
     report.say(f'testing.py run: {plan.scope}; {len(to_run)} to run, {len(plan.reused)} reused, '
                f'{len(plan.not_running)} not running')
     for text in plan.notes:
@@ -1537,8 +1562,15 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
         elif unit in cannot:
             report.say(f'{"CANNOT RUN":<11}{unit}  ({cannot[unit]})')
         else:
-            expected = f'  expected {_seconds_text(_expected(records, unit))}' if args.plan else ''
+            expected = f'  expected {_seconds_text(_unit_expected(records, plan, unit))}' if args.plan else ''
             report.say(f'{"RUN":<11}{unit}{expected.replace("?", "unknown")}')
+            if (narrowed := plan.narrowed.get(unit)) is not None and (narrowed.files or args.plan):
+                shown = 'files: ' + ', '.join(narrowed.files) if narrowed.files else 'whole: ' + narrowed.why_whole
+                report.say(' ' * 11 + shown)
+    if not plan.full and to_run:
+        each = [_unit_expected(records, plan, unit) for unit in to_run]
+        for text in testing_select.warning(plan.narrowed, plan.picks, to_run, None if None in each else sum(e or 0.0 for e in each)):
+            report.say(text)
     if plan.uncovered:
         report.say('NOT COVERED (no target reads these; add them to the map, or run --full): '
                    + ', '.join(plan.uncovered[:8]) + (f', ... ({len(plan.uncovered)})' if len(plan.uncovered) > 8 else ''))
@@ -1549,7 +1581,7 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
         if plan.full:
             total = _expected(records, 'full') if to_run else 0.0
         else:
-            each = [_expected(records, unit) for unit in to_run if unit not in cannot]
+            each = [_unit_expected(records, plan, unit) for unit in to_run if unit not in cannot]
             total = None if None in each else sum(e or 0.0 for e in each)
         for note in testing_turn.plan_notes(os.environ):
             report.say(note)
@@ -1569,67 +1601,26 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
             recordable = recordable and not to_run
             for sub in ('logs', 'junit'):
                 (work / sub).mkdir(exist_ok=True)
-        outcomes: dict[str, Outcome] = {}
-
-        def paused(note: str, unit: str, reason: str) -> int:
-            """Stop for a busy machine; a targeted run keeps the targets that already ran (the rerun reuses them)."""
+        ctx.work, ctx.recordable = work, recordable
+        ran = testing_lanes.run_units(ctx, to_run)
+        outcomes = ran.outcomes
+        if ran.paused is not None:  # a busy machine: a targeted run keeps the targets that ran (the rerun reuses them)
+            note, unit, reason = ran.paused
             report.note(note)
             if recordable:
-                done = [u for u in to_run if u in outcomes and outcomes[u].word in ('PASS', 'FAIL')]
+                done = [u for u in ran.started if outcomes[u].word in ('PASS', 'FAIL')]
                 lines = [*_run_fields(_record_lines(config, root, plan, done, outcomes, report, tier_line=False,
-                                                    fresh=args.fresh), turn),
+                                                    fresh=args.fresh, ran=ran), turn),
                          _paused_line(unit, reason)]
                 if _append_lines(folder, lines):
                     rebuild_status(folder, config, main_root(root), now)
             return report.finish(PAUSED_EXIT)
-
-        ran_heavy = False  # a pause before the first heavy unit keeps the queue place; after it, a later run's CPU
-        for index, unit in enumerate(to_run):  # never pauses or throttles this one
-            if unit in cannot:
-                outcome = Outcome(unit, 'CANNOT RUN', None, 0.0, now_utc(), cannot[unit])
-            else:
-                argv, junit = _unit_command(config, unit)
-                heavy = _is_heavy(config, records, unit, plan.full) and not turn.nested
-                others = turn.others_held() if heavy else []
-                if unit not in gates and heavy:
-                    gates[unit] = _busy_gate(os.environ, argv, ignore_cpu=ran_heavy and bool(others))
-                    if (busy := gates[unit].pause) is not None:
-                        place = '' if ran_heavy else _place_kept(turn)
-                        return paused(f'PAUSED: the machine is busy ({busy}): {unit} waits for a free machine{place}',
-                                      unit, busy)
-                gate = gates.get(unit, testing_budget.GO)
-                if (fewer := gate.note(unit)) is not None:
-                    report.note(fewer)
-                timeout = _timeout(config, unit) * gate.scale
-                locked = work == folder  # no record folder, no machine-wide lock
-                holder = _take_lock(folder, unit, timeout) if locked else None
-                if holder is not None:
-                    place = '' if ran_heavy else _place_kept(turn)
-                    return paused(f'PAUSED: {unit} is already running ({holder}): rerun when that run ends{place}',
-                                  unit, f'already running ({holder})')
-                turn.unit_started(unit)  # launched: overlap for others from now; with unit_ended: its line's overlap
-                probe = _start_cpu_probe(os.environ) if recordable else None
-                try:
-                    outcome = run_command(unit, argv, root, work, timeout, junit, turn.child_env(), gate.workers)
-                finally:
-                    if locked:
-                        _release_lock(folder, unit)
-                turn.unit_ended(unit)  # a run that came (and maybe went) during this unit: named on its line
-                ran_heavy = ran_heavy or (heavy and outcome.word != 'CANNOT RUN')  # no heavy work ran: place kept
-                outcome.cpu_percent, outcome.workers = _read_cpu_probe(probe), gate.record
-                if outcome.word == 'CANNOT RUN':
-                    report.say(f'{"CANNOT RUN":<11}{unit}  ({outcome.reason})')
-            outcomes[unit] = outcome
-            report.result(outcome, keep_log=work == folder)
-            if outcome.word == 'PAUSED':  # the machine asked to wait: stop at once
-                return paused(f'PAUSED: {unit} exited {PAUSED_EXIT}; later targets not run', unit, f'exited {PAUSED_EXIT}')
-            if outcome.word == 'FAIL' and outcome.reason == 'timeout':  # a hang or a starved machine: more runs add load
-                skipped = [u for u in to_run[index + 1:] if u not in cannot]
-                if skipped:
-                    report.note(f'STOPPED: {unit} timed out; not run: {", ".join(skipped)}')
-                    del to_run[index + 1:]
-                break
-        lines = _run_fields(_record_lines(config, root, plan, to_run, outcomes, report, fresh=args.fresh), turn)
+        lines = _run_fields(_record_lines(config, root, plan, ran.started, outcomes, report, fresh=args.fresh,
+                                          ran=ran), turn)
+        if job is not None:
+            head = testing_once._git(root, 'rev-parse', 'HEAD').strip()
+            line = testing_once.job_line(job, head, outcomes, stamp(now_utc()), _who())
+            lines = [*lines, line] if line else lines
 
     main_folder = main_root(root)
     if recordable and (not lines or _append_lines(folder, lines)):
@@ -1653,7 +1644,8 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
     counts = ', '.join(f'{words.count(word)} {word.lower()}' for word in ('PASS', 'FAIL', 'CANNOT RUN')
                        if word in words)
     flags = _flag_texts(status['flags'])
-    report.say(f'total {_seconds_text(sum(o.seconds for o in outcomes.values()))}: '
+    wall = f' (wall {_seconds_text(ran.wall_seconds)})' if lanes > 1 else ''
+    report.say(f'total {_seconds_text(sum(o.seconds for o in outcomes.values()))}{wall}: '
                f'{counts + ", " if counts else ""}{len(plan.reused)} reused; flags: '
                + ('; '.join(flags) if flags else 'none'))
     return report.finish(code)
@@ -1688,6 +1680,52 @@ def _run_one(config: Config, root: Path, args: argparse.Namespace, report: _Repo
                          else PAUSED_EXIT if outcome.word == 'PAUSED' else 0)
 
 
+def _run_failed(config: Config, root: Path, args: argparse.Namespace, report: _Report,
+                records: Sequence[Mapping[str, Any]], folder: Path) -> int:
+    """`run --failed`: only what the job's one targeted run failed; writes the job's next line with what still fails."""
+    job = testing_once.job_id(root, args.job, None, os.environ)
+    if job is None:  # no id to go by: this session's last targeted run
+        mine = _who()['session']
+        job = next((r.get('job') for r in reversed(records) if r.get('kind') == testing_once.JOB_KIND
+                    and (r.get('who') or {}).get('session') == mine), None)
+    last = None if job is None else testing_once.last_run(records, job)
+    if last is None:
+        print('--failed: no targeted run is recorded for this job (pass --job ID)', file=sys.stderr)
+        return 2
+    failed = dict(last.get('failed') or {})
+    report.data.update(scope=f'failed tests of {job} (--failed)', full=False, selected=list(failed), not_running={})
+    if not failed:
+        report.say(f'testing.py run: {job}: nothing failed, nothing to rerun')
+        return report.finish(0)
+    report.say(f'testing.py run: {job}: only what failed, in {", ".join(failed)}')
+    words: list[str] = []
+    still: dict[str, list[str]] = {}
+    with tempfile.TemporaryDirectory(prefix='sinter-tests-') as temp:
+        work = Path(temp)
+        for sub in ('logs', 'junit'):
+            (work / sub).mkdir(exist_ok=True)
+        for name, tests in failed.items():
+            command, junit = _unit_command(config, name)
+            if tests and not (tests := [t for t in tests if testing_once.still_there(root, t)]):
+                report.say(f'{"GONE":<11}{name}  (every failed test was renamed or removed)')
+                continue
+            one = None if name == 'full' else config.target(name).one
+            argv = testing_once.rerun_argv(command, one, tests)
+            outcome = run_command(name, argv, root, work, _timeout(config, name), junit and argv == list(command))
+            report.result(outcome, keep_log=False)
+            words.append(outcome.word)
+            if outcome.word == 'FAIL':
+                still[name] = testing_once.failed_tests(outcome.log) or tests
+            elif outcome.word != 'PASS':
+                still[name] = tests
+    line = {'kind': testing_once.JOB_KIND, 'job': job, 'head': testing_once._git(root, 'rev-parse', 'HEAD').strip(),
+            'time': stamp(now_utc()), 'failed': still, 'who': _who()}
+    if not _append_lines(folder, [line]):
+        report.note(f'not recorded: the record folder cannot be written ({folder})')
+    return report.finish(1 if 'FAIL' in words else 3 if 'CANNOT RUN' in words
+                         else PAUSED_EXIT if 'PAUSED' in words else 0)
+
+
 def _place_kept(turn: testing_turn.Turn) -> str:
     """A busy or already-running pause before the first heavy unit: the run's queue place stands again, ahead of
     newcomers (said on the PAUSED line, whose prefix keeps the callers' hold). '' when there is none to keep."""
@@ -1707,9 +1745,9 @@ def _run_fields(lines: list[dict[str, Any]], turn: testing_turn.Turn) -> list[di
 
 def _record_lines(config: Config, root: Path, plan: RunPlan, to_run: Sequence[str],
                   outcomes: Mapping[str, Outcome], report: _Report, tier_line: bool = True,
-                  fresh: bool = False) -> list[dict[str, Any]]:
-    """A line per executed target, and a full line when the full tier executed a command. An id whose content
-    changed while the tests ran (another session's edit) is recorded as None: that run is never reused."""
+                  fresh: bool = False, ran: testing_lanes.Ran | None = None) -> list[dict[str, Any]]:
+    """A line per executed target, and a full line when the full tier executed a command (`ran`: side by side). An
+    id whose content changed while the tests ran (another session's edit) is recorded None: never reused."""
     executed = [outcomes[u] for u in to_run if outcomes[u].word in ('PASS', 'FAIL')]
     whole = next(iter(plan.reused.values())) if tier_line and plan.full and not plan.partial_reuse \
         and not to_run and plan.reused else None  # the passed full line a --full run reused whole
@@ -1724,7 +1762,8 @@ def _record_lines(config: Config, root: Path, plan: RunPlan, to_run: Sequence[st
         changed = sorted(n for n, i in plan.target_ids.items() if tids.get(n) != i)
         if changed:
             report.note(f'content changed while the tests ran ({", ".join(changed)}): recorded, never reused')
-    head = _one_line(_git(root, 'rev-parse', '-q', '--verify', 'HEAD^{commit}'))
+    head, clean = committed_tree(_git, root, fid if plan.full else None, _hidden_paths,
+                                 lambda tree: full_id(config, tree, plan.extras))
     who, forced = _who(), list(plan.forced)
 
     def line(target: str, command: Sequence[str], config_hash: str, target_id_: str | None,
@@ -1735,45 +1774,48 @@ def _record_lines(config: Config, root: Path, plan: RunPlan, to_run: Sequence[st
                 'test_seconds': outcome.test_seconds, 'slowest': outcome.slowest[:config.slowest],
                 'forced_full_by': forced, 'reason': outcome.reason, 'who': who,
                 'cpu_percent': outcome.cpu_percent, 'peak_rss_bytes': outcome.peak_rss_bytes,
-                'sizeFlags': plan.size_flags, 'fresh': fresh,
+                'sizeFlags': plan.size_flags, 'fresh': fresh, **({'committed_tree': clean} if target == 'full' else {}),
                 **({} if outcome.processes is None else {'processes': outcome.processes}),
                 **({} if outcome.workers is None else {'workers': outcome.workers})}
 
-    if whole is not None:  # push-main asks for a full line on its exact sha: a reuse on another head records one
-        if whole.get('head') == head:
+    if whole is not None:  # push-main asks for a full line on its exact sha: a reuse records one unless proven
+        if head in plan.proven or (whole.get('head') == head and not clean):  # a dirty one there adds nothing
             return []
         covers = {name: {**entry, 'time': pass_time(whole, name)} for name in (whole.get('covers_ids') or {})
                   if (entry := _cover(whole, name)) is not None}  # the executed pass's time: the age cap stays
         reused = line('full', config.full.command or (), config.hashes['full'], None, covers,
                       Outcome('full', 'PASS', 0, 0.0, now_utc(), test_seconds=0.0), True)
         return [{**reused, 'reused': sorted(plan.reused), 'whole_reuse': True}]  # times nothing: status skips it
-    lines = [line(o.name, config.target(o.name).command, config.hashes[o.name], tids.get(o.name), None, o,
-                  o.word == 'PASS') for o in executed if o.name != 'full']
+    lines = [{**line(o.name, _unit_command(config, o.name, plan, root)[0], config.hashes[o.name], tids.get(o.name),
+                     None, o, o.word == 'PASS'), **testing_lanes.side_fields(ran, o.name)}
+             for o in executed if o.name != 'full']
+    for record in lines:  # `files`: a narrowed run, never reused as the target's pass (target_reuse)
+        if (narrowed := plan.narrowed.get(record['target'])) is not None and narrowed.files:
+            record['files'] = list(narrowed.files)
     if plan.full and tier_line:
         tier = [outcomes[u] for u in to_run]  # the targets run now; the others (partial_reuse) rest on their passes
         passed = all(o.word == 'PASS' for o in tier)
         first_bad = next((o for o in tier if o.word != 'PASS'), None)
         timed = [o.test_seconds for o in executed]
-        started = tier[0].started if tier else now_utc()
+        seconds, started, cpu = testing_lanes.tier_timing(ran, tier)  # side by side: wall, earliest, first reading
         summary = Outcome('full', 'PASS' if passed else 'FAIL', 0 if first_bad is None else first_bad.exit,
-                          round(sum(o.seconds for o in tier), 3), started,
+                          seconds, started,
                           first_bad.reason if first_bad is not None and first_bad.reason == 'timeout'
                           else 'all skipped' if 'full' in outcomes and outcomes['full'].reason == 'all skipped' else None,
                           round(sum(t or 0.0 for t in timed), 3) if None not in timed else None,
                           sorted((c for o in tier for c in o.slowest), key=lambda c: -c[1]),
-                          cpu_percent=tier[0].cpu_percent if tier else None,
+                          cpu_percent=cpu,
                           processes=outcomes['full'].processes if 'full' in outcomes else None,
                           workers=next((o.workers for o in tier if o.workers), None))
         skipped = {n for n, o in outcomes.items() if o.reason == 'all skipped'}  # left out: a partial reuse reruns it
         covers = None if plan.entries is None else \
             {n: {'id': i, 'config': config.hashes[n]} for n, i in tids.items() if i is not None and n not in skipped}
         if covers is not None and plan.partial_reuse:  # a reused target keeps the time of the pass it rests on
-            for name, found in plan.reused.items():
-                if name in covers:
-                    covers[name]['time'] = pass_time(found, name)
-        lines.append(line('full', config.full.command or (), config.hashes['full'], None, covers, summary, passed))
-        if plan.partial_reuse:
-            lines[-1]['reused'] = sorted(plan.reused)
+            for name in covers.keys() & plan.reused.keys():
+                covers[name]['time'] = pass_time(plan.reused[name], name)
+        partial = {'reused': sorted(plan.reused)} if plan.partial_reuse else {}
+        lines.append({**line('full', config.full.command or (), config.hashes['full'], None, covers, summary, passed),
+                      **testing_lanes.side_fields(ran, 'full'), **partial})
     return lines
 
 

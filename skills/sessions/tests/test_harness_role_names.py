@@ -136,7 +136,7 @@ def test_member_with_unknown_harness_is_shown_and_cannot_join(folder, tmp_path, 
     assert run(tmp_path, 'show', 'coordinator') == 0
     out = capsys.readouterr().out.splitlines()
     assert out[0] == f'coordinator: held by {member_id} ({EXTRA_NAME}) since 2026-12-14T10:00, revision 1'
-    assert f'  member {member_id} ({EXTRA_NAME}) x' in out
+    assert f'  member {member_id} ({EXTRA_NAME}) x -- none' in out
     assert not any(harness_table.can(EXTRA_NAME, capability) for capability in harness_table.CAPABILITIES)
 
 
@@ -188,8 +188,9 @@ def test_claim_of_a_vacant_seat_by_a_member_out_of_the_table_refused(folder, tmp
     before, logged = holder_of(folder), log_rows(folder)
     with pytest.raises(Refusal) as refused:
         run(tmp_path, 'claim', 'coordinator', sid=SID_B)
-    assert str(refused.value) == role.UNKNOWN_HARNESS.format(name='claude', names='pi, antigravity, codex')
-    assert holder_of(folder) == before and log_rows(folder) == logged
+    assert str(refused.value) == role.UNKNOWN_HARNESS.format(name='claude', names=', '.join(harness_table.names()))
+    assert holder_of(folder) == before
+    assert log_rows(folder) == [*logged, ('claim refused', '2')]  # T7-M1: the refusal still leaves its row
 
 
 def test_holder_out_of_the_table_reclaims_and_keeps_the_seat(folder, tmp_path, monkeypatch, capsys):

@@ -60,8 +60,8 @@ and a summary naming the log. Report missing or unavailable checks as unverified
 
 ## Done means
 
-Build and run targeted tests for each task. Run full checks at key gates (the push batch before a push,
-milestone close and on request).
+Run targeted tests once, when the job is finished. Run the main checks at publish, at the key moments this project
+names and on request.
 Give evidence, update affected docs and knowledge, and commit only authorized paths by pathspec.
 
 ## Architecture rules

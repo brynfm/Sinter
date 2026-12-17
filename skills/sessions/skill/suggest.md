@@ -20,49 +20,55 @@ does not confirm a pair. If unclear, pause guide edits. Changes to either guide 
    A role belongs to its project. Several harness sessions can support it, one active at a time. Preserve its
    jobs and handoff across a switch. A matching name gives no access. Check registration before acting.
    Add a stack or domain role when its context builds up over many tasks. A skill or agent can handle a single job.
-   **Staged roles.** For a template with a staged agreement, start only the Coordinator. A planned role
+   **Standard set.** Every first setup: the Coordinator and one building session, which owns the first outcome end to
+   end and does the duties of planned roles (test map, backup plan, privacy and security checks) until they open.
+   The building session: the one the user names, else the one for the area with the most recent work (new project:
+   the first outcome in the design document). Open exactly one; a second only when a second outcome can run at the
+   same time.
+   **Staged roles.** In a setup with a staged agreement, start only the Coordinator and that building session. A planned role
    has a brief and a trigger. It has no running session, grants or inbox until it is actually set up.
    Check Security before sensitive data, external access or other risky work. Review any remaining risk
    at the first milestone. Call on Backup as soon as work needs protecting and Tests at the first checkable
    result. A Project Manager is optional when several work streams need planning. Save briefs now and open
    only the roles with approved work due. The first milestone is a review, never a group wake or an audit
    of an empty folder. Keep test gates, privacy checks and backup planning from the start.
-   In regular setup, each core role (coordinator, project manager, tests, security, backup) gets a session.
+   In regular setup (the user asked for the whole team at once), each core role (coordinator, project manager, tests, security, backup) gets a session.
    Agents may assist them. Keep every core role unless the user declines it. Adapt stack roles to the project.
-   **Then building roles in each space** (the core set and stack roles are never sized by commits), sized by the
-   content: an area with steady work of its own (about 10 commits or more in 90 days, an open plan, or a distinct
-   system) gets one; quiet neighbours share one. No cap: give each a reason; the user may decline any (`sessions.py
+   **Then building roles in each space**, only after that first one (the core set and stack roles are never sized
+   by commits), sized by the content: an area with steady work of its own (about 10 commits or more in 90 days, an open plan, or a distinct
+   system) gets one once it has its own outcome; quiet neighbours share one. Give each a reason; the user may decline any (`sessions.py
    decline <role>`). The coordinator comes first in every project and is never trimmed for size or cost.
-   Only the user can decline it. It writes the board. Regular setup gives a new repo the core set from the start (coordinator, project manager, tests, security,
-   backup) plus the stack's roles with work now (the first build's areas count as work now), plus a building
+   Only the user can decline it. It writes the board. Regular setup gives a new repo the core set from the start plus the stack's roles with work now (the first build's areas count as work now), plus a building
    role per feature area in the design document's
    first build (`docs/design/design.md`: Features by area, Scope; a new repo has no commits to size them by); the
    project manager's starter prompt names `docs/design/design.md` under Read first (and the companion
-   `docs/design/companion.md`, when the document is theirs). Workspace style only: one coordinator serves the whole folder;
-   a project with little work has one building role in its space. The folder shares a core team.
+   `docs/design/companion.md`, when the document is theirs). Workspace style only: a project with little
+   work has one building role in its space.
    **A part is what changes together:** a folder, or a vertical feature slice (its types, logic, UI and tests) where
    features cut across folders, so one session builds a feature end to end, never handing a few lines to another.
    Files every slice touches (a shared types file, the app shell): list them in the project guide as
    `Hotspot files: <paths>: a small edit commits at once by pathspec; a task reworking one starts only when the
    coordinator clears it, or runs in its own worktree and lands by git merge --ff-only.` The coordinator then
    clears one such task at a time.
-   **Core roles by style (backup, tests, security below):** `Style: workspace` = one of each role for the whole
-   folder, covering every repository, not one per project; it keeps its role's files in each repository
+   **Core roles by style (coordinator, backup, tests, security):** `Style: workspace` = one of each role for the whole
+   folder, when opened, covering every repository, not one per project; it keeps its role's files in each repository
    (`.claude/tests.json`, `docs/security/audit-plan.md`, `docs/backup.md`) and runs its tools from
    inside each repository; the machine record stays per machine. Per project: one per project, as below.
-   **Backup, every project, outside the sizing rule:** a `backup` session in the space holding the project's
+   Until a role below opens, the building session keeps `docs/backup.md`, `.claude/tests.json` and, once the
+   project has data, accounts or an entry point, `docs/security/audit-plan.md`.
+   **Backup, every project once opened, outside the sizing rule:** a `backup` session in the space holding the project's
    workflow and tools (else its own), owning `docs/backup.md`, the backup command and the machine record; it never
    edits `.gitignore` or another session's files, and hands what it finds to their owners. Starter prompt: the
    backup skill's modes in order (machine if `backup.py where` has no record, project, plan). Backup declined
    (`sessions.py decline backup`) and no `docs/backup.md`: the building session runs the backup skill itself.
-   **Testing, every project, outside the sizing rule:** a `tests` session in the space holding the project's
+   **Testing, every project once opened, outside the sizing rule:** a `tests` session in the space holding the project's
    workflow and tools (else its own), owning `.claude/tests.json`, the test budget, slow and flaky tests, the test
    rules in the project guide and the CI test rules (Sinter rule `testing`). It never changes what another
    session's feature tests mean; it hands findings to their owners. Starter prompt: the `testing` skill's modes in
    order (adopt if `.claude/tests.json` is missing, then check). A gates-and-perf session already holding this work
    is the role (a `gates & perf` session). Tests declined (`sessions.py decline tests`) and no `.claude/tests.json`:
    the building session runs the `testing` skill itself.
-   **Security, every project, outside the sizing rule:** a `security` session in the space holding security (else
+   **Security, every project once opened, outside the sizing rule:** a `security` session in the space holding security (else
    its own), keeping `docs/security/audit-plan.md`: the project cut into audit units, each one trust boundary (a
    network entry point, sign-in, input a user controls, a deployment, a secret), with its scope paths, its profile
    (quick, standard or deep), when it was last audited, and what calls for a re-audit (a change under its paths, a

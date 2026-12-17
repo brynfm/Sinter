@@ -2,7 +2,7 @@
 Reads the hook payload on stdin. Objection -> prints {"decision": "deny", "reason": ...}; otherwise nothing (never
 "allow": that could skip Antigravity's own approval prompt). Always exits 0. POSIX shell on Linux/macOS; on Windows
 the agent's shell is PowerShell (cmd also parsed): windows_segments splits it; G5 there reads Get-ChildItem
--Recurse and its aliases, dir /s, where /r and Windows paths (guard_windows.py).
+-Recurse and its aliases, dir /s, where /r and Windows paths (guard_windows.py; G5's POSIX search there too).
 Rules: G1 python with no program (its prompt prints errors without end on a console-less call), G5 recursive search
 of a whole drive or home folder. Ported from mods/guard/hooks/rules.ts and drivesearch.ts; the mod is unchanged.
 G7 sessions.py: only `ag <verb>` and the inbox verbs (inbox, send --external, external with no argument beyond
@@ -16,6 +16,8 @@ G11 (j422, guard_requests.py) any line naming a board's request folder or (j437)
 {pi_state}/models.json but a plain read, and `sessions.py pi models budget` or `apply` (port of
 mods/guard/hooks/requests.ts; raw half as G10's). Both parts load by path at import; one missing or broken -> every
 call denied, naming it (j436).
+Profile: judge's per-harness policy (G7 verbs and text, reinstall text, extra raw and segment rules); AG =
+the rules above, the default.
 Allow on doubt: anything unparsed, unknown or unreadable (variables, scripts' own walks, heredoc bodies) passes."""
 import importlib.util
 import json
@@ -24,6 +26,8 @@ import posixpath
 import re
 import shlex
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -42,7 +46,8 @@ try:
     from guard_windows import (  # noqa: F401 (windows_segments: the tests' entry point)
         ASSIGNMENT, ENV_REFUSAL, TEXT_COMMANDS, WHITESPACE, WindowsScope, _cmd_programs, _joined, _powershell_programs,
         _windows_parse, agentapi_refusal, program_name, windows_drive_path, windows_env_refusal, windows_location,
-        posix_recursive, windows_search_roots, windows_segments, WINDOWS_SEARCHES)
+        posix_recursive, windows_search_roots, windows_segments, WINDOWS_SEARCHES,
+        MAX_DEPTH, drive_path, search_refusal)  # G5 (split out); _drive_search below calls search_refusal
     DIALECT_LOADED = True
 except Exception:
     DIALECT_LOADED = False
@@ -54,37 +59,39 @@ PARTS = ('guard_claudefiles', 'guard_requests')
 REINSTALL = 'reinstall Sinter for Antigravity (`python sinter.py install --harness antigravity --apply`)'
 
 
-def _part_text(name):
-    return f'guard: {name}.py beside guard.py is missing or broken, so every command is refused: {REINSTALL}.'
+def _part_text(name, reinstall=REINSTALL):
+    return f'guard: {name}.py beside guard.py is missing or broken, so every command is refused: {reinstall}.'
 
 
 def _part_missing():
-    """Loads PARTS in order: None, or the deny text naming the first one missing or broken."""
+    """Loads PARTS in order: None, or the name of the first one missing or broken."""
     for name in PARTS:
         try:
             _load_sibling(name)
         except Exception:
-            return _part_text(name)
+            return name
     return None
 
 
 # Re-exported for callers and tests; new code imports from the part itself. A part lacking one of these names (an
-# older or renamed copy) is broken too: ImportError -> PART_MISSING, never a traceback and exit 1 (review M1).
-PART_MISSING = _part_missing()
-if PART_MISSING is None:
+# older or renamed copy) is broken too: ImportError -> MISSING_PART, never a traceback and exit 1 (review M1).
+# MISSING_PART = the part's name; the deny text is built per profile at call time (part_missing_text).
+MISSING_PART = _part_missing()
+if MISSING_PART is None:
     try:
         from guard_claudefiles import (  # noqa: F401
             CLAUDE_FILE_TEXTS, _tokens_of, claude_file, claude_file_refusal, claude_text_refusal, claude_words_refusal,
             ansi_c, bash_for_shlex, bash_spelling, file_hint, folder_named_after, names_claude)
     except ImportError:
-        PART_MISSING = _part_text('guard_claudefiles')
-if PART_MISSING is None:
+        MISSING_PART = 'guard_claudefiles'
+if MISSING_PART is None:
     try:
         from guard_requests import (  # noqa: F401
             BUDGET_FILE_LINE_TEXT, BUDGET_TEXT, CAP_TAIL, PI_CAP_TAIL, REQUEST_LINE_TEXT, _FILTERS, _READERS,
             requests_line_refusal, requests_refusal)
     except ImportError:
-        PART_MISSING = _part_text('guard_requests')
+        MISSING_PART = 'guard_requests'
+PART_MISSING = _part_text(MISSING_PART) if MISSING_PART else None  # AG's text: hook_output's check
 
 ARG_KEYS = ('command', 'CommandLine', 'commandLine', 'cmd')
 CWD_KEYS = ('Cwd', 'cwd')
@@ -101,8 +108,6 @@ ENV_OPTIONS_WITH_VALUE = {'-u', '-C', '-S', '--unset', '--chdir', '--split-strin
 ENV_CLEARS = re.compile(r'^-[^SuC-]*i')  # `-i`, `-vi`: env with an empty environment
 ENV_COMMANDS = {'export', 'unset', 'env', 'declare', 'typeset', 'readonly', 'local', 'set'}
 SESSIONS_SCRIPT = 'sessions.py'
-MAX_DEPTH = 3  # `find / -maxdepth 2`: a bounded look at the top of a drive stays allowed
-HOME_VARIABLE = re.compile(r'^\$\{?(HOME|USERPROFILE)\}?$')
 # A fd number glued to a redirect (`2>`, `1>>`) and starting a word: dropped before shlex, which splits it off and
 # loses the adjacency; a spaced digit (`-maxdepth 2 > x`) is an argument and stays.
 FD_BEFORE_REDIRECT = re.compile(r'(?<![^\s;&|()])\d+(?=[<>])')
@@ -381,118 +386,6 @@ def python_refusal(argv, stdin, windows=False):
         '`python -m <module>`, a script file, or a heredoc on stdin (`python - <<\'EOF\'`).')
 
 
-def _is_absolute(path):
-    return path.startswith('/') or re.match(r'^[A-Za-z]:/', path) is not None  # drive form: a test's tmp home
-
-
-def drive_path(path, cwd, home):
-    """Whether path names the filesystem root, a drive, the home folder or its parent. Posix strings only: os.path
-    would map `/` to a drive on Windows."""
-    if path == '':
-        return False
-    text = re.sub(r'(/\*+)+$', '/', path)
-    if HOME_VARIABLE.match(text.rstrip('/')):
-        return True
-    if re.match(r'^/+$', text) or re.match(r'^/mnt/[a-zA-Z]/*$', text):
-        return True
-    if re.search(r'[$`*?]', text):
-        return False
-    if text == '~' or text.startswith('~/'):
-        text = home + text[1:]
-    if not _is_absolute(text):
-        if cwd is None or not _is_absolute(cwd):
-            return False
-        text = cwd + '/' + text
-    target = posixpath.normpath(text).rstrip('/')
-    if target == '' or re.match(r'^[A-Za-z]:$', target):
-        return True
-    home_folder = posixpath.normpath(home).rstrip('/')
-    return target == home_folder or target == posixpath.dirname(home_folder)
-
-
-def _flags(args):
-    return [arg for arg in args if arg.startswith('-')]
-
-
-def _words(args):
-    return [arg for arg in args if not arg.startswith('-')]
-
-
-def _or_here(roots):
-    return roots if roots else ['.']
-
-
-def _bounded(args, flag):
-    for position, arg in enumerate(args):
-        if arg == flag:
-            try:
-                return int(args[position + 1]) <= MAX_DEPTH
-            except (IndexError, ValueError):
-                return False
-    return False
-
-
-def _find_roots(args):
-    if _bounded(args, '-maxdepth'):
-        return None
-    index = 0
-    while index < len(args) and re.match(r'^-([HLP]|O[0-9]*|D)$', args[index]):
-        index += 2 if args[index] == '-D' else 1
-    roots = []
-    while index < len(args) and not re.match(r'^[-(!]', args[index]):
-        roots.append(args[index])
-        index += 1
-    return _or_here(roots)
-
-
-def _past_pattern(args, named):
-    """Words past the pattern: the first word is the pattern unless a flag gave it."""
-    words = _words(args)
-    return _or_here(words if any(re.match(named, flag) for flag in _flags(args)) else words[1:])
-
-
-def _search_roots(name, args, dialect=False):
-    """The folders a command searches through recursively, as typed; None when it is no recursive search. dialect:
-    True = PowerShell, 'cmd' = cmd, False = POSIX."""
-    if dialect and name in WINDOWS_SEARCHES:
-        return windows_search_roots(name, args, dialect is True, MAX_DEPTH)
-    if name == 'find':
-        return _find_roots(args)
-    if name in ('grep', 'egrep', 'fgrep', 'zgrep'):
-        recursive = any(re.match(r'^-[a-zA-Z]*[rR]', arg) or re.match(r'^--(dereference-)?recursive$', arg)
-                        for arg in args)
-        return _past_pattern(args, r'^(-[a-zA-Z]*[ef]|--regexp(=.*)?|--file(=.*)?)$') if recursive else None
-    if name in ('rg', 'fd', 'fdfind'):
-        return _past_pattern(args, r'^(-e|-f|--regexp(=.*)?|--file(=.*)?|--files)$')
-    if name in ('du', 'tree'):
-        return _or_here(_words(args))
-    if name == 'ls':  # -R, also combined (-lR, -1R), or --recursive down to --rec (j439 M4, review M3)
-        return _or_here(_words(args)) if posix_recursive(args) else None
-    if name == 'dir':  # Git Bash's dir: the mod's rule (/s, /?, -R)
-        return windows_search_roots('dir', args, False, MAX_DEPTH, posix=True)
-    return None
-
-
-def search_refusal(argv, cwd, home, dialect=False, host_windows=None):
-    """G5: a recursive search over a whole drive or home folder. dialect: the command's (True PowerShell, 'cmd',
-    False POSIX); host_windows (default: dialect is Windows): paths judged as Windows paths (a Git Bash program on
-    Windows too)."""
-    name = program_name(argv[0], bool(dialect))
-    roots = _search_roots(name, argv[1:], dialect)
-    if roots is None:
-        return None
-    if bool(dialect) if host_windows is None else host_windows:
-        root = next((path for path in roots if windows_drive_path(path, cwd, home, not dialect)), None)
-    else:
-        root = next((path for path in roots if drive_path(path, cwd, home)), None)
-    if root is None:
-        return None
-    return (
-        f'guard G5: `{name} {root}` searches a whole drive or home folder. It can run for hours, slows everything '
-        'on this machine, and keeps running after the agent that started it is gone. Search the folder the file is '
-        "in. Sinter's skills are in ~/.gemini/config/plugins/sinter/skills/<name>.")
-
-
 def _drive_search(argv, cwd, home, dialect=False, host_windows=None):
     """G5 alone in a guard: a bug in it means no G5 refusal, never the other rules skipped (j396 M6)."""
     try:
@@ -541,34 +434,115 @@ def _env_clears(args):
     return False
 
 
-def sessions_refusal(argv, windows=False):
-    """G7: this harness runs only `ag <verb>` and the inbox verbs of sessions.py: inbox; send with --external;
-    external listing.
+@dataclass(frozen=True)
+class Profile:
+    """One harness's policy on the shared rules. sessions_allowed(verb, rest) -> G7 lets the verb run, else
+    sessions_text; reinstall names the harness's reinstall command in part/dialect deny texts; raw_rules(command, cwd,
+    home, windows) run on the raw text after G10/G11, before any parse; segment_rules(argv, windows) run on every
+    command, runner programs included; context_segment_rules(argv, windows, cwd, home, before) too, cwd = the
+    payload's, before = argvs run earlier on the line (inner: outer earlier, the runner, inner earlier; piped: none, cwd
+    None); dialect_required: no guard_windows.py -> every call denied (fail closed). parse(text, dialect) replaces
+    the line parsers (dialect False POSIX, True PowerShell, 'cmd'); unparsed_text: deny text for a line it cannot read
+    (None: allowed, AG)."""
+    name: str
+    reinstall: str
+    sessions_allowed: Callable[[str, list[str]], bool]
+    sessions_text: str
+    raw_rules: tuple[Callable[[str, str, str, bool], str | None], ...] = ()
+    segment_rules: tuple[Callable[[list[str], bool], str | None], ...] = ()
+    dialect_required: bool = False
+    context_segment_rules: tuple[Callable[..., str | None], ...] = ()
+    parse: Callable[[str, bool | str], list | None] | None = None
+    unparsed_text: str | None = None
+
+
+def parse_line(text, dialect, profile):
+    """[(argv, stdin)] for one line in its dialect (False POSIX, True PowerShell, 'cmd'), by the profile's parser."""
+    if profile.parse is not None:
+        return profile.parse(text, dialect)
+    return _windows_parse(text, dialect == 'cmd') if dialect else segments(text)
+
+
+def _ag_sessions_allowed(verb, rest):
+    """G7 for Antigravity: `ag <verb>`, inbox (any args), send with --external, `external` with flags only, bare `busy`
+    (owner 2026-12-16)."""
+    if verb in ('inbox', 'ag'):
+        return True
+    if verb == 'send' and any(arg == '--external' or arg.startswith('--external=') for arg in rest):
+        return True
+    if verb == 'busy':
+        return not rest
+    return verb == 'external' and all(arg.startswith('-') for arg in rest)
+
+
+AG = Profile(
+    name='ag', reinstall=REINSTALL, sessions_allowed=_ag_sessions_allowed,
+    sessions_text=('guard G7: from this harness sessions.py runs only `ag <verb>`, `inbox --external NAME`, `send '
+                   '--external NAME --to SESSION --text-file FILE`, `external` (the list) and bare `busy`. Anything '
+                   'else belongs to a Claude Code session or the user.'))
+
+
+def part_missing_text(profile):
+    """Deny text for a missing or broken part (j436), naming the profile's reinstall command; None when all loaded."""
+    return _part_text(MISSING_PART, profile.reinstall) if MISSING_PART else None
+
+
+def broken_text(profile):
+    return ('guard: guard_windows.py beside guard.py is missing or broken, so every command is refused: '
+            + profile.reinstall + '.')
+
+
+def segment_rule_refusal(argv, windows, profile):
+    """The profile's segment rules on one command: the first deny text, or None."""
+    return next((text for rule in profile.segment_rules if (text := rule(argv, bool(windows)))), None)
+
+
+def context_rule_refusal(argv, windows, profile, context):
+    """The profile's context rules on one command; context = (payload cwd, home, earlier argvs) or None."""
+    cwd, home, before = context or (None, None, ())
+    return next((text for rule in profile.context_segment_rules
+                 if (text := rule(argv, bool(windows), cwd, home, tuple(before)))), None)
+
+
+def sessions_refusal(argv, windows=False, profile=AG):
+    """G7: this harness runs only the sessions.py verbs its profile allows (AG: `ag <verb>`, inbox, send with
+    --external, external listing).
     The script is the first word ending in sessions.py, whatever precedes it (env assignments, env, python flags,
     sudo, xargs...); the verb is the next word that is not a flag. A word that is no verb (`tests/x.py`, `$VERB`)
     is doubt: allowed. No word after it: refused only when the script is run (first word, or after python)."""
-    script = next((index for index, arg in enumerate(argv)
-                   if (ntpath.basename(arg).lower() if windows or ntpath.sep in arg else posixpath.basename(arg))
-                   == SESSIONS_SCRIPT), None)  # a Windows path in a POSIX program too (T3-N1)
-    if script is None:
+    found = _sessions_script(argv, windows)
+    if found is None:
         return None
+    script, runs = found
     args = argv[script + 1:]
     verb_at = next((index for index, arg in enumerate(args) if not arg.startswith('-')), None)
     if verb_at is None:
-        runs = script == 0 or bool(PYTHON_NAME.match(program_name(argv[script - 1], windows)))
         if args or not runs:
             return None
     else:
         verb, rest = args[verb_at], args[verb_at + 1:]
-        if not VERB_WORD.match(verb) or verb in ('inbox', 'ag'):
+        if not VERB_WORD.match(verb) or profile.sessions_allowed(verb, rest):
             return None
-        if verb == 'send' and any(arg == '--external' or arg.startswith('--external=') for arg in rest):
-            return None
-        if verb == 'external' and all(arg.startswith('-') for arg in rest):
-            return None
-    return ('guard G7: from this harness sessions.py runs only `ag <verb>`, `inbox --external NAME`, `send '
-            '--external NAME --to SESSION --text-file FILE` and `external` (the list). Anything else belongs to a '
-            'Claude Code session or the user.')
+    return profile.sessions_text
+
+
+def _sessions_script(argv, windows):
+    """(script word index, surely run) for G7: a word ending sessions.py (a Windows path in a POSIX program too,
+    T3-N1); after python, F-4: `-m`/`-Im`/`-m<name>` naming a dotted module holding `sessions`, or a `-c` program
+    importing it (-> the end: judged as no verb); None."""
+    for index, arg in enumerate(argv):
+        name = ntpath.basename(arg).lower() if windows or ntpath.sep in arg else posixpath.basename(arg)
+        if name == SESSIONS_SCRIPT:
+            return index, index == 0 or bool(PYTHON_NAME.match(program_name(argv[index - 1], windows)))
+        flag = re.match(r'^-[bBdEOPqsSuvxI]*([mc])(.*)$', arg, re.S)
+        if not flag or not any(PYTHON_NAME.match(program_name(word, windows)) for word in argv[:index]):
+            continue
+        value = flag.group(2) or (argv[index + 1] if index + 1 < len(argv) else '')
+        if flag.group(1) == 'm' and 'sessions' in value.lower().split('.'):
+            return index + (not flag.group(2)), True
+        if flag.group(1) == 'c' and re.search(r'\bsessions\b', value) and re.search(r'import|runpy|exec', value):
+            return len(argv), True
+    return None
 
 
 def windows_programs(argv):
@@ -628,25 +602,25 @@ def _shell_programs(argv):
                     yield word[2:], False
 
 
-def piped_shell_refusal(previous, argv):
+def piped_shell_refusal(previous, argv, profile=AG):
     """A shell runner with no program of its own, fed by a pipe (`echo "..." | sh`, `| xargs -0 sh -c`), runs the
     text the segment before it printed: that segment's words are judged as a command line."""
     runs_stdin = any(posixpath.basename(arg) in SHELL_RUNNERS for arg in argv) and not list(_shell_programs(argv))
     if not runs_stdin:
         return None
     for program in [' '.join(previous[1:])] + [arg for arg in previous[1:] if WHITESPACE.search(arg)]:
-        for inner, _ in segments(program) or []:
-            text = inner and session_refusal(inner, 1)
+        for inner, _ in parse_line(program, False, profile) or []:
+            text = inner and session_refusal(inner, 1, profile=profile)
             if text:
                 return text
     return None
 
 
-def session_refusal(argv, depth=0, windows=False, scope=None, piped=False, place=None):
-    """G7, G8 and G9 on one command; a runner's program (`bash -c "..."`, `eval ...`, powershell -Command, cmd /c, iex)
-    is one more command line, parsed in the runner's own dialect (twice deep at most) and judged with G1 too (and G5
-    when place = (cwd, home, host is Windows)). Other quoted text is a message, never a command. windows:
-    PowerShell/cmd rules; scope: Env: facts across segments."""
+def session_refusal(argv, depth=0, windows=False, scope=None, piped=False, place=None, profile=AG, context=None):
+    """G7, G8, G9 and the profile's segment rules on one command; a runner's program (`bash -c "..."`, `eval ...`,
+    powershell -Command, cmd /c, iex) is one more command line, parsed in the runner's own dialect (twice deep at most)
+    and judged with G1 too (and G5 when place = (cwd, home, host is Windows)). Other quoted text is a message, never a
+    command. windows: PowerShell/cmd rules; scope: Env: facts across segments."""
     scope = scope or WindowsScope()
     if windows:
         scope.piped = piped
@@ -656,7 +630,9 @@ def session_refusal(argv, depth=0, windows=False, scope=None, piped=False, place
         scope.update(argv)
     else:
         env_text = env_refusal(argv)
-    text = sessions_refusal(argv, windows) or env_text or agentapi_refusal(argv)
+    text = (sessions_refusal(argv, windows, profile) or env_text or agentapi_refusal(argv)
+            or segment_rule_refusal(argv, windows, profile)
+            or (context_rule_refusal(argv, windows, profile, context) if profile.context_segment_rules else None))
     if text or depth >= 2:
         return text
     if windows:
@@ -665,16 +641,24 @@ def session_refusal(argv, depth=0, windows=False, scope=None, piped=False, place
         programs = windows_programs(argv)
     else:
         programs = _shell_programs(argv)
+    outer = context or (None, None, ())
     for program, dialect in programs:  # each program judged in its own dialect, whatever the host
         inner_scope = WindowsScope()
         inner_place = place  # cd inside the program followed from the outer cwd (j396 M5)
-        for inner, flag in (_windows_parse(program, dialect == 'cmd') if dialect else segments(program)) or []:
+        earlier = [*outer[2], argv]  # context rules: the runner, then the program's own earlier commands
+        parsed = parse_line(program, dialect, profile)
+        if parsed is None and profile.unparsed_text:
+            return profile.unparsed_text
+        for inner, flag in parsed or []:
             text = inner and (python_refusal(inner, flag, dialect)
                               or (inner_place and _drive_search(inner, inner_place[0], inner_place[1], dialect,
                                                                 inner_place[2]))
-                              or session_refusal(inner, depth + 1, dialect, inner_scope, flag and dialect, inner_place))
+                              or session_refusal(inner, depth + 1, dialect, inner_scope, flag and dialect, inner_place,
+                                                 profile, (outer[0], outer[1], tuple(earlier))))
             if text:
                 return text
+            if inner:
+                earlier.append(inner)
             if inner and inner_place:
                 cwd = windows_location(inner, inner_place[0], inner_place[1], not dialect,
                                        not dialect and inner_place[2])
@@ -682,12 +666,16 @@ def session_refusal(argv, depth=0, windows=False, scope=None, piped=False, place
     return None
 
 
-def judge(payload, home, platform='linux'):
+def judge(payload, home, platform='linux', profile=AG):
     """Deny text for the payload's command, or None. home = posix string. platform 'win32' = PowerShell/cmd rules,
     cd/Set-Location followed across segments (G10 follows cd on POSIX too); anything else = POSIX shell rules. Both:
-    G1, G5, G7, G8, G9, G10, G11. A missing part (j436) -> its deny text, whatever the payload."""
-    if PART_MISSING:
-        return PART_MISSING
+    G1, G5, G7 (profile's verb policy), G8, G9, G10, G11, then the profile's raw and segment rules. A missing part
+    (j436) -> its deny text, whatever the payload; profile.dialect_required and no guard_windows.py -> denied too."""
+    missing = part_missing_text(profile)
+    if missing:
+        return missing
+    if profile.dialect_required and not DIALECT_LOADED:
+        return broken_text(profile)
     found = command_of(payload)
     if found is None:
         return None
@@ -697,33 +685,40 @@ def judge(payload, home, platform='linux'):
     if named:
         return named
     windows = platform == 'win32'
-    parsed = _windows_parse(command) if windows else segments(command)
+    for rule in profile.raw_rules:  # after G10/G11, before the parse
+        named = rule(command, cwd, home, windows)
+        if named:
+            return named
+    parsed = parse_line(command, windows, profile)
     if parsed is None:
-        return None
+        return profile.unparsed_text
     previous = []
     scope = WindowsScope()
     here = cwd  # G10's folder on POSIX: cd followed (G5 keeps the payload's cwd there)
     folder_named = names_claude(cwd)  # j441: G10's folder holds 'claude'; carried per cd, never rescanned whole
     folder_hint = file_hint(cwd)
+    payload_cwd, earlier = cwd, []  # context rules: the payload's cwd always, never one a cd sets
     for argv, stdin in parsed:
         if not argv:
             continue
+        context = (payload_cwd, home, tuple(earlier))
         if windows:
             text = (python_refusal(argv, stdin, True) or _drive_search(argv, cwd, home, True)
-                    or session_refusal(argv, 0, True, scope, stdin, (cwd, home, True))
+                    or session_refusal(argv, 0, True, scope, stdin, (cwd, home, True), profile, context)
                     or claude_words_refusal(argv, cwd, home, folder_named, folder_hint))
             before, cwd = cwd, windows_location(argv, cwd, home)
             folder_named = folder_named_after(argv, before, cwd, folder_named, home)
             folder_hint = folder_named_after(argv, before, cwd, folder_hint, home, file_hint)
         else:
             text = (python_refusal(argv, stdin) or _drive_search(argv, cwd, home)
-                    or session_refusal(argv, place=(cwd, home, False))
-                    or (stdin and piped_shell_refusal(previous, argv))
+                    or session_refusal(argv, place=(cwd, home, False), profile=profile, context=context)
+                    or (stdin and piped_shell_refusal(previous, argv, profile))
                     or claude_words_refusal(argv, here, home, folder_named, folder_hint))
             before, here = here, windows_location(argv, here, home)
             folder_named = folder_named_after(argv, before, here, folder_named, home)
             folder_hint = folder_named_after(argv, before, here, folder_hint, home, file_hint)
         previous = argv
+        earlier.append(argv)
         if text:
             return text
     return None

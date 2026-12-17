@@ -10,6 +10,7 @@ import pytest
 
 import outside_hook_core as core
 import outside_hook_cost as cost
+import outside_hook_plan as plans
 import sessions
 import sessions_outside
 import sessions_pi_billing as billing
@@ -96,6 +97,17 @@ def test_billing_env_key_wins(monkeypatch, capsys, provider, variable):
     assert history(provider) == [[stamp(NOW), 'key']] and calls == []
     empty = ask(capsys, provider, now=NOW + timedelta(seconds=1), **{variable: ''})  # empty counts as unset: probed
     assert (empty['kind'], len(calls)) == ('plan' if provider == 'openai' else 'key', 1)
+
+
+@pytest.mark.parametrize('more', [{}, {'ANTHROPIC_API_KEY': 'sk-test'}])
+def test_billing_env_claude_oauth_token_policy_line(monkeypatch, capsys, more):
+    """T5-M2: ANTHROPIC_OAUTH_TOKEN in the env is a Claude subscription login: kind key, the Claude policy line and
+    its own key, as a Pi oauth login on anthropic; Pi not started."""
+    calls = fake_probe(monkeypatch, out=ready('api_key', 'anthropic'))
+    token = 'sk-' + 'ant-oat-test'  # split: no tracked token-shaped literal (rehearsal test_redact)
+    assert ask(capsys, 'anthropic', ANTHROPIC_OAUTH_TOKEN=token, **more) == output(
+        'anthropic', 'key', line=billing.CLAUDE_POLICY_LINE, key='billing:anthropic:oauth')
+    assert history('anthropic') == [[stamp(NOW), 'key']] and calls == []
 
 
 @pytest.mark.parametrize('code, out, raised', [
@@ -227,7 +239,7 @@ def test_billing_abandoned_probe(tmp_path, monkeypatch, capsys, ending):
     assert saved[core.KEY_SUCCESSOR] == 'pi-next'
     held = cost.cost_update(saved[core.KEY_COST], file, billing=saved[core.KEY_BILLING], now=NOW + timedelta(seconds=5))
     assert held[core.COST_HELD]
-    now = NOW + timedelta(seconds=6 if ending == 'shutdown' else 62)
+    now = NOW + timedelta(seconds=6 if ending == 'shutdown' else 2 + cost.HOLD_MIN_S)  # held since NOW + 2 s
     paid = cost.cost_update(held, file, billing=saved[core.KEY_BILLING], now=now, final=ending == 'shutdown')
     assert paid[core.COST_BY_MONTH_PROVIDER] == {'2026-10': {'openai': 2}}
     assert cost.cost_update(paid, file, billing=saved[core.KEY_BILLING], now=now) == paid
@@ -246,9 +258,10 @@ def test_billing_reservations_are_independent_and_bounded(tmp_path, monkeypatch)
     assert billing.confirm_plan(path, 'openai', 'openai/demo', NOW, {}) is None
     first = billing._save(path, 'openai', when, 'plan', token=tokens[0])
     assert set(cost.pending_probes(first[core.KEY_BILLING], 'openai')) == set(tokens[1:])
-    assert cost.plan_provider(first, NOW) is None
-    assert cost.plan_provider(first, NOW, include_idle=True) == 'openai'
-    later = stamp(NOW + timedelta(seconds=60))
+    assert plans.plan_provider(first, NOW) is None
+    assert plans.plan_provider(first, NOW, include_idle=True) == 'openai'
+    moment = NOW + timedelta(seconds=cost.HOLD_MIN_S)  # the full reservations expire to unknown
+    later = stamp(moment)
     fresh = billing._reserve(path, 'openai', later)
     assert fresh and fresh not in tokens
     before = path.read_bytes()
@@ -256,7 +269,7 @@ def test_billing_reservations_are_independent_and_bounded(tmp_path, monkeypatch)
     assert path.read_bytes() == before
     last = billing._save(path, 'openai', later, 'plan', token=fresh)
     assert cost.pending_probes(last[core.KEY_BILLING], 'openai') == {}
-    assert cost.plan_provider(last, NOW + timedelta(seconds=60)) == 'openai'
+    assert plans.plan_provider(last, moment) == 'openai'
 
 
 def test_billing_confirmation_requires_registration(tmp_path, monkeypatch):
@@ -299,7 +312,7 @@ def test_billing_order_earlier_plan(tmp_path, go_first):
         if expected:
             assert saved is None
     row = json.loads(path.read_text(encoding='utf-8'))
-    assert cost.plan_provider(row, key) is None
+    assert plans.plan_provider(row, key) is None
     booked = cost.cost_update(row[core.KEY_COST], file, billing=row[core.KEY_BILLING], now=key)
     assert booked[core.COST_BY_DAY] == {}
     assert booked[core.COST_PLAN_BY_PROVIDER]['openai'][NOW.strftime(core.PLAN_HOUR_FORMAT)]['input'] == 40
@@ -324,7 +337,7 @@ def test_billing_order_published_after_replay(tmp_path, monkeypatch, capsys, wri
     saved = json.loads(path.read_text(encoding='utf-8'))
     assert saved[core.KEY_COST] == booked
     assert cost.cost_update(None, file, billing=saved[core.KEY_BILLING], now=now) == booked
-    assert cost.plan_provider(saved, now) is None
+    assert plans.plan_provider(saved, now) is None
 
 
 def test_billing_order_backdated_plan_cannot_restore_exemption(tmp_path, monkeypatch, capsys):
@@ -337,7 +350,7 @@ def test_billing_order_backdated_plan_cannot_restore_exemption(tmp_path, monkeyp
     fake_probe(monkeypatch, out=ready('oauth'))
     ask(capsys, 'openai', now=NOW + timedelta(seconds=15), shell=shell)
     saved = json.loads(path.read_text(encoding='utf-8'))
-    assert cost.plan_provider(saved, now + timedelta(seconds=1)) is None
+    assert plans.plan_provider(saved, now + timedelta(seconds=1)) is None
     assert cost.cost_update(None, file, billing=saved[core.KEY_BILLING], now=now) == paid
 
 
@@ -355,8 +368,8 @@ def test_billing_order_backdated_plan_keeps_limit_evidence(tmp_path, monkeypatch
     else:
         assert ask(capsys, 'openai', now=requested, shell=shell) == output('openai', 'plan', recorded=False)
     saved = json.loads(path.read_text(encoding='utf-8'))
-    assert cost.plan_provider(saved, requested) is None
-    assert cost.plan_provider(saved, now + timedelta(seconds=90), include_idle=True) == 'openai'
+    assert plans.plan_provider(saved, requested) is None
+    assert plans.plan_provider(saved, now + timedelta(seconds=90), include_idle=True) == 'openai'
     assert saved == row
 
 
@@ -401,12 +414,12 @@ def test_billing_order_tie_rollover(first, count, suffix):
     for _ in range(count):
         billing._append(row, 'openai', stamp(NOW).replace('+00:00', suffix), 'plan')
     assert len(row[core.KEY_BILLING]['openai']) == billing.BILLING_KEPT
-    eligible = cost.plan_provider(row, NOW)
+    eligible = plans.plan_provider(row, NOW)
     later = NOW + timedelta(seconds=4)
     billing._append(row, 'openai', stamp(later), 'plan')
     probes = row[core.KEY_BILLING]['openai']
     assert len(probes) == billing.BILLING_KEPT and probes[-1] == [stamp(later), 'plan']
-    assert cost.plan_provider(row, later) == 'openai'
+    assert plans.plan_provider(row, later) == 'openai'
     kind = cost.entry_kind(probes, NOW + timedelta(seconds=3), NOW + timedelta(seconds=1))
     assert (eligible, kind) == (('openai', 'plan') if first == 'plan' else (None, 'key'))
 
@@ -465,6 +478,21 @@ def test_billing_keeps_other_keys_and_providers(monkeypatch, capsys):
     after = json.loads(state_path().read_text(encoding='utf-8'))
     assert after == {**data, core.KEY_BILLING: {'google': old['google'], 'openai': [
         ['2026-10-06T19:00:00.000+00:00', 'plan'], [stamp(NOW), 'key']]}}
+
+
+def test_billing_unparseable_stamps_dropped_per_item(monkeypatch, capsys):
+    """T5-M1: a stamp that does not parse is dropped per item on write (the file heals); on read it voids the whole
+    history (ruling T5-M1 read side, plan M9: key)."""
+    fake_probe(monkeypatch, out=ready('api_key'))
+    pi_env(CHAT)
+    data = json.loads(state_path().read_text(encoding='utf-8'))
+    good = '2026-10-06T19:00:00.000+00:00'
+    old = {'openai': [['zzz', 'plan'], [good, 'plan'], ['2026-13-40T99:00:00.000+00:00', 'key']]}
+    state_path().write_text(json.dumps({**data, core.KEY_BILLING: old}), encoding='utf-8')
+    ask(capsys, 'openai')
+    assert history('openai') == [[good, 'plan'], [stamp(NOW), 'key']]
+    assert cost._probes([[good, 'plan'], ['zzz', 'key'], [stamp(NOW), 'key']]) == []
+    assert [kind for _, kind in cost._probes(history('openai'))] == ['plan', 'key']
 
 
 def test_billing_probe_argv(monkeypatch, capsys):

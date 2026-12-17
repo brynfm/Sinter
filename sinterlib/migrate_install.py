@@ -121,7 +121,10 @@ def _clean(env: Mapping[str, str], now) -> list[str]:
 def check_lines(env: Mapping[str, str], ctx, python_ok: bool, made: Path | None, more: list, now) -> list[str]:
     """install --apply's Check lines (status.check_lines, LAST line Check: pass or FAIL) with migrate's part: while
     this harness's install is pending, migrate --verify's problems join the causes; on pass, the end state and the
-    flag (one line), then migrate --clean's lines, all before the Check line."""
+    flag (one line), then migrate --clean's lines, all before the Check line. A harness migrate never sweeps (Codex):
+    the Check lines alone."""
+    if not config.traits(ctx.harness).swept:
+        return statusing.check_lines(ctx, python_ok, made, more)
     stamp_dir = pending_stamp(config.config_dir(env), ctx.harness)
     if stamp_dir is not None:
         more = [*more, *(VERIFY_CAUSE.format(line=line)

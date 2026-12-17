@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 import outside_hook_core as core
-import outside_hook_cost as cost
+import outside_hook_plan as plans
 import sessions
 import sessions_pi
 import sessions_pi_clone as pi_clone
@@ -808,7 +808,7 @@ def test_pi_run_plan_contradictory_answer(pi, monkeypatch, capsys, code, provide
 def test_pi_run_plan_entry_refused_while_out(pi, monkeypatch, capsys):
     _plan_entry(pi)
     monkeypatch.setattr(runner, 'launch', lambda *args: pytest.fail('launched while out'))
-    assert cost.mark_plan_out(pi.state, 'openai', None, NOW)
+    assert plans.mark_plan_out(pi.state, 'openai', None, NOW)
     with monkeypatch.context() as patch:
         patch.setattr(sessions_pi_models, 'PI_PROBE', lambda argv: pytest.fail('probed while out'))
         out = _refused(pi, capsys, model='plan')
@@ -823,7 +823,7 @@ def test_pi_run_plan_mark_arriving_during_check_stops_claim(pi, monkeypatch, cap
     monkeypatch.setattr(runner, 'launch', lambda *args: pytest.fail('launched after concurrent mark'))
 
     def during_check(argv):
-        assert cost.mark_plan_out(pi.state, 'openai', None, NOW)
+        assert plans.mark_plan_out(pi.state, 'openai', None, NOW)
         return 0, json.dumps({'status': 'ready', 'authType': 'oauth'})
 
     monkeypatch.setattr(sessions_pi_models, 'PI_PROBE', during_check)
@@ -842,7 +842,7 @@ def test_pi_run_plan_out_before_launch_closes_unstarted(pi, monkeypatch, capsys,
 
     def marked(*args, **kwargs):
         result = original(*args, **kwargs)
-        assert cost.mark_plan_out(pi.state, 'openai', None, NOW)
+        assert plans.mark_plan_out(pi.state, 'openai', None, NOW)
         return result
 
     monkeypatch.setattr(owner, name, marked)
@@ -857,7 +857,7 @@ def test_pi_run_plan_expired_limit_allows_start(pi, monkeypatch):
     _plan_entry(pi)
     _plan_login(monkeypatch)
     monkeypatch.setattr(runner, 'launch', stand_in)
-    assert cost.mark_plan_out(pi.state, 'openai', NOW, NOW - timedelta(seconds=60))
+    assert plans.mark_plan_out(pi.state, 'openai', NOW, NOW - timedelta(seconds=60))
     assert pi.run(model='plan') == 0
 
 

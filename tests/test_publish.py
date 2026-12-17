@@ -9,6 +9,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -201,6 +202,31 @@ def network_calls(monkeypatch):
 
 def pushes(calls):
     return [call for call in calls if 'push' in call]
+
+
+def is_role_check(args):
+    return len(args) == 7 and Path(args[1]).name == 'sessions.py' and list(args[2:5]) == ['role', 'check', 'publish']
+
+
+def fake_role_check(monkeypatch, result):
+    """`sessions.py role check publish` answered by `result` (a process.Ran, or None = did not run); other programs
+    run as before. Returns its calls: (args, keyword arguments)."""
+    calls = []
+    real = process.run_bounded
+
+    def runner(args, **kwargs):
+        if is_role_check(args):
+            calls.append((list(args), kwargs))
+            return result
+        return real(args, **kwargs)
+    monkeypatch.setattr(process, 'run_bounded', runner)
+    return calls
+
+
+@pytest.fixture(autouse=True)
+def role_allowed(monkeypatch):
+    """Every test: the role check faked, allowed (never a real sessions.py run)."""
+    return fake_role_check(monkeypatch, process.Ran(0, '', ''))
 
 
 def test_plan_default_pushes_nothing(world, monkeypatch):
@@ -1029,3 +1055,51 @@ def test_a_blank_new_shared_url_stops_there_never_the_old_key(world, monkeypatch
     git(world.home, 'config', '--local', 'oldname.sharedUrl', str(world.shared))
     git(world.home, 'config', '--local', 'newname.sharedUrl', '  ')
     assert publish.shared_url(world.home) is None
+
+
+ROLE_REFUSED = ('coordinator is held by member 2 (claude) since 2026-12-14T10:00:00Z. You may read and discuss only '
+                '(role show coordinator). Ask the user if you think you should hold it.')
+
+
+def test_apply_refused_by_role_check_pushes_nothing(world, monkeypatch):
+    role = fake_role_check(monkeypatch, process.Ran(1, ROLE_REFUSED + '\n', ''))
+    calls = network_calls(monkeypatch)
+    advance(world, BENIGN)
+    before = state(world)
+    assert run(world, apply=True) == (1, [ROLE_REFUSED])
+    assert pushes(calls) == [] and state(world) == before
+    [(args, kwargs)] = role
+    assert args == [sys.executable, str(world.home / 'skills' / 'sessions' / 'skill' / 'sessions.py'), 'role', 'check',
+                    'publish', '--project', str(world.home)]  # F2-I1: the repo published, never the caller's folder
+    assert kwargs['cwd'] == world.home
+
+
+@pytest.mark.parametrize('result, cause', [(None, None),
+                                           (process.Ran(2, '', 'usage: sessions.py role check\nmore\n'),
+                                            'usage: sessions.py role check'),
+                                           (process.Ran(1, '', ''), 'exit 1')])
+def test_apply_role_check_cannot_run_pushes_nothing(world, monkeypatch, result, cause):
+    fake_role_check(monkeypatch, result)
+    cause = cause or f'did not run or did not finish within {publish.ROLE_CHECK_SECONDS} s'
+    calls = network_calls(monkeypatch)
+    advance(world, BENIGN)
+    before = state(world)
+    assert run(world, apply=True) == (1, [f'Publish refused: role check could not run: {cause}'])
+    assert pushes(calls) == [] and state(world) == before
+
+
+def test_plan_mode_skips_role_check(world, role_allowed):
+    advance(world, BENIGN)
+    code, lines = run(world)
+    assert code == 0 and lines[-1].startswith('Apply: '), lines
+    assert role_allowed == []
+
+
+def test_apply_role_check_allowed_pushes(world, monkeypatch, role_allowed):
+    calls = network_calls(monkeypatch)
+    advance(world, BENIGN)
+    code, lines = run(world, apply=True)
+    assert code == 0 and lines[-1].endswith('Check: pass'), lines
+    assert len(role_allowed) == 1 and len(pushes(calls)) == 1
+    order = [index for index, call in enumerate(calls) if is_role_check(call) or 'push' in call]
+    assert is_role_check(calls[order[0]]) and 'push' in calls[order[1]]

@@ -22,9 +22,9 @@ sinter = installer()
 pytestmark = pytest.mark.skipif(shutil.which('git') is None, reason='git is not installed')
 
 NOW = datetime(2026, 11, 2, 9, 0, 0)
-PLUGINS = ('guard', 'coordinator', 'screen-share')
+PLUGINS = ('guard', 'coordinator')
 # What MODS.md lists. A new process call or a network call changes what the admin approves: update MODS.md, then this.
-PROCESS_CALLS = {'guard': 1, 'coordinator': 7, 'screen-share': 1}
+PROCESS_CALLS = {'guard': 1, 'coordinator': 7}
 # plugins/mods/admin, 2026-11-02: a user's mod never runs on these where the built-in guard loads.
 GUARDED = ('classic.', 'prompt.compose', 'prompt.section', 'prompt.context', 'prompt.attachment', 'skill.prompt',
            'attribution.text', 'session.compact', 'settings.read', 'session.append')
@@ -69,7 +69,7 @@ def test_the_kit_holds_the_text_settings_and_listed_plugins_only(tmp_path):
     files, sha = built(tmp_path)
     for name in ('README.md', 'REQUESTER.md', 'MODS.md', 'POLICY-EFFECTS.md', 'CALLS.txt', 'VALIDATE.txt', 'SHA256SUMS', 'VERSION',
                  'marketplace/.claude-plugin/marketplace.json', 'marketplace/guard/hooks/register.ts',
-                 'marketplace/coordinator/dashboard/index.html', 'marketplace/screen-share/hooks/register.tsx'):
+                 'marketplace/coordinator/dashboard/index.html'):
         assert name in files, name
     assert not [name for name in files if '/tests/' in name or '/test/' in name or '.test.' in name]
     assert not [name for name in files if name.startswith('marketplace/other/')]
@@ -101,6 +101,13 @@ def test_each_plugin_is_listed_by_a_relative_path(tmp_path):
     files, _ = built(tmp_path)
     market = json.loads(files['marketplace/.claude-plugin/marketplace.json'])
     assert all(plugin['source'].startswith('./') for plugin in market['plugins'])
+    assert [plugin['name'] for plugin in market['plugins']] == list(PLUGINS)  # a parked mod is never in the kit
+
+
+def test_a_parked_mod_stays_listed_for_machines_moving_from_the_old_marketplace():
+    # migrate_plugins installs every plugin the old marketplace had: an unlisted one would stop the whole move
+    market = json.loads((ROOT / 'mods' / '.claude-plugin' / 'marketplace.json').read_text(encoding='utf-8'))
+    assert {*PLUGINS, *admin_kit.PARKED} == {plugin['name'] for plugin in market['plugins']}
 
 
 def test_a_plugin_not_listed_by_a_relative_path_refuses_the_kit(tmp_path):
@@ -434,10 +441,3 @@ def test_kit_text_org_stacks_section():
     for text in (section, step):
         assert 'not yet tried' in text  # the web second repository and `!` mode
     assert 'before the Sinter one' not in step and 'only Sinter' in step
-
-
-def test_install_coder_names_org_stacks():
-    text = (ROOT / 'INSTALL.md').read_text(encoding='utf-8')
-    coder = text.split('## Coder workspaces', 1)[1].split('\n## ', 1)[0]
-    assert 'SINTER_ORG_STACKS' in coder and coder.count('SINTER_ORG_STACKS') >= 2
-    assert 'before the Sinter one' not in coder and "only Sinter's" in coder

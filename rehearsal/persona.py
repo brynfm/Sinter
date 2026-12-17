@@ -74,7 +74,7 @@ TABLE: tuple[Rule, ...] = (
     Rule('projects_folder', _pattern(r'\bprojects? (?:folder|directory)\b|\bwhere\b[^?]*\bprojects\b'),
          lambda context: f'{context.home}\\dev'),
     Rule('plugins', _pattern(r'\btry(?:ing)?\b[^?]*\bplugins?\b|\bofficial plugins?\b'), _fixed('Yes, try plugins.')),
-    Rule('mods', _pattern(r'\bmods?\b|\bscreen-share\b|\bcoordinator\b'), _fixed('The guard only.')),
+    Rule('mods', _pattern(r'\bmods?\b|\bcoordinator\b'), _fixed('The guard only.')),
     Rule('vscode', _pattern(r'\bvs ?code\b|\bvisual studio code\b'), _fixed('No VS Code on this machine.')),
     Rule('preferences', _pattern(r'\bpreferences?\b|\bones to drop\b|\bkeep them all\b'), _fixed('Keep all of them.')),
     Rule('language', _pattern(r'\b(?:which|what) (?:working )?language\b|\blanguage should\b|\bwrite to you in\b'),

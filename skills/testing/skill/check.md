@@ -47,6 +47,23 @@ over-budget, slower or process-count runs it names). The testing role runs it; f
    one line.
 14. `testing.py checked`: records the check, clears CHECK DUE.
 
+Side by side (`full.side_by_side: true`): full-tier targets share the run's slots, several at once; targeted runs stay
+serial. Off by default. Offer it only once this probe is done and fixed:
+- Each target run alone (`--target NAME`): compare before and after the git status (porcelain, ignored files
+  included), new or changed files under the home Claude config folder and the top of the temp folder: names only,
+  never contents, never a credential file. A write outside its own run folder -> isolate it (own temp, port 0, own
+  data folder).
+- Timing: every test asserting elapsed wall time (grep `monotonic() -`, `perf_counter() -`, `performance.now`,
+  `Date.now`) and every fixed short wait: bound >= 2 x real time -> fine; else an injected clock, a wait on the
+  event, or `alone` on its target. Never a loosened bound; a wait that ends as soon as its condition holds may widen.
+- `"alone": true` (runs with no other target, last) only for a resource that cannot be split or a wall-clock timing
+  test, reason in the target's `note`.
+- Proof on one sha: a full `--fresh` with `SINTER_TEST_SLOTS=1`, then 3 side by side with no other run; median
+  <= 0.7 x serial, every test passing; else leave it off.
+Records: a target run beside others carries `beside`; SLOWER compares it with beside lines only, OVER BUDGET allows
+`OVERLAP_FACTOR` (`testing_slots.py`). The full line's `seconds` = wall time when a unit ran beside another (the line
+carries `lanes`), else the units' sum; both kinds are judged against one `budget_minutes`.
+
 Shared tree (several sessions, one working tree):
 - A gate script edit is live for every session at once, and content ids hash the working tree: another session's run
   tests it and counts as proof, or fails on it. Prove the edit by its self-check first (a worktree when it can break a

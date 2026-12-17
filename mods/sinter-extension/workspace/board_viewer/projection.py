@@ -11,6 +11,15 @@ _PRIVATE = re.compile(r'(?i)[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}'
                       r'|(?:^|[\W_])(?:[a-z]:|\.{1,2}|~)?[\\/]\S|://')
 _LIMIT = 2048
 _STAGES = ('intake', 'spec', 'plan', 'build', 'review', 'gates')
+# Role lines (j529 D2/D5). Enum values copy sessions_role_lines (pinned by test_role_lines, never imported).
+STATES = ('held', 'holder-gone', 'vacant', 'reserved')
+HOWS = ('holds', 'claim', 'owner-takeover', 'setup', 'none')
+CHAT_MODES = ('running', 'resume', 'recover', 'picker', 'none', 'unknown')
+ROLES_VERSION = 1
+ROLES_MAX = 64
+ROLE_MEMBERS_MAX = 128
+ROLE_LABEL_MAX = 200  # raw label length; over it -> blanked to its fallback, never drops roles
+_ROLE_ID = re.compile(r'[0-9A-Za-z][0-9A-Za-z-]*')
 
 
 def _check(ok):
@@ -49,6 +58,16 @@ def _line(value, limit=240):
     if _PRIVATE.search(clean):
         return ''
     return clean if len(clean) <= limit else clean[:limit - 1] + '…'
+
+
+def _timestamp(value):
+    at = _string(value)
+    _check(re.fullmatch(r'[0-9T:.+Z-]{16,40}', at))
+    try:
+        _check(parse_timestamp(at).tzinfo is not None)
+    except ValueError:
+        raise ValueError('Invalid board timestamp') from None
+    return at
 
 
 def _identity(row):
@@ -265,12 +284,7 @@ def _jobs(board, links):
 def project(board: dict, *, links=False) -> dict:
     """Read only display fields. Reject ambiguous identities and malformed consumed fields."""
     _object(board)
-    at = _string(board.get('generatedAt'))
-    _check(re.fullmatch(r'[0-9T:.+Z-]{16,40}', at))
-    try:
-        _check(parse_timestamp(at).tzinfo is not None)
-    except ValueError:
-        raise ValueError('Invalid board timestamp') from None
+    at = _timestamp(board.get('generatedAt'))
     name = _line(board.get('projectName'), 80)
     _check(name and '/' not in name and '\\' not in name)
     sessions, needs, seen_asks = {}, [], set()
@@ -332,4 +346,87 @@ def project(board: dict, *, links=False) -> dict:
     if blocks is not None:
         # Preserve the full sender-qualified key. Request numbers alone can repeat.
         data['requestJobs'] = blocks
+    roles = _roles(board)
+    if roles is not None:
+        data['roles'], data['rolesVersion'] = roles, ROLES_VERSION
     return data
+
+
+def _role_id(value):
+    return type(value) is str and _ROLE_ID.fullmatch(value) is not None
+
+
+def _optional(value, check):
+    return None if value is None else check(value)
+
+
+def _code(value):
+    _check(_role_id(value))
+    return value
+
+
+def _role_label(value, fallback):
+    _check(type(value) is str)
+    if len(value) > ROLE_LABEL_MAX:
+        return fallback  # one long session name must not hide every role
+    return _line(value, ROLE_LABEL_MAX) or fallback
+
+
+def _role_holder(holder, role):
+    _object(holder)
+    member = _optional(holder.get('member'), _code)
+    harness = _optional(holder.get('harness'), _code)
+    label = holder.get('harnessLabel')
+    return dict(member=member, harness=harness,
+                harnessLabel=None if label is None else _role_label(label, harness or ''),
+                label=_role_label(holder.get('label'), member or role), legacy=_flag(holder, 'legacy', None))
+
+
+def _role_member(member):
+    _object(member)
+    chat = _object(member.get('chat'))
+    _check(chat.get('mode') in CHAT_MODES and member.get('continue') in (*HOWS, None))
+    token, harness = member['member'], _code(chat.get('harness'))
+    return dict(member=token, harness=_code(member.get('harness')), label=_role_label(member.get('label'), token),
+                joinedAt=_timestamp(member.get('joinedAt')), leftAt=_optional(member.get('leftAt'), _timestamp),
+                chat=dict(harness=harness, label=_role_label(chat.get('label'), harness), mode=chat['mode']),
+                **{'continue': member.get('continue')})
+
+
+def _role(row):
+    _check(row.get('state') in STATES)
+    members, seen = [], set()
+    rows = _rows(row.get('members'))
+    _check(len(rows) <= ROLE_MEMBERS_MAX)
+    for member in rows:
+        token = member.get('member')
+        if not _role_id(token):
+            continue  # D2 id rule: a bad member is dropped alone
+        _check(token not in seen)
+        seen.add(token)
+        members.append(_role_member(member))
+    holder, reserved = row.get('holder'), row.get('reservedFor')
+    return dict(role=row['role'], revision=_number(row.get('revision'), 0),  # bad reservedFor id -> None alone (D2)
+                since=_optional(row.get('since'), _timestamp), reservedFor=reserved if _role_id(reserved) else None,
+                state=row['state'], holder=None if holder is None else _role_holder(holder, row['role']),
+                members=members)
+
+
+def _roles(board):
+    """Validated copy of board.roles, or None: own error scope, a bad block drops only roles, never the board."""
+    if 'roles' not in board:
+        return None
+    try:
+        _check(board.get('rolesVersion') == ROLES_VERSION and type(board['rolesVersion']) is int)
+        rows = _rows(board['roles'])
+        _check(len(rows) <= ROLES_MAX)
+        roles, seen = [], set()
+        for row in rows:
+            if not _role_id(row.get('role')):
+                continue  # D2 id rule: a bad role is dropped alone
+            _check(row['role'] not in seen)
+            seen.add(row['role'])
+            roles.append(_role(row))
+        return roles
+    except Exception:  # untrusted board data: any failure here leaves the rest of the board intact
+        return None

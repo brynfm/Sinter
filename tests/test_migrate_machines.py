@@ -51,6 +51,7 @@ FAKED = ('code', 'claude', 'agy', 'schtasks')
 CHILD_ENV_KEEP = ('PATHEXT', 'SystemRoot', 'SYSTEMROOT', 'COMSPEC', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL',
                   'PYTHON_BASIC_REPL', 'PYTHONIOENCODING')
 OLD_INSTALL_SECONDS = 600
+OLD_HARNESSES = (config.CLAUDE, config.ANTIGRAVITY)  # what an old (CIDE-era) home installed; never Codex
 LINE = f'old install: run `{NEW_INSTALLER} migrate`'  # install's refusal on an old home (T13)
 OWN_EXTENSIONS = (OLD_EXTENSION, NEW_EXTENSION, *OLD_RETIRED_EXTENSIONS)
 WINDOW_SCRIPT = ROOT / 'scripts' / 'sinter_window.py'
@@ -441,7 +442,7 @@ def _migrate_install(machine: Machine, only=config.HARNESSES) -> None:
     assert migrate_store.CreatedList(_stamp_dir(machine)).paths(), out
     assert (machine.home.claude / NEW_STATE / MIGRATED_MARK).is_file(), out
     harnesses = [found['harness'] or config.CLAUDE for found in map(INSTALL_PENDING.match, out.splitlines()) if found]
-    assert sorted(harnesses) == sorted(config.HARNESSES), out
+    assert sorted(harnesses) == sorted(OLD_HARNESSES), out
     for harness in (harness for harness in harnesses if harness in only):
         argv = ['--machine', MACHINE] if harness == config.CLAUDE else ['--harness', harness]
         code, out = _new(machine, 'install', *argv, '--apply')

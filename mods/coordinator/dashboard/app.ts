@@ -12,12 +12,13 @@ if (typeof module === 'object' && module.exports)
     doingOf, byActivity, needChanges, needRow, needGroupRow, spaceForRow,
     spaceGroups, boardView, foldKey, pageColors, pagePainter, sidebarTheme,
     signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
-    accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, gaugeFableText, fableMarkView, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, backgroundLineText, backgroundBoxes, usageItems, readoutWords, placeWhy, placeHolders, agEntries, agBlock, piEntries, piBlock,
+    accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, gaugeFableText, fableMarkView, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, backgroundLineText, backgroundBoxes, usageItems, readoutWords, placeWhy, placeHolders, agEntries, agBlock, piEntries, piBlock, codexEntries, codexBlock,
     stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD, GRAPH_FLOOR, closedColumns, openMeText, canCloseMark, unseenMark, closeControl,
     jobsByStage, jobsBySession, jobRow, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
     jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
     projectTasks, projectsOf, keepFocus, keepVisibleFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens, renderPiSpend, piCapRefused, renderSinterUpdate, PI_CAP_USD_MOST,
-    troubleLines, goneSummary, goneMark, goneRow, sessionRow, reopenTitle, nestRows, nestedClass, groupNested, spaceRows, otherParent, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle }
+    troubleLines, goneSummary, goneMark, goneRow, sessionRow, reopenTitle, nestRows, nestedClass, groupNested, spaceRows, otherParent, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle,
+    renderRoles, roleLineText, roleMemberText }
 
 // The page itself, drawn only with a DOM: a test load has none and stops at the exports above.
 const start = (): void => {

@@ -41,6 +41,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const HOOK = join(HERE, "pi_session_hook.py");
 const TIMEOUT_MS = 5_000;
 const HEARTBEAT_MS = 60_000; // turn_end calls `heartbeat` only past this since the last call (I9)
+const SELECTION_REUSE_MS = 15_000; // < outside_hook_cost BILLING_HEARTBEAT_S / 2 (test-pinned): go's age budget left
+const SELECTION_REFUSED = "Pi cannot confirm the current model."; // go's SELECTION_CHANGED opening (test-pinned)
 const UNAVAILABLE = "Sinter session hook unavailable";
 // sessions_pi_caller PI_MARK_ENV (a test pins it): set at load, so Pi's shells and the hook inherit it; `start`
 // records its sha256, and sessions.py refuses a bound Pi caller without the matching mark (a Pi run with -ne)
@@ -232,9 +234,8 @@ function movesUnread(word: string): boolean {
 }
 
 // PowerShell binds a cd's words before it moves: a switch, a second path, a redirection or a quoted option name can
-// fail the binding, and `;` then runs what follows where the line started (checked with 5.1). Binds: one path, or
-// -Path or -LiteralPath and one path, as written (joins' words: quotes kept); a pattern character only after
-// -LiteralPath.
+// fail the binding, and `;` then runs what follows where the line started (checked with 5.1). Binds: one path, or -Path
+// or -LiteralPath and one path, as written (joins' words: quotes kept); a pattern character only after -LiteralPath.
 function bindsPlainly(words: string[]): boolean {
   const args = words.slice(1);
   if (!(args.length === 1 || (args.length === 2 && PATH_OPTION.test(args[0])))) return false;
@@ -242,9 +243,8 @@ function bindsPlainly(words: string[]): boolean {
   return PLAIN_PATH.test(path) && ((args.length === 2 && LITERAL_OPTION.test(args[0])) || !WILDCARD.test(path));
 }
 
-// A cd at `at` that is followed by more stays in effect for it: joined by && (PowerShell also `;`, as 5.1 has no
-// &&), not in a pipe (bash runs each side in a subshell), no || earlier in its list (that can skip it), its list not
-// run in the background.
+// A cd at `at` followed by more stays in effect for it: joined by && (PowerShell also `;`, as 5.1 has no &&), not in a
+// pipe (bash runs each side in a subshell), no || earlier in its list (that can skip it), its list not backgrounded.
 function holds(joined: Joined[], at: number, shell: Shell): boolean {
   const after = joined[at].after;
   if (!(after === "&&" || (shell === "powershell" && after === ";"))) return false;
@@ -381,9 +381,8 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     }
   }
 
-  // The transcript describes past work. Only a fresh shell call observes the model for the next job.
-  // Keep a handle to our own receipt so a failed unlink cannot leave old shells authorised. Never truncate
-  // a path by name after another instance might have replaced it.
+  // Only a fresh shell call observes the next job's model (the transcript is past work). A handle to our own receipt:
+  // a failed unlink leaves no old shell authorised; never truncate by name (another instance may have replaced it).
   let observed: { id: string; model: string; fd: number; at: number; revision: string } | undefined;
   let generation = 0;
 
@@ -441,8 +440,8 @@ export default async function (pi: ExtensionAPI): Promise<void> {
       }
       const selected = provider + "/" + id;
       const now = Date.now();
-      if (observed && observed.id === session.id && observed.model === selected &&
-          now >= observed.at && now - observed.at < 15_000 && process.env[SELECTION_ENV] === observed.revision) return;
+      if (observed && observed.id === session.id && observed.model === selected && now >= observed.at &&
+          now - observed.at < SELECTION_REUSE_MS && process.env[SELECTION_ENV] === observed.revision) return;
       discard();
       const result = callHook(config, "selection", session, selected);
       const revision = result.stdout?.trim();
@@ -938,9 +937,10 @@ export default async function (pi: ExtensionAPI): Promise<void> {
   });
 
   pi.on("tool_result", (event) => {
-    const name = (event as { toolName?: unknown } | undefined)?.toolName;
+    const { toolName: name, content } = (event ?? {}) as { toolName?: unknown; content?: unknown };
     if (typeof name === "string" && FILE_ONLY_TOOLS.has(name)) return undefined;
     forget();
+    if (SHELL_TOOLS.has(name as string) && JSON.stringify(content ?? "").includes(SELECTION_REFUSED)) discard(); // R-M2
     if (rejoined) {
       rejoined = false; // the join or leave ran: whatever a sibling's check asked before it is stale
       located = false;

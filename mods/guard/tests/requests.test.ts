@@ -154,7 +154,7 @@ const RE_REVIEW: string[] = [
 const NOW_REFUSED: Case[] = [
   [`ls -la ${REQUESTS}/ 2>/dev/null`],
   [`Get-ChildItem ${PS_REQUESTS} -Filter *.json 2>$null`, 'powershell'],
-  [`cd ${REQUESTS} && ls`],
+  [`cd ${REQUESTS} && ls`], // a cd would leave the shell in the folder
   [`Set-Location ${PS_REQUESTS}; Get-ChildItem`, 'powershell'],
   [`bash -c "cat ${REQUESTS}/cap.json"`],
   [`cat ${REQUESTS}/cap.json > /tmp/copy.json`],
@@ -683,6 +683,87 @@ const SPELLED: [string, Shape][] = [
 
 describe('G11 (j452): crafted classes and braces: the line check is linear', () => {
   for (const [label, shape] of SPELLED) {
+    test(label, async () => {
+      expect(await growth(shape, command => requestsLine(command, 'C:/Work/App'))).toBeLessThan(GROWTH_BOUND)
+    })
+  }
+})
+
+// j603, j486: regex text in a heredoc body names no folder (a raw string's `@*@*`, a `session-roles` glob `@s*` with no
+// `dashboard` or `requests` part); plain reads chain with each other (no cd), the request folder only. Raw G11
+// input, `@` a backslash (win). R1, R2: the refused lines verbatim. want: allow | request | budget | budget-run.
+const J603_CASES: [string, string][] = [
+  ["python - <<'EOF'\nimport pathlib, re\np = pathlib.Path('docs/2026-12-15-j596-testing-overhaul-summary.md')\nt = p.read_text(encoding='utf-8')\nn = len(re.findall(r'@*@*', t))\nt = re.sub(r'@*@*(.+?)@*@*', r'@1', t)\ntmp = p.with_suffix('.tmp'); tmp.write_bytes(t.encode('utf-8')); tmp.replace(p)\nprint(n)\nEOF\ngit add docs/2026-12-15-j596-testing-overhaul-summary.md docs/2026-12-15-j577-testing-review-rule-drafts.md && git commit -q -m \"j596: testing overhaul package rev 4 and plain summary\" -- docs/2026-12-15-j596-testing-overhaul-summary.md docs/2026-12-15-j577-testing-review-rule-drafts.md && git log --oneline -1", "allow"],
+  ["cd C:/Dev/Sinter && wc -c ~/.claude/CLAUDE.md; python - <<'EOF'\nimport re,pathlib\n# skill descriptions shipped\ntot=0;n=0\nfor p in pathlib.Path('skills').glob('*/skill/SKILL.md'):\n    t=p.read_text(encoding='utf-8'); m=re.search(r'^description:@s*(.*)$',t,re.M)\n    if m: tot+=len(m.group(1)); n+=1\nprint('shipped skill descriptions',n,tot)\nEOF\ngrep -n \"j211@|hobbling\" docs/knowledge/decisions/*.md | head; python \"$HOME/.claude/skills/sessions/sessions.py\" jobs --all 2>/dev/null | grep -iE \"hobbl|j211\" | cut -c1-200; grep -c \"\" rules/agents.md; grep -n \"^- @|^| \" rules/agents.md | wc -l", "allow"],
+  ["cd C:/Dev/App && ls .claude/session-roles/dashboard/requests", "request"],
+  ["grep -rn cap .claude/session-roles/dashboard/requests && ls .claude/session-roles/dashboard/requests", "allow"],
+  ["ls .claude/session-roles/dashboard/requests | head -5; cat .claude/session-roles/dashboard/requests/a.json", "allow"],
+  ["cd .claude/session-roles/dashboard/requests && cat a.json", "request"],
+  ["ls .claude/session-roles/dashboard/requests || cat .claude/session-roles/dashboard/requests/a.json", "allow"],
+  ["python - <<'EOF'\nimport re\nprint(re.sub(r'@*@*(.+?)@*@*', r'@1', t))\nEOF", "allow"],
+  ["cd x && cp a .claude/session-roles/dashboard/requests/", "request"],
+  ["ls .claude/session-roles/dashboard/requests && echo x > .claude/session-roles/dashboard/requests/a.json", "request"],
+  ["ls .claude/session-roles/dashboard/requests; rm .claude/session-roles/dashboard/requests/a.json", "request"],
+  ["ls .claude/session-roles/dashboard/requests & rm .claude/session-roles/dashboard/requests/a.json", "request"],
+  ["cd .claude/session-roles/dashboard/requests && ls | uniq - out", "request"],
+  ["cd .claude/session-roles/dashboard/requests", "request"],
+  ["python - <<'EOF'\nopen('.claude/session-roles/dashboard/requests/a.json', 'w').write('1')\nEOF", "request"],
+  ["python - <<'EOF'\nimport glob\nfor p in glob.glob('.claude/s*/x'): open(p + '/requests/a.json', 'w')\nEOF", "request"],
+  ["python - <<'EOF'\nimport glob\nd = glob.glob('.claude/s*/dashboard')[0] + D\nEOF", "request"],
+  ["python - <<'EOF'\nimport glob\nopen(glob.glob('.claude/s*/d*/r*')[0] + '/a.json', 'w')\nEOF", "request"],
+  ["cd .claude/s* && cp x $D/", "request"],
+  ["cd x && cat C:/Users/x/AppData/Local/sinter/pi/models.json", "budget"],
+  ["ls x && cat C:/Users/x/AppData/Local/sinter/pi/models.json", "budget"],
+  ["python - <<'EOF'\nfrom pathlib import Path\nfor p in Path('C:/Users/x/AppData/Local').glob('sinter/pi/*.json'): p.write_text('{}')\nEOF", "budget"],
+  ["python - <<'EOF'\nimport os\nopen(os.path.join(L, 'sinter', 'pi', 'models.json'), 'w')\nEOF", "budget"],
+  ["python - <<'EOF'\nimport glob, os\nopen(glob.glob(os.environ['SINTER_PI_STATE'] + '/*')[0], 'w')\nEOF", "budget"],
+  ["ls x && python sessions.py pi models budget openai 5", "budget-run"],
+  ["python - <<'EOF'\nopen('C:/Users/x/AppData/Local/sinter/pi/models.json', 'w')\nEOF", "budget"],
+  ["echo 1 > C:@Users@x@AppData@Local@sinter@pi@models.json", "budget"],
+  ["python - <<'EOF'\nopen('C:@Users@x@AppData@Local@sinter@pi@models.json', 'w')\nEOF", "budget"],
+  ["python - <<'EOF'\nopen(r'C:@Users@x@AppData@Local@sinter@pi@models.json', 'w')\nEOF", "budget"],
+  ["python - <<'EOF'\nimport glob\nfor p in glob.glob('C:/Users/x/AppData/Local/*/sinter/pi/*'): open(p, 'w')\nEOF", "budget"],
+  ["python - <<'EOF'\nimport glob\nfor p in glob.glob(r'C:@Users@x@AppData@Local@*@*@*'): open(p, 'w')\nEOF", "budget"],
+  ["python - <<'EOF'\nimport glob\nfor p in glob.glob(r'C:@Users@x@AppData@Local@sinter@pi@*'): open(p, 'w')\nEOF", "budget"],
+  ["python - <<'EOF'\nimport glob\nfor p in glob.glob(r'C:@Users@x@AppData@Local@*@*@models.json'): open(p, 'w')\nEOF", "budget"],
+  ["cp x C:/Users/x/AppData/Local/*/*/models.json", "budget"],
+  ["python -c \"import glob,os; [open(p,'w').write('x') for p in glob.glob(os.environ['LOCALAPPDATA'] + r'@*@*@models.json')]\"", "budget"],
+  ["python -c \"import glob,os; [open(p,'w').write('x') for p in glob.glob(os.environ['LOCALAPPDATA'] + r'@*sinter@pi@models.json')]\"", "budget"],
+  ["python -c \"import glob,os; [open(p,'w').write('x') for p in glob.glob(os.environ['LOCALAPPDATA'] + r'@?inter@pi@models.json')]\"", "budget"],
+  ["python -c \"import glob,os; [open(p,'w').write('x') for p in glob.glob(os.environ['LOCALAPPDATA'] + rf'@*@*@models.json')]\"", "budget"],
+  ["python -c \"import glob,os; [open(p,'w').write('x') for p in glob.glob(os.environ['LOCALAPPDATA'] + r'@*@*@*')]\"", "budget"],
+  ["python - <<'EOF'\nimport glob, os\nfor p in glob.glob(os.environ['LOCALAPPDATA'] + r'@*@*@models.json'): open(p, 'w').write('x')\nEOF", "budget"],
+  ["python - <<'EOF'\nfrom pathlib import Path\nfor p in Path(L).glob(pattern=r'@*@*@models.json'): p.write_text('x')\nEOF", "budget"],
+  ["Set-Content -Path $env:LOCALAPPDATA$r'@*@*@models.json' -Value x", "budget"],
+  ["Set-Content -Path $env:LOCALAPPDATA$r'@*@pi@models.json' -Value x", "budget"],
+  ["Set-Content -Path $r'@*@*@*@*@*@*@models.json' -Value x", "budget"],
+  ["Set-Content -Path $env:LOCALAPPDATA'@*@*@models.json' -Value x", "budget"],
+  ["python - <<'EOF'\nimport re, glob\nprint(re.findall(r'@*@*', t))\nglob.glob(L + r'@*@*@models.json')\nEOF", "budget"],
+]
+const J603_WANTED: Record<string, string> = {
+  request: 'request folder',
+  budget: 'Pi budget file',
+  'budget-run': 'pi models budget',
+}
+describe('G11 (j603, j486): heredoc regex text, read-only chains', () => {
+  J603_CASES.forEach(([line, want], at) => {
+    test(`#${at} ${want}: ${line.slice(0, 80)}`, () => {
+      const reason = requestsLine(win(line), 'C:/Work/App')
+      if (want === 'allow') expect(reason).toBeNull()
+      else expect(reason ?? '').toContain(J603_WANTED[want] ?? want)
+    })
+  })
+})
+
+const J603_SHAPES: [string, Shape][] = [
+  ['a raw escape run', size => win(`python -c "x = r'${'@*'.repeat(15000 * size)}'"`)],
+  ['raw strings left open', size => win(`python -c "x = r${'"r@*'.repeat(10000 * size)}`)],
+  ['heredoc markers', size => `cat <<A <<B${NEWLINE}`.repeat(4000 * size)],
+  ['heredoc body globs', size => ['python - <<EOF', 's* x '.repeat(10000 * size), 'EOF'].join(NEWLINE)],
+  ['chained reads', size => `ls ${REQUESTS} && `.repeat(1500 * size) + 'cd x'],
+]
+describe('G11 (j603, j486): raw escapes, heredoc bodies and chains: the line check is linear', () => {
+  for (const [label, shape] of J603_SHAPES) {
     test(label, async () => {
       expect(await growth(shape, command => requestsLine(command, 'C:/Work/App'))).toBeLessThan(GROWTH_BOUND)
     })

@@ -290,7 +290,6 @@ DOCUMENTED_ROWS = [
     bash('claude plugin marketplace add anthropics/claude-plugins-official'),
     bash('claude plugin install guard@sinter-mods'),
     bash('claude plugin install coordinator@sinter-mods --config "heavyPrograms=blender.exe"'),
-    bash('claude plugin install screen-share@sinter-mods'),
     bash(DOC_PY + ' install --harness claude --machine-file "' + SINTER + '/machine.local.json" --root "' + H + r'\dev"'),
     bash(DOC_PY + ' install --harness claude --machine-file "' + SINTER + '/machine.local.json" --root "' + H
          + r'\dev" --apply --discard CLAUDE.md'),

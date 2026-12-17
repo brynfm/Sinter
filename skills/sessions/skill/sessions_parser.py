@@ -606,6 +606,11 @@ def build_parser() -> argparse.ArgumentParser:
     tokens.add_argument('--jobs', action='store_true', help='tokens per finished job of this project (j71)')
     tokens.add_argument('--project', metavar='NAME', help="one project's rows only")
     tokens.add_argument('--no-update', action='store_true', help='show the stored numbers without reading first')
+    speed = commands.add_parser('speed', help='delivery time per finished job of this project: start to landing, '
+                                              'where it went (turn wait, tests, review, rest), by week; read-only')
+    speed.add_argument('--weeks', type=int, metavar='N', help='weeks shown, this one first (default 4)')
+    speed.add_argument('--jobs', action='store_true', help='one row per job, parts in minutes')
+    speed.add_argument('--json', action='store_true', help='weeks and jobs as JSON; unknown = null')
     exporting = commands.add_parser('export', help='projects and jobs as one versioned JSON object for outside '
                                                    'readers (export.md); read-only, with or without a session')
     exporting.add_argument('--json', action='store_true', help='required: the output is data, one line')

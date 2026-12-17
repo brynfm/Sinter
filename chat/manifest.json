@@ -2,9 +2,9 @@
   "about": "docs/2026-11-06-chat-pack-spec.md, docs/2026-11-07-account-pack-spec.md: what sinter.py chat-pack puts in each skill. frontmatter = the packed SKILL.md name and description; variant (body only) or surfaces + the frontmatter generator = its body. pins = sha256 of each source a variant, chat copy or replace edit rewrites: a change refuses the pack until re-read and re-pinned. origins = where a third-party skill came from: its LICENSE.txt and NOTICE.txt. dropped = each skill folder not packed, with why (for = the packed skill that does its job). instructions.pins = sha256 of each rule chat/INSTRUCTIONS.md copies by hand: a rule edit refuses the pack until the copy is re-read.",
   "instructions": {
     "pins": {
-      "rules/testing.md": "cd9c5b82cea63e7b1bb15bee28bdd6b798b4002f4895e62c3248d80c92aa6736",
+      "rules/testing.md": "c5a5543aab060f5bb44b1170ba2d134cd01c5ca4127d7bbc74320bc92bcb5618",
       "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
-      "rules/working-with-the-user.md": "8d3734aa933995788ddd8ebf8eddefa2b2df6bb8ffe21f1419c6081f348bea34",
+      "rules/working-with-the-user.md": "2f28909ad147d0d2de847d611bd442a9a5ce952a6f627f72e1b6fbc9d0b10636",
       "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77"
     }
   },
@@ -730,8 +730,8 @@
       "variant": "chat/skills/testing/SKILL.md",
       "variant_of": "skills/testing/skill/SKILL.md",
       "pins": {
-        "skills/testing/skill/SKILL.md": "891ed213f3dc545e5dca6b55218b62ded445d6da4ebd81a785a8821cf2ef28fc",
-        "skills/testing/skill/adopt.md": "9adf151db9468c77cf93a569ba07493c34b94b41c9dd86f441628c94a21d34ef"
+        "skills/testing/skill/SKILL.md": "d1ab7b23db657750c22d173afce3c786b96fc34ee7e0061acfe8ec4fbbc50b77",
+        "skills/testing/skill/adopt.md": "53d3735ad2942d3c65ca4121f9a41eaa950b3b7a336eb560a078ec9138b2ef00"
       },
       "files": [
         {
@@ -770,6 +770,16 @@
           "action": "copy"
         },
         {
+          "path": "testing_once.py",
+          "source": "skills/testing/skill/testing_once.py",
+          "action": "copy"
+        },
+        {
+          "path": "testing_select.py",
+          "source": "skills/testing/skill/testing_select.py",
+          "action": "copy"
+        },
+        {
           "path": "testing_turn.py",
           "source": "skills/testing/skill/testing_turn.py",
           "action": "copy"
@@ -782,6 +792,16 @@
         {
           "path": "testing_slots.py",
           "source": "skills/testing/skill/testing_slots.py",
+          "action": "copy"
+        },
+        {
+          "path": "testing_waits.py",
+          "source": "skills/testing/skill/testing_waits.py",
+          "action": "copy"
+        },
+        {
+          "path": "testing_lanes.py",
+          "source": "skills/testing/skill/testing_lanes.py",
           "action": "copy"
         },
         {
@@ -844,8 +864,8 @@
       "variant": "chat/skills/new-project/SKILL.md",
       "variant_of": "skills/new-project/skill/SKILL.md",
       "pins": {
-        "skills/new-project/skill/SKILL.md": "d03a575f43f8319386fde13d77c61d906bfd93fc1b5e3f0eb407691ae0ab2907",
-        "skills/new-project/skill/templates/CLAUDE.md": "629c75a5028f53c1a0f86f678012e445bfd7975e827ba0618799f5a29aaee47c",
+        "skills/new-project/skill/SKILL.md": "6233c1382eee431b8965880a9236ec9cf8f7c4542991c981ad34a8f7cb6a0d5f",
+        "skills/new-project/skill/templates/CLAUDE.md": "0fe4724e0ab3225674adcedc610717d36d232df5374abe7ac6417ae587133ce1",
         "rules/compact-instructions.md": "c716bfb1d4b4978b4487e49843bf3d73d79cfed9d553526e7875d530f27993d1"
       },
       "files": [
@@ -927,7 +947,7 @@
       "pins": {
         "skills/project-design/skill/SKILL.md": "f0e4abea437960fedb09d3fc2c85937a3f10453f17b7e488284c1aebc94d3a69",
         "skills/project-design/skill/design-template.md": "cab42f7c448365beeb3436016f211bf1b6d98e1a7b1668dc46075e1361af2fa7",
-        "skills/project-design/skill/handovers.md": "5be4694f80493391f7d1ec84f49a92307b139e923f064d98a5a5ad91f7125375"
+        "skills/project-design/skill/handovers.md": "bb3719a0d60fe93167f4aa70eedc79ddc503b240e0eac424f18fc5572d27cc56"
       },
       "files": [
         {
@@ -1086,10 +1106,10 @@
       "variant_of": "rules/working-with-the-user.md",
       "pins": {
         "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
-        "rules/working-with-the-user.md": "8d3734aa933995788ddd8ebf8eddefa2b2df6bb8ffe21f1419c6081f348bea34",
+        "rules/working-with-the-user.md": "2f28909ad147d0d2de847d611bd442a9a5ce952a6f627f72e1b6fbc9d0b10636",
         "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77",
-        "rules/testing.md": "cd9c5b82cea63e7b1bb15bee28bdd6b798b4002f4895e62c3248d80c92aa6736",
-        "rules/budget.md": "5a235e1db1313a8770aba82728256665f1568285e503586bbd57197d390a3445",
+        "rules/testing.md": "c5a5543aab060f5bb44b1170ba2d134cd01c5ca4127d7bbc74320bc92bcb5618",
+        "rules/budget.md": "65cb93b13a9d9e2cf3675f5bcbfb66f57bb3d7452a95ab905ce8761d07fc9439",
         "rules/attribution.md": "f0aa7dd1647743e34546a41e227b27806f3d5ca438bd255dd5ed82ea05a5345d"
       }
     },

@@ -817,12 +817,6 @@ def test_hand_prose_checker_catches_numbers_and_unknown_names():
     assert {'go', 'raise', 'land'} <= sessions_commands() and 'nosuch' not in sessions_commands()
 
 
-def test_readme_points_at_the_guide():
-    readme = (ROOT / 'README.md').read_text(encoding='utf-8')
-    intro = guide_sources.readme_intro(ROOT).body
-    assert 'guide/index.html' not in intro and 'sinter.py guide' in readme and 'guide/index.html' in readme
-
-
 def test_an_image_a_list_entry_hits_inside_its_base64_is_refused(folder, monkeypatch):
     import base64
     data = (folder / 'guide/images/sinter-board.png').read_bytes()

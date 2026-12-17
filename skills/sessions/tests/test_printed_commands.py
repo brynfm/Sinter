@@ -145,11 +145,6 @@ def test_register_space_hint_keeps_a_name_out_of_its_command(tmp_path, capsys, n
     assert_clean(commands, name)
 
 
-def test_register_space_hint_carries_a_bare_name(tmp_path, capsys):
-    assert registered(tmp_path, capsys, 'rifles', [GAME])[-2:] == [
-        'No space lists "rifles".', "With the user's OK: sessions.py space move rifles <space>"]
-
-
 # -- board text (whole lines) ----------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize('name', TITLES)

@@ -10,7 +10,11 @@ from typing import Iterable
 
 from sinterlib import contribute as contributing
 from sinterlib.machine_tokens import map_old_tokens
-from sinterlib.old_install import reading, recorded
+from sinterlib.harness import (  # noqa: F401 (config re-exports the harness API: callers unchanged)
+    ANTIGRAVITY, CLAUDE, CLAUDE_ONLY, CODEX, CODEX_PREFIXES, CODEX_RECORDED_NOTE, HARNESS_TRAITS, HARNESSES,
+    NOT_FOR_CODEX, ONLY_ANTIGRAVITY, ONLY_ANTIGRAVITY_APPLY, SWEPT_HARNESSES, HarnessChoice, HarnessTraits,
+    harness_dirs, harness_flag, select_harness, traits)
+from sinterlib.old_install import reading
 from sinterlib.placeholders import PATH_PLACEHOLDERS, PI_STATE_RULE, expand, pi_state_rule_value, rule_values, unexpand  # noqa: F401
 from sinterlib.rule_assembly import (  # noqa: F401 (config also exports the rule and profile API)
     AGENTS_RULE, GENERIC_LANGUAGES_LINE, HEADING_LINE, OWN_PART, OWN_RULES_FILE, PROFILE_HEADING, PROFILE_READERS,
@@ -42,14 +46,6 @@ OLD_LISTS = {'home': {'root': 'C:/Dev'}, 'work-windows': {'root': 'C:/Dev'}}
 ROOT_DEFAULT = '{home}/dev'
 ROOT_FLAG, ROOT_RECORD = '--root', 'the install record'  # labels only: Context.root_from_flag is the flag
 NO_GIT = 'no git'  # the record's version when Sinter has neither a clone's commit nor VERSION
-CLAUDE, ANTIGRAVITY = 'claude', 'antigravity'  # harness: what Sinter installs into (j56)
-HARNESSES = (CLAUDE, ANTIGRAVITY)
-CLAUDE_ONLY = '{what} is for Claude Code only; this install is for Antigravity. Nothing was written.'
-ONLY_ANTIGRAVITY = ('Only an Antigravity install is recorded here, so this plans for Antigravity. For Claude Code, '
-                    'pass --harness claude; to update Antigravity, --harness antigravity.')
-ONLY_ANTIGRAVITY_APPLY = ('Only an Antigravity install is recorded here, so an install with no --harness would go to '
-                          'Antigravity. For Claude Code, pass --harness claude; to update Antigravity, --harness '
-                          'antigravity. Nothing was written.')
 
 
 class Refusal(Exception):
@@ -92,13 +88,6 @@ class Context:
     contribute_from_flag: bool = False  # install --contribute named it: --apply records it
 
 
-@dataclass(frozen=True)
-class HarnessChoice:
-    name: str
-    fixed: bool  # --harness or a record chose it: a list naming another harness refuses
-    note: str | None = None  # a line for the user: both records here
-
-
 def posix(path) -> str:
     return Path(path).as_posix()
 
@@ -126,36 +115,6 @@ def require_absolute_config(env) -> None:
                       f'absolute folder, for example {posix(home_dir(env) / ".claude")}. Nothing was written.')
 
 
-def harness_dirs(env, harness: str) -> tuple[Path, Path]:
-    """(write root, data parent): the planner writes under the first; the second holds sinter/ (record, local list,
-    backups), so record_path, load_record and local_list take it unchanged."""
-    if harness == ANTIGRAVITY:
-        gemini = home_dir(env) / '.gemini'
-        return gemini / 'config' / 'plugins' / 'sinter', gemini
-    return config_dir(env), config_dir(env)
-
-
-def select_harness(flag: str | None, env) -> HarnessChoice:
-    """--harness, else the one install recorded here (both: claude, with a line naming the other), else claude, which
-    a list's `harness` key may still change (load)."""
-    if flag:
-        return HarnessChoice(flag, True)
-    present = recorded([(name, harness_dirs(env, name)[1] / 'sinter' / 'installed.json') for name in HARNESSES])
-    if len(present) == 1:
-        return HarnessChoice(present[0][0], True)
-    if present:
-        other = posix(present[1][1])
-        return HarnessChoice(CLAUDE, True, f'An Antigravity install is recorded here too ({other}): pass --harness '
-                                           'antigravity for it.')
-    return HarnessChoice(CLAUDE, False)
-
-
-def harness_flag(ctx) -> str:
-    """' --harness antigravity' under Antigravity, else '' (Claude's text as before): each command Sinter prints there
-    carries it, since a bare command picks Claude where both installs are recorded."""
-    return f' --harness {ANTIGRAVITY}' if ctx.harness == ANTIGRAVITY else ''
-
-
 def is_link(path: Path) -> bool:
     """A symbolic link or (Windows) a junction: is_symlink misses a junction, and os.path.isjunction is 3.12+."""
     try:
@@ -169,7 +128,12 @@ def is_link(path: Path) -> bool:
 def refuse_links(ctx, paths: Iterable[str]) -> None:
     """Antigravity: no write or removal through a link under the plugin root (a hand-built setup links into the clone:
     a --discard or a removal would change tracked files there). The root, skills/, each folder down to a path's
-    parent; the data dir's sinter/ and its backup/ (apply prunes old backups there)."""
+    parent; the data dir's sinter/ and its backup/ (apply prunes old backups there). Codex: codex.refuse_links (its
+    seeds under home, never a walk of home or {claude}/skills)."""
+    if ctx.harness == CODEX:
+        from sinterlib import codex  # here: codex imports config
+        codex.refuse_links(ctx.claude, paths)
+        return
     folders = dict.fromkeys([ctx.claude, ctx.claude / 'skills', ctx.data / 'sinter', ctx.data / 'sinter' / 'backup'])
     for item_id in paths:
         folder = ctx.claude
@@ -486,7 +450,7 @@ def load(sinter: Path, env, machine_name: str, record=None, machine_file=None, r
     renamed_from = asked if machine_file is None and asked != machine_name else ''
     what = 'The machine file' if machine_file is not None else f'The machine list "{machine_name}"'
     if machine_file is None and machine_name == LOCAL and not path.exists():  # review M5: the way back
-        flag = f' --harness {ANTIGRAVITY}' if choice.name == ANTIGRAVITY else ''
+        flag = '' if choice.name == CLAUDE else f' --harness {choice.name}'
         raise Refusal(f'{what} is missing: {posix(path)}; restore it: install --machine-file PATH{flag} (your own '
                       'list, copied there again on --apply).')
     machine = read_json(path, what)
@@ -513,7 +477,10 @@ def load(sinter: Path, env, machine_name: str, record=None, machine_file=None, r
     if 'harness' in machine:
         listed = machine['harness']
         if listed not in HARNESSES:
-            raise Refusal(f'"harness" in {label} must be "claude" or "antigravity".')
+            raise Refusal(f'"harness" in {label} must be "claude", "antigravity" or "codex".')
+        if listed == CODEX and choice.name != CODEX:  # M7: a list alone never sends an install to ~/.codex
+            raise Refusal(f'The machine list {label} says "harness": "codex": pass --harness codex. Nothing was '
+                          'written.')
         if listed != choice.name and choice.fixed:
             raise Refusal(f'The machine list {label} says "harness": "{listed}", but this install is for '
                           f'{choice.name}: pass the matching --harness, or another list. Nothing was written.')
@@ -545,7 +512,7 @@ def load(sinter: Path, env, machine_name: str, record=None, machine_file=None, r
         raise Refusal(f'"{RETIRE_KEY}" "settings" in settings/shared.json must be a list of dotted key strings.')
     values = {'claude': posix(claude), 'home': posix(home_dir(env)), 'python': machine.get('python', 'python'),
               'sinter': posix(sinter), **rule_values(machine, claude, env)}
-    if selected == ANTIGRAVITY:  # {claude} is the plugin there; the board commands run the Claude tree's sessions.py
+    if selected != CLAUDE:  # {claude} is the write root there; the board commands run the Claude tree's sessions.py
         values['claude_config'] = posix(config_dir(env))
     values['root'], root_source = _root(machine, values, record, root, root_label)
     pi_agent, pi_agent_problem = None, ''
@@ -734,6 +701,9 @@ def desired(ctx: Context) -> dict:
     from sinterlib import antigravity, pi_session  # here: both import config (a cycle at the top)
     if ctx.harness == ANTIGRAVITY:
         return antigravity.desired(ctx)
+    if ctx.harness == CODEX:
+        from sinterlib import codex  # here: codex imports config
+        return codex.desired(ctx)
     out = pi_session.with_prefix_copy(ctx, antigravity.with_claude_prefix_copy(ctx, skills_wanted(ctx)))
     # Before the hooks: sinter-notice.py runs this copy, never <sinter>'s (sandboxed Bash may write <sinter>; hooks run
     # outside the sandbox). A files-only install has neither.
@@ -749,7 +719,7 @@ def desired(ctx: Context) -> dict:
             if script.is_file():
                 out[f'sinter/notice/{source}'] = Want(script.read_bytes(), source)
     modules = () if files_only(ctx) else (ctx.sinter / 'sinterlib').glob('*.py')
-    for module in sorted(modules, key=lambda path: (path.name not in ('adopt.py', 'rule_assembly.py'), path)):
+    for module in sorted(modules, key=lambda path: (path.name not in ('adopt.py', 'harness.py', 'rule_assembly.py'), path)):
         out[f'sinter/notice/sinterlib/{module.name}'] = Want(module.read_bytes(), posix(module.relative_to(ctx.sinter)))
     hooks = ctx.sinter / 'hooks'
     for script in sorted(hooks.iterdir()) if hooks.is_dir() and not files_only(ctx) else []:
@@ -761,3 +731,4 @@ def desired(ctx: Context) -> dict:
             out[f'agents/{definition.name}'] = Want(definition.read_bytes(), posix(definition.relative_to(ctx.sinter)))
     out[CLAUDE_MD] = Want(assemble_rules(ctx), 'rules')
     return out
+

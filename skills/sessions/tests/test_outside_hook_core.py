@@ -18,6 +18,7 @@ import pytest
 
 import outside_hook_core as core
 import outside_hook_cost as cost
+import outside_hook_plan as plans
 import sessions_ag
 import sessions_base
 import sessions_pi_billing
@@ -502,6 +503,24 @@ def test_cost_parser_stands_with_core_only(tmp_path):
     assert ran.stdout.split('\n')[:2] == ["{'2026-12-01': 0.5}", '[]']
 
 
+def test_plan_gates_stand_with_core_and_cost_only():
+    """F-M5 split: outside_hook_plan imports the standard library, outside_hook_core and outside_hook_cost only (the
+    hook loads all three from its own folder), and cost never imports it back (no cycle)."""
+    def imports(path):
+        found = set()
+        for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+            if isinstance(node, ast.Import):
+                found |= {alias.name.split('.')[0] for alias in node.names}
+            elif isinstance(node, ast.ImportFrom):
+                assert node.level == 0, 'relative import'
+                found.add(node.module.split('.')[0])
+        return found
+
+    allowed = set(sys.stdlib_module_names) | {'__future__', 'outside_hook_core', 'outside_hook_cost'}
+    assert imports(CORE_PATH.with_name('outside_hook_plan.py')) <= allowed
+    assert 'outside_hook_plan' not in imports(CORE_PATH.with_name('outside_hook_cost.py'))
+
+
 # -- j484 D5: a session entry's billing from the row's probe history ------------------------------------------------
 
 BRACKET_AT = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
@@ -516,28 +535,28 @@ def probes(*items: tuple[int, str]) -> list[list[str]]:
 def test_plan_out_store(tmp_path):
     now = BRACKET_AT
     later = now + timedelta(seconds=90, microseconds=123456)
-    assert cost.plan_out(tmp_path, 'openai', now) is None
-    assert cost.mark_plan_out(tmp_path, 'openai', later.astimezone(timezone(timedelta(hours=2))), now)
-    assert cost.mark_plan_out(tmp_path, 'openai-codex', None, now)
+    assert plans.plan_out(tmp_path, 'openai', now) is None
+    assert plans.mark_plan_out(tmp_path, 'openai', later.astimezone(timezone(timedelta(hours=2))), now)
+    assert plans.mark_plan_out(tmp_path, 'openai-codex', None, now)
     expected = {'since': '2026-12-01T10:00:00Z', 'until': '2026-12-01T10:01:30.123456Z'}
-    assert cost.plan_out(tmp_path, 'openai', later - timedelta(microseconds=1)) == expected
-    assert cost.plan_out(tmp_path, 'openai', later) is None
-    assert cost.plan_out(tmp_path, 'openai-codex', later + timedelta(days=100)) == {**expected, 'until': None}
-    assert cost.clear_plan_out(tmp_path, 'openai-codex')
-    assert cost.plan_out(tmp_path, 'openai-codex', now) is None
-    assert cost.plan_out(tmp_path, 'openai', now) == expected
-    assert cost.clear_plan_out(tmp_path, 'openai-codex')  # safe to retry
+    assert plans.plan_out(tmp_path, 'openai', later - timedelta(microseconds=1)) == expected
+    assert plans.plan_out(tmp_path, 'openai', later) is None
+    assert plans.plan_out(tmp_path, 'openai-codex', later + timedelta(days=100)) == {**expected, 'until': None}
+    assert plans.clear_plan_out(tmp_path, 'openai-codex')
+    assert plans.plan_out(tmp_path, 'openai-codex', now) is None
+    assert plans.plan_out(tmp_path, 'openai', now) == expected
+    assert plans.clear_plan_out(tmp_path, 'openai-codex')  # safe to retry
 
 
 def test_plan_out_stale_and_unsupported_writes_do_not_replace_mark(tmp_path):
     now = BRACKET_AT
-    assert cost.mark_plan_out(tmp_path, 'openai', None, now)
+    assert plans.mark_plan_out(tmp_path, 'openai', None, now)
     path = tmp_path / core.PLAN_STATE_FILE
     before = path.read_bytes()
-    assert not cost.mark_plan_out(tmp_path, 'anthropic', None, now)
-    assert not cost.clear_plan_out(tmp_path, 'anthropic')
-    assert not cost.mark_plan_out(tmp_path, 'openai', now, now)
-    assert not cost.mark_plan_out(tmp_path, 'openai', now + timedelta(hours=1), now - timedelta(seconds=3))
+    assert not plans.mark_plan_out(tmp_path, 'anthropic', None, now)
+    assert not plans.clear_plan_out(tmp_path, 'anthropic')
+    assert not plans.mark_plan_out(tmp_path, 'openai', now, now)
+    assert not plans.mark_plan_out(tmp_path, 'openai', now + timedelta(hours=1), now - timedelta(seconds=3))
     assert path.read_bytes() == before
 
 
@@ -546,28 +565,29 @@ def test_plan_out_equal_timestamps_keep_stricter_reset(tmp_path, first, second):
     def reset(seconds):
         return None if seconds is None else BRACKET_AT + timedelta(seconds=seconds)
 
-    assert cost.mark_plan_out(tmp_path, 'openai', reset(first), BRACKET_AT)
-    cost.mark_plan_out(tmp_path, 'openai', reset(second), BRACKET_AT)
-    mark = cost.plan_out(tmp_path, 'openai', BRACKET_AT + timedelta(seconds=50))
+    assert plans.mark_plan_out(tmp_path, 'openai', reset(first), BRACKET_AT)
+    plans.mark_plan_out(tmp_path, 'openai', reset(second), BRACKET_AT)
+    mark = plans.plan_out(tmp_path, 'openai', BRACKET_AT + timedelta(seconds=50))
     assert mark and mark['until'] == (None if None in (first, second) else '2026-12-01T10:01:20Z')
 
 
-def test_clear_plan_out_lock_busy(tmp_path, monkeypatch):
-    assert cost.mark_plan_out(tmp_path, 'openai', None, BRACKET_AT)
+def test_plan_out_lock_busy(tmp_path, monkeypatch):
+    """F-M7: lock held -> the user's clear raises LockBusy (its verb says so); a mark answers False (not recorded), so a
+    hook detector keeps the rest of its event answer. Nothing written."""
+    assert plans.mark_plan_out(tmp_path, 'openai', None, BRACKET_AT)
     path = tmp_path / core.PLAN_STATE_FILE
     before = path.read_bytes()
     monkeypatch.setattr(core, 'LOCK_WAIT_S', 0)
     with core.locked(core.lock_file(path)):
         with pytest.raises(core.LockBusy):
-            cost.clear_plan_out(tmp_path, 'openai')
-        with pytest.raises(core.LockBusy):
-            cost.mark_plan_out(tmp_path, 'openai-codex', None, BRACKET_AT)
-        assert cost.plan_out(tmp_path, 'openai', BRACKET_AT)
+            plans.clear_plan_out(tmp_path, 'openai')
+        assert plans.mark_plan_out(tmp_path, 'openai-codex', None, BRACKET_AT) is False
+        assert plans.plan_out(tmp_path, 'openai', BRACKET_AT)
     assert path.read_bytes() == before
 
 
 def test_plan_out_failed_replace_and_interrupted_clear(tmp_path, monkeypatch):
-    assert cost.mark_plan_out(tmp_path, 'openai', None, BRACKET_AT)
+    assert plans.mark_plan_out(tmp_path, 'openai', None, BRACKET_AT)
     path = tmp_path / core.PLAN_STATE_FILE
     lock = core.lock_file(path)
     before = path.read_bytes()
@@ -583,12 +603,12 @@ def test_plan_out_failed_replace_and_interrupted_clear(tmp_path, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr(core.os, 'replace', blocked)
         patch.setattr(core, 'REPLACE_TRIES', 1)
-        assert not cost.clear_plan_out(tmp_path, 'openai')
-        assert not cost.mark_plan_out(tmp_path, 'openai-codex', None, BRACKET_AT)
+        assert not plans.clear_plan_out(tmp_path, 'openai')
+        assert not plans.mark_plan_out(tmp_path, 'openai-codex', None, BRACKET_AT)
         assert not list(tmp_path.glob('*.tmp'))
         patch.setattr(core, 'write_atomic', interrupted)
         with pytest.raises(KeyboardInterrupt):
-            cost.clear_plan_out(tmp_path, 'openai')
+            plans.clear_plan_out(tmp_path, 'openai')
     assert not lock.exists() and path.read_bytes() == before
 
 
@@ -596,7 +616,7 @@ def test_plan_out_concurrent_clear_and_mark(tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
 
-    assert cost.mark_plan_out(tmp_path, 'openai', None, BRACKET_AT)
+    assert plans.mark_plan_out(tmp_path, 'openai', None, BRACKET_AT)
     original = core.write_atomic
     clearing, attempted = Event(), Event()
     real_lock = core.lock
@@ -615,21 +635,21 @@ def test_plan_out_concurrent_clear_and_mark(tmp_path, monkeypatch):
     monkeypatch.setattr(core, 'lock', watched_lock)
     monkeypatch.setattr(core, 'write_atomic', paused_clear)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        clear = pool.submit(cost.clear_plan_out, tmp_path, 'openai')
+        clear = pool.submit(plans.clear_plan_out, tmp_path, 'openai')
         assert clearing.wait(3)
-        mark = pool.submit(cost.mark_plan_out, tmp_path, 'openai-codex', None, BRACKET_AT)
+        mark = pool.submit(plans.mark_plan_out, tmp_path, 'openai-codex', None, BRACKET_AT)
         assert clear.result(timeout=5) and mark.result(timeout=5)
-    assert cost.plan_out(tmp_path, 'openai', BRACKET_AT) is None
-    assert cost.plan_out(tmp_path, 'openai-codex', BRACKET_AT)
+    assert plans.plan_out(tmp_path, 'openai', BRACKET_AT) is None
+    assert plans.plan_out(tmp_path, 'openai-codex', BRACKET_AT)
 
 
 @pytest.mark.parametrize('raw', ['{', '[]', 'null', '[' * 20000 + ']' * 20000], ids=['torn', 'list', 'null', 'deep'])
 def test_plan_out_unreadable_file_preserved(tmp_path, raw):
     path = tmp_path / core.PLAN_STATE_FILE
     path.write_text(raw, encoding='utf-8')
-    assert cost.plan_out(tmp_path, 'openai', BRACKET_AT) is None
-    assert not cost.mark_plan_out(tmp_path, 'openai', None, BRACKET_AT)
-    assert not cost.clear_plan_out(tmp_path, 'openai')
+    assert plans.plan_out(tmp_path, 'openai', BRACKET_AT) is None
+    assert not plans.mark_plan_out(tmp_path, 'openai', None, BRACKET_AT)
+    assert not plans.clear_plan_out(tmp_path, 'openai')
     assert path.read_text(encoding='utf-8') == raw
 
 
@@ -637,8 +657,8 @@ def test_plan_out_duplicate_provider_does_not_erase_a_mark(tmp_path):
     path = tmp_path / core.PLAN_STATE_FILE
     raw = '{"openai":{"since":"2026-12-01T10:00:00Z","until":null},"openai":null}'
     path.write_text(raw, encoding='utf-8')
-    assert not cost.mark_plan_out(tmp_path, 'openai-codex', None, BRACKET_AT)
-    assert not cost.clear_plan_out(tmp_path, 'openai')
+    assert not plans.mark_plan_out(tmp_path, 'openai-codex', None, BRACKET_AT)
+    assert not plans.clear_plan_out(tmp_path, 'openai')
     assert path.read_text(encoding='utf-8') == raw
 
 
@@ -648,9 +668,9 @@ def test_plan_out_malformed_record_never_becomes_an_indefinite_mark(tmp_path):
     for bad in (None, {}, {'since': valid['since']}, {**valid, 'since': 'x'}, {**valid, 'until': 'x'},
                 {**valid, 'until': '9999-12-31T23:59:59-05:00'}, {**valid, 'until': '2026-12-01T09:00:00Z'}):
         path.write_text(json.dumps({'openai': bad, 'openai-codex': valid}), encoding='utf-8')
-        assert cost.plan_out(tmp_path, 'openai', BRACKET_AT) is None
-        assert cost.plan_out(tmp_path, 'openai-codex', BRACKET_AT) == valid
-        assert cost.clear_plan_out(tmp_path, 'openai')
+        assert plans.plan_out(tmp_path, 'openai', BRACKET_AT) is None
+        assert plans.plan_out(tmp_path, 'openai-codex', BRACKET_AT) == valid
+        assert plans.clear_plan_out(tmp_path, 'openai')
         assert json.loads(path.read_text(encoding='utf-8')) == {'openai-codex': valid}
 
 
@@ -675,18 +695,22 @@ def test_entry_kind_bracketing():
 def test_latest_kind():
     """The newest probe's kind; no history, or a damaged one -> 'none'."""
     billing = {'openai': probes((-60, 'plan'), (60, 'key')), 'anthropic': probes((0, 'unknown'))}
-    assert cost.latest_kind(billing, 'openai') == 'key'
-    assert cost.latest_kind(billing, 'anthropic') == 'unknown'
-    assert cost.latest_kind({'openai': probes((60, 'plan'), (-60, 'key'))}, 'openai') == 'plan'
-    assert cost.latest_kind(billing, 'openai-codex') == 'none'
+    assert plans.latest_kind(billing, 'openai') == 'key'
+    assert plans.latest_kind(billing, 'anthropic') == 'unknown'
+    assert plans.latest_kind({'openai': probes((60, 'plan'), (-60, 'key'))}, 'openai') == 'plan'
+    assert plans.latest_kind(billing, 'openai-codex') == 'none'
     for damaged in (None, 'x', {'openai': 'x'}, {'openai': []}, {'openai': probes((0, 'plan')) + [['x', 'plan']]},
+                    {'openai': probes((0, 'plan')) + [['x', 'key']]},  # ruling T5-M1 read side: whole history void
                     {'openai': probes((0, 'plan')) + [[BRACKET_AT.isoformat(), 'maybe']]}):
-        assert cost.latest_kind(damaged, 'openai') == 'none', damaged
+        assert plans.latest_kind(damaged, 'openai') == 'none', damaged
 
 
 def test_cost_hold_min_pinned():
-    """R2: the hold outlasts two billing probe timeouts; the stdlib parser keeps its own copies of the verb's values."""
-    assert cost.HOLD_MIN_S == 2 * sessions_pi_billing.BILLING_PROBE_SECONDS
+    """Spec D5, F-I2: the hold = 2 heartbeats (board.ts BILLING_HEARTBEAT_MS, its run timer's spacing) and outlasts two
+    billing probe timeouts (R2); the stdlib parser keeps its own copies of the verb's values."""
+    board = (CORE_PATH.parent / 'pi' / 'sinter-session' / 'board.ts').read_text(encoding='utf-8')
+    assert f'export const BILLING_HEARTBEAT_MS = {cost.BILLING_HEARTBEAT_S * 1000:_};' in board
+    assert cost.HOLD_MIN_S == 2 * cost.BILLING_HEARTBEAT_S >= 2 * sessions_pi_billing.BILLING_PROBE_SECONDS
     assert cost.BILLING_KINDS == sessions_pi_billing.KINDS
 
 

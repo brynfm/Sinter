@@ -19,6 +19,7 @@ ROLE_POWERS = {'coordinator': ('push', 'grant', 'queue', 'land', 'publish')}  # 
 POWER_REFUSED = ('{role} is held by {member} ({harness}) since {time}. You may read and discuss only (role show {role}). '
                  'Ask the user if you think you should hold it.')
 FENCE_ENV = 'SINTER_ROLE_FENCE'  # a Codex holder's token by env (spec D2); never printed
+TOKEN_LINE = f'Set {FENCE_ENV} in the shell before starting codex; never paste it into a chat.'  # one source
 ROLE_FENCE_DB_SECONDS = 5  # a writer's lock waited for, per read
 HOT_JOURNAL_LINE = 'The role store has an unfinished write: run any sessions.py command, then push again.'
 UNREADABLE_LINE = 'Push refused: cannot read role holder.'
@@ -46,6 +47,18 @@ def _harness(conn: sqlite3.Connection, role: str, member: str) -> str | None:
     return found[0] if found is not None else None
 
 
+def _session_rows(caller: identity.Caller) -> set[str]:
+    return {str(row) for row in caller.session_rows} if caller.how in ('env', 'bridge') else set()
+
+
+def holder_proof(caller: identity.Caller, fence: str | None, holder: str | None, stored: str | None) -> bool:
+    """The one holder proof (power rule and release): the caller's own session row is the seat's holder, or `fence`
+    hashes to the seat's stored token hash. A display form, a former token or no seat proves nothing."""
+    if holder is not None and holder in _session_rows(caller):
+        return True
+    return bool(fence and stored and secrets.compare_digest(fence_hash(fence), stored))
+
+
 def fence_rule(power: str, caller: identity.Caller, fence: str | None, conn: sqlite3.Connection,
                owner: Callable[[], bool]) -> str | None:
     """The power rule (spec D7), every power: None = allowed, else the refusal line. Plain sqlite3 errors (the
@@ -56,11 +69,9 @@ def fence_rule(power: str, caller: identity.Caller, fence: str | None, conn: sql
     if seat is None:
         return None
     holder, since, stored = seat
-    rows = {str(row) for row in caller.session_rows} if caller.how in ('env', 'bridge') else set()
-    if holder is not None and holder in rows:
+    if holder_proof(caller, fence, holder, stored):
         return None
-    if fence and stored and secrets.compare_digest(fence_hash(fence), stored):
-        return None
+    rows = _session_rows(caller)
     if power == 'land' and rows and not any(_harness(conn, role, row) is not None for row in rows):
         return None
     if owner():

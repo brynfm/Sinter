@@ -1,7 +1,7 @@
 # testing: run what a change can affect; reuse a passed run on identical content
 
-Two tiers: while working, only the tests a change can affect; the whole suite at key gates (before calling a larger
-piece finished, a release, the user asks). A test checks one behaviour at the least cost: an injected clock, a small
+Two tiers: when a job is finished, once, the tests a change can affect (none while building; after a failure only
+what failed); the whole suite at key moments (a release, going to production, the user asks). A test checks one behaviour at the least cost: an injected clock, a small
 input; whole-system tests (a real server, a full app) belong to the full tier only.
 
 ## In chat
@@ -27,7 +27,7 @@ No repository or test runner here: choose tests by reading the change.
 - `python <skill folder>/testing.py run --one TARGET TEST`: one named test through the target's `one` command; unrecorded.
 - `python <skill folder>/testing.py run --plan`: what would run, what is reused, the expected time; runs nothing. Use
   it before a long run.
-- `python <skill folder>/testing.py run --full`: every target (a pass on identical code is reused), at key gates only.
+- `python <skill folder>/testing.py run --full`: every target (a pass on identical code is reused), at key moments only.
 - `python <skill folder>/testing.py check-map`: every file's category; exit 1 while any path matches no target,
   `full_on` or `no_tests`.
 - `python <skill folder>/testing.py status`: last runs, times, slowest tests, flags.

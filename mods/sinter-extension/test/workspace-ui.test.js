@@ -8,13 +8,15 @@ const vm = require('node:vm')
 const read = file => fs.readFileSync(path.join(__dirname, '../resources/workspace', file), 'utf8')
 const html = read('index.html')
 const source = read('client.js')
+const rolesSource = read('roles.js')
 
 test('workspace loads only local host assets with the host nonce', () => {
   assert.match(html, /default-src 'none'; style-src \{\{cspSource\}\}; script-src 'nonce-\{\{nonce\}\}'/)
   assert.match(html, /<script nonce="{{nonce}}" src="{{scriptUri}}" defer><\/script>/)
   assert.match(html, /<link rel="stylesheet" href="{{styleUri}}">/)
   assert(!/<(?:iframe|form|a|style)\b|\son\w+=|\sstyle=/.test(html))
-  assert(!/innerHTML|outerHTML|insertAdjacentHTML|\.href\b|\.src\b|eval\(/.test(source))
+  assert.match(html, /<script nonce="{{nonce}}" src="{{rolesUri}}" defer><\/script>/)
+  for (const text of [source, rolesSource]) assert(!/innerHTML|outerHTML|insertAdjacentHTML|\.href\b|\.src\b|eval\(/.test(text))
 })
 
 test('the header shows the work; tools sit in one foot row; terminal options explain themselves', () => {
@@ -36,7 +38,8 @@ test('the header shows the work; tools sit in one foot row; terminal options exp
 // A small DOM surface for the host contract. No terminal or VS Code activation.
 function client(SinterProjectArt) {
   let now = Date.parse('2026-12-10T14:30:30Z')
-  let tick
+  const intervals = new Map(), listeners = []
+  let timer = 0
   class Node {
     children = []
     value = ''
@@ -58,17 +61,23 @@ function client(SinterProjectArt) {
   get('art-tools').hidden = html.includes('id="art-tools" hidden')
   const messages = []
   let receive
-  vm.runInNewContext(source, {
+  const document = { documentElement: get('root'), getElementById: get, createElementNS: () => new Node(), visibilityState: 'visible',
+    createElement: tag => Object.assign(new Node(), { tagName: tag }),
+    addEventListener(type, handler) { if (type === 'visibilitychange') listeners.push(handler) } }
+  const sandbox = vm.createContext({
     SinterProjectArt, setTimeout() { return 1 }, clearTimeout() {},
     Date: class extends Date { static now() { return now } },
-    setInterval(fn) { tick = fn },
+    setInterval(fn) { intervals.set(++timer, fn); return timer }, clearInterval(id) { intervals.delete(id) },
     acquireVsCodeApi: () => ({ postMessage: m => messages.push(structuredClone(m)) }),
     window: { addEventListener(type, handler) { if (type === 'message') receive = handler } },
-    document: { documentElement: get('root'), getElementById: get, createElementNS: () => new Node(),
-      createElement: tag => Object.assign(new Node(), { tagName: tag }), addEventListener() {} },
+    document,
     matchMedia: () => ({ matches: false }),
   })
-  return { get, messages, send: data => receive({ data }), advance(minutes) { now += minutes * 60000; tick() } }
+  vm.runInContext(rolesSource, sandbox)
+  vm.runInContext(source, sandbox)
+  return { get, messages, send: data => receive({ data }), timers: () => intervals.size,
+    advance(minutes) { now += minutes * 60000; for (const run of [...intervals.values()]) run() },
+    hide(hidden) { document.visibilityState = hidden ? 'hidden' : 'visible'; for (const run of listeners) run() } }
 }
 
 test('the project mark stays through light updates, accepts a thumbnail, and clears when detached', async () => {
@@ -269,122 +278,8 @@ test('role context and job links use the exact saved row, independent of the ope
   assert.deepEqual(messages[1], { kind: 'focus', revision: 2, id: 7 })
 })
 
-function controlled(policy = 'suggest') {
-  const state = saved()
-  const row = state.status.board.sessions[0].key
-  const session = (key, label) => ({ kind: 'session', key, label })
-  const binding = {
-    policy, canChangePolicy: true, canHandoff: true,
-    active: session('vaaaaaaaaaaaa', 'Pi · Map'),
-    alternatives: [
-      { ...session('vbbbbbbbbbbbb', 'Codex · Type'), approved: true, reason: 'Has the label layout.' },
-      { ...session('vcccccccccccc', 'Claude Code · Print'), approved: false, reason: 'Has the print draft.' },
-    ],
-  }
-  if (policy === 'suggest') binding.suggested = binding.alternatives[0].key
-  state.roleControls = { version: 1, byRow: { [row]: binding } }
-  return { state, binding, row }
-}
-
 const tree = node => [node, ...node.children.flatMap(tree)]
 const content = node => tree(node).map(n => n.textContent).filter(Boolean).join(' ')
-const actions = get => tree(get('detail')).filter(n => n.className === 'role-action')
-
-test('only the bound saved row gets controls, without inferring a session from its name or source', () => {
-  const { get, send, messages } = client()
-  const { state } = controlled()
-  send(saved())
-  assert.match(content(get('detail')), /Role control unavailable/)
-  assert.equal(actions(get).length, 0)
-  send({ ...state, revision: 2 })
-  assert.match(content(get('detail')), /Active session Pi · Map/)
-  assert.match(content(get('detail')), /Suggested.*Codex · Type.*Has the label layout/)
-  assert.doesNotMatch(content(get('detail')), /va{12}|vb{12}/)
-  const old = actions(get)
-  assert.equal(old.length, 4)
-  get('results').children[1].onclick()
-  assert.doesNotMatch(content(get('detail')), /Active session|Suggested/)
-  old.forEach(b => b.onclick())
-  send({ ...state, revision: 3, status: { ...state.status, live: true } })
-  get('sessions').onclick()
-  assert.doesNotMatch(content(get('detail')), /Role control|Active session/)
-  assert.deepEqual(messages, [{ kind: 'ready' }])
-})
-
-test('handoff and policy requests are revision-bound review intents, never optimistic changes', () => {
-  for (const policy of ['manual', 'suggest']) {
-    const { get, send, messages } = client()
-    const { state, binding, row } = controlled(policy)
-    send(state)
-    const old = actions(get)
-    send({ ...state, revision: 2 })
-    old.forEach(b => b.onclick())
-    const handoff = actions(get).find(b => b.textContent === 'Review handoff')
-    handoff.onclick()
-    handoff.onclick()
-    assert.deepEqual(messages.slice(1), [{ kind: 'roleHandoff', version: 1, revision: 2, row, target: binding.alternatives[0].key }])
-    assert.match(content(get('detail')), /Active session Pi · Map/)
-    send({ ...state, revision: 3 })
-    actions(get).find(b => b.textContent === 'Review Automatic').onclick()
-    assert.deepEqual(messages.at(-1), { kind: 'rolePolicy', version: 1, revision: 3, row, policy: 'automatic' })
-    assert.equal(messages.length, 3)
-  }
-})
-
-test('automatic shows the approved set and waits for writer handoff, with no automatic client action', () => {
-  const { get, send, messages } = client()
-  const { state, binding } = controlled('automatic')
-  send(state)
-  assert.match(content(get('detail')), /approved.*writer hands off/)
-  assert.match(content(get('detail')), /Approved.*Codex · Type.*Outside list.*Claude Code · Print/)
-  assert.deepEqual(actions(get).map(b => b.textContent), ['Review Manual', 'Review Suggest'])
-  binding.canChangePolicy = false
-  send({ ...state, revision: 2 })
-  assert.equal(actions(get).length, 0)
-  assert.deepEqual(messages, [{ kind: 'ready' }])
-})
-
-test('invalid role controls, helpers and ambiguous alternatives fall back to a plain saved record', () => {
-  for (const mutate of [
-    (b, s) => { s.roleControls.version = 2 },
-    b => { b.policy = 'other' }, b => { b.active = null },
-    b => { b.active.kind = 'helper' }, b => { b.alternatives[0].kind = 'helper' },
-    b => { b.alternatives[0].key = b.active.key }, b => { b.suggested = b.active.key },
-    b => { b.alternatives[1].label = b.active.label.toUpperCase() },
-    b => { b.active.key = 'bad key' }, b => { b.canHandoff = 'yes' },
-    b => { b.alternatives[1].approved = 1 }, b => { b.alternatives = null },
-  ]) {
-    const { get, send } = client()
-    const { state, binding } = controlled()
-    mutate(binding, state)
-    send(state)
-    assert.match(content(get('detail')), /Role control unavailable/)
-    assert.equal(actions(get).length, 0)
-  }
-})
-
-test('no approved list or review capability means no corresponding action', () => {
-  const { get, send } = client()
-  const { state, binding } = controlled('manual')
-  binding.canHandoff = false
-  binding.alternatives[0].approved = false
-  send(state)
-  assert.deepEqual(actions(get).map(b => b.textContent), ['Review Suggest'])
-})
-
-test('removing the binding or its automatic list revokes existing controls', () => {
-  const { get, send, messages } = client()
-  const { state, binding } = controlled('automatic')
-  send(state)
-  const old = actions(get)
-  binding.alternatives[0].approved = false
-  send({ ...state, revision: 2 })
-  assert.match(content(get('detail')), /Role control unavailable/)
-  send({ ...saved(), revision: 3 })
-  old.forEach(b => b.onclick())
-  assert.equal(actions(get).length, 0)
-  assert.deepEqual(messages, [{ kind: 'ready' }])
-})
 
 test('live rows are labelled at read time and fallback never presents a saved publication as live', () => {
   const { get, send, messages } = client()
@@ -590,4 +485,55 @@ test('a request names the asking chat, opens it through the host and offers no w
   const before = messages.length
   stale.onclick()
   assert.equal(messages.length, before)
+})
+
+test('the Roles section lists every role as text; Copy command and Copy prompt post only the role, member and action', () => {
+  const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, '../../coordinator/tests/fixtures/roles-board.json'), 'utf8'))
+  const { get, send, messages } = client()
+  const state = saved(), at = '2026-12-10T14:00:00Z'
+  send({ ...state, roles: { at, roles: fixture.board.roles, prompts: ['tester'] } })
+  const box = get('roles-view'), text = content(box)
+  assert.match(text, /^Roles as of 30 min ago /)
+  for (const line of ['planner vacant', 'writer ghost-1, since 2026-12-14 11:00 UTC, held', 'builder reserved for x',
+    'Continue in weapons\n$(x) (Claude Code)']) assert(text.includes(line), line)
+  const buttons = tree(box).filter(n => n.tagName === 'button')
+  const named = label => buttons.filter(b => b.textContent === label)
+  assert.deepEqual([named('Copy command').length, named('Copy prompt').length, buttons.length], [11, 2, 13])
+  assert(text.includes('x (Antigravity) this harness cannot hold a role yet'), text)
+  buttons[0].onclick()
+  assert.deepEqual(messages.at(-1), { kind: 'continueRole', role: 'builder', member: '1', action: 'command', revision: 1 })
+  named('Copy prompt')[1].onclick()
+  assert.deepEqual(messages.at(-1), { kind: 'continueRole', role: 'tester', member: '4', action: 'prompt', revision: 1 })
+  assert(!tree(box).some(n => 'innerHTML' in n))
+  const blocked = '# no lines: the sessions script path holds characters a pasted command cannot carry'
+  send({ ...state, revision: 2, roles: { at, roles: fixture.board.roles, prompts: ['tester'], blocked } })
+  const off = tree(get('roles-view')).filter(n => n.tagName === 'button')
+  assert(off.filter(b => b.textContent === 'Copy command').every(b => b.disabled && b.title === blocked))
+  assert(off.filter(b => b.textContent === 'Copy prompt').every(b => !b.disabled))
+  const count = messages.length
+  off[0].onclick()
+  assert.equal(messages.length, count)
+  assert(content(get('roles-view')).endsWith(blocked))
+  send({ ...state, revision: 3 })
+  assert.equal(content(get('roles-view')), 'No roles to show. Publish the board to list them (sessions.py board --publish).')
+})
+
+test('the Roles age ticks each minute only while the panel is visible', () => {
+  const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, '../../coordinator/tests/fixtures/roles-board.json'), 'utf8'))
+  const { get, send, advance, hide, timers } = client()
+  const before = timers(), age = () => content(get('roles-view')).match(/as of \d+ min ago/)[0]
+  send({ ...saved(), roles: { at: '2026-12-10T14:00:00Z', roles: fixture.board.roles } })
+  assert.equal(age(), 'as of 30 min ago')
+  assert.equal(timers(), before + 1)
+  advance(2)
+  assert.equal(age(), 'as of 32 min ago')
+  hide(true)
+  assert.equal(timers(), before)
+  advance(5)
+  assert.equal(age(), 'as of 32 min ago')
+  hide(false)
+  assert.equal(age(), 'as of 37 min ago')
+  assert.equal(timers(), before + 1)
+  send({ ...saved(), revision: 2 })
+  assert.equal(timers(), before)
 })

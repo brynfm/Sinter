@@ -48,7 +48,7 @@
   "settings": {
     "enabledPlugins": {
       "guard@sinter-mods": true,
-      "screen-share@sinter-mods": true,
+      "screen-share@sinter-mods": false,
       "coordinator@sinter-mods": true,
       "playwright@claude-plugins-official": false,
       "superpowers@claude-plugins-official": false,

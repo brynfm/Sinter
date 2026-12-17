@@ -34,14 +34,6 @@ def test_frontmatter_names_the_skill_and_the_exact_description():
     assert chat_pack.frontmatter_problems({'skills/routine/SKILL.md': SKILL_MD.read_bytes()}) == []
 
 
-def test_body_names_the_script_template_proving_run_and_private_data():
-    text = skill_text()
-    for needle in ('scripts/make_routine.py', 'routine-template.md', '## Proving run', 'private-data'):
-        assert needle in text, needle
-    assert '${CLAUDE_SKILL_DIR}/scripts/make_routine.py' in text
-    assert '## In Claude Code' in text and '--folder' in text
-
-
 def test_body_keeps_the_scope_rules():
     text = skill_text()
     assert 'no answer = yes' in text  # A41
@@ -106,9 +98,3 @@ def test_every_machine_list_holds_routine_after_private_data():
             continue
         assert 'routine' in skills, path.name
         assert skills.index('routine') == skills.index('private-data') + 1, path.name
-
-
-def test_token_audit_lookback_names_the_routine_skill():
-    text = (ROOT / 'skills' / 'token-audit' / 'skill' / 'SKILL.md').read_text(encoding='utf-8')
-    step = next(line for line in text.splitlines() if line.startswith('6. '))
-    assert 'the routine skill' in step

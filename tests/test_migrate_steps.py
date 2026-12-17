@@ -215,6 +215,35 @@ def test_record_translated_ids_only_where_moved(tmp_path):
     assert {parent: (parent / OLD_STATE / INSTALLED_FILE).read_bytes() for parent in old_bytes} == old_bytes
 
 
+def test_record_plugin_ids_follow_the_moved_plugins_values_kept():
+    # A mod shipped off after migrate (screen-share parked) found no record for <mod>@<new> and read as a machine edit.
+    old, new = f'screen-share@{OLD_MARKETPLACE}', f'screen-share@{NEW_MARKETPLACE}'
+    kept, moved_then_taken = f'guard@{OLD_MARKETPLACE}', f'coordinator@{NEW_MARKETPLACE}'
+
+    def entry(path, value):
+        return {'path': path, 'hook': False, 'value': value}
+
+    settings = {f'enabledPlugins.{old}': entry(['enabledPlugins', old], True),
+                f'pluginConfigs.{old}.options': entry(['pluginConfigs', old, 'options'], {'a': 1}),
+                f'enabledPlugins.{kept}': entry(['enabledPlugins', kept], True),
+                f'enabledPlugins.coordinator@{OLD_MARKETPLACE}': entry(['enabledPlugins', f'coordinator@{OLD_MARKETPLACE}'], True),
+                f'enabledPlugins.{moved_then_taken}': entry(['enabledPlugins', moved_then_taken], False),
+                'env.X': entry(['env', 'X'], '1')}
+    assert migrate.translate_record_plugins(settings, ['screen-share', 'coordinator']) == {
+        f'enabledPlugins.{new}': entry(['enabledPlugins', new], True),  # the recorded value: an edit stays an edit
+        f'pluginConfigs.{new}.options': entry(['pluginConfigs', new, 'options'], {'a': 1}),
+        f'enabledPlugins.{kept}': entry(['enabledPlugins', kept], True),  # not moved by the plugin step
+        f'enabledPlugins.{moved_then_taken}': entry(['enabledPlugins', moved_then_taken], False),  # new id wins
+        'env.X': entry(['env', 'X'], '1')}
+    live = {'enabledPlugins': {old: True, kept: False}, 'env': {'X': '1'}}
+    assert migrate.move_plugin_keys(live, ['screen-share']) == {'enabledPlugins': {new: True, kept: False},
+                                                                'env': {'X': '1'}}
+    # as the CLI leaves it: installed, then disabled unless the old value was true (absent or not a bool -> false)
+    odd = {'enabledPlugins': {old: 'yes', kept: False}}
+    assert migrate.move_plugin_keys(odd, ['screen-share', 'coordinator']) == {
+        'enabledPlugins': {new: False, kept: False, f'coordinator@{NEW_MARKETPLACE}': False}}
+
+
 def test_settings_env_and_allow_renamed_values_kept(tmp_path):
     built, checkout = _home(tmp_path, accounts=('work',))
     path = built.claude / 'settings.json'

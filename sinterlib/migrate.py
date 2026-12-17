@@ -9,7 +9,7 @@ import hashlib
 import json
 import os
 import shutil
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,8 +24,9 @@ from sinterlib.migrate_store import (
     COPY_SKIPPED, INSTALLED_FILE, CreatedList, NewDirs, Record, SavedSet, bulk_in, copy_state, not_copied_in, save_copies,
     verb_restored, write_atomic, write_end)
 from sinterlib.old_names import (
-    NEW_AG_PLUGIN, NEW_BEFORE_FIELD, NEW_ENV_PREFIX, NEW_HANDOFF_ALLOW, NEW_INSTALLER, NEW_RECORD_KEY, NEW_STATE,
-    OLD_AG_PLUGIN, OLD_BEFORE_FIELD, OLD_ENV_PREFIX, OLD_HANDOFF_ALLOW, OLD_RECORD_KEY, OLD_STATE)
+    NEW_AG_PLUGIN, NEW_BEFORE_FIELD, NEW_ENV_PREFIX, NEW_HANDOFF_ALLOW, NEW_INSTALLER, NEW_MARKETPLACE, NEW_RECORD_KEY,
+    NEW_STATE, OLD_AG_PLUGIN, OLD_BEFORE_FIELD, OLD_ENV_PREFIX, OLD_HANDOFF_ALLOW, OLD_MARKETPLACE, OLD_RECORD_KEY,
+    OLD_STATE)
 
 PENDING_FILE = 'pending.json'  # stamp folder: {"harnesses": [...]}, install pending per recorded harness (T13 reads
 # and clears it); outside every state folder, so never hashed
@@ -162,6 +163,50 @@ def translate_record_settings(settings: dict, names: Mapping[str, str], swapped:
     return translated
 
 
+PLUGIN_SECTIONS = ('enabledPlugins', 'pluginConfigs')  # settings keyed `<plugin>@<marketplace>` that M4.5 moves
+
+
+def _moved_plugin_ids(plugins: Iterable[str]) -> dict[str, str]:
+    return {f'{plugin}@{OLD_MARKETPLACE}': f'{plugin}@{NEW_MARKETPLACE}' for plugin in plugins}
+
+
+def move_plugin_keys(settings: dict, plugins: Iterable[str]) -> dict:
+    """Live settings as M4.5 leaves them: each moved plugin's `<section>.<p>@<old>` key under `<p>@<new>` (a new key
+    already there wins); `enabledPlugins` as the CLI writes it: true only when the old value was true, every moved
+    plugin present. The plan's view of what install will read after migrate."""
+    moved = _moved_plugin_ids(plugins)
+    renamed = dict(settings)
+    for section in PLUGIN_SECTIONS:
+        block = settings.get(section)
+        if not moved or not (isinstance(block, dict) or section == 'enabledPlugins'):
+            continue
+        block = block if isinstance(block, dict) else {}
+        if section == 'enabledPlugins':  # run_plugin_step: install, then disable unless the old value was true
+            block = {**block, **{old: block.get(old) is True for old in moved}}
+        if moved.keys() & block.keys():
+            renamed[section] = _rename_keys(block, moved)
+    return renamed
+
+
+def translate_record_plugins(settings: dict, plugins: Iterable[str]) -> dict:
+    """Record ids follow M4.5's moved plugins: `<section>.<p>@<old>[...]` -> `<section>.<p>@<new>[...]` with its path,
+    the recorded value kept (an edit stays an edit, as M4.4); a new id already recorded wins. Without it the new id
+    has no record, and the first mod shipped off reads as a machine edit and install refuses."""
+    moved = _moved_plugin_ids(plugins)
+    paths: dict[str, list] = {}
+    for item, entry in settings.items():
+        path = entry.get('path') if isinstance(entry, dict) else None
+        if (isinstance(path, list) and len(path) >= 2 and path[0] in PLUGIN_SECTIONS and path[1] in moved
+                and item == '.'.join(map(str, path))):
+            paths[item] = [path[0], moved[path[1]], *path[2:]]
+    translated = _rename_keys(settings, {item: '.'.join(map(str, path)) for item, path in paths.items()})
+    for item, path in paths.items():
+        new = '.'.join(map(str, path))
+        if translated.get(new) is settings[item]:  # moved here, not a new id already recorded
+            translated[new] = {**settings[item], 'path': path}
+    return translated
+
+
 def step_settings(run: Run) -> list[str]:
     """Each Claude config folder's settings.json and settings.local.json (saved at M3), then its new record's
     settings ids for what settings.json moved."""
@@ -195,6 +240,13 @@ def step_plugins(run: Run) -> list[str]:
                                                 env=run.env)
         if lines:
             return lines
+        moved = migrate_plugins.moved_plugins(claude, run.saved)
+        record = claude / NEW_STATE / INSTALLED_FILE
+        data = _read_object(record) if moved and record.is_file() else None
+        if data is not None and isinstance(data.get('settings'), dict):
+            translated = translate_record_plugins(data['settings'], moved)
+            if translated != data['settings']:
+                _write_object(record, {**data, 'settings': translated})
     return []
 
 

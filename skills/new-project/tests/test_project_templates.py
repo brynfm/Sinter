@@ -120,7 +120,7 @@ def test_every_template_is_a_single_verifiable_handoff(fixture, template):
     plan = request(*args)
     assert plan['action'] == 'plan' and not list(fixture.iterdir())
     assert 'one Coordinator' in plan['brief'] and 'one active session per role' in plan['brief']
-    assert 'Only the Coordinator starts' in plan['brief'] and 'No automatic starts' in plan['brief']
+    assert 'The Coordinator starts; a building session joins once the brief is agreed' in plan['brief'] and 'No automatic starts' in plan['brief']
     assert 'An empty folder needs no audit' in plan['brief']
     for row in plan['review']:
         line = row['role'] + ' — ' + row['when']

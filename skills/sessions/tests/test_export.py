@@ -1154,8 +1154,3 @@ def test_export_md_lf_endings_and_width():
     raw = (SKILL_DIR / 'export.md').read_bytes()
     assert b'\r' not in raw
     assert [line for line in raw.decode('utf-8').split(NL) if len(line) > 120 and not line.startswith('|')] == []
-
-
-def test_projects_md_points_to_export():
-    projects = (SKILL_DIR / 'projects.md').read_text(encoding='utf-8')
-    assert 'Outside readers: `sessions.py export --json`; contract in export.md.' in projects

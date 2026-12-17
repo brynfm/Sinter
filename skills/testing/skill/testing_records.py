@@ -13,9 +13,10 @@ import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 
 from testing_due import due_line
+from testing_slots import OVERLAP_FACTOR
 
 if TYPE_CHECKING:
     from testing import Config
@@ -142,13 +143,14 @@ def _by_time(records: Sequence[Mapping[str, Any]]) -> list[tuple[datetime, Mappi
 
 def _slower_at(passed: Sequence[tuple[datetime, Mapping[str, Any]]], index: int) -> tuple[float, float] | None:
     """(seconds, median) when passed[index] was SLOWER: its test seconds (JUnit sum, else wall) > 1.5 x the median
-    of the last 10 earlier passed runs measured the same way, at least 5 of them."""
+    of the last 10 earlier passed runs measured the same way, at least 5 of them; a beside line against beside lines
+    only, a plain one against plain ones."""
     run = passed[index][1]
     key = 'test_seconds' if _number(run.get('test_seconds')) is not None else 'seconds'
     value = _number(run.get(key))
     earlier: list[float] = []
     for back in range(index - 1, -1, -1):  # newest first, stop at 10: a long record stays cheap
-        if (seconds := _number(passed[back][1].get(key))) is not None:
+        if _beside(passed[back][1]) is _beside(run) and (seconds := _number(passed[back][1].get(key))) is not None:
             earlier.append(seconds)
             if len(earlier) == SLOWER_HISTORY:
                 break
@@ -158,13 +160,19 @@ def _slower_at(passed: Sequence[tuple[datetime, Mapping[str, Any]]], index: int)
     return (value, median) if value > SLOWER_RATIO * median and value - median >= SLOWER_FLOOR_SECONDS else None
 
 
+def _files_text(last: Mapping[str, Any]) -> str:
+    """A narrowed last run says so: its PASS covers those test files, not the whole target."""
+    return f'{last["files"]} test files only, ' if isinstance(last.get('files'), int) else ''
+
+
 def _line_facts(record: Mapping[str, Any]) -> dict[str, Any]:
     """head, exit and who of a run line, for status.json: the rule quotes record lines by who. sizeFlags (the run's
     touched files past a line limit) and reason (`all skipped`: nothing proven) only when the line has them: a
     reviewer reads them here."""
     head, code, who, sizes = record.get('head'), record.get('exit'), record.get('who'), record.get('sizeFlags')
-    reason = record.get('reason')
-    return {'head': head if isinstance(head, str) else None,
+    reason, files = record.get('reason'), record.get('files')
+    return {**({'files': len(files)} if isinstance(files, list) else {}),  # a narrowed run: these test files only
+            'head': head if isinstance(head, str) else None,
             'exit': code if isinstance(code, int) and not isinstance(code, bool) else None,
             'who': {key: value if isinstance(value, str) else None for key, value in who.items()}
             if isinstance(who, dict) else None,
@@ -175,16 +183,60 @@ def _line_facts(record: Mapping[str, Any]) -> dict[str, Any]:
 def _full_by_head(full_runs: Sequence[tuple[datetime, Mapping[str, Any]]]) -> dict[str, Any]:
     """Each head's last full line (time order): push-main and install ask it whether their sha passed the full tier.
     full_id None: the content changed while the tests ran (or had no id), so the line proves no head. covered: the
-    targets its covers_ids proves (all-skipped ones are left out of it); 0 proves nothing."""
+    targets its covers_ids proves (all-skipped ones are left out of it); 0 proves nothing. committed_tree: the tested
+    content was the head's committed tree (absent: false). A clean pass already proved its head: a later line off a
+    clean tree replaces it only when it failed on the pass's content or on unknown content (full_id None)."""
     by_head: dict[str, Any] = {}
     for moment, record in full_runs:
         facts, fid, covers = _line_facts(record), record.get('full_id'), record.get('covers_ids')
-        if facts['head'] is not None:
-            by_head[facts['head']] = {'time': stamp(moment), 'passed': record.get('passed') is True,
-                                      'exit': facts['exit'], 'full_id': fid if isinstance(fid, str) else None,
-                                      'covered': len(covers) if isinstance(covers, dict) else 0,
-                                      **({'reason': facts['reason']} if 'reason' in facts else {})}
+        if facts['head'] is None:
+            continue
+        entry = {'time': stamp(moment), 'passed': record.get('passed') is True, 'exit': facts['exit'],
+                 'full_id': fid if isinstance(fid, str) else None,
+                 'covered': len(covers) if isinstance(covers, dict) else 0,
+                 'committed_tree': record.get('committed_tree') is True,
+                 **({'reason': facts['reason']} if 'reason' in facts else {})}
+        kept = by_head.get(facts['head'])
+        if kept is not None and kept['passed'] and kept['committed_tree'] and not entry['committed_tree'] \
+                and (entry['passed'] or entry['full_id'] not in (None, kept['full_id'])):
+            continue
+        by_head[facts['head']] = entry
     return by_head
+
+
+def proven_heads(records: Sequence[Mapping[str, Any]]) -> frozenset[str]:
+    """Heads whose full_by_head entry is already a covering pass on their committed tree: a whole-tier reuse there
+    has nothing to add."""
+    full_runs = [(moment, record) for moment, record in _by_time(records) if record.get('kind') == 'run'
+                 and record.get('target') == 'full' and _number(record.get('seconds')) is not None]
+    return frozenset(head for head, entry in _full_by_head(full_runs).items() if entry['passed']
+                     and entry['committed_tree'] and entry['covered'] > 0 and entry.get('reason') != 'all skipped')
+
+
+def committed_tree(git: Callable[..., str | None], root: Path, tested_id: str | None,
+                   hidden: Callable[[Path], Mapping[str, bool] | None],
+                   content_id: Callable[[Mapping[str, str]], str]) -> tuple[str | None, bool]:
+    """HEAD now, and whether the run tested its committed tree (a full line's committed_tree; tested_id None: no full
+    line, nothing read). True when the tested full id equals the id of HEAD's tree alone, so no counted path differed
+    (a tracked edit or deletion, an untracked file the id counts; ignored and no_tests-only paths are not in the id),
+    and no file the id takes from HEAD is missing from the disk: a skip-worktree path absent (sparse checkout) or a
+    submodule with no checkout. Unknown: False."""
+    found = git(root, 'rev-parse', '-q', '--verify', 'HEAD^{commit}')
+    text = found.rstrip('\r\n') if found is not None else ''
+    head = text if text and '\n' not in text else None
+    if head is None or not isinstance(tested_id, str):
+        return head, False
+    listing, skipped = git(root, 'ls-tree', '-r', '-z', '--full-tree', head), hidden(root)
+    if listing is None or skipped is None \
+            or any(skip and not os.path.lexists(os.path.join(root, path)) for path, skip in skipped.items()):
+        return head, False
+    tree: dict[str, str] = {}
+    for meta, _, path in (item.partition('\t') for item in listing.split('\0') if item):
+        _mode, kind, object_id = meta.split(' ', 2)
+        if kind == 'commit' and not os.path.lexists(os.path.join(root, path, '.git')):
+            return head, False
+        tree[path] = object_id
+    return head, content_id(tree) == tested_id
 
 
 def _loaded(record: Mapping[str, Any]) -> bool:
@@ -195,6 +247,12 @@ def _loaded(record: Mapping[str, Any]) -> bool:
     overlap = record.get('overlap')
     return ((cpu is not None and cpu >= LOAD_CPU_PERCENT) or isinstance(record.get('workers'), dict)
             or (isinstance(overlap, list) and bool(overlap)))
+
+
+def _beside(record: Mapping[str, Any]) -> bool:
+    """The unit ran beside own units (a lanes run): still judged, against its own kind and a stretched budget."""
+    beside = record.get('beside')
+    return isinstance(beside, list) and bool(beside)
 
 
 def _reuse_counts(record: Mapping[str, Any]) -> dict[str, Any]:
@@ -233,13 +291,17 @@ def _status_from(records: Sequence[Mapping[str, Any]], config: Config | None, ro
         own = [(moment, record) for moment, record in own if not _loaded(record)]
         if budget is None:
             return
+
+        def limit(record: Mapping[str, Any]) -> float:  # a beside line may take the overlap's stretch
+            return round(budget * OVERLAP_FACTOR, 3) if _beside(record) else budget
+
         for moment, record in own:
             seconds = _number(record['seconds']) or 0.0
-            if seconds > budget and unseen(moment):
+            if seconds > limit(record) and unseen(moment):
                 spikes.append({'target': name, 'flag': 'over budget', 'time': stamp(moment), 'seconds': seconds,
-                               'limit_seconds': budget, 'cpu_percent': _number(record.get('cpu_percent'))})
+                               'limit_seconds': limit(record), 'cpu_percent': _number(record.get('cpu_percent'))})
                 raised.append(moment)
-        if own and (_number(own[-1][1]['seconds']) or 0.0) > budget:
+        if own and (_number(own[-1][1]['seconds']) or 0.0) > limit(own[-1][1]):
             over.append(name)
 
     executed_full = [(moment, record) for moment, record in full_runs if record.get('whole_reuse') is not True]
@@ -256,13 +318,14 @@ def _status_from(records: Sequence[Mapping[str, Any]], config: Config | None, ro
     over_processes: list[str] = []
     more_processes: list[str] = []
     for name in names:
-        own = [(moment, record) for moment, record in runs if record['target'] == name]
-        passed = [(moment, record) for moment, record in own if record.get('passed') is True]
+        every = [(moment, record) for moment, record in runs if record['target'] == name]
+        own = [(moment, record) for moment, record in every if not record.get('files')]  # narrowed: part of it,
+        passed = [(moment, record) for moment, record in own if record.get('passed') is True]  # never a baseline
         calm = [(moment, record) for moment, record in passed if not _loaded(record)]
         budget = config.target(name).budget_seconds if config is not None else None
         last = None
-        if own:
-            moment, record = own[-1]
+        if every:
+            moment, record = every[-1]
             last = {'time': stamp(moment), 'seconds': _number(record['seconds']) or 0.0,
                     'passed': record.get('passed') is True, **_line_facts(record)}
         over_budget(name, own, budget)
@@ -406,13 +469,14 @@ def pass_time(record: Mapping[str, Any], name: str) -> Any:
 
 
 def _failed_since(config: Config, records: Sequence[Mapping[str, Any]], name: str, tid: str, since: Any) -> bool:
-    """A failed run of `name` on this very id and config after the pass at `since`: the pass is not trusted."""
+    """A failed run of `name` on this very id and config after the pass at `since`: the pass is not trusted. A tie
+    (one clock second: stamps have whole seconds, a line's time is its start) blocks: never reused on doubt."""
     start = parse_time(since)
     for record in records:
         if record.get('kind') == 'run' and record.get('target') == name and record.get('passed') is False \
                 and record.get('target_id') == tid and record.get('config') == config.hashes[name]:
             moment = parse_time(record.get('time'))
-            if moment is not None and start is not None and moment > start:
+            if moment is not None and start is not None and moment >= start:
                 return True
     return False
 
@@ -426,6 +490,8 @@ def target_reuse(config: Config, records: Sequence[Mapping[str, Any]], name: str
     command = list(config.target(name).command)
     for record in _young_passes(config, records, now):
         found = None
+        if record.get('files'):  # a narrowed run proved its files only, never the whole target
+            continue
         if record.get('target') == name and record.get('target_id') == tid \
                 and record.get('config') == config.hashes[name] and record.get('command') == command:
             found = record
@@ -577,7 +643,7 @@ def _status_lines(status: Mapping[str, Any]) -> list[str]:
         entry = entry if isinstance(entry, dict) else {}
         last = entry.get('last')
         text = f'last {last.get("time")} {"PASS" if last.get("passed") is True else "FAIL"} ' \
-               f'{_seconds_text(last.get("seconds"))}, {_by_text(last.get("who"))}, ' \
+               f'{_seconds_text(last.get("seconds"))}, {_files_text(last)}{_by_text(last.get("who"))}, ' \
                f'head {str(last.get("head") or "none")[:12]}' if isinstance(last, dict) else 'no run recorded'
         median, limit = _number(entry.get('median_seconds')), _number(entry.get('budget_seconds'))
         lines.append(f'  {name:<10} {text}' + (f'; median {_seconds_text(median)}' if median is not None else '')

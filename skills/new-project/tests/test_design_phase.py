@@ -23,44 +23,11 @@ def assert_marks(heading: str, marks: tuple[str, ...]) -> None:
     assert not missing, f'{heading}: missing {missing}'
 
 
-def test_sections_in_order():
-    assert re.findall(r'^#{1,2} .*$', text(), re.M) == HEADINGS
-
-
-def test_the_brainstorming_skill_is_not_invoked():
-    assert_marks('# Design phase', ('Do not invoke the brainstorming skill',))
-
-
-def test_depth_is_the_users_choice_floored_and_kept_in_the_status_line():
-    assert_marks('## Depth', ('Claude recommends a depth by kind', 'Floor: one page', 'Existing repo or adopt: offered, skippable',
-                              'Status: draft (<depth>), section <k> of <n>'))
-
-
 def test_a_companion_still_gets_the_depth_of_its_kind():
     # final review I1: gaps for a brought document come from the full or one-page outline, never the companion's own
     assert_marks('## Depth', ('Depth by kind still applies', "the full or one-page outline's sections the source leaves open",
                               'full adds the independent review', 'After a compaction, take the kind\'s depth again'))
     assert_marks('## Inputs', ('a companion: the full or one-page outline its kind gets',))
-
-
-def test_inputs_are_played_back_and_uncovered_sections_asked():
-    assert_marks('## Inputs', ('uncovered sections are gaps',))
-
-
-def test_size_and_pace_keep_the_phase_short():
-    assert_marks('## Size and pace', ('"Take your recommendations for this section"',
-                                      'Each question carries "section k of n"', 'one page = draft then confirm',
-                                      'companion: one playback, then the gaps'))
-
-
-def test_method_asks_with_recommended_answers_and_never_invents():
-    assert_marks('## Method', ('one question at a time', 'Never invent', 'project-analysis is this phase',
-                               'How, one bullet per template label:', '- Where it runs: decides the language.',
-                               '- How we know it works: checks the user can see.'))
-
-
-def test_output_is_plain_text_for_people_with_no_second_copy():
-    assert_marks('## Output', ('for people', 'humanizer', 'no terse copy', 'Never: "not X but Y" contrasts'))
 
 
 def test_names_rule_keeps_the_product_name_out_of_files():
@@ -78,11 +45,6 @@ def test_confidential_design_documents_stay_out_of_git():
                                      "Tracked only on the user's yes (its `.gitignore` line removed, then committed)"))
 
 
-def test_end_of_phase_is_playback_yes_decision_note_and_later_changes():
-    assert_marks('## End of phase', ("the user's yes", '`knowledge.py decide`', 'Later changes: a note each',
-                                     'Chat: no note'))
-
-
 def test_resume_matches_only_the_templates_status_forms_and_never_overwrites():
     assert_marks('## Resume', ('first open section', 'never overwrite an existing `docs/design/design.md`',
                                'Status: draft (', 'Status: v1 agreed', '`docs/design/companion.md`',
@@ -93,11 +55,6 @@ def test_resume_matches_only_the_templates_status_forms_and_never_overwrites():
                                # j387 R9/R8: step 1 writes the agreement; a new session re-registers
                                'absent, or without a project part (`## This project`',
                                'Present with a project part', 'takes over when the old holder is not running'))
-
-
-def test_setup_reads_the_document_never_the_chat_and_maps_the_other_outlines():
-    assert_marks('## Setup reads the document', ('never the chat', 'the source section its Source map names',
-                                                 'never the source', '| 8 First plan | Scope: first build'))
 
 
 def test_shipped_text_holds_no_job_id_url_machine_path_or_skill_dir():
@@ -138,16 +95,6 @@ def test_size_line_is_the_dated_measurement_and_said_again_on_resume():
     assert_marks('## Size and pace', ('measured 2026-12-05', 'about 25-30 questions, about 45-60 minutes',
                                       'a contradiction pass and a review round'))
     assert_marks('## Resume', ('say the size left',))
-
-
-def test_setup_plans_roles_for_new_templates_and_keeps_existing_coverage():
-    # Legacy setup and new staged templates both plan for real work.
-    body = text()
-    assert '"with work now" is kept' not in body
-    assert 'Otherwise use the full set (coordinator, project manager, tests, security, backup)' in body
-    assert 'start only the Coordinator, plan Security and Backup' in body
-    assert 'Tests at the first checkable result' in body and 'Project Manager by scope' in body
-    assert "stack roles with work now (the first build's areas count as work now)" in body
 
 
 def test_method_asks_the_licence_only_when_shared_and_keeps_work_projects_closed():

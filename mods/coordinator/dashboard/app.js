@@ -1,4 +1,4 @@
-// Generated from helpers.ts, header.ts, tokens.ts, pispend.ts, graph.ts, needs.ts, jobs.ts, sessions.ts, render.ts, app.ts by mods/build/build.mts: edit the .ts and rebuild.
+// Generated from helpers.ts, header.ts, tokens.ts, pispend.ts, graph.ts, needs.ts, jobs.ts, sessions.ts, roles.ts, render.ts, app.ts by mods/build/build.mts: edit the .ts and rebuild.
 (() => {
 'use strict'
 // Board page part: constants, the page's state, DOM and time helpers, what each session is.
@@ -1296,7 +1296,7 @@ const renderPiSpend = (board                          )       => {
     cell.className = warn ? 'warn' : ''
     out.push(h('dt', {}, row.provider), cell)
   }
-  const plans = board?.pi?.plan ?? []
+  const plans = Array.isArray(board?.pi?.plan) ? board.pi.plan : [] // a malformed plan never blanks the section
   for (const plan of plans) {
     out.push(h('dt.wide', { title: 'Estimated session use on this machine. Worker runs counted separately.',
       style: { overflowWrap: 'anywhere' } }, `ChatGPT plan (${plan.provider})`), piPlanDetails(plan))
@@ -1524,16 +1524,7 @@ const needsOf = (board       )         => {
       age: s.status ? since(s.status.ageMinutes, board) : null, asks: s.asks, waitingFor: s.waitingFor, unverified: s.unverified }
     out.push(...question(who, s.id, nameOf(s), s.space || null), ...asked(s, s.id, nameOf(s), s.space || null))
   }
-  // Work nobody picked up past twice its age (j42 T3): yours to chase, under the running session that holds it (a
-  // closed one's, as its asks, only on the text board).
-  for (const w of board.stuck ?? []) {
-    const s = board.sessions.find(x => x.id === w.session)
-    if (!w.needsYou || !(s || (co && co.id === w.session))) continue
-    const age = (Date.now() - ms(w.since)) / MIN
-    out.push({ id: s ? s.id : null, term: w.session, name: w.name,
-      space: s?.space || null, question: stuckQuestion(w), age: Number.isFinite(age) ? Math.max(0, age) : null, job: null,
-      stuck: `${w.kind}:${w.session}:${w.jobs.join(',')}` })
-  }
+  // Stuck work, overdue too, is the coordinator's to take back or drop, never listed here (j649).
   // j161: a closed session with ready work (openMe: sessions.py says so) is yours to open; never the coordinator's.
   for (const g of board.notRunning ?? [])
     if (g.openMe && !g.coordinator && !g.transcriptGone)
@@ -1561,11 +1552,9 @@ const openMeText = (g
   return lineMax === undefined || line.length <= lineMax ? line : `${line.slice(0, lineMax - 3)}...`
 }
 
-// Stuck work (j42 T3): its age mark on a line, its Needs you question, the item for a session's grant, handover or wait.
+// Stuck work (j42 T3): its age mark on a line, the item for a session's grant, handover or wait.
 const unpickedText = (w            )         => w.answered ? 'answered: run wait --done'
   : `${w.kind === 'wait' ? 'unanswered' : 'unpicked'} ${w.hours}h`
-const stuckQuestion = (w            )         => w.kind === 'cleared' ? `Cleared ${w.what}, nothing started: ${unpickedText(w)}.`
-  : w.kind === 'wait' ? `Waits on ${w.what}: ${unpickedText(w)}.` : `Handover j${w.jobs[0]} (${w.what}): ${unpickedText(w)}.`
 const stuckOf = (board       , session        , kind                    )               =>
   (board.stuck ?? []).filter(w => w.session === session && w.kind === kind)
 const stuckMark = (items              )                     => {
@@ -1580,7 +1569,7 @@ const askJobOf = (board       , a          , holder        )                => {
   return { handle: `j${a.job}`, stage: job ? job.stage : 'done' }
 }
 
-const needKey = (n      )         => n.raised ? `raised#${n.raised}` : n.stuck ? `stuck#${n.stuck}` : n.closed ? `closed#${n.closed}`
+const needKey = (n      )         => n.raised ? `raised#${n.raised}` : n.closed ? `closed#${n.closed}`
   : `${n.session || n.id || 'coordinator'}${n.askId !== undefined ? `#a${n.askId}` : n.now || n.waiting ? '#now' : ''}`
 
 // A command to run: in the side bar a button that types it, unrun, into its session's terminal (the extension checks
@@ -1663,11 +1652,11 @@ const needGroupToggled = (chosen                            , group           ) 
 const needChoicesKept = (chosen                            , groups             , board                          )                             =>
   !board ? chosen : Object.fromEntries(groups.filter(g => chosen[g.key] && needGroupOpen(g, chosen) === chosen[g.key].open).map(g => [g.key, chosen[g.key]]))
 
-// When it was asked (stuck work: how long it is stuck), or that it waits on you now.
-const needWhenText = (now                     , age               , stuck         )                =>
-  now ? 'waiting on you now' : age === null ? null : stuck ? `stuck ${span(age)}` : `asked ${span(age)} ago`
-const needWhen = (now                     , age               , stuck = false)                     => {
-  const text = needWhenText(now, age, stuck)
+// When it was asked, or that it waits on you now.
+const needWhenText = (now                     , age               )                =>
+  now ? 'waiting on you now' : age === null ? null : `asked ${span(age)} ago`
+const needWhen = (now                     , age               )                     => {
+  const text = needWhenText(now, age)
   return text === null ? null : h(now ? 'span.state.now' : 'span.state', {}, text)
 }
 
@@ -1704,7 +1693,7 @@ const needRow = (board              , n      , arrived             )            
     'data-focus': `need:${needKey(n)}`, 'data-focus-row': opens?.id, onclick: opens ? () => openSession(opens.id, opens.name) : null,
     onkeydown: opens ? e => { if (e.key === 'Enter') openSession(opens.id, opens.name) } : null },
     h('div.row-name', {}, h('span.name', {}, n.name)),
-    h('div.row-top', { 'data-focus-row': `need:${needKey(n)}` }, termControl(board, n.term), n.space ? h('span.space-tag', {}, n.space) : null, needWhen(n.now, n.age, Boolean(n.stuck))),
+    h('div.row-top', { 'data-focus-row': `need:${needKey(n)}` }, termControl(board, n.term), n.space ? h('span.space-tag', {}, n.space) : null, needWhen(n.now, n.age)),
     h('p.question', {}, n.job ? h('span.muted', {}, needLead(n)) : null, n.question + marks.suffix),
     isCommand(n) ? runLine(n) : null, reopenLine(n))
 }
@@ -1729,7 +1718,7 @@ const needGroupRow = (board              , group           , arrived            
       h('div.row-top', { 'data-focus-row': `group:${group.key}` }, h('button.ctl.fold.need-toggle', { type: 'button', 'aria-expanded': String(open), 'data-focus': `group:${group.key}`,
         title: open ? 'Fold its items away' : 'Show its items', onclick: e => { e.stopPropagation(); toggle() } }, foldMark(open)),
         termControl(board, group.term), group.space ? h('span.space-tag', {}, group.space) : null,
-        h('span.counts', {}, needCount(group.needs)), needWhen(group.now, group.age, group.needs.every(n => Boolean(n.stuck))),
+        h('span.counts', {}, needCount(group.needs)), needWhen(group.now, group.age),
         group.job ? h('span.muted', {}, group.job) : null)),
     items)
 }
@@ -1896,7 +1885,7 @@ const jobTags = (j          , board       , now = Date.now())        => {
   if (s && holdsClearance(s)) tags.push({ text: `cleared ${s.cleared.left} of ${s.cleared.count}` })
   if (!j.current && j.setAside) tags.push({ text: 'set aside' })
   const stuck = (board.stuck ?? []).find(w => w.session === j.owner.id && w.jobs.includes(j.id))
-  if (stuck) tags.push({ text: unpickedText(stuck), warn: stuck.needsYou })
+  if (stuck) tags.push({ text: unpickedText(stuck), warn: stuck.overdue })
   if (j.waiting) tags.push({ text: `waiting on ${j.waiting}`, warn: j.waiting === 'you' })
   return tags
 }
@@ -2228,8 +2217,8 @@ const coordinatorRow = (board       , query        )                     => {
         fableMarkSpan(board.coordinator && board.coordinator.fableMark), termControl(board, co.id)))))
 }
 
-// ---- Antigravity chats and Pi sessions (board --json `antigravity[]`, `piSessions[]`): shown, never acted on; -------
-// a place they hold comes from sessions.py (placeHolders), never counted here.
+// ---- Antigravity chats, Pi sessions, Codex members (board --json `antigravity[]`, `piSessions[]`, `codexSessions[]`):
+// shown, never acted on; a place they hold comes from sessions.py (placeHolders), never counted here.
 
 // Who holds a place, one `name: why` line each: the sessions, then the Antigravity chats, then the Pi sessions (never a
 // clickable id).
@@ -2282,6 +2271,10 @@ const outsideGroup = (title        , kind        , rows                         
 const agBlock = (board                          , query        )                     => outsideGroup('Antigravity', 'antigravity', agEntries(board, query))
 // The Pi group, under it (j381); null when the board has none or is older data without `piSessions`.
 const piBlock = (board                          , query        )                     => outsideGroup('Pi', 'pi', piEntries(board, query))
+// The Codex group, under Pi's (j636 S1d): role members, the shared state (never seen until Codex has hooks); null when
+// the board has none or is older data without `codexSessions`.
+const codexEntries = (board                          , query        )            => outsideKept(board && board.codexSessions, query).map(outsideEntry)
+const codexBlock = (board                          , query        )                     => outsideGroup('Codex', 'codex', codexEntries(board, query))
 
 // A name and its term as one item of the row, so the row lays out as it did with the name alone.
 const withTerm = (name             , term                    )              => (term ? h('span.who', {}, name, term) : name)
@@ -2488,6 +2481,7 @@ const byActivity = (board       , pick                )        => {
     sessions: board.sessions.filter(s => !s.unverified && s.state !== 'waiting' && busyNow(s) === (pick === 'busy')),
     antigravity: board.antigravity?.filter(outside),
     piSessions: board.piSessions?.filter(outside),
+    codexSessions: board.codexSessions?.filter(outside),
     notRunning: [] }
 }
 
@@ -2684,9 +2678,10 @@ const drawSessions = (whole                          , changed             )    
   const co = coordinatorRow(board, filterText)
   const ag = agBlock(board, filterText)
   const pi = piBlock(board, filterText)
-  const empty = co || ag || pi ? null : h('p.nothing', {}, none)
+  const codex = codexBlock(board, filterText)
+  const empty = co || ag || pi || codex ? null : h('p.nothing', {}, none)
   if (view === 'space' && bySpace)
-    return fill(groups, switcher, co, bySpace.length ? bySpace.map(g => spaceGroup(g, board, changed)) : empty, ag, pi, quiet)
+    return fill(groups, switcher, co, bySpace.length ? bySpace.map(g => spaceGroup(g, board, changed)) : empty, ag, pi, codex, quiet)
   const list = sorted(board)
   const out                = []
   for (const group of GROUPS) {
@@ -2696,7 +2691,7 @@ const drawSessions = (whole                          , changed             )    
       h('h3.group-title', {}, group.title, ' ', h('span.count', {}, String(members.length))),
       h('ul.group-rows', {}, members.map(r => sessionRow(r.item, board, changed, Boolean(bySpace), r.depth, r.depth ? null : otherParent(r.item, board))))))
   }
-  fill(groups, switcher, co, out.length ? out : empty, ag, pi, quiet)
+  fill(groups, switcher, co, out.length ? out : empty, ag, pi, codex, quiet)
 }
 
 // What a session is doing, as one string: a change in it flashes the row when new data comes.
@@ -2755,6 +2750,74 @@ const showRow = (id        )       => {
   row.classList.remove('unflash')
   row.classList.add('flash')
   setTimeout(() => { row.classList.remove('flash'); row.classList.add('unflash') }, 600)
+}
+
+// Board page part: the Roles block (j529 D4), read-only. Who holds each role, and each member's chat.
+// Parts share one scope: the build joins them, in tsconfig.json `files` order, into app.js (one classic script).
+// Labels come from sessions: text nodes only (h, fill), whitespace collapsed to one line; no control in the block.
+
+const ROLES_VERSION = 1 // the board's `rolesVersion` this page reads; any other -> no block
+const ROLE_ID = /^[0-9A-Za-z][0-9A-Za-z-]*$/ // spec D2 id rule: a role or member failing it is dropped alone
+
+const oneLine = (text        )         => text.split(/\s+/).filter(Boolean).join(' ')
+// As projection.py `_line`: a label holding a path, URL or conversation id shows as the fallback id.
+const PATH_LIKE = /[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?:^|[\W_])(?:[a-z]:|\.{1,2}|~)?[\\/]\S|:\/\//i
+const shown = (text                           , fallback        )         => {
+  const clean = oneLine(text || '')
+  return clean && !PATH_LIKE.test(clean) ? clean : fallback
+}
+
+// The board's roles when this page can read them; else null (no key, other version, not a list).
+const rolesOf = (board                          )                    => {
+  if (!board || board.rolesVersion !== ROLES_VERSION || !Array.isArray(board.roles)) return null
+  return board.roles.filter(role => role && typeof role.role === 'string' && ROLE_ID.test(role.role))
+}
+
+// `since` the short way: a clock today, weekday and clock before; null when unreadable.
+const roleSinceText = (iso               , now        )                => {
+  const at = ms(iso)
+  if (!Number.isFinite(at)) return null
+  return new Date(at).toDateString() === new Date(now).toDateString() ? clockOf(at) : dayClockOf(at)
+}
+
+// The role's line: `<role>: <holder label> (<harness label>), since <time>, <state>`, or `vacant` / `reserved for <label>`.
+const roleLineText = (role          , now        )         => {
+  if (role.state === 'vacant' || (!role.holder && role.state !== 'reserved')) return `${role.role}: vacant`
+  if (role.state === 'reserved') {
+    const member = (role.members || []).find(m => m && m.member === role.reservedFor)
+    const id = role.reservedFor && ROLE_ID.test(role.reservedFor) ? role.reservedFor : 'a member'
+    return `${role.role}: reserved for ${member ? shown(member.label, member.member) : id}`
+  }
+  const holder = role.holder
+  const harness = holder.harnessLabel && shown(holder.harnessLabel, holder.harness || '')
+  const parts = [`${shown(holder.label, holder.member || role.role)}${harness ? ` (${harness})` : ''}`]
+  const since = roleSinceText(role.since, now)
+  if (since) parts.push(`since ${since}`)
+  parts.push(role.state)
+  return `${role.role}: ${parts.join(', ')}`
+}
+
+// A member's line: `<label> (<harness label>): <chat mode>`, `, left` once it left.
+const roleMemberText = (member            )         => {
+  const harness = shown(member.chat?.label, member.chat?.harness || member.harness || '')
+  const mode = member.chat?.mode || 'unknown'
+  return `${shown(member.label, member.member)}${harness ? ` (${harness})` : ''}: ${mode}${member.leftAt ? ', left' : ''}`
+}
+
+const renderRoles = (container             , board              )       => {
+  const roles = rolesOf(board)
+  if (!roles || !roles.length) {
+    fill(container)
+    container.hidden = true
+    return
+  }
+  const now = Date.now()
+  fill(container, h('h2.label', {}, 'Roles'), h('ul.relayed', {}, roles.map(role => h('li', {},
+    roleLineText(role, now),
+    h('ul.relayed.muted', {}, (role.members || [])
+      .filter(member => member && typeof member.member === 'string' && ROLE_ID.test(member.member))
+      .map(member => h('li', {}, roleMemberText(member))))))))
+  container.hidden = false
 }
 
 // Board page part: not running, the live parts (clock, heartbeat, data age), rendering and new data.
@@ -2911,6 +2974,8 @@ const render = (fresh          )       => keepVisibleFocus(document, () => {
   keepFocus(document, () => byId('needs-rows'), () => renderNeeds(board, needs, arrived))
   keepFocus(document, () => byId('projects-rows'), () => renderProjects(board))
   keepFocus(document, () => byId('jobs-body'), () => renderJobs(board))
+  const rolesBox = document.getElementById('roles') // absent in a page from before j529
+  if (rolesBox) renderRoles(rolesBox, board)
   renderSessions(board, changed)
   renderSide(board)
   renderNotice(board)
@@ -2971,12 +3036,13 @@ if (typeof module === 'object' && module.exports)
     doingOf, byActivity, needChanges, needRow, needGroupRow, spaceForRow,
     spaceGroups, boardView, foldKey, pageColors, pagePainter, sidebarTheme,
     signatures, changedIds, usageAsOf, staleness, pace, dayLine, coordinatorLine, today, stepped, recentResults,
-    accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, gaugeFableText, fableMarkView, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, backgroundLineText, backgroundBoxes, usageItems, readoutWords, placeWhy, placeHolders, agEntries, agBlock, piEntries, piBlock,
+    accountPace, combinedPace, weekView, daysText, weekSuffix, accountRowText, gaugeFableText, fableMarkView, accountsTotalText, accountChoices, accountsNote, fiveHourShown, placesOf, agentBoxes, agentsText, agentsTotal, backgroundLineText, backgroundBoxes, usageItems, readoutWords, placeWhy, placeHolders, agEntries, agBlock, piEntries, piBlock, codexEntries, codexBlock,
     stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD, GRAPH_FLOOR, closedColumns, openMeText, canCloseMark, unseenMark, closeControl,
     jobsByStage, jobsBySession, jobRow, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
     jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
     projectTasks, projectsOf, keepFocus, keepVisibleFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens, renderPiSpend, piCapRefused, renderSinterUpdate, PI_CAP_USD_MOST,
-    troubleLines, goneSummary, goneMark, goneRow, sessionRow, reopenTitle, nestRows, nestedClass, groupNested, spaceRows, otherParent, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle }
+    troubleLines, goneSummary, goneMark, goneRow, sessionRow, reopenTitle, nestRows, nestedClass, groupNested, spaceRows, otherParent, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle,
+    renderRoles, roleLineText, roleMemberText }
 
 // The page itself, drawn only with a DOM: a test load has none and stops at the exports above.
 const start = ()       => {

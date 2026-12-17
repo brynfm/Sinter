@@ -20,6 +20,8 @@ TEXT = Path(__file__).parent / 'admin_kit_text'
 TEMPLATE = 'org-stacks-template'  # folder under admin_kit_text/, copied into the zip whole (j460)
 TEXT_FILES = ('README.md', 'REQUESTER.md', 'MODS.md', 'POLICY-EFFECTS.md')
 MARKETPLACE_FILE = 'mods/.claude-plugin/marketplace.json'
+# Listed in the marketplace only so a machine moving from the old marketplace finds them; never offered to an admin.
+PARKED = ('screen-share',)
 DENY_SOURCE = 'machines/linux-sandbox.json'  # the machine list that holds Sinter's deny rules
 ENGINE_CALL = re.compile(r'\$\.[a-z]+\.[A-Za-z]+')
 VALIDATE_TIMEOUT_S = 120
@@ -41,7 +43,8 @@ def _marketplace(sinter: Path) -> dict:
     if done.returncode != 0:
         raise Refusal(f'HEAD holds no {MARKETPLACE_FILE}: {done.stderr.strip()}')
     market = json.loads(done.stdout)
-    for plugin in market.get('plugins', []):  # a copied-to-cache source would count as the user's, whatever policy says
+    market['plugins'] = [plugin for plugin in market.get('plugins', []) if plugin.get('name') not in PARKED]
+    for plugin in market['plugins']:  # a copied-to-cache source would count as the user's, whatever policy says
         source = plugin.get('source')
         if not (plugin.get('name') and isinstance(source, str) and source.startswith('./')):
             raise Refusal(f"Plugin {plugin.get('name')} is not listed by a relative path, so it could not count as "
@@ -108,8 +111,10 @@ def _archive(sinter: Path, market: dict) -> dict[str, bytes]:
         if done.returncode != 0:
             raise Refusal(f'git archive failed: {done.stderr.strip()}')
         with zipfile.ZipFile(part) as archive:
-            return {name.removeprefix('mods/'): archive.read(name) for name in archive.namelist()
-                    if not name.endswith('/')}
+            files = {name.removeprefix('mods/'): archive.read(name) for name in archive.namelist()
+                     if not name.endswith('/')}
+    listing = MARKETPLACE_FILE.removeprefix('mods/')
+    return {**files, listing: (json.dumps(market, indent=2) + '\n').encode('utf-8')}  # without the parked ones
 
 
 def find_claude() -> str | None:

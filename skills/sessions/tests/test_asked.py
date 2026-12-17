@@ -119,6 +119,31 @@ def test_the_command_line_takes_the_question_and_answered(tmp_path):
     assert asks(tmp_path) == []
 
 
+# -- one question, one ask: a session's own `ask` in a turn and that turn's closing question --------------------------
+
+OWN_ASK = {'id': 1, 'run': '', 'why': 'Map A or B for the bots?', 'at': '2026-10-06T19:55:00Z'}
+
+
+def test_a_closing_question_after_the_sessions_own_ask_files_nothing(tmp_path, capsys):
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.', spokenAt='2026-10-06T19:50:00Z', asks=[OWN_ASK])
+    assert asked(tmp_path, 'Which map should the bots use, A or B?') == 0
+    assert [item['id'] for item in asks(tmp_path)] == [1]
+    assert capsys.readouterr().out == 'Already on the board as a1: the closing question is not filed again.\n'
+
+
+@pytest.mark.parametrize('own, spoken', [
+    (OWN_ASK, {'spokenAt': '2026-10-06T19:58:00Z'}),  # filed before the user's last prompt
+    ({**OWN_ASK, 'at': '2026-10-06T19:30:00Z'}, {}),  # never spoken to, a turn long past
+    ({**OWN_ASK, 'run': 'Scripts\\gates.ps1'}, {}),  # a command to run, not a question
+])
+def test_the_closing_question_is_filed_beside_an_own_ask_of_another_turn_or_a_command(tmp_path, own, spoken):
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.', asks=[own], **spoken)
+    asked(tmp_path, 'Which colour?')
+    assert [item['why'] for item in asks(tmp_path)] == ['Map A or B for the bots?', 'Which colour?']
+
+
 # -- a question tool's open dialog (j152): marked, so a relay from the phone knows only the PC answers it ----------
 
 def test_a_dialog_question_is_a_turns_ask_marked_dialog(tmp_path, capsys):

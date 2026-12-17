@@ -16,6 +16,7 @@ MAX_DEFAULT_SLOTS = 2      # slots without ENV_SLOTS, however large the machine
 OVERLAP_FACTOR = 1.3       # a run that may overlap another is expected to take up to this much longer (waits, measure)
 RESERVE_FACTOR = 1.5       # memory reserve = the recorded peak times this
 PEAK_HISTORY = 10          # the reserve reads a unit's last this many eligible run lines
+FLOORLESS_PEAKS = 5        # side by side, a reserve trusts its peaks without the per-worker floor from this many on
 ENV_WORKERS = 'SINTER_TEST_WORKERS'            # workers per slot
 ENV_RESERVE = 'SINTER_TEST_RESERVE_THREADS'    # threads kept for the rest of the machine; default half
 ENV_SLOTS = 'SINTER_TEST_SLOTS'                # slots asked for, capped by what the threads hold
@@ -85,7 +86,8 @@ def _int(value: Any) -> int | None:
 def _eligible(record: Mapping[str, Any], unit: str) -> bool:
     peak = _int(record.get('peak_rss_bytes'))
     return (record.get('kind') == 'run' and record.get('target') == unit and record.get('passed') is True
-            and not record.get('reused') and peak is not None and peak > 0
+            and not record.get('reused') and not record.get('files')  # narrowed: part of the target's memory
+            and peak is not None and peak > 0
             and record.get('peak_scope', testing_peak.PEAK_SCOPE) == testing_peak.PEAK_SCOPE)
 
 
@@ -100,19 +102,23 @@ def _asked_peak(record: Mapping[str, Any]) -> float:
     return peak
 
 
-def unit_reserve(records: Iterable[Mapping[str, Any]], unit: str, command: Sequence[str]) -> int:
+def unit_reserve(records: Iterable[Mapping[str, Any]], unit: str, command: Sequence[str],
+                 floor: bool = True) -> int:
     """Bytes of memory one unit reserves: the largest peak of its last PEAK_HISTORY passed, not reused run lines
     measured this machine's way, times RESERVE_FACTOR; at least one worker's share per asked worker. A 'largest'
-    peak is one process: counted once per worker plus the runner itself."""
+    peak is one process: counted once per worker plus the runner itself. floor=False (units side by side): the
+    worker share is dropped once FLOORLESS_PEAKS peaks are known."""
     asked = testing_budget.workers_asked(command)
-    floor = testing_budget.workers_gib(asked or 1) * testing_budget.GIB
+    least = testing_budget.workers_gib(asked or 1) * testing_budget.GIB
     eligible = [record for record in records if _eligible(record, unit)][-PEAK_HISTORY:]
     if not eligible:
-        return int(floor)
+        return int(least)
     peak = max(_asked_peak(record) for record in eligible)
     if testing_peak.PEAK_SCOPE == 'largest':
         peak *= (asked or 0) + 1
-    return int(max(peak * RESERVE_FACTOR, floor))
+    if not floor and len(eligible) >= FLOORLESS_PEAKS:
+        return int(peak * RESERVE_FACTOR)
+    return int(max(peak * RESERVE_FACTOR, least))
 
 
 def run_need(units: Iterable[tuple[str, Sequence[str]]], records: Sequence[Mapping[str, Any]],
@@ -128,12 +134,17 @@ def run_need(units: Iterable[tuple[str, Sequence[str]]], records: Sequence[Mappi
     return Need(slots, reserve, record_folder, names)
 
 
+MEMORY_UNKNOWN = 'memory unknown: no overlap'
+
+
 def memory_short(own: int, others: Iterable[int],
-                 memory: Callable[[], testing_budget.Memory | None] | None = None) -> str | None:
-    """None when the busy gate's room holds this run's reserve and every other holder's; else why not. Memory
+                 memory: Callable[[], testing_budget.Memory | None] | None = None, in_use: int = 0) -> str | None:
+    """None when the busy gate's room holds this run's reserve and every other holder's; else why not. in_use: bytes
+    the others hold now (out of free memory already, yet inside their reserves): added back to the room. Memory
     unreadable: never overlap."""
     found = (memory or testing_budget.read_memory)()
     if found is None:
-        return 'memory unknown: no overlap'
-    room, needed = testing_budget.room_gib(found), (own + sum(others)) / testing_budget.GIB
+        return MEMORY_UNKNOWN
+    room = testing_budget.room_gib(found) + in_use / testing_budget.GIB
+    needed = (own + sum(others)) / testing_budget.GIB
     return None if room >= needed else f'memory {room:.1f} GiB room < {needed:.1f} GiB needed'

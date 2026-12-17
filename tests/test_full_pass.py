@@ -18,7 +18,8 @@ time.sleep({sleep})
 print({stdout!r})
 sys.exit({code})
 '''
-PASS = {'time': '2026-12-15T10:00:00Z', 'passed': True, 'exit': 0, 'full_id': 'f1', 'covered': 2}
+PASS = {'time': '2026-12-15T10:00:00Z', 'passed': True, 'exit': 0, 'full_id': 'f1', 'covered': 2,
+        'committed_tree': True}
 SESSIONS_SKILL = Path(__file__).resolve().parent.parent / 'skills' / 'sessions' / 'skill'
 
 
@@ -48,13 +49,14 @@ def lines(folder, tmp_path, canary=True, harness=config.CLAUDE, dirty=(), extens
 
 
 @pytest.mark.parametrize('case', ['no full run', 'another sha', 'failed', 'all skipped', 'exit false',
-                                  'content changed mid-run', 'nothing covered'])
+                                  'content changed mid-run', 'nothing covered', 'not a clean tree'])
 def test_no_passed_full_run_on_the_installed_sha_warns_once(clone, tmp_path, case):
     folder, sha = clone
     runs = {'no full run': {}, 'another sha': {'0' * 40: PASS}, 'failed': {sha: {**PASS, 'passed': False, 'exit': 1}},
             'all skipped': {sha: {**PASS, 'reason': 'all skipped'}}, 'exit false': {sha: {**PASS, 'exit': False}},
             'content changed mid-run': {sha: {**PASS, 'full_id': None}},
-            'nothing covered': {sha: {**PASS, 'covered': 0}}}[case]
+            'nothing covered': {sha: {**PASS, 'covered': 0}},
+            'not a clean tree': {sha: {**PASS, 'committed_tree': False}}}[case]
     fake_testing(tmp_path / 'config', runs)
     assert lines(folder, tmp_path) == [f'Full pass: none on {sha[:12]} (the push batch runs it).']
 
@@ -147,7 +149,10 @@ PIN_TABLE = [  # (entry, passes): the one rule push-main refuses on and install 
     ({**PASS, 'exit': True}, False), ({**PASS, 'exit': None}, False), ({**PASS, 'full_id': None}, False),
     ({**PASS, 'full_id': 3}, False), ({**PASS, 'covered': 0}, False), ({**PASS, 'covered': True}, False),
     ({**PASS, 'covered': None}, False), ({**PASS, 'reason': 'all skipped'}, False),
-    ({key: value for key, value in PASS.items() if key != 'covered'}, False)]
+    ({key: value for key, value in PASS.items() if key != 'covered'}, False),
+    ({**PASS, 'committed_tree': False}, False), ({**PASS, 'committed_tree': 1}, False),
+    ({**PASS, 'committed_tree': None}, False),
+    ({key: value for key, value in PASS.items() if key != 'committed_tree'}, False)]
 
 
 @pytest.mark.parametrize('entry, passes', PIN_TABLE)

@@ -105,6 +105,18 @@ def lists(tmp_path, monkeypatch):
     return folder
 
 
+@pytest.fixture(autouse=True)
+def role_allowed(monkeypatch):
+    """`sessions.py role check publish` faked, allowed (never a real run); other programs run as before."""
+    real = process.run_bounded
+
+    def runner(args, **kwargs):
+        if list(args[2:5]) == ['role', 'check', 'publish']:
+            return process.Ran(0, '', '')
+        return real(args, **kwargs)
+    monkeypatch.setattr(process, 'run_bounded', runner)
+
+
 @pytest.fixture
 def project(tmp_path):
     return make_project(tmp_path)
@@ -152,6 +164,21 @@ def test_repo_publishes_source_ref_minus_publish_ignore(project):
     assert code == 0, lines
     listed = git(project.shared, 'ls-tree', '-r', '--name-only', 'refs/heads/main').splitlines()
     assert sorted(listed) == ['.gitattributes', 'README.md', 'src/app.py']  # privacy.json never ships (M7)
+
+
+def test_repo_apply_role_check_reads_the_projects_own_seat(project, monkeypatch):
+    """F2-I1: `--repo` checks the project's folder, not the kit's: `role check publish --project <project root>`."""
+    checks_seen = []
+    allowed = process.run_bounded
+
+    def spy(args, **kwargs):
+        if list(args[2:5]) == ['role', 'check', 'publish']:
+            checks_seen.append(list(args[5:]))
+        return allowed(args, **kwargs)
+    monkeypatch.setattr(process, 'run_bounded', spy)
+    code, lines = first_publish(project, apply=True)
+    assert code == 0, lines
+    assert checks_seen == [['--project', str(project.root)]]
 
 
 def test_first_publish_needs_config_changed(project):

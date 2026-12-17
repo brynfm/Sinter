@@ -1,4 +1,5 @@
-"""Stuck work (j42 T3): work nobody picks up, flagged on the board past an age; past twice it, one Needs you item."""
+"""Stuck work (j42 T3): work nobody picks up, flagged on the board past an age; past twice it, overdue: the
+coordinator's to take back or drop, never a Needs you item (j649)."""
 from datetime import datetime, timedelta, timezone
 
 import sessions
@@ -9,7 +10,7 @@ import sessions_store as store
 from helpers import (SID_A, SID_B, SID_C, START, cli, coordinated, coordinator_file, crew, directory, me, project,
                      put_file, request, wait_on, write_record)
 from sessions import State
-from sessions_base import CLEARED_STUCK_HOURS, HANDOVER_STUCK_HOURS, STUCK_NEEDS_YOU_TIMES, WAIT_STUCK_HOURS
+from sessions_base import CLEARED_STUCK_HOURS, HANDOVER_STUCK_HOURS, STUCK_OVERDUE_TIMES, WAIT_STUCK_HOURS
 
 GRANTED = datetime(2026, 10, 6, 19, 30, tzinfo=timezone.utc)
 RECEIVED = datetime(2026, 10, 6, 19, 0, tzinfo=timezone.utc)  # helpers' request and wait stamp
@@ -17,7 +18,7 @@ MINUTE = timedelta(minutes=1)
 DAY = {'id': '2026-10-06T19:12:00Z', 'closed': None, 'mode': 'normal', 'atOnce': 3, 'total': None}
 
 
-def _read(root, now, text=False):
+def _read(root, now, text=False, brief=False):
     def state_of(p, start):
         return State.RUNNING
 
@@ -26,7 +27,7 @@ def _read(root, now, text=False):
     directory = sessions.build_directory(root, env, now, state_of, caller=caller)
     files = sessions.load_session_files(caller.root)
     if text:
-        return sessions.format_board(root, caller, directory, files, now, state_of)
+        return sessions.format_board(root, caller, directory, files, now, state_of, brief=brief)
     return sessions.board_data(root, caller, directory, files, now, state_of)
 
 
@@ -63,7 +64,7 @@ def test_a_cleared_job_nobody_started_is_flagged_at_its_age_not_before(tmp_path)
     assert _stuck(tmp_path, due - MINUTE) == []
     assert _stuck(tmp_path, due) == [{'kind': 'cleared', 'session': SID_A, 'name': 'guns', 'jobs': [1], 'what': 'j1',
                                       'since': sessions._stamp(GRANTED), 'hours': CLEARED_STUCK_HOURS,
-                                      'needsYou': False, 'answered': False}]
+                                      'needsYou': False, 'overdue': False, 'answered': False}]
 
 
 def test_queued_work_never_cleared_is_waiting_by_design_never_flagged(tmp_path):
@@ -77,7 +78,7 @@ def test_a_handover_with_no_stage_move_is_flagged_at_its_age(tmp_path):
     due = RECEIVED + timedelta(hours=HANDOVER_STUCK_HOURS)
     assert _stuck(tmp_path, due - MINUTE) == []
     [item] = _stuck(tmp_path, due)
-    assert (item['kind'], item['session'], item['jobs'], item['what'], item['hours'], item['needsYou']) == (
+    assert (item['kind'], item['session'], item['jobs'], item['what'], item['hours'], item['overdue']) == (
         'handover', SID_A, [1], 'fit the craft guns', HANDOVER_STUCK_HOURS, False)
 
 
@@ -87,42 +88,47 @@ def test_an_unanswered_wait_is_flagged_at_its_age(tmp_path):
     due = RECEIVED + timedelta(hours=WAIT_STUCK_HOURS)
     assert _stuck(tmp_path, due - MINUTE) == []
     [item] = _stuck(tmp_path, due)
-    assert (item['kind'], item['session'], item['what'], item['hours'], item['needsYou']) == (
+    assert (item['kind'], item['session'], item['what'], item['hours'], item['overdue']) == (
         'wait', SID_B, 'guns: fit the craft guns', WAIT_STUCK_HOURS, False)
 
 
-def test_twice_the_age_makes_one_needs_you_item_the_same_on_every_refresh(tmp_path):
+def test_twice_the_age_makes_one_overdue_item_never_needs_you_the_same_on_every_refresh(tmp_path):
     crew(tmp_path)
     put_file(tmp_path, SID_A, 'Weapons.', backlog=[request(SID_B, 'ships', job='fit the craft guns')])
-    due = RECEIVED + timedelta(hours=HANDOVER_STUCK_HOURS * STUCK_NEEDS_YOU_TIMES)
-    assert [item['needsYou'] for item in _stuck(tmp_path, due - MINUTE)] == [False]
+    due = RECEIVED + timedelta(hours=HANDOVER_STUCK_HOURS * STUCK_OVERDUE_TIMES)
+    assert [item['overdue'] for item in _stuck(tmp_path, due - MINUTE)] == [False]
     first, later = _stuck(tmp_path, due), _stuck(tmp_path, due + timedelta(hours=1))
-    assert [item['needsYou'] for item in first] == [item['needsYou'] for item in later] == [True]
+    assert [item['overdue'] for item in first] == [item['overdue'] for item in later] == [True]
+    assert [item['needsYou'] for item in first + later] == [False, False]  # kept for older pages, never set
     assert [(i['kind'], i['session'], i['jobs']) for i in first] == [(i['kind'], i['session'], i['jobs']) for i in later]
 
 
 def test_the_text_board_lists_stuck_work_once_its_mark_before_the_long_free_text(tmp_path):
     tasks = 'j1 ' + 'x' * 137  # 140 characters: the median job title here
     _cleared(tmp_path, tasks=tasks)
-    text = _read(tmp_path, GRANTED + timedelta(hours=CLEARED_STUCK_HOURS * STUCK_NEEDS_YOU_TIMES), text=True)
-    hours = CLEARED_STUCK_HOURS * STUCK_NEEDS_YOU_TIMES
-    assert 'Stuck work: 1, 1 for Robin:' in text
+    text = _read(tmp_path, GRANTED + timedelta(hours=CLEARED_STUCK_HOURS * STUCK_OVERDUE_TIMES), text=True)
+    hours = CLEARED_STUCK_HOURS * STUCK_OVERDUE_TIMES
+    assert 'Stuck work: 1, 1 overdue:' in text
     [line] = [line for line in text.splitlines() if line.startswith('  guns [')]
-    assert line.startswith(f'  guns [unpicked {hours}h; for Robin] cleared j1 x') and len(line) <= 120
+    assert line.startswith(f'  guns [unpicked {hours}h; overdue] cleared j1 x') and len(line) <= 120
     assert text.count('unpicked') == 1  # the section only: the page marks the lines
+    brief = _read(tmp_path, GRANTED + timedelta(hours=hours), text=True, brief=True).splitlines()
+    assert 'Stuck work: 1, 1 overdue (board)' in brief
+    assert 'Stuck work: 1 (board)' in _read(tmp_path, GRANTED + timedelta(hours=CLEARED_STUCK_HOURS), text=True,
+                                             brief=True).splitlines()  # none overdue: as before
 
 
-def test_the_roadmap_counts_stuck_work_past_twice_its_age_as_needing_you(tmp_path):
+def test_the_roadmap_never_counts_overdue_stuck_work_as_needing_you(tmp_path):
     crew(tmp_path)
     put_file(tmp_path, SID_A, 'Weapons.', backlog=[request(SID_B, 'ships', job='fit the craft guns')])
-    due = RECEIVED + timedelta(hours=HANDOVER_STUCK_HOURS * STUCK_NEEDS_YOU_TIMES)
+    due = RECEIVED + timedelta(hours=HANDOVER_STUCK_HOURS * STUCK_OVERDUE_TIMES)
     with sessions._reading(project(tmp_path)) as conn:
         counts = [sessions_roadmap.roadmap_data(conn, None, 'Acme', directory(tmp_path), now)['needsYou']
                   for now in (due - MINUTE, due)]
-    assert counts == [0, 1]
+    assert counts == [0, 0]
 
 
-LATE = GRANTED + timedelta(hours=CLEARED_STUCK_HOURS * STUCK_NEEDS_YOU_TIMES)
+LATE = GRANTED + timedelta(hours=CLEARED_STUCK_HOURS * STUCK_OVERDUE_TIMES)
 
 
 def test_a_session_in_a_long_turn_is_never_flagged_cleared(tmp_path):
@@ -167,9 +173,9 @@ def test_a_wait_whose_hand_back_came_says_run_wait_done_and_never_needs_you(tmp_
     back = RECEIVED + timedelta(hours=1)
     put_file(tmp_path, SID_B, 'Craft.', waiting=wait_on(SID_A, 'guns', job='fit the craft guns'),
              backlog=[request(SID_A, 'guns', job='guns fitted', received=sessions._stamp(back))])
-    now = back + timedelta(hours=WAIT_STUCK_HOURS * STUCK_NEEDS_YOU_TIMES)
+    now = back + timedelta(hours=WAIT_STUCK_HOURS * STUCK_OVERDUE_TIMES)
     [item] = _stuck(tmp_path, now)
-    assert (item['kind'], item['answered'], item['needsYou'], item['since']) == ('wait', True, False,
+    assert (item['kind'], item['answered'], item['overdue'], item['since']) == ('wait', True, False,
                                                                                  sessions._stamp(back))
     text = _read(tmp_path, now, text=True)
     assert '  ships [answered: run wait --done] waits on guns: fit the craft guns' in text

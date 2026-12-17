@@ -148,7 +148,8 @@ def menu(check):
             print(f"  {number:2}  {_text(card['label'])}  /  {_text(card['group'])}")
         card = pick("Template number  ", cards)
         print("\n" + _text(card["label"]) + "  /  " + _text(card["first"]))
-        print("Start with one Coordinator. Consider these roles later.")
+        print("Start with one Coordinator; a building session joins once the brief is agreed."
+              " Consider these roles later.")
         for row in listing["review"]:
             print("  " + _text(row["role"]) + "  /  " + _text(row["when"]))
         if card["roles"]:

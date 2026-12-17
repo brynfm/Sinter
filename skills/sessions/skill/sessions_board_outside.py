@@ -1,11 +1,14 @@
 """Pi sessions on the board (Pi sessions spec D1): the text block under the Antigravity one and `board --json`
-`piSessions[]` items. Part of sessions.py, one module per area; sessions_board calls these, nothing else."""
+`piSessions[]` items; Codex role members' `codexSessions[]` items (j636 spec S1d). Part of sessions.py, one module per
+area; sessions_board calls these, nothing else."""
 
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
 
+import harness_table
+import sessions_role_store as roles
 import sessions_store as store
 from sessions_listing import _columns
 from sessions_external import valid_name
@@ -53,3 +56,33 @@ def pi_item(row: OutsideRow, place: str | None) -> dict:
 
 def pi_items(rows: list[OutsideRow], held: Mapping[str, str | None]) -> list[dict]:
     return [pi_item(row, held.get(row.session_id)) for row in rows]
+
+
+def codex_items(members: Sequence[roles.Member], holders: Mapping[str, str | None]) -> list[dict]:
+    """board --json `codexSessions[]` (j636 spec S1d): one item per Codex role member not left; `antigravity[]`'s keys
+    + `holder`. Codex has no hooks in slice 1: never seen, never busy. `holders`: each role's seat holder, by role.
+    One item per member id, its roles joined in `status` (the terminal board's projection refuses a repeated id)."""
+    owner_joined = {name for name in harness_table.names() if harness_table.get(name).membership == 'owner-join'}
+    by_id: dict[str, list[roles.Member]] = {}
+    for row in members:
+        if row.harness in owner_joined and row.left_at is None:
+            by_id.setdefault(row.member_id, []).append(row)
+    items = []
+    for member_id, rows in by_id.items():
+        held = [holders.get(row.role) == member_id for row in rows]
+        items.append({'name': next((row.label for row in rows if row.label), f'codex:{rows[0].role}'), 'id': member_id,
+                      'status': ', '.join(f"{'holder' if hold else 'member'} of {row.role}"
+                                          for row, hold in zip(rows, held)),
+                      'seenAt': None, 'busy': False, 'quietSeconds': None, 'open': 0, 'place': None,
+                      'holder': any(held)})
+    return items
+
+
+def codex_members(conn: store.Connection | None) -> tuple[list[roles.Member], dict[str, str | None]]:
+    """Every role's members and seat holders, for `codex_items`; none without a database."""
+    if conn is None:
+        return [], {}
+    with store.classified(conn.path):
+        names = [name for (name,) in conn.execute('SELECT DISTINCT role FROM role_members ORDER BY role')]
+    holders = {name: seat.holder for name in names if (seat := roles.binding(conn, name)) is not None}
+    return [row for name in names for row in roles.members(conn, name)], holders

@@ -2,7 +2,7 @@
 
 Release {{release}}. Written against Claude Code 2.1.314 and its documentation on 2026-11-02. The steps follow that documentation; the requester has not yet run them under managed settings, so "Check it worked" below is the proof.
 
-Sinter is a set of skills and settings for Claude Code, written and used by the requester. It adds three mods. A mod is a plugin whose code runs inside the Claude Code process, outside any sandbox. Your managed settings may refuse mods a user installs, so this kit asks you to approve them as your organization's own. It only takes effect if you add the settings below.
+Sinter is a set of skills and settings for Claude Code, written and used by the requester. It adds two mods. A mod is a plugin whose code runs inside the Claude Code process, outside any sandbox. Your managed settings may refuse mods a user installs, so this kit asks you to approve them as your organization's own. It only takes effect if you add the settings below.
 
 ## What you are asked to set
 
@@ -26,9 +26,8 @@ Console settings reach every member of the organization, and they hold one `path
 |---|---|---|
 | `guard` | Refuses a few dangerous shell commands; limits how much a helper agent (subagent) can read before it must report | Sinter's own limits stop; your controls are unaffected |
 | `coordinator` | Keeps several of the user's Claude sessions in step; desktop notifications; a local status page | The user coordinates sessions by hand; no notifications |
-| `screen-share` | Hides personal text on screen while the user shares it. Off until switched on | Nothing else changes |
 
-Each can be approved alone: leave the others out of `enabledPlugins`. [MODS.md](MODS.md) says what each one runs, reads and writes, and `CALLS.txt` lists every engine call in the source.
+Each can be approved alone: leave the other out of `enabledPlugins`. [MODS.md](MODS.md) says what each one runs, reads and writes, and `CALLS.txt` lists every engine call in the source.
 
 Please weigh these:
 
@@ -45,8 +44,8 @@ The mods are the requester's own code, shipped as TypeScript source with no lice
 The requester starts a new session on the machine, in a trusted folder (no mod loads before the trust prompt is answered).
 
 - `/status`: "Setting sources" names the source you used.
-- `/plugin`: the three mods are listed and enabled, and the `sinter-mods` marketplace points at the admin-only folder.
-- `claude --debug-file sinter-debug.log`, then search that log for `refused by`: no line names `guard`, `coordinator` or `screen-share`.
+- `/plugin`: the two mods are listed and enabled, and the `sinter-mods` marketplace points at the admin-only folder.
+- `claude --debug-file sinter-debug.log`, then search that log for `refused by`: no line names `guard` or `coordinator`.
 
 `VALIDATE.txt` holds the output of `claude plugin validate` on these files. The validator cuts long lists short, which is why `CALLS.txt` exists. To repeat it: `claude plugin validate marketplace`.
 

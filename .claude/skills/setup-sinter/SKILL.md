@@ -76,7 +76,7 @@ c. VS Code: "Is VS Code on this machine, or on another (Remote-SSH)?" Another = 
    `anthropic.claude-code`); any other id in the template: ask. No VS Code (a terminal, Desktop's Code tab): keep the
    list (installs nothing there); the board opens in a browser (step 7).
 d. Mods (plugins path only; copies path: none run, skip), one question: `guard` yes (agent context cap);
-   `coordinator` yes (session board, pacing the team; recommend it); `screen-share` when they present. With
+   `coordinator` yes (session board, pacing the team; recommend it). With
    coordinator: ask for heavy programs (pauses heavy work while one runs); none = left out.
 e. Preferences: ONE message, the eight below as a list, each with its line. Recommend keeping all: Sinter's checks and
    reviews assume them. End "Reply with the ones to drop, or say keep them all." A dropped rule leaves `rules`.
@@ -99,8 +99,8 @@ f. Fields the template fixes; name each and its answer in one message:
    - `settings.permissions.additionalDirectories`: `["{claude}"]`. Never a path from another machine. No `deny`:
      the kind's deny lines (login file, command history) come by `base`.
    - `vscode_extensions`: c.
-   - `settings.enabledPlugins`: plugins path: d's three mods, `true` or `false`. Copies path: every plugin `false`,
-     the three mods and the official ones (`linux-sandbox`'s list, mods turned off too).
+   - `settings.enabledPlugins`: plugins path: d's two mods, `true` or `false`. Copies path: every plugin `false`,
+     the two mods and the official ones (`linux-sandbox`'s list, mods turned off too).
    - `third_party`: plugins path: the template's (Linux with plugins: `linux`'s packs, superpowers and frontend-design
      copies included; their plugins stay off); copies path: `linux-sandbox`'s packs.
    - `settings_remove`: Copies path: `extraKnownMarketplaces.sinter-mods` (the only marketplace shared.json sets; no
@@ -144,7 +144,7 @@ Run, once the plan shows no unanswered `edited` line:
 - Plugins path: INSTALL.md step 5 with the real `"<sinter>"` and `"<claude>"`: `marketplace add` (done in
   step 3), `"<claude>" plugin marketplace add anthropics/claude-plugins-official` (a fresh Claude Code may lack
   it), `"<claude>" plugin install guard@sinter-mods`, the coordinator (`--config "heavyPrograms=<programs>"` only
-  with d's list) and screen-share when chosen, and each official plugin `settings/shared.json` `enabledPlugins` turns
+  with d's list), and each official plugin `settings/shared.json` `enabledPlugins` turns
   on. Copies path: skip it all; with no coordinator mod the board needs `sessions.py board --publish --loop` (INSTALL.md
   step 5).
 - `N userConfig options not yet set` after a plugin install: optional settings, nothing to do now (`/plugin configure

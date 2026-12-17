@@ -470,9 +470,11 @@ function isPlanProvider(provider: string | undefined): provider is string {
 
 // D4 plumbing (R1, I1): `pi session billing --provider P` records how P bills now in the session's state file. Every
 // provider: session start and each model switch. A plan provider also: each run start and settle; turn_end once
-// `heartbeatMs` passed since its last probe (a long run); once more when the session switches away from it (closing
-// bracket). Async (never holds a turn); per provider one running and one queued (latest wins within that provider: one
-// provider's probe never waits behind another's); every failure silent: only the verb's `line` shows, once per key.
+// `heartbeatMs` passed since its last probe (a long run); while a run is active, `heartbeatMs` after its last probe
+// with no event (a long tool: the hook's hold is 2 heartbeats, outside_hook_cost.HOLD_MIN_S; F-I2); once more when the
+// session switches away from it (closing bracket). Async (never holds a turn); per provider one running and one queued
+// (latest wins within that provider: one provider's probe never waits behind another's); every failure silent: only
+// the verb's `line` shows, once per key. The run timer is cleared at settle and session end.
 // Timeout = the lease's (spec D4). `timeoutMs`, `heartbeatMs`: a test passes short ones.
 export function registerBilling(
   pi: ExtensionAPI,
@@ -486,10 +488,30 @@ export function registerBilling(
   const queued = new Map<string, CommandContext>(); // provider -> the ctx of its one queued probe
   const lastProbe = new Map<string, number>(); // provider -> Date.now() at its last probe's launch, a failed one too
   let current: string | undefined; // the provider the session named last
+  let active: CommandContext | undefined; // the running agent's ctx: set from run start to settle or session end
+  let timer: ReturnType<typeof setTimeout> | undefined; // the run timer: next probe of `current` while `active`
+
+  const disarm = (): void => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+  };
+
+  // Re-armed at each launch of a probe of `current`: the next one comes `heartbeatMs` after the last, whatever its cause
+  const arm = (): void => {
+    disarm();
+    if (active === undefined || !isPlanProvider(current) || !(heartbeatMs > 0)) return;
+    const handle = setTimeout(() => {
+      timer = undefined;
+      if (active !== undefined && isPlanProvider(current)) probe(active, current);
+    }, heartbeatMs);
+    handle.unref?.();
+    timer = handle;
+  };
 
   const run = async (ctx: CommandContext, provider: string): Promise<void> => {
     running.add(provider);
     lastProbe.set(provider, Date.now());
+    if (provider === current) arm();
     try {
       const result = await spawnSessions(config, ctx, ["pi", "session", "billing", "--provider", provider], timeoutMs);
       const answer = parseBilling(result);
@@ -532,13 +554,21 @@ export function registerBilling(
   pi.on("before_agent_start", (_event, ctx) => {
     const provider = providerIn(ctx);
     name(provider);
+    if (typeof ctx === "object" && ctx !== null) active = ctx as CommandContext;
     if (isPlanProvider(provider)) probe(ctx, provider);
     return undefined;
   });
 
   pi.on("agent_settled", (_event, ctx) => {
+    active = undefined;
+    disarm();
     const provider = providerIn(ctx) ?? current;
     if (isPlanProvider(provider)) probe(ctx, provider);
+  });
+
+  pi.on("session_shutdown", () => {
+    active = undefined;
+    disarm();
   });
 
   pi.on("turn_end", (_event, ctx) => {

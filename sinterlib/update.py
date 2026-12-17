@@ -43,6 +43,7 @@ OTHER_CLONE = ('Refused: Sinter here was installed from {recorded}, not this fol
                'this one first.')
 UP_TO_DATE = 'Sinter is up to date ({short}).'
 AHEAD = 'This clone is ahead of the proven line; nothing to update.'
+CODEX_NOT_UPDATED = 'Codex install not updated: run python sinter.py install --harness codex (plan), then --apply.'
 DIVERGED = 'Refused: this clone has {count} commit(s) of its own not on origin: {subjects}. Nothing changed.'
 OWN_ON_BRANCH = ('Refused: branch {branch} has {count} commit(s) of its own not on origin: {subjects}. Keep them on a '
                  'branch of their own: git branch my-work {branch}; then point {branch} at origin: git branch -f '
@@ -154,10 +155,10 @@ def _same_path(one, other) -> bool:
 
 
 def harnesses(clone: Path, env, record_loader=plan.load_record) -> list[str]:
-    """Step 1: each harness whose install record names this clone. No Claude record -> NOT_INSTALLED; a record naming
-    another folder -> refused, naming it."""
+    """Step 1: each swept harness whose install record names this clone (never codex: I1). No Claude record ->
+    NOT_INSTALLED; a record naming another folder -> refused, naming it."""
     names = []
-    for harness in config.HARNESSES:
+    for harness in config.SWEPT_HARNESSES:
         record = record_loader(config.harness_dirs(env, harness)[1])
         if not record.sinter:
             if harness == config.CLAUDE:
@@ -167,6 +168,12 @@ def harnesses(clone: Path, env, record_loader=plan.load_record) -> list[str]:
             raise config.Refusal(OTHER_CLONE.format(recorded=record.sinter))
         names.append(harness)
     return names
+
+
+def codex_names_clone(clone: Path, env, record_loader=plan.load_record) -> bool:
+    """A Codex install record names this clone: update leaves it to its own install (CODEX_NOT_UPDATED)."""
+    record = record_loader(config.harness_dirs(env, config.CODEX)[1])
+    return bool(record.sinter) and _same_path(record.sinter, clone)
 
 
 def _branch(clone: Path, env) -> str:

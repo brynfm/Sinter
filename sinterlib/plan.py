@@ -8,9 +8,9 @@ from pathlib import Path
 
 from sinterlib import extensions, old_install
 from sinterlib import settings as owned_settings
-from sinterlib.config import (ANTIGRAVITY, CLAUDE_MD, LOCAL, Refusal, context_list_label, desired, desired_settings,
-                            expand, files_only, harness_flag, list_line, local_list, posix, read_json,
-                            refuse_into_plugin, refuse_links, sessions_notes)
+from sinterlib.config import (ANTIGRAVITY, CLAUDE, CLAUDE_MD, CODEX, LOCAL, Refusal, context_list_label, desired,
+                            desired_settings, expand, files_only, harness_flag, list_line, local_list, posix, read_json,
+                            refuse_into_plugin, refuse_links, sessions_notes, traits)
 from sinterlib.old_names import OLD_BEFORE_FIELD, OLD_STATE
 
 ADD, REPLACE, SAME, REMOVE, RETIRE, EDITED = 'add', 'replace', 'same', 'remove', 'remove (retired)', 'edited'
@@ -108,8 +108,18 @@ def _live(ctx, item_id: str):
     return path.read_bytes() if path.is_file() else None
 
 
+CODEX_OUTSIDE = ("{what} names a path outside Sinter's Codex folders (.codex/, .agents/skills/): {item_id}. Nothing was "
+                 'written.')
+
+
 def inside(ctx, item_id: str, what: str):
-    """Refuse an installed-path id that resolves outside {claude}: Sinter writes and removes only there."""
+    """Refuse an installed-path id that resolves outside {claude}: Sinter writes and removes only there. Codex: only
+    inside its prefix fence (codex.inside_prefixes, I4). uninstall passes a bare namespace (claude only): Claude."""
+    if getattr(ctx, 'harness', CLAUDE) == CODEX:
+        from sinterlib import codex  # here: codex imports plan through antigravity
+        if not codex.inside_prefixes(ctx.claude, item_id):
+            raise Refusal(CODEX_OUTSIDE.format(what=what, item_id=item_id))
+        return
     try:
         (ctx.claude / item_id).resolve().relative_to(ctx.claude.resolve())
     except ValueError:
@@ -118,9 +128,12 @@ def inside(ctx, item_id: str, what: str):
 
 def _inside(ctx, path: str) -> str:
     try:
-        return Path(path).resolve().relative_to(ctx.claude.resolve()).as_posix()
+        item_id = Path(path).resolve().relative_to(ctx.claude.resolve()).as_posix()
     except ValueError:
         raise Refusal(f'sinter:retire names a file outside {posix(ctx.claude)}: {path}.') from None
+    if ctx.harness == CODEX:  # never reached (build returns before RETIRE): the fence holds anyway
+        inside(ctx, item_id, 'sinter:retire')
+    return item_id
 
 
 def same_setting(live, new) -> bool:
@@ -163,10 +176,15 @@ def build(ctx, record: Record, live_settings: dict | None = None) -> list:
                       'pointing at removed files. Run sinter.py uninstall first, or keep the full list.')
     items = []
     wants = desired(ctx)
-    if ctx.harness == ANTIGRAVITY:
-        refuse_links(ctx, [*wants, *record.files])
-    else:
+    if ctx.harness == CODEX:  # I4: every id fenced, record ids included, before anything is judged
+        for item_id in record.files:
+            inside(ctx, item_id, 'The install record')
+        for item_id in wants:
+            inside(ctx, item_id, 'The install')
+    if ctx.harness == CLAUDE:
         refuse_into_plugin(ctx, wants)
+    else:
+        refuse_links(ctx, [*wants, *record.files])
     for item_id, want in wants.items():
         items.append(_judge(item_id, _live(ctx, item_id), want.data, record.files.get(item_id),
                             lambda a, b: a == b, sha))
@@ -177,9 +195,11 @@ def build(ctx, record: Record, live_settings: dict | None = None) -> list:
         if live is not None:
             items.append(Item(item_id, REMOVE, live) if sha(live) == record.files[item_id]
                          else Item(item_id, EDITED, live, None, 'edited here'))
-    # No retired Claude files, no settings.json in a plugin; files-only (j131): settings.json and the retired hooks
-    # stay as they are.
-    if ctx.harness == ANTIGRAVITY or files_only(ctx):
+    if ctx.harness == CODEX:  # P8, I2: a foreign AGENTS.md moves to own.md; its item replaces (the backup keeps it)
+        items = _own_moved(ctx, record, items)
+    # No retired Claude files, no settings.json in a plugin or under Codex; files-only (j131): settings.json and the
+    # retired hooks stay as they are.
+    if not traits(ctx.harness).retires_claude_files or not traits(ctx.harness).owns_settings or files_only(ctx):
         return items
     for raw in ctx.retire['files']:
         item_id = _inside(ctx, expand(raw, ctx.values))
@@ -212,6 +232,18 @@ def build(ctx, record: Record, live_settings: dict | None = None) -> list:
         if live is not owned_settings.MISSING and dotted not in entries and not _leaves_planned(items, entry.path, live):
             items.append(Item('settings:' + dotted, RETIRE, live, None, '', entry))
     return [_guard_denials(item) for item in items]
+
+
+def _own_moved(ctx, record: Record, items: list) -> list:
+    """The one change the own.md move makes (I2): `.codex/AGENTS.md` EDITED for want of a record, holding the bytes
+    the move takes, becomes REPLACE; every other item stays as judged."""
+    from sinterlib import codex, codex_checks  # here: codex imports plan through antigravity
+    move = codex_checks.own_move(ctx, record)
+    if move is None:
+        return items
+    return [Item(item.id, REPLACE, item.old, item.new, f'your text moves to {posix(move.own)}')
+            if item.id == codex.AGENTS and item.action == EDITED and item.why == 'no record' and item.old == move.data
+            else item for item in items]
 
 
 def _guard_denials(item: Item) -> Item:
@@ -305,7 +337,14 @@ def drop_skill(ctx, name: str = 'the skill') -> str:
 
 
 def own_route(ctx, items: list) -> str:
-    """E-F2: a CLAUDE.md here with no record is the person's own: the way to keep its text, else ''."""
+    """E-F2: a CLAUDE.md here with no record is the person's own: the way to keep its text, else ''. Codex: an edited
+    recorded AGENTS.md (a foreign one moves by itself, P8)."""
+    if ctx.harness == CODEX:
+        from sinterlib import codex  # here: codex imports plan through antigravity
+        if not any(item.id == codex.AGENTS and item.action == EDITED for item in items):
+            return ''
+        return (f'To keep your own AGENTS.md text: put your text in ~/{codex.OWN_FILE}, then pass --discard '
+                f'{codex.AGENTS}.')
     if ctx.harness == ANTIGRAVITY or not any(item.id == CLAUDE_MD and item.action == EDITED and item.why == 'no record'
                                              for item in items):
         return ''
@@ -317,7 +356,8 @@ def heading(ctx) -> str:
     """The plan's first line: the machine (a local list: its file and base), Sinter -> the config dir, {root} and what
     named it."""
     listed = f' ({list_line(ctx)})' if ctx.machine_name == LOCAL or ctx.overlay_path is not None else ''
-    root = f'; projects folder {ctx.values["root"]} (from {ctx.root_source})' if ctx.root_source else ''
+    root = f'; projects folder {ctx.values["root"]} (from {ctx.root_source})' \
+        if ctx.root_source and ctx.harness != CODEX else ''  # F-11: Claude's projects folder; Codex uses none
     return f'Machine "{ctx.machine_name}"{listed}: Sinter {posix(ctx.sinter)} -> {posix(ctx.claude)}{root}'
 
 
@@ -326,6 +366,9 @@ def format_plan(ctx, items: list, vscode=None, command=None) -> list:
     flags that name this plan's list and root (default --machine <name>)."""
     command = f'--machine {ctx.machine_name}' if command is None else command
     out = [heading(ctx)]
+    if ctx.harness == CODEX:  # L2: what this install leaves out, and why
+        from sinterlib import codex  # here: codex imports plan through antigravity
+        out.append(codex.LEFT_OUT_LINE)
     out += [f'  note: {each} needs the sessions skill (it runs the skill\'s scripts; add "sessions" to "skills")'
             for each in sessions_notes(ctx)]
     listed = local_list_item(ctx)

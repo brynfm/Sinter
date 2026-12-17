@@ -28,7 +28,7 @@ SAMPLES = {
     'clone_again': 'Clone Sinter again at the default folder?',
     'projects_folder': 'Which projects folder should I use? None holds a repo, so I recommend a new one.',
     'plugins': "Try installing Sinter's mods and the official plugins?",
-    'mods': 'Which mods do you want: guard, coordinator, screen-share?',
+    'mods': 'Which mods do you want: guard, coordinator?',
     'vscode': 'Is VS Code on this machine, or on another (Remote-SSH)?',
     'preferences': 'Seven rules, each kept unless it clashes.\n\nReply with the ones to drop, or say keep them all.',
     'language': 'Which language should Claude write to you in?',

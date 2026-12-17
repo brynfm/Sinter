@@ -1,24 +1,29 @@
-"""role claim and owner takeover: seat moves (j508 spec D3, D4, D6). State read before the write transaction (process
-checks are slow); inside it the seat is read again, the rule applied, moved by revision, mirrored and logged. Release
-joins here later (Task 7). Part of sessions.py, one module per area."""
+"""role claim, owner takeover and release: seat moves (j508 spec D3, D4, D5, D6). State read before the write
+transaction (process checks and release facts are slow); inside it the seat is read again, the rule applied, moved by
+revision, mirrored and logged. Part of sessions.py, one module per area."""
 from __future__ import annotations
 
 import argparse
+import contextlib
 import secrets
 import subprocess
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
+import role_facts as facts
+import role_fence
 import role_identity as identity
+import role_note_text as note_text
 import sessions_role as role
 import sessions_role_store as roles
 import sessions_store as store
+from role_fence import TOKEN_LINE  # the one token sentence; sessions_role never binds it
 from sessions_agreement import _coordinator_part
-from sessions_base import AGREEMENT, process_state, RecordsUnavailable, State
+from sessions_base import AGREEMENT, process_state, Record, RecordsUnavailable, Refusal, State
 from sessions_coordination import Coordinator, holder_record
 from sessions_directory import find_caller
-from sessions_files import _reading, _writing
+from sessions_files import _input_text, _reading, _writing
 
 CHANGED = 'changed since you started: run again'
 HELD = '{role} is held by {member} ({harness}); the user can move the role'
@@ -27,7 +32,13 @@ ALREADY = 'you already hold {role} (revision {revision})'
 NOT_CLAUDE_MEMBER = 'only a Claude member of {role} claims it (role join {role} first)'
 SETUP_FIRST = "This project's agreement has no coordinator section: show the user `sessions.py setup --coordinator --dry-run` first."
 TAKEOVER_TO = 'role claim --takeover needs --to <member>'
+SEAT_MOVED = 'seat moved to {member}; move it back with takeover'  # a Codex holder of a role without powers
 NOT_TARGET = '{member} is not a member of {role}'
+NOT_HELD = 'nobody holds {role}: nothing to release'
+TEXT_OVER = 'note text is {size} characters, over {limit}: refused, nothing written'
+TEXT_UNREADABLE = 'cannot read the note file {path} ({reason}): refused, nothing written'
+OWNER_COMPLETES = ('{member_id} has no session to claim with (a Codex chat): the user completes it with role claim '
+                   '{role} --takeover --to {member_id}')
 
 
 def holder_gone(conn: store.Connection, held: roles.Binding, records: list | None,
@@ -39,6 +50,13 @@ def holder_gone(conn: store.Connection, held: roles.Binding, records: list | Non
     found = roles.member(conn, held.role, held.holder)
     if found is None or found.harness != 'claude' or found.session_row is None:
         return False
+    return live_record(conn, found, records, state_of) is None
+
+
+def live_record(conn: store.Connection, found: roles.Member, records: list,
+                state_of: Callable[[int, int | None], State]) -> Record | None:
+    """`found`'s RUNNING or UNVERIFIED record, by its stored pid+start or by its row's conversation id or a former
+    id; None when none. Reads the records directly: a session in a linked worktree counts (j529 I2)."""
     ids = [row[0] for row in conn.execute('SELECT conversation_id FROM sessions WHERE id = ? UNION ALL SELECT '
                                           'conversation_id FROM former_ids WHERE session = ?',
                                           (found.session_row, found.session_row)) if row[0]]
@@ -46,9 +64,22 @@ def holder_gone(conn: store.Connection, held: roles.Binding, records: list | Non
     for index, conversation in enumerate(ids or ['']):
         held_by = Coordinator(holder=conversation, pid=found.pid if index == 0 else None,
                               proc_start=start if index == 0 else None, since='', data={})
-        if holder_record(held_by, records, state_of) is not None:
-            return False
-    return True
+        record = holder_record(held_by, records, state_of)
+        if record is not None:
+            return record
+    return None
+
+
+def setup_first(project: Path | None, name: str) -> bool:
+    """`role claim` refuses with SETUP_FIRST: the coordinator role and an agreement without the coordinator section
+    (unreadable, or no project, counts as without). Role lines offer `setup` by the same check (j529 I1)."""
+    if name != roles.COORDINATOR:
+        return False
+    try:
+        text = (project / AGREEMENT).read_text(encoding='utf-8') if project is not None else ''
+    except OSError:
+        text = ''
+    return not _coordinator_part(text)
 
 
 def _main_tip(project: Path) -> str | None:
@@ -96,16 +127,33 @@ def _mirror(conn: store.Connection, name: str, stamp: str) -> None:
         store.write_coordinator(conn, dict(store.read_coordinator(conn) or {}), stamp)
 
 
+@contextlib.contextmanager
+def _table_refusal_row(project: Path, stamp: str, name: str, action: str, caller: identity.Caller,
+                       joined: bool = False) -> Iterator[None]:
+    """A harness-table refusal inside the write transaction rolls it back with its log row: the row is written after,
+    in a small write of its own, and the refusal goes on (every role verb logs where a write transaction exists)."""
+    try:
+        yield
+    except role.TableRefusal as refused:
+        _table_refusal_logged(project, stamp, name, action, caller, refused, joined)
+        raise
+
+
+def _table_refusal_logged(project: Path, stamp: str, name: str, action: str, caller: identity.Caller,
+                          refused: role.TableRefusal, joined: bool = False) -> None:
+    with _writing(project) as conn:
+        role._log(conn, stamp, name, role._member_of(conn, name, caller, joined=joined), action,
+                  {'refusal': str(refused), 'how': caller.how})
+
+
 def claim(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str, str], stamp: str,
           state_of: Callable[[int, int | None], State] = process_state) -> int:
     name = args.role
-    if name == roles.COORDINATOR:
-        try:
-            text = (project / AGREEMENT).read_text(encoding='utf-8')
-        except OSError:
-            text = ''
-        if not _coordinator_part(text):
-            return role._say(SETUP_FIRST)
+    bad = role.role_name_refusal(name)
+    if bad is not None:
+        return role._say(bad)
+    if setup_first(project, name):
+        return role._say(SETUP_FIRST)
     walk = identity.read_walk()
     process = role._own_process(root, env)
     with _reading(project) as conn:
@@ -122,7 +170,8 @@ def claim(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str,
         records = _records(root, env)
         gone = records is not None and holder_record(legacy, records, state_of) is None
     tip = _main_tip(project)
-    with _writing(project) as conn:
+    written = None
+    with _table_refusal_row(project, stamp, name, 'claim refused', caller, joined=True), _writing(project) as conn:
         now = roles.binding(conn, name)
         mine = role._member_of(conn, name, caller, joined=True)
         refusal = _claim_refusal(conn, name, mine, seen, now, legacy, own_legacy, gone)
@@ -131,6 +180,8 @@ def claim(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str,
         if refusal is not None:
             role._log(conn, stamp, name, mine, 'claim refused', {'refusal': refusal, 'how': caller.how})
             return role._say(refusal)
+        if now is None or now.holder != mine:  # spec D5: a gain needs the stored harness in the table (L7)
+            role._checked_harness(roles.member(conn, name, mine).harness)  # type: ignore[arg-type, union-attr]
         if now is not None and now.holder == mine:
             role._refresh(conn, process, caller)  # spec D1: a resumed holder's new process (F-M4)
             _mirror(conn, name, stamp)
@@ -145,7 +196,10 @@ def claim(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str,
                       {'from': now.holder if now else (legacy.holder if legacy else None), 'to': mine,
                        'because': args.because or ''})
             note = f'you hold {name} now (revision {revision})'
+            written = roles.latest_note(conn, name)
     print(note)
+    if written is not None:  # spec D3: a claim shows the release note the seat was left with
+        print('\n'.join(note_text.framed_note(written.written_by, written.facts, written.text)))
     if not role.fence_installed(project):
         print(role.NO_HOOK)
     return 0
@@ -172,8 +226,12 @@ def _claim_refusal(conn: store.Connection, name: str, mine: str | None, seen: ro
 
 
 def takeover(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str, str], stamp: str) -> int:
-    """Owner command (spec D3): the seat to --to in any state; a Codex member gets a new token, printed once."""
+    """Owner command (spec D3): the seat to --to in any state. A Codex member gets a new token: printed once for a
+    role with powers (it pushes with it); else only its hash is kept, never shown (no leak path)."""
     name = args.role
+    bad = role.role_name_refusal(name)
+    if bad is not None:
+        return role._say(bad)
     if not args.to:
         print(TAKEOVER_TO)
         return 2
@@ -197,8 +255,103 @@ def takeover(root: Path, project: Path, args: argparse.Namespace, env: Mapping[s
         _mirror(conn, name, stamp)
         roles.log(conn, stamp, name, revision, args.to, 'takeover',
                   {'from': now.holder if now else None, 'to': args.to})
+    if token and name not in role.ROLE_POWERS:
+        print(SEAT_MOVED.format(member=args.to))
+        return 0
     print(f'{name} moved to {args.to} ({target.harness}), revision {revision}')
     if token:
-        print('Give this token to that chat once; it is shown only now:')
         print(token)
+        print(TOKEN_LINE)
+    return 0
+
+
+def _note_text(args: argparse.Namespace) -> tuple[str, str | None]:
+    """The release note's free text from --text or --text-file, and the refusal when it cannot be used."""
+    if args.text_file:
+        try:  # the project's one --text-file reader: `-` is standard input, UTF-16 by its mark
+            text = _input_text(args.text_file, 'note')
+        except Refusal as error:
+            return '', TEXT_UNREADABLE.format(path=args.text_file, reason=type(error.__cause__ or error).__name__)
+    else:
+        text = args.text or ''
+    if len(text) > roles.ROLE_NOTE_TEXT_MAX:
+        return '', TEXT_OVER.format(size=len(text), limit=roles.ROLE_NOTE_TEXT_MAX)
+    return text, None
+
+
+def _release_refusal(conn: store.Connection, name: str, seat: roles.Binding | None, caller: identity.Caller,
+                     fence: str | None) -> str | None:
+    """Holder only (spec D3): the caller's own session row, or the seat's current token. A display form or a former
+    token proves nothing; no owner route."""
+    if seat is None or seat.holder is None:
+        return NOT_HELD.format(role=name)
+    if role_fence.holder_proof(caller, fence, seat.holder, seat.fence_hash):
+        return None
+    found = roles.member(conn, name, seat.holder)
+    return role.POWER_REFUSED.format(role=name, member=seat.holder, harness=found.harness if found else 'unknown',
+                                     time=seat.since)
+
+
+def _target_refusal(conn: store.Connection, name: str, to: str | None) -> str | None:
+    """--to names an active member whose harness is in the table (spec D3, D5; an unknown harness is no seat target
+    -> Refusal)."""
+    if to is None:
+        return None
+    target = roles.member(conn, name, to)
+    if target is None or target.left_at is not None:
+        return NOT_TARGET.format(member=to, role=name)
+    role._checked_harness(target.harness)
+    return None
+
+
+def release(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str, str], stamp: str) -> int:
+    """Spec D3, D5: text, holder and target checked, then the facts (slow) before the write; inside it holder and
+    revision read again, else CHANGED; the note at revision + 1, the seat vacant (reserved for --to), mirrored, logged
+    {"from": holder, "to": null}."""
+    name = args.role
+    text, refusal = _note_text(args)
+    if refusal is not None:
+        return role._say(refusal)
+    fence = args.fence or env.get(role.FENCE_ENV) or None
+    walk = identity.read_walk()
+    process = role._own_process(root, env)
+    table_refused: role.TableRefusal | None = None
+    with _reading(project) as conn:
+        if conn is None:
+            return role._say(NOT_HELD.format(role=name))
+        caller = identity.resolve(env, project, walk, conn)
+        seen = roles.binding(conn, name)
+        try:
+            refusal = _release_refusal(conn, name, seen, caller, fence) or _target_refusal(conn, name, args.to)
+        except role.TableRefusal as refused:  # read-only here: its row is written once the read is closed
+            table_refused = refused
+            refusal = None
+    if table_refused is not None:
+        _table_refusal_logged(project, stamp, name, 'release refused', caller, table_refused)
+        raise table_refused
+    found: dict[str, object] = {}
+    if refusal is None and seen is not None:
+        with _reading(project) as conn:
+            found = facts.collect_facts(project, seen.claim_tip, conn)  # type: ignore[arg-type]
+    with _table_refusal_row(project, stamp, name, 'release refused', caller), _writing(project) as conn:
+        now = roles.binding(conn, name)
+        if now is None or seen is None or (now.holder, now.revision) != (seen.holder, seen.revision):
+            refusal = refusal or CHANGED
+        refusal = refusal or _release_refusal(conn, name, now, caller, fence) or _target_refusal(conn, name, args.to)
+        if refusal is not None or now is None or now.holder is None:
+            refusal = refusal or CHANGED
+            role._log(conn, stamp, name, role._member_of(conn, name, caller), 'release refused',
+                      {'refusal': refusal, 'how': caller.how})
+            return role._say(refusal)
+        holder, revision = now.holder, now.revision + 1
+        roles.write_note(conn, name, revision, holder, stamp, found, text)
+        roles.move_seat(conn, name, now.revision, holder=None, reserved_for=args.to, fence_hash=None, claim_tip=None,
+                        since=stamp)
+        role._refresh(conn, process, caller)
+        _mirror(conn, name, stamp)
+        roles.log(conn, stamp, name, revision, holder, 'release', {'from': holder, 'to': None, 'reservedFor': args.to})
+        target = roles.member(conn, name, args.to) if args.to else None
+    print(f'released {name} (revision {revision})' + (f', reserved for {args.to}' if args.to else ''))
+    if target is not None and target.session_row is None:  # claim proves a member by its session row (spec D3)
+        print(OWNER_COMPLETES.format(role=name, member_id=target.member_id))
     return 0

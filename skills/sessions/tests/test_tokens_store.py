@@ -341,7 +341,8 @@ def test_busy_reasons_matches_run_busy(tmp_path, capsys):
         assert capsys.readouterr().out == ''
         sessions_busy.run_busy(env, True, processes=lambda: list(running), load=lambda: dict(load),
                                processes_top=dict, headroom=lambda: (None, None))
-        assert json.loads(capsys.readouterr().out)['reasons'] == reasons
+        said = json.loads(capsys.readouterr().out)['reasons']  # busy drops CPU and GPU load; the token scan keeps them
+        assert said == [reason for reason in reasons if not reason.startswith(('CPU at', 'GPU at'))]
     assert reasons == []
 
 

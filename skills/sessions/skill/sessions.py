@@ -1,8 +1,8 @@
 """The Claude Code sessions on this machine: who each one is, what it handles, and how to reach it today.
 
-The user runs one Claude session per part of a project (guns, UI, sound and so on), and the sessions hand each other
-work. A session's message address changes every time its editor restarts; its conversation and its name do not. This
-joins Claude Code's own record of each running session with its conversation's name and with the file the session
+The user runs several Claude sessions on a project, each carrying an outcome or a role (coordinator, tests, security
+and so on), and the sessions hand each other work. A session's message address changes every time its editor
+restarts; its conversation and its name do not. This joins Claude Code's own record of each running session with its conversation's name and with the file the session
 keeps in its project: a note on what it handles, the requests it holds, and whom it waits on.
 
 It reads Claude Code's files. Of them it changes only two, on a command: setup and tidy set the conversation
@@ -80,6 +80,7 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py tokens [--json] [--weeks N] [--project NAME] [--no-update]   where input tokens go, weekly ratio
     sessions.py tokens --jobs [--weeks N] [--json]   tokens per finished job of this project, by kind and week
     sessions.py tokens --update [--detach] [--if-older MINUTES] [--quiet]   token store: read what transcripts gained
+    sessions.py speed [--weeks N] [--jobs] [--json]   delivery time per finished job of this project, by week
 
 Run it from the Bash tool, as `python` on Windows and `python3` elsewhere.
 
@@ -101,6 +102,7 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_role_seat          role claim and owner takeover: seat moves, holder_gone (j508)
     sessions_harness_verb       harnesses: the harness table (harnesses.json) printed, read-only (j530)
     sessions_harness            resume lines per harness; render: typed argv items -> one command line, no free text (j531)
+    sessions_role_lines         role lines: seat state, chat mode, how each member continues a role; role show lines (j529)
     sessions_foreign_store      another project's database, read only as it is: `all`, the board (j552)
     sessions_route              labels (Work:, Note:, Into jN:), label warnings, duplicate checks; pure (j478)
     sessions_labels             labels on queue and backlog add: checks, notes, refused rows, warnings printed (j478)
@@ -159,7 +161,7 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_seen               seen: when the user last looked at each session, seen.json (j209)
     sessions_merge_proof        merge's proof: counts add up, no orphans; the board's orphan count (j219)
     sessions_merge_suggest      merge --suggest: candidates, pairs trading handovers and idle sessions; reads only (j235)
-    sessions_board_outside      the board's Pi sessions block and piSessions[] items
+    sessions_board_outside      the board's Pi sessions block, piSessions[] and codexSessions[] items
     sessions_progress           plan progress from project ledgers for the board and roadmap (j775)
     sessions_board_jobs         jobs and projects on the text and JSON boards
     sessions_board_activity     session activity, stuck work and close eligibility
@@ -196,6 +198,7 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_tokens             tokens: the store, sinter/tokens.db, its update, the weekly summary, the view (j743)
     sessions_tokens_jobs        tokens --jobs: tokens per finished job, its kind, look: flags (j71)
     sessions_tokens_cache       tokens: the summary cached until the store or its reader changes (j540)
+    sessions_speed              speed: delivery time per finished job, where it went, weekly trend (j616)
     sessions_usage_probe        usage --fable: the Fable weekly window, asked of a headless claude (j74)
     sessions_key                key: the key sessions of an autonomous project, their flag (j108)
     sessions_fable              fable: the Fable spend guard's verdict, its hook, the board's fableGuard (j116)
@@ -204,6 +207,7 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_outside            outside harness verbs (Harness record, AG): caller check, row id, join..done (Pi I10)
     sessions_ag                 ag: an Antigravity chat's board row: caller check, row id, join..done (go_decision)
     sessions_ag_text            Antigravity text: the rewrite table, the leftover check, the size cap (install and bridge)
+    sessions_codex_text         Codex text: Claude paths in Sinter's .md -> absolute paths (the Codex install)
     sessions_bridge             bridge: Claude rules -> .agents/rules, unsafe lines dropped; join's missing/stale check
     sessions_export             export --json: projects and jobs as one versioned object for outside readers (j199)
     sessions_lanes              batch: parses a plan's batch marks, task Files and Produces for `sessions.py batch` (j207)
@@ -320,6 +324,7 @@ from sessions_raised import post as post_raised, refresh as refresh_raised, run_
 from sessions_strays import run_strays
 from sessions_updates import run_updates
 from sessions_tokens import run_tokens
+from sessions_speed import run_speed
 from sessions_worktrees import run_worktrees
 from sessions_rename import run_rename_project
 from sessions_rename_names import run_rename_names
@@ -651,6 +656,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         if args.weekly_checks:  # the detached scan only: a failure there is the next day's retry
             run_updates(root, now, weekly=True)
         return code
+    if args.command == 'speed':
+        return run_speed(root, env, now, args)
     if args.command == 'export':
         return sessions_export.run_export(root, env, now, args.json, args.project, args.since, args.with_text)
     if args.command == 'snapshot':

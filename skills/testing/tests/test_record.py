@@ -68,6 +68,30 @@ def test_an_overlapped_run_is_never_judged_slower(tmp_path, repo, simple_map):
     assert status_of(tmp_path, config, [over], 'over')['flags']['over_budget'] == []
 
 
+def side(line: dict) -> dict:
+    """A line run beside own units (a lanes run)."""
+    return {**line, 'beside': ['c']}
+
+
+def test_slower_judges_beside_lines_against_beside_and_plain_against_plain(tmp_path, repo, simple_map):
+    config = budget_config(repo, simple_map)
+
+    def mixed(last: dict) -> list[dict]:  # plain at 10 s and beside at 30 s, by turns, then `last`
+        return [*(run_line('b', 14 - n, seconds=10) if n % 2 == 0 else side(run_line('b', 14 - n, seconds=30))
+                  for n in range(12)), last]
+
+    assert status_of(tmp_path, config, mixed(side(run_line('b', seconds=40))), 'beside')['flags']['slower'] == []
+    assert status_of(tmp_path, config, mixed(run_line('b', seconds=20)), 'plain')['flags']['slower'] == ['b']
+
+
+def test_over_budget_of_a_beside_line_allows_the_overlap_factor(tmp_path, repo, simple_map):
+    config = budget_config(repo, simple_map)  # a 10 s
+    assert status_of(tmp_path, config, [side(run_line('a', seconds=12))], 'within')['flags']['over_budget'] == []
+    flags = status_of(tmp_path, config, [side(run_line('a', seconds=14))], 'past')['flags']
+    assert flags['over_budget'] == ['a'] and flags['spikes'][0]['limit_seconds'] == 13.0, flags
+    assert status_of(tmp_path, config, [run_line('a', seconds=12)], 'plain')['flags']['over_budget'] == ['a']
+
+
 def test_torn_line_skipped(tmp_path, repo, simple_map, monkeypatch):
     monkeypatch.setenv('SINTER_TESTS_NOW', stamp(NOW))  # the hand-made line stays inside the 90-day trim
     folder = tmp_path / 'torn'
@@ -230,20 +254,51 @@ def test_status_json_shape(tmp_path, repo, simple_map):
 def test_full_by_head_holds_each_heads_last_full_run(tmp_path):
     """push-main and install ask whether the sha they push or install passed the full tier: each head's last full
     line, its time, passed, exit, full_id (None: content changed mid-run), covered (targets its covers_ids proves:
-    skipped ones left out) and reason (when set); a target line or a line with no head is not one."""
+    skipped ones left out), committed_tree (absent: false) and reason (when set); a target line or a line with no
+    head is not one."""
     first, second, third = '1' * 40, '2' * 40, '4' * 40
     covers = {'a': {'id': 'x', 'config': 'c'}, 'b': {'id': 'y', 'config': 'c'}}
     lines = [{**run_line('full', 4), 'head': first}, {**run_line('full', 3, passed=False), 'head': first},
              {**run_line('full', 2), 'head': second, 'reason': 'all skipped', 'full_id': 'f2', 'covers_ids': covers},
-             {**run_line('full', 1.8), 'head': third, 'full_id': 'f3', 'covers_ids': {}},
+             {**run_line('full', 1.8), 'head': third, 'full_id': 'f3', 'covers_ids': {}, 'committed_tree': True},
              {**run_line('a', 1.5), 'head': '3' * 40}, {**run_line('full', 1), 'head': None}]
     status = status_of(tmp_path, None, lines, 'by-head')
     assert status['full_by_head'] == {
-        first: {'time': stamp(NOW - timedelta(days=3)), 'passed': False, 'exit': 1, 'full_id': None, 'covered': 0},
+        first: {'time': stamp(NOW - timedelta(days=3)), 'passed': False, 'exit': 1, 'full_id': None, 'covered': 0,
+                'committed_tree': False},
         second: {'time': stamp(NOW - timedelta(days=2)), 'passed': True, 'exit': 0, 'full_id': 'f2', 'covered': 2,
-                 'reason': 'all skipped'},
-        third: {'time': stamp(NOW - timedelta(days=1.8)), 'passed': True, 'exit': 0, 'full_id': 'f3', 'covered': 0}}
+                 'committed_tree': False, 'reason': 'all skipped'},
+        third: {'time': stamp(NOW - timedelta(days=1.8)), 'passed': True, 'exit': 0, 'full_id': 'f3', 'covered': 0,
+                'committed_tree': True}}
     assert status_of(tmp_path, None, [], 'none')['full_by_head'] == {}
+
+
+def test_a_later_pass_off_a_clean_tree_keeps_a_heads_clean_pass_and_a_later_failure_replaces_it(tmp_path):
+    """A clean pass proved the head: a later pass with uncommitted changes (or content changed mid-run) at the same
+    head leaves it; a later failed line on the pass's content replaces it, as does a later clean pass."""
+    head = '1' * 40
+    clean = {**run_line('full', 3), 'head': head, 'full_id': 'f1', 'committed_tree': True}
+    dirty = {**run_line('full', 2), 'head': head, 'full_id': 'f2', 'committed_tree': False}
+    failed = {**run_line('full', 1, passed=False), 'head': head, 'full_id': 'f1', 'committed_tree': False}
+    by_head = status_of(tmp_path, None, [clean, dirty], 'kept')['full_by_head'][head]
+    assert by_head['time'] == clean['time'] and by_head['committed_tree'] is True, by_head
+    by_head = status_of(tmp_path, None, [clean, dirty, failed], 'failed')['full_by_head'][head]
+    assert by_head['time'] == failed['time'] and by_head['passed'] is False, by_head
+    by_head = status_of(tmp_path, None, [dirty, clean], 'clean last')['full_by_head'][head]
+    assert by_head['time'] == clean['time'] and by_head['committed_tree'] is True, by_head
+
+
+def test_a_later_failure_replaces_a_heads_clean_pass_only_when_it_may_have_tested_that_content(tmp_path):
+    """Same full id (a flaky test), unknown content (full_id None) or a clean tree: it may be the head's code that
+    fails, so it replaces the pass. A failure on other, uncommitted content says nothing of the head: kept."""
+    head = '1' * 40
+    clean = {**run_line('full', 3), 'head': head, 'full_id': 'f1', 'committed_tree': True}
+    failures = {'same id': ('f1', False, True), 'unknown': (None, False, True), 'clean': ('f3', True, True),
+                'other content': ('f2', False, False)}
+    for name, (fid, committed, replaces) in failures.items():
+        failed = {**run_line('full', 1, passed=False), 'head': head, 'full_id': fid, 'committed_tree': committed}
+        by_head = status_of(tmp_path, None, [clean, failed], name)['full_by_head'][head]
+        assert by_head['passed'] is (not replaces), (name, by_head)
 
 
 def test_a_whole_tier_reuse_line_neither_clears_over_budget_nor_shows_as_last_full(tmp_path, repo, simple_map):

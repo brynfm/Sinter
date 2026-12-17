@@ -1,5 +1,6 @@
 """Tests for `ask`: a command the sandbox refused, which the user must run, recorded for the board's Needs you."""
 import json
+from datetime import timedelta
 
 import pytest
 
@@ -180,6 +181,7 @@ def test_done_with_a_command_or_a_why_is_refused(tmp_path):
 
 
 QUESTION = 'Keep the Mocap clip or the Lyra one for the reload?'
+EARLIER_TURN = NOW - timedelta(minutes=30)  # an own ask a turn before the closing question (j647)
 
 
 def test_why_alone_is_a_question_for_the_user_kept_until_it_is_answered(tmp_path, capsys):
@@ -350,7 +352,7 @@ def test_done_on_a_question_clears_the_stuck_line_that_asked_it(tmp_path):
 def test_the_users_prompt_answers_a_turns_question_but_not_one_the_session_asked(tmp_path):
     crew(tmp_path)
     put_file(tmp_path, SID_A, 'Weapons.')
-    ask(tmp_path, None, QUESTION)
+    ask(tmp_path, None, QUESTION, now=EARLIER_TURN)
     sessions.run_asked(tmp_path, me(tmp_path), NOW, 'Shall I go on?')
     sessions.run_spoke(tmp_path, me(tmp_path), NOW)
     assert [item['why'] for item in read_file(tmp_path)['asks']] == [QUESTION]
@@ -471,7 +473,7 @@ def test_the_board_says_a_turns_question_waits_on_the_user_now_until_the_session
     from helpers import write_record
     crew(tmp_path)
     put_file(tmp_path, SID_A, 'Weapons.')
-    ask(tmp_path, None, QUESTION)
+    ask(tmp_path, None, QUESTION, now=EARLIER_TURN)
     sessions.run_asked(tmp_path, me(tmp_path), NOW, 'Shall I go on?')
     now_ms = int(NOW.timestamp() * 1000)
 

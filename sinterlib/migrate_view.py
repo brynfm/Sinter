@@ -18,7 +18,7 @@ from sinterlib import plan as planning
 from sinterlib import proven
 from sinterlib import settings as owned_settings
 from sinterlib.migrate import RECORD_SETTINGS_FILE, SETTINGS_FILES, rename_settings, translate_record
-from sinterlib.migrate import translate_record_settings
+from sinterlib.migrate import move_plugin_keys, translate_record_plugins, translate_record_settings
 from sinterlib.old_names import (
     MIGRATED_MARK, MIGRATION_DIR, NEW_INSTALLER, NEW_STATE, OLD_AG_PLUGIN, OLD_ENV_PREFIX, OLD_INSTALLER,
     OLD_MARKETPLACE, OLD_STATE)
@@ -69,8 +69,9 @@ def _recorded(env: Mapping[str, str], harness: str) -> bool:
 
 
 def _view_record(env: Mapping[str, str], checkout: Path, harness: str) -> planning.Record:
-    """The record as M4.3 and M4.4 write it: key, backup field and checkout translated; claude settings ids moved
-    as the live keys move. File ids stay (the state copy moves no install item: notice/ stays, migrate_store)."""
+    """The record as M4.3-M4.5 write it: key, backup field and checkout translated; claude settings ids moved as the
+    live keys move (M4.4) and the plugins move (M4.5). File ids stay (the state copy moves no install item: notice/
+    stays, migrate_store)."""
     data = _data(env, harness)
     old = old_install.old_record_file(data)
     if old is None:
@@ -79,7 +80,8 @@ def _view_record(env: Mapping[str, str], checkout: Path, harness: str) -> planni
     translated = translate_record(config.read_json(old, 'The old install record'), checkout, kind, data)
     if kind == 'claude' and isinstance(translated.get('settings'), dict):
         _, names, swapped = rename_settings(owned_settings.load(data / RECORD_SETTINGS_FILE))
-        translated['settings'] = translate_record_settings(translated['settings'], names, swapped)
+        translated['settings'] = translate_record_plugins(translate_record_settings(
+            translated['settings'], names, swapped), migrate_plugins.moved_plugins(data))
     return planning.record_from(translated)
 
 
@@ -101,11 +103,12 @@ def _live_ctx(ctx: config.Context) -> config.Context:
 
 def _planned(view: tuple[config.Context, planning.Record]) -> list:
     """Install's items on the live view (_live_ctx); Claude's settings.json is read with the keys M4.4 renames
-    already renamed."""
+    and M4.5 moves already moved."""
     ctx, record = view
     if ctx.harness == config.ANTIGRAVITY:
         return planning.build(_live_ctx(ctx), record)
-    settings = rename_settings(owned_settings.load(ctx.claude / RECORD_SETTINGS_FILE))[0]
+    settings = move_plugin_keys(rename_settings(owned_settings.load(ctx.claude / RECORD_SETTINGS_FILE))[0],
+                                migrate_plugins.moved_plugins(ctx.claude))
     return planning.build(ctx, record, settings)
 
 
@@ -378,7 +381,7 @@ def verify_after_install(env: Mapping[str, str], checkout: Path | None = None,
                     for result in migrate_plan.names_plan(env, checkout) if result.matches]
         except migrate_plan.Refused as refused:
             out += refused.lines
-    for harness in (config.HARNESSES if harnesses is None else harnesses):
+    for harness in (config.SWEPT_HARNESSES if harnesses is None else harnesses):
         out += _harness_checks(env, checkout, harness)
     return out
 

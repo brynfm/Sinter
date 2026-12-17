@@ -154,7 +154,7 @@ def test_run_tests_process_options(places, tmp_path, monkeypatch):
     assert options.get('timeout') is None
     assert options['creationflags'] == (NO_WINDOW if sys.platform == 'win32' else 0)
     # j587 T1: the run picks targets from real objects too, never a refs/replace stand-in's paths
-    assert options['env'] == {**env, 'GIT_NO_REPLACE_OBJECTS': '1'} and options['cwd'] == tmp_path
+    assert options['env'] == {**env, 'GIT_NO_REPLACE_OBJECTS': '1', 'SINTER_JOB': 'none'} and options['cwd'] == tmp_path
 
 
 @pytest.mark.parametrize('text, code, expect', [

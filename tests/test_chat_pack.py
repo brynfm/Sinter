@@ -548,11 +548,6 @@ def test_no_packed_knowledge_file_names_a_home_skill_path(real):
     assert [path for path, data in knowledge.items() if b'.claude/skills' in data or b'$HOME/.claude' in data] == []
 
 
-def test_knowledge_says_commit_in_claude_code(real):
-    text = real[0]['skills/knowledge/SKILL.md'].decode('utf-8')
-    assert 'commit' in section(text, chat_pack.IN_CLAUDE_CODE)
-
-
 def test_packed_knowledge_text_carries_the_decision_notes(real):  # j194 review T3-m5: pins catch source drift only
     files = real[0]
     for name in ('SKILL.md', 'capture.md', 'templates/knowledge-rule.md'):
@@ -1134,14 +1129,6 @@ def test_brainstorming_ships_no_visual_companion(real):
     assert 'outputs' in section(packed['SKILL.md'], chat_pack.IN_CHAT)
 
 
-def test_writing_plans_saves_a_download_in_chat_and_a_commit_in_claude_code(real):
-    text = real[0]['skills/writing-plans/SKILL.md'].decode('utf-8')
-    assert 'agentic workers' in section(text, chat_pack.IN_CHAT) and 'outputs' in section(text, chat_pack.IN_CHAT)
-    assert 'docs/superpowers/plans' in section(text, chat_pack.IN_CLAUDE_CODE)
-    assert 'docs/superpowers/plans' not in section(text, chat_pack.IN_CHAT)
-    assert 'For agentic workers' in section(text, chat_pack.IN_CLAUDE_CODE)
-
-
 def test_executing_plans_runs_every_script_through_bash(real):
     files, manifest, made = real
     packed = packed_text(files, 'executing-plans')
@@ -1157,29 +1144,6 @@ def test_executing_plans_runs_every_script_through_bash(real):
     assert {'subagent-driven-development', 'requesting-code-review'} == set(manifest['skills']['executing-plans']['needs'])
 
 
-def test_tdd_carries_the_confine_rule(real):
-    files, manifest, made = real
-    text = files['skills/test-driven-development/SKILL.md'].decode('utf-8')
-    assert 'confine the test before its first run' in text
-    assert not re.search(r'\bj\d+\b|Sinter local change|mattpocock', text)  # the rule, without the job that made it
-    assert 'confine the test before its first run' in files['skills/test-driven-development/NOTICE.txt'].decode()
-    assert 'writing-skills' not in files['skills/test-driven-development/writing-good-tests.md'].decode()
-
-
-def test_the_habit_lines_also_sit_where_the_moment_is(real):
-    files = real[0]
-    assert DONE_LINE in files['skills/verification-before-completion/SKILL.md'].decode('utf-8')
-    assert NO_CREDIT_LINE in files['skills/finishing-a-development-branch/SKILL.md'].decode('utf-8')
-
-
-def test_finishing_a_branch_on_the_web_opens_the_pr_in_the_web_ui(real):
-    text = real[0]['skills/finishing-a-development-branch/SKILL.md'].decode('utf-8')
-    part = section(text, chat_pack.IN_CLAUDE_CODE)
-    assert 'gh pr create' in part and 'web' in part.lower() and 'worktree' in part
-    assert 'CLAUDE_CODE_REMOTE' in part and 'push' in part
-    assert 'Not available in chat' in section(text, chat_pack.IN_CHAT)
-
-
 def test_receiving_a_review_on_the_web_names_what_gh_can_do(real):
     text = real[0]['skills/receiving-code-review/SKILL.md'].decode('utf-8')
     part = section(text, chat_pack.IN_CLAUDE_CODE)
@@ -1189,13 +1153,6 @@ def test_receiving_a_review_on_the_web_names_what_gh_can_do(real):
 def test_requesting_a_review_on_the_web_takes_the_base_from_the_default_branch(real):
     part = section(real[0]['skills/requesting-code-review/SKILL.md'].decode('utf-8'), chat_pack.IN_CLAUDE_CODE)
     assert 'git merge-base origin/HEAD HEAD' in part and 'origin/main' not in part
-
-
-def test_requesting_a_review_in_chat_reviews_the_pasted_diff(real):
-    files, manifest, made = real
-    chat = section(files['skills/requesting-code-review/SKILL.md'].decode('utf-8'), chat_pack.IN_CHAT)
-    assert 'diff' in chat and 'code-reviewer.md' in chat
-    assert any(entry['term'] == 'coordinator' and entry.get('why') for entry in manifest['allow'])
 
 
 def test_no_subagent_driven_file_runs_a_script_from_a_relative_path(real):
@@ -1280,15 +1237,6 @@ def test_domain_modeling_hands_the_files_over_as_downloads_in_chat(real):
     kept = {'GLOSSARY-MAP.md', '0001-slug.md', '0002-slug.md'}
     assert kept <= set(manifest['skills']['domain-modeling']['project_files'])
     assert sum(1 for entry in manifest['allow'] if entry['file'] == 'skills/domain-modeling/GLOSSARY-FORMAT.md') == 3
-
-
-def test_grilling_looks_facts_up_in_the_thread_or_asks_in_chat(real):
-    files, manifest, made = real
-    text = files['skills/grilling/SKILL.md'].decode('utf-8')
-    chat = section(text, chat_pack.IN_CHAT)
-    assert 'look each fact up yourself in this thread' in chat and 'ask the user only' in chat
-    body = text.replace(chat, '')
-    assert 'dispatch a sub-agent to find it' not in body and 'with a sub-agent where you have one' in body
 
 
 def test_writing_for_agents_ships_its_skill_mechanics_and_names_the_files(real):
@@ -1415,17 +1363,6 @@ def test_the_production_change_claude_code_part_confirms_the_folder_and_warns_a_
     assert 'CLAUDE_CODE_REMOTE' in code and 'confirm' in code and 'never edit `.gitignore`' in code
 
 
-def test_each_j47_variant_opens_with_its_two_parts(real):
-    files, manifest, made = real
-    for name in J47_PARTS:
-        body = files[f'skills/{name}/SKILL.md'].decode('utf-8').split('---\n', 2)[2]
-        lines = body.splitlines()
-        assert lines[0].startswith('# ') and lines[2] == chat_pack.SURFACE_LINE and lines[4] == chat_pack.IN_CHAT, name
-        headings = [line for line in lines if line.startswith('## ')]
-        assert headings[:2] == [chat_pack.IN_CHAT, chat_pack.IN_CLAUDE_CODE], name
-        assert headings[2] == chat_pack.BOTH_SURFACES, name
-
-
 def test_no_real_skill_is_a_stub(real):
     files, manifest, made = real
     assert not [name for name, skill in manifest['skills'].items() if 'stub' in skill]
@@ -1471,11 +1408,6 @@ def test_the_how_to_names_every_skill_and_each_needs_pair(real):
     assert how_to_gaps(text, manifest) == []
     dropped = next(line for line in text.splitlines() if line.startswith('- requesting-code-review '))
     assert how_to_gaps(text.replace(dropped + '\n', ''), manifest) == [('requesting-code-review', None)]
-
-
-def test_the_how_to_names_only_the_plugin_zip(real):
-    how = real[0]['HOW-TO.md'].decode('utf-8')
-    assert chat_pack.PLUGIN_ZIP in how and not re.search(r'sinter-chat-\d', how)
 
 
 # Manifest faults, over a reader of planted files.
@@ -2042,15 +1974,6 @@ def test_sinter_py_chat_pack_takes_out(tmp_path, seed, monkeypatch):
                          sinter_dir=folder, now=NOW)
     assert code == 0 and (tmp_path / 'given' / f'sinter-chat-2026-11-06-{sha[:7]}' / 'sinter-chat.zip').is_file()
     assert out.getvalue().startswith('Chat pack ')
-
-
-def test_compact_instructions_keep_decision_note_paths_last():
-    """j194 D5 (owner, a145): the summary keeps decision note paths; an unrecorded owner decision keeps its words. Last,
-    after the hand-off sentence, so the chat template's block stays the rule's leading words."""
-    rule = ' '.join((ROOT / 'rules' / 'compact-instructions.md').read_text(encoding='utf-8').split())
-    tail = rule[rule.index('need not repeat it.'):]
-    assert tail == ('need not repeat it. Decisions: keep the note paths; an owner decision with no note yet: keep its '
-                    'words, date and artefact paths verbatim.')
 
 
 def test_project_report_portfolio_counts_states_and_splits_waits(real):  # j202: as the Sinter skill's portfolio

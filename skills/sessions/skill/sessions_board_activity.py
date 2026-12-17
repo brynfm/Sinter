@@ -10,7 +10,7 @@ from pathlib import Path
 
 from sessions_base import (
     CHEAP_CONTEXT, CLEARED_STUCK_HOURS, OPENED_FILE, REOPEN_WAIT_MINUTES, USER_QUIET_MINUTES, FRESH_START_SECONDS,
-    HANDOVER_STUCK_HOURS, STUCK_NEEDS_YOU_TIMES, WAIT_STUCK_HOURS, _parse_stamp, _text, Record, STALE_GAP_MINUTES,
+    HANDOVER_STUCK_HOURS, STUCK_OVERDUE_TIMES, WAIT_STUCK_HOURS, _parse_stamp, _text, Record, STALE_GAP_MINUTES,
     STALE_MINUTES, _stamp)
 from sessions_files import Ask, asks_on_user, stuck_on_user, SessionFile, Status
 from sessions_coordination import Coordinator
@@ -72,13 +72,14 @@ class StuckWork:
     what: str  # the grant's tasks, the handover's title, or `<waited on>: <job>`
     since: datetime  # its last move: the age runs from here
     hours: int
-    needs_you: bool  # STUCK_NEEDS_YOU_TIMES its age: a Needs you item for the user
-    answered: bool = False  # a wait whose hand-back is in the waiter's backlog: it owes `wait --done`, never a Needs you
+    overdue: bool  # STUCK_OVERDUE_TIMES its age: the coordinator's to take back or drop, never the user's (j649)
+    answered: bool = False  # a wait whose hand-back is in the waiter's backlog: it owes `wait --done`, never overdue
 
     def data(self) -> dict:
         return {'kind': self.kind, 'session': self.session_id, 'name': self.name, 'jobs': list(self.jobs),
-                'what': self.what, 'since': _stamp(self.since), 'hours': self.hours, 'needsYou': self.needs_you,
-                'answered': self.answered}
+                'what': self.what, 'since': _stamp(self.since), 'hours': self.hours, 'overdue': self.overdue,
+                'answered': self.answered,
+                'needsYou': False}  # constant: older board pages still read it; stuck work never needs the user
 
 
 def _stuck_job_view(row) -> dict:
@@ -107,7 +108,7 @@ def _stuck_work(coordinator: Coordinator | None, directory: Directory, files: Ma
         if age < timedelta(hours=hours):
             return
         out.append(StuckWork(kind, session_id, name, tuple(numbers), what, since, int(age.total_seconds() // 3600),
-                             age >= timedelta(hours=hours * STUCK_NEEDS_YOU_TIMES)))
+                             age >= timedelta(hours=hours * STUCK_OVERDUE_TIMES)))
 
     shown: list[tuple[str, str, SessionFile | None, Row | None]] = [
         (row.session_id, row.name or row.short_id, directory.files.get(row.session_id), row)
@@ -161,7 +162,7 @@ def _stuck_work(coordinator: Coordinator | None, directory: Directory, files: Ma
         if back:  # its hand-back came and `wait --done` was not run: never the user's to chase
             flag('wait', session_id, name, [], f'{wait.on_name}: {wait.job}', max(back), [], WAIT_STUCK_HOURS)
             if out and out[-1].kind == 'wait' and out[-1].session_id == session_id:
-                out[-1] = dataclasses.replace(out[-1], needs_you=False, answered=True)
+                out[-1] = dataclasses.replace(out[-1], overdue=False, answered=True)
             continue
         if park_of(coordinator, on, directory.files.get(on) or files.get(on), now) is None:  # a parked one: not asked
             flag('wait', session_id, name, [], f'{wait.on_name}: {wait.job}', since, [], WAIT_STUCK_HOURS)

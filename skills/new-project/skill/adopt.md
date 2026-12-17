@@ -41,20 +41,21 @@ Runs after step 6: the roles are known then.
 - Running ones: `sessions.py` (bare listing).
 - Closed ones: `sessions.py closed` (title only: title, date, size, id, resume line). Running state unknown -> ask the user whether that session is still open before resuming it.
 - Map each to a role by title. No title -> pick by date, size, folder; else leave it closed.
-- Running: user names it with `/rename` in its tab, pastes a register prompt (`sessions.py register --note "<part>"`). Prompt given to the user; never typed into another session.
+- Running: user names it with `/rename` in its tab, pastes a register prompt (`sessions.py register --note "<role or outcome>"`). Prompt given to the user; never typed into another session.
 - Closed: resume with the printed command in the printed folder, then register; or leave it closed.
 - Workspace style: a session of an inner repo registers to that repo's own board (`sessions.py check` flags it) -> leave it closed; its title only informs roles.
 - Merges (the sessions skill's `merge.md`): only between registered sessions, dry run first.
 - `sessions.py adopt`: only a registered closed session.
 
 ## Apply
-One list shown. Tests, backup, security and sessions (step 6) always, not on yes: the full set. The user may decline a piece; a decline is recorded (a session: `sessions.py decline <role>`; another piece: `knowledge.py decide`), never recommended; never the coordinator. Look: on yes.
+One list shown. Tests, backup, security and sessions (step 6) always, not on yes: the standard set, other roles planned. The user may decline a piece; a decline is recorded (a session: `sessions.py decline <role>`; another piece: `knowledge.py decide`), never recommended; never the coordinator. Look: on yes.
 - CLAUDE.md: theirs kept; missing template sections appended (`## Names` among them); diff shown. One pointer line to the other agents' rule files when present.
 - Knowledge: the project part (the core ran before the design phase, or runs now when the phase was skipped); existing docs indexed in place.
 - Licence: none found and the user says it is shared (no check of the remote's visibility): the Licence question once (the design document's Licence line when the phase ran; phase skipped and no licence found: Apply's list asks once whether it will be shared); files and the README section as `design-phase.md`'s End of phase writes them, shown in this diff; never written unasked. Work or client project: no licence question. History with other authors: say relicensing their code needs their consent; no `LICENSE` written.
 - Tests: step 8's gates where none exist, then adopt mode of the test map on the test command.
 - Look (screens): design-systems `check` report; adopt only on yes.
-- Backup (step 7), security (the security session's audit plan), sessions (step 6: the project part, the core and stack sessions): as for a new project.
+- Backup (step 7), security (the security session's audit plan), sessions (step 6: the project part, the building session, other roles planned): as for a new project.
+- Building session: the one the user names, else the one for the area with the most recent work (`git log`). Open exactly one; a second only when a second outcome can run at the same time. Sizing by commit count (sessions skill `suggest.md`) only after that.
 - Then step 10: roadmap and `sessions.py ready`.
 
 ## Never

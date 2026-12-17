@@ -25,8 +25,9 @@ In every project it refuses:
 - A shell command naming Claude's login file (`.credentials.json`), its conversation history or `~/.claude.json`. The
   machine's Read deny covers only the Read tool.
 - A model's write into a board's request folder (`.claude/session-roles/dashboard/requests/`): by a file tool, or by
-  any shell line naming it except one plain read, optionally piped into filters. The same goes for Sinter's Pi budget
-  file (`models.json` in Sinter's Pi state folder) and for `sessions.py pi models budget` or `apply`. Only you raise a
+  any shell line naming it except plain reads, optionally piped into filters and chained with each other (no cd).
+  The same goes for Sinter's Pi budget file (`models.json` in Sinter's Pi state folder: one plain read only) and
+  for `sessions.py pi models budget` or `apply`. Only you raise a
   paid spending cap: the board's Set cap types the command into a terminal and you press Enter, or you run it in your
   own terminal.
 
@@ -57,11 +58,11 @@ for the coordinator. The board notes when use is ahead of an even pace, and that
 Without this mod the main loop keeps the session's own model. On a plan with no Fable window, the Fable share has no
 effect.
 
-### screen-share
+### screen-share (parked)
 
-Screen-share mode, for every project, off by default. `/screen-share` (or `on`, `off`) hides personal and secret text
-in what Claude Code draws, in every session on the computer; the model still reads everything. See "Screen share"
-below.
+Parked since 2026-12-16: the code stays in `screen-share/`, but it is not installed, tested or maintained. Updating
+Sinter turns it off where it was on. If screen share was switched on at that moment, the coordinator goes on holding its
+notifications and hiding its line: delete `screen-share.json` in `~/.claude/sinter/`.
 
 ### sinter-extension
 
@@ -236,7 +237,6 @@ features and account entitlements remain with their respective apps.
 claude plugin marketplace add "<sinter>/mods"
 claude plugin install guard@sinter-mods --scope user
 claude plugin install coordinator@sinter-mods --scope user --config "heavyPrograms=<programs>"
-claude plugin install screen-share@sinter-mods --scope user
 python "<sinter>/mods/sinter-extension/install.py"
 ```
 
@@ -278,61 +278,6 @@ context from each model step's usage. Past the warning share, the agent's next t
 the cap every tool call is refused with "report now". A brief or a resume prompt sets its own cap with a line
 `Context cap: Nk`. The cap never applies to the main conversation, a fork, or the engine's own forks (memory,
 compaction).
-
-## Screen share
-
-Type `/screen-share on` before you share your screen and `/screen-share off` afterwards. `/screen-share` on its own
-switches it. The command takes effect at once, even while Claude is working, and applies to every session on the
-computer: the others follow within seconds and show `screen share on` under the prompt. It never turns itself off.
-
-Rows are hidden as they are drawn, so turn it on before the content appears. A plain terminal keeps what it already
-printed above the prompt, so clear it or open a new one after turning screen share on.
-
-Each hidden piece is replaced by a label:
-
-- keys and tokens: `[secret]` (for a `password=`-style setting the key stays and the value is hidden)
-- emails: `[email]`
-- the home folder's user name, in paths, in `~/.claude/projects` folder names and as a word anywhere: `[user]`
-- names: `[name]`
-- card numbers: `[card]`
-- IP addresses: `[ip]`
-- amounts of money: `[amount]`
-- phone numbers: `[phone]`
-
-Some harmless text gets hidden too: a shell `$10` reads as an amount, a four-part version such as `is 1.2.3.4` as an
-IP address, and a zero-padded id as a phone number. After a password, secret or token name, a value of any length
-hides when it is quoted, follows `=` with no space, or follows a flag (`--token x`), so `password: "none"` hides too.
-In prose (`secret: none`) a value shorter than 8 characters stays.
-
-Names come from your git `user.name` and `user.email`, both the global ones and a project's own when it sets others,
-plus the words in the option `screenShareWords`: names, companies or hosts, comma-separated, matched as whole words in
-any case. Set it with `/plugin configure screen-share@sinter-mods`.
-
-It covers your prompts, Claude's replies, command output (`/status` shows your account), question dialogs, the notices
-under the logo and the spinner's words. While it is on, tool rows are drawn short: the tool, one line of its input and
-the first lines of its result (`MAX_LINES` in `screen-share/hooks/rows.ts`). A folded group shows only counts by tool
-(`Read 3 · Grep 2`), and ctrl+o shows no more. A row it cannot draw shows `[hidden]`.
-
-The coordinator mod follows the same switch. While screen share is on, its notifications wait and come as one after
-you turn it off, its line under the prompt (your job and what comes next) is gone, and the session pane shows only
-`Screen share on: details hidden`. The line and the pane follow a change within seconds.
-
-It cannot hide:
-
-- the prompt box while you type
-- a `!` command and its output, or a slash command's arguments and output no command owns: these rows give a mod no
-  way in
-- the permission dialog, which shows a command or a file's whole content
-- notifications from anything but the coordinator
-- status lines and panes of mods other than the coordinator
-- log lines
-- the header (folder, account)
-- the window or terminal title
-- the board and the VS Code side bar
-- a teammate's message of several parts
-- thinking text, the todo list and the plan-approval dialog
-- a name it was not told
-- anything a plain terminal printed before you turned it on
 
 ## The board
 
@@ -460,7 +405,7 @@ and writes nothing unless every check passes; `--check` only checks.
 
 ## Tests
 
-- `claude plugin test .` in `guard/`, `coordinator/` and `screen-share/`.
+- `claude plugin test .` in `guard/` and `coordinator/`.
   One test file alone: `python mods/tools/modtest.py mods/coordinator register-tick` (from the repository's root).
   Files run side by side, a file's own tests one after another: keep a slow group of tests in its own file.
 - The page, side bar and look: `node --test` on the files in `sinter-extension/test/` (with no Node installed, use

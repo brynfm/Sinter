@@ -20,24 +20,29 @@
 // - or it, or the session's folder, holds a `session-roles` part (PARTS), and the line a `requests` part or a glob
 //   spelling it (`cd dashboard && cp x req*/`, `os.chdir(...)`, `git -C`) or any RUN_TIME character (`$`, backtick,
 //   `{`, `+`, `%`, `*`, `?`, `[`: a path built at run time, `$D/requests`, `'+'requests'`, `%VAR%`, `*/a.json`);
+//   in a heredoc body (heredocSplit) a `session-roles` part holding `*` or `?` (a regex's `\s*`) counts only when the
+//   line holds a `dashboard` or `requests` part;
 // - or the session's folder lies inside the request folder;
 // - or the line is over MAX_LINE and holds a `requests` part (the cost cap: refused unread).
-// A mentioning line runs only as one plain read: one reader (READERS) whose words are paths and flags, piped only into
-// FILTERS; no BREAKS character once the ends are trimmed (a chain, redirect, heredoc, substitution, script block,
-// second line, any continuation, any backtick); no OUTPUT_OPTION (`-o` in a lower-case flag cluster, `-O*`, `--o*`,
-// `--l*`, `--pa*`, `--pr*`); no filter word holding a path (PATH_WORD: a filter reads stdin, so a path is a file
-// argument, and any may be its output: `sort -Ro`, `uniq - out`) or naming `requests`; no pipe from a session inside
-// the folder.
+// A mentioning line runs only as plain reads (readOnlyChain): commands cut at `&&`, `||`, `;`, each a plain read (no
+// cd: a persisted cd would move later calls into the folder). A plain read: one reader (READERS) whose words are paths and flags, piped only
+// into FILTERS; no BREAKS character once the ends are trimmed (a redirect, heredoc, substitution, script block, second
+// line, any continuation, any backtick, a lone `&`); no OUTPUT_OPTION (`-o` in a lower-case flag cluster, `-O*`,
+// `--o*`, `--l*`, `--pa*`, `--pr*`); no filter word holding a path (PATH_WORD: a filter reads stdin, so a path is a
+// file argument, and any may be its output: `sort -Ro`, `uniq - out`) or naming `requests`; no pipe from a session
+// inside the folder.
 // Budget: `sessions.py` (any path), then `pi`, `models` and at once `budget` or `apply` (sets budgets from a file), in
 // one command.
 // a heredoc body that `cat` only writes to a file is not part of the line (fileTextHeader).
 // Accepted false refusals: any other command naming the folder (awk, sed, tee, xargs, ag, ack, `python -m json.tool`,
-// ForEach-Object, Out-File, a cd before the read), any line but a plain read holding `dashboard` then `requests`
+// ForEach-Object, Out-File, a cd or Set-Location before the read), any line but plain reads holding
+// `dashboard` then `requests`
 // (`src/dashboard/requests/`, a commit message saying so), a `2>&1` or `2>/dev/null`, a continued line, `grep -o`,
 // `ls -o`, `grep --line-number`, `-OutVariable`, lower-case PowerShell options (`-force`, `-encoding`), a filter
 // with a path (`| grep -f pats/x.txt`) or a word holding `requests`, any line but a plain read naming
 // `session-roles` with a RUN_TIME form, a job text holding `sessions.py pi models budget`, a regex glob starting a
-// name's letter before a separator, quote or blank (`\s*)`, `'\s*'`, `\d*\r*`) in any line but a plain read: a
+// name's letter before a separator, quote or blank (`\s*)`, `'\s*'`, `\d*\r*`) in any line but plain reads (in a
+// heredoc body, a `session-roles` glob only beside a `dashboard` or `requests` part): a
 // program may expand a quoted glob (`find -path '*/s*/dashboard/*'`, Python's glob, PowerShell's -Path); j452: the
 // same with a class or brace after the letter (`\s[a-z-]*'`, `s{e,x}*`), a caret opening a class read as negation.
 // Blind spot, ruled (U1-U6 re-review): paths built at run time beyond these forms (string joins naming no
@@ -49,7 +54,9 @@
 // brace alternatives and simple @(a|b) groups (alternativeRun). No general shell expansion. Review part 2 G5: the
 // whole line judged again with Bash's extglob groups as braces (extglobAsBraces); `@(`, `!(` are RUN_TIME; an 8.3 name
 // spelled with classes or braces counts (`{dashbo~1,x}`). Ruled: `!(x)` at a name's first letter (as `*`, above).
-// Since j438 no request file sets a cap: the folder clauses guard no money path (narrowing them: follow-up job).
+// Since j438 no request file sets a cap: the folder clauses guard no money path. Blind spot: a heredoc body's
+// `session-roles` glob with the rest of the path built at run time (`glob('.claude/s*')[0] + x`); heredoc bodies are
+// found by text: any `<<WORD` text (`echo '<<X'`) and shell-fed heredocs (`bash <<'EOF'`) count as bodies.
 // Pi's budget file (j437): `{pi_state}/models.json` holds each provider's paid monthly cap. {pi_state}: env
 // SINTER_PI_STATE, else %LOCALAPPDATA%/sinter/pi (Windows), else ~/.local/state/sinter/pi (outside_hook_core.py
 // pi_state_dir); an old install's `cide` folder counts too. Pi's own models.json in its agent folder
@@ -70,11 +77,15 @@
 //   The run judged per reading (`\` kept; dropped; as bash unescapes, FR-I3: raw CRs dropped as Git Bash
 //   does, then `\\` a `\`, quotes followed, ansic.ts unquoted), counted only with a unit that can be
 //   `models.json` elsewhere in it (j509 F5: a wildcard stands for one name; `src/{a,b}/{c,d}`, `src/*/*` run).
+//   First a regex call's raw string (rawEscapesRead): in `re.<fn>(r'...'` a `\` before a regex metachar at the
+//   literal's start or right after another such escape is no separator (`re.sub(r'\*\*(.+?)\*\*', ...)`); any other
+//   `\`, and every `\` of any other literal (`base + r'\*\*\x'`, PowerShell `$r'...'`), stays one. Only this half.
 // Accepted false refusals: any line but a plain read naming a `sinter/pi` folder (or `*/pi`, `{a,b}/pi`) and
 // `models.json` or another unit that can be it (`*`, a brace group with a comma): a project's own path (`code
 // src/sinter/pi/models.json`), a commit message saying so, a write of another file there with `*.json`; the same from
 // a session inside such a folder.
-// Blind to: paths built at run time (a variable holding the path, a script file, names a pipe hands on: `gci $X |
+// Blind to: a raw string literal written directly in a regex call, `re.<fn>(r'\*\*...'`, whose text is later used
+// as a path (`glob(re.compile(r'\*\*\*').pattern)`); paths built at run time (a variable holding the path, a script file, names a pipe hands on: `gci $X |
 // Remove-Item`); a shell line naming a moved {pi_state} by its plain path (the file tools know it); a `**` standing for
 // the folders (`~/.local/**/models.json`); the 8.3 name of a long-named SINTER_PI_STATE folder (`D:/state/PI-TES~1`);
 // a folder only the old CIDE_PI_STATE names, to the file tools (no mod reads an old name:
@@ -97,7 +108,7 @@ import {
 
 const CAP_TAIL = "A paid spending cap is raised only by the user, from the board's Set cap control or their own terminal; nothing to work around."
 const REQUEST_FOLDER_TEXT = "writes into a board's request folder (.claude/session-roles/dashboard/requests/), where a Set cap request raises a paid spending cap."
-const REQUEST_LINE_TEXT = "names a board's request folder (.claude/session-roles/dashboard/requests/) other than in one plain read (one reader such as cat, ls or Get-Content, piped only into filters, no redirect or chain); a Set cap request there raises a paid spending cap."
+const REQUEST_LINE_TEXT = "names a board's request folder (.claude/session-roles/dashboard/requests/) other than in plain reads (readers such as cat, ls or Get-Content, piped only into filters, chained only with each other; no redirect or cd); a Set cap request there raises a paid spending cap."
 const BUDGET_TEXT = "runs `sessions.py pi models budget` or `pi models apply`, which set a paid spending cap."
 const BUDGET_FILE_TEXT = "writes Sinter's Pi budget file ({pi_state}/models.json), which holds each provider's paid monthly cap."
 const BUDGET_FILE_LINE_TEXT = "names Sinter's Pi budget file ({pi_state}/models.json, each provider's paid monthly cap) other than in one plain read (one reader such as cat, ls or Get-Content, piped only into filters, no redirect or chain)."
@@ -120,7 +131,8 @@ const budgetFileLineRefusal = (raw: string): string =>
 type Name = readonly [string, RegExp]
 const ROLES_NAME: Name = ['session-roles', /^sessio~\d+$/]
 const REQUESTS_NAME: Name = ['requests', /^reques~\d+$/]
-const NAMES: readonly Name[] = [ROLES_NAME, ['dashboard', /^dashbo~\d+$/], REQUESTS_NAME]
+const DASHBOARD_NAME: Name = ['dashboard', /^dashbo~\d+$/]
+const NAMES: readonly Name[] = [ROLES_NAME, DASHBOARD_NAME, REQUESTS_NAME]
 const PATH_STOPS = /[/\\=:]+/
 
 // j452: a name spelled with classes or braces (`s[e]ssion-roles`, `[rR]equests`, `r{e,x}quests`; header). Matched on the
@@ -459,16 +471,46 @@ const extglobAsBraces = (text: string): string => {
 
 // Where a program's text or an option would end a path: `of=requests/a`, `-Path:requests\a`, `open('requests/a')`.
 const PARTS = /[\s\u0085'"`=:/\\(),;|&<>{}+[\]]+/
-const holdsPart = (text: string, name: Name): boolean => text.split(PARTS).some(part => named(trimmedEnd(part), name))
+// `plain`: a part holding `*` or `?` (a glob such as a regex's `\s*`) is no name.
+const GLOB_PART = /[*?]/
+const nameIn = (part: string, name: Name, spelled: boolean, plain: boolean): boolean =>
+  !(plain && GLOB_PART.test(part)) && named(trimmedEnd(part), name, spelled)
+const holdsPart = (text: string, name: Name, plain = false): boolean =>
+  text.split(PARTS).some(part => nameIn(part, name, false, plain))
 // j452: parts keeping `[ ] { } ,` whole; one holding a glob, class or brace may name it (named: classes, braces, a `?`
 // from posixClassesAsAny), whole or as list items (M2: a closing bracket left on the last).
 const SPELLED_PARTS = /[\s\u0085'"`=:/\\();|&<>+]+/
-const spelledPartNames = (part: string, name: Name): boolean =>
-  named(trimmedEnd(part), name, true) ||
-  (ITEM_MARKS.test(part) && listItems(part).some(item => item !== part && named(trimmedEnd(item), name, true)))
-const holdsSpelledPart = (text: string, name: Name): boolean =>
+const spelledPartNames = (part: string, name: Name, plain: boolean): boolean =>
+  nameIn(part, name, true, plain) ||
+  (ITEM_MARKS.test(part) && listItems(part).some(item => item !== part && nameIn(item, name, true, plain)))
+const holdsSpelledPart = (text: string, name: Name, plain = false): boolean =>
   SPELLED_GLOB_CHAR.test(text) &&
-  text.split(SPELLED_PARTS).some(part => SPELLED_GLOB_CHAR.test(part) && spelledPartNames(part, name))
+  text.split(SPELLED_PARTS).some(part => SPELLED_GLOB_CHAR.test(part) && spelledPartNames(part, name, plain))
+// Bash heredoc bodies, by lines, as [outside, bodies]: a `<<` or `<<-` (not `<<<`) and its word (quotes hidden by then,
+// a leading `\` dropped); a body ends at a line whose trimmed text is the word. Unterminated: no body (all outside).
+// Pure text: a `<<` inside a quote reads as a marker too; a body only narrows the `session-roles` glob (lineVerdict).
+const HEREDOC_WORD = /(?<!<)<<(?!<)-?[ \t]*\\?([A-Za-z0-9_][A-Za-z0-9_.-]*)/g
+const heredocSplit = (text: string): [string, string] => {
+  if (!text.includes('<<')) return [text, '']
+  const lines = text.split('\n')
+  const inBody = new Uint8Array(lines.length)
+  let words: string[] = []
+  let start = 0
+  lines.forEach((line, at) => {
+    if (words.length === 0) {
+      words = [...line.matchAll(HEREDOC_WORD)].map(match => match[1] ?? '')
+      start = at + 1
+    } else if (line.trim() === words[0]) {
+      inBody.fill(1, start, at)
+      words.shift()
+      start = at + 1
+    }
+  })
+  const outside: string[] = []
+  const bodies: string[] = []
+  lines.forEach((line, at) => (inBody[at] === 1 ? bodies : outside).push(line))
+  return [outside.join('\n'), bodies.join('\n')]
+}
 // j449: a glob right before `=` or `:` names no folder: the name would hold that character (a regex's `\s*=`, `\s*:`).
 // Marked on the text with quotes kept, so a string ending there (`{'.claude/s*': x}`) still counts. The mark leads, so
 // `named` turns the part down on its first character, unparsed. Linear: one split, skipped without both kinds.
@@ -515,8 +557,21 @@ const PATH_WORD = /[/\\]|[A-Za-z]:/ // a separator or a drive colon (V1, V2)
 // One reader piped only into filters. U1: no continuation joined, whatever the shell: any inner line end refuses.
 const plainRead = (raw: string, insideFolder: boolean): boolean => {
   const trimmedLine = raw.trim() // S6: a trailing line end is no second line
-  if (BREAKS.test(trimmedLine)) return false
-  const stages = trimmedLine.replace(HIDDEN, '').split('|')
+  return !BREAKS.test(trimmedLine) && pipelineReads(trimmedLine.replace(HIDDEN, ''), insideFolder)
+}
+// Plain reads chained (the request folder only): commands cut at `&&`, `||`, `;`, each a plain read; no other BREAKS
+// character, no lone `&`. No cd: a persisted cd would move later calls into the folder.
+const CHAIN_BREAKS = /[<>`(){}\r\n]/
+const CHAIN_STOPS = /&&|\|\||;/
+const readOnlyChain = (raw: string, insideFolder: boolean): boolean => {
+  const trimmedLine = raw.trim()
+  if (CHAIN_BREAKS.test(trimmedLine)) return false
+  const commands = trimmedLine.replace(HIDDEN, '').split(CHAIN_STOPS)
+  if (commands.some(command => command.includes('&'))) return false
+  return commands.every(command => pipelineReads(command, insideFolder))
+}
+const pipelineReads = (line: string, insideFolder: boolean): boolean => {
+  const stages = line.split('|')
   if (insideFolder && stages.length > 1) return false
   return stages.every((stage, at) => {
     const [first, ...words] = stage.trim().split(BLANKS)
@@ -743,6 +798,42 @@ const namesBudgetFile = (visible: string, unslashed: string, bash: string, cwd: 
   return cwd !== null && STATE_ROWS.some(row => mentionEnds(segmentsOf(cwd), row).length > 0)
 }
 
+// A regex call's raw string (`re.sub(r'\*\*', ...)`, any `re.<fn>(`, blanks allowed): a `\` before a regex metachar,
+// at the literal's start or right after another such escape, is no separator: the pair reads as ESCAPED, no name, no
+// wildcard. Any other `\` stays a separator, and every `\` of any other literal (`base + r'\*\*\x'`, `$r'\*'`,
+// `glob(pattern=r'\*')`). Linear: one scan, each literal once.
+const RAW_OPEN = /(?<![A-Za-z0-9_.])re\.[A-Za-z_]+\([ \t]*(?:[bBfF]?[rR]|[rR][bBfF])(?=['"])/g
+const REGEX_META = '*.+?()[]{}|^$\\'
+const ESCAPED = '\u0001'
+const rawEscapesRead = (text: string): string => {
+  if (!text.includes('\\')) return text
+  const kept: string[] = []
+  let from = 0
+  RAW_OPEN.lastIndex = 0
+  for (let open = RAW_OPEN.exec(text); open !== null; open = RAW_OPEN.exec(text)) {
+    const quoteAt = open.index + open[0].length
+    const quote = text.charAt(quoteAt)
+    const closing = text.startsWith(quote.repeat(3), quoteAt) ? quote.repeat(3) : quote
+    const body: string[] = []
+    let at = quoteAt + closing.length
+    let leading = true // at the literal's start or right after an escape
+    while (at < text.length && !text.startsWith(closing, at) && (closing.length === 3 || text.charAt(at) !== '\n')) {
+      const char = text.charAt(at)
+      const next = text.charAt(at + 1)
+      if (char === '\\' && next !== '' && leading && REGEX_META.includes(next)) body.push(ESCAPED)
+      else body.push(char === '\\' ? char + next : char)
+      leading = char === '\\' && leading && next !== '' && REGEX_META.includes(next)
+      at += char === '\\' ? 2 : 1
+    }
+    if (!text.startsWith(closing, at)) continue // unterminated: read as is
+    kept.push(text.slice(from, quoteAt + closing.length), body.join(''))
+    from = at
+    RAW_OPEN.lastIndex = at + closing.length
+  }
+  kept.push(text.slice(from))
+  return kept.join('')
+}
+
 // j452: names spelled with classes or braces, on parts keeping them whole, marked as j449's; review I1: again with each
 // class holding a POSIX member as `?` (posixClassesAsAny), whose `:` or `=` would cut the part (`s[[:alpha:]]ssion`).
 const spelledReadings = (joined: string): string[] => {
@@ -779,22 +870,33 @@ const fileTextHeader = (command: string): string => {
 }
 
 // G11 for a shell line (header): needs no parse, so judgeCommand runs it before one. cwd: the session's folder
-// (command.ts folder), null when unknown. G5: again with extglob groups as braces; only adds refusals.
+// (command.ts folder), null when unknown. G5: again with extglob groups as braces; only adds refusals. The budget half
+// reads raw strings' regex escapes first (rawEscapesRead), then the groups: an escaped `\*(` opens none.
 export const requestsLine = (command: string, cwd: string | null, shell?: 'bash' | 'powershell'): string | null => {
   const raw = shell === 'bash' ? fileTextHeader(command) : command
-  const said = lineVerdict(raw, raw, cwd)
+  const escaped = rawEscapesRead(raw)
+  const said = lineVerdict(raw, raw, escaped, cwd)
   if (said !== null) return said
   const braced = extglobAsBraces(raw)
-  return braced === raw ? null : lineVerdict(raw, braced, cwd)
+  const bracedEscaped = extglobAsBraces(escaped)
+  return braced === raw && bracedEscaped === escaped ? null : lineVerdict(raw, braced, bracedEscaped, cwd)
 }
-// `text`: the line as read (raw, or extglobAsBraces's); the refusal shows `raw` and plain reads judge it.
-const lineVerdict = (raw: string, text: string, cwd: string | null): string | null => {
+// `text`: the line as read (raw, or extglobAsBraces's); `budgetText`: the same for the budget half. The refusal shows
+// `raw` and plain reads judge it.
+const lineVerdict = (raw: string, text: string, budgetText: string, cwd: string | null): string | null => {
   const joined = text.replace(CONTINUATION, '')
   const visible = joined.replace(HIDDEN, '')
   const budget = budgetRun(visible)
   if (budget) return budget
   const unslashed = visible.replace(BACKSLASHES, '')
-  const budgetNamed = namesBudgetFile(visible, unslashed, unquoted(joined.split('\r').join('')), cwd)
+  const budgetJoined = budgetText === text ? joined : budgetText.replace(CONTINUATION, '')
+  const budgetVisible = budgetJoined === joined ? visible : budgetJoined.replace(HIDDEN, '')
+  const budgetNamed = namesBudgetFile(
+    budgetVisible,
+    budgetVisible.replace(BACKSLASHES, ''),
+    unquoted(budgetJoined.split('\r').join('')),
+    cwd,
+  )
   if (budgetNamed && !plainRead(raw, false)) return budgetFileLineRefusal(raw)
   const marked = globsBeforeStopsMarked(joined) // the folder's clauses (j449)
   const names = marked === joined ? visible : marked.replace(HIDDEN, '')
@@ -805,11 +907,22 @@ const lineVerdict = (raw: string, text: string, cwd: string | null): string | nu
     holdsPart(names, REQUESTS_NAME) || holdsPart(namesUnslashed, REQUESTS_NAME) || spelledPart(REQUESTS_NAME)
   if (requestsPart && raw.length > MAX_LINE) return lineRefusal(raw)
   const insideFolder = inFolder(cwd)
+  // In a heredoc body a `session-roles` glob (a regex's `\s*`) counts only with a `dashboard` or `requests` part.
+  const firmRoles = (text: string, spelled: boolean): boolean => {
+    const [outside, bodies] = heredocSplit(text)
+    const holds = spelled ? holdsSpelledPart : holdsPart
+    return holds(outside, ROLES_NAME) || holds(bodies, ROLES_NAME, true)
+  }
   const roles =
-    holdsPart(names, ROLES_NAME) ||
-    holdsPart(namesUnslashed, ROLES_NAME) ||
-    spelledPart(ROLES_NAME) ||
-    (cwd !== null && segmentsOf(cwd).some(segment => named(segment, ROLES_NAME)))
+    firmRoles(names, false) ||
+    firmRoles(namesUnslashed, false) ||
+    spelledTexts.some(text => firmRoles(text, true)) ||
+    (cwd !== null && segmentsOf(cwd).some(segment => named(segment, ROLES_NAME))) ||
+    ((holdsPart(names, ROLES_NAME) || holdsPart(namesUnslashed, ROLES_NAME) || spelledPart(ROLES_NAME)) &&
+      (requestsPart ||
+        holdsPart(names, DASHBOARD_NAME) ||
+        holdsPart(namesUnslashed, DASHBOARD_NAME) ||
+        spelledPart(DASHBOARD_NAME)))
   const mentioned =
     insideFolder ||
     holdsRun(names) ||
@@ -817,5 +930,5 @@ const lineVerdict = (raw: string, text: string, cwd: string | null): string | nu
     spelledTexts.some(text => holdsRun(text, true)) ||
     (roles && (requestsPart || RUN_TIME.test(raw))) ||
     alternativeRun(names)
-  return mentioned && !plainRead(raw, insideFolder) ? lineRefusal(raw) : null
+  return mentioned && !readOnlyChain(raw, insideFolder) ? lineRefusal(raw) : null
 }

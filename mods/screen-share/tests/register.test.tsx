@@ -49,6 +49,8 @@ const world = (on: On, flag?: string, home = PROFILE, env = machineEnv(home), gi
   const statuses: (string | undefined)[] = []
   const specs: Record<string, unknown>[] = []
   const seen: { component: string; props: Record<string, unknown> }[] = []
+  const suggested: string[] = []
+  let suggestFails = false
   let invalidations = 0
   const clock = mock.clock(on, { now: 1_000 })
   mock.env(on, env)
@@ -95,6 +97,11 @@ const world = (on: On, flag?: string, home = PROFILE, env = machineEnv(home), gi
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('prompt.suggest', (_, e) => {
+    if (suggestFails) throw new Error('refused')
+    suggested.push(e.text)
+    return { isShown: true }
+  })
   // The engine's own drawing: the props it was handed, as text.
   on('ui.render', ($, e) => {
     seen.push({ component: e.component, props: e.props as Record<string, unknown> })
@@ -111,7 +118,8 @@ const world = (on: On, flag?: string, home = PROFILE, env = machineEnv(home), gi
     heldWrite = hold
     return gate
   }
-  return { files, statuses, specs, seen, clock, invalidations: () => invalidations, holdRead, holdWrite }
+  return { files, statuses, specs, seen, clock, invalidations: () => invalidations, holdRead, holdWrite, suggested,
+    failSuggest: () => { suggestFails = true } }
 }
 
 // The first Text the surface drew for one instance of the component.
@@ -246,6 +254,54 @@ test('on: a spaced profile hides whole in a PowerShell listing header (I5)', asy
   world(on, '{"on":true}', 'C:\\Users\\Sam Ode')
   const header = await drawnText($, 'desktop', 'ToolResult', bash('    Directory: C:\\Users\\Sam Ode\nsam ode'))
   expect(header).toBe('    Directory: C:\\Users\\[user]\n[user]')
+})
+
+// The dim suggestion under an empty prompt is the engine's guess from the talk, so it can hold an address from it.
+test('on: a suggested prompt with something to hide is not shown; any other is, unchanged', async ($, on) => {
+  const w = world(on, '{ "on": true }')
+  expect(await $.prompt.suggest({ text: 'write to rv@mail.example' })).toEqual({ isShown: false })
+  expect(await $.prompt.suggest({ text: 'run the tests' })).toEqual({ isShown: true })
+  expect(w.suggested).toEqual(['run the tests'])
+})
+
+test('on: an address split by an invisible character, which the box draws whole, is not shown', async ($, on) => {
+  const w = world(on, '{ "on": true }')
+  expect(await $.prompt.suggest({ text: 'write to rv@\u200bmail.example' })).toEqual({ isShown: false })
+  expect(w.suggested).toEqual([])
+})
+
+test('a suggested prompt is not shown when its hook fails or the switch cannot be read', async ($, on) => {
+  const w = world(on, '{"on')
+  expect(await $.prompt.suggest({ text: 'write to rv@mail.example' })).toEqual({ isShown: false })
+  w.files.set(FLAG, '{"on":true}')
+  w.failSuggest()
+  expect(await $.prompt.suggest({ text: 'run the tests' })).toEqual({ isShown: false })
+})
+
+test("another session's switch on: a suggestion already in the box with something to hide is replaced", async ($, on) => {
+  const w = world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await $.prompt.suggest({ text: 'write to rv@mail.example' })
+  w.files.set(FLAG, '{"on":true}') // another process
+  await w.clock.advance(2_000)
+  await w.clock.settle()
+  expect(w.suggested).toEqual(['write to rv@mail.example', '/screen-share off'])
+})
+
+test("another session's switch on: a harmless suggestion in the box stays", async ($, on) => {
+  const w = world(on)
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+  await $.prompt.suggest({ text: 'run the tests' })
+  w.files.set(FLAG, '{"on":true}')
+  await w.clock.advance(2_000)
+  await w.clock.settle()
+  expect(w.suggested).toEqual(['run the tests'])
+})
+
+test('off: a suggested prompt is shown as it is', async ($, on) => {
+  const w = world(on)
+  expect(await $.prompt.suggest({ text: 'write to rv@mail.example' })).toEqual({ isShown: true })
+  expect(w.suggested).toEqual(['write to rv@mail.example'])
 })
 
 test('on: the spinner word and message are rewritten like the message rows (M2)', async ($, on) => {

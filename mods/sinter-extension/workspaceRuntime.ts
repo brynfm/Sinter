@@ -2,6 +2,7 @@
 // treats a display row, file name or VS Code setting as a harness argument.
 'use strict'
 
+import type { RoleLine, RolesApi } from './workspaceRoles'
 import type * as vs from 'vscode'
 import type { WorkspaceReasonsApi } from './workspaceReasons'
 const fs: typeof import('node:fs') = require('node:fs')
@@ -9,6 +10,7 @@ const path: typeof import('node:path') = require('node:path')
 const child: typeof import('node:child_process') = require('node:child_process')
 // Re-exported beside parse: the panel's sentence for the status fields parse keeps (workspace.ts is at its size line).
 const { unavailableText }: WorkspaceReasonsApi = require('./workspaceReasons.js')
+const { parseRoles }: RolesApi = require('./workspaceRoles.js')
 
 const names = { pi: 'Pi', claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' } as const
 type Tool = keyof typeof names
@@ -32,7 +34,7 @@ type Connections = { project: string; etag: string; service: Service; entries: C
 type Row = { key: string; title: string; ref: string; state: string; source: string; detail: string }
 type Snapshot = {
   version: 1; name: string; at: string; open: number; sessions: Row[]; needs: Row[]; jobs: Row[]
-  requestJobs: Record<string, string>; jobOwners: Record<string, string>
+  requestJobs: Record<string, string>; jobOwners: Record<string, string>; roles?: RoleLine[]
 }
 // Every value start.py status can send: link state, and the live read's closed-set refusal code.
 const linkStates = ['none', 'ok', 'broken'] as const
@@ -96,6 +98,9 @@ const parse = (raw: string): Status => {
     expect(object(board.requestJobs) && object(board.jobOwners))
     for (const [key, ref] of Object.entries(board.requestJobs)) expect(needs.has(key) && typeof ref === 'string' && jobs.has(ref))
     for (const [key, session] of Object.entries(board.jobOwners)) expect(jobs.has(key) && typeof session === 'string' && sessions.has(session))
+    const roles = parseRoles(board) // own scope: invalid roles drop, the board stands
+    if (roles) board.roles = roles
+    else delete board.roles
   }
   // An older or newer core never breaks the panel: an unknown value reads as absent, not an error.
   if (!(linkStates as readonly unknown[]).includes(data.linkState)) delete data.linkState

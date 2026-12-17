@@ -139,7 +139,7 @@ const renderPiSpend = (board: Board | null | undefined): void => {
     cell.className = warn ? 'warn' : ''
     out.push(h('dt', {}, row.provider), cell)
   }
-  const plans = board?.pi?.plan ?? []
+  const plans = Array.isArray(board?.pi?.plan) ? board.pi.plan : [] // a malformed plan never blanks the section
   for (const plan of plans) {
     out.push(h('dt.wide', { title: 'Estimated session use on this machine. Worker runs counted separately.',
       style: { overflowWrap: 'anywhere' } }, `ChatGPT plan (${plan.provider})`), piPlanDetails(plan))

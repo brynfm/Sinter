@@ -6,6 +6,9 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "workspace"))
+from unittest import mock
+
+from board_viewer import projection
 from board_viewer.projection import project
 
 
@@ -315,3 +318,177 @@ class ProjectionTests(unittest.TestCase):
                     board() | {'sessions': [worker(name='x' * 17000)]}, board() | {'jobs': [{}] * 2049}]:
             with self.assertRaises(ValueError):
                 project(bad)
+
+
+FIXTURE = Path(__file__).resolve().parents[2] / 'coordinator' / 'tests' / 'fixtures' / 'roles-board.json'
+
+
+def roles_board():
+    published = json.loads(FIXTURE.read_text(encoding='utf-8'))['board']
+    return board() | {'roles': published['roles'], 'rolesVersion': published['rolesVersion']}
+
+
+def line(value, fallback):
+    return projection._line(value, projection.ROLE_LABEL_MAX) or fallback
+
+
+def expected_roles(roles):
+    """The fixture's roles with every label through `_line` and its D5 fallback."""
+    out = deepcopy(roles)
+    for role in out:
+        holder = role['holder']
+        if holder is not None:
+            holder['label'] = line(holder['label'], holder['member'] or role['role'])
+            if holder['harnessLabel'] is not None:
+                holder['harnessLabel'] = line(holder['harnessLabel'], holder['harness'] or '')
+        for member in role['members']:
+            member['label'] = line(member['label'], member['member'])
+            member['chat']['label'] = line(member['chat']['label'], member['chat']['harness'])
+    return out
+
+
+class RolesProjectionTests(unittest.TestCase):
+    def test_fixture_roles_survive_projection(self):
+        src = roles_board()
+        before = deepcopy(src)
+        out = project(src)
+        self.assertEqual(src, before)
+        self.assertEqual(out['rolesVersion'], 1)
+        self.assertEqual(out['roles'], expected_roles(src['roles']))
+        self.assertEqual(out['roles'][1]['members'][1]['label'], 'weapons $(x)')
+
+    def test_bad_roles_drop_only_roles(self):
+        def changed(edit):
+            src = roles_board()
+            edit(src, src['roles'][0], src['roles'][0]['members'][0])
+            return src
+
+        def many(src, role, member):
+            src['roles'] = [dict(role, role=f'r{i}') for i in range(projection.ROLES_MAX + 1)]
+
+        cases = {
+            'version 2': lambda s, r, m: s.update(rolesVersion=2),
+            'version missing': lambda s, r, m: s.pop('rolesVersion'),
+            'version bool': lambda s, r, m: s.update(rolesVersion=True),
+            'roles over cap': many,
+            'members over cap': lambda s, r, m: r.update(members=[
+                dict(m, member=f'm{i}') for i in range(projection.ROLE_MEMBERS_MAX + 1)]),
+            'bad state': lambda s, r, m: r.update(state='stolen'),
+            'bad continue': lambda s, r, m: m.update({'continue': 'run-this'}),
+            'bad chat mode': lambda s, r, m: m['chat'].update(mode='shell'),
+            'holder id with a space': lambda s, r, m: r.update(holder=dict(s['roles'][3]['holder'], member='a b')),
+            'roles not a list': lambda s, r, m: s.update(roles={'builder': r}),
+            'role not an object': lambda s, r, m: s['roles'].append('builder'),
+            'revision a string': lambda s, r, m: r.update(revision='1'),
+            'revision negative': lambda s, r, m: r.update(revision=-1),
+            'since not a time': lambda s, r, m: r.update(since='yesterday'),
+            'joinedAt missing': lambda s, r, m: m.pop('joinedAt'),
+            'leftAt a number': lambda s, r, m: m.update(leftAt=5),
+            'label a list': lambda s, r, m: m.update(label=['x']),
+            'chat missing': lambda s, r, m: m.pop('chat'),
+            'harness with a slash': lambda s, r, m: m.update(harness='a/b'),
+            'legacy a string': lambda s, r, m: s['roles'][1]['holder'].update(legacy='true'),
+            'members missing': lambda s, r, m: r.pop('members'),
+            'duplicate role': lambda s, r, m: s['roles'].append(deepcopy(r)),
+            'duplicate member': lambda s, r, m: r['members'].append(deepcopy(m)),
+        }
+        plain = project(board())
+        for name, edit in cases.items():
+            with self.subTest(name):
+                out = project(changed(edit))
+                self.assertNotIn('roles', out)
+                self.assertNotIn('rolesVersion', out)
+                self.assertEqual(out, plain)
+        with self.subTest('raise inside the roles function'):
+            with mock.patch.object(projection, '_role', side_effect=RuntimeError('boom')):
+                self.assertEqual(project(roles_board()), plain)
+
+    def test_unknown_role_keys_are_dropped(self):
+        src = roles_board()
+        role = src['roles'][3]
+        role['token'] = SECRET
+        role['holder']['fence_hash'] = SECRET
+        role['members'][0]['pid'] = 4242
+        role['members'][0]['chat']['conversation'] = SECRET
+        out = project(src)
+        self.assertEqual(out['roles'], expected_roles(roles_board()['roles']))
+        self.assertNotIn(SECRET, json.dumps(out))
+        self.assertNotIn('4242', json.dumps(out['roles']))
+
+    def test_label_holding_a_path_is_blanked(self):
+        out = project(roles_board())
+        reviewer = out['roles'][3]
+        member = next(m for m in reviewer['members'] if m['member'] == '4')
+        self.assertEqual(member['label'], '4')
+        self.assertNotIn('Users', json.dumps(out['roles']))
+
+    def test_blanked_label_falls_back_to_the_member_id(self):
+        src = roles_board()
+        held = src['roles'][3]
+        held['holder']['label'] = ID
+        held['members'][0]['label'] = '   '
+        src['roles'][5]['holder'].update(member=None, label='C:/raw')
+        src['roles'][0]['members'][2]['label'] = 'x' * (projection.ROLE_LABEL_MAX + 1)
+        src['roles'][0]['members'][2]['chat']['label'] = 'y' * 20000
+        out = project(src)
+        self.assertEqual(out['roles'][0]['members'][2]['label'], 'codex-0a1b2c3d')
+        self.assertEqual(out['roles'][0]['members'][2]['chat']['label'], 'codex')
+        self.assertEqual(out['roles'][3]['holder']['label'], '1')
+        self.assertEqual(out['roles'][3]['members'][0]['label'], '1')
+        self.assertEqual(out['roles'][5]['holder']['label'], 'writer')
+
+    def test_bad_member_or_role_id_drops_only_that_one(self):
+        for bad in ('a b', '-lead', '', 'x/y', 'é', None, 7):
+            with self.subTest(bad):
+                src = roles_board()
+                src['roles'][0]['members'][1]['member'] = bad
+                src['roles'][2]['role'] = bad
+                src['roles'][0]['reservedFor'] = bad
+                out = project(src)
+                want = expected_roles(roles_board()['roles'])
+                del want[0]['members'][1]
+                want[0]['reservedFor'] = None
+                del want[2]
+                self.assertEqual(out['roles'], want)
+
+    def test_member_without_continue_reads_as_none(self):
+        src = roles_board()
+        del src['roles'][3]['members'][0]['continue']
+        want = expected_roles(roles_board()['roles'])
+        want[3]['members'][0]['continue'] = None
+        self.assertEqual(project(src)['roles'], want)
+
+    def test_board_without_roles_projects_as_before(self):
+        out = project(board())
+        self.assertNotIn('roles', out)
+        self.assertNotIn('rolesVersion', out)
+        self.assertEqual(project(board() | {'rolesVersion': 1}), out)
+
+
+class RoleStampTests(unittest.TestCase):
+    STAMP = '2026-12-16T21:23:44+0000'  # sessions_role._stamp's form: an offset without a colon
+
+    def test_offset_without_a_colon_reaches_fromisoformat_with_one(self):
+        """Python 3.10's fromisoformat refuses `+HHMM` (3.11 accepts it): the parser hands it `+HH:MM`."""
+        from datetime import datetime
+        from board_viewer import timestamps
+        seen = []
+
+        class Recording(datetime):
+            @classmethod
+            def fromisoformat(cls, value):
+                seen.append(value)
+                return datetime.fromisoformat(value)
+        with mock.patch.object(timestamps, 'datetime', Recording):
+            parsed = timestamps.parse_timestamp(self.STAMP)
+            timestamps.parse_timestamp('2026-12-16T21:23:44.5-0130')
+        self.assertEqual(seen, ['2026-12-16T21:23:44+00:00', '2026-12-16T21:23:44.500000-01:30'])
+        self.assertEqual(parsed.utcoffset().total_seconds(), 0)
+
+    def test_role_stamps_keep_their_roles(self):
+        src = roles_board()
+        for role in src['roles']:
+            role['since'] = role['since'] and self.STAMP
+            for member in role['members']:
+                member['joinedAt'] = self.STAMP
+        self.assertEqual(project(src)['roles'], expected_roles(src['roles']))

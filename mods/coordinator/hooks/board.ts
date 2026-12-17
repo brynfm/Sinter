@@ -59,6 +59,14 @@ export type PiBoardRow = {
   model: string | null; costToday: number | null; noExtension: boolean
 }
 
+// A Codex role member's row (`sessions.py board --json` `codexSessions[]`, j636 S1d): an `antigravity[]` row's keys +
+// `holder` (holds its role's seat). Codex has no hooks yet: seenAt null, never busy. Display only; spelled out as Pi's.
+export type CodexBoardRow = {
+  name: string; id: string; status: string | null; seenAt: string | null; busy: boolean; quietSeconds: number | null
+  open: number; place: string | null
+  holder: boolean
+}
+
 // j475: one background task of a session (a run_in_background shell, a Monitor; sessions_background.background_state):
 // running while its idle period trusts it, else how it ended, shown BACKGROUND_ENDED_MINUTES. Stamps UTC.
 export type BackgroundLine = { what: string; kind: string; state: 'running' | 'done' | 'failed' | 'stopped' | 'ended'; since: string; endedAt: string | null }
@@ -272,8 +280,9 @@ export type BoardRaised = { where: string; title: string; at: string }
 export type BoardRelayed = { session: string; sessionId: string; ask: number; question: string; words: string; recorder: string | null; at: string }
 
 // Work nobody picked up past its age (sessions.py, j42 T3): a grant unstarted, a handover unmoved, a wait unanswered.
-// `since` its last move; `needsYou` past twice its age: a Needs you item. The same item each refresh until it moves.
-// `answered`: a wait whose hand-back came, owing `wait --done`; never a Needs you item. A handover a session waits on
+// `since` its last move; `overdue` past twice its age: the coordinator's to take back or drop, never a Needs you item
+// (j649). `needsYou` always false now, kept for older pages. The same item each refresh until it moves.
+// `answered`: a wait whose hand-back came, owing `wait --done`; never overdue. A handover a session waits on
 // is one item, its `what` naming the waiter.
 export type BoardStuck = {
   kind: 'cleared' | 'handover' | 'wait'
@@ -284,10 +293,28 @@ export type BoardStuck = {
   since: string
   hours: number
   needsYou: boolean
+  overdue: boolean
   answered: boolean
 }
 
+// A role's seat and members as codes (sessions_role_lines, `role show --json`): no command text, path or id of a
+// conversation. `continue`: how a member takes the role up; null for a left member or an id a pasted line cannot carry.
+export type RoleHolder = { member: string | null; harness: string | null; harnessLabel: string | null; label: string; legacy: boolean }
+export type RoleMember = {
+  member: string; harness: string; label: string; joinedAt: string; leftAt: string | null
+  chat: { harness: string; label: string; mode: 'running' | 'resume' | 'recover' | 'picker' | 'none' | 'unknown' }
+  continue: 'holds' | 'claim' | 'owner-takeover' | 'setup' | 'none' | null
+}
+export type RoleLine = {
+  role: string; revision: number; since: string | null; reservedFor: string | null
+  state: 'held' | 'holder-gone' | 'vacant' | 'reserved'
+  holder: RoleHolder | null
+  members: RoleMember[]
+}
+
 export type Board = {
+  roles?: RoleLine[] // every role's seat and members; absent when they cannot be read, and in older data
+  rolesVersion?: number
   refused?: { sender: string; target: string; title: string; at: string; resent: boolean }[]
   generatedAt: string
   project: string
@@ -299,6 +326,7 @@ export type Board = {
   pids?: number[] // this project's running processes: the beat counts only their `<pid>.json`; absent in older data
   antigravity?: AgBoardRow[] // Antigravity chats, shown only; absent: none (older data, or none bound)
   piSessions?: PiBoardRow[] // Pi sessions, shown only; absent in older data
+  codexSessions?: CodexBoardRow[] // Codex role members, shown only; absent in older data
   // Claude tabs never typed into (§6): not in `sessions`. Absent in older data.
   emptyTabs?: { id: string; shortId: string; openedAt: string | null }[]
   notRunning: BoardGone[]

@@ -160,6 +160,37 @@ def test_batch_shared_is_a_target_flag_the_runner_accepts(repo, simple_map):
         testing.load_config(repo.path)
 
 
+def test_side_by_side_and_alone_are_flags_outside_every_hash(repo, simple_map):
+    """Lanes opt-in: full.side_by_side and a target's alone are true or false, default false; neither changes a
+    config hash, so toggling them keeps reuse."""
+    repo.write_map(simple_map())
+    before = testing.load_config(repo.path)
+    assert before.full.side_by_side is False and before.target('a').alone is False
+    data = simple_map()
+    data['full']['side_by_side'] = True
+    data['targets'][0]['alone'] = True
+    repo.write_map(data)
+    after = testing.load_config(repo.path)
+    assert after.full.side_by_side is True and after.target('a').alone is True
+    assert after.hashes == before.hashes
+    for place, key in ((lambda d: d['full'], 'side_by_side'), (lambda d: d['targets'][0], 'alone')):
+        broken = copy.deepcopy(data)
+        place(broken)[key] = 'yes'
+        repo.write_map(broken)
+        with pytest.raises(testing.ConfigError, match=f'{key}: must be true or false'):
+            testing.load_config(repo.path)
+
+
+def test_a_target_note_is_free_text_outside_every_hash(repo, simple_map):
+    """A target's `note` says why it is set as it is (an `alone`, a target kept targeted); it changes no hash."""
+    repo.write_map(simple_map())
+    before = testing.load_config(repo.path)
+    data = simple_map()
+    data['targets'][0]['note'] = 'alone: its tests bind one fixed port'
+    repo.write_map(data)
+    assert testing.load_config(repo.path).hashes == before.hashes
+
+
 def test_full_covers_resolved(repo, simple_map):
     repo.write_map(simple_map(full={'budget_minutes': 5, 'command': ['{python}', '-c', 'pass'], 'covers': 'all'}))
     assert testing.load_config(repo.path).full.covers == ('a', 'b')

@@ -41,11 +41,11 @@ def test_free_when_nothing_heavy_runs_and_the_load_is_low(tmp_path, capsys):
     assert capsys.readouterr().out == 'Free: CPU 10%, memory 40%, GPU 3%.\n'
 
 
-def test_cpu_memory_or_gpu_at_their_limits_is_busy(tmp_path, capsys):
+def test_only_memory_at_its_limit_is_busy_cpu_and_gpu_load_never(tmp_path, capsys):
     settings(tmp_path)
     assert busy(tmp_path, load={'cpu': 85.0, 'memory': 95.0, 'gpu': 85.0}) == sessions.MACHINE_BUSY
-    assert capsys.readouterr().out.startswith('Busy: CPU at 85%, memory at 95%, GPU at 85%. Hold costly work')
-    assert busy(tmp_path, load={'cpu': 84.9, 'memory': 94.9, 'gpu': 84.9}) == 0
+    assert capsys.readouterr().out.startswith('Busy: memory at 95%. Hold costly work')
+    assert busy(tmp_path, load={'cpu': 100.0, 'memory': 94.9, 'gpu': 100.0}) == 0
 
 
 def test_no_heavy_programs_named_reads_no_process_list(tmp_path):
@@ -72,7 +72,7 @@ def test_json_says_why(tmp_path, capsys):
                 headroom=(6.5, 12.0)) == 75
     assert json.loads(capsys.readouterr().out) == {
         'busy': True, 'running': ['blender'], 'cpu': 91.0, 'memory': 40.0, 'gpu': None,
-        'reasons': ['blender runs', 'CPU at 91%'], 'top': [], 'strays': [], 'handles': None,
+        'reasons': ['blender runs'], 'top': [], 'strays': [], 'handles': None,
         'avail_gib': 6.5, 'commit_avail_gib': 12.0, 'busy_at': sessions_busy.BUSY_AT}
 
 
@@ -310,11 +310,6 @@ def tables():
     return before, after
 
 
-def test_busy_line_names_the_top_processes_when_cpu_is_high(tmp_path, capsys):
-    assert busy(tmp_path, load={'cpu': 91.0, 'memory': 10.0, 'gpu': None}, tables=tables()) == 75
-    assert capsys.readouterr().out.splitlines()[1] == 'Using it: python x2 (38%), MsMpEng (22%), node (9%).'
-
-
 def test_busy_memory_names_by_memory(tmp_path, capsys):
     before, after = tables()
     after[7, 1] = Proc('MsMpEng', 10.0, 2048.0)
@@ -340,7 +335,7 @@ def test_busy_stands_when_the_snapshot_fails(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(sessions_busy_top.sys, 'platform', 'win32')
     monkeypatch.setattr(sessions_busy_top, '_windows', broken)
     assert sessions_busy_top.snapshot() == {}
-    assert busy(tmp_path, load={'cpu': 91.0, 'memory': 10.0, 'gpu': None}) == 75
+    assert busy(tmp_path, load={'cpu': 91.0, 'memory': 96.0, 'gpu': None}) == 75
     assert 'Using it' not in capsys.readouterr().out
 
 

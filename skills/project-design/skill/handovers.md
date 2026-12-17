@@ -28,7 +28,7 @@ all its asks in it; never a broadcast. The receiver records it with
       after j<a> (<owner>): go holds it until that closes. (when it goes live through a change) Then plan and run
       its change, hand over j<change>, with /production-change once the build is done.
     Where: <design doc path>; <your record's path>
-    Done when: built, its targeted tests green, committed (the full tier with the push batch); the hand-back names
+    Done when: built, its targeted tests green, committed (the main run at key moments); the hand-back names
       the commits. (when it goes live through a change) j<change> is done when its outcome is recorded; that
       hand-back names record, ticket, result.
     Reply to: <name> (<id>)

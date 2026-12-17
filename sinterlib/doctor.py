@@ -450,7 +450,7 @@ def survey(sinter: Path, probes: Probes) -> dict:
     claude = config.config_dir(probes.env)
     record = _record(claude)
     system = SYSTEMS.get(probes.platform, 'linux' if probes.platform.startswith('linux') else probes.platform)
-    found = [old_install.find(probes.env, harness) for harness in config.HARNESSES]  # the one rule (I-6, rev 4.2 I-1)
+    found = [old_install.find(probes.env, harness) for harness in config.SWEPT_HARNESSES]  # the one rule (I-6, rev 4.2 I-1)
     old = list(dict.fromkeys(line for each in found if each is not None for line in each.lines()))
     return {
         **({'old_install': '; '.join(old)} if old else {}),  # first key: JSON is the only output

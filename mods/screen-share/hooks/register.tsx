@@ -23,6 +23,7 @@ const live = {
   commandsStarted: 0, // switch commands: unequal counts = one is running
   commandsFinished: 0, // changed since a read began = that read may predate the command's write
 
+  suggested: null as string | null, // the last prompt suggestion that reached the box; it may still be in it
   words: [] as string[],
   gitWords: null as Promise<string[]> | null,
   user: null as Promise<string | undefined> | null,
@@ -32,6 +33,7 @@ const apply = ($: EngineInterface, on: boolean) => {
   live.flag = on
   $.ui.status(on ? STATUS : undefined)
   $.ui.invalidate('ui.render')
+  if (on) void coverSuggestion($).catch(() => {})
 }
 
 // At load: the file's rule (onFromText).
@@ -145,6 +147,17 @@ const redactor = async (): Promise<Hide> => {
   return (text: string) => redact(text, words, user)
 }
 
+// The box draws a suggestion without its invisible characters, so an address one splits must match too.
+const hasHidden = (hide: Hide, text: string) =>
+  [text, text.replace(/[\p{Cf}\p{Cc}]/gu, '')].some(drawn => hide(drawn) !== drawn)
+
+// Turned on elsewhere while a suggestion sits in the box: nothing takes one back, a new one replaces it.
+const coverSuggestion = async ($: EngineInterface) => {
+  const text = live.suggested
+  live.suggested = null
+  if (text !== null && hasHidden(await redactor(), text)) await $.prompt.suggest({ text: '/screen-share off' })
+}
+
 // Every render hook's first step (M12: one place for start, isOn and the redactor): the redactor while on, null
 // when off. The loader takes only function literals as hooks, so this is a call, not a wrapper.
 const hider = async ($: EngineInterface): Promise<Hide | null> => {
@@ -200,12 +213,19 @@ export const register: Register = (on, options) => {
     }
   })
 
-  for (const component of ['UserMessage', 'AssistantMessage', 'CommandOutput', 'InfoNotice'] as const) {
-    on('ui.render', { component }, async ($, e, next) => {
-      const hide = await hider($)
-      return hide ? next({ ...e, props: { ...e.props, text: hide(e.props.text) } } as never) : next(e)
-    }).catch(($, e, next) => hidden($, e, next as never) as never)
-  }
+  // One hook with a list: a loop variable's union type fits no overload of `on`.
+  on('ui.render', { component: ['UserMessage', 'AssistantMessage', 'CommandOutput', 'InfoNotice'] }, async ($, e, next) => {
+    const hide = await hider($)
+    return hide ? next({ ...e, props: { ...e.props, text: hide(e.props.text) } } as never) : next(e)
+  }).catch(($, e, next) => hidden($, e, next as never) as never)
+
+  // The box's dim suggestion, guessed from the talk. Dropped, never rewritten: Tab would put `[email]` in the prompt.
+  on('prompt.suggest', async ($, e, next) => {
+    const hide = await hider($)
+    if (hide && hasHidden(hide, e.text)) return { isShown: false }
+    live.suggested = e.text
+    return next(e)
+  }).catch(($, e, next) => (live.flag === false ? next(e) : { isShown: false }))
 
   // M2: the desktop's word names the step's file (`Creating notes.md`). Final M9: only strings rewritten; any other
   // `message` passes as null (next() refuses one missing), so a spinner with none still draws.

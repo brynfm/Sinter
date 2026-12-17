@@ -19,7 +19,7 @@ from test_liveness import FakeKernel32
 SKILL = Path(__file__).resolve().parents[1] / 'skill'
 # Pi's install: these five side by side in <Pi agent dir>/extensions/sinter-session/ (sessions_pi_session_install)
 HOOK_COPIES = (SKILL / 'pi' / 'pi_session_hook.py', SKILL / 'outside_hook_core.py', SKILL / 'outside_hook_paths.py',
-               SKILL / 'outside_hook_cost.py', SKILL / 'outside_hook_process.py')
+               SKILL / 'outside_hook_cost.py', SKILL / 'outside_hook_plan.py', SKILL / 'outside_hook_process.py')
 FLAGS = sessions_base.NO_WINDOW if sys.platform == 'win32' else 0
 SESSION = '3f9c2b1e-7d4a-4e8b-9a6c-1b2d3e4f5a6b'
 # run with `python -I` in the copy folder: the top-level modules importing the hook adds beside the standard library
@@ -124,4 +124,4 @@ def test_hook_process_isolated(tmp_path):
                            capture_output=True, text=True, env=env, cwd=folder, timeout=60, creationflags=FLAGS)
     assert probe.returncode == 0, probe.stderr
     assert set(probe.stdout.split()) == {'outside_hook_core', 'outside_hook_paths', 'outside_hook_cost',
-                                         'outside_hook_process', 'pi_session_hook'}
+                                         'outside_hook_plan', 'outside_hook_process', 'pi_session_hook'}

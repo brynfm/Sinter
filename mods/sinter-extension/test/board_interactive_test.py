@@ -14,13 +14,17 @@ TOOLS = HERE.parents[2] / "mods/build/terminal-board"  # developer packaging too
 sys.path[:0] = [str(HERE), str(TOOLS), str(HERE.parent / "workspace")]
 import make_archive
 
+# Hang guards, not speed claims: each wait ends once its condition holds. Wide, so a child slowed by targets run
+# beside this one (a full tier side by side) still starts, answers and exits inside it.
+WAIT_SECONDS = 30
+
 
 class TerminalArchiveTests(unittest.TestCase):
     def exercise(self, read, write, resize):
         def frame(keys, *expected, end="q quit"):
             if keys:
                 write(keys)
-            limit = time.monotonic() + 5
+            limit = time.monotonic() + WAIT_SECONDS
             text = ""
             while time.monotonic() < limit:
                 chunk = read()
@@ -103,7 +107,7 @@ class TerminalArchiveTests(unittest.TestCase):
             self.assertTrue(terminal.isalive())
             try:
                 self.exercise(read, terminal.write, terminal.set_size)
-                self.assertEqual(_winapi.WaitForSingleObject(child, 3000), _winapi.WAIT_OBJECT_0)
+                self.assertEqual(_winapi.WaitForSingleObject(child, WAIT_SECONDS * 1000), _winapi.WAIT_OBJECT_0)
                 self.assertEqual(terminal.get_exitstatus(), 0)
             finally:
                 if _winapi.WaitForSingleObject(child, 0) == _winapi.WAIT_TIMEOUT:
@@ -113,7 +117,7 @@ class TerminalArchiveTests(unittest.TestCase):
                         # Termination can race with a natural exit.
                         if _winapi.WaitForSingleObject(child, 0) != _winapi.WAIT_OBJECT_0:
                             raise
-                    self.assertEqual(_winapi.WaitForSingleObject(child, 3000), _winapi.WAIT_OBJECT_0)
+                    self.assertEqual(_winapi.WaitForSingleObject(child, WAIT_SECONDS * 1000), _winapi.WAIT_OBJECT_0)
         finally:
             _winapi.CloseHandle(child)
 
@@ -140,7 +144,7 @@ class TerminalArchiveTests(unittest.TestCase):
                                   start_new_session=True) as child:
                 try:
                     self.exercise(read, lambda s: os.write(master, s.encode()), resize)
-                    self.assertEqual(child.wait(timeout=3), 0)
+                    self.assertEqual(child.wait(timeout=WAIT_SECONDS), 0)
                 finally:
                     if child.poll() is None:
                         child.kill()

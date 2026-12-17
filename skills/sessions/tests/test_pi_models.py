@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 import pytest
 
 import outside_hook_core as core
-import outside_hook_cost as cost
+import outside_hook_plan as plans
 import sessions
 import sessions_directory
 import sessions_pi_models
@@ -108,8 +108,8 @@ def test_models_admin_verbs_terminal_only(state, probe, capsys, tmp_path):
 
 
 def test_plan_clear_verb(state, probe, capsys):
-    assert cost.mark_plan_out(state, 'openai', None, NOW)
-    assert cost.mark_plan_out(state, 'openai-codex', None, NOW)
+    assert plans.mark_plan_out(state, 'openai', None, NOW)
+    assert plans.mark_plan_out(state, 'openai-codex', None, NOW)
     path = state / core.PLAN_STATE_FILE
     before = path.read_bytes()
     assert pi('plan-clear', 'openai', CLAUDE_CODE_SESSION_ID='a-session') == 2
@@ -119,13 +119,13 @@ def test_plan_clear_verb(state, probe, capsys):
     assert path.read_bytes() == before
     assert pi('plan-clear', 'openai') == 0
     assert 'openai' in capsys.readouterr().out
-    assert cost.plan_out(state, 'openai', NOW) is None
-    assert cost.plan_out(state, 'openai-codex', NOW) and not probe['calls']
+    assert plans.plan_out(state, 'openai', NOW) is None
+    assert plans.plan_out(state, 'openai-codex', NOW) and not probe['calls']
     assert not (state / 'models.json').exists()
 
 
 def test_plan_clear_verb_lock_busy_refused(state, probe, capsys, monkeypatch):
-    assert cost.mark_plan_out(state, 'openai', None, NOW)
+    assert plans.mark_plan_out(state, 'openai', None, NOW)
     path = state / core.PLAN_STATE_FILE
     before = path.read_bytes()
     monkeypatch.setattr(core, 'LOCK_WAIT_S', 0)
@@ -138,10 +138,10 @@ def test_plan_clear_verb_lock_busy_refused(state, probe, capsys, monkeypatch):
 
 
 def test_plan_clear_verb_failed_write_refused(state, capsys, monkeypatch):
-    assert cost.mark_plan_out(state, 'openai', None, NOW)
+    assert plans.mark_plan_out(state, 'openai', None, NOW)
     monkeypatch.setattr(core, 'write_atomic', lambda *args: False)
     assert pi('plan-clear', 'openai') == 2 and 'sessions.py pi models plan-clear openai' in capsys.readouterr().out
-    assert cost.plan_out(state, 'openai', NOW)
+    assert plans.plan_out(state, 'openai', NOW)
 
 
 def test_models_set_remove_budget(state, probe, capsys):
@@ -613,6 +613,16 @@ def test_apply_checks_billing_rule(state, probe, capsys, tmp_path):
     assert not (state / 'models.json').exists()
 
 
+def test_set_codex_to_key_refused(state, probe, capsys):
+    """T1-M3: `set` an openai-codex entry to key: refused through entry_from with the --billing plan fix; unsaved."""
+    codex = ModelEntry('codex', 'openai-codex/gpt-5', 'low', (), 1, ('C:/Dev/Acme',), '', 'plan')
+    save_models(state, Models({'codex': codex}, {'openai-codex': PLAN_BUDGET}))
+    before = (state / 'models.json').read_bytes()
+    assert pi('set', 'codex', '--billing', 'key') == 2
+    assert '--billing plan' in capsys.readouterr().out
+    assert (state / 'models.json').read_bytes() == before
+
+
 def test_set_race_billing_changed_while_checking(state, probe, monkeypatch, capsys):
     probe['listed'], probe['auth'] = OPENAI_TABLE, OPENAI_PLAN_LOGIN
     plan = ModelEntry('a', 'openai/m', 'low', (), 1, ('C:/Dev/Acme',), '', 'plan')
@@ -687,6 +697,17 @@ def test_auth_check_oauth_outside_plan_providers():
         assert 'openai, openai-codex' in text and '/login google' in text and 'subscription' not in text
 
 
+@pytest.mark.parametrize('billing', ['key', 'plan'])
+def test_auth_check_named_unknown_kind_is_mismatch(billing):
+    """T2-M2: Pi names a login kind Sinter does not know -> LoginMismatch naming it, never 'no login kind'."""
+    with pytest.raises(sessions_pi_models.Refusal) as refused:
+        sessions_pi_models.auth_check('openai', billing=billing, name='w',
+                                      probe=_auth_probe({'status': 'ready', 'authType': 'bearer'}))
+    text = str(refused.value)
+    assert isinstance(refused.value, sessions_pi_models.LoginMismatch), text
+    assert 'bearer' in text and 'cannot bill' in text and '/login openai' in text and 'no login kind' not in text
+
+
 def test_auth_check_passes_no_refresh():
     calls = []
     sessions_pi_models.auth_check('openai', billing='plan', name='w',
@@ -741,8 +762,8 @@ def test_list_plan_and_key_separate(state, probe, capsys):
 
 def test_list_plan_historical_key_spend(state, probe, capsys):
     save_models(state, Models({}, {}))
-    assert cost.mark_plan_out(state, 'openai', None, NOW)
-    assert cost.mark_plan_out(state, 'openai-codex', None, NOW)
+    assert plans.mark_plan_out(state, 'openai', None, NOW)
+    assert plans.mark_plan_out(state, 'openai-codex', None, NOW)
     _worker(state, 'openai', 2.0)
     _worker(state, 'made-up', 9.0, run='j2-1')
     assert pi() == 0 and not probe['calls']
@@ -759,7 +780,7 @@ def test_list_shows_plan_lines_no_dollars(state, probe, capsys):
     path.parent.mkdir(parents=True, exist_ok=True)
     buckets = {'2026-12-15T12': {'input': 1234, 'cacheRead': 5000}, '2026-12-15T07': {'output': 1, 'cacheRead': 1}}
     path.write_text(json.dumps({'cost': {'planByProvider': {'openai': buckets}}}), encoding='utf-8')
-    assert cost.mark_plan_out(state, 'openai', None, NOW)
+    assert plans.mark_plan_out(state, 'openai', None, NOW)
     assert pi() == 0 and not probe['calls']
     text = capsys.readouterr().out
     assert ('ChatGPT plan (openai): 1,234 tokens 5 h, 1,235 7 d (+ 5,000 / 5,001 cache reads), '
@@ -776,6 +797,18 @@ def test_add_plan_without_count_caps_refused(state, probe, capsys):
     assert 'a' not in load_models(state).entries and probe['calls'] == []  # refused before the probe
     assert pi('budget', 'openai', '--idle-minutes', '3') == 0
     assert pi(*PLAN_ADD, '--billing', 'plan') == 0 and load_models(state).entries['a'].billing == 'plan'
+
+
+def test_set_any_field_of_plan_entry_needs_count_caps(state, probe, capsys):
+    """T3-M2 pin: once its provider budget lacks a count cap, every `set` of a plan entry (--notes too) is refused
+    with the budget fix, as a run would be; nothing saved."""
+    probe['listed'], probe['auth'] = OPENAI_TABLE, OPENAI_PLAN_LOGIN
+    plan = ModelEntry('a', 'openai/m', 'low', (), 1, ('C:/Dev/Acme',), '', 'plan')
+    save_models(state, Models({'a': plan}, {'openai': Budget(5.0, None, 20, 10, None, 1)}))  # no idleMinutes
+    before = (state / 'models.json').read_bytes()
+    assert pi('set', 'a', '--notes', 'x') == 2
+    assert PLAN_CAPS_FIX in capsys.readouterr().out
+    assert (state / 'models.json').read_bytes() == before
 
 
 def test_add_plan_no_budget_refused(state, probe, capsys):
@@ -809,3 +842,14 @@ def test_apply_plan_without_count_caps_refused(state, probe, capsys, tmp_path):
     assert (state / 'models.json').read_bytes() == before  # nothing saved
     assert pi('apply', str(_apply_file(tmp_path, [plan], {}))) == 0  # the saved budget's counts stand
     assert load_models(state).entries['a'].billing == 'plan'
+
+
+def test_set_billing_has_help(capsys):
+    """T1-M2: `set --billing` says what each kind is and that plan is openai-only, as `add --billing` does."""
+    import argparse
+    parser = argparse.ArgumentParser()
+    sessions_pi_models.add_models_parser(parser.add_subparsers())
+    with pytest.raises(SystemExit):
+        parser.parse_args(['models', 'set', '--help'])
+    out = ' '.join(capsys.readouterr().out.split())
+    assert 'plan: a ChatGPT plan login, openai, openai-codex only' in out, out

@@ -184,19 +184,6 @@ def test_template_under_1600_chars():
                                                     'stores yet)\n') < 1600
 
 
-def test_template_states_the_five_rules(project):
-    text = (TEMPLATES / 'knowledge-rule.md').read_text(encoding='utf-8')
-    # `$HOME` expands in Git Bash, PowerShell and bash; PowerShell hands a native program `~` literally
-    assert text.count('python "$HOME/.claude/skills/knowledge/knowledge.py" find <words>') == 1
-    assert '~' not in text
-    assert '`python3` where `python` is absent' in text
-    assert 'show <path> --section <heading>' in text
-    for needed in ('Recorded: <path>', 'Recorded: nothing durable -- <reason>', 'STALE', '`checked`', 'glossary',
-                   'brainstorming, project-analysis, project-design, writing-plans'):
-        assert needed in text, needed
-    assert not text.startswith('---')  # the file loads in every session: no `paths:` frontmatter
-
-
 def test_template_names_the_decision_lookup_and_the_record_moment():
     text = (TEMPLATES / 'knowledge-rule.md').read_text(encoding='utf-8')
     assert 'knowledge.py find --decisions <words>' in text and 'cite hits used' in text

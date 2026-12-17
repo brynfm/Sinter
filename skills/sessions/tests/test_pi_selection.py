@@ -13,6 +13,7 @@ import pytest
 
 import outside_hook_core as core
 import outside_hook_cost as cost
+import outside_hook_plan as plans
 import outside_hook_process as process
 import sessions_outside as outside
 import sessions_pi_billing as billing
@@ -20,7 +21,7 @@ import sessions_pi_spend as spend
 from helpers import NOW, sessions
 from outside_cases import pi_env
 from test_pi_session_extension import emit
-from test_pi_session_hook import CORE_FILE, COST_FILE, HOOK_FILE, PATHS_FILE, PROCESS_FILE, hook
+from test_pi_session_hook import CORE_FILE, COST_FILE, HOOK_FILE, PATHS_FILE, PLAN_FILE, PROCESS_FILE, hook
 from test_pi_spend_go import (CHAT_A, ROW, LOCAL, _probe, _row_jobs, caps, paid_board, pi_root,
                              plan_row, row_spend, run_selected, selected_env)
 
@@ -37,6 +38,11 @@ def _read(p):
     return json.loads(p.read_text(encoding='utf-8'))
 
 
+def _wind_down():
+    """R-I2: a receipt fault refuses only while a capped provider is at a gate level: anthropic at 95% of 200."""
+    row_spend(190)
+
+
 def _hold(folder, env, capsys, n=1):
     before = _row_jobs(folder)
     code, line = run_selected(env, capsys, n)
@@ -50,6 +56,7 @@ def _hold(folder, env, capsys, n=1):
                                    'malformed', 'case', 'busy'])
 def test_missing_or_changed_evidence(paid_board, capsys, monkeypatch, fault):
     plan_row('plan')
+    caps(openai=100)  # R-I2: at wind-down only a verified plan route earns the probe
     env = selected_env('openai/gpt-x', NOW)
     obs = _read(_file())
     row = _read(_path())
@@ -85,7 +92,7 @@ def test_missing_or_changed_evidence(paid_board, capsys, monkeypatch, fault):
         else:
             obs[fault] = 'different'
         assert core.write_atomic(_file(), obs)
-    _hold(paid_board, env, capsys)
+    assert spend.SELECTION_CHANGED in _hold(paid_board, env, capsys)
 
 
 @pytest.mark.parametrize('change', ['same-provider', 'aba', 'lost', 'instance', 'expired', 'plan-limit', 'cap',
@@ -112,7 +119,7 @@ def test_changed_after_preflight(paid_board, monkeypatch, capsys, change):
         elif change == 'expired':
             clock[0] += 61
         elif change == 'plan-limit':
-            assert cost.mark_plan_out(pi_root(), 'openai', None, NOW)
+            assert plans.mark_plan_out(pi_root(), 'openai', None, NOW)
         elif change == 'cap':
             caps(openai=100)
         elif change == 'lock':
@@ -170,7 +177,7 @@ def test_current_route_with_an_old_transcript(paid_board, capsys, monkeypatch, r
     env = selected_env(LOCAL + '/m' if route == 'local' else 'openai/gpt-x', NOW)
     _probe(monkeypatch, 'oauth' if route.startswith('plan') else 'api_key')
     if route == 'plan-limit':
-        assert cost.mark_plan_out(pi_root(), 'openai', None, NOW)
+        assert plans.mark_plan_out(pi_root(), 'openai', None, NOW)
     if route.endswith('limit'):
         assert ('plan-clear' if route == 'plan-limit' else '95%') in _hold(paid_board, env, capsys)
     else:
@@ -184,9 +191,10 @@ def test_missing_selection_only_stops_new_work(paid_board, capsys):
     row_spend(5)
     env = selected_env('anthropic/claude-x', NOW)
     assert run_selected(env, capsys)[0] == 0
+    _wind_down()
     _file().unlink()
     assert 'already started' in run_selected(env, capsys)[1]
-    _hold(paid_board, env, capsys, 2)
+    assert spend.SELECTION_CHANGED in _hold(paid_board, env, capsys, 2)
     assert sessions.main(['pi', 'session', 'status', '--doing', 'Reading'], env, NOW) == 0
 
 
@@ -250,7 +258,9 @@ def test_observation_without_current_binding(paid_board, hook, monkeypatch, faul
 
 @pytest.mark.parametrize('restart', ['same', 'other', 'competing', 'old-state'])
 def test_old_shell_cannot_be_revived(paid_board, tmp_path, hook, capsys, monkeypatch, restart):
-    """A start and a subsequent heartbeat may change the general extension mark, never revive an old shell."""
+    """A start and a subsequent heartbeat may change the general extension mark, never revive an old shell. R-I1: a
+    lost owner or one on another mark heals at the next run start (`turn`, sent right after the extension revoked its
+    receipt) with a new generation, while this process is the row's only one; the old shell stays dead."""
     import tempfile
     monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path))
     env = {**pi_env(CHAT_A), 'SINTER_PI_STATE': str(pi_root())}
@@ -273,14 +283,40 @@ def test_old_shell_cannot_be_revived(paid_board, tmp_path, hook, capsys, monkeyp
             data.pop('selectionOwner', None)
         assert core.write_atomic(_path(), data)
     assert _read(_path())['extensionMark'] == core.mark_digest(env[core.PI_MARK_ENV])
-    _hold(paid_board, {**env, 'SINTER_PI_SELECTION': token}, capsys)
-    if restart == 'same':
+    _wind_down()  # after the heartbeat: its recount rebuilds cost from the transcript
+    assert spend.SELECTION_CHANGED in _hold(paid_board, {**env, 'SINTER_PI_SELECTION': token}, capsys)
+    if restart != 'same':
+        assert _observe(hook, env, LOCAL + '/free') == (2, '')  # a heartbeat never repairs the owner
+        event('turn', env)
+        assert spend.SELECTION_CHANGED in _hold(paid_board, {**env, 'SINTER_PI_SELECTION': token}, capsys)
+    if restart == 'competing':  # two processes listed: the turn heals nothing
+        assert _observe(hook, env, LOCAL + '/free') == (2, '')
+    else:
         code, newer = _observe(hook, env, LOCAL + '/free')
         assert code == 0 and token != newer
         assert run_selected({**env, 'SINTER_PI_SELECTION': newer}, capsys)[0] == 0
-    else:
-        assert _observe(hook, env, LOCAL + '/free') == (2, '')
     assert sessions.main(['pi', 'session', 'status', '--doing', 'Reading'], env, NOW) == 0
+
+
+@pytest.mark.parametrize('name', ['start', 'turn'])
+@pytest.mark.parametrize('entry', ['start-unknown', 'view-less'])
+def test_own_process_entry_measured_afresh(paid_board, tmp_path, hook, monkeypatch, entry, name):
+    """R-M3: this process's entry without a start is measured again at start and turn; at start an older hook's
+    view-less entry of this pid gives way to this process's (Linux never checks a view-less entry, so never drops it)."""
+    import tempfile
+    monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path))
+    monkeypatch.setattr(process, 'same_view', lambda view, here: view == here)  # Linux's rule: no view = unknown
+    env = {**pi_env(CHAT_A), 'SINTER_PI_STATE': str(pi_root())}
+    own = os.getpid()
+    measured = {'pid': own, 'start': process.process_creation_time(own), 'view': process.pid_view()}
+    old = {'pid': own, 'start': None, 'view': process.pid_view()} if entry == 'start-unknown' else \
+        {'pid': own, 'start': measured['start']}
+    data = _read(_path())
+    data['processes'] = [old]
+    assert core.write_atomic(_path(), data)
+    hook.reply(name, CHAT_A, str(paid_board), env['PI_SESSION_FILE'], None, env, NOW, prefix_files=())
+    kept = [old] if entry == 'view-less' and name == 'turn' else []  # only a start replaces a view-less entry
+    assert _read(_path())['processes'] == kept + [measured]
 
 
 @pytest.mark.parametrize('elapsed', [60, 61, -1])
@@ -288,6 +324,7 @@ def test_age_includes_time_before_preflight(paid_board, hook, monkeypatch, capsy
     """The CLI captured NOW before project/caller lookups. A second clock covers those lookups as well."""
     env = {**pi_env(CHAT_A), 'SINTER_PI_STATE': str(pi_root())}
     clock = [100.0]
+    _wind_down()
     monkeypatch.setattr(cost, 'selection_tick', lambda: clock[0])
     code, token = _observe(hook, env, LOCAL + '/free')
     assert code == 0 and token
@@ -296,23 +333,25 @@ def test_age_includes_time_before_preflight(paid_board, hook, monkeypatch, capsy
     if elapsed == 60:
         assert run_selected(shell, capsys)[0] == 0
     else:
-        _hold(paid_board, shell, capsys)
+        assert spend.SELECTION_CHANGED in _hold(paid_board, shell, capsys)
 
 
 def test_valid_model_cannot_be_substituted(paid_board, hook, capsys):
     env = {**pi_env(CHAT_A), 'SINTER_PI_STATE': str(pi_root())}
+    _wind_down()
     code, token = _observe(hook, env, 'anthropic/claude-x')
     assert code == 0 and token
     selection = _read(_file())
     selection['model'] = LOCAL + '/free'
     assert core.write_atomic(_file(), selection)
-    _hold(paid_board, {**env, 'SINTER_PI_SELECTION': token}, capsys)
+    assert spend.SELECTION_CHANGED in _hold(paid_board, {**env, 'SINTER_PI_SELECTION': token}, capsys)
 
 
 @pytest.mark.parametrize('fault', ['missing', 'different-pid', 'unverified', 'reused', 'missing-start', 'view',
                                   'changed-after-claim', 'gone-after-claim', 'unreadable-after-claim'])
 def test_only_the_live_owner_can_grant(paid_board, hook, capsys, monkeypatch, fault):
     env = {**pi_env(CHAT_A), 'SINTER_PI_STATE': str(pi_root())}
+    _wind_down()
     code, token = _observe(hook, env, LOCAL + '/free')
     assert code == 0 and token
     env['SINTER_PI_SELECTION'] = token
@@ -349,7 +388,7 @@ def test_only_the_live_owner_can_grant(paid_board, hook, capsys, monkeypatch, fa
         assert core.write_atomic(_path(), row)
     elif fault == 'view':
         monkeypatch.setattr(process, 'pid_view', lambda: 'different')
-    _hold(paid_board, env, capsys)
+    assert spend.SELECTION_CHANGED in _hold(paid_board, env, capsys)
 
 
 def test_switch_during_final_process_check(paid_board, hook, monkeypatch, capsys):
@@ -401,15 +440,14 @@ def _live(fake, steps, child):
     assert proc.returncode == 0
 
 
-@pytest.mark.parametrize('scenario', ['switch', 'parallel', 'denied-unlink', 'crash'])
-def test_node_and_hook_switch_without_another_prompt(paid_board, tmp_path, monkeypatch, capsys, scenario):
-    """Real extension, hook and go with fake Pi, no installed config, shell command, auth or provider."""
+def _live_board(paid_board, tmp_path, monkeypatch):
+    """Fake Pi running the real extension and hook on paid_board's row: (driver, fake, child env, shell env)."""
     import test_pi_session_extension as driver
     if driver.NODE is None:
         pytest.skip('Node is unavailable')
     root = tmp_path / 'example'
     fake = driver.FakePi(root)
-    for source in (HOOK_FILE, CORE_FILE, PATHS_FILE, COST_FILE, PROCESS_FILE):
+    for source in (HOOK_FILE, CORE_FILE, PATHS_FILE, COST_FILE, PLAN_FILE, PROCESS_FILE):
         shutil.copyfile(source, fake.ext / source.name)
     # Use the hook's clock injection point. The child and fake board now agree without editing any receipt.
     child_hook = fake.ext / HOOK_FILE.name
@@ -427,6 +465,13 @@ def test_node_and_hook_switch_without_another_prompt(paid_board, tmp_path, monke
     child = {k: os.environ[k] for k in ('SystemRoot', 'WINDIR', 'PATH') if k in os.environ}
     child.update(SINTER_PI_STATE=str(pi_root()), HOME=str(root), USERPROFILE=str(root), TEMP=str(root), TMP=str(root),
                  LOCALAPPDATA=str(root), APPDATA=str(root), CLAUDE_CONFIG_DIR=str(root / '.claude'))
+    return driver, fake, child, env
+
+
+@pytest.mark.parametrize('scenario', ['switch', 'parallel', 'denied-unlink', 'crash'])
+def test_node_and_hook_switch_without_another_prompt(paid_board, tmp_path, monkeypatch, capsys, scenario):
+    """Real extension, hook and go with fake Pi, no installed config, shell command, auth or provider."""
+    driver, fake, child, env = _live_board(paid_board, tmp_path, monkeypatch)
     row_spend(95, model='openai/gpt-x')
     caps(anthropic=100)
     steps = [driver.start(), driver.turn()]
@@ -465,3 +510,112 @@ def test_node_and_hook_switch_without_another_prompt(paid_board, tmp_path, monke
     elif scenario == 'parallel':
         assert 'already started' in run_selected(shell, capsys)[1]
         _hold(paid_board, shell, capsys, 2)
+
+
+WAY_OUT = 'If it repeats: type /reload in Pi while it is idle, or restart Pi.'
+
+
+def test_receipt_refusals_name_the_way_out():
+    """R-C1: a lost owner, a quit twin's leftover entry or a pre-receipt extension clears only at a session start."""
+    assert spend.SELECTION_CHANGED.endswith(' ' + WAY_OUT) and spend.BILLING_CHANGED.endswith(' ' + WAY_OUT)
+    doc = (Path(spend.__file__).parent / 'pi-sessions.md').read_text(encoding='utf-8')
+    line = next(each for each in doc.splitlines() if each.startswith('- Start a new job from a fresh Pi shell'))
+    assert '/reload' in line and 'restart Pi' in line and 'not `!`' in line
+
+
+@pytest.mark.parametrize('case', ['ok', 'other-provider', 'plan', 'after-claim'])
+def test_missing_receipt_gates_every_capped_provider(paid_board, capsys, monkeypatch, case):
+    """R-I2: no receipt -> the unknown route: every capped provider's level, no plan exemption; none near -> go."""
+    monkeypatch.setattr(billing, 'BILLING_PROBE', lambda _: pytest.fail('no receipt ran a login check'))
+    if case == 'ok':
+        caps(openai=200, anthropic=100)
+        plan_row('plan')  # openai 95 of 200 USD
+    elif case == 'other-provider':
+        caps(anthropic=100)
+        row_spend(95, model='openai/gpt-x')  # anthropic's 95 USD booked, the transcript on openai
+    elif case == 'plan':
+        caps(openai=100)
+        plan_row('plan')  # a receipt would earn the plan probe; none earns no exemption
+    else:
+        caps(anthropic=100)
+        row_spend(50)
+        claim = outside._claim
+
+        def during(project):
+            claim(project)
+            row_spend(95)
+        monkeypatch.setattr(outside, '_claim', during)
+    env = selected_env('openai/gpt-x', NOW)
+    env.pop('SINTER_PI_SELECTION')
+    if case == 'ok':
+        assert run_selected(env, capsys)[0] == 0
+        assert len(_row_jobs(paid_board)[0]) == 1
+    else:
+        assert _hold(paid_board, env, capsys).strip() == spend.SELECTION_CHANGED
+
+
+@pytest.mark.parametrize('stage', ['gate', 'recheck'])
+def test_busy_row_lock_says_retry(paid_board, capsys, monkeypatch, stage):
+    """R-M1: the hook or the billing verb holds the row lock for ms: go waits LOCK_WAIT_S, then says busy."""
+    row_spend(5)
+    env = selected_env('anthropic/claude-x', NOW)
+    lock = core.lock_file(_path())
+    waits = []
+    locked = core.locked
+
+    def spy(path, wait=None):
+        if path == lock:
+            waits.append(wait)
+        return locked(path, wait)
+    monkeypatch.setattr(core, 'locked', spy)
+    monkeypatch.setattr(core, 'LOCK_WAIT_S', 0.05)
+    if stage == 'gate':
+        assert core.lock(lock, 0)
+    else:
+        claim = outside._claim
+
+        def during(project):
+            claim(project)
+            assert core.lock(lock, 0)
+        monkeypatch.setattr(outside, '_claim', during)
+    try:
+        assert _hold(paid_board, env, capsys).strip() == spend.ROW_BUSY
+    finally:
+        core.unlock(lock)
+    assert waits == [core.LOCK_WAIT_S] * (1 if stage == 'gate' else 2)
+
+
+def _shell_result(text=''):
+    return emit('tool_result', {'type': 'tool_result', 'toolCallId': 'c2', 'toolName': 'bash', 'input': {},
+                                'content': [{'type': 'text', 'text': text}], 'isError': False})
+
+
+def test_refused_receipt_dropped_at_once(paid_board, tmp_path, monkeypatch):
+    """R-M2: a shell whose go was refused for the receipt drops it: the retry observes afresh, never reuses it."""
+    driver, fake, child, env = _live_board(paid_board, tmp_path, monkeypatch)
+    steps = [driver.start(), driver.turn(), _command(LOCAL, 'free'), _shell_result('ok'), _command(LOCAL, 'free'),
+             _shell_result('Go: refused' + chr(10) + spend.SELECTION_CHANGED + chr(10)), _command(LOCAL, 'free')]
+    with _live(fake, steps, child) as out:
+        keys = [step['revision'] for step in out['results']]
+    assert keys[0] is keys[1] is None and keys[2]
+    assert keys[3] == keys[4] == keys[2]  # an ordinary result keeps it; within the window it is reused
+    assert keys[5] is None and keys[6] and keys[6] != keys[2]
+
+
+def _extension_constant(name):
+    source = (Path(HOOK_FILE).parent / 'sinter-session' / 'index.ts').read_text(encoding='utf-8')
+    found = re.search('^const ' + name + ' = (.+?);', source, re.MULTILINE)
+    assert found, name
+    return found[1], source
+
+
+def test_selection_reuse_window_below_billing_heartbeat():
+    """R-M2: a reused receipt leaves go most of BILLING_HEARTBEAT_S; the window lives in one named constant."""
+    value, source = _extension_constant('SELECTION_REUSE_MS')
+    assert 0 < int(value.replace('_', '')) < cost.BILLING_HEARTBEAT_S * 1000 / 2
+    assert 'now - observed.at < SELECTION_REUSE_MS' in source and source.count(value) == 1  # no other copy
+
+
+def test_selection_refused_text_is_go_first_sentence():
+    value, _ = _extension_constant('SELECTION_REFUSED')
+    assert json.loads(value) == spend.SELECTION_CHANGED.split('. ')[0] + '.'

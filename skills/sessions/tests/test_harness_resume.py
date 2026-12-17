@@ -21,6 +21,8 @@ import sessions_export
 import sessions_files
 import sessions_harness
 import sessions_publish
+import sessions_role_store as roles
+import sessions_store
 from helpers import NOW, SID_A, SID_B, alive, jsonl, me, project, put_file, title, write_record, write_transcript
 from sessions_agreement import _script_path
 from sessions_base import RecordsUnavailable, Refusal
@@ -306,6 +308,57 @@ def test_default_shell_follows_the_platform(monkeypatch):
     assert sessions_harness.default_shell() == 'powershell'
     monkeypatch.setattr(sessions_harness.os, 'name', 'posix')
     assert sessions_harness.default_shell() == 'posix'
+
+
+# -- literal and target kinds, 'both' quoting (j529 spec D3) ---------------------------------------------------------
+
+ROLE_WORDS = ('role', 'claim', '--takeover', '--to', 'resume', 'setup', '--coordinator', '--dry-run')
+
+
+def role_line(*items, shell='posix', literals=ROLE_WORDS):
+    return sessions_harness.render([Item('python', 'command'), *items], shell, literals=literals)
+
+
+@pytest.mark.parametrize('shell', ['powershell', 'posix', 'both'])
+def test_literal_kind_takes_only_listed_words(shell):
+    assert role_line(Item('role', 'literal'), Item('claim', 'literal'), Item('--takeover', 'literal'),
+                     shell=shell) == 'python role claim --takeover'
+    for text in ('publish', 'claim;', 'claim ', ' claim', '$(claim)', 'Claim', 'claim\n', '--to=x', '"claim"'):
+        with pytest.raises(ValueError):
+            role_line(Item(text, 'literal'), shell=shell)
+    with pytest.raises(ValueError):
+        role_line(Item('role', 'literal'), literals=())
+
+
+@pytest.mark.parametrize('literals', [('role', 'x y'), ('$(x)',), ('role', ''), ('-',), ('a.b',), ('Role',), 'role',
+                                      ('role', 1)])
+def test_literal_list_itself_is_checked(literals):
+    with pytest.raises(ValueError):
+        role_line(Item('python', 'flag'), literals=literals)
+
+
+@pytest.mark.parametrize('shell', ['powershell', 'posix', 'both'])
+def test_target_kind(shell):
+    for text in ('coordinator:1', 'coordinator:codex-ab12cd34'):
+        assert role_line(Item(text, 'target'), shell=shell) == f'python {text}'
+    for text in ('a b:1', 'a:1:2', 'a:$(x)', ':1', '-x:1', 'a:-1', 'a:', 'a', 'a:1\n', 'a.b:1'):
+        with pytest.raises(ValueError):
+            role_line(Item(text, 'target'), shell=shell)
+
+
+def test_both_mode_quotes_the_path():
+    path = BACKSLASH.join(['C:', 'x y', 'sessions.py'])
+    line = role_line(Item(path, 'path'), Item('resume', 'literal'), Item('coordinator:1', 'target'), shell='both')
+    assert line == 'python "C:/x y/sessions.py" resume coordinator:1'
+    assert shlex.split(line) == ['python', 'C:/x y/sessions.py', 'resume', 'coordinator:1']
+    assert role_line(Item('~/.claude/skills/sessions/sessions.py', 'path'), shell='both') == \
+        'python "~/.claude/skills/sessions/sessions.py"'
+    for character in ('$', '`', '"', "'", '%', '&', ';', '\u00e9', '\n', '(', '!'):
+        with pytest.raises(ValueError):
+            role_line(Item(f'C:/a{character}b/sessions.py', 'path'), shell='both')
+    for bad in ('', '-c', '--help'):
+        with pytest.raises(ValueError):
+            role_line(Item(bad, 'path'), shell='both')
 
 
 # -- resume_plan (spec D1; T1, T2, T3, T7) ---------------------------------------------------------------------------
@@ -856,3 +909,66 @@ def test_board_and_export_hold_no_resume_data(tmp_path, capsys):
     assert sessions.run_board(tmp_path, me(tmp_path), NOW, alive) == 0
     assert 'transcript gone: recover-prompt' in capsys.readouterr().out
     assert sessions_harness.resume_plan(tmp_path, me(tmp_path), NOW, 'lone', state_of=alive).cwd == str(folder)
+
+
+# -- plan_for_row and `resume R:M` (j529 spec D6; T12) ---------------------------------------------------------------
+
+def member(folder, role_name, member_id, harness, conversation=None):
+    """A role member; a conversation id -> its session row (Claude), none -> no row (Codex)."""
+    with sessions_files._writing(folder) as conn:
+        row = sessions_store.key_of(conn, conversation) if conversation else None
+        roles.add_member(conn, roles.Member(role_name, member_id, row, harness, None, None, 'x', '2026-12-14T10:00',
+                                            'session', None))
+    return member_id
+
+
+def row_of(folder, conversation):
+    with sessions_files._writing(folder) as conn:
+        return str(sessions_store.key_of(conn, conversation))
+
+
+def test_plan_for_row_equals_resume_plan(tmp_path):
+    every_mode(tmp_path)
+    env = env_of(tmp_path)
+    for target in ('guns', 'weapons', 'lost', PI_NAME, AG_NAME):
+        caller = sessions_directory.find_caller(tmp_path, env, need_records=False)
+        directory = sessions_directory.build_directory(tmp_path, env, NOW, alive, caller=caller)
+        files = sessions_files.load_session_files(caller.root)
+        who = sessions_harness.resolve_session(directory, target, files=files, antigravity=True)
+        assert sessions_harness.plan_for_row(directory, files, who.session_id, tmp_path, who.name) == \
+            plan_of(tmp_path, target), target
+
+
+def test_resume_role_member_claude(tmp_path, capsys):
+    folder = setting(tmp_path)
+    put_file(tmp_path, LOST, 'Lost.', name='lost')
+    for conversation, by_name in ((CLOSED, 'weapons'), (LOST, 'lost')):
+        row = row_of(folder, conversation)
+        member(folder, 'coordinator', row, 'claude', conversation)
+        assert plan_of(tmp_path, f'coordinator:{row}') == plan_of(tmp_path, by_name)
+    assert resumed(tmp_path, capsys, f'coordinator:{row_of(folder, CLOSED)}') == resumed(tmp_path, capsys, 'weapons')
+
+
+def test_resume_role_member_codex_uses_picker(tmp_path):
+    folder = setting(tmp_path)
+    member(folder, 'coordinator', 'codex-ab12cd34', 'codex')
+    plan = plan_of(tmp_path, 'coordinator:codex-ab12cd34')
+    assert plan == sessions_harness.member_plan('codex')
+    assert (plan.mode, plan.argv, plan.recover) == ('picker', None, None)
+
+
+@pytest.mark.parametrize('target', ['coordinator:999', 'reviewer:1', 'coordinator:codex-00000000'])
+def test_resume_unknown_role_member_refused(tmp_path, target):
+    folder = setting(tmp_path)
+    member(folder, 'coordinator', row_of(folder, CLOSED), 'claude', CLOSED)
+    with pytest.raises(Refusal):
+        plan_of(tmp_path, target)
+
+
+def test_session_named_with_a_colon_resolves_by_name(tmp_path):
+    folder = setting(tmp_path)
+    put_file(tmp_path, HOLDER, 'Maps.', name='coordinator:maps')
+    transcript(tmp_path, HOLDER)
+    member(folder, 'coordinator', row_of(folder, CLOSED), 'claude', CLOSED)
+    plan = plan_of(tmp_path, 'coordinator:maps')
+    assert (plan.name, plan.mode, plan.argv) == ('coordinator:maps', 'resume', ('claude', '--resume', HOLDER))

@@ -1,0 +1,279 @@
+"""Role lines (j529 spec D1-D3): each role's seat state, each member's chat mode and how it continues the role, as
+codes only (no command text, id of a conversation, folder, token, hash or pid); `text_lines` builds the lines `role show`
+prints from fixed templates. Project = the main tree, always (the role store lives there). Read-only."""
+from __future__ import annotations
+
+import dataclasses
+import re
+from collections.abc import Callable, Mapping
+from datetime import datetime
+from pathlib import Path
+from typing import NamedTuple
+
+import harness_table
+import sessions_harness
+import sessions_role
+import sessions_role_seat as seat
+import sessions_role_store as roles
+from role_fence import ROLE_POWERS
+from role_identity import start_value
+from sessions_base import State
+from sessions_coordination import holder_record
+from sessions_directory import build_directory, Directory, find_caller
+from sessions_files import _reading, load_session_files
+from sessions_harness import BOTH, Item, render
+
+ROLE_LINES_VERSION = 1
+# The readers' caps (projection.py, workspaceRoles.ts: equal values): past one they drop every role, so board data
+# stays within them.
+ROLES_MAX = 64
+ROLE_MEMBERS_MAX = 128
+STATES = ('held', 'holder-gone', 'vacant', 'reserved')
+HOWS = ('holds', 'claim', 'owner-takeover', 'setup', 'none')
+CHAT_MODES = ('running', 'resume', 'recover', 'picker', 'none', 'unknown')
+UNKNOWN = 'unknown'
+LEGACY_LABEL = 'coordinator (before roles)'  # a legacy holder with no session name: never its id
+ID_FORM = re.compile(sessions_harness.ID_PATTERN)
+LITERALS = ('role', 'claim', '--takeover', '--to', 'resume', 'setup', '--coordinator', '--dry-run')
+IN_PROJECT = "# in a terminal in this project's folder:"
+THEN_SAY = '# then say in that chat:'
+OWNER_RUNS = '# the owner runs, in the same folder:'
+SETUP_HEAD = "# in a terminal in this project's folder, set the coordinator up first:"
+CANNOT_HOLD = '# this harness cannot hold a role yet'
+NO_LINES = '# no lines: the sessions script path holds characters a pasted command cannot carry'
+
+
+class _Context(NamedTuple):
+    root: Path
+    directory: Directory | None
+    files: Mapping
+    records: list | None
+    state_of: Callable[[int, int | None], State]
+
+
+def role_lines(root: Path, env: Mapping[str, str], now: datetime, conn, records: list | None,
+               state_of: Callable[[int, int | None], State], directory: Directory | None = None,
+               project: Path | None = None) -> list[dict]:
+    """One D2 entry per role (ROLE_POWERS names + any in the tables, sorted). `conn`: the main tree's store; `records`
+    None = unreadable (holders not gone); `directory`: one built for the main tree, else built here once; `project`:
+    the store's folder (the main tree), else resolved here. Main tree unknown (git cannot say) -> no directory (modes
+    unknown), agreement read as without the coordinator section; never the caller's own root. Raises only on a store
+    error (the caller's error scope)."""
+    names = sorted({*ROLE_POWERS, *(name for (name,) in conn.execute(
+        'SELECT role FROM role_bindings UNION SELECT role FROM role_members'))})
+    main = directory.root if directory is not None else project or _main(root, env)
+    if directory is None and main is not None:
+        directory = _main_directory(root, env, now, state_of, main)
+    try:
+        files = load_session_files(main) if directory is not None and main is not None else {}
+    except Exception:
+        directory, files = None, {}
+    context = _Context(root, directory, files, records, state_of)
+    return [_entry(conn, name, main, context) for name in names]
+
+
+def _main(root: Path, env: Mapping[str, str]) -> Path | None:
+    """The main tree for this process's caller; None when git cannot say or anything fails."""
+    try:
+        return sessions_role.main_tree(find_caller(root, env, need_records=False).root)
+    except Exception:
+        return None
+
+
+def _main_directory(root: Path, env: Mapping[str, str], now: datetime,
+                    state_of: Callable[[int, int | None], State], main: Path) -> Directory | None:
+    """A directory whose caller root is the main tree (a linked worktree's caller re-rooted); None when it fails."""
+    try:
+        caller = find_caller(root, env, need_records=False)
+        if main != caller.root:
+            caller = dataclasses.replace(caller, root=main)
+        return build_directory(root, env, now, state_of, caller=caller)
+    except Exception:
+        return None
+
+
+def member_live(conn, member: roles.Member, records: list | None,
+                state_of: Callable[[int, int | None], State]) -> bool | None:
+    """Whether `member`'s session runs, from the records directly (a linked worktree's session too): None when the
+    records cannot be read or a stored pid has no start time, False with no session row. Role lines and `resume R:M` both ask this before planning:
+    never a resume of a live or maybe-live conversation (j529 I2)."""
+    if records is None:
+        return None
+    if member.session_row is None:
+        return False
+    if seat.live_record(conn, member, records, state_of) is not None:
+        return True
+    if member.pid is not None and start_value(member.proc_start) is None:
+        return None  # a pid with no start time cannot be told from a reused one: maybe live (re-review N1)
+    return False
+
+
+def _table_label(harness: str | None) -> str | None:
+    if harness is None:
+        return None
+    try:
+        return harness_table.get(harness).label
+    except Exception:
+        return harness
+
+
+def _membership(harness: str) -> str | None:
+    try:
+        return harness_table.get(harness).membership
+    except Exception:
+        return None
+
+
+def _claude_name() -> str | None:
+    """The table's harness whose rows hold the bare id (a legacy holder's); None when the table cannot be read."""
+    try:
+        return next(name for name in harness_table.names() if harness_table.get(name).row_prefix == '')
+    except Exception:
+        return None
+
+
+def _legacy_label(files: Mapping, holder: str) -> str:
+    named = files.get(holder)
+    if named is None:
+        named = next((file for file in files.values() if holder in file.former_ids), None)
+    return named.name if named is not None and named.name else LEGACY_LABEL
+
+
+def _entry(conn, name: str, main: Path | None, context: _Context) -> dict:
+    records, state_of = context.records, context.state_of
+    binding = roles.binding(conn, name)
+    members = roles.members(conn, name)
+    by_id = {member.member_id: member for member in members}
+    legacy = seat._legacy(conn) if binding is None and name == roles.COORDINATOR else None
+    holder: dict | None = None
+    if binding is not None and binding.holder is not None:
+        found = by_id.get(binding.holder)
+        harness = found.harness if found is not None else None
+        holder = {'member': binding.holder, 'harness': harness, 'harnessLabel': _table_label(harness),
+                  'label': found.label if found is not None else binding.holder, 'legacy': False}
+        gone = found is not None and seat.holder_gone(conn, binding, records, state_of)
+        state = 'holder-gone' if gone else 'held'
+    elif binding is not None:
+        state = 'reserved' if binding.reserved_for else 'vacant'
+    elif legacy is not None:
+        harness = _claude_name()
+        holder = {'member': None, 'harness': harness, 'harnessLabel': _table_label(harness),
+                  'label': _legacy_label(context.files, legacy.holder), 'legacy': True}
+        state = 'held' if records is None or holder_record(legacy, records, state_of) is not None else 'holder-gone'
+    else:
+        state = 'vacant'
+    setup = seat.setup_first(main, name)  # role claim's own check: no line offers a claim it refuses
+    seat_facts = (binding, legacy, state, setup, ID_FORM.fullmatch(name) is not None)
+    return {'role': name, 'revision': binding.revision if binding else 0, 'since': binding.since if binding else None,
+            'reservedFor': binding.reserved_for if binding else None, 'state': state, 'holder': holder,
+            'members': [_member(conn, member, seat_facts, context) for member in members]}
+
+
+def _member(conn, member: roles.Member, seat_facts: tuple, context: _Context) -> dict:
+    return {'member': member.member_id, 'harness': member.harness, 'label': member.label,
+            'joinedAt': member.joined_at, 'leftAt': member.left_at,
+            'chat': {'harness': member.harness, 'label': _table_label(member.harness),
+                     'mode': _mode(conn, member, context)},
+            'continue': _continue(conn, member, seat_facts)}
+
+
+def _mode(conn, member: roles.Member, context: _Context) -> str:
+    """Live by the records -> running; records unreadable -> unknown (never resume a maybe-live chat); else its
+    plan's mode (row -> plan_for_row; no row -> member_plan); any failure -> unknown, the rest stands."""
+    try:
+        if member.session_row is None:
+            return sessions_harness.member_plan(member.harness).mode
+        live = member_live(conn, member, context.records, context.state_of)
+        if live is None:
+            return UNKNOWN
+        if live:
+            return sessions_harness.RUNNING
+        row = conn.execute('SELECT conversation_id FROM sessions WHERE id = ?', (member.session_row,)).fetchone()
+        if context.directory is None or row is None or not row[0]:
+            return UNKNOWN
+        return sessions_harness.plan_for_row(context.directory, context.files, row[0], context.root).mode
+    except Exception:
+        return UNKNOWN
+
+
+def _continue(conn, member: roles.Member, seat_facts: tuple) -> str | None:
+    """Spec D2's rules, first match; an id off the id rule, or a membership the table cannot give -> None."""
+    binding, legacy, state, setup, role_ok = seat_facts
+    if member.left_at or not role_ok or not ID_FORM.fullmatch(member.member_id):
+        return None
+    if binding is not None and binding.holder == member.member_id:
+        return 'holds'
+    if setup:  # before 2b: claim refuses SETUP_FIRST ahead of every other rule (j529 I1)
+        return 'setup'
+    if legacy is not None and member.session_row is not None and \
+            legacy.holder in seat._conversations(conn, (member.session_row,)):
+        return 'claim'  # claim allows its own legacy holder
+    membership = _membership(member.harness)
+    if membership == 'later':
+        return 'none'
+    if membership == 'owner-join':
+        return 'owner-takeover'
+    if membership == 'session':
+        mine = binding is not None and binding.reserved_for == member.member_id
+        return 'claim' if state in ('vacant', 'holder-gone') or (state == 'reserved' and mine) else 'owner-takeover'
+    return None
+
+
+def text_lines(entry: dict, member: dict, script: Path, python_name: str) -> list[str]:
+    """Spec D3's lines for `member` of role `entry`: fixed phrases, ids, codes and the script path only."""
+    how, role, member_id = member.get('continue'), entry.get('role'), member.get('member')
+    if how is None or not isinstance(role, str) or not isinstance(member_id, str) \
+            or not ID_FORM.fullmatch(role) or not ID_FORM.fullmatch(member_id):
+        return []
+    if how == 'none':
+        return [CANNOT_HOLD]
+    head = [Item(python_name, 'command'), Item(str(script), 'path')]
+    try:
+        render(head, BOTH)
+    except ValueError:
+        return [NO_LINES]
+
+    def line(*words: tuple[str, str]) -> str:
+        return render([*head, *(Item(text, kind) for text, kind in words)], BOTH, LITERALS)
+
+    if how == 'setup':
+        return [SETUP_HEAD, line(('setup', 'literal'), ('--coordinator', 'literal'), ('--dry-run', 'literal'))]
+    resume = [IN_PROJECT, line(('resume', 'literal'), (f'{role}:{member_id}', 'target'))]
+    if how == 'holds':
+        return resume
+    if how == 'claim':
+        return [*resume, THEN_SAY, 'Run: ' + line(('role', 'literal'), ('claim', 'literal'), (role, 'id'))]
+    if how == 'owner-takeover':
+        return [*resume, OWNER_RUNS, line(('role', 'literal'), ('claim', 'literal'), (role, 'id'),
+                                          ('--takeover', 'literal'), ('--to', 'literal'), (member_id, 'id'))]
+    return []
+
+
+def _within_cap(entry: dict) -> dict:
+    """`entry` with at most ROLE_MEMBERS_MAX members: every current one first, then the newest left ones; order kept."""
+    members = entry['members']
+    if len(members) <= ROLE_MEMBERS_MAX:
+        return entry
+    left = sorted((member for member in members if member['leftAt']), key=lambda member: member['leftAt'], reverse=True)
+    current = [member for member in members if not member['leftAt']]
+    kept = {id(member) for member in [*current, *left][:ROLE_MEMBERS_MAX]}
+    return {**entry, 'members': [member for member in members if id(member) in kept]}
+
+
+def board_roles(root: Path, caller, directory: Directory | None, now: datetime,
+                state_of: Callable[[int, int | None], State], env: Mapping[str, str]) -> dict:
+    """{'roles', 'rolesVersion'} for board data, or {} on any failure (own error scope). Main tree resolved here;
+    the board's `directory` used only when built for the main tree."""
+    try:
+        main = sessions_role.main_tree(caller.root)
+        if main is None:
+            return {}
+        usable = directory if directory is not None and directory.root == main else None
+        records = list(caller.records) if caller.records_read else None
+        with _reading(main, foreign=main != caller.root) as conn:
+            if conn is None:
+                return {}
+            lines = role_lines(root, env, now, conn, records, state_of, usable, main)
+        return {'roles': [_within_cap(entry) for entry in lines[:ROLES_MAX]], 'rolesVersion': ROLE_LINES_VERSION}
+    except Exception:
+        return {}

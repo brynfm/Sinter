@@ -41,16 +41,7 @@ const needsOf = (board: Board): Need[] => {
       age: s.status ? since(s.status.ageMinutes, board) : null, asks: s.asks, waitingFor: s.waitingFor, unverified: s.unverified }
     out.push(...question(who, s.id, nameOf(s), s.space || null), ...asked(s, s.id, nameOf(s), s.space || null))
   }
-  // Work nobody picked up past twice its age (j42 T3): yours to chase, under the running session that holds it (a
-  // closed one's, as its asks, only on the text board).
-  for (const w of board.stuck ?? []) {
-    const s = board.sessions.find(x => x.id === w.session)
-    if (!w.needsYou || !(s || (co && co.id === w.session))) continue
-    const age = (Date.now() - ms(w.since)) / MIN
-    out.push({ id: s ? s.id : null, term: w.session, name: w.name,
-      space: s?.space || null, question: stuckQuestion(w), age: Number.isFinite(age) ? Math.max(0, age) : null, job: null,
-      stuck: `${w.kind}:${w.session}:${w.jobs.join(',')}` })
-  }
+  // Stuck work, overdue too, is the coordinator's to take back or drop, never listed here (j649).
   // j161: a closed session with ready work (openMe: sessions.py says so) is yours to open; never the coordinator's.
   for (const g of board.notRunning ?? [])
     if (g.openMe && !g.coordinator && !g.transcriptGone)
@@ -78,11 +69,9 @@ const openMeText = (g: { id: string; name: string | null; ready?: number; top?: 
   return lineMax === undefined || line.length <= lineMax ? line : `${line.slice(0, lineMax - 3)}...`
 }
 
-// Stuck work (j42 T3): its age mark on a line, its Needs you question, the item for a session's grant, handover or wait.
+// Stuck work (j42 T3): its age mark on a line, the item for a session's grant, handover or wait.
 const unpickedText = (w: BoardStuck): string => w.answered ? 'answered: run wait --done'
   : `${w.kind === 'wait' ? 'unanswered' : 'unpicked'} ${w.hours}h`
-const stuckQuestion = (w: BoardStuck): string => w.kind === 'cleared' ? `Cleared ${w.what}, nothing started: ${unpickedText(w)}.`
-  : w.kind === 'wait' ? `Waits on ${w.what}: ${unpickedText(w)}.` : `Handover j${w.jobs[0]} (${w.what}): ${unpickedText(w)}.`
 const stuckOf = (board: Board, session: string, kind: BoardStuck['kind']): BoardStuck[] =>
   (board.stuck ?? []).filter(w => w.session === session && w.kind === kind)
 const stuckMark = (items: BoardStuck[]): HTMLElement | null => {
@@ -97,7 +86,7 @@ const askJobOf = (board: Board, a: BoardAsk, holder: string): JobRef | null => {
   return { handle: `j${a.job}`, stage: job ? job.stage : 'done' }
 }
 
-const needKey = (n: Need): string => n.raised ? `raised#${n.raised}` : n.stuck ? `stuck#${n.stuck}` : n.closed ? `closed#${n.closed}`
+const needKey = (n: Need): string => n.raised ? `raised#${n.raised}` : n.closed ? `closed#${n.closed}`
   : `${n.session || n.id || 'coordinator'}${n.askId !== undefined ? `#a${n.askId}` : n.now || n.waiting ? '#now' : ''}`
 
 // A command to run: in the side bar a button that types it, unrun, into its session's terminal (the extension checks
@@ -180,11 +169,11 @@ const needGroupToggled = (chosen: Record<string, NeedChoice>, group: NeedGroup):
 const needChoicesKept = (chosen: Record<string, NeedChoice>, groups: NeedGroup[], board: Board | null | undefined): Record<string, NeedChoice> =>
   !board ? chosen : Object.fromEntries(groups.filter(g => chosen[g.key] && needGroupOpen(g, chosen) === chosen[g.key].open).map(g => [g.key, chosen[g.key]]))
 
-// When it was asked (stuck work: how long it is stuck), or that it waits on you now.
-const needWhenText = (now: boolean | undefined, age: number | null, stuck: boolean): string | null =>
-  now ? 'waiting on you now' : age === null ? null : stuck ? `stuck ${span(age)}` : `asked ${span(age)} ago`
-const needWhen = (now: boolean | undefined, age: number | null, stuck = false): HTMLElement | null => {
-  const text = needWhenText(now, age, stuck)
+// When it was asked, or that it waits on you now.
+const needWhenText = (now: boolean | undefined, age: number | null): string | null =>
+  now ? 'waiting on you now' : age === null ? null : `asked ${span(age)} ago`
+const needWhen = (now: boolean | undefined, age: number | null): HTMLElement | null => {
+  const text = needWhenText(now, age)
   return text === null ? null : h(now ? 'span.state.now' : 'span.state', {}, text)
 }
 
@@ -221,7 +210,7 @@ const needRow = (board: Board | null, n: Need, arrived: Set<string>): HTMLElemen
     'data-focus': `need:${needKey(n)}`, 'data-focus-row': opens?.id, onclick: opens ? () => openSession(opens.id, opens.name) : null,
     onkeydown: opens ? e => { if (e.key === 'Enter') openSession(opens.id, opens.name) } : null },
     h('div.row-name', {}, h('span.name', {}, n.name)),
-    h('div.row-top', { 'data-focus-row': `need:${needKey(n)}` }, termControl(board, n.term), n.space ? h('span.space-tag', {}, n.space) : null, needWhen(n.now, n.age, Boolean(n.stuck))),
+    h('div.row-top', { 'data-focus-row': `need:${needKey(n)}` }, termControl(board, n.term), n.space ? h('span.space-tag', {}, n.space) : null, needWhen(n.now, n.age)),
     h('p.question', {}, n.job ? h('span.muted', {}, needLead(n)) : null, n.question + marks.suffix),
     isCommand(n) ? runLine(n) : null, reopenLine(n))
 }
@@ -246,7 +235,7 @@ const needGroupRow = (board: Board | null, group: NeedGroup, arrived: Set<string
       h('div.row-top', { 'data-focus-row': `group:${group.key}` }, h('button.ctl.fold.need-toggle', { type: 'button', 'aria-expanded': String(open), 'data-focus': `group:${group.key}`,
         title: open ? 'Fold its items away' : 'Show its items', onclick: e => { e.stopPropagation(); toggle() } }, foldMark(open)),
         termControl(board, group.term), group.space ? h('span.space-tag', {}, group.space) : null,
-        h('span.counts', {}, needCount(group.needs)), needWhen(group.now, group.age, group.needs.every(n => Boolean(n.stuck))),
+        h('span.counts', {}, needCount(group.needs)), needWhen(group.now, group.age),
         group.job ? h('span.muted', {}, group.job) : null)),
     items)
 }

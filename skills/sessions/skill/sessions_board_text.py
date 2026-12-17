@@ -133,17 +133,17 @@ def _stuck_mark(item: StuckWork) -> str:
     return f'{"unanswered" if item.kind == "wait" else "unpicked"} {item.hours}h'
 
 
-def _stuck_lines(stuck: Sequence[StuckWork], owner: str) -> list[str]:
-    """The coordinator's Stuck work section: each item, those past twice their age marked for the user; the mark
+def _stuck_lines(stuck: Sequence[StuckWork]) -> list[str]:
+    """The coordinator's Stuck work section: each item, those past twice their age marked overdue; the mark
     before the free text, which the line's cut may take (titles run past BOARD_LINE_MAX)."""
     if not stuck:
         return []
-    mine = sum(item.needs_you for item in stuck)
-    lines = ['', f'Stuck work: {len(stuck)}' + (f', {mine} for {owner}' if mine else '') + ':']
+    overdue = sum(item.overdue for item in stuck)
+    lines = ['', f'Stuck work: {len(stuck)}' + (f', {overdue} overdue' if overdue else '') + ':']
     for item in stuck:
         what = {'cleared': f'cleared {item.what}', 'wait': f'waits on {item.what}'}.get(item.kind) or \
             f'handover j{item.jobs[0]} ({item.what})'
-        lines.append(f'  {item.name} [{_stuck_mark(item)}' + (f'; for {owner}' if item.needs_you else '')
+        lines.append(f'  {item.name} [{_stuck_mark(item)}' + ('; overdue' if item.overdue else '')
                      + f'] {what}')
     return lines
 

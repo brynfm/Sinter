@@ -27,6 +27,10 @@ FIRST_BACKUP_MARK = 'BEFORE-SINTER.txt'
 FORMER_FIRST_BACKUP_MARK = OLD_FIRST_BACKUP_MARK  # reader: the mark an old install wrote
 FIRST_BACKUP_TEXT = ('This machine before Sinter was first installed: its files and settings.json as they were. Kept for '
                      'good; sinter.py uninstall restores from here.\n')
+FIRST_BACKUP_TEXTS = {config.CODEX: (  # F-11: Codex backs up no settings.json, and its uninstall removes this folder
+    'This home before Sinter for Codex was first installed: the files the install replaced, as they were. '
+    'sinter.py uninstall --harness codex puts your AGENTS.md text back from ~/.codex/sinter/own.md, then removes this '
+    'folder with the rest of ~/.codex/sinter.\n')}
 MANIFEST = 'apply.json'  # j172 D5: what an apply writes, in its backup folder; rollback reads it
 INSTALL_DONE_MARK = 'INSTALLED.txt'  # an install's folder once its record is written; none = it stopped (final I1)
 ROLLBACK_DONE_MARK = 'ROLLED-BACK.txt'  # a rollback's folder once all of it is written (rollback.DONE_MARK)
@@ -329,11 +333,14 @@ def _backup(ctx, items, now, first=False) -> Path:
                 target = folder / item.id
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(item.old)
+        # I3: only a harness whose backups hold one (never ~/settings.json); uninstall passes a bare namespace: Claude
         settings_file = ctx.claude / 'settings.json'
-        if (first or any(item.entry is not None for item in items)) and settings_file.is_file():
+        if config.traits(getattr(ctx, 'harness', CLAUDE)).settings_backup \
+                and (first or any(item.entry is not None for item in items)) and settings_file.is_file():
             shutil.copyfile(settings_file, folder / 'settings.json')
         if first:
-            (folder / FIRST_BACKUP_MARK).write_text(FIRST_BACKUP_TEXT, encoding='utf-8')
+            text = FIRST_BACKUP_TEXTS.get(getattr(ctx, 'harness', CLAUDE), FIRST_BACKUP_TEXT)
+            (folder / FIRST_BACKUP_MARK).write_text(text, encoding='utf-8')
         prune_backups(ctx.data)
     except BaseException:  # final M3: a half folder (no apply.json) would block every later rollback
         shutil.rmtree(folder, ignore_errors=True)
@@ -343,16 +350,21 @@ def _backup(ctx, items, now, first=False) -> Path:
 
 def prune_folders(claude: Path, removed: list, whole: bool = False) -> list:
     """After removals (E-F4): each folder a removed file leaves holding only caches goes, walking up. Install: inside
-    skills/<name> only, that folder the highest. `whole` (uninstall): on up to the config dir, never it. Returns the
-    folders that could not go (a locked file: review M6); the walk above each stops there."""
+    skills/<name> only, that folder the highest. `whole` (uninstall): on up to the config dir, never it. A Codex id
+    (write root = home, M6): inside .agents/skills/<name> only, whole or not; never .agents/skills, .agents or .codex.
+    Returns the folders that could not go (a locked file: review M6); the walk above each stops there."""
     top = claude.resolve()
     failed = []
     for item_id in sorted(set(removed), key=lambda each: -len(Path(each).parts)):
         parts = Path(item_id).parts
-        skill = top / parts[0] / parts[1] if len(parts) >= 3 and parts[0] == 'skills' else None
+        codex_id = parts[:1] in (('.agents',), ('.codex',))
+        if codex_id:
+            skill = top / parts[0] / parts[1] / parts[2] if len(parts) >= 4 and parts[1] == 'skills' else None
+        else:
+            skill = top / parts[0] / parts[1] if len(parts) >= 3 and parts[0] == 'skills' else None
         folder = (claude / item_id).parent.resolve()
         while folder != top and top in folder.parents:
-            if not whole and (skill is None or not (folder == skill or skill in folder.parents)):
+            if (not whole or codex_id) and (skill is None or not (folder == skill or skill in folder.parents)):
                 break
             if not only_caches(folder):
                 break
@@ -390,9 +402,9 @@ def _setting_change(item, live: dict) -> dict:
     return out
 
 
-def run(ctx, record, items: list, discard: list, now, sandbox: bool = False) -> tuple:
-    """(lines, the backup folder this apply made or None). `sandbox`: install --sandbox (a local list takes the rule
-    here, review I1)."""
+def check_blocked(ctx, items: list, discard: list) -> None:
+    """Refusal before any write (I2: also before the Codex own.md move): a dev worktree, a --discard naming
+    nothing in the plan, an EDITED item not discarded."""
     worktree = worktree_text(ctx.sinter, applying=True)
     if worktree:  # review M7: a dev worktree never re-points the live marketplace
         raise Refusal(worktree)
@@ -406,6 +418,12 @@ def run(ctx, record, items: list, discard: list, now, sandbox: bool = False) -> 
                       '; '.join(f'{item.id} ({item.why})' for item in blocked) +
                       '. For each: ' + planning.edited_route(ctx) +
                       (' ' + planning.own_route(ctx, blocked) if planning.own_route(ctx, blocked) else ''))
+
+
+def run(ctx, record, items: list, discard: list, now, sandbox: bool = False) -> tuple:
+    """(lines, the backup folder this apply made or None). `sandbox`: install --sandbox (a local list takes the rule
+    here, review I1)."""
+    check_blocked(ctx, items, discard)
     changing = [item for item in items if item.action in planning.CHANGES]
     listed = planning.local_list_item(ctx)  # install --machine-file: the copy, shown in the plan (review M4)
     if sandbox:

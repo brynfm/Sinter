@@ -94,7 +94,7 @@ A role is a responsibility in your project. A session is the conversation where 
 
 A handoff helps you return to the work. For Summit Trail it might say “Both units fit on a phone. Next, check the label contrast on the map.”
 
-For a new project, choose a template or say “new project” in an empty folder. A template prepares a brief for one Coordinator. It opens no chats. Plan Security and Backup now. Bring them in before sensitive work or as soon as something needs protecting. Tests joins at the first checkable result. Add a Project Manager when the scope calls for one. Review the roster at the first milestone.
+For a new project, choose a template or say “new project” in an empty folder. A template prepares a brief for one Coordinator. It opens no chats. A building session joins once the brief is agreed. Plan Security and Backup now. Bring them in before sensitive work or as soon as something needs protecting. Tests joins at the first checkable result. Add a Project Manager when the scope calls for one. Review the roster at the first milestone.
 
 - In VS Code on Windows, choose “Sinter: New Project”. In Zed, press N in “Sinter: Workspace”.
 - In the Sinter folder, try `python sinter.py new website` for a sample plan.

@@ -73,9 +73,9 @@ def test_stop_is_obeyed_at_once_and_resumes_only_on_the_users_word():
 def test_budget_obeys_the_users_stop_and_never_pauses_on_its_own():
     text = read('rules/budget.md')
     budget = flat(text)
-    assert ("The user's own stop, pause or wrap-up is obeyed at once, whatever the reason, usage included"
-            in budget)
-    assert "only the user's word, a hard limit or the paid-credit guard stops work." in budget
+    assert 'the only stops are a hard limit hit and the paid-credit guard.' in budget
+    # the user's own stop: said once, in the section nothing loosens
+    assert 'whatever the reason, usage included: obey at once' in owner_section()
     assert 'Pause only if the user confirms after that.' not in budget
     assert text.splitlines()[:8] == BUDGET_HEAD
 

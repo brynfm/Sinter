@@ -25,7 +25,7 @@ from sessions_claude_md import CLAUDE_MD
 from sessions_files import project_root
 from sessions_pi_clone import CONTEXT_ABOVE, CONTEXT_FILES
 from sessions_pi_local import PI_MODELS_FILE, PROVIDER_CHANGED, _is_private, check_unchanged_data, is_loopback
-from sessions_pi_state import PLAN_PROVIDERS, RUN, RUNS_FOLDER, load_models, read_run
+from sessions_pi_state import PLAN_ONLY_PROVIDERS, PLAN_PROVIDERS, RUN, RUNS_FOLDER, load_models, read_run
 from sessions_privacy_paths import SETTINGS
 
 Reason = Literal['done', 'refused-level', 'refused-local-only', 'refused-store', 'refused-out', 'schema-refused',
@@ -174,7 +174,7 @@ def _checked_billing(name: str, provider: str, record: sessions_pi_local.LocalPr
         return 'key'
     if (not isinstance(billing, str) or not privacy.valid_billing(billing)
             or (billing == 'plan' and (record is not None or provider not in PLAN_PROVIDERS))
-            or (billing == 'key' and provider == 'openai-codex')):
+            or (billing == 'key' and provider in PLAN_ONLY_PROVIDERS)):
         raise PrivateRefused('model-changed', RESOLVE_REFUSED.format(name=name, detail='unsupported billing'))
     return billing
 

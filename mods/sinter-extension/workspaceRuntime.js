@@ -5,11 +5,13 @@
 
 
 
+
 const fs                           = require('node:fs')
 const path                             = require('node:path')
 const child                                      = require('node:child_process')
 // Re-exported beside parse: the panel's sentence for the status fields parse keeps (workspace.ts is at its size line).
 const { unavailableText }                      = require('./workspaceReasons.js')
+const { parseRoles }           = require('./workspaceRoles.js')
 
 const names = { pi: 'Pi', claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' }
 
@@ -97,6 +99,9 @@ const parse = (raw        )         => {
     expect(object(board.requestJobs) && object(board.jobOwners))
     for (const [key, ref] of Object.entries(board.requestJobs)) expect(needs.has(key) && typeof ref === 'string' && jobs.has(ref))
     for (const [key, session] of Object.entries(board.jobOwners)) expect(jobs.has(key) && typeof session === 'string' && sessions.has(session))
+    const roles = parseRoles(board) // own scope: invalid roles drop, the board stands
+    if (roles) board.roles = roles
+    else delete board.roles
   }
   // An older or newer core never breaks the panel: an unknown value reads as absent, not an error.
   if (!(linkStates                      ).includes(data.linkState)) delete data.linkState

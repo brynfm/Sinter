@@ -7,8 +7,7 @@ An agent's model follows what its work steers: documents that drive work (spec, 
 | Agent | Model | Effort to pass |
 |---|---|---|
 | Review of a spec or plan (brainstorming, writing-plans) | `opus` | `high` |
-| Final whole-branch review | `opus` | `xhigh` |
-| Final whole-branch review of the most demanding work: irreversible or hard to see (history, data, deployments, security, concurrency and timing); no other agent runs Fable | `fable`; `opus` when Fable refuses or is unavailable (say it fell back) | `xhigh` |
+| Final whole-branch review | `opus` | risky work (areas: Review rounds): `xhigh`; else `high` |
 | Review of one feature (its tasks' whole diff), small or large | `sonnet` for a small or bounded one; `opus` for a large one | `high` |
 | Review of one risky task | `opus` | `high` |
 | Review of screenshots, mockups or charts (websites, dashboards) | `opus` | `high` |
@@ -17,11 +16,9 @@ An agent's model follows what its work steers: documents that drive work (spec, 
 | Build | small or simple -> Opus, in the session (or an `opus` agent when the session's context is long); bounded and fully specified -> `sonnet` or `opus`; complex, cross-cutting or underspecified -> `opus` | by task, below |
 | Other work | `sonnet` or `opus`, by task as above | by task, below |
 
-Before a Fable agent: `sessions.py fable` (`--unattended` when no person is there); `opus` -> spawn `opus`, say it fell back.
-Its share, `SINTER_FABLE_SHARE`, is read at session start: a change needs new sessions. At 100 an attended session keeps
-Fable past the meter (Claude Code asks before credits); headless never runs Fable.
+Fable: an agent runs it only when the coordinator (none: the user) names it for that job; first `sessions.py fable` (`--unattended` when no person is there); headless: never. That command says `opus`, or Fable refuses -> `opus`, same brief and effort, never reworded for Fable; say it fell back.
 
-Autonomous project: spec/plan review by the table; final review by the table (`fable` only for the most demanding work); a stand-in answering for the user runs `opus` `high` (`xhigh` when irreversible or hard to see); a Fable refusal -> `opus` with the same brief once, same effort, never reworded for Fable (say it fell back); `opus` refuses -> `sessions.py ask --job jN`; builders, feature and task reviews, re-reviews unchanged.
+Autonomous project: the table; a stand-in answering for the user runs `opus` `high` (`xhigh` when irreversible or hard to see); `opus` refuses -> `sessions.py ask --job jN`.
 
 `standard` tier (Pro, Max 5x, Team standard): Sessions run the newest Opus (`opus`) at medium effort.
 
@@ -34,7 +31,7 @@ Autonomous project: spec/plan review by the table; final review by the table (`f
 | Other work | `sonnet` or `opus`, by task as above | by task, below |
 
 Effort by task; pass it on every agent, never inherit:
-- `xhigh` only: the final whole-branch review, and work in the riskiest areas (history rewrites, data migrations,
+- `xhigh` only: final review of risky work; the riskiest work (history rewrites, data migrations,
   security, deployments).
 - Hard -> `opus` at `high` (`standard` tier: `high`): builds of every kind (hard, cross-cutting, debugging included) top
   out here; also bug fixes and edge-case builds, feature, spec or plan and risky task reviews. Sessions stay at `high`.
@@ -42,11 +39,11 @@ Effort by task; pass it on every agent, never inherit:
   signatures, tests; model as the Build row), re-reviews. Mechanical edits only: `haiku` when it ends under its price
   break (pricing page: prompts up to 100k), else `sonnet`.
 - `low`: read-only search and lookups only; never work that writes.
-- Never `max` by default (never Sonnet at `max`: costlier per build than Opus `xhigh`, 2026-10-24).
+- Never `max` by default (never Sonnet at `max`: costlier per build than Opus `xhigh`).
 - Unsure -> the higher.
 
 Review rounds:
-- Feature review and final review stay: both find defects passing tests miss. Feature = the tasks that deliver one
+- Feature review and final review stay. Feature = the tasks that deliver one
   usable step: a plan's `Feature: <name>: T1, T2, ...` lines (every task in one; plan review checks them); unmarked ->
   the whole plan is one, its final review the feature review. Jobs built from one spec or handover outside a plan = one
   feature: the session landing the last reviews their combined diff. A feature review runs once its last task is done,
@@ -55,17 +52,21 @@ Review rounds:
   review only for a risky task (history, data, deployments, security, concurrency and timing), right after it.
   Overrides subagent-driven-development's review after every task. A review reads the record lines (`testing.py status
   --json`), never re-runs.
+- Small low-risk change (owner 2026-12-16): hand over first, review behind: task-end tests green and, when it has a visible use, one real run ->
+  land, tell the user it works and its review still runs; launch the feature review at once. The job stays open until its
+  findings close; a Critical one is fixed or the change reverted before other work. Never for history, data, deployments,
+  security, guard and hooks, concurrency and timing, nor a large change: review first. Unsure -> review first.
 - `/code-review` labels: Important -> Important (Critical when it loses data or opens a security hole);
   Pre-existing -> a ledger Minor, or a job when outside the change; Nit -> Minor. Cleanups: `/simplify`, never a round.
 - Critical/Important from a feature or task review: fixed before the next feature starts (a risky task's: before the
   next task). The fix resumes the builder of the task the finding sits in (several -> the last one's) by SendMessage; a
   fresh fixer only when that builder is gone or failed twice.
 - Minor: fixed with the same review's Critical/Important when it found any. A review with only Minors (a re-review's new
-  ones too): lines in the plan's ledger, never a round of their own. Every Minor, whenever fixed: its test or a ruling in
+  ones too): lines in the plan's ledger, never a round of their own. Every Minor, whenever fixed: what fixed it or a ruling in
   the closing report.
-- A fix proves itself: its test fails first, then passes, and the targeted tests for its change are green; the controller
-  reads the report and run record, runs tests only when the code changed since. Re-review only as the table says.
-- The final review reads the ledger; ONE fix pass closes its findings and every ledger Minor, and ends with its targeted tests; the full tier runs with the push batch (testing rule). No re-review, no second wave. Ledger empty at the end.
+- A fix ends with one recorded run of its targeted tests; a new test only where a break hurts (testing rule). The
+  controller reads the report and run record, runs tests only when the code changed since. Re-review only as the table says.
+- The final review reads the ledger; ONE fix pass closes its findings and every ledger Minor, and ends with its targeted tests; the main run is at publish and key moments, not per plan (testing rule). No re-review, no second wave. Ledger empty at the end.
 - A job closes only when `testing.py findings --review <review files> --ledger <ledger>` exits 0: every finding fixed or ruled.
 - A fix to work landed on the main branch (its job or task closed): trailer `Escape: <stage>` as the commit message's
   last paragraph (spec-review, build, feature-review, task-review, final-review, full-tier, install, use): the earliest stage that
@@ -82,12 +83,10 @@ An agent's brief carries every decision (it has no conversation), a `Job: j<id>`
 mod adds it; without the mod, write it), and bounds its context: files and line ranges it needs, the targeted test
 command with its BASE; grep first, each range once, at most 150 lines, test output to a file and read its tail. It
 quotes the decision-hit lines for its topic (`sessions.py go`, `grant`, `queue` print them; else
-`knowledge.py find --decisions`): work that redoes or contradicts one -> ask the user first. The guard mod caps
-context (`agentContextCap`): at 80% the agent hears it, at the cap its tool calls are refused and it reports.
+`knowledge.py find --decisions`): work that redoes or contradicts one -> ask the user first.
 More (`Context cap: Nk`, the rule-file load per file read, usage watch, extra lines for an agent type other than `lean-worker`, a command-guard review's brief): sessions skill `agent-rules.md`.
 
 Name a model by alias only (`fable`, `opus`, `sonnet`, `haiku`), never a version or dated id, in an agent call, setting,
 skill or script: a version stays behind. Settings for every model go top-level, never under `modelSettings.<model>`.
-Exceptions, alias keys: session effort = `modelSettings.opus.effortLevel`; top-level `effortLevel` alone ran medium (2026-10-31; check: `CLAUDE_EFFORT`).
-`modelSettings.<alias>.autoCompactWindow`: Sinter's window; a top-level one loses to per-model entries (2026-12-05).
+Exceptions, alias keys: session effort = `modelSettings.opus.effortLevel`; top-level `effortLevel` alone ran medium (check: `CLAUDE_EFFORT`); `modelSettings.<alias>.autoCompactWindow` (compacting rule).
 

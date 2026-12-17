@@ -34,8 +34,8 @@ run: the red run executes the bug.
 
 ## Done means
 
-Built, its targeted tests green, committed by pathspec; the full gates at key gates (the push batch before a
-push, milestone close, the user asks). The first plan writes `.claude/tests.json` (`testing` skill, adopt mode). Docs
+Built, its targeted tests green (one run, when the job is finished), committed by pathspec; the full gates at
+publish, at this project's key moments (name them here) and when the user asks. The first plan writes `.claude/tests.json` (`testing` skill, adopt mode). Docs
 and knowledge updated where the work changed them.
 
 ## Architecture rules

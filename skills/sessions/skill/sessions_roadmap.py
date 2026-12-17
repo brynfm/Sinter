@@ -15,9 +15,8 @@ from pathlib import Path
 import sessions_projects
 import sessions_store as store
 from sessions_base import NOT_SET_UP, _parse_stamp, Refusal, ROADMAP_DATA_FILE as DATA_FILE, ROADMAP_FOLDER, _stamp
-from sessions_board import _agents_running, _stuck_job_view, _stuck_on_name, _stuck_work
+from sessions_board import _agents_running, _stuck_on_name
 from sessions_pi_board import pi_snapshot
-from sessions_coordination import Coordinator, project_coordinator
 from sessions_directory import build_directory, Directory, find_caller
 from sessions_files import data_script, _reading, _replace_with_retries, write_atomic
 from sessions_progress import PlanProgress
@@ -136,9 +135,9 @@ def _groups(conn: store.Connection, jobs: list, now: datetime) -> tuple[list[dic
 
 
 def _snapshot(conn: store.Connection | None, overview: str | None, name: str, directory: Directory,
-              now: datetime, coordinator: Coordinator | None) -> tuple[dict, dict[int, str]]:
+              now: datetime) -> tuple[dict, dict[int, str]]:
     """The page's data, `window.__ROADMAP__`. No database yet (None): nothing to draw but the name and overview.
-    `needsYou` counts the board's Needs you items of running sessions: open asks, and stuck work past twice its age."""
+    `needsYou` counts running sessions' open asks only: stuck work, overdue too, is the coordinator's (j649)."""
     data: dict = {'name': name, 'generatedAt': _stamp(now), 'overview': overview, 'sessionCount': 0, 'agentsTotal': 0,
                   'stuckTotal': 0, 'sessions': [], 'needsYou': 0, 'waits': 0, 'days': {}, 'groups': [], 'olderProjects': 0}
     if conn is None:
@@ -146,8 +145,7 @@ def _snapshot(conn: store.Connection | None, overview: str | None, name: str, di
     data['sessions'], data['sessionCount'], data['agentsTotal'], data['stuckTotal'] = _sessions(conn, directory)
     data['waits'] = store.waits_count(conn)
     rows = store.jobs_not_dropped(conn)
-    stuck = _stuck_work(coordinator, directory, {}, {row['id']: _stuck_job_view(row) for row in rows}, now)
-    data['needsYou'] = _needs_you(conn, directory) + sum(item.needs_you for item in stuck)
+    data['needsYou'] = _needs_you(conn, directory)
     # Every done job, its project shown or not: the days are the project's whole history.
     days = Counter(_local_date(row['closed_at']) for row in rows if row['closed_how'] == 'done' and row['closed_at'])
     data['days'] = dict(sorted(days.items()))
@@ -167,9 +165,9 @@ def _with_progress(data: dict, plans: dict[int, str], root: Path) -> dict:
 
 
 def roadmap_data(conn: store.Connection | None, overview: str | None, name: str, directory: Directory,
-                 now: datetime, coordinator: Coordinator | None = None) -> dict:
+                 now: datetime) -> dict:
     """Build the page data using a caller-owned connection."""
-    data, plans = _snapshot(conn, overview, name, directory, now, coordinator)
+    data, plans = _snapshot(conn, overview, name, directory, now)
     return _with_progress(data, plans, directory.root)
 
 
@@ -226,8 +224,7 @@ def run_roadmap(root: Path, env: Mapping[str, str], now: datetime, source: Path 
     directory = build_directory(root, env, now, caller=caller)
     overview = _read_overview(caller.root)
     with _reading(caller.root) as conn:
-        data, plans = _snapshot(conn, overview, caller.root.name or str(caller.root), directory, now,
-                                project_coordinator(caller.root))
+        data, plans = _snapshot(conn, overview, caller.root.name or str(caller.root), directory, now)
     # Release the SQLite read transaction before consulting any SDD workspace.
     data = _with_progress(data, plans, directory.root)
     target = caller.root / ROADMAP_FOLDER

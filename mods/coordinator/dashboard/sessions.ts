@@ -53,8 +53,8 @@ const coordinatorRow = (board: Board, query: string): HTMLElement | null => {
         fableMarkSpan(board.coordinator && board.coordinator.fableMark), termControl(board, co.id)))))
 }
 
-// ---- Antigravity chats and Pi sessions (board --json `antigravity[]`, `piSessions[]`): shown, never acted on; -------
-// a place they hold comes from sessions.py (placeHolders), never counted here.
+// ---- Antigravity chats, Pi sessions, Codex members (board --json `antigravity[]`, `piSessions[]`, `codexSessions[]`):
+// shown, never acted on; a place they hold comes from sessions.py (placeHolders), never counted here.
 
 // Who holds a place, one `name: why` line each: the sessions, then the Antigravity chats, then the Pi sessions (never a
 // clickable id).
@@ -107,6 +107,10 @@ const outsideGroup = (title: string, kind: string, rows: (AgEntry & { model?: st
 const agBlock = (board: Board | null | undefined, query: string): HTMLElement | null => outsideGroup('Antigravity', 'antigravity', agEntries(board, query))
 // The Pi group, under it (j381); null when the board has none or is older data without `piSessions`.
 const piBlock = (board: Board | null | undefined, query: string): HTMLElement | null => outsideGroup('Pi', 'pi', piEntries(board, query))
+// The Codex group, under Pi's (j636 S1d): role members, the shared state (never seen until Codex has hooks); null when
+// the board has none or is older data without `codexSessions`.
+const codexEntries = (board: Board | null | undefined, query: string): AgEntry[] => outsideKept(board && board.codexSessions, query).map(outsideEntry)
+const codexBlock = (board: Board | null | undefined, query: string): HTMLElement | null => outsideGroup('Codex', 'codex', codexEntries(board, query))
 
 // A name and its term as one item of the row, so the row lays out as it did with the name alone.
 const withTerm = (name: HTMLElement, term: HTMLElement | null): HTMLElement => (term ? h('span.who', {}, name, term) : name)
@@ -313,6 +317,7 @@ const byActivity = (board: Board, pick: ActivityFilter): Board => {
     sessions: board.sessions.filter(s => !s.unverified && s.state !== 'waiting' && busyNow(s) === (pick === 'busy')),
     antigravity: board.antigravity?.filter(outside),
     piSessions: board.piSessions?.filter(outside),
+    codexSessions: board.codexSessions?.filter(outside),
     notRunning: [] }
 }
 
@@ -509,9 +514,10 @@ const drawSessions = (whole: Board | null | undefined, changed: Set<string>): vo
   const co = coordinatorRow(board, filterText)
   const ag = agBlock(board, filterText)
   const pi = piBlock(board, filterText)
-  const empty = co || ag || pi ? null : h('p.nothing', {}, none)
+  const codex = codexBlock(board, filterText)
+  const empty = co || ag || pi || codex ? null : h('p.nothing', {}, none)
   if (view === 'space' && bySpace)
-    return fill(groups, switcher, co, bySpace.length ? bySpace.map(g => spaceGroup(g, board, changed)) : empty, ag, pi, quiet)
+    return fill(groups, switcher, co, bySpace.length ? bySpace.map(g => spaceGroup(g, board, changed)) : empty, ag, pi, codex, quiet)
   const list = sorted(board)
   const out: HTMLElement[] = []
   for (const group of GROUPS) {
@@ -521,7 +527,7 @@ const drawSessions = (whole: Board | null | undefined, changed: Set<string>): vo
       h('h3.group-title', {}, group.title, ' ', h('span.count', {}, String(members.length))),
       h('ul.group-rows', {}, members.map(r => sessionRow(r.item, board, changed, Boolean(bySpace), r.depth, r.depth ? null : otherParent(r.item, board))))))
   }
-  fill(groups, switcher, co, out.length ? out : empty, ag, pi, quiet)
+  fill(groups, switcher, co, out.length ? out : empty, ag, pi, codex, quiet)
 }
 
 // What a session is doing, as one string: a change in it flashes the row when new data comes.

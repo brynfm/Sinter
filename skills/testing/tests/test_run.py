@@ -200,6 +200,92 @@ def test_a_whole_tier_reuse_on_a_new_head_records_a_full_line_for_it(project):
     assert late.code == 0 and project.ran() == ['a', 'b', 'a', 'b'], late.out
 
 
+@pytest.mark.parametrize('dirt, committed', [(None, True), ('tracked', False), ('untracked', False),
+                                             ('ignored', True), ('no_tests doc', True)])
+def test_a_full_line_says_whether_it_tested_heads_committed_tree(project, dirt, committed):
+    """committed_tree: true only when no counted path differs from HEAD's tree (the content id's own rule)."""
+    project.repo.write('.gitignore', 'out/\n')
+    project.repo.commit()
+    write = {'tracked': ('a/x.py', 'edited\n'), 'untracked': ('b/new.py', 'new\n'), 'ignored': ('out/x.py', 'x\n'),
+             'no_tests doc': ('docs/x.md', 'edited\n')}.get(dirt)
+    if write is not None:
+        project.repo.write(*write)
+    assert project.run('--full').code == 0
+    line = project.lines()[-1]
+    assert line['target'] == 'full' and line['committed_tree'] is committed, line
+    head = json.loads(project.repo.cli('status', '--json').out)['full_by_head'][line['head']]
+    assert head['committed_tree'] is committed, head
+
+
+@pytest.mark.parametrize('clean', [True, False])
+def test_a_whole_tier_reuse_line_says_whether_heads_tree_was_tested(project, clean):
+    """The reuse line proves the new head only when the working tree is that head's committed tree: code committed
+    then reverted in the working tree alone matches the old pass but proves nothing for the new head."""
+    assert project.run('--full').code == 0
+    project.repo.write('docs/x.md' if clean else 'a/x.py', 'changed\n')
+    project.repo.commit()
+    if not clean:
+        project.repo.write('a/x.py')  # back to the content the first pass proved, uncommitted
+    again = project.run('--full')
+    assert again.code == 0 and line_of('REUSED', 'full', again.out), again.out
+    line = project.lines()[-1]
+    assert line['whole_reuse'] is True and line['committed_tree'] is clean, line
+
+
+def test_a_head_moved_mid_run_with_the_same_tree_still_proves_the_new_head(project):
+    mid_run_commit = ("import subprocess\n"
+                      "subprocess.run(['git', 'commit', '-q', '--allow-empty', '-m', 'mid'], check=True)")
+    project.repo.write('a/t.py', script('a', body=mid_run_commit))
+    project.repo.commit()
+    assert project.run('--full').code == 0
+    line = project.lines()[-1]
+    assert line['head'] == project.repo.git('rev-parse', 'HEAD') and line['committed_tree'] is True, line
+
+
+def test_a_heads_clean_pass_after_an_unknown_failure_is_proven_again_by_a_whole_reuse(project):
+    """A failed full line of unknown content (full_id None) on the head replaces its clean pass; a clean --full then
+    reuses that pass whole on the same head and must write the line that proves it again."""
+    assert project.run('--full').code == 0
+    head = project.lines()[-1]['head']
+    testing._append_lines(project.folder, [dict(project.lines()[-1], passed=False, exit=1, full_id=None,
+                                                committed_tree=False, time='2026-10-01T12:30:00Z')])
+    project.at(hours=1)
+    again = project.run('--full')
+    assert again.code == 0 and line_of('REUSED', 'full', again.out), again.out
+    entry = json.loads(project.repo.cli('status', '--json').out)['full_by_head'][head]
+    assert entry['passed'] is True and entry['committed_tree'] is True, entry
+
+
+def test_an_absent_skip_worktree_file_is_not_heads_committed_tree(project):
+    project.repo.git('update-index', '--skip-worktree', 'b/y.py')
+    (project.repo.path / 'b' / 'y.py').unlink()
+    assert project.run('--full').code == 0
+    assert project.lines()[-1]['committed_tree'] is False, project.lines()[-1]
+
+
+def test_an_uninitialised_submodule_is_not_heads_committed_tree(project):
+    head = project.repo.git('rev-parse', 'HEAD')
+    project.repo.git('update-index', '--add', '--cacheinfo', f'160000,{head},sub')
+    project.repo.git('commit', '-q', '-m', 'submodule')
+    (project.repo.path / 'sub').mkdir()  # as `git clone` leaves it: an empty folder, no checkout
+    assert project.run('--full').code == 0
+    assert project.lines()[-1]['committed_tree'] is False, project.lines()[-1]
+
+
+def test_a_targeted_run_reads_no_committed_tree(project, monkeypatch):
+    """committed_tree is for full lines only: a targeted run lists no tree for it."""
+    calls = []
+    real = testing._git
+
+    def spy(cwd, *args, **kwargs):
+        calls.append(args)
+        return real(cwd, *args, **kwargs)
+    monkeypatch.setattr(testing, '_git', spy)
+    project.repo.write('a/x.py', 'changed\n')
+    assert project.run('--since', 'HEAD').code == 0
+    assert not [args for args in calls if args[0] == 'ls-tree' and args[-1] != 'HEAD'], calls
+
+
 def test_a_full_pass_failed_since_on_the_same_content_is_never_reused_whole(project):
     """A --fresh full run that fails on the content an earlier full pass proved (a flaky test) outranks that pass: after
     a docs-only commit, --full reruns the failing target and records no passed full line for the new head."""
@@ -1331,6 +1417,26 @@ def test_a_pass_followed_by_a_failure_on_the_same_code_is_not_reused(project):
     project.at(hours=1)
     result = project.run('--target', 'a')
     assert line_of('RUN', 'a', result.out) and line_of('REUSED', 'a', result.out) is None, result.out
+
+
+def test_a_failure_in_the_same_second_as_the_pass_is_not_reused(project):
+    """Stamps have whole seconds and a line's time is its start: a failed run of the same code in the pass's second
+    may follow it, so it blocks (never reused on doubt)."""
+    assert project.run('--target', 'a').code == 0
+    flaky = dict(project.lines()[-1], passed=False, exit=1)  # same time as the pass
+    testing._append_lines(project.folder, [flaky])
+    result = project.run('--target', 'a')
+    assert line_of('RUN', 'a', result.out) and line_of('REUSED', 'a', result.out) is None, result.out
+
+
+def test_an_own_target_failure_in_the_same_second_as_a_full_pass_blocks_its_whole_reuse(project):
+    assert project.run('--full').code == 0
+    own = next(line for line in project.lines() if line['target'] == 'a')
+    testing._append_lines(project.folder, [dict(own, passed=False, exit=1)])  # the full pass's second
+    project.repo.write('docs/x.md', 'edited\n')
+    project.repo.commit()
+    result = project.run('--full')
+    assert line_of('REUSED', 'full', result.out) is None and line_of('RUN', 'a', result.out), result.out
 
 
 def test_fresh_full_runs_every_target(project):

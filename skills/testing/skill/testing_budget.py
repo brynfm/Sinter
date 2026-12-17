@@ -8,7 +8,7 @@ import math
 import os
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
@@ -204,6 +204,8 @@ class Gate:
     asked: int | None = None
     workers: int | None = None
     why: str | None = None    # memory, cpu, or both
+    kind: str = ''            # what paused: 'memory', 'program'; '' = go, or an older skill's verdict
+    cpu: float | None = field(default=None, compare=False)  # the reading's CPU percent: a lanes run's first reading
 
     @property
     def scale(self) -> float:
@@ -246,34 +248,37 @@ def _short_text(memory: Memory) -> str:
 def gate(load: Mapping[str, Any], command: Sequence[str] | None,
          memory: Callable[[], Memory | None] | None = None, cpus: Mapping[str, int] | None = None,
          ignore_cpu: bool = False) -> Gate:
-    """Pause only for a named heavy program, a GPU at its limit, or memory short of one worker; else fewer pytest
+    """Pause only for a named heavy program or memory short of one worker; else fewer pytest
     workers when memory holds fewer than asked or CPU is at its limit; else as asked. `load` = the sessions skill's `busy
     --json`: {} (no sessions skill, no answer) -> as asked; no `busy_at` (an older skill) -> its own verdict. Memory:
     `memory` (default read_memory), else the busy reading's GiB. `ignore_cpu`: the CPU limb is skipped (a later run's
-    CPU never pauses or throttles an earlier one); memory, named programs and GPU still apply."""
-    if not load:
-        return GO
+    CPU never pauses or throttles an earlier one); memory and named programs still apply. The answer carries the
+    reading's CPU percent."""
+    return replace(_verdict(load, command, memory, cpus, ignore_cpu), cpu=_number(load.get('cpu'))) if load else GO
+
+
+def _verdict(load: Mapping[str, Any], command: Sequence[str] | None, memory: Callable[[], Memory | None] | None,
+             cpus: Mapping[str, int] | None, ignore_cpu: bool) -> Gate:
     limits = load.get('busy_at')
-    if not isinstance(limits, dict):
+    if not isinstance(limits, dict):  # an older skill: its reasons; memory alone = kind memory (a lanes run waits)
         reasons = load.get('reasons')
         reasons = [str(reason) for reason in reasons] if isinstance(reasons, list) else []
-        if ignore_cpu and reasons and all(reason.startswith('CPU at') for reason in reasons):
+        kept = [reason for reason in reasons if not (ignore_cpu and reason.startswith('CPU at'))]
+        if load.get('busy') is not True or (reasons and not kept):
             return GO
-        return Gate(pause=', '.join(reasons) or 'the machine is busy') if load.get('busy') is True else GO
+        memory_only = bool(kept) and all(reason.startswith('memory at') for reason in kept)
+        return Gate(pause=', '.join(reasons) or 'the machine is busy', kind='memory' if memory_only else '')
     running = load.get('running')
     if isinstance(running, list) and running:
-        return Gate(pause=', '.join(f'{name} runs' for name in running))
-    gpu, gpu_limit = _number(load.get('gpu')), _number(limits.get('gpu'))
-    if gpu is not None and gpu_limit is not None and gpu >= gpu_limit:
-        return Gate(pause=f'GPU at {gpu:g}%')
+        return Gate(pause=', '.join(f'{name} runs' for name in running), kind='program')
     found = (memory or read_memory)() or _from_busy(load)
     if found is None:  # no GiB reading on this machine: the percent verdict, as before
         percent, percent_limit = _number(load.get('memory')), _number(limits.get('memory'))
         if percent is not None and percent_limit is not None and percent >= percent_limit:
-            return Gate(pause=f'memory at {percent:g}%')
+            return Gate(pause=f'memory at {percent:g}%', kind='memory')
     fit = None if found is None else fit_workers(found)
     if found is not None and fit is not None and fit < 1:
-        return Gate(pause=_short_text(found))
+        return Gate(pause=_short_text(found), kind='memory')
     asked = workers_asked(command or (), cpus)
     if asked is None:
         return GO

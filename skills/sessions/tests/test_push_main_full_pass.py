@@ -23,7 +23,8 @@ sys.stderr.write({stderr!r})
 print({stdout!r})
 sys.exit({code})
 '''
-PASS = {'time': '2026-12-15T10:00:00Z', 'passed': True, 'exit': 0, 'full_id': 'f1', 'covered': 2}
+PASS = {'time': '2026-12-15T10:00:00Z', 'passed': True, 'exit': 0, 'full_id': 'f1', 'covered': 2,
+        'committed_tree': True}
 SYSTEM = {name: os.environ[name] for name in ('SYSTEMROOT', 'PATH') if name in os.environ}  # Python starts on Windows
 
 
@@ -47,11 +48,14 @@ def decide(repo, text, session=COORDINATOR):
 
 def refused_line(sha):
     return (f'REFUSED: no passed full run on {sha[:12]}: run testing.py run --full on main, or push-main '
-            "--unproven-tests d<N> on the owner's recorded yes. Nothing pushed.")
+            "--unproven-tests d<N> on the owner's recorded yes. A run with uncommitted changes proves nothing: "
+            'commit or stash them (line endings alone: git add --renormalize . and commit), then run testing.py run '
+            '--full again. Nothing pushed.')
 
 
 @pytest.mark.parametrize('case', ['no full run', 'another sha', 'failed', 'failed with exit 2', 'all skipped',
-                                  'exit 3', 'exit true', 'content changed mid-run', 'nothing covered'])
+                                  'exit 3', 'exit true', 'content changed mid-run', 'nothing covered',
+                                  'not a clean tree'])
 def test_no_passed_full_run_on_the_sha_is_refused(repo, origin, capsys, case):
     sha = main_commit(repo)
     runs = {'no full run': {}, 'another sha': {'0' * 40: PASS},
@@ -60,7 +64,8 @@ def test_no_passed_full_run_on_the_sha_is_refused(repo, origin, capsys, case):
             'all skipped': {sha: {**PASS, 'reason': 'all skipped'}},
             'exit 3': {sha: {**PASS, 'exit': 3}}, 'exit true': {sha: {**PASS, 'exit': True}},
             'content changed mid-run': {sha: {**PASS, 'full_id': None}},
-            'nothing covered': {sha: {**PASS, 'covered': 0}}}[case]
+            'nothing covered': {sha: {**PASS, 'covered': 0}},
+            'not a clean tree': {sha: {**PASS, 'committed_tree': False}}}[case]
     fake_testing(repo, runs)
     before = origin_main(origin)
     code, out = push(repo, capsys)

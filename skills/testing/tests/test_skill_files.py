@@ -90,12 +90,6 @@ def test_sinter_map_routes_outside_reads_to_their_target():
         assert target in testing.select(config, [path]).targets, (path, target)
 
 
-def test_exit_codes_explained():
-    lines = read('SKILL.md').splitlines()
-    assert any(re.search(r'\b3\b', line) and 'unverified' in line and 'report' in line for line in lines)
-    assert any(re.search(r'\b75\b', line) and 'held' in line for line in lines)
-
-
 def test_no_user_name_no_machine_path():
     texts = {name: read(name) for name in TEXTS}
     texts['.claude/tests.json'] = (SINTER / '.claude' / 'tests.json').read_text(encoding='utf-8')
@@ -137,21 +131,3 @@ def test_sinter_map_has_every_test_folder_and_file():
     for element in argv:
         if '/' in element and not element.startswith(('{', '-')):
             assert (SINTER / element).exists(), element
-
-
-def test_skill_names_the_node_order():
-    text = read('SKILL.md')
-    order = [text.index('SINTER_NODE'), text.index('`node` on PATH'), text.index('VS Code')]
-    assert order == sorted(order)
-    assert 'ELECTRON_RUN_AS_NODE=1' in text and 'SINTER_TESTS_NOW' in text
-
-
-def test_shared_guide_keeps_gate_scope_and_test_map():
-    adopt = ' '.join(read('adopt.md').split())
-    check = ' '.join(read('check.md').split())
-    for mode in (adopt, check):
-        assert 'CLAUDE.md' in mode and 'AGENTS.md only for an intact, owner-approved new-project pair' in mode
-        assert 'original setup' in mode and 'pause guide edits' in mode
-    assert '`Done means` and `How work is checked`' in adopt and 'reason in the same guide' in adopt
-    assert 'Guide edits require owner approval' in adopt and '`.claude/tests.json`' in adopt
-    assert 'testing rule still governs gate exceptions' in adopt

@@ -1,0 +1,340 @@
+{
+ "board": {
+  "roles": [
+   {
+    "role": "builder",
+    "revision": 1,
+    "since": "2026-12-14T11:00:00+0000",
+    "reservedFor": "1",
+    "state": "reserved",
+    "holder": null,
+    "members": [
+     {
+      "member": "1",
+      "harness": "claude",
+      "label": "x",
+      "joinedAt": "2026-12-14T10:00:00+0000",
+      "leftAt": null,
+      "chat": {
+       "harness": "claude",
+       "label": "Claude Code",
+       "mode": "running"
+      },
+      "continue": "claim"
+     },
+     {
+      "member": "999",
+      "harness": "claude",
+      "label": "x",
+      "joinedAt": "2026-12-14T10:00:00+0000",
+      "leftAt": null,
+      "chat": {
+       "harness": "claude",
+       "label": "Claude Code",
+       "mode": "unknown"
+      },
+      "continue": "owner-takeover"
+     },
+     {
+      "member": "codex-0a1b2c3d",
+      "harness": "codex",
+      "label": "x",
+      "joinedAt": "2026-12-14T10:00:00+0000",
+      "leftAt": null,
+      "chat": {
+       "harness": "codex",
+       "label": "Codex",
+       "mode": "picker"
+      },
+      "continue": "owner-takeover"
+     }
+    ]
+   },
+   {
+    "role": "coordinator",
+    "revision": 0,
+    "since": null,
+    "reservedFor": null,
+    "state": "held",
+    "holder": {
+     "member": null,
+     "harness": "claude",
+     "harnessLabel": "Claude Code",
+     "label": "coordinator (before roles)",
+     "legacy": true
+    },
+    "members": [
+     {
+      "member": "2",
+      "harness": "claude",
+      "label": "x",
+      "joinedAt": "2026-12-14T10:00:00+0000",
+      "leftAt": null,
+      "chat": {
+       "harness": "claude",
+       "label": "Claude Code",
+       "mode": "running"
+      },
+      "continue": "setup"
+     },
+     {
+      "member": "3",
+      "harness": "claude",
+      "label": "weapons\n$(x)",
+      "joinedAt": "2026-12-14T10:00:00+0000",
+      "leftAt": null,
+      "chat": {
+       "harness": "claude",
+       "label": "Claude Code",
+       "mode": "resume"
+      },
+      "continue": "setup"
+     }
+    ]
+   },
+   {
+    "role": "planner",
+    "revision": 1,
+    "since": "2026-12-14T11:00:00+0000",
+    "reservedFor": null,
+    "state": "vacant",
+    "holder": null,
+    "members": [
+     {
+      "member": "3",
+      "harness": "claude",
+      "label": "x",
+      "joinedAt": "2026-12-14T10:00:00+0000",
+      "leftAt": null,
+      "chat": {
+       "harness": "claude",
+       "label": "Claude Code",
+       "mode": "resume"
+      },
+      "continue": "claim"
+     },
+     {
+      "member": "ag-builder",
+      "harness": "antigravity",
+      "label": "x",
+      "joinedAt": "2026-12-14T10:00:00+0000",
+      "leftAt": null,
+      "chat": {
+       "harness": "antigravity",
+       "label": "Antigravity",
+       "mode": "none"
+      },
+      "continue": "none"
+     }
+    ]
+   },
+   {
+    "role": "reviewer",
+    "revision": 1,
+    "since": "2026-12-14T11:00:00+0000",
+    "reservedFor": null,
+    "state": "held",
+    "holder": {
+     "member": "1",
+     "harness": "claude",
+     "harnessLabel": "Claude Code",
+     "label": "x",
+     "legacy": false
+    },
+    "members": [
+     {
+      "member": "1",
+      "harness": "claude",
+      "label": "x",
+      "joinedAt": "2026-12-14T10:00:00+0000",
+      "leftAt": null,
+      "chat": {
+       "harness": "claude",
+       "label": "Claude Code",
+       "mode": "running"
+      },
+      "continue": "holds"
+     },
+     {
+      "member": "4",
+      "harness": "claude",
+      "label": "C:/Users/someone/work",
+      "joinedAt": "2026-12-14T10:00:00+0000",
+      "leftAt": null,
+      "chat": {
+       "harness": "claude",
+       "label": "Claude Code",
+       "mode": "recover"
+      },
+      "continue": "owner-takeover"
+     },
+     {
+      "member": "codex-0a1b2c3d",
+      "harness": "codex",
+      "label": "x",
+      "joinedAt": "2026-12-14T10:00:00+0000",
+      "leftAt": null,
+      "chat": {
+       "harness": "codex",
+       "label": "Codex",
+       "mode": "picker"
+      },
+      "continue": "owner-takeover"
+     },
+     {
+      "member": "pi-mapper",
+      "harness": "pi",
+      "label": "x",
+      "joinedAt": "2026-12-14T10:00:00+0000",
+      "leftAt": null,
+      "chat": {
+       "harness": "pi",
+       "label": "Pi",
+       "mode": "picker"
+      },
+      "continue": "none"
+     }
+    ]
+   },
+   {
+    "role": "tester",
+    "revision": 1,
+    "since": "2026-12-14T11:00:00+0000",
+    "reservedFor": null,
+    "state": "holder-gone",
+    "holder": {
+     "member": "3",
+     "harness": "claude",
+     "harnessLabel": "Claude Code",
+     "label": "x",
+     "legacy": false
+    },
+    "members": [
+     {
+      "member": "1",
+      "harness": "claude",
+      "label": "x",
+      "joinedAt": "2026-12-14T10:00:00+0000",
+      "leftAt": "2026-12-14T12:00:00+0000",
+      "chat": {
+       "harness": "claude",
+       "label": "Claude Code",
+       "mode": "running"
+      },
+      "continue": null
+     },
+     {
+      "member": "3",
+      "harness": "claude",
+      "label": "x",
+      "joinedAt": "2026-12-14T10:00:00+0000",
+      "leftAt": null,
+      "chat": {
+       "harness": "claude",
+       "label": "Claude Code",
+       "mode": "resume"
+      },
+      "continue": "holds"
+     },
+     {
+      "member": "4",
+      "harness": "claude",
+      "label": "x",
+      "joinedAt": "2026-12-14T10:00:00+0000",
+      "leftAt": null,
+      "chat": {
+       "harness": "claude",
+       "label": "Claude Code",
+       "mode": "recover"
+      },
+      "continue": "claim"
+     }
+    ]
+   },
+   {
+    "role": "writer",
+    "revision": 1,
+    "since": "2026-12-14T11:00:00+0000",
+    "reservedFor": null,
+    "state": "held",
+    "holder": {
+     "member": "ghost-1",
+     "harness": null,
+     "harnessLabel": null,
+     "label": "ghost-1",
+     "legacy": false
+    },
+    "members": []
+   }
+  ],
+  "rolesVersion": 1
+ },
+ "script": "C:/x/sessions.py",
+ "lines": {
+  "builder:1": [
+   "# in a terminal in this project's folder:",
+   "python \"C:/x/sessions.py\" resume builder:1",
+   "# then say in that chat:",
+   "Run: python \"C:/x/sessions.py\" role claim builder"
+  ],
+  "builder:999": [
+   "# in a terminal in this project's folder:",
+   "python \"C:/x/sessions.py\" resume builder:999",
+   "# the owner runs, in the same folder:",
+   "python \"C:/x/sessions.py\" role claim builder --takeover --to 999"
+  ],
+  "builder:codex-0a1b2c3d": [
+   "# in a terminal in this project's folder:",
+   "python \"C:/x/sessions.py\" resume builder:codex-0a1b2c3d",
+   "# the owner runs, in the same folder:",
+   "python \"C:/x/sessions.py\" role claim builder --takeover --to codex-0a1b2c3d"
+  ],
+  "coordinator:2": [
+   "# in a terminal in this project's folder, set the coordinator up first:",
+   "python \"C:/x/sessions.py\" setup --coordinator --dry-run"
+  ],
+  "coordinator:3": [
+   "# in a terminal in this project's folder, set the coordinator up first:",
+   "python \"C:/x/sessions.py\" setup --coordinator --dry-run"
+  ],
+  "planner:3": [
+   "# in a terminal in this project's folder:",
+   "python \"C:/x/sessions.py\" resume planner:3",
+   "# then say in that chat:",
+   "Run: python \"C:/x/sessions.py\" role claim planner"
+  ],
+  "planner:ag-builder": [
+   "# this harness cannot hold a role yet"
+  ],
+  "reviewer:1": [
+   "# in a terminal in this project's folder:",
+   "python \"C:/x/sessions.py\" resume reviewer:1"
+  ],
+  "reviewer:4": [
+   "# in a terminal in this project's folder:",
+   "python \"C:/x/sessions.py\" resume reviewer:4",
+   "# the owner runs, in the same folder:",
+   "python \"C:/x/sessions.py\" role claim reviewer --takeover --to 4"
+  ],
+  "reviewer:codex-0a1b2c3d": [
+   "# in a terminal in this project's folder:",
+   "python \"C:/x/sessions.py\" resume reviewer:codex-0a1b2c3d",
+   "# the owner runs, in the same folder:",
+   "python \"C:/x/sessions.py\" role claim reviewer --takeover --to codex-0a1b2c3d"
+  ],
+  "reviewer:pi-mapper": [
+   "# this harness cannot hold a role yet"
+  ],
+  "tester:1": [],
+  "tester:3": [
+   "# in a terminal in this project's folder:",
+   "python \"C:/x/sessions.py\" resume tester:3"
+  ],
+  "tester:4": [
+   "# in a terminal in this project's folder:",
+   "python \"C:/x/sessions.py\" resume tester:4",
+   "# then say in that chat:",
+   "Run: python \"C:/x/sessions.py\" role claim tester"
+  ]
+ }
+}

@@ -469,14 +469,10 @@ def test_a_targeted_plan_never_widens_to_full_after_the_take(project, monkeypatc
 
 def test_run_lines_name_the_peak_scope(project, monkeypatch):
     project.repo.write('a/x.py', 'changed\n')
-    real = testing.run_command
-
-    def run_command(*args, **kwargs):
-        outcome = real(*args, **kwargs)
+    def peak(outcome):
         outcome.peak_rss_bytes = 123
-        return outcome
 
-    monkeypatch.setattr(testing, 'run_command', run_command)
+    after_wait(monkeypatch, peak)
     assert project.run('--target', 'a').code == 0
     [line] = runs(project)
     assert line['peak_scope'] == testing_peak.PEAK_SCOPE, line
@@ -497,18 +493,38 @@ def gate_spy(monkeypatch, pause_for=()):
     return calls
 
 
-def after_unit(monkeypatch, action, unit_index=0):
-    """`action` runs inside unit `unit_index`'s run, after its tests (another run starting meanwhile)."""
-    real, seen = testing.run_command, []
+def after_wait(monkeypatch, action):
+    """`action(outcome)` runs as each started unit's wait returns, before the runner sees the outcome."""
+    real = testing.start_command
 
-    def run_command(*args, **kwargs):
-        outcome = real(*args, **kwargs)
+    def start_command(*args, **kwargs):
+        found = real(*args, **kwargs)
+        if isinstance(found, testing.Outcome):
+            return found
+        wait = found.wait
+
+        def waited():
+            outcome = wait()
+            action(outcome)
+            return outcome
+
+        found.wait = waited
+        return found
+
+    monkeypatch.setattr(testing, 'start_command', start_command)
+
+
+def after_unit(monkeypatch, action, unit_index=0):
+    """`action` runs inside unit `unit_index`'s run, after its tests (another run starting meanwhile). Counts only
+    units whose wait returned: a CANNOT RUN at start has no wait and is never counted (no test here has one)."""
+    seen = []
+
+    def each(outcome):
         if len(seen) == unit_index:
             action()
-        seen.append(args[0])
-        return outcome
+        seen.append(outcome.name)
 
-    monkeypatch.setattr(testing, 'run_command', run_command)
+    after_wait(monkeypatch, each)
 
 
 def both_changed(project, monkeypatch):
@@ -765,13 +781,13 @@ def test_a_lock_refused_for_a_probes_instant_never_refuses_on_stale_info(tmp_pat
 def test_a_heavy_unit_that_cannot_start_leaves_the_place_for_a_later_pause(project, two_slots, monkeypatch):
     both_changed(project, monkeypatch)
     gate_spy(monkeypatch, pause_for=('b',))
-    real = testing.run_command
+    real = testing.start_command
 
-    def run_command(unit, *args, **kwargs):
+    def start_command(unit, *args, **kwargs):
         if unit == 'a':
             return testing.Outcome(unit, 'CANNOT RUN', None, 0.0, testing.now_utc(), 'stub: cannot start')
         return real(unit, *args, **kwargs)
 
-    monkeypatch.setattr(testing, 'run_command', run_command)
+    monkeypatch.setattr(testing, 'start_command', start_command)
     result = project.run('--target', 'a', 'b')
     assert result.code == 75 and testing_turn.reserved_note() in result.out, result.out

@@ -186,7 +186,7 @@ Suggested first check — {card.first}
 - Skills to consider — {skills}
 - Further roles to consider — {roles}
 
-## Only the Coordinator starts
+## The Coordinator starts; a building session joins once the brief is agreed
 
 Plan these responsibilities now. Leave their sessions closed.
 

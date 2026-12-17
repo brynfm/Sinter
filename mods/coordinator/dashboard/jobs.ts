@@ -102,7 +102,7 @@ const jobTags = (j: BoardJob, board: Board, now = Date.now()): Tag[] => {
   if (s && holdsClearance(s)) tags.push({ text: `cleared ${s.cleared.left} of ${s.cleared.count}` })
   if (!j.current && j.setAside) tags.push({ text: 'set aside' })
   const stuck = (board.stuck ?? []).find(w => w.session === j.owner.id && w.jobs.includes(j.id))
-  if (stuck) tags.push({ text: unpickedText(stuck), warn: stuck.needsYou })
+  if (stuck) tags.push({ text: unpickedText(stuck), warn: stuck.overdue })
   if (j.waiting) tags.push({ text: `waiting on ${j.waiting}`, warn: j.waiting === 'you' })
   return tags
 }

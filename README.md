@@ -100,8 +100,8 @@ step, is in [INSTALL.md](INSTALL.md).
 
 ## What it gives you
 
-- A team for each project. Start with a Coordinator. See who's responsible for security, backups and checks,
-  and bring in specialists as the work takes shape. Track their work and questions in VS Code or a browser.
+- A team for each project. It starts with a Coordinator; a building session joins once the brief is agreed.
+  See who's responsible for security, backups and checks, and bring in specialists as the work takes shape. Track their work and questions in VS Code or a browser.
 - The rules have each session run builds, tests and gates before it calls work finished: tests a change could affect,
   and the full suite at milestones such as a merge or a release. These are rules the model is asked to follow;
   [WHY.md](WHY.md#what-is-advice) says which parts code enforces.
@@ -174,11 +174,13 @@ From the Sinter folder, run `python sinter.py new` to list templates. Try `pytho
 to see the proposed roles and first check. Choose Empty to decide the stack with the Coordinator.
 See [Project templates](skills/new-project/skill/project-templates.md) for the folder preview and handoff.
 
-A template starts with one Coordinator brief. It opens no chats. Plan Security and Backup now. Bring them
-in before sensitive work or when there's something worth protecting. Tests joins for the first checkable
-result. Add a Project Manager if the scope calls for one. At the first milestone, review the roster together.
+A template starts with one Coordinator brief. It opens no chats. A building session joins once the brief
+is agreed. Plan Security and Backup now. Bring them in before sensitive work or when there's something worth
+protecting. Tests joins for the first checkable result. Add a Project Manager if the scope calls for one. At the
+first milestone, review the roster together.
 
-In an existing project, run `/sessions` to set up the team and board. Name each session after its part.
+In an existing project, run `/sessions` to set up the team and board. Name each session after the work it carries
+or its role.
 `sessions.py ready` distinguishes planned roles from missing ones and tells you how to finish setup.
 
 The session board shows each session, what it is doing and what needs you. In VS Code it sits in the side bar, with

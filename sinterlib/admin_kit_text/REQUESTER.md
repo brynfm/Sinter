@@ -62,7 +62,7 @@ Sinter's install registers `sinter-mods` at your clone, the same name the kit us
 
     claude plugin marketplace remove sinter-mods
 
-Start a new session. `/plugin` must show `sinter-mods` at the admin-only folder, because a list of three enabled mods alone proves nothing. Option values you set before (`agentContextCap`, `heavyPrograms`) should keep working from your own settings; that is not yet tried either. If `/plugin` still shows your clone, tell whoever runs Sinter; that case is not yet tried.
+Start a new session. `/plugin` must show `sinter-mods` at the admin-only folder, because a list of two enabled mods alone proves nothing. Option values you set before (`agentContextCap`, `heavyPrograms`) should keep working from your own settings; that is not yet tried either. If `/plugin` still shows your clone, tell whoever runs Sinter; that case is not yet tried.
 
 ## 4. What runs in a plain terminal
 

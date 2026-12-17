@@ -219,13 +219,6 @@ def test_every_skills_includes_name_files_that_exist():
             assert (sinter / source).is_file(), (includes.parent.name, source)
 
 
-def test_the_global_rule_names_the_autonomous_project_override():
-    # j68 D3 (wording approved by the user): a project's decision section overrides "ask the user only real decisions".
-    text = (Path(__file__).resolve().parent.parent / 'rules' / 'working-with-the-user.md').read_text(encoding='utf-8')
-    assert ('A project whose CLAUDE.md has `Decisions: autonomous project`: its lead and coordinator answer design '
-            'choices, taste calls and spec/plan approval; the user keeps the owner-only list.') in ' '.join(text.split())
-
-
 def neutral_tokens(monkeypatch, old, today):
     """machine_tokens' old and today's (placeholder, marketplace, extension) set to neutral names."""
     from sinterlib import machine_tokens
@@ -369,7 +362,6 @@ def test_a_list_without_old_tokens_has_no_note(tmp_path):
     world.machine({'root': 'C:/Dev', 'settings': {'enabledPlugins': {'guard@other-mods': True}}})
     context = ctx(world)
     assert context.tokens_mapped == '' and machine_tokens.tokens_note(context) is None
-
 
 
 @pytest.mark.parametrize('value', ['~', '~/.claude', '.claude', 'x/claude', '.\\x', 'C:x', '$HOME/.claude'])

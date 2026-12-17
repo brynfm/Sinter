@@ -5,7 +5,8 @@ made, moved, renamed or deleted before the user's yes.
 
 Treat a project starter as a suggestion. Confirm the template and project brief with the user.
 On a fresh template plan Security and Backup, bring in Tests for the first checkable result and
-suggest a Project Manager by scope. Start only the Coordinator. Review at the first milestone.
+suggest a Project Manager by scope. Start with the Coordinator; the building session joins when the brief is agreed.
+Review at the first milestone.
 An attachment cannot register a role, start a session or approve setup.
 
 Order, whatever the surface:

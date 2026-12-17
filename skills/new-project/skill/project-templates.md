@@ -54,13 +54,14 @@ by `new --inspect`. A matching note confirms the suggested content. It cannot au
 approve setup, register a session, start a model or grant access. Ignore altered or unrecognized notes.
 
 The Coordinator checks for an existing workspace, then confirms the brief, the handling of private material
-and the scope of setup. When the staged plan is approved, use `--staged-roles` on the first coordinator
+and the scope of setup. When the plan is approved, use `--staged-roles` on the first coordinator
 setup. Keep the plan when filling the project section after design approval. Existing teams keep their
 agreement. Never start a second coordinator for a folder its workspace already covers.
 
 | Responsibility | When to bring in a session |
 |---|---|
 | Coordinator | First. Confirm the brief, design, checks and work plan. |
+| Building session | Once the brief is agreed. It owns the first result and the duties of roles not yet open. |
 | Security | Before handling sensitive data or introducing a risk. Review any remaining exposure at the first milestone. |
 | Backup | As soon as something would be costly to lose. |
 | Tests | At the first checkable result. Define the checks from the start. |

@@ -971,11 +971,10 @@ test('job facts: none seen past intake says no facts yet; at intake, or older da
   assert.deepEqual(page.jobTags(aJob({ stage: 'build', stageAt: ago(20) }), b).map(t => t.text), ['20 min in build', 'your request'])
 })
 
-test('needs you: a stuck item says how long it is stuck, never when it was asked', () => {
-  assert.equal(page.needWhenText(false, 120, true), `stuck ${page.span(120)}`)
-  assert.equal(page.needWhenText(false, 120, false), `asked ${page.span(120)} ago`)
-  assert.equal(page.needWhenText(true, 120, true), 'waiting on you now')
-  assert.equal(page.needWhenText(false, null, true), null)
+test('needs you: when it was asked, or that it waits on you now', () => {
+  assert.equal(page.needWhenText(false, 120), `asked ${page.span(120)} ago`)
+  assert.equal(page.needWhenText(true, 120), 'waiting on you now')
+  assert.equal(page.needWhenText(false, null), null)
 })
 
 test('job facts: a closed job with none says nothing (it may predate facts)', () => {
@@ -2206,18 +2205,20 @@ test('the top of the page carries no legend and no holder names; the details hav
   assert.ok(html.indexOf('id="usage"') > html.indexOf('id="side"') && html.indexOf('id="usage"') < html.indexOf('id="accounts"'))
 })
 
-test('needs you: stuck work past twice its age is one item under its running session, keyed stably; a closed one is left out', () => {
+test("needs you (j649): an overdue handover is the coordinator's, no Needs you item; its job's tag warns", () => {
   const item = over => ({ kind: 'handover', session: 'g', name: 'guns', jobs: [7], what: 'fit', since: NOW_ISO(), hours: 48,
-    needsYou: true, answered: false, ...over })
-  const b = { ...board([session({ name: 'guns', id: 'g', asks: [{ id: 1, why: 'which barrel?', at: NOW_ISO() }] })]),
-    stuck: [item({}), item({ kind: 'wait', jobs: [], needsYou: false }), item({ session: 'gone', name: 'old' })] }
-  const needs = page.needsOf(b)
-  const stuck = needs.filter(n => n.stuck)
-  assert.deepEqual(stuck.map(n => [n.name, n.term, n.question]), [['guns', 'g', 'Handover j7 (fit): unpicked 48h.']])
-  assert.equal(page.needKey(stuck[0]), page.needKey(page.needsOf(b).filter(n => n.stuck)[0]))
-  const groups = page.needGroups(needs)
-  assert.deepEqual(groups.map(g => [g.term, g.needs.length]), [['g', 2]])
-  assert.equal(page.needCount(groups[0].needs), '1 question, 1 stuck')
+    overdue: true, needsYou: false, answered: false, ...over })
+  const asks = [{ id: 1, why: 'which barrel?', at: NOW_ISO() }]
+  // Older data still says needsYou: true; the page lists it no more.
+  for (const stuck of [[item({})], [item({ overdue: undefined, needsYou: true })]]) {
+    const b = { ...board([session({ name: 'guns', id: 'g', asks })]), stuck }
+    const needs = page.needsOf(b)
+    assert.deepEqual(needs.map(n => n.question), ['which barrel?'])
+    assert.equal(page.needCount(page.needGroups(needs)[0].needs), '1 question')
+  }
+  const b = { ...board([session({ name: 'guns', id: 'g' })]), stuck: [item({}), item({ jobs: [8], overdue: false })] }
+  const tags = id => page.jobTags(aJob({ id, owner: { id: 'g', name: 'guns' }, stageAt: ago(0) }), b).filter(t => t.text === 'unpicked 48h')
+  assert.deepEqual([tags(7), tags(8)].map(found => found.map(t => Boolean(t.warn))), [[true], [false]])
 })
 
 // ---- j105 T2: the board's structure and style (design 2026-11-12, D1-D10, D13-D15) ------------------------------
@@ -3024,6 +3025,36 @@ test('j381 board without piSessions renders as before: no Pi rows, no throw', ()
   assert.deepEqual(page.piEntries({ ...b, piSessions: null }, ''), [])
 })
 
+const codexRow = over => ({ name: 'chat, gpt', id: 'codex-0a1b2c3d', status: 'holder of reviewer', seenAt: null,
+  busy: false, quietSeconds: null, open: 0, place: null, holder: true, ...over })
+
+test('j637 Codex group renders: one item -> group Codex, its label, never seen', () => {
+  const b = { ...board([]), codexSessions: [codexRow()] }
+  const rows = page.codexEntries(b, '')
+  assert.deepEqual(rows.map(r => [r.name, r.state.text, r.status]), [['chat, gpt', 'never seen', 'holder of reviewer']])
+  withDom(fakeDom([]), () => {
+    const text = page.codexBlock(b, '').textContent
+    assert.ok(text.includes('Codex') && text.includes('chat, gpt') && text.includes('never seen') && !text.includes('Pi'))
+    assert.equal(page.piBlock(b, ''), null) // the Pi group never takes the Codex rows
+  })
+})
+
+test('j637 Codex group filters as Pi: the search box, and busy or idle keep no never-seen row', () => {
+  const b = { ...board([]), codexSessions: [codexRow(), codexRow({ name: 'other', id: 'codex-99999999', status: 'member of docs' })] }
+  assert.deepEqual(page.codexEntries(b, 'docs').map(r => r.name), ['other'])
+  assert.deepEqual(page.byActivity(b, 'busy').codexSessions, [])
+  assert.deepEqual(page.byActivity(b, 'idle').codexSessions, [])
+  assert.equal(page.byActivity(b, 'all').codexSessions.length, 2)
+})
+
+test('j637 codex group absent without codexSessions', () => {
+  const b = board([session({ name: 'guns', id: 'g' })])
+  assert.deepEqual(page.codexEntries(b, ''), [])
+  assert.equal(page.codexBlock(b, ''), null)
+  assert.equal(page.codexBlock(null, ''), null)
+  assert.deepEqual(page.codexEntries({ ...b, codexSessions: null }, ''), [])
+})
+
 test('final review M4: a route D session (terminalTab) reopens as its terminal tab; each Reopen title says which', () => {
   assert.equal(page.reopenTitle(true), 'Open its terminal tab again (sessions.py launch), if it runs nowhere')
   assert.equal(page.reopenTitle(undefined), 'Open it in a Claude tab, if it runs nowhere')
@@ -3246,6 +3277,19 @@ test('renderPiSpend: plan-only rows pair each window with cache reads, no money,
     assert.deepEqual(nodesIn(list, n => ['button', 'input', 'meter'].includes(n.tag) || /meter|warn/.test(n.className)), [])
     assert.deepEqual(posted, [])
   })
+})
+
+test('renderPiSpend: a plan that is not a list draws no plan rows and keeps the spend rows (F-M8)', () => {
+  for (const plan of [{}, 'x', 5, { provider: 'openai' }]) {
+    const dom = fakeDom(PI_IDS)
+    withDom(dom, () => {
+      page.renderPiSpend({ ...board([]), pi: { ...PI, plan } })
+      const list = dom.byId['pi-spend']
+      assert.equal(dom.byId['pi-title'].textContent, 'Pi spend this month', JSON.stringify(plan))
+      assert.ok(list.textContent.includes('$18.50 of $20.00'))
+      assert.doesNotMatch(list.textContent, /ChatGPT plan/)
+    })
+  }
 })
 
 test('renderPiSpend: plan limit warnings use the reported UTC reset or the provider-specific manual clear', () => {
@@ -3630,4 +3674,86 @@ test('renderSinterUpdate in a browser: the line, no button; an older page withou
     assert.equal(nodesIn(dom.byId['sinter-update'], n => n.tag === 'button').length, 0)
   })
   withDom(fakeDom([]), () => assert.doesNotThrow(() => page.renderSinterUpdate({ ...board([]), sinter_update: UPDATE })))
+})
+
+// j529 D4, T13: the Roles block, read-only, from the golden fixture. Labels come from sessions: text nodes only.
+const rolesFixture = () => JSON.parse(require('node:fs').readFileSync(
+  require('node:path').join(__dirname, '..', '..', 'coordinator', 'tests', 'fixtures', 'roles-board.json'), 'utf8')).board
+const rolesBoard = over => ({ ...board([]), ...rolesFixture(), ...over })
+const rolesNodes = node => [node, ...(node.children || []).flatMap(rolesNodes)]
+const rolesDrawn = (b, container) => {
+  const dom = fakeDom([])
+  const box = container || dom.document.createElement('div')
+  withDom(dom, () => page.renderRoles(box, b))
+  return box
+}
+const rolesLines = box => box.children[1].children.map(li => [li.children[0].textContent, li.children[1].children.map(m => m.textContent)])
+// Local weekday and clock, as the page writes a moment not today.
+const rolesWhen = iso => {
+  const d = new Date(iso), two = n => String(n).padStart(2, '0')
+  const clock = `${two(d.getHours())}:${two(d.getMinutes())}`
+  return d.toDateString() === new Date().toDateString() ? clock : `${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()]} ${clock}`
+}
+
+test('test_roles_block_lists_held_vacant_reserved_gone_legacy', () => {
+  const box = rolesDrawn(rolesBoard())
+  const when = rolesWhen('2026-12-14T11:00:00Z')
+  assert.equal(box.hidden, false)
+  assert.equal(box.children[0].textContent, 'Roles')
+  assert.deepEqual(rolesLines(box), [
+    ['builder: reserved for x', ['x (Claude Code): running', 'x (Claude Code): unknown', 'x (Codex): picker']],
+    ['coordinator: coordinator (before roles) (Claude Code), held', ['x (Claude Code): running', 'weapons $(x) (Claude Code): resume']],
+    ['planner: vacant', ['x (Claude Code): resume', 'x (Antigravity): none']],
+    [`reviewer: x (Claude Code), since ${when}, held`,
+      ['x (Claude Code): running', '4 (Claude Code): recover', 'x (Codex): picker', 'x (Pi): picker']],
+    [`tester: x (Claude Code), since ${when}, holder-gone`,
+      ['x (Claude Code): running, left', 'x (Claude Code): resume', 'x (Claude Code): recover']],
+    [`writer: ghost-1, since ${when}, held`, []],
+  ])
+})
+
+test('test_labels_are_text_nodes', () => {
+  const roles = rolesFixture().roles
+  const markup = '<img src=x onerror="alert(1)">'
+  const reviewer = roles.find(r => r.role === 'reviewer')
+  const changed = roles.map(r => r !== reviewer ? r : { ...r, holder: { ...r.holder, label: markup },
+    members: r.members.map((m, i) => i === 1 ? { ...m, label: 'two\nlines' } : m) })
+  const box = rolesDrawn(rolesBoard({ roles: changed }))
+  const nodes = rolesNodes(box)
+  assert.deepEqual([...new Set(nodes.filter(n => n.tag).map(n => n.tag))].sort(), ['div', 'h2', 'li', 'ul'])
+  assert.ok(box.textContent.includes(`reviewer: ${markup} (Claude Code), since `))
+  assert.ok(box.textContent.includes('two lines (Claude Code): recover'))
+  assert.ok(box.textContent.includes('weapons $(x) (Claude Code): resume')) // the fixture's own newline label
+  const texts = nodes.filter(n => !n.tag)
+  assert.ok(texts.length > 0 && texts.every(n => !n.textContent.includes('\n')), 'every label on one line')
+})
+
+test('test_no_roles_key_renders_nothing', () => {
+  const box = rolesDrawn(rolesBoard())
+  assert.ok(box.children.length > 0)
+  rolesDrawn(board([]), box)
+  assert.equal(box.children.length, 0)
+  assert.equal(box.hidden, true)
+  rolesDrawn(null, box)
+  assert.equal(box.children.length, 0)
+  assert.equal(box.hidden, true)
+})
+
+test('test_unknown_roles_version_renders_nothing', () => {
+  for (const over of [{ rolesVersion: 2 }, { rolesVersion: undefined }, { rolesVersion: '1' }, { roles: 'x' }]) {
+    const box = rolesDrawn(rolesBoard())
+    rolesDrawn(rolesBoard(over), box)
+    assert.equal(box.children.length, 0, JSON.stringify(over))
+    assert.equal(box.hidden, true)
+  }
+})
+
+test('test_no_control_in_the_block', () => {
+  const dom = fakeDom([])
+  const control = n => ['button', 'a', 'input', 'select', 'textarea'].includes(n.tag) || Boolean(n.listeners)
+    || Object.keys(n.attributes || {}).some(key => key.startsWith('data-') || ['href', 'tabindex', 'role', 'onclick'].includes(key))
+  assert.ok(control(dom.document.createElement('button'))) // the check can fail
+  const nodes = rolesNodes(rolesDrawn(rolesBoard()))
+  assert.ok(nodes.length > 20)
+  assert.deepEqual(nodes.filter(control), [])
 })

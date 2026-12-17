@@ -10,6 +10,7 @@ import pytest
 
 import outside_hook_core as core
 import outside_hook_cost as cost
+import outside_hook_plan as plans
 import sessions_outside
 import sessions_pi_billing as billing
 import sessions_pi_session
@@ -195,7 +196,7 @@ def test_go_plan_idle_does_not_forget_plan_limit():
     data = json.loads(path.read_text(encoding='utf-8'))
     data[core.KEY_BILLING] = {'openai': [[(NOW - timedelta(hours=2)).isoformat(), 'plan']]}
     path.write_text(json.dumps(data), encoding='utf-8')
-    assert cost.mark_plan_out(pi_root(), 'openai', None, NOW)
+    assert plans.mark_plan_out(pi_root(), 'openai', None, NOW)
     assert 'plan-clear' in gate()
 
 
@@ -212,7 +213,7 @@ def test_go_plan_changes_during_confirmation(monkeypatch, change):
         elif change == 'key':
             plan_row('key')
         elif change == 'limit':
-            assert cost.mark_plan_out(pi_root(), 'openai', None, NOW)
+            assert plans.mark_plan_out(pi_root(), 'openai', None, NOW)
         else:
             monkeypatch.setattr(core, 'write_atomic', lambda *args: False)
         return 0, json.dumps({'status': 'ready', 'authType': 'oauth'})
@@ -295,7 +296,7 @@ def test_go_plan_late_mark_spends_nothing(paid_board, tmp_path, capsys, monkeypa
 
     def marked(*args, **kwargs):
         result = original(*args, **kwargs)
-        assert cost.mark_plan_out(pi_root(), 'openai', None, NOW)
+        assert plans.mark_plan_out(pi_root(), 'openai', None, NOW)
         return result
 
     monkeypatch.setattr(owner, name, marked)
@@ -321,7 +322,7 @@ def test_go_plan_old_start_never_inherits_today(paid_board, tmp_path, capsys, mo
     plan_row(limit)
     assert go_out(tmp_path, capsys, third)[0] == 0
     if limit == 'plan':
-        assert cost.mark_plan_out(pi_root(), 'openai', None, NOW)
+        assert plans.mark_plan_out(pi_root(), 'openai', None, NOW)
     else:
         caps(openai=100.0)
     before = _row_jobs(paid_board)
@@ -341,7 +342,7 @@ def test_go_plan_ambiguous_legacy_title(paid_board, tmp_path, capsys, title):
         start = {'task': title, 'day': PAID_DAY['id'], 'by': 'grant', 'grant': PAID_GRANT['granted'], 'at': STAMP}
         store.write_session(conn, {**own, 'starts': [start]}, STAMP)
     plan_row('plan')
-    assert cost.mark_plan_out(pi_root(), 'openai', None, NOW)
+    assert plans.mark_plan_out(pi_root(), 'openai', None, NOW)
     assert go_out(tmp_path, capsys, 1)[0] == sessions.STOP
     assert _row_jobs(paid_board)[2][0][:2] == (third, 1)
 
@@ -362,7 +363,7 @@ def test_go_plan_typed_start_only_closes_started_job(paid_board, tmp_path, capsy
     assert len(_row_jobs(paid_board)[0]) == 1
     with sessions._writing(paid_board) as conn:
         store.close_job(conn, sibling, 'done', STAMP, 'session')
-    assert cost.mark_plan_out(pi_root(), 'openai', None, NOW)
+    assert plans.mark_plan_out(pi_root(), 'openai', None, NOW)
     assert 'already started' in go_out(tmp_path, capsys, 1)[1]
     assert pi(tmp_path, 'done', 'j1') == 0
 
@@ -402,7 +403,7 @@ def test_go_plan_claim_changes_billing(paid_board, tmp_path, capsys, monkeypatch
         elif change != 'control':
             assert billing._save(path, 'openai', later.isoformat(timespec='milliseconds'), change.split('-')[-1])
             if change == 'plan':
-                assert cost.mark_plan_out(pi_root(), 'openai', None, later)
+                assert plans.mark_plan_out(pi_root(), 'openai', None, later)
 
     monkeypatch.setattr(sessions_outside, '_claim', claimed)
     code, line = go_out(tmp_path, capsys, 1)
@@ -438,7 +439,7 @@ def test_pi_damaged_same_day_ids_are_unverified(paid_board, tmp_path, capsys, br
         conn.execute('UPDATE sessions SET extra = ? WHERE id = ?', ('{"piStartJobs":' + broken + '}', bound.row))
         pending = core.pending_in(conn, bound, ROW, NOW)
     assert ('job:1', 'new') in pending
-    assert cost.mark_plan_out(pi_root(), 'openai', None, NOW)
+    assert plans.mark_plan_out(pi_root(), 'openai', None, NOW)
     before = _row_jobs(paid_board)
     assert go_out(tmp_path, capsys, 1)[0] == sessions.STOP
     assert _row_jobs(paid_board) == before and len(before[0]) == 2
@@ -520,7 +521,7 @@ def test_go_plan_unique_legacy_title_still_resumes(paid_board, tmp_path, capsys)
                  'grant': PAID_GRANT['granted'], 'at': STAMP}
         store.write_session(conn, {**own, 'starts': [start]}, STAMP)
     plan_row('plan')
-    assert cost.mark_plan_out(pi_root(), 'openai', None, NOW)
+    assert plans.mark_plan_out(pi_root(), 'openai', None, NOW)
     assert 'already started: Map the hull' in go_out(tmp_path, capsys, 1)[1]
     assert _row_jobs(paid_board)[0] == [start]
 
@@ -532,7 +533,7 @@ def test_go_plan_same_day_two_starts(paid_board, tmp_path, capsys):
     for number in (1, third):
         code, line = go_out(tmp_path, capsys, number)
         assert code == 0 and 'already started' not in line
-    assert cost.mark_plan_out(pi_root(), 'openai', None, NOW)
+    assert plans.mark_plan_out(pi_root(), 'openai', None, NOW)
     for number in (1, third):
         assert 'already started: Map the hull' in go_out(tmp_path, capsys, number)[1]
     starts, status, _ = _row_jobs(paid_board)
@@ -553,7 +554,7 @@ def test_go_plan_same_title_requires_job_identity(paid_board, tmp_path, capsys, 
     assert go_out(tmp_path, capsys, 1)[0] == 0
     assert go_out(tmp_path, capsys, 2)[0] == 0
     if stop == 'plan':
-        assert cost.mark_plan_out(pi_root(), 'openai', None, NOW)
+        assert plans.mark_plan_out(pi_root(), 'openai', None, NOW)
     else:
         caps(openai=100.0)
     assert go_out(tmp_path, capsys, third)[0] == sessions.STOP
@@ -562,7 +563,7 @@ def test_go_plan_same_title_requires_job_identity(paid_board, tmp_path, capsys, 
     for number in (1, 2):
         code, out = go_out(tmp_path, capsys, number)
         assert code == 0 and 'already started' in out
-    assert cost.clear_plan_out(pi_root(), 'openai')
+    assert plans.clear_plan_out(pi_root(), 'openai')
     caps(openai=200.0)
     code, out = go_out(tmp_path, capsys, third)
     assert code == 0 and 'already started' not in out
@@ -580,7 +581,7 @@ def test_go_gate_plan_row_ignores_key_cap(monkeypatch):
 def test_go_gate_unknown_billing_gated_as_key(kind):
     caps(openai=100.0)
     plan_row(kind)
-    assert cost.mark_plan_out(pi_root(), 'openai', None, NOW)
+    assert plans.mark_plan_out(pi_root(), 'openai', None, NOW)
     assert gate() == "Pi paid spend at 95% of openai's cap: " + STOP_TAIL
 
 
@@ -594,13 +595,13 @@ def test_plan_billing_invalid_model_still_protects_key_cap(model):
 
 def test_go_gate_plan_row_out_stops(paid_board, tmp_path, capsys):
     plan_row('plan')
-    assert cost.mark_plan_out(pi_root(), 'openai-codex', None, NOW)
+    assert plans.mark_plan_out(pi_root(), 'openai-codex', None, NOW)
     assert gate() is None
-    assert cost.mark_plan_out(pi_root(), 'openai', None, NOW)
+    assert plans.mark_plan_out(pi_root(), 'openai', None, NOW)
     code, out = go_out(tmp_path, capsys, 1)
     assert code == sessions.STOP and 'pi models plan-clear openai' in out
     assert 'until cleared' in out and 'paid spend' not in out
-    assert cost.clear_plan_out(pi_root(), 'openai')
+    assert plans.clear_plan_out(pi_root(), 'openai')
     assert go_out(tmp_path, capsys, 1)[0] == 0
 
 

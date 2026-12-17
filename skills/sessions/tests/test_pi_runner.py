@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 import outside_hook_core as core
+import outside_hook_plan as plans
 import sessions_pi_identity
 import sessions_pi_job
 import sessions_pi_models
@@ -679,7 +680,7 @@ PLAN_ROUND = [{'events': [assistant(cost=0.0), settled()]}, {'exit': 0}]  # a pl
 
 def test_plan_limit_before_runner_skips_probe_and_provider(tmp_path):
     rig = Rig(tmp_path, [[edit('good'), *PLAN_ROUND]], plan=True, auth=['oauth'])
-    assert runner.cost.mark_plan_out(rig.state, 'openai', None, datetime.now(timezone.utc))
+    assert plans.mark_plan_out(rig.state, 'openai', None, datetime.now(timezone.utc))
     record = rig.run()
     assert record['state'] == 'stopped' and 'pi models plan-clear openai' in record['reason']
     assert not rig.calls() and not rig.auths() and not rig.commits()
@@ -705,7 +706,7 @@ def test_plan_limit_after_runner_auth_stops_provider(tmp_path, monkeypatch):
     worker = runner._Runner(rig.state, RUN)
     worker.record = {**rig.record(), **worker.session_defaults()}
     worker.billing = 'plan'
-    monkeypatch.setattr(worker, 'login_check', lambda: runner.cost.mark_plan_out(
+    monkeypatch.setattr(worker, 'login_check', lambda: plans.mark_plan_out(
         rig.state, 'openai', None, datetime.now(timezone.utc)))
     monkeypatch.setattr(runner, 'PI_COMMAND', ['synthetic-pi'])
     monkeypatch.setattr(runner.subprocess, 'Popen', lambda *args, **kwargs: pytest.fail('launched after probe'))
@@ -744,12 +745,88 @@ def test_login_changed_mid_run_ends_run(tmp_path):
     assert len(rig.calls()) == 1 and len(rig.auths()) == 2 and rig.commits() == []
 
 
+def test_login_changed_in_last_round_books_key(tmp_path):
+    """F-M6: one closing probe after the last round: the login moved to a key during it -> end reason login-changed,
+    the run booked key (record and end line), so its dollars reach provider_spend; the work keeps its status."""
+    rig = Rig(tmp_path, [[edit('good'), {'events': [assistant(cost=0.25), settled()]}, {'exit': 0}]], plan=True,
+              auth=['oauth', 'api_key'])
+    record = rig.run()
+    assert record['reason'].startswith('login-changed'), record['reason']
+    assert record['state'] == 'done' and record['billing'] == 'key' and len(rig.auths()) == 2
+    end = [line for line in pi_state.read_ledger(rig.state) if line['kind'] == 'end']
+    assert len(end) == 1 and 'billing' not in end[0] and end[0]['reason'].startswith('login-changed')
+    assert pi_state.provider_spend(rig.state, 'openai', datetime.now(timezone.utc)) == 0.25
+
+
+def test_plan_login_unchanged_after_last_round_stays_plan(tmp_path):
+    """F-M6: the closing probe still says oauth: the run stays plan, its reason unchanged."""
+    rig = Rig(tmp_path, [[edit('good'), *PLAN_ROUND]], plan=True, auth=['oauth'])
+    record = rig.run()
+    assert (record['state'], record['reason'], record['billing']) == ('done', '', 'plan')
+    assert len(rig.auths()) == 2
+
+
+def test_closing_probe_not_ready_books_key(tmp_path):
+    """Ruling F-M6 not-ready: the closing probe has no ready answer -> unknown login = key: the run books key, its
+    status and reason kept."""
+    rig = Rig(tmp_path, [[edit('good'), {'events': [assistant(cost=0.25), settled()]}, {'exit': 0}]], plan=True,
+              auth=['oauth', None])
+    record = rig.run()
+    assert (record['state'], record['reason'], record['billing']) == ('done', '', 'key') and len(rig.auths()) == 2
+    assert pi_state.provider_spend(rig.state, 'openai', datetime.now(timezone.utc)) == 0.25
+
+
 def test_login_probe_failure_ends_run_check_failed(tmp_path):
-    """M5: a check with no ready answer fails closed."""
+    """M5: a check with no ready answer fails closed; a round ran before it -> the run books key (ruling F-M6)."""
     rig = Rig(tmp_path, [[edit('bad'), *PLAN_ROUND], [edit('good'), *PLAN_ROUND]], plan=True, auth=['oauth', None])
     record = rig.run()
     assert record['state'] == 'stopped' and record['reason'].startswith('login-check-failed')
+    assert record['billing'] == 'key'
     assert len(rig.calls()) == 1 and rig.commits() == []
+
+
+def _probe_worker(tmp_path, monkeypatch, run):
+    worker = runner._Runner(tmp_path, RUN)
+    worker.record = {'provider': 'openai', 'model': 'plan'}
+    worker.billing = 'plan'
+    monkeypatch.setattr(worker, 'pi_env', lambda: {'PI_ONLY': '1'})
+    monkeypatch.setattr(runner, 'PI_COMMAND', ['synthetic-pi'])
+    monkeypatch.setattr(subprocess, 'run', run)
+    return worker
+
+
+def test_auth_probe_runs_as_pi_children_do(tmp_path, monkeypatch):
+    """T4-M2: the probe dies with the runner as Pi and the tests do (preexec_fn); Pi's own env, stdin closed."""
+    seen = {}
+
+    def run(argv, **kwargs):
+        seen.update(kwargs, argv=argv)
+        return subprocess.CompletedProcess(argv, 0, stdout='{}', stderr='')
+
+    worker = _probe_worker(tmp_path, monkeypatch, run)
+    assert worker.auth_probe(['auth', 'check']) == (0, '{}')
+    assert seen['argv'] == ['synthetic-pi', 'auth', 'check'] and seen['preexec_fn'] is worker.preexec
+    assert seen['env'] == {'PI_ONLY': '1'} and seen['stdin'] == subprocess.DEVNULL
+
+
+def test_auth_probe_blank_stdout_answers_stderr(tmp_path, monkeypatch):
+    """T4-M1: whitespace-only stdout -> stderr, as _probe_pi answers."""
+    worker = _probe_worker(tmp_path, monkeypatch,
+                           lambda argv, **kwargs: subprocess.CompletedProcess(argv, 1, stdout=' \n', stderr='boom'))
+    assert worker.auth_probe(['auth', 'check']) == (1, 'boom')
+
+
+def test_auth_probe_timeout_ends_login_check_failed(tmp_path, monkeypatch):
+    """T4-M3: a hung probe answers 127 and the round-start check ends the run login-check-failed, never runner error."""
+    def run(argv, **kwargs):
+        raise subprocess.TimeoutExpired(argv, kwargs.get('timeout'))
+
+    worker = _probe_worker(tmp_path, monkeypatch, run)
+    code, out = worker.auth_probe(['auth', 'check'])
+    assert code == 127 and 'timed out' in out
+    with pytest.raises(runner._Ended) as ended:
+        worker.login_check()
+    assert ended.value.status == 'stopped' and ended.value.reason.startswith('login-check-failed')
 
 
 def test_round_start_probes_login(tmp_path):

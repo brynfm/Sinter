@@ -61,7 +61,7 @@
     },
     "enabledPlugins": {
       "guard@sinter-mods": true,
-      "screen-share@sinter-mods": true,
+      "screen-share@sinter-mods": false,
       "coordinator@sinter-mods": true
     },
     "hooks": {

@@ -17,8 +17,8 @@
 | Gate | Command | Proves |
 |---|---|---|
 | build | `<command>` | <compiles or bundles> |
-| test, targeted | the testing skill's `run --since <BASE>` | <the tests a change can affect pass; while working> |
-| test, full | `<command>` (budget `<minutes>`) | <every test passes; at key gates only> |
+| test, targeted | the testing skill's `run --since <BASE>` | <the tests a change can affect pass; once, when the job is finished> |
+| test, full | `<command>` (budget `<minutes>`) | <every test passes; at key moments only> |
 | run | `<command>` | <starts, does the smallest path, exits clean> |
 
 ## Architecture rules

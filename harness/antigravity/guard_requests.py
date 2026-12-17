@@ -11,13 +11,16 @@ from guard_claudefiles import (
 
 # G11 (j422): only the user raises a paid cap. Port of mods/guard/hooks/requests.ts (its header holds the rule): same
 # matching, same lists, same texts. The whole line, before any parse: a line naming a board's request folder
-# (.claude/session-roles/dashboard/requests/) runs only as one plain read; no `sessions.py pi models budget` or `apply`.
+# (.claude/session-roles/dashboard/requests/) runs only as plain reads (chained with each other, no cd: the folder
+# only; the budget file: one plain read); no `sessions.py pi models budget` or `apply`. The budget half reads a regex
+# call's raw-string escapes first (`re.<fn>(r'...'` only); a heredoc body's `session-roles` glob counts only beside a dashboard or requests
+# part.
 # Accepted false refusals and blind spots: requests.ts header (j452: names spelled with classes or braces, _spells).
 CAP_TAIL = ("A paid spending cap is raised only by the user, from the board's Set cap control or their own terminal; "
             "nothing to work around.")
-REQUEST_LINE_TEXT = ("names a board's request folder (.claude/session-roles/dashboard/requests/) other than in one plain "
-                     "read (one reader such as cat, ls or Get-Content, piped only into filters, no redirect or chain); a "
-                     "Set cap request there raises a paid spending cap.")
+REQUEST_LINE_TEXT = ("names a board's request folder (.claude/session-roles/dashboard/requests/) other than in plain "
+                     "reads (readers such as cat, ls or Get-Content, piped only into filters, chained only with each "
+                     "other; no redirect or cd); a Set cap request there raises a paid spending cap.")
 BUDGET_TEXT = "runs `sessions.py pi models budget` or `pi models apply`, which set a paid spending cap."
 # j437: Pi's budget file, {pi_state}/models.json (requests.ts header: what counts, what it is blind to). Antigravity has
 # no file-tool hook: the shell half only. Blind, as the mod, to deleting or moving the whole state folder (`rm -rf
@@ -34,7 +37,8 @@ _STATE_ROWS = tuple((state, _PI_NAME) for state in _STATE_NAMES)
 _PI_STATE_WORD = re.compile(r'(?:SINTER|CIDE)_PI_STATE', re.I)
 _ROLES_NAME = ('session-roles', re.compile(r'^sessio~\d+\Z'))
 _REQUESTS_NAME = ('requests', re.compile(r'^reques~\d+\Z'))
-_REQUEST_NAMES = (_ROLES_NAME, ('dashboard', re.compile(r'^dashbo~\d+\Z')), _REQUESTS_NAME)  # each with its 8.3 name
+_DASHBOARD_NAME = ('dashboard', re.compile(r'^dashbo~\d+\Z'))
+_REQUEST_NAMES = (_ROLES_NAME, _DASHBOARD_NAME, _REQUESTS_NAME)  # each with its 8.3 name
 _PATH_STOPS = re.compile(r'[/\\=:]+')
 _BACKSLASH = chr(92)
 _COMMAND_STOPS = re.compile(r'[;|&\r\n]+')
@@ -395,23 +399,55 @@ def _js_trimmed(text):
     return text[start:end]
 
 
-def _holds_part(text, name):
-    return any(_request_named(part.rstrip('. '), *name) for part in _PARTS.split(text))
+_GLOB_PART = re.compile(r'[*?]')
+
+
+def _name_in(part, name, spelled, plain):
+    """requests.ts nameIn: `plain`: a part holding `*` or `?` (a glob such as a regex's `\\s*`) is no name."""
+    return not (plain and _GLOB_PART.search(part)) and _request_named(part.rstrip('. '), *name, spelled)
+
+
+def _holds_part(text, name, plain=False):
+    return any(_name_in(part, name, False, plain) for part in _PARTS.split(text))
 
 
 _SPELLED_PARTS = re.compile(rf'''[{_JS_SPACE}\x85'"`=:/\\();|&<>+]+''')  # j452: _PARTS but `[ ] { } ,` kept whole
 
 
-def _spelled_part_names(part, name):
-    return (_request_named(part.rstrip('. '), *name, True)
+def _spelled_part_names(part, name, plain):
+    return (_name_in(part, name, True, plain)
             or (bool(_ITEM_MARKS.search(part))
-                and any(item != part and _request_named(item.rstrip('. '), *name, True) for item in _list_items(part))))
+                and any(item != part and _name_in(item, name, True, plain) for item in _list_items(part))))
 
 
-def _holds_spelled_part(text, name):
+def _holds_spelled_part(text, name, plain=False):
     """j452: a part holding a glob, class or brace may name it, whole or as list items (M2)."""
     return bool(_SPELLED_GLOB_CHAR.search(text)) and any(
-        _SPELLED_GLOB_CHAR.search(part) and _spelled_part_names(part, name) for part in _SPELLED_PARTS.split(text))
+        _SPELLED_GLOB_CHAR.search(part) and _spelled_part_names(part, name, plain) for part in _SPELLED_PARTS.split(text))
+
+
+_HEREDOC_WORD = re.compile(r'(?<!<)<<(?!<)-?[ \t]*\\?([A-Za-z0-9_][A-Za-z0-9_.-]*)')
+
+
+def _heredoc_split(text):
+    """requests.ts heredocSplit: Bash heredoc bodies by lines, (outside, bodies); a body ends at a line whose trimmed
+    text is its word; unterminated: no body."""
+    if '<<' not in text:
+        return text, ''
+    lines = text.split('\n')
+    in_body = [False] * len(lines)
+    words, start = [], 0
+    for at, line in enumerate(lines):
+        if not words:
+            words = [match.group(1) for match in _HEREDOC_WORD.finditer(line)]
+            start = at + 1
+        elif _js_trimmed(line) == words[0]:
+            in_body[start:at] = [True] * (at - start)
+            words.pop(0)
+            start = at + 1
+    outside = [line for at, line in enumerate(lines) if not in_body[at]]
+    bodies = [line for at, line in enumerate(lines) if in_body[at]]
+    return '\n'.join(outside), '\n'.join(bodies)
 
 
 # requests.ts globsBeforeStopsMarked (j449): a glob right before `=` or `:` names no folder (a regex's `\s*=`); marked
@@ -448,9 +484,27 @@ def _reads(program, words):
 def _plain_read(command, inside_folder):
     """One reader piped only into filters. U1: no continuation joined, whatever the shell: an inner line end refuses."""
     line = _js_trimmed(command)  # S6: a trailing line end is no second line
-    if _BREAKS.search(line):
+    return not _BREAKS.search(line) and _pipeline_reads(_HIDDEN.sub('', line), inside_folder)
+
+
+_CHAIN_BREAKS = re.compile(r'[<>`(){}\r\n]')
+_CHAIN_STOPS = re.compile(r'&&|\|\||;')
+
+
+def _read_only_chain(command, inside_folder):
+    """requests.ts readOnlyChain (the request folder only): commands cut at `&&`, `||`, `;`, each a plain read; no
+    other break, no lone `&`; no cd (a persisted cd would move later calls into the folder)."""
+    line = _js_trimmed(command)
+    if _CHAIN_BREAKS.search(line):
         return False
-    stages = _HIDDEN.sub('', line).split('|')
+    commands = _CHAIN_STOPS.split(_HIDDEN.sub('', line))
+    if any('&' in part for part in commands):
+        return False
+    return all(_pipeline_reads(part, inside_folder) for part in commands)
+
+
+def _pipeline_reads(line, inside_folder):
+    stages = line.split('|')
     if inside_folder and len(stages) > 1:
         return False
     for at, stage in enumerate(stages):
@@ -652,6 +706,43 @@ def _names_budget_file(visible, unslashed, bash, cwd):
     return bool(cwd) and any(_mention_ends(_request_segments(cwd), row) for row in _STATE_ROWS)
 
 
+_RAW_OPEN = re.compile(r'(?<![A-Za-z0-9_.])re\.[A-Za-z_]+\([ \t]*(?:[bBfF]?[rR]|[rR][bBfF])(?=[' + "'" + r'"])')
+_REGEX_META = '*.+?()[]{}|^$' + _BACKSLASH
+_ESCAPED = '\x01'
+
+
+def _raw_escapes_read(text):
+    r"""requests.ts rawEscapesRead: in a regex call's raw string (`re.<fn>(r'...'`) a `\` before a regex metachar, at
+    the literal's start or right after another such escape, is no separator: the pair reads as _ESCAPED (no name, no
+    wildcard). Every `\` of any other literal stays a separator."""
+    if _BACKSLASH not in text:
+        return text
+    kept, start_from, search_at = [], 0, 0
+    while True:
+        opened = _RAW_OPEN.search(text, search_at)
+        if opened is None:
+            break
+        quote_at = opened.end()
+        quote = text[quote_at]
+        closing = quote * 3 if text.startswith(quote * 3, quote_at) else quote
+        body, at, leading = [], quote_at + len(closing), True
+        while (at < len(text) and not text.startswith(closing, at)
+               and (len(closing) == 3 or text[at] != '\n')):
+            char, following = text[at], text[at + 1:at + 2]
+            escape = char == _BACKSLASH and following != '' and leading and following in _REGEX_META
+            body.append(_ESCAPED if escape else char + following if char == _BACKSLASH else char)
+            leading = escape
+            at += 2 if char == _BACKSLASH else 1
+        if not text.startswith(closing, at):  # unterminated: read as is
+            search_at = opened.end()
+            continue
+        kept += [text[start_from:quote_at + len(closing)], ''.join(body)]
+        start_from = at
+        search_at = at + len(closing)
+    kept.append(text[start_from:])
+    return ''.join(kept)
+
+
 def _spelled_readings(joined):
     """requests.ts spelledReadings: parts keeping classes and braces, marked as j449's; again with each POSIX member
     class as `?` (review I1: `s[[:alpha:]]ssion-roles`, whose `:` would cut the part)."""
@@ -730,27 +821,33 @@ def _file_text_header(command):
 
 def requests_line_refusal(command, cwd, bash=False):
     """G11 for a shell line (requests.ts requestsLine): needs no parse. cwd: the session's folder, None if unknown.
-    G5: again with extglob groups as braces; only adds refusals."""
+    G5: again with extglob groups as braces; only adds refusals. The budget half reads raw strings' regex escapes first."""
     if bash:
         command = _file_text_header(command)
-    said = _line_verdict(command, command, cwd)
+    escaped = _raw_escapes_read(command)
+    said = _line_verdict(command, command, escaped, cwd)
     if said is not None:
         return said
-    braced = _extglob_as_braces(command)
-    return None if braced == command else _line_verdict(command, braced, cwd)
+    braced, braced_escaped = _extglob_as_braces(command), _extglob_as_braces(escaped)
+    if braced == command and braced_escaped == escaped:
+        return None
+    return _line_verdict(command, braced, braced_escaped, cwd)
 
 
-def _line_verdict(command, text, cwd):
-    """`text`: the line as read (the command, or _extglob_as_braces's); the refusal shows `command`, plain reads judge
-    it."""
+def _line_verdict(command, text, budget_text, cwd):
+    """`text`: the line as read (the command, or _extglob_as_braces's); `budget_text`: the same for the budget half.
+    The refusal shows `command`, plain reads judge it."""
     joined = _CONTINUATION.sub('', text)
     visible = _HIDDEN.sub('', joined)
     budget = _budget_run(visible)
     if budget:
         return budget
     unslashed = visible.replace('\\', '')
-    bash = _bash_unquoted(joined.replace('\r', ''))  # Git Bash drops raw CRs; `$'\r'` decodes after
-    if _names_budget_file(visible, unslashed, bash, cwd) and not _plain_read(command, False):
+    budget_joined = joined if budget_text == text else _CONTINUATION.sub('', budget_text)
+    budget_visible = visible if budget_joined == joined else _HIDDEN.sub('', budget_joined)
+    bash = _bash_unquoted(budget_joined.replace('\r', ''))  # Git Bash drops raw CRs; `$'\r'` decodes after
+    if (_names_budget_file(budget_visible, budget_visible.replace('\\', ''), bash, cwd)
+            and not _plain_read(command, False)):
         return f'guard G11: `{_shown_line(command)}` {BUDGET_FILE_LINE_TEXT} {PI_CAP_TAIL}'
     marked = _globs_before_stops_marked(joined)  # the folder's clauses (j449)
     names = visible if marked is joined else _HIDDEN.sub('', marked)
@@ -765,10 +862,21 @@ def _line_verdict(command, text, cwd):
     if requests_part and len(command) > _MAX_LINE:
         return _line_refusal(command)
     inside = _in_request_folder(cwd)
-    roles = (_holds_part(names, _ROLES_NAME) or _holds_part(names_unslashed, _ROLES_NAME) or spelled_part(_ROLES_NAME)
-             or (bool(cwd) and any(_request_named(part, *_ROLES_NAME) for part in _request_segments(cwd))))
+
+    def firm_roles(reading, spelled):
+        r"""In a heredoc body a `session-roles` glob (a regex's `\s*`) counts only with a dashboard or requests part."""
+        outside, bodies = _heredoc_split(reading)
+        holds = _holds_spelled_part if spelled else _holds_part
+        return holds(outside, _ROLES_NAME) or holds(bodies, _ROLES_NAME, True)
+    roles = (firm_roles(names, False) or firm_roles(names_unslashed, False)
+             or any(firm_roles(reading, True) for reading in spelled_texts)
+             or (bool(cwd) and any(_request_named(part, *_ROLES_NAME) for part in _request_segments(cwd)))
+             or ((_holds_part(names, _ROLES_NAME) or _holds_part(names_unslashed, _ROLES_NAME)
+                  or spelled_part(_ROLES_NAME))
+                 and (requests_part or _holds_part(names, _DASHBOARD_NAME) or _holds_part(names_unslashed, _DASHBOARD_NAME)
+                      or spelled_part(_DASHBOARD_NAME))))
     mentioned = (inside or _holds_run(names) or _holds_run(names_unslashed)
                  or any(_holds_run(text, True) for text in spelled_texts)
                  or (roles and (requests_part or bool(_RUN_TIME.search(command))))
                  or _alternative_run(names))
-    return _line_refusal(command) if mentioned and not _plain_read(command, inside) else None
+    return _line_refusal(command) if mentioned and not _read_only_chain(command, inside) else None

@@ -1106,7 +1106,7 @@ def test_join_line_steers_a_running_run(tmp_path):
 @pytest.mark.parametrize('running', [False, True], ids=['idle', 'running'])
 def test_rpc_join_closes_watch_and_delivers_line_once(tmp_path, running):
     """j469: a listed role in RPC arms immediately, without offering role creation or starting a turn."""
-    pi = JoinPi(tmp_path, {'stdout': 'B'}, version='1.9.1')
+    pi = JoinPi(tmp_path, {'stdout': 'B'}, version='1.10.0')
     ctx = {'mode': 'rpc', 'hasUI': True}
     steps = [start(ctx=ctx), emit('input', {'source': 'rpc', 'text': '/sinter-join r'}, ctx=ctx)]
     if running:
@@ -1116,7 +1116,7 @@ def test_rpc_join_closes_watch_and_delivers_line_once(tmp_path, running):
     assert add_flags(pi) == [False] and out['selects'] == [] and out['confirms'] == []
     assert out['watches'] == [{'path': str(pi.wake_folder), 'closed': True}]
     assert [call[0] for call in pi.calls()] == ['start', *(['turn'] if running else []), 'heartbeat', 'end']
-    assert all(env == [str(out['pid']), '1.9.1'] for env in pi.env_log())
+    assert all(env == [str(out['pid']), '1.10.0'] for env in pi.env_log())
     line = {'instance': 0, 'message': {'customType': 'sinter', 'content': 'limit', 'display': True}}
     assert out['sent'] == [BRIEFING, {**line, 'options': {'deliverAs': 'steer' if running else 'nextTurn'}}]
 
@@ -1126,7 +1126,7 @@ def test_rpc_join_closes_watch_and_delivers_line_once(tmp_path, running):
 @pytest.mark.parametrize('waiting', [False, True], ids=['idle', 'waiting'])
 def test_join_arms_watch_despite_briefing_delivery_failure(tmp_path, mode, waiting):
     """A failed briefing cannot undo the join or start a paid turn from a waiting wake."""
-    pi = JoinPi(tmp_path, {'stdout': 'fixture briefing'}, version='1.9.1')
+    pi = JoinPi(tmp_path, {'stdout': 'fixture briefing'}, version='1.10.0')
     ctx = {'mode': mode, 'hasUI': True}
     if waiting:
         pi.wake.write_text('pending work', encoding='utf-8')
@@ -1182,7 +1182,7 @@ def test_missed_briefing_defers_uncertain_wake_to_settle(tmp_path, evidence):
 @needs_node
 @pytest.mark.parametrize('mode', ['rpc', 'tui'])
 def test_missed_briefing_fresh_named_wake_only(tmp_path, mode):
-    pi = JoinPi(tmp_path, {'stdout': 'B'}, version='1.9.1')
+    pi = JoinPi(tmp_path, {'stdout': 'B'}, version='1.10.0')
     ctx = {'mode': mode, 'hasUI': True}
     named = watch_event(pi.wake.name)
     steps = [start(ctx=ctx), {'do': 'sendThrows', 'count': 1}, command('r', ctx=ctx), pi.plant(),
@@ -1989,6 +1989,67 @@ def test_extension_billing_turn_end_probe_after_heartbeat(tmp_path):
             pause(700), {'do': 'clock', 'add': 1}, turn_end(), pi.billing_ended(2), pause(300)], {'*': pi.reply()},
            model='openai')
     assert pi.billing_providers() == ['openai'] * 2
+
+
+# A run with no event for 6 heartbeats (a long tool), then settle and quiet; a second run ended by session_shutdown.
+# Counts of billing probes started, and the longest handler call (ms).
+BILLING_TIMER_RUNNER = '''import fs from "node:fs";
+import { pathToFileURL } from "node:url";
+const [boardPath, configPath, logPath, cwd, heartbeat] = process.argv.slice(2);
+const beat = Number(heartbeat);
+const board = await import(pathToFileURL(boardPath).href);
+const handlers = {};
+const pi = { on: (name, handler) => { (handlers[name] ??= []).push(handler); }, sendMessage: () => {} };
+const config = JSON.parse(fs.readFileSync(configPath, "utf8"));
+board.registerBilling(pi, config, { ask: () => undefined, forget: () => {}, customType: "sinter" }, 60000, beat);
+const ctx = { cwd, model: { provider: "openai" }, sessionManager: { getSessionId: () => "s1", getSessionFile: () => "" } };
+const count = (word) => (fs.existsSync(logPath) ? fs.readFileSync(logPath, "utf8").split('"' + word + '", "verb": "billing"').length - 1 : 0);
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const quiet = async () => { for (let waited = 0; waited < 20000; waited += 20) { const seen = count("start"); if (seen === count("end")) { await sleep(1000); if (count("start") === seen && seen === count("end")) return; } await sleep(20); } };
+let longest = 0;
+const emit = async (name) => { const began = performance.now(); for (const handler of handlers[name] ?? []) await handler({ type: name }, ctx); longest = Math.max(longest, performance.now() - began); };
+const out = {};
+await emit("session_start");
+await quiet();
+await emit("before_agent_start");
+await sleep(beat * 6);
+out.during = count("start");
+await emit("agent_settled");
+await quiet();
+out.settled = count("start");
+await sleep(beat * 4);
+out.afterSettle = count("start");
+await emit("before_agent_start");
+await emit("session_shutdown");
+await quiet();
+out.shutdown = count("start");
+await sleep(beat * 4);
+out.afterShutdown = count("start");
+out.longest = longest;
+process.stdout.write(JSON.stringify(out), () => process.exit(0));
+'''
+
+
+@needs_node
+def test_extension_billing_run_timer_probes_during_long_tool(tmp_path):
+    """F-I2 (spec D5): while a run is active on a plan provider, a probe follows heartbeatMs after the last one even
+    with no event (a long tool); settle and session end clear the timer (no probe after); no handler waits on it."""
+    pi = BillingPi(tmp_path)
+    runner = tmp_path / 'billing-timer-runner.mjs'
+    runner.write_text(BILLING_TIMER_RUNNER, encoding='utf-8')
+    config = tmp_path / 'billing-config.json'
+    config.write_text(json.dumps({'python': sys.executable, 'prefix': PREFIX, 'sessions': str(pi.stub)}),
+                      encoding='utf-8')
+    done = subprocess.run([NODE, str(runner), str(pi.ext / 'board.ts'), str(config), str(pi.log_file), pi.cwd, '250'],
+                          capture_output=True, text=True, encoding='utf-8', timeout=90)
+    if 'ERR_UNKNOWN_FILE_EXTENSION' in done.stderr:
+        pytest.skip('this node cannot strip TypeScript types')
+    assert done.returncode == 0, done.stderr
+    out = json.loads(done.stdout)
+    assert out['during'] >= 4, out  # session start, run start, then the timer's (none before F-I2)
+    assert out['afterSettle'] == out['settled'], out
+    assert out['afterShutdown'] == out['shutdown'], out
+    assert out['longest'] < 200, out
 
 
 @needs_node

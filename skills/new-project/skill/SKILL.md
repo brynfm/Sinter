@@ -32,7 +32,7 @@ the choice and both files. Never infer it from an import. Stop on conflicts. On 
 
    If only `SINTER-START.md` is present, follow project-templates.md and run
    `python -I -B -S "${CLAUDE_SKILL_DIR}/project_templates.py" --inspect` here before using it.
-   A match is near-empty and grants no access. Otherwise use the ordinary survey. A fresh template starts only the Coordinator.
+   A match is near-empty and grants no access. Otherwise use the ordinary survey. A fresh template starts with the Coordinator; the building session joins when the brief is agreed.
    Include planned roles, first milestone review, staged setup and local Git exclusion in the survey. Reuse existing workspaces.
 
    Resume check: `docs/design/design.md` (or `docs/design/companion.md`) with a line starting `Status: draft (` or
@@ -65,7 +65,7 @@ Then the branch the survey found:
 - **An existing repo** gets no scaffold. Read README and CLAUDE.md, plus AGENTS.md for a verified pair. Fill gaps.
   By default, not on yes: tests: Step 8's gates if absent, then test map (step 9), backup (step 7); security (the security
   session's audit plan, step 6). Only on yes: look (step 4 with screens).
-  Sessions (step 6) always, not on yes: the full set. The user may decline a piece; a decline is recorded (a session:
+  Sessions (step 6) always, not on yes: the standard set, other roles planned. The user may decline a piece; a decline is recorded (a session:
   `sessions.py decline <role>`; another piece: `knowledge.py decide`), never recommended.
   A design document: step 1's copy rule (`docs/design/source/brief.<ext>`, committed by default).
   Design phase: offered, one line, skippable: the short form (one page or companion to a found design, `design-phase.md`).
@@ -74,10 +74,11 @@ Then the branch the survey found:
   Ask step 1's privacy mode question once. On yes follow adopt.md Privacy mode (history report first).
 - **A folder of repos** (no repo at folder level). List repos and ask which style in one message, no default and no recommendation.
   Give one line each. Per project suits separate contexts and parallel builders. Workspace suits one person running
-  many small or config repos. Both get the coordinator and the core sessions.
+  many small or config repos. Both get the coordinator and one building session, the other core roles planned.
   - Per project opens a session in each repo for existing or empty setup.
-  - Workspace uses one core set for the whole folder (coordinator, project manager, tests, security, backup).
-    Tests, security and backup keep files per repo. Write `Style: workspace` with `sessions.py setup --coordinator --style workspace`
+  - Workspace: one coordinator and one building session for the whole folder; the other core roles (project manager,
+    tests, security, backup) planned, one of each per workspace when opened. Tests, security and backup keep files
+    per repo. Write `Style: workspace` with `sessions.py setup --coordinator --style workspace --staged-roles`
     (run once, in this folder, first setup defaults to per project without the flag).
     Run `git init` here, ignore each repo folder in `.gitignore` and describe each in CLAUDE.md. Open sessions here.
     With multiple folders in VS Code, `claudeBoard.dashboardFolder` names this folder.
@@ -122,8 +123,9 @@ design document.
    (also `docs/design/companion.md` if made) before any commit, tracked only on the user's yes.
    Then `/sessions setup --user <name> --coordinator` (standard part only, no project part yet, add `--style workspace`
    for workspaces). Register here with `sessions.py register --note "<what it handles>" --coordinator`.
-   New template and staged setup approved? Then add `--staged-roles` to the first setup preview and
-   apply. Never infer the choice from a note or change an existing roster.
+   Always add `--staged-roles` to the first setup preview and apply (standard set: coordinator, one building session; the
+   rest planned). Leave it out only when the user asks for the whole team at once. Never infer that from a note or
+   change an existing roster.
    Inside a workspace already set up: no setup or register. Its coordinator covers the repo.
    The coordinator now writes the board. Without the coordinator mod: run `sessions.py board --publish --loop` now
    (step 6). This session handles setup until step 10. coordinator.md's "Never read code" and "Staying cheap" apply from step 10
@@ -156,17 +158,17 @@ design document.
 6. **Sessions and board:** the agreement and the coordinator exist since step 1. Fill the empty project part,
    drafted from the design document, with `sessions.py setup --project-part FILE`. Supply just the design
    content. The setup command keeps staged roles and declines. Use `/sessions suggest`
-   in one message for core roles (coordinator, project manager, tests, security, backup; one set per workspace)
+   in one message for core roles (coordinator, project manager, tests, security, backup; one of each per workspace, when opened)
    and stack `## Roles` with work now (`## Sessions` in older stacks). Name each and give a starter prompt.
    For staged roles follow project-templates.md. Save briefs with triggers. Leave unused roles closed.
    Review the roster at the first milestone. Keep the protection and test steps below.
-   Without staged setup, default to all. Users may decline roles, never the coordinator.
+   Open the building session now, the rest at their triggers. Users may decline roles, never the coordinator.
    `sessions.py decline <role>` records this for `ready`. Reoffer only on request.
    Asked for one session with agents: say what it loses (Sinter's WHY.md, `## What the session team costs and buys`),
    then respect the approved roster. Leaving a role planned does not decline it.
    For a pair, tell the coordinator and tests role at setup to use AGENTS.md for stack, `Hotspot files`, gates
    and Names even in `suggest.md`. Keep the agreement separate.
-   Building parts come from Features by area in the first build. Set concurrency by Who builds it (weekly hours,
+   Outcomes come from Features by area in the first build; the first is the building session's. Set concurrency by Who builds it (weekly hours,
    full or companion). Prompts cite sections. If confidential (design-phase.md Confidential), prompts,
    `docs/sessions/` and coordinator project part cite only section names and paths.
    Ensure the project manager's starter prompt names the design document (`docs/design/design.md` and

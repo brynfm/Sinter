@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 import outside_hook_core as core
-import outside_hook_cost as cost
+import outside_hook_plan as plans
 import sessions
 import sessions_gpu as gpu
 import sessions_pi_board as pi_board
@@ -533,7 +533,7 @@ def _plan_state(state):
 
 def test_summary_plan_list_shape(state):
     _plan_state(state)
-    assert cost.mark_plan_out(state, 'openai', None, NOW)
+    assert plans.mark_plan_out(state, 'openai', None, NOW)
     summary = pi_board.pi_summary(state, NOW)
     assert summary['plan'] == [{'provider': 'openai', 'tokens5h': 1234, 'tokens7d': 1234,
                                 'cacheRead5h': 5600, 'cacheRead7d': 5600, 'workerRuns7d': 1,
@@ -546,7 +546,7 @@ def test_summary_plan_without_worker_models(state):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({'cost': {'planByProvider': {
         'openai': {'2026-10-06T20': {'cacheRead': 1000}}}}}), encoding='utf-8')
-    assert cost.mark_plan_out(state, 'openai-codex', None, NOW)
+    assert plans.mark_plan_out(state, 'openai-codex', None, NOW)
     summary = pi_board.pi_summary(state, NOW)
     assert [item['provider'] for item in summary['plan']] == ['openai', 'openai-codex']
     assert summary['plan'][0]['cacheRead5h'] == 1000
@@ -593,7 +593,7 @@ def test_summary_no_plan_dollar_row(state):
 
 def test_pi_line_plan_part(state):
     _plan_state(state)
-    assert cost.mark_plan_out(state, 'openai', NOW + timedelta(hours=2), NOW)
+    assert plans.mark_plan_out(state, 'openai', NOW + timedelta(hours=2), NOW)
     text = pi_board.pi_line(pi_board.pi_summary(state, NOW))
     assert text.endswith('ChatGPT plan (openai): 1,234 tokens 5 h, 1,234 7 d (+ 5,600 / 5,600 cache reads), '
                          '1 runs 7 d, out until 2026-10-06 22:00:00 UTC')

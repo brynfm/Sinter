@@ -19,6 +19,7 @@ from typing import Any, TYPE_CHECKING
 
 import outside_hook_core as core
 import outside_hook_cost as cost
+import outside_hook_plan as plans
 import outside_hook_process as process
 from sessions_base import Refusal
 from sessions_pi_state import PROVIDER, RUN, Models, RunView, _month, _write_atomic, load_models, provider_spend, runs
@@ -104,7 +105,7 @@ def plan_usage(state: Path, now: datetime, models: Models, lines: list[dict[str,
             continue
     result = []
     for provider in cost.PLAN_PROVIDERS:
-        mark = cost.plan_out(state, provider, now)
+        mark = plans.plan_out(state, provider, now)
         if provider in configured or provider in windows or workers[provider] or mark:
             result.append({'provider': provider, **windows.get(provider, cost.empty_window()),
                            'workerRuns7d': len(workers[provider]), 'out': mark})
@@ -220,12 +221,15 @@ def refresh_levels(state: Path, now: datetime, spends: dict[str, tuple[Spend, fl
 GATE_LEVELS = ('wind-down', 'spent')  # no new paid work at these: go answers STOP, pi run and resume refuse
 
 
-BILLING_CHANGED = 'Pi billing changed or could not be verified. No new job. Retry go after the session refreshes.'
+# R-C1: a lost owner, a quit twin's leftover entry, a pre-receipt extension: only a session start clears them
+SESSION_START_HINT = 'If it repeats: type /reload in Pi while it is idle, or restart Pi.'
+BILLING_CHANGED = ('Pi billing changed or could not be verified. No new job. Retry go after the session refreshes. '
+                   + SESSION_START_HINT)
 GATE_FAILED = 'Pi paid spend could not be checked: no new paid work until it can (run sessions.py pi models).'
-
-
+ROW_BUSY = 'Pi session state is busy for a moment. No new job yet. Retry go.'  # R-M1: a hook or billing verb's ms
+# First sentence: index.ts SELECTION_REFUSED (test-pinned) drops a receipt a shell saw refused
 SELECTION_CHANGED = ('Pi cannot confirm the current model. No new job. Retry go in a fresh Pi shell tool call '
-                     'with the current Sinter extension.')
+                     'with the current Sinter extension. ' + SESSION_START_HINT)
 
 
 def _live_owner(record: object, env: Mapping[str, str] | None) -> bool:
@@ -287,7 +291,7 @@ def _selection(caller: OutsideCaller, env: Mapping[str, str] | None, data: dict[
 
 @dataclass(frozen=True)
 class _Evidence:
-    selected: dict[str, Any]
+    selected: dict[str, Any] | None  # None: no receipt, the unknown route (R-I2)
     cursor: object
     history: object
     exempt: bool
@@ -315,6 +319,12 @@ def prepare_go(caller: OutsideCaller, now: datetime, env: Mapping[str, str] | No
         if state is None or not evidence:
             return BILLING_CHANGED
         previous = evidence[-1]
+        if previous.selected is None:  # R-I2: no receipt at the gate: the unknown route again
+            try:
+                return SELECTION_CHANGED if _capped_at_gate(state, now + timedelta(seconds=monotonic() - started)) \
+                    else None
+            except Exception:  # noqa: BLE001 -- budget or usage no longer verifiable
+                return GATE_FAILED
         model = previous.selected['model']
         provider = model.partition('/')[0]
         if not previous.exempt:
@@ -328,22 +338,24 @@ def prepare_go(caller: OutsideCaller, now: datetime, env: Mapping[str, str] | No
         path = core.state_file(state, caller.row_id)
         try:
             # The observation writer and billing completions use the same lock. Keep it through the start.
-            locks.enter_context(core.locked(core.lock_file(path), 0))
+            locks.enter_context(core.locked(core.lock_file(path), core.LOCK_WAIT_S))
             data = json.loads(path.read_text(encoding='utf-8'))
+        except core.LockBusy:
+            return ROW_BUSY
         except (OSError, ValueError, RecursionError):
             return BILLING_CHANGED
         if not isinstance(data, dict):
             return BILLING_CHANGED
         current = now + timedelta(seconds=monotonic() - started)
         route = {**data, core.KEY_MODEL: model}  # never write a selection over the accounting cursor
-        plan = cost.plan_provider(route, current, include_idle=True)
+        plan = plans.plan_provider(route, current, include_idle=True)
         if plan is not None:
-            notice = cost.plan_notice(state, plan, current)
+            notice = plans.plan_notice(state, plan, current)
             if notice is not None:
                 return notice[1]
         if _Evidence.of(data, previous.selected, previous.exempt) != previous:
             return BILLING_CHANGED
-        if previous.exempt and cost.plan_provider(route, current) != provider:
+        if previous.exempt and plans.plan_provider(route, current) != provider:
             return BILLING_CHANGED
         current = now + timedelta(seconds=monotonic() - started)
         if _selection(caller, env, data, current) != previous.selected:
@@ -356,7 +368,9 @@ def prepare_go(caller: OutsideCaller, now: datetime, env: Mapping[str, str] | No
 def go_gate(caller: OutsideCaller, now: datetime, env: Mapping[str, str] | None = None,
             evidence: list[_Evidence] | None = None) -> str | None:
     """Check one route. A read-only diagnostic can inspect the last recorded model. prepare_go always supplies an
-    evidence list and requires a current selection, even for a local or uncapped route."""
+    evidence list: a current selection routes even a local or uncapped job. No selection (R-I2: any receipt fault) ->
+    the unknown route: the transcript's plan-limit notice, then every capped provider at a gate level holds new work
+    (no plan exemption); below every cap the job goes."""
     state = caller.state
     if state is None:
         return SELECTION_CHANGED if evidence is not None else None
@@ -367,38 +381,45 @@ def go_gate(caller: OutsideCaller, now: datetime, env: Mapping[str, str] | None 
         if evidence is None:
             data = json.loads(path.read_text(encoding='utf-8'))
         else:
-            with core.locked(core.lock_file(path), 0):
+            with core.locked(core.lock_file(path), core.LOCK_WAIT_S):
                 data = json.loads(path.read_text(encoding='utf-8'))
                 if isinstance(data, dict):
                     selected = _selection(caller, env, data, now)
-            if selected is None:
-                return SELECTION_CHANGED
-            evidence.append(_Evidence.of(data, selected))
-            data = {**data, core.KEY_MODEL: selected['model']}
+            if selected is not None:
+                evidence.append(_Evidence.of(data, selected))
+                data = {**data, core.KEY_MODEL: selected['model']}
+    except core.LockBusy:  # R-M1: held for ms by a hook event or the billing verb
+        return ROW_BUSY
     except FileNotFoundError:
-        return SELECTION_CHANGED if evidence is not None else None
+        if evidence is None:
+            return None
+        data = None
     except (OSError, ValueError, RecursionError):
-        if evidence is not None:
-            return SELECTION_CHANGED
         data = None
     try:
+        if evidence is not None and selected is None:
+            evidence.append(_Evidence(None, None, None, False))
+            plan = plans.plan_provider(data, now, include_idle=True) if isinstance(data, dict) else None
+            notice = plans.plan_notice(state, plan, now) if plan is not None else None
+            if notice is not None:
+                return notice[1]
+            return SELECTION_CHANGED if _capped_at_gate(state, now) else None
         if isinstance(data, dict):
             model = data.get(core.KEY_MODEL)
             if not isinstance(model, str) or not model:
                 return None
-            plan = cost.plan_provider(data, now, include_idle=True)
+            plan = plans.plan_provider(data, now, include_idle=True)
             if plan is not None:
-                notice = cost.plan_notice(state, plan, now)
+                notice = plans.plan_notice(state, plan, now)
                 if notice is not None:
                     return notice[1]
             providers = [model.split('/', 1)[0]]
         else:
-            providers = sorted(provider for provider, budget in load_models(state).budgets.items()
-                               if budget.monthly_usd is not None)
+            providers = _capped(state)
         for provider in providers:
             found, spend, cap = provider_level(state, provider, now)
             if found in GATE_LEVELS and cap is not None:
-                if isinstance(model, str) and cost.plan_provider(data, now) == provider:
+                if isinstance(model, str) and plans.plan_provider(data, now) == provider:
                     import sessions_pi_billing as billing  # call time: the billing verb sits above spend
                     written = billing.confirm_plan(path, provider, model, now, os.environ if env is None else env,
                                                    selected=selected)
@@ -407,7 +428,7 @@ def go_gate(caller: OutsideCaller, now: datetime, env: Mapping[str, str] | None 
                             if written.get(core.KEY_MODEL) != evidence[0].cursor:
                                 return BILLING_CHANGED
                             evidence.append(_Evidence.of(written, selected, exempt=True))
-                        notice = cost.plan_notice(state, provider, now)
+                        notice = plans.plan_notice(state, provider, now)
                         return notice[1] if notice else None
                 return cost.wind_down_text(provider, spend.total, cap)
         return None
@@ -415,3 +436,17 @@ def go_gate(caller: OutsideCaller, now: datetime, env: Mapping[str, str] | None 
         return str(refused)
     finally:
         refresh_levels(state, now)
+
+
+def _capped(state: Path) -> list[str]:
+    """Every provider with a monthly USD cap: the unknown route's providers."""
+    return sorted(provider for provider, budget in load_models(state).budgets.items() if budget.monthly_usd is not None)
+
+
+def _capped_at_gate(state: Path, now: datetime) -> bool:
+    """R-I2: a route no receipt names may be any capped provider's, a plan's too: no plan exemption."""
+    for provider in _capped(state):
+        found, _, cap = provider_level(state, provider, now)
+        if found in GATE_LEVELS and cap is not None:
+            return True
+    return False

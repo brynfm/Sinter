@@ -19,11 +19,12 @@ import sessions_owner  # beside this script: close-ask on a closed session (j478
 from sessions_when import when_text  # beside this script: a park or pause stamp's date when not today (j478 F4)
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_relayed  # beside this script: the coordinator's relayed answers, kept until seen (j377 G10)
+import sessions_role_lines  # j529 D4: each role's seat, members and how they continue it
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
     ACTIVE_MINUTES, _age, ASK_NOW_SLACK, ASKS_NUDGE, ASKS_WALK, BOARD_CLOSED_MAX, BOARD_LINE_MAX, BOARD_NEXT_MAX, CHEAP_CONTEXT, CLEARED_STUCK_HOURS, _clock,
     CLOSE_FILE, CLOSE_IDLE_MINUTES, FILES_DIR, OPENED_FILE, REOPEN_WAIT_MINUTES, USER_QUIET_MINUTES,
-    _cut, FRESH_START_SECONDS, HANDOVER_STUCK_HOURS, HERE_PART_MAX, NOT_RUNNING_DAYS, NOT_SET_UP, notebook_line, STUCK_NEEDS_YOU_TIMES, WAIT_STUCK_HOURS,
+    _cut, FRESH_START_SECONDS, HANDOVER_STUCK_HOURS, HERE_PART_MAX, NOT_RUNNING_DAYS, NOT_SET_UP, notebook_line, STUCK_OVERDUE_TIMES, WAIT_STUCK_HOURS,
     _parse_moment, _parse_stamp, _plural, _text, grant_job_ids, LINE_MAX,
     process_state, Queued, Record, Refusal, ROADMAP_DATA_FILE, ROADMAP_FOLDER,
     STALE_GAP_MINUTES, STALE_MINUTES, _stamp, State, _stuck_kind, WARM_MINUTES)
@@ -64,7 +65,7 @@ import sessions_tokens  # the token view's summary (j743): read from its store, 
 from sessions_nesting import nested_lines, read_openings, unstarted_data  # j404: opened sessions under their parent
 from sessions_pi_board import PiSnapshot, pi_snapshot
 from sessions_outside_rows import AG_HEADING, ag_cells, ag_item
-from sessions_board_outside import pi_block, pi_items, pi_tip_lines
+from sessions_board_outside import codex_items, codex_members, pi_block, pi_items, pi_tip_lines
 from sessions_day import (outside_places, _clearance_of, past_share, _place, _place_name, _releases, _spoken,
                           _started_today, weighted_used, _working)
 from sessions_reopen import _dashboard_json, reopen_failed, reopen_pending, reopen_reasons
@@ -258,12 +259,13 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
         lines += sessions_notes.refused_lines(sessions_notes.refused_rows(root, caller.root, directory, now))
     if brief:
         at_risk = _projects_at_risk(caller.root, now)
-        lines += ([f'Stuck work: {len(stuck)} (board)'] if stuck else []) + (
+        overdue = sum(item.overdue for item in stuck)
+        lines += ([f'Stuck work: {len(stuck)}' + (f', {overdue} overdue' if overdue else '') + ' (board)'] if stuck else []) + (
             [f'Projects at risk: {at_risk} (board)'] if at_risk else [])
         if is_coordinator:  # j235: the coordinator's alone (review M3); none without candidates
             lines += [line for line in [merge_brief_line(caller.root, now), candidates_line(caller.root)] if line]
         return '\n'.join(lines[:head] + [_cut(line) for line in lines[head:]])
-    lines += _stuck_lines(stuck, owner)
+    lines += _stuck_lines(stuck)
     lines += _board_jobs_lines(root, caller.root, directory, files, now, job_rows)
     return '\n'.join(lines[:head] + [_cut(line) for line in lines[head:]])
 
@@ -478,6 +480,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     data['pi'] = pi.summary(now)  # None without models.json
     data['tests'] = _tests_status(root, caller.root)
     data['roadmapAt'] = _roadmap_at(caller.root)
+    data.update(sessions_role_lines.board_roles(root, caller, directory, now, state_of, os.environ if env is None else env))
     # j276 D8: tracked and prompted accounts; j497 D5: the switch advice, on seven days with no budget as the side bar
     registry = load_accounts(accounts_path(env))
     week_days = _budget(coordinator.data.get('budget')).week_days if coordinator is not None else 7
@@ -567,6 +570,8 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     held = outside_places(coordinator, directory, now)  # spec D2 [I1]: beside sessions[], never in it
     data['antigravity'] = [ag_item(row, held.get(row.session_id)) for row in directory.antigravity]
     data['piSessions'] = pi_items(directory.pi_sessions, held)  # Pi spec D1 [m5]: AG keys + model, costToday
+    with _reading(caller.root) as conn:  # j636 S1d: Codex role members, shown only
+        data['codexSessions'] = codex_items(*codex_members(conn))
     for row in directory.running:
         if holder is not None and row.session_id == holder.session_id:
             continue

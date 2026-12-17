@@ -164,10 +164,10 @@ def test_owner_takeover_wins_and_codex_token_printed_once(folder, tmp_path, monk
     monkeypatch.setattr(identity, 'read_walk', lambda pid=None: [identity.Proc(10, 1, 'pwsh.exe', 5, '')])
     monkeypatch.setattr(identity, 'open_console', lambda: Console())
     assert run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', 'codex-1a2b3c4d', sid=None) == 0
-    first = capsys.readouterr().out.strip().splitlines()[-1]
+    first = capsys.readouterr().out.strip().splitlines()[-2]  # the token, then j637's TOKEN_LINE
     assert holder(folder).fence_hash == role.fence_hash(first) and holder(folder).holder == 'codex-1a2b3c4d'
     assert run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', 'codex-1a2b3c4d', sid=None) == 0
-    second = capsys.readouterr().out.strip().splitlines()[-1]
+    second = capsys.readouterr().out.strip().splitlines()[-2]
     assert second != first and holder(folder).revision == 3
     with _writing(folder) as conn:
         assert role.role_check('push', identity.Caller('codex', 'anonymous', (), True), first, conn, lambda: False)

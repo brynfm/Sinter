@@ -19,9 +19,9 @@ You carry out one task from the brief you were given. The brief holds every deci
   its head sha and targets, or `not run: PAUSED`); never test-file lists, folders or loops; the full tier only when the
   brief names a key gate. No test command in the brief -> the touched files' own tests once at the end (never the
   project's gate script or the full suite); report the rest as unverified. A reviewer runs no tests: it reads the record.
-- Follow the brief's test-first steps when it gives them: watch a new test fail before making it pass.
-  In a shared compiled tree, the red test must compile and fail at run time for the intended reason. Prepare it
-  outside the build until it compiles.
+- No test runs while building. Write new tests only where the brief asks or a break hurts (guards, data, history,
+  money, concurrency, netcode, security, deployments). Where the brief wants one to fail first in a shared compiled
+  tree, it must compile and fail at run time for the intended reason: prepare it outside the build until it compiles.
 - If a generator or test reads a changed input, regenerate dependent files with the project's committed generator
   and run its map audit for the affected targets where available. Stay within the brief and report any unchecked outputs.
 - In a worktree of your own (`.claude/worktrees/`): commit before you report. Uncommitted work there never reaches

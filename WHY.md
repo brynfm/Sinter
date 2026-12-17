@@ -65,11 +65,11 @@ that runs the same tasks with and without Sinter; it has no results so far.
 
 ## What the session team costs and buys
 
-Sinter runs a project as a team of Claude sessions, each owning one part, with a coordinator pacing them. It does not
-promise lower token use: each session carries its own instructions, so total use can be higher than one long chat.
+Sinter runs a project as a team of Claude sessions with a coordinator pacing them. A new project starts with two: the
+coordinator, and one building session that carries each result from start to finish. It does not promise lower token use: each session carries its own instructions, so total use can be higher than one long chat.
 
 Each role can keep its own working context. The Coordinator brings in a specialist when there's a job for it.
-A new template plans Security and Backup on day one. Tests joins for the first checkable result, and a Project
+A new project plans Security and Backup on day one. Tests joins for the first checkable result, and a Project
 Manager can help when the scope grows. Jobs, decisions and handovers survive restarts and changes of chat.
 
 Preliminary measurements suggest it holds up at size: in the 28 days to 2026-12-07 another project's 20 working

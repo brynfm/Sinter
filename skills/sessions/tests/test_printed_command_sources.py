@@ -219,7 +219,7 @@ GIT = 'prose: a git merge and its branch or commit, not a session'
 ALLOWED = (
     ('pispend.ts', 'models budget ', 'provider', f'Pi provider name (Pi config), {SCRIPT}'),
     ('pispend.ts', 'plan-clear ', 'row.provider', f'Pi provider name (Pi config), {SCRIPT}'),
-    ('outside_hook_cost.py', 'plan-clear ', 'provider', f'Pi provider name (Pi config), {SCRIPT}'),
+    ('outside_hook_plan.py', 'plan-clear ', 'provider', f'Pi provider name (Pi config), {SCRIPT}'),
     ('sessions_pi_spend.py', 'models budget ', 'provider', f'Pi provider name (Pi config), {SCRIPT}'),
     ('sessions_pi_spend.py', 'plan-clear ', "item['provider']", f'Pi provider name (Pi config), {SCRIPT}'),
     ('sessions_pi_models.py', 'models budget ', 'provider', f'Pi provider name (Pi config), {SCRIPT}'),
@@ -398,6 +398,9 @@ ALLOWED = (
         PROSE),
     ('sessions_role_seat.py', '=only a Claude member of {role} claims it (role join ', 'role',
         "the caller's own `role claim` argument, echoed in its own refusal: no other session's text"),
+    ('workspaceRoles.ts', ' resume ', 'role', 'a role or member id, refused on parse unless it matches ID [0-9A-Za-z-]+ (no space, quote or shell mark)'),
+    ('workspaceRoles.ts', '{role}:', 'member', 'a role or member id, refused on parse unless it matches ID [0-9A-Za-z-]+ (no space, quote or shell mark)'),
+    ('workspaceRoles.ts', ' --takeover --to ', 'member', 'a role or member id, refused on parse unless it matches ID [0-9A-Za-z-]+ (no space, quote or shell mark)'),
 )
 
 

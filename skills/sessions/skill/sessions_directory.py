@@ -556,8 +556,8 @@ def _process_rows() -> list[Process] | None:
 
 
 OUTSIDE_VERBS = ('This runs in an Antigravity chat: from here sessions.py runs only `ag <verb>`, `inbox --external '
-                 'NAME`, `send --external NAME ...` and `external` (the list). Anything else belongs to a Claude Code '
-                 'session or the user.')
+                 'NAME`, `send --external NAME ...`, `external` (the list) and bare `busy`. Anything else belongs to a '
+                 'Claude Code session or the user.')
 
 
 def antigravity_env(env: Mapping[str, str]) -> bool:
@@ -585,13 +585,27 @@ def antigravity_caller(env: Mapping[str, str], markers: Callable[[], Collection[
 
 def outside_allowed(args: argparse.Namespace) -> bool:
     """The forms an Antigravity caller may run: `ag <verb>` (plan B), `inbox --external NAME`, `send --external NAME
-    ...`, `external` with no action (the list)."""
+    ...`, `external` with no action (the list), bare `busy` (owner 2026-12-16: every busy option at its default)."""
     command = getattr(args, 'command', None)
     if command == 'ag':
         return True
     if command in ('inbox', 'send'):
         return bool(getattr(args, 'external', None))
+    if command == 'busy':
+        return _busy_at_defaults(args)
     return command == 'external' and getattr(args, 'action', None) is None
+
+
+def _busy_at_defaults(args: argparse.Namespace) -> bool:
+    """T3b-1: every option of busy's parser (a future one too) at its default; parser unreadable -> False."""
+    try:
+        import sessions_parser  # at call time: the parser imports most of the skill
+        busy = next(action.choices['busy'] for action in sessions_parser.build_parser()._actions
+                    if isinstance(action, argparse._SubParsersAction))
+    except Exception:
+        return False
+    return all(getattr(args, action.dest, action.default) == action.default for action in busy._actions
+               if action.dest not in (argparse.SUPPRESS, 'help'))
 
 
 def _terminal_only(env: Mapping[str, str], processes: Callable[[], list[Process] | None] | None = None,

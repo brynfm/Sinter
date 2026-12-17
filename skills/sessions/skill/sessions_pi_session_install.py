@@ -1,9 +1,9 @@
 """`sessions.py pi install-session [--plan] [--uninstall]` (Pi sessions spec D5 install; plan R2, R6; rulings T9-a,
 T9-b): Sinter's Pi session extension into <Pi agent dir>/extensions/sinter-session/: index.ts, pi_session_hook.py,
-outside_hook_core.py, outside_hook_paths.py, outside_hook_cost.py, outside_hook_process.py, all in one folder (the
-hook finds the four outside_hook files beside itself), the guard mod's command check copies in guard/, joins.ts,
-config.ts and board.ts (index.ts imports them), and a generated session-command.json {python, prefix, sessions}. No
-package.json: Pi then loads index.ts as it is. Pi absent (no agent folder) -> skipped, one line.
+outside_hook_core.py, outside_hook_paths.py, outside_hook_cost.py, outside_hook_plan.py, outside_hook_process.py, all
+in one folder (the hook finds the five outside_hook files beside itself), the guard mod's command check copies in
+guard/, joins.ts, config.ts and board.ts (index.ts imports them), and a generated session-command.json {python,
+prefix, sessions}. No package.json: Pi then loads index.ts as it is. Pi absent (no agent folder) -> skipped, one line.
 sinterlib/pi_session.py calls the same functions for sinter.py install and uninstall (python and prefix: the machine
 list's interpreter and the Claude tree's sessions.py); the verb takes the Python that runs it and pi-command.json
 beside sessions.py. Refused for Pi callers (sessions_pi_caller.pi_allowed).
@@ -28,13 +28,15 @@ GUARD = ('ansic.ts', 'brackets.ts', 'claudefiles.ts', 'command.ts', 'crash.ts', 
 JOINS = 'joins.ts'  # index.ts imports it with the guard copies: what joins a shell line's commands
 EXTENSION_PARTS = ('config.ts', 'board.ts')  # index.ts imports both: the config and the board's events
 SOURCES = {'outside_hook_core.py': 'outside_hook_core.py', 'outside_hook_paths.py': 'outside_hook_paths.py',
-           'outside_hook_cost.py': 'outside_hook_cost.py', 'outside_hook_process.py': 'outside_hook_process.py',
+           'outside_hook_cost.py': 'outside_hook_cost.py', 'outside_hook_plan.py': 'outside_hook_plan.py',
+           'outside_hook_process.py': 'outside_hook_process.py',
            'pi_session_hook.py': 'pi/pi_session_hook.py', 'index.ts': 'pi/sinter-session/index.ts',
            JOINS: f'pi/sinter-session/{JOINS}',
            **{name: f'pi/sinter-session/{name}' for name in EXTENSION_PARTS},
            **{f'{GUARD_FOLDER}/{name}': f'pi/sinter-session/{GUARD_FOLDER}/{name}' for name in GUARD}}  # below the skill
 # write order: what index.ts runs before index.ts itself (Pi loads it: it goes live last); uninstall takes it first
-INSTALLED = ('outside_hook_core.py', 'outside_hook_paths.py', 'outside_hook_cost.py', 'outside_hook_process.py',
+INSTALLED = ('outside_hook_core.py', 'outside_hook_paths.py', 'outside_hook_cost.py', 'outside_hook_plan.py',
+             'outside_hook_process.py',
              'pi_session_hook.py',
              *(f'{GUARD_FOLDER}/{name}' for name in GUARD), JOINS, *EXTENSION_PARTS, COMMAND_FILE, 'index.ts')
 STORE_ALIAS_PARTS = ('appdata', 'local', 'microsoft', 'windowsapps')  # sinterlib/antigravity.STORE_STUB_PARTS

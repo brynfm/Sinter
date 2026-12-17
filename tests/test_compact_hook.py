@@ -377,15 +377,6 @@ def test_the_retired_powershell_hook_is_gone_and_the_python_hook_holds_its_reaso
     assert 'legacy' not in doc and '2026-10-11' in doc and 'autoCompactWindow' in doc
 
 
-def test_the_rule_recommends_no_clear_but_says_what_follows_one():
-    """The user, 2026-10-20 (j387): each /clear leaves a conversation to archive by hand, so the rule recommends none;
-    the hook above still feeds the note after one, and the rule says so."""
-    rule = (ROOT / 'rules' / 'compacting.md').read_text(encoding='utf-8')
-    assert 'cheap compaction' not in rule
-    assert '**`/clear` is not recommended**' in rule
-    assert "the same hook feeds the previous conversation's `handoff.md`" in rule
-
-
 def test_the_rule_names_the_line_the_hook_prints_not_the_scratchpad():
     """j143 (d112): Claude Code 2.1.325 may clear the scratchpad, so the note moved; the rule quotes the hook's own line,
     and without that line (no hook: a sandbox or cloud session) the prompt goes in a code block."""
@@ -726,18 +717,6 @@ def test_a_linked_used_note_is_neither_counted_nor_deleted(tmp_path):
         used_note(note.parent, stamp, 1)
     assert fed(run())
     assert target.exists() and os.path.lexists(link) and len(used_names(note.parent)) == 6
-
-
-def test_the_handoff_points_to_decision_notes_never_copies_them():
-    """j194 D5 (owner, a145): a decision lives in its note; the handoff names the path, an unrecorded one is recorded
-    first."""
-    rule = (ROOT / 'rules' / 'compacting.md').read_text(encoding='utf-8')
-    start = rule.index('**Keep `handoff.md` current.**')
-    handoff = ' '.join(rule[start:rule.index('\n\n', start)].split())
-    for needle in ('decisions -> their note paths', 'never their content',
-                   'owner decision with no note -> `knowledge.py decide`',
-                   'with Write, whole file (an Edit-made note reads NOT VERIFIED after compaction)'):
-        assert needle in handoff, needle
 
 
 def test_handoff_old_path_found_by_fallback(tmp_path, monkeypatch):

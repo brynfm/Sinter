@@ -3,6 +3,7 @@ registered chat is continued, from what the database and the harness table alrea
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import re
@@ -25,15 +26,23 @@ from sessions_files import load_session_files, SessionFile
 from sessions_outside_rows import ended_since_seen, harness_of
 from sessions_resolve import resolve_session
 
-ITEM_KINDS = ('command', 'flag', 'id', 'verb', 'path')
-SHELLS = ('powershell', 'posix')
+ITEM_KINDS = ('command', 'flag', 'id', 'verb', 'path', 'literal', 'target')
+SHELLS = ('powershell', 'posix')  # the resume verb's --shell choices
+BOTH = 'both'  # one line both shells read alike (j529 D3): the path double-quoted, forward slashes
+QUOTINGS = (*SHELLS, BOTH)
 # ASCII-only classes + fullmatch: no \w (Unicode look-alikes), no re.match + $ (trailing newline)
+ID_PATTERN = '[0-9A-Za-z][0-9A-Za-z-]*'  # spec D3; no leading dash
 BARE_PATTERNS = {
     'command': re.compile('[0-9A-Za-z][0-9A-Za-z._-]*'),  # '.' first = dot-source / source
     'flag': re.compile('[0-9A-Za-z._-]+'),
     'verb': re.compile('[0-9A-Za-z._-]+'),
-    'id': re.compile('[0-9A-Za-z][0-9A-Za-z-]*'),  # spec D3; no leading dash
+    'id': re.compile(ID_PATTERN),
+    'literal': re.compile('(?:--?)?[a-z][a-z-]*'),  # word or flag of a caller's closed list: each word checked too
+    'target': re.compile(f'{ID_PATTERN}:{ID_PATTERN}'),  # role:member (j529 D6)
 }
+# 'both': no character either shell expands inside double quotes ($ ` " in PowerShell, $ ` in POSIX) or cmd.exe acts on
+BOTH_PATH = re.compile('[0-9A-Za-z _.:/~-]+')
+ROLE_TARGET = re.compile(f'({ID_PATTERN}):({ID_PATTERN})')
 # PowerShell reads all five as a single quote; doubling one escapes it (EscapeSingleQuotedStringContent)
 POWERSHELL_QUOTES = "'\u2018\u2019\u201a\u201b"
 BACKSLASH = chr(92)
@@ -65,6 +74,11 @@ def _quote_path(text: str, shell: str) -> str:
             raise ValueError('path holds a character cmd.exe acts on')
         return "'" + ''.join(character * 2 if character in POWERSHELL_QUOTES else character
                              for character in text) + "'"
+    if shell == BOTH:
+        text = text.replace(BACKSLASH, '/')
+        if not BOTH_PATH.fullmatch(text):
+            raise ValueError('path holds a character a pasted command cannot carry')
+        return f'"{text}"'
     return shlex.quote(text)
 
 
@@ -77,10 +91,22 @@ def _bare(item: Item) -> str:
     return item.text
 
 
-def render(items: Sequence[Item], shell: str) -> str:
-    """One command line; raises ValueError on any item that is not one of ITEM_KINDS' safe forms."""
-    if shell not in SHELLS:
+def _checked_literals(literals: Sequence[str]) -> frozenset[str]:
+    """The caller's closed word list, each word in the literal form (a list is never one string)."""
+    if isinstance(literals, str):
+        raise ValueError('literals is one string, not a list of words')
+    for word in literals:
+        if not isinstance(word, str) or not BARE_PATTERNS['literal'].fullmatch(word):
+            raise ValueError('a listed literal holds characters outside the literal form')
+    return frozenset(literals)
+
+
+def render(items: Sequence[Item], shell: str, literals: Sequence[str] = ()) -> str:
+    """One command line; raises ValueError on any item that is not one of ITEM_KINDS' safe forms. A `literal` item
+    must be one of `literals`; shell `both` writes a line PowerShell and POSIX shells read alike."""
+    if shell not in QUOTINGS:
         raise ValueError(f'unknown shell: {shell!r}')
+    allowed = _checked_literals(literals)
     if not items or items[0].kind != 'command':
         raise ValueError('first item must be a command')
     words = []
@@ -89,6 +115,8 @@ def render(items: Sequence[Item], shell: str) -> str:
             raise ValueError(f'unknown item kind: {item.kind!r}')
         if not isinstance(item.text, str):
             raise ValueError(f'{item.kind} item text is not a string')
+        if item.kind == 'literal' and item.text not in allowed:
+            raise ValueError('literal item is not in the given list')
         words.append(_quote_path(item.text, shell) if item.kind == 'path' else _bare(item))
     return ' '.join(words)
 
@@ -105,6 +133,7 @@ ID_UNUSABLE = 'id not usable'  # recover head for ID_NOT_KEPT: the id stands, th
 UNCHECKED = 'unchecked'  # Sinter cannot see whether the harness still holds that session
 RECORDS_UNREADABLE = 'records unreadable'  # running state unknown: planned as closed
 RUNNING = 'running'
+MAYBE_RUNNING = 'cannot tell whether it runs'  # records unreadable, or a pid with no start time
 NO_RESUME = 'no resume command'
 UNKNOWN_HARNESS = 'not a known harness'
 REASON_JOIN = '; '
@@ -148,24 +177,73 @@ def session_word(name: str | None, session_id: str, directory: Directory,
 
 def resume_plan(root: Path, env: Mapping[str, str], now: datetime, target: str,
                 state_of: Callable[[int, int | None], State] = process_state) -> Plan:
-    """How `target` (a name or id key, outside rows included) is continued. Writes nothing; the resolver's Refusal
-    for an unknown or ambiguous target."""
+    """How `target` (a name or id key, outside rows included; `R:M` = member M of role R first) is continued. Writes
+    nothing; the resolver's Refusal for an unknown or ambiguous target."""
     caller = find_caller(root, env, need_records=False)
+    records = list(caller.records) if caller.records_read else None
+    member = _role_member(caller.root, target, records, state_of)
+    if member is not None:
+        main, harness, conversation, live = member
+        if conversation is None:
+            return member_plan(harness)
+        if main != caller.root:  # a linked worktree's caller: the member's row lives in the main tree (j529 D1)
+            caller = dataclasses.replace(caller, root=main)
+        directory = build_directory(root, env, now, state_of, caller=caller)
+        return plan_for_row(directory, load_session_files(main), conversation, root, unread=not caller.records_read,
+                            live=live)
     directory = build_directory(root, env, now, state_of, caller=caller)
     files = load_session_files(caller.root)
     who = resolve_session(directory, target, files=files, antigravity=True)
-    outside = harness_of(who.session_id)
-    name = outside if outside is not None else _bare_harness()
-    entry = _entry(name)
+    return plan_for_row(directory, files, who.session_id, root, who.name, unread=not caller.records_read)
+
+
+def plan_for_row(directory: Directory, files: Mapping[str, SessionFile], session_id: str, root: Path,
+                 name: str | None = None, unread: bool = False, live: bool | None = False) -> Plan:
+    """resume_plan's planning once the session is known: `session_id` a row's conversation id in the project
+    `directory` was built for; `root` the config folder; `name` defaults to the row's own; `unread`: the records
+    could not be read; `live`: a role member's liveness from the records (True running, None cannot say -> a plan
+    that starts nothing; j529 I2). Writes nothing."""
+    outside = harness_of(session_id)
+    harness = outside if outside is not None else _bare_harness()
+    file = files.get(session_id)
+    name = name if name is not None else directory.display.get(session_id) or (file.name if file else None) or \
+        session_id[:SHORT_ID]
+    entry = _entry(harness)
     if entry is None:
-        return Plan(name, name, who.name, 'none', None, None, UNKNOWN_HARNESS, None, None)
-    file = files.get(who.session_id)
-    if _running(directory, who.session_id):
-        return Plan(name, entry.label, who.name, 'running', None, file.cwd if file else None, RUNNING, None, None)
+        return Plan(harness, harness, name, 'none', None, None, UNKNOWN_HARNESS, None, None)
+    if live or _running(directory, session_id):
+        return Plan(harness, entry.label, name, 'running', None, file.cwd if file else None, RUNNING, None, None)
+    if live is None:  # maybe running: never a second process on the conversation
+        return Plan(harness, entry.label, name, 'none', None, None, MAYBE_RUNNING, None, None)
     if outside is None:
-        return _claude_plan(entry, who.name, who.session_id, file, root, caller.root, _pool_ids(directory, files),
-                            unread=not caller.records_read)
-    return _outside_plan(entry, who.name, who.session_id, file, caller.root)
+        return _claude_plan(entry, name, session_id, file, root, directory.root, _pool_ids(directory, files),
+                            unread=unread)
+    return _outside_plan(entry, name, session_id, file, directory.root)
+
+
+def _role_member(project: Path, target: str, records: list | None, state_of: Callable[[int, int | None], State]
+                 ) -> tuple[Path, str, str | None, bool | None] | None:
+    """`target` as R:M naming a member of role R in the main tree's role store: (main tree, the member's harness, its
+    row's conversation id or None when it has no row, its liveness by the records as role lines read it); else None
+    (the resolver reads `target` as a name)."""
+    found = ROLE_TARGET.fullmatch(target)
+    if found is None:
+        return None
+    import sessions_role  # function-local: the role stack loads only for a target of role:member form
+    import sessions_role_lines
+    import sessions_role_store as roles
+    from sessions_files import _reading
+    main = sessions_role.main_tree(project)
+    if main is None:
+        return None
+    with _reading(main) as conn:
+        member = roles.member(conn, found[1], found[2]) if conn is not None else None
+        if conn is None or member is None:
+            return None
+        row = (conn.execute('SELECT conversation_id FROM sessions WHERE id = ?', (member.session_row,)).fetchone()
+               if member.session_row is not None else None)
+        live = sessions_role_lines.member_live(conn, member, records, state_of)
+    return main, member.harness, row[0] if row and row[0] else None, live
 
 
 def member_plan(harness: str) -> Plan:

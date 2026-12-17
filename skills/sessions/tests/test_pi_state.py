@@ -523,6 +523,32 @@ def test_entry_billing_rules(monkeypatch):
                               'local': local_data({'sinter-local': local})})
 
 
+def test_entry_billing_refusals_name_the_file_field():
+    """T1-M1 (D8): an apply file or hand edit reaches these too: each names the file field as well as the flag."""
+    cases = [(_entry_data('openai/x', billing='Plan'), 'set "billing" to key or plan'),
+             (_entry_data('openai-codex/x', billing='key'), '--billing plan (or "billing": "plan" in the file)'),
+             (_entry_data('google/x', billing='plan'), '--billing key (or "billing": "key" in the file)')]
+    for data, fix in cases:
+        with pytest.raises(ValueError) as refused:
+            pi_state.entry_from(data)
+        assert fix in str(refused.value), str(refused.value)
+
+
+def test_plan_only_rule_one_source(monkeypatch):
+    """T2-M3: plan-only providers live in sessions_pi_state alone; the login check and the private gate use it."""
+    import sessions_pi_models
+    import sessions_pi_private
+    assert sessions_pi_models.PLAN_ONLY_PROVIDERS is pi_state.PLAN_ONLY_PROVIDERS
+    assert sessions_pi_private.PLAN_ONLY_PROVIDERS is pi_state.PLAN_ONLY_PROVIDERS
+    monkeypatch.setattr(pi_state, 'PLAN_ONLY_PROVIDERS', ('openai-codex', 'openai'))
+    with pytest.raises(ValueError, match='ChatGPT plan only'):
+        pi_state.entry_from(_entry_data('openai/x', billing='key'))
+    for provider in ('openai-codex', 'openai'):
+        monkeypatch.setattr(sessions_pi_private, 'PLAN_ONLY_PROVIDERS', pi_state.PLAN_ONLY_PROVIDERS)
+        with pytest.raises(sessions_pi_private.PrivateRefused):
+            sessions_pi_private._checked_billing('w', provider, None, 'key')
+
+
 def test_provider_spend_skips_plan(state):
     """j484 D3: a plan run's end line and its live record are no dollars; an old line without billing counts."""
     pid, start = _me()

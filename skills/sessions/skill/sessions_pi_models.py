@@ -26,11 +26,12 @@ import sessions_directory
 from sessions_base import NO_WINDOW, Refusal
 import outside_hook_core as core
 import outside_hook_cost as cost
+import outside_hook_plan as plans
 from sessions_pi_fingerprint import clear_unstable, lowest_only, unstable_entries
 from sessions_pi_spend import Spend, display_usage, level, plan_line, refresh_levels
-from sessions_pi_state import (BILLINGS, COUNT_KEYS, PLAN_PROVIDERS, TIERS, Budget, ModelEntry, Models, budget_data,
-                               budget_from, entry_data, entry_fields, entry_from, load_models, models_from, models_lock,
-                               parse_models, read_ledger, read_models_text, runs, save_models)
+from sessions_pi_state import (BILLINGS, COUNT_KEYS, PLAN_ONLY_PROVIDERS, PLAN_PROVIDERS, TIERS, Budget, ModelEntry,
+                               Models, budget_data, budget_from, entry_data, entry_fields, entry_from, load_models,
+                               models_from, models_lock, parse_models, read_ledger, read_models_text, runs, save_models)
 from sessions_store import sanitize
 
 if TYPE_CHECKING:
@@ -60,9 +61,10 @@ LOGIN_MISMATCH = ('{name} bills {billing} ({billing_name}), but Pi logs in to {p
 LOGIN_UNNAMED = ('Pi names no login kind for {provider} (`pi auth check --provider {provider}`: authType {auth_type}), '
                  'so {name} cannot be checked to bill {billing}: sign in again with {billing_name} (pi, then /login '
                  '{provider}). ' + ONE_LOGIN)
+LOGIN_UNKNOWN = ('Pi logs in to {provider} by {auth_type}, which Sinter cannot bill, so {name} cannot bill {billing}: '
+                 'sign in again with {billing_name} (pi, then /login {provider}). ' + ONE_LOGIN)
 PLAN_ONLY = ('{provider} logs in to Pi by an API key, but it bills a ChatGPT plan only: sign in with the plan (pi, '
              'then /login {provider}). ' + ONE_LOGIN)
-PLAN_ONLY_PROVIDERS = ('openai-codex',)
 NOT_PLAN_PROVIDER = ('{provider} logs in to Pi by a plan sign-in (oauth): Pi workers take a plan sign-in only for '
                      '{plans}. Log in to {provider} with an API key instead (pi, then /login {provider}).')
 CLAUDE_LOGIN = ('{provider} logs in to Pi by a Claude subscription login (oauth), not an API key: Pi workers never '
@@ -134,17 +136,18 @@ class LoginMismatch(Refusal):
     """Pi's login for a provider is ready but bills another way than the entry, or is not allowed (j484 D2)."""
 
 
-def _probe_pi(argv: list[str], timeout: float = PROBE_SECONDS) -> tuple[int, str]:
+def _probe_pi(argv: list[str], timeout: float = PROBE_SECONDS, *, command: list[str] | None = None,
+              env: Mapping[str, str] | None = None, preexec: Callable[[], None] | None = None) -> tuple[int, str]:
     """Pi run once with argv: (exit code, stdout, or stderr when stdout is empty). stdin closed (Pi's print mode hangs
-    on an inherited one); never `--credentials`."""
-    command = pi_command()
+    on an inherited one); never `--credentials`. A worker's probe passes its Pi command, Pi's env and its preexec."""
+    command = pi_command() if command is None else command
     if command is None:
         return 127, 'pi or node is not on PATH'
     try:
         done = subprocess.run([*command, *argv], stdin=subprocess.DEVNULL, capture_output=True, text=True,
                               encoding='utf-8', errors='replace', timeout=timeout,
-                              env={**os.environ, 'PI_SKIP_VERSION_CHECK': '1'},
-                              creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
+                              env={**os.environ, 'PI_SKIP_VERSION_CHECK': '1'} if env is None else dict(env),
+                              creationflags=NO_WINDOW if sys.platform == 'win32' else 0, preexec_fn=preexec)
     except (OSError, subprocess.SubprocessError) as error:
         return 127, str(error)
     return done.returncode, done.stdout if done.stdout.strip() else done.stderr
@@ -185,7 +188,8 @@ PLAN_ROUTE_UNVERIFIED = ('Cannot verify the native Pi plan route. Check Pi model
 
 def native_plan_route(provider: str, env: Mapping[str, str] | None = None) -> bool:
     """A plan login identifies no endpoint. Require the native provider with no custom Pi definition.
-    Dispatch uses the worker default home. Each round checks the environment it will pass to Pi."""
+    Dispatch uses the worker default home. Each round checks the environment it will pass to Pi.
+    Ruling j484 final F-M4: this lstat + models.json read is accepted (money-safe); auth.json never read."""
     if provider not in PLAN_PROVIDERS:
         return False
     try:
@@ -316,6 +320,8 @@ def auth_check(provider: str, local: LocalProvider | None = None, billing: str =
     login = LOGIN_KINDS.get(answer.get('authType', ''))
     fields = {'provider': provider, 'name': name, 'billing': billing, 'auth_type': auth_type,
               'billing_name': BILLING_NAMES.get(billing, billing)}
+    if login is None and answer.get('authType'):  # T2-M2: a named kind Sinter cannot bill: the login is not this entry's
+        raise LoginMismatch(LOGIN_UNKNOWN.format(**fields))
     if login is None:  # fail closed: no kind named, no billing confirmed
         raise LoginNotReady(LOGIN_UNNAMED.format(**fields))
     if login == 'plan' and provider not in PLAN_PROVIDERS:
@@ -377,7 +383,7 @@ def _plan_clear(state: Path, provider: str) -> int:
                       f"with one of {', '.join(PLAN_PROVIDERS)}.")
     retry = f'run `sessions.py pi models plan-clear {provider}` again in your terminal after access returns.'
     try:
-        cleared = cost.clear_plan_out(state, provider)
+        cleared = plans.clear_plan_out(state, provider)
     except core.LockBusy:
         raise Refusal(f'{core.PLAN_STATE_FILE} busy: {retry}') from None
     if not cleared:
@@ -491,19 +497,19 @@ def _apply(state: Path, env: Mapping[str, str], models: Models, path: Path, now:
         raise Refusal(APPLY_DAMAGED.format(path=path, detail=error)) from None
     entries = {name: replace(entry, projects=tuple(project_path(root) for root in entry.projects))
                for name, entry in given.entries.items()}
+    merged = {**models.budgets, **given.budgets}
     for entry in entries.values():  # R7: count caps against the budgets as merged, before any probe
-        plan_caps_refusal(entry, {**models.budgets, **given.budgets}.get(entry.provider))
+        plan_caps_refusal(entry, merged.get(entry.provider))
     for entry in entries.values():
         check_entry(entry, env, models.local.get(entry.provider), verb='apply')
     with models_lock(state, now):
         models, unstable = load_models(state), unstable_entries(state)  # damaged: refused before any write
         entries = {name: replace(entry, tiers=lowest_only(entry.tiers)) if name in unstable else entry
                    for name, entry in entries.items()}  # R10: an unstable entry stays at TIERS[0] at most
-        merged = {**models.budgets, **given.budgets}
+        merged = {**models.budgets, **given.budgets}  # as reloaded: the one dict checked and saved (T3-M1)
         for entry in entries.values():  # a budget changed during the checks
             plan_caps_refusal(entry, merged.get(entry.provider))
-        save_models(state, replace(models, entries={**models.entries, **entries},
-                                   budgets={**models.budgets, **given.budgets}))
+        save_models(state, replace(models, entries={**models.entries, **entries}, budgets=merged))
         refresh_levels(state, now)
     print(f'Applied {len(entries)} model(s) and {len(given.budgets)} budget(s): '
           + (', '.join(sorted(entries) + sorted(given.budgets)) or 'nothing'))
@@ -746,8 +752,8 @@ def add_models_parser(verbs: argparse._SubParsersAction) -> None:
     adding.add_argument('--project', action='append', help='a project root it may work on; required outside '
                                                            'Anthropic; once each')
     adding.add_argument('--notes', help='a line for the list')
-    adding.add_argument('--billing', choices=BILLINGS, help='key (default): an API key, billed per token; plan: a '
-                                                           f'ChatGPT plan login, {", ".join(PLAN_PROVIDERS)} only')
+    plan_help = f'plan: a ChatGPT plan login, {", ".join(PLAN_PROVIDERS)} only'
+    adding.add_argument('--billing', choices=BILLINGS, help='key (default): an API key, billed per token; ' + plan_help)
     setting = changes.add_parser('set', help="change a model's fields; checked as add checks them")
     setting.add_argument('name')
     setting.add_argument('--model')
@@ -759,7 +765,7 @@ def add_models_parser(verbs: argparse._SubParsersAction) -> None:
     projects.add_argument('--project', action='append', help='replaces its projects; once each')
     projects.add_argument('--no-projects', action='store_true', help='clears its projects')
     setting.add_argument('--notes')
-    setting.add_argument('--billing', choices=BILLINGS)
+    setting.add_argument('--billing', choices=BILLINGS, help='key: an API key, billed per token; ' + plan_help)
     removing = changes.add_parser('remove', help='a model off the list')
     removing.add_argument('name')
     clearing = changes.add_parser('plan-clear', help='clear a local ChatGPT plan limit mark after the limit resets')

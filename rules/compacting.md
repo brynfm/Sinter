@@ -20,15 +20,11 @@ the next work no longer needs.
 **When the user says they need to compact**, or asks for "the compact and post-compact prompt": rewrite `handoff.md`,
 reply in one line: the handoff is saved; type `/compact`, then send "go". An agent running: wait, fold its result in first.
 
-After a compaction a hook (`~/.claude/hooks/compact-handoff.py`) feeds `handoff.md` back and marks it used; it skips a
-subagent's compaction when its input says so. A subagent wrote in the last 5 minutes -> it cannot tell whose, so it
-feeds the note behind "If you are a subagent, this is your parent session's note: ignore it." and keeps it. A note
-arriving so = your post-compact prompt: carry on, when the user next writes if they compacted by hand, else at once.
-The hook gives its age; "not fresh" = overtaken: the summary wins where they differ.
+After a compaction a hook feeds `handoff.md` back with its age and what to do: your post-compact prompt, carry on as it
+says. "Not fresh" = overtaken: the summary wins where they differ.
 
 **`/clear` is not recommended**: each leaves a conversation the user must archive by hand; a compaction keeps one. After
-one anyway, the same hook feeds the previous conversation's `handoff.md` and marks it used (SessionEnd records the old
-id under `CLAUDE_PID`). No summary follows: the note is all that carries over.
+one anyway, the same hook feeds the previous conversation's `handoff.md`; no summary: the note is all that carries over.
 
 No path line (hook missing, e.g. a sandbox or cloud session): give the post-compact prompt in a code block.
 

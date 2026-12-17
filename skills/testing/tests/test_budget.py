@@ -1,5 +1,5 @@
 """Room for a test run (testing_budget): free memory read in process; the busy gate pauses only for a named heavy
-program, a GPU at its limit or memory short of one worker, else runs pytest with fewer workers when memory or CPU is
+program or memory short of one worker, else runs pytest with fewer workers when memory or CPU is
 tight. Fakes only: no real memory or CPU reading decides a test."""
 import copy
 import json
@@ -136,10 +136,10 @@ def test_cpu_at_its_limit_runs_two_workers_and_never_pauses():
                                                                                     why='memory, cpu')
 
 
-def test_a_pause_only_for_a_heavy_program_the_gpu_or_memory_short_of_one_worker():
+def test_a_pause_only_for_a_heavy_program_or_memory_short_of_one_worker():
     need = testing_budget.need_gib(1)
     assert testing_budget.gate(load(running=['blender']), PYTEST, memory=roomy).pause == 'blender runs'
-    assert testing_budget.gate(load(gpu=90.0), PYTEST, memory=roomy).pause == 'GPU at 90%'
+    assert testing_budget.gate(load(gpu=99.0), PYTEST, memory=roomy).pause is None  # load never holds a run
     short = testing_budget.gate(load(), ['/node', '--test'], memory=lambda: Memory(need - 0.1, None))
     assert short.pause is not None and 'memory' in short.pause  # any command
     no_commit = Memory(64.0, testing_budget.COMMIT_FACTOR * need - 0.1)
@@ -167,7 +167,7 @@ def test_ignore_cpu_keeps_the_asked_workers():
 def test_ignore_cpu_still_pauses_for_a_named_program():
     assert testing_budget.gate(load(running=['blender'], cpu=97.0), PYTEST, memory=roomy,
                                ignore_cpu=True).pause == 'blender runs'
-    assert testing_budget.gate(load(gpu=90.0), PYTEST, memory=roomy, ignore_cpu=True).pause == 'GPU at 90%'
+    assert testing_budget.gate(load(gpu=99.0), PYTEST, memory=roomy, ignore_cpu=True).pause is None
 
 
 def test_ignore_cpu_still_lowers_workers_for_memory():
@@ -286,13 +286,13 @@ def test_memory_for_one_worker_runs_in_process_with_the_timeout_scaled(project, 
     pytest_target(project, tmp_path, ('--numprocesses=4',))
     project.mp.setattr(testing_budget, 'read_memory', free_for(1))
     busy_json_stub(tmp_path, json.dumps(load()))
-    limits, real = [], testing.run_command
+    limits, real = [], testing.start_command
 
     def spy(*args, **kwargs):
         limits.append(args[4])
         return real(*args, **kwargs)
 
-    project.mp.setattr(testing, 'run_command', spy)
+    project.mp.setattr(testing, 'start_command', spy)
     assert project.run('--target', 'a').code == 0
     assert argv_seen(tmp_path) == [['--numprocesses=0', 'a']]
     assert limits == [testing._timeout(testing.load_config(project.repo.path), 'a') * 4]

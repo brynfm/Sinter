@@ -124,6 +124,46 @@ def test_send_without_external_refused(tmp_path, capsys):
     assert OUTSIDE_VERBS in capsys.readouterr().out
 
 
+@pytest.mark.parametrize('caller', CALLERS)
+def test_bare_busy_allowed(tmp_path, capsys, monkeypatch, walk, caller):
+    """Owner 2026-12-16: an Antigravity chat checks machine load before heavy work; run_busy stubbed (no real load)."""
+    env, table = CALLERS[caller]
+    walk(table)
+    ran = []
+    patch_all(monkeypatch, 'run_busy', lambda given_env, as_json=False: ran.append(as_json) or 0)
+    assert cli(tmp_path, 'busy', **env) == 0
+    assert OUTSIDE_VERBS not in capsys.readouterr().out
+    assert ran == [False]
+
+
+@pytest.mark.parametrize('caller', CALLERS)
+def test_busy_json_refused(tmp_path, capsys, monkeypatch, walk, caller):
+    env, table = CALLERS[caller]
+    walk(table)
+    patch_all(monkeypatch, 'run_busy', lambda *args, **given: pytest.fail('busy --json ran for an AG caller'))
+    assert cli(tmp_path, 'busy', '--json', **env) == 2
+    assert OUTSIDE_VERBS in capsys.readouterr().out
+
+
+def test_every_busy_option_at_its_default(monkeypatch):
+    """T3b-1: an AG caller's busy passes only with every busy option at its parser default, a future option too."""
+    import argparse
+    import sessions_parser
+    real = sessions_parser.build_parser
+
+    def with_future_option():
+        parser = real()
+        busy = next(action.choices['busy'] for action in parser._actions
+                    if isinstance(action, argparse._SubParsersAction))
+        busy.add_argument('--deep', action='store_true')
+        return parser
+    monkeypatch.setattr(sessions_parser, 'build_parser', with_future_option)
+    parser = with_future_option()
+    assert sessions_directory.outside_allowed(parser.parse_args(['busy']))
+    assert not sessions_directory.outside_allowed(parser.parse_args(['busy', '--deep']))
+    assert not sessions_directory.outside_allowed(parser.parse_args(['busy', '--json']))
+
+
 def test_claude_session_walks_once_never_reads_the_lister_and_behaves_as_before(tmp_path, monkeypatch, capsys, walk):
     def lister():
         raise AssertionError('the gate read the full process list')

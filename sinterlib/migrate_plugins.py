@@ -118,6 +118,15 @@ def _triggered(known: dict, installed: dict) -> bool:
     return OLD_MARKETPLACE in known or bool(_old_plugins(installed))
 
 
+def moved_plugins(claude_dir: Path, saved: SavedSet | None = None) -> list[str]:
+    """The old-marketplace plugins M4.5 moves to the new marketplace in this config folder ([] when it does not run).
+    Read from `saved` when given (apply), else the live files (plan)."""
+    plugins = claude_dir / 'plugins'
+    read = _Saved(saved).json if saved is not None else _json_file
+    installed = read(plugins / 'installed_plugins.json')
+    return _old_plugins(installed) if _triggered(read(plugins / 'known_marketplaces.json'), installed) else []
+
+
 def plugin_trigger(claude_dir: Path, saved: SavedSet | None = None) -> bool:
     """M4.5 runs: `known_marketplaces.json` holds the old marketplace or `installed_plugins.json` any plugin from it.
     Read from `saved` when given (apply, rollback), else the live files (plan)."""

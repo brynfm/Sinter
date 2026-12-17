@@ -42,14 +42,14 @@ def lines(sinter: Path, env, canary: bool, harness: str, dirty: list, extensions
 
 
 def passed(run) -> bool:
-    """As sessions_push_main.full_passed (tests/test_full_pass.py pins both): passed, exit 0 or 2, a full_id, at least
-    one covered target, not `all skipped`; a bool is no number."""
+    """As sessions_push_main.full_passed (tests/test_full_pass.py pins both): passed, exit 0 or 2, a full_id,
+    committed_tree true, at least one covered target, not `all skipped`; a bool is no number."""
     if not isinstance(run, dict):
         return False
     code, covered = run.get('exit'), run.get('covered')
     return (run.get('passed') is True and type(code) is int and code in PASSED_EXITS
-            and isinstance(run.get('full_id'), str) and type(covered) is int and covered > 0
-            and run.get('reason') != 'all skipped')
+            and isinstance(run.get('full_id'), str) and run.get('committed_tree') is True
+            and type(covered) is int and covered > 0 and run.get('reason') != 'all skipped')
 
 
 def _full_runs(sinter: Path, env):

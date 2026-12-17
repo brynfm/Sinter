@@ -561,7 +561,7 @@ def saved_sources(env: Mapping[str, str], checkout: Path, names: list[NamesResul
         dirs += sorted(path for path in (plugins / 'data').glob(f'*-{OLD_MARKETPLACE}') if path.is_dir())
     dirs += [old for old, _ in antigravity_pairs(env) if old.is_dir()]
     files += [*_vscode_settings(env), *INSTALL_PREDICTED(env, checkout)]
-    roots = [root for harness in config.HARNESSES for root in config.harness_dirs(env, harness)]  # install writes there
+    roots = [root for harness in config.SWEPT_HARNESSES for root in config.harness_dirs(env, harness)]  # install writes there
     return SavedSources(files=_dedupe(files), dirs=_dedupe(dirs),
                         sqlite=_dedupe(result.db for result in names if result.matches), roots=roots)
 

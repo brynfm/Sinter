@@ -67,6 +67,8 @@ from sinterlib import account_window  # noqa: E402
 from sinterlib import admin_kit  # noqa: E402
 from sinterlib import antigravity  # noqa: E402
 from sinterlib import chat_pack  # noqa: E402
+from sinterlib import codex_install  # noqa: E402
+from sinterlib import codex_uninstall  # noqa: E402
 from sinterlib import apply as applying  # noqa: E402
 from sinterlib import clear_allow  # noqa: E402
 from sinterlib import config  # noqa: E402
@@ -123,7 +125,7 @@ def _context(sinter_dir: Path, env, record, machine, machine_file=None, root=Non
         raise config.Refusal(f'This machine is recorded as "{recorded}"; pass that name, or none.{other}')
     name = named or record.machine
     if not name:
-        flag = f' --harness {config.ANTIGRAVITY}' if harness is not None and harness.name == config.ANTIGRAVITY else ''
+        flag = f' --harness {harness.name}' if harness is not None and harness.name != config.CLAUDE else ''
         names = ', '.join(sorted(path.stem for path in (sinter_dir / 'machines').glob('*.json')))
         hint = (f' Or your own list: install --machine-file{flag} (reads {config.LOCAL_LIST_DEFAULT}).'
                 if (sinter_dir / config.LOCAL_LIST_DEFAULT).is_file() else '')
@@ -197,11 +199,13 @@ def build_parser(sinter_dir=HERE) -> argparse.ArgumentParser:
         '--apply', action='store_true', help='remove them, after a backup')
     keep = sub.add_parser('keep-local', help="this machine's own")
     keep.add_argument('path')
-    for harnessed in (install, status, adopt, keep):
+    uninstall = sub.add_parser('uninstall', help='remove what Sinter installed here and put back what it replaced; '
+                               'plan first')
+    uninstall.add_argument('--apply', action='store_true', help='do it, after a backup')
+    for harnessed in (install, status, adopt, keep, uninstall):
         harnessed.add_argument('--harness', choices=config.HARNESSES,
-                               help="claude (default) or antigravity; else the install recorded here, else the list's")
-    sub.add_parser('uninstall', help='remove what Sinter installed here and put back what it replaced; plan first'
-                   ).add_argument('--apply', action='store_true', help='do it, after a backup')
+                               help="claude (default), antigravity or codex (only when named); else the install "
+                                    "recorded here, else the list's")
     rollback = sub.add_parser('rollback', help='undo the last install from its backup (a second rollback redoes it); '
                               'plan first')
     rollback.add_argument('--apply', action='store_true', help='do it, after a backup of what it changes')
@@ -272,12 +276,25 @@ def build_parser(sinter_dir=HERE) -> argparse.ArgumentParser:
     return parser
 
 
+def _codex_command(argv) -> str | None:
+    """F-8: the command `--harness codex` names when that command is not built for Codex (its parser may have no
+    --harness, so argparse would answer with usage); else None. The command = the first word not an option."""
+    words = list(sys.argv[1:] if argv is None else argv)
+    named = '--harness=codex' in words or any(word == '--harness' and following == config.CODEX
+                                               for word, following in zip(words, words[1:]))
+    command = next((word for word in words if not word.startswith('-')), None)
+    return command if named and command is not None and command not in config.traits(config.CODEX).commands else None
+
+
 def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=None) -> int:
     env = os.environ if env is None else env
     sinter_dir = HERE if sinter_dir is None else sinter_dir
     python_ok = run_python if python_ok is None else python_ok
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+    if (command := _codex_command(argv)) is not None:  # before parsing, any record or state is read (review I1)
+        print(config.NOT_FOR_CODEX.format(what=command))
+        return 1
     parser = build_parser(sinter_dir=sinter_dir)
     args = parser.parse_args(argv)
     if args.command == 'update' and args.max_age_hours is not None and not args.check:
@@ -382,7 +399,7 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
             # j264 item 2: a record alone never sends a bare install to ~/.gemini: a plan says so, an apply refuses
             if args.apply:
                 raise config.Refusal(config.ONLY_ANTIGRAVITY_APPLY)
-            choice = dataclasses.replace(choice, note=config.ONLY_ANTIGRAVITY)
+            choice = dataclasses.replace(choice, note='\n'.join(filter(None, (config.ONLY_ANTIGRAVITY, choice.note))))
         if args.command in ('clear-allow', 'copy-plugins', 'packs', 'uninstall', 'rollback') and choice.name == config.ANTIGRAVITY:
             raise config.Refusal(config.CLAUDE_ONLY.format(what=args.command))
         # final M5: rollback reads the record as bytes alone: a damaged one is what it may put back
@@ -405,6 +422,8 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
                                      f'({packing.shown_paths(dirty)}). Nothing was written.')
             context = _context(sinter_dir, env, record, args.machine, args.machine_file, args.root, choice,
                                bool(args.harness), args.contribute)
+            if context.harness == config.CODEX:  # I3: the whole Codex branch; no Claude or Antigravity step below runs
+                return codex_install.run(context, record, args, env, now, cwd=Path.cwd())
             renamed = config.renamed_refusal(context, record)
             if renamed:  # before any plan or write: a projects folder or profile never changes quietly
                 raise config.Refusal(renamed)
@@ -516,7 +535,10 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
                     lines += [own] if own else []
         elif args.command == 'uninstall':  # the record alone: the list may be gone
             claude_dir, data = config.harness_dirs(env, choice.name)
-            if old_line:  # M1: a live old record's before-Sinter backup sits in its old folder: migrate first;
+            if choice.name == config.CODEX:  # its own path: no Pi side, no settings.json (Claude only)
+                lines = codex_uninstall.main(claude_dir, data, record, args.apply, now)
+                failed = args.apply and lines[-1].startswith(codex_uninstall.STOPPED)
+            elif old_line:  # M1: a live old record's before-Sinter backup sits in its old folder: migrate first;
                 lines = [old_install.UNINSTALL_WAITS] if old.record is not None else []  # a half run: its line only
             elif args.apply:  # j380 I1: record checked, then the Pi side first (the piece Pi loads); index.ts stays
                 uninstalling.check(data, record)  # -> stop, Claude side and record kept: the rerun its line names works

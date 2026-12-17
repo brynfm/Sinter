@@ -35,6 +35,11 @@ def _tree_rss(proc: subprocess.Popen[Any]) -> int:
         return 0
 
 
+def rss_now(proc: subprocess.Popen[Any]) -> int:
+    """Resident bytes of the process tree now; 0 when unknown (no psutil) or gone."""
+    return 0 if psutil is None else _tree_rss(proc)
+
+
 def wait_with_peak(proc: subprocess.Popen[Any], timeout: float) -> tuple[int, int | None]:
     """(exit code, peak resident bytes or None). Raises subprocess.TimeoutExpired like proc.wait(timeout)."""
     if sys.platform == 'win32':

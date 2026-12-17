@@ -129,12 +129,12 @@ def test_the_home_render_says_what_it_said_before_the_split(tmp_path):
     for line in ('Sessions run the newest Opus (`opus`; `opus[1m]` hides the VS Code panel\'s effort control) at high '
                  'effort.',
                  '| Review of a spec or plan (brainstorming, writing-plans) | `opus` | `high` |',
-                 '| Final whole-branch review | `opus` | `xhigh` |',
-                 '| Final whole-branch review of the most demanding work: irreversible or hard to see (history, data, '
-                 'deployments, security, concurrency and timing); no other agent runs Fable | `fable`; `opus` when Fable '
-                 'refuses or is unavailable (say it fell back) | `xhigh` |'):
+                 '| Final whole-branch review | `opus` | risky work (areas: Review rounds): `xhigh`; else `high` |'):
         assert line in ' '.join(full.split()), line
     assert full.replace('\r\n', '\n') in data.decode('utf-8')
+    # Owner 2026-12-16: a final review at extra-high only for these areas, in text every tier keeps
+    rounds = ' '.join(agents[agents.index('Review rounds:'):].split())
+    assert 'risky task (history, data, deployments, security, concurrency and timing)' in rounds
 
 
 def test_the_standard_row_set_runs_lighter():
@@ -151,13 +151,12 @@ def test_the_autonomous_fable_line_sits_under_the_full_table():
     agents = (ROOT / 'rules' / 'agents.md').read_text(encoding='utf-8')
     full = ' '.join(agents[agents.index('`full` tier'):agents.index('`standard` tier')].split())
     standard = ' '.join(agents[agents.index('`standard` tier'):].split())
-    # j388 (owner 2026-12-08): Fable only for final reviews of the most demanding work; stand-ins on Opus
-    line = ('Autonomous project: spec/plan review by the table; final review by the table (`fable` only for the '
-            'most demanding work); a stand-in answering for the user runs `opus` `high` (`xhigh` when irreversible or '
-            'hard to see); a Fable refusal -> `opus` with the same brief once, same effort, never reworded for Fable (say '
-            'it fell back); `opus` refuses -> `sessions.py ask --job jN`; builders, feature and task reviews, '
-            're-reviews unchanged.')
-    assert line in full
+    # Owner 2026-12-15: Fable for specialist cases the coordinator names; final reviews and stand-ins on Opus
+    for line in ('Fable: an agent runs it only when the coordinator (none: the user) names it for that job',
+                 'same brief and effort, never reworded for Fable; say it fell back.',
+                 'Autonomous project: the table; a stand-in answering for the user runs `opus` `high` (`xhigh` when '
+                 'irreversible or hard to see); `opus` refuses -> `sessions.py ask --job jN`.'):
+        assert line in full, line
     assert 'Autonomous project' not in standard
 
 
@@ -171,12 +170,12 @@ def tiered(tmp_path, tier=None, agents=None) -> str:
 
 
 FULL_HEADER, STANDARD_HEADER = '`full` tier (Max 20x', '`standard` tier (Pro'
-FULL_ROW, STANDARD_ROW = '| Final whole-branch review of the most demanding work', '| Review of a spec or plan, or final whole-branch'
+FULL_ROW, STANDARD_ROW = '| Final whole-branch review |', '| Review of a spec or plan, or final whole-branch'
 
 
 def test_a_full_tier_machine_gets_only_the_full_row_set(tmp_path):
     text = tiered(tmp_path, 'full')
-    assert FULL_HEADER in text and FULL_ROW in text and 'Autonomous project: spec/plan review' in text
+    assert FULL_HEADER in text and FULL_ROW in text and 'Autonomous project: the table' in text
     assert STANDARD_HEADER not in text and STANDARD_ROW not in text
     assert 'Effort by task; pass it on every agent' in text and '`standard` tier: `high`' in text  # shared text stays
 
@@ -184,7 +183,7 @@ def test_a_full_tier_machine_gets_only_the_full_row_set(tmp_path):
 def test_a_standard_tier_machine_gets_only_the_standard_row_set(tmp_path):
     text = tiered(tmp_path, 'standard')
     assert STANDARD_HEADER in text and STANDARD_ROW in text
-    assert FULL_HEADER not in text and FULL_ROW not in text and 'Autonomous project: spec/plan review' not in text
+    assert FULL_HEADER not in text and FULL_ROW not in text and 'Autonomous project: the table' not in text
     assert text.index('One row set, by the profile rule') < text.index(STANDARD_HEADER) < text.index('Effort by task')
 
 

@@ -7,6 +7,7 @@ import pytest
 
 import outside_hook_core as core
 import outside_hook_cost as cost
+import outside_hook_plan as plans
 import sessions_pi_spend as spend
 import sessions_pi_state as pi_state
 from sessions_base import Refusal
@@ -237,7 +238,7 @@ def test_plan_usage_only_valid_run_ids(state):
 def test_plan_usage_includes_only_active_marks_and_configured_plans(state):
     entry = pi_state.ModelEntry('p', 'openai-codex/model', 'off', (), 1, (), '', 'plan')
     models = Models({'p': entry}, {})
-    assert cost.mark_plan_out(state, 'openai', NOW + timedelta(seconds=1), NOW)
+    assert plans.mark_plan_out(state, 'openai', NOW + timedelta(seconds=1), NOW)
     usage = spend.plan_usage(state, NOW, models, [])
     assert [item['provider'] for item in usage] == ['openai', 'openai-codex']
     assert usage[0]['out'] == {'since': '2026-12-15T12:00:00Z', 'until': '2026-12-15T12:00:01Z'}

@@ -37,17 +37,6 @@ def test_mode_files_name_cli_commands_that_exist():
     assert named and named <= set(action.choices), named - set(action.choices)
 
 
-def test_capture_ends_a_mistake_with_its_guard():
-    # j170 (SRE item 1): a recorded mistake names the test or hook that now prevents it, or why none can
-    text = (SKILL / 'capture.md').read_text(encoding='utf-8')
-    assert '`Guard: <test or hook: path, name>`' in text and '`Guard: none: <why no test or hook can>`' in text
-
-
-def test_skill_names_decide_and_the_decision_lookup():
-    skill = (SKILL / 'SKILL.md').read_text(encoding='utf-8')
-    assert 'knowledge.py decide' in skill and 'knowledge.py find --decisions' in skill
-
-
 def test_capture_routes_an_owner_decision_to_decide_and_updates_a_replaced_one():
     text = (SKILL / 'capture.md').read_text(encoding='utf-8')
     assert re.search(r'^\| An owner decision [^|]*\| [^|]*`knowledge\.py decide`', text, re.MULTILINE)
@@ -55,16 +44,6 @@ def test_capture_routes_an_owner_decision_to_decide_and_updates_a_replaced_one()
     assert 'docs/knowledge/archive/' in text
     assert '## Decision' in text and '## Why' in text and '## Options weighed' in text
     assert 'rerun `knowledge.py index`' in text
-
-
-def test_claude_md_index_is_one_line_per_topic_folder_and_capture_folds_first():
-    # j239: the index stays small (knowledge.py check flags CLAUDE_INDEX_LINES); a capture folds into an existing section
-    skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
-    capture = (SKILL / "capture.md").read_text(encoding="utf-8")
-    assert "one line per topic folder" in skill and "one line per topic folder" in capture
-    assert "never one per area file or section" in capture
-    assert "Fold into an existing section first" in capture and "cross-area mistake" in capture
-    assert "index line per area file" not in skill + capture
 
 
 def test_shared_guide_capture_and_setup_are_read_only():

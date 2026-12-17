@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import IO, Any, Callable, NoReturn
 
 import outside_hook_cost as cost
+import outside_hook_plan as plans
 import sessions_pi_models
 import sessions_pi_spend
 from sessions_base import DETACHED_PROCESS, NO_WINDOW, TEXT_MAX, Refusal, process_creation_time
@@ -41,8 +42,9 @@ from sessions_land_state import pid_view
 from sessions_pi_identity import hold_runner_mark, runner_env, worker_env
 from sessions_pi_job import (BREAKAWAY, BREAKAWAY_FROM_JOB, NEW_PROCESS_GROUP, TRAPPED, assign_self_to_new_job,
                              end_own_job, job_stance)
+from sessions_pi_billing import api_billed, run_budget
 from sessions_pi_fingerprint import observe_reply
-from sessions_pi_state import (RUNS_FOLDER, Budget, Models, _write_atomic, append_ledger, claim_start,
+from sessions_pi_state import (RUNS_FOLDER, Budget, _write_atomic, append_ledger, claim_start,
                                commit_identity, load_models, read_ledger, read_run, runs, start_lock, write_record)
 from sessions_store import sanitize, title_of
 
@@ -282,17 +284,6 @@ def round_status(tally: Tally) -> tuple[str, str]:
     return 'ok', ''
 
 
-def api_billed(provider: str, models: Models, billing: str = 'key') -> bool:
-    """An API provider bills per token (D1): a zero cost with tokens = catalog miss. A local one never spends (D5), nor
-    a plan login (j484 D3)."""
-    return billing != 'plan' and provider not in models.local
-
-
-def run_budget(budget: Budget, billing: str) -> Budget:
-    """The caps a run applies: a plan run bills no dollars (j484 D3), so its count caps alone."""
-    return dataclasses.replace(budget, monthly_usd=None, max_run_usd=None) if billing == 'plan' else budget
-
-
 def cap_hit(tally: Tally, budget: Budget, provider_other: float, started: float, now: float,
             api: bool) -> str | None:
     """The first cap reached (spec D2 C4), else None. `provider_other` = the provider's month spend without this run;
@@ -387,6 +378,7 @@ class _Runner:
         self.tally = Tally()
         self.budget: Budget | None = None
         self.billed, self.local, self.billing = True, False, 'key'  # the run's provider and billing, set by loop()
+        self.round_unchecked = False  # a Pi round ran since the last login probe (F-M6)
         self.provider_other = 0.0
         self.started = time.monotonic()
         self.session_base: float | None = None
@@ -417,6 +409,13 @@ class _Runner:
             status, reason = ended.status, ended.reason
         except Exception as error:  # noqa: BLE001 - any failure still ends the run with a record and an end line
             status, reason = 'failed', RUNNER_ERROR.format(detail=_cut(f'{type(error).__name__}: {error}'))
+        if self.round_unchecked and self.billing == 'plan':  # F-M6: one closing probe; changed -> booked key
+            try:
+                self.login_check()
+            except _Ended as ended:  # billing now key; status kept: the work stands; not ready: reason kept
+                reason = ended.reason if ended.reason.startswith(LOGIN_CHANGED.partition('{')[0]) else reason
+            except Exception:  # noqa: BLE001 - no answer: booked key by login_check; the end line still comes
+                pass
         self.finish(status, reason)
         import sessions_pi_run_local  # j272: lazy, it imports parts after this one
         sessions_pi_run_local.runner_ended(self.record)  # an on-demand run's lease dropped (R2: waiters kept freed)
@@ -539,31 +538,31 @@ class _Runner:
         return open(self.file('pi.txt'), 'ab')
 
     def auth_probe(self, argv: list[str]) -> tuple[int, str]:
-        """`pi <argv>` in Pi's own env: (exit code, stdout, else stderr). A hang or start failure = no answer."""
-        try:
-            done = subprocess.run([*_pi_entry(), *argv], env=self.pi_env(), stdin=subprocess.DEVNULL, capture_output=True,
-                                  text=True, encoding='utf-8', errors='replace',
-                                  timeout=sessions_pi_models.PROBE_SECONDS, creationflags=_NO_WINDOW)
-        except (OSError, subprocess.SubprocessError) as error:
-            return 127, str(error)
-        return done.returncode, done.stdout or done.stderr
+        """`pi <argv>` in Pi's own env, dying with the runner (T4-M2). A hang or start failure = 127."""
+        return sessions_pi_models._probe_pi(argv, command=_pi_entry(), env=self.pi_env(), preexec=self.preexec)
 
     def login_check(self) -> None:
-        """R11: Pi's login still bills as the run's entry says, at every round start; else _Ended (R12)."""
+        """R11: Pi's login still bills as the run's entry says, at every round start and after the last (F-M6); else
+        _Ended (R12). Changed after a round ran: the run books key, so its dollars reach provider_spend."""
+        ran, self.round_unchecked = self.round_unchecked, False
         try:
             sessions_pi_models.auth_check(str(self.record.get('provider')), None, self.billing,
                                           str(self.record.get('model')), probe=self.auth_probe)
-        except sessions_pi_models.LoginMismatch as error:
-            raise _Ended('stopped', LOGIN_CHANGED.format(detail=_cut(str(error)))) from None
-        except sessions_pi_models.LoginNotReady as error:
-            raise _Ended('stopped', LOGIN_CHECK_FAILED.format(detail=_cut(str(error)))) from None
+        except Exception as error:
+            if ran:  # rounds ran on a login no longer confirmed (changed, not ready, no answer): booked key (F-M6)
+                self.billing = self.record['billing'] = 'key'
+            if isinstance(error, sessions_pi_models.LoginMismatch):
+                raise _Ended('stopped', LOGIN_CHANGED.format(detail=_cut(str(error)))) from None
+            if isinstance(error, sessions_pi_models.LoginNotReady):
+                raise _Ended('stopped', LOGIN_CHECK_FAILED.format(detail=_cut(str(error)))) from None
+            raise
 
     def check_plan_limit(self, env: dict[str, str] | None = None) -> None:
         if self.billing == 'plan':
             provider = str(self.record.get('provider'))
             if not sessions_pi_models.native_plan_route(provider, self.env if env is None else env):
                 raise _Ended('stopped', sessions_pi_models.PLAN_ROUTE_UNVERIFIED)
-            notice = cost.plan_notice(self.state, provider, datetime.now(timezone.utc))
+            notice = plans.plan_notice(self.state, provider, datetime.now(timezone.utc))
             if notice is not None:
                 raise _Ended('stopped', notice[1])
 
@@ -596,6 +595,7 @@ class _Runner:
                                        stdout=subprocess.PIPE, stderr=errors, creationflags=_NO_WINDOW, preexec_fn=self.preexec)
             try:
                 self.record['rounds'] = int(self.record.get('rounds') or 0) + 1
+                self.round_unchecked = True
                 self.write_live()
                 self.read_events(process)
             except BaseException:

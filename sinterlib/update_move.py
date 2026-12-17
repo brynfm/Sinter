@@ -71,6 +71,8 @@ def _apply(clone: Path, env, run_install, now) -> int:
                 print(stopped, file=sys.stderr)
             return 1
     codes = [run_install(clone, harness, env) for harness in harnesses]
+    if update.codex_names_clone(clone, env):  # I1: never installed here; its own command, on the owner's yes
+        print(update.CODEX_NOT_UPDATED)
     return next((code for code in codes if code != 0), 0)
 
 

@@ -290,3 +290,12 @@ def test_board_sessions_never_hold_pi_id(board, tmp_path):
     assert {path.relative_to(MOD).parts[0] for path in scanned} >= {'dashboard', 'hooks'}
     reads = {path.name for path in scanned if 'piSessions' in path.read_text(encoding='utf-8', errors='replace')}
     assert reads == {'board.ts', 'sessions.ts', 'app.js'}
+
+
+def test_mod_reads_codex_sessions_only_to_type_and_draw():
+    """j636 S1d: Codex rows are shown, never acted on: the mod's source reads `codexSessions` only in board.ts (type),
+    dashboard sessions.ts and its built app.js (draw)."""
+    scanned = [path for folder in MOD_SOURCE for path in (MOD / folder).rglob('*')
+               if path.is_file() and path.suffix in ('.ts', '.js', '.mjs', '.json') and 'node_modules' not in path.parts]
+    reads = {path.name for path in scanned if 'codexSessions' in path.read_text(encoding='utf-8', errors='replace')}
+    assert reads == {'board.ts', 'sessions.ts', 'app.js'}

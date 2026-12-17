@@ -97,5 +97,7 @@ def test_memory_short_uses_the_busy_gates_room(monkeypatch):
     assert testing_slots.memory_short(3 * GIB, [3 * GIB], reading) == 'memory 4.0 GiB room < 6.0 GiB needed'
     assert testing_slots.memory_short(2 * GIB, [2 * GIB], reading) is None
     assert testing_slots.memory_short(GIB, [], lambda: None) == 'memory unknown: no overlap'
+    assert testing_slots.memory_short(3 * GIB, [3 * GIB], reading, in_use=2 * GIB) is None  # running units' use now
+    assert testing_slots.memory_short(3 * GIB, [3 * GIB], reading, in_use=GIB) == 'memory 5.0 GiB room < 6.0 GiB needed'
     monkeypatch.setattr(testing_budget, 'read_memory', reading)  # no reader passed: the busy gate's, at call time
     assert testing_slots.memory_short(3 * GIB, [3 * GIB]) == 'memory 4.0 GiB room < 6.0 GiB needed'

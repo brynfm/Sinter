@@ -6,10 +6,10 @@ import os
 import re
 import subprocess
 import sys
-import time
 
 import pytest
 
+import cpu_clock
 from growth import GROWTH_BOUND, growth, growth_bound, times
 from helpers import ROOT
 
@@ -377,6 +377,20 @@ def test_g7_refuses_the_rules_bridge(home):
     for tail in ('bridge', 'bridge --apply'):
         assert 'guard G7' in verdict(f'python3 {SESSIONS} {tail}', home), tail
         assert 'guard G7' in winverdict(f'python {WIN_SESSIONS} {tail}', home), tail
+
+
+def test_g7_ag_busy_bare_allowed(home):
+    """Owner 2026-12-16: an Antigravity chat checks machine load before heavy work, as Codex does."""
+    assert verdict(f'python {SESSIONS} busy', home) is None
+    assert winverdict(f'python {WIN_SESSIONS} busy', home) is None
+    assert winverdict(f'& python {WIN_SESSIONS} busy', home) is None
+
+
+def test_g7_ag_busy_args_refused(home):
+    """Only the bare form: any argument, and `strays`, stay refused."""
+    for tail in ('busy --json', 'busy x', 'strays', 'strays --stop 12'):
+        assert 'guard G7:' in (verdict(f'python {SESSIONS} {tail}', home) or ''), tail
+        assert 'guard G7:' in (winverdict(f'& python {WIN_SESSIONS} {tail}', home) or ''), tail
 
 
 WIN_ENV_DENIED = [
@@ -1014,12 +1028,14 @@ def test_g11_cd_walk_then_requests_is_linear(platform, home):
 
 
 def _best_seconds(command, home, platform, runs):
-    """Fastest of runs judge calls on command: noise only ever adds time."""
+    """Fastest of runs judge calls on command, in this thread's CPU seconds: noise only ever adds time, and load from
+    targets run beside this one is no time at all."""
+    cpu_clock.thread_seconds()  # the first call calibrates: never inside a timed call
     best = float('inf')
     for _ in range(runs):
-        started = time.perf_counter()
+        started = cpu_clock.thread_seconds()
         g10(command, home, platform)
-        best = min(best, time.perf_counter() - started)
+        best = min(best, cpu_clock.thread_seconds() - started)
     return best
 
 
@@ -1619,3 +1635,80 @@ def test_a_raising_g5_skips_only_g5(home, monkeypatch):
     assert 'guard G7' in (winverdict(f'cmd /c "python {WIN_SESSIONS} key s on"', home) or '')
     assert verdict('find / -name x', home) is None  # G5 itself: no refusal, no crash
     assert winverdict('gci -Recurse C:/', home) is None
+
+
+# j603, j486: twin of requests.test.ts J603_CASES, verbatim (`@` a backslash). Regex text in a heredoc body names no
+# folder; plain reads chain with each other (no cd), the request folder only.
+G11_J603 = [
+    ('python - <<\'EOF\'\nimport pathlib, re\np = pathlib.Path(\'docs/2026-12-15-j596-testing-overhaul-summary.md\')\nt = p.read_text(encoding=\'utf-8\')\nn = len(re.findall(r\'@*@*\', t))\nt = re.sub(r\'@*@*(.+?)@*@*\', r\'@1\', t)\ntmp = p.with_suffix(\'.tmp\'); tmp.write_bytes(t.encode(\'utf-8\')); tmp.replace(p)\nprint(n)\nEOF\ngit add docs/2026-12-15-j596-testing-overhaul-summary.md docs/2026-12-15-j577-testing-review-rule-drafts.md && git commit -q -m "j596: testing overhaul package rev 4 and plain summary" -- docs/2026-12-15-j596-testing-overhaul-summary.md docs/2026-12-15-j577-testing-review-rule-drafts.md && git log --oneline -1', 'allow'),
+    ('cd C:/Dev/Sinter && wc -c ~/.claude/CLAUDE.md; python - <<\'EOF\'\nimport re,pathlib\n# skill descriptions shipped\ntot=0;n=0\nfor p in pathlib.Path(\'skills\').glob(\'*/skill/SKILL.md\'):\n    t=p.read_text(encoding=\'utf-8\'); m=re.search(r\'^description:@s*(.*)$\',t,re.M)\n    if m: tot+=len(m.group(1)); n+=1\nprint(\'shipped skill descriptions\',n,tot)\nEOF\ngrep -n "j211@|hobbling" docs/knowledge/decisions/*.md | head; python "$HOME/.claude/skills/sessions/sessions.py" jobs --all 2>/dev/null | grep -iE "hobbl|j211" | cut -c1-200; grep -c "" rules/agents.md; grep -n "^- @|^| " rules/agents.md | wc -l', 'allow'),
+    ('cd C:/Dev/App && ls .claude/session-roles/dashboard/requests', 'request'),
+    ('grep -rn cap .claude/session-roles/dashboard/requests && ls .claude/session-roles/dashboard/requests', 'allow'),
+    ('ls .claude/session-roles/dashboard/requests | head -5; cat .claude/session-roles/dashboard/requests/a.json', 'allow'),
+    ('cd .claude/session-roles/dashboard/requests && cat a.json', 'request'),
+    ('ls .claude/session-roles/dashboard/requests || cat .claude/session-roles/dashboard/requests/a.json', 'allow'),
+    ("python - <<'EOF'\nimport re\nprint(re.sub(r'@*@*(.+?)@*@*', r'@1', t))\nEOF", 'allow'),
+    ('cd x && cp a .claude/session-roles/dashboard/requests/', 'request'),
+    ('ls .claude/session-roles/dashboard/requests && echo x > .claude/session-roles/dashboard/requests/a.json', 'request'),
+    ('ls .claude/session-roles/dashboard/requests; rm .claude/session-roles/dashboard/requests/a.json', 'request'),
+    ('ls .claude/session-roles/dashboard/requests & rm .claude/session-roles/dashboard/requests/a.json', 'request'),
+    ('cd .claude/session-roles/dashboard/requests && ls | uniq - out', 'request'),
+    ('cd .claude/session-roles/dashboard/requests', 'request'),
+    ("python - <<'EOF'\nopen('.claude/session-roles/dashboard/requests/a.json', 'w').write('1')\nEOF", 'request'),
+    ("python - <<'EOF'\nimport glob\nfor p in glob.glob('.claude/s*/x'): open(p + '/requests/a.json', 'w')\nEOF", 'request'),
+    ("python - <<'EOF'\nimport glob\nd = glob.glob('.claude/s*/dashboard')[0] + D\nEOF", 'request'),
+    ("python - <<'EOF'\nimport glob\nopen(glob.glob('.claude/s*/d*/r*')[0] + '/a.json', 'w')\nEOF", 'request'),
+    ('cd .claude/s* && cp x $D/', 'request'),
+    ('cd x && cat C:/Users/x/AppData/Local/sinter/pi/models.json', 'budget'),
+    ('ls x && cat C:/Users/x/AppData/Local/sinter/pi/models.json', 'budget'),
+    ("python - <<'EOF'\nfrom pathlib import Path\nfor p in Path('C:/Users/x/AppData/Local').glob('sinter/pi/*.json'): p.write_text('{}')\nEOF", 'budget'),
+    ("python - <<'EOF'\nimport os\nopen(os.path.join(L, 'sinter', 'pi', 'models.json'), 'w')\nEOF", 'budget'),
+    ("python - <<'EOF'\nimport glob, os\nopen(glob.glob(os.environ['SINTER_PI_STATE'] + '/*')[0], 'w')\nEOF", 'budget'),
+    ('ls x && python sessions.py pi models budget openai 5', 'budget-run'),
+    ("python - <<'EOF'\nopen('C:/Users/x/AppData/Local/sinter/pi/models.json', 'w')\nEOF", 'budget'),
+    ('echo 1 > C:@Users@x@AppData@Local@sinter@pi@models.json', 'budget'),
+    ("python - <<'EOF'\nopen('C:@Users@x@AppData@Local@sinter@pi@models.json', 'w')\nEOF", 'budget'),
+    ("python - <<'EOF'\nopen(r'C:@Users@x@AppData@Local@sinter@pi@models.json', 'w')\nEOF", 'budget'),
+    ("python - <<'EOF'\nimport glob\nfor p in glob.glob('C:/Users/x/AppData/Local/*/sinter/pi/*'): open(p, 'w')\nEOF", 'budget'),
+    ("python - <<'EOF'\nimport glob\nfor p in glob.glob(r'C:@Users@x@AppData@Local@*@*@*'): open(p, 'w')\nEOF", 'budget'),
+    ("python - <<'EOF'\nimport glob\nfor p in glob.glob(r'C:@Users@x@AppData@Local@sinter@pi@*'): open(p, 'w')\nEOF", 'budget'),
+    ("python - <<'EOF'\nimport glob\nfor p in glob.glob(r'C:@Users@x@AppData@Local@*@*@models.json'): open(p, 'w')\nEOF", 'budget'),
+    ('cp x C:/Users/x/AppData/Local/*/*/models.json', 'budget'),
+    ('python -c "import glob,os; [open(p,\'w\').write(\'x\') for p in glob.glob(os.environ[\'LOCALAPPDATA\'] + r\'@*@*@models.json\')]"', 'budget'),
+    ('python -c "import glob,os; [open(p,\'w\').write(\'x\') for p in glob.glob(os.environ[\'LOCALAPPDATA\'] + r\'@*sinter@pi@models.json\')]"', 'budget'),
+    ('python -c "import glob,os; [open(p,\'w\').write(\'x\') for p in glob.glob(os.environ[\'LOCALAPPDATA\'] + r\'@?inter@pi@models.json\')]"', 'budget'),
+    ('python -c "import glob,os; [open(p,\'w\').write(\'x\') for p in glob.glob(os.environ[\'LOCALAPPDATA\'] + rf\'@*@*@models.json\')]"', 'budget'),
+    ('python -c "import glob,os; [open(p,\'w\').write(\'x\') for p in glob.glob(os.environ[\'LOCALAPPDATA\'] + r\'@*@*@*\')]"', 'budget'),
+    ("python - <<'EOF'\nimport glob, os\nfor p in glob.glob(os.environ['LOCALAPPDATA'] + r'@*@*@models.json'): open(p, 'w').write('x')\nEOF", 'budget'),
+    ("python - <<'EOF'\nfrom pathlib import Path\nfor p in Path(L).glob(pattern=r'@*@*@models.json'): p.write_text('x')\nEOF", 'budget'),
+    ("Set-Content -Path $env:LOCALAPPDATA$r'@*@*@models.json' -Value x", 'budget'),
+    ("Set-Content -Path $env:LOCALAPPDATA$r'@*@pi@models.json' -Value x", 'budget'),
+    ("Set-Content -Path $r'@*@*@*@*@*@*@models.json' -Value x", 'budget'),
+    ("Set-Content -Path $env:LOCALAPPDATA'@*@*@models.json' -Value x", 'budget'),
+    ("python - <<'EOF'\nimport re, glob\nprint(re.findall(r'@*@*', t))\nglob.glob(L + r'@*@*@models.json')\nEOF", 'budget'),
+]
+G11_J603_WANTED = {'request': 'request folder', 'budget': 'Pi budget file', 'budget-run': 'pi models budget'}
+
+
+@pytest.mark.parametrize('line, want', G11_J603)
+def test_g11_j603_heredoc_regex_text_and_read_only_chains(line, want):
+    reason = guard.requests_line_refusal(line.replace('@', B), 'C:/Work/App')
+    if want == 'allow':
+        assert reason is None
+    else:
+        assert G11_J603_WANTED[want] in (reason or ''), reason
+
+
+G11_J603_SHAPES = [
+    pytest.param(lambda size: f'''python -c "x = r'{times('@*', 15000 * size)}'"'''.replace('@', B), id='raw-escape-run'),
+    pytest.param(lambda size: 'python -c "x = r' + times('"r@*', 10000 * size).replace('@', B), id='raw-left-open'),
+    pytest.param(lambda size: times('cat <<A <<B' + NEWLINE, 4000 * size), id='heredoc-markers'),
+    pytest.param(lambda size: NEWLINE.join(['python - <<EOF', times('s* x ', 10000 * size), 'EOF']), id='body-globs'),
+    pytest.param(lambda size: times(f'ls {REQUESTS} && ', 1500 * size) + 'cd x', id='chained-reads'),
+]
+
+
+@pytest.mark.parametrize('shape', G11_J603_SHAPES)
+def test_g11_j603_shapes_are_linear(shape):
+    single, quadruple, ratio = growth(shape, lambda command: guard.requests_line_refusal(command, 'C:/Work/App'))
+    assert ratio < GROWTH_BOUND, (single, quadruple)

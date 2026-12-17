@@ -336,12 +336,13 @@ def run_busy(env: Mapping[str, str], as_json: bool = False,
              processes_top: Callable[[], Table] = snapshot, clock: Callable[[], float] = time.monotonic,
              headroom: Callable[[], tuple[float | None, float | None]] | None = None) -> int:
     """`busy`: 0 and `Free: ...` when the machine has room for costly work; MACHINE_BUSY and why when a heavy
-    program runs or CPU, memory or GPU is at its limit. Names tool calls still running long (sessions_strays); those
+    program runs or memory is at its limit (CPU and GPU load never hold work). Names tool calls still running long (sessions_strays); those
     never make it busy: a wrong guess there would hold every session's work until someone stopped it. --json adds
     free memory in GiB and the limits (`busy_at`): the test runner decides from them, never from `busy`."""
     before, started = processes_top(), clock()
     running, measured, reasons = _measure(env, processes, load)
-    full = [key for key in ('cpu', 'memory') if (measured.get(key) or 0) >= BUSY_AT[key]]
+    reasons = [reason for reason in reasons if not reason.startswith(('CPU at', 'GPU at'))]  # load never holds work
+    full = [key for key in ('memory', 'cpu') if (measured.get(key) or 0) >= BUSY_AT[key]]
     using: list[dict[str, Any]] = []
     if full:  # before machine(): its own queries must not count
         using = top(before, processes_top(), clock() - started, os.cpu_count() or 1, full[0])

@@ -23,6 +23,9 @@ FLAGS = ["-I", "-B", "-S"]
 ROOTS = ("North & (one)", "South two")
 NOISE = ("NODE_OPTIONS", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "PI_CODING_AGENT_DIR", "SINTER_TEST_PARENT")
 PICK = {"pi": "--resume", "claude": "--resume", "codex": "resume"}
+# Hang guards, not speed claims: each wait ends once its condition holds. Wide, so a child slowed by targets run
+# beside this one (a full tier side by side) still starts, answers and exits inside it.
+WAIT_SECONDS = 30
 
 
 def routes(base):
@@ -71,7 +74,7 @@ def fake_child(base, side, name, *args):
 
     def guard():
         # Bound the synthetic child even if the host or the test fails.
-        _winapi.WaitForSingleObject(parent, 15000)
+        _winapi.WaitForSingleObject(parent, 4 * WAIT_SECONDS * 1000)
         os._exit(91)
 
     threading.Thread(target=guard, daemon=True).start()
@@ -195,7 +198,7 @@ class TestWorkspaceTerminal(unittest.TestCase):
             try:
                 if _winapi.WaitForSingleObject(handle, 0) == _winapi.WAIT_TIMEOUT:
                     _winapi.TerminateProcess(handle, 1)
-                    self.assertEqual(_winapi.WaitForSingleObject(handle, 3000), 0)
+                    self.assertEqual(_winapi.WaitForSingleObject(handle, WAIT_SECONDS * 1000), 0)
             finally:
                 _winapi.CloseHandle(handle)
 
@@ -207,7 +210,7 @@ class TestWorkspaceTerminal(unittest.TestCase):
 
     def expect(self, term, marker):
         text = ""
-        limit = time.monotonic() + 5
+        limit = time.monotonic() + WAIT_SECONDS
         while time.monotonic() < limit:
             chunk = term.read(blocking=False)
             if chunk:
@@ -223,7 +226,7 @@ class TestWorkspaceTerminal(unittest.TestCase):
         self.fail(f"Missing {marker!r}: {plain[-400:] if text else 'no output'}")
 
     def closed(self, term, code=0):
-        limit = time.monotonic() + 4
+        limit = time.monotonic() + WAIT_SECONDS
         tail = ""
         while term.isalive() and time.monotonic() < limit:
             tail = (tail + term.read(blocking=False))[-256:]
@@ -321,7 +324,7 @@ class TestWorkspaceTerminal(unittest.TestCase):
 
     def test_binding_rejects_other_root_before_launch(self):
         cmd, cwd, env = self.args(0, "binding")
-        result = subprocess.run([str(PYTHON), *cmd], cwd=cwd, env=env, capture_output=True, timeout=5)
+        result = subprocess.run([str(PYTHON), *cmd], cwd=cwd, env=env, capture_output=True, timeout=WAIT_SECONDS)
         self.assertEqual(result.returncode, 0)
         token = result.stdout.decode("ascii").strip()
         self.assertRegex(token, r"^[0-9a-f]{64}$")

@@ -37,6 +37,7 @@ import and managed sections intact. Guide edits require owner approval. The test
    run fails on anything left in it (a Rust project 2026-10-30: ~281,000 folders had piled up unseen; 8 runs since, no
    false alarm). A self-check script: a case that throws fails it (PowerShell try/finally with no catch skips the
    rest and still prints PASS).
+   `full.side_by_side` stays off here: check.md "Side by side" says when to offer it.
 7. `python "${CLAUDE_SKILL_DIR}/testing.py" check-map` until exit 0: each UNMATCHED group -> a target, `full_on` or
    `no_tests`. `check-map --tracked` when another session's untracked files are in the tree.
 8. Measure: `testing.py run --full` once, foreground, output to a file, read its tail. Exit 75 = held: measure later.

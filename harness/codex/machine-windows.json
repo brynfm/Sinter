@@ -1,0 +1,19 @@
+{
+  "harness": "codex",
+  "system": "windows",
+  "python": "python",
+  "skills": [
+    "knowledge"
+  ],
+  "rules": [
+    "profile",
+    "python",
+    "writing",
+    "values",
+    "budget",
+    "attribution",
+    "languages",
+    "heavy-work",
+    "working-with-the-user"
+  ]
+}

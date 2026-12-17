@@ -59,11 +59,12 @@ def mode_label(root: Path) -> str:
 def hooks_dir(project: Path) -> Path | None:
     """The folder git runs this project's hooks from (`git rev-parse --git-path hooks`: honours core.hooksPath and
     worktrees); None when git is absent or says nothing usable."""
-    try:
-        done = subprocess.run(['git', 'rev-parse', '--git-path', 'hooks'], cwd=project, capture_output=True, text=True)
-    except OSError:
+    try:  # git writes UTF-8, never the locale code page; bytes that are not UTF-8 say nothing
+        done = subprocess.run(['git', 'rev-parse', '--git-path', 'hooks'], cwd=project, capture_output=True,
+                              stdin=subprocess.DEVNULL, timeout=5)
+        path = done.stdout.decode('utf-8').strip()
+    except (OSError, UnicodeDecodeError, subprocess.TimeoutExpired):
         return None
-    path = done.stdout.strip()
     return (project / path).resolve() if done.returncode == 0 and path else None
 
 

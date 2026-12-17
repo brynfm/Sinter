@@ -26,6 +26,7 @@ COPIES = {'index.ts': SKILL / 'pi' / 'sinter-session' / 'index.ts',
           'outside_hook_core.py': SKILL / 'outside_hook_core.py',
           'outside_hook_paths.py': SKILL / 'outside_hook_paths.py',
           'outside_hook_cost.py': SKILL / 'outside_hook_cost.py',
+          'outside_hook_plan.py': SKILL / 'outside_hook_plan.py',
           'outside_hook_process.py': SKILL / 'outside_hook_process.py',
           **{f'guard/{name}': SKILL / 'pi' / 'sinter-session' / 'guard' / name for name in install.GUARD}}  # j363 D1
 

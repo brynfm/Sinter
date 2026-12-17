@@ -9,12 +9,12 @@ Runner: `python "${CLAUDE_SKILL_DIR}/testing.py"` (`python3` where `python` is a
 Tiers: the `testing` rule.
 
 **Role:** the `tests` session (else the only one) owns `.claude/tests.json`, budgets, slow and flaky tests,
-project guide test lines (see adopt.md), CI test rules; feature-test findings go to their owners.
+project guide test lines (adopt.md), CI test rules; feature-test findings go to their owners.
 
 **Commands:**
 - `testing.py run`: changed paths -> targets -> run or REUSED. Pick one: `--since REF`, `--files P...`, `--full`, `--target NAME...` (exactly these),
-  `--one TARGET TEST` (unrecorded).
-  Low priority (`SINTER_TESTS_NORMAL_PRIORITY=1`: normal); a 30 s+ target waits for a free machine. `--fresh` reuses nothing; `--plan`; `--json`; `--no-record`.
+  `--one TARGET TEST` (unrecorded), `--failed`, `--job ID`.
+  Low priority (`SINTER_TESTS_NORMAL_PRIORITY=1`: normal). `--fresh` reuses nothing; `--plan`; `--json`; `--no-record`.
 - `testing.py status`: runs, times, slowest, flags (`--json`; `--all`).
 - `testing.py check-map`: every file's category; exit 1 while any is unmatched (`--tracked`).
 - `testing.py checked`: records a check (clears CHECK DUE).
@@ -27,14 +27,14 @@ count, exit 0.
 **Exit codes:** 0 = PASS, REUSED, or NOTHING TO TEST. 1 = a failure or timeout: fix it.
 2 = map error, bad `--since`, nothing changed, NOT COVERED: the reason says.
 3 = CANNOT RUN: unverified, report it, never "fix the tests". 75 = PAUSED, machine busy: held, not failed;
-heavy runs queue first-come; `turn --wait` (foreground) waits for the place; the rules say when.
+heavy runs queue first-come; `turn --wait` (foreground) waits for the place.
 
-**Map** `.claude/tests.json`, version 1: `full` (`budget_minutes`; no `command` = every target), `targets` (name,
-paths, argv `command`, `one`, `tier: full`, `inputs`, budgets, `junit`), `no_tests`, `full_on` (full tier; keys every id), `shared_inputs`.
+**Map** `.claude/tests.json`, version 1: `full` (`budget_minutes`, `side_by_side` (targets at once; check.md); no `command` = every target), `targets` (name,
+paths, argv `command`, `one`, `tier: full`, `inputs`, budgets, `junit`, `alone`), `no_tests`, `full_on` (full tier; keys every id), `shared_inputs`.
 `tier: full`: `inputs` wait for the full tier, `paths` still select. Placeholders: `{python}` = the running Python; `{junit}` = the report file
 (`junit: true`); `{node}` = `SINTER_NODE`, else `node` on PATH, else VS Code's runtime (`ELECTRON_RUN_AS_NODE=1`); none found -> CANNOT RUN.
 
-**Record** (per machine): `{claude}/sinter/tests/<repo>/` (`SINTER_TESTS_DIR`). Reuse = same content id within `reuse_max_age_hours`. `SINTER_TESTS_NOW`: test clock, never in a real run. Pauses add `kind: paused`; runs `peak_rss_bytes`.
+**Record** (per machine): `{claude}/sinter/tests/<repo>/` (`SINTER_TESTS_DIR`). Reuse = same content id within `reuse_max_age_hours`. `SINTER_TESTS_NOW`: test clock only. Pauses add `kind: paused`; runs `peak_rss_bytes`.
 
 **Flags** -> check mode: OVER BUDGET, SLOWER, FELL BACK, CHECK DUE.
 

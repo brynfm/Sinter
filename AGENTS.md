@@ -5,6 +5,10 @@ If you develop Sinter, read CLAUDE.md first, if present: it governs, this file d
 Sinter = setup kit for Claude Code and Google Antigravity only.
 `<url>` below = this repository's link. Install only when the user asked.
 
+## Project roles
+
+Before acting for a project role run `python "$HOME/.claude/skills/sessions/sessions.py" role show <role>` (`$CLAUDE_CONFIG_DIR/skills/...` when set). Act for it only while it names you as holder. Otherwise read and discuss only. A worker sent for one job holds no role.
+
 ## Where to clone (every agent)
 
 - Ask the user where to clone before cloning; never pick. Three places, each a new folder `sinter`:

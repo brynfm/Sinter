@@ -1,6 +1,6 @@
 """role: show, join, leave, check, hook (j508 spec D3, D7, D8); the power rule `role_check` and `power_refusal`, the
-entry check grant, queue, day, land and publish call. claim and release live in sessions_role_seat (Tasks 4, 7). Part
-of sessions.py, one module per area."""
+entry check grant, queue, day, land and publish call. claim, takeover and release live in sessions_role_seat. Part of
+sessions.py, one module per area."""
 from __future__ import annotations
 
 import argparse
@@ -8,18 +8,22 @@ import json
 import os
 import secrets
 import sqlite3
+import sys
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 
 import harness_table
+from outside_hook_core import ROLE_PATTERN  # one source for a role's shape
 import role_fence
 import role_identity as identity
+import role_note_text as note_text
 import sessions_claude_md as claude_md
 import sessions_role_store as roles
 from role_fence import FENCE_ENV, POWER_REFUSED, ROLE_POWERS, fence_hash  # one source: the push fence's stdlib module
 from role_identity import Caller
-from sessions_base import DATABASE, Refusal, config_root
+from sessions_agreement import _script_path
+from sessions_base import DATABASE, process_state, Refusal, State, config_root
 from sessions_directory import find_caller
 from sessions_files import _reading, _writing
 import sessions_store as store
@@ -36,19 +40,23 @@ NOT_SESSION = 'Only a Claude session registered in this project joins itself; th
 NOT_MEMBER = 'not a member of {role}'
 HOLDER_LEAVES = 'you hold {role}: release it first (role release {role})'
 ALREADY_LEFT = 'already left {role} at {at}: nothing changed'
-NO_PROJECT = 'cannot tell which project this is (git did not answer): refused; run it again'
-NO_STORE = ('this project has no sessions database yet: refused, nothing written (a Claude session registered '
-            'here makes it)')
+NO_PROJECT = ('cannot tell which project this is (git did not answer here): refused, nothing changed; check that git '
+              'runs in this folder, then run it again')
+NO_STORE = ('this project has no sessions database yet: refused, nothing written, and no other check ran, so this '
+            'may hide the verb\'s own refusal (a Claude session registered here makes the database)')
 HOOK_MEMBERS = 'only a Claude member of a role installs the push fence (role join <role> first)'
 HOOK_ALREADY = 'push fence already installed'
-NOT_BUILT = 'role {verb} is not built yet'
 UNKNOWN_POWER = 'unknown power {power}: one of {powers}'
 NO_HOOK = 'push fence not installed: run `role hook`'
 CODEX_HOLDER = 'holder pushes with its token'
+PYTHON_NAME = 'python' if sys.platform == 'win32' else 'python3'  # the role lines' command (spec D3)
 SEAT_CHANGES = ('claim', 'release', 'takeover')
 UNKNOWN_HARNESS = 'Unknown harness {name}: known are {names}.'
 TABLE_UNREADABLE = ('The harness table {path} cannot be read ({reason}): refused, nothing changed; '
                     'reinstall Sinter to restore it.')  # join, claim and takeover
+BAD_ROLE = 'role names are 1 to 32 of a-z, 0-9 and -: {name}'
+NEW_ROLE = 'new role {name}'
+NO_SUCH_ROLE = 'no role {name} here yet: check the spelling, or pass --new to start it'
 
 
 def add_role_parser(commands: argparse._SubParsersAction) -> None:
@@ -59,7 +67,8 @@ def add_role_parser(commands: argparse._SubParsersAction) -> None:
     show.add_argument('--json', action='store_true')
     show.add_argument('--agents-line', action='store_true')
     join = verbs.add_parser('join')
-    join.add_argument('role', choices=tuple(ROLE_POWERS))
+    join.add_argument('role')  # any ROLE_PATTERN name: checked by role_name_refusal
+    join.add_argument('--new', action='store_true')
     join.add_argument('--harness', choices=('codex',))
     join.add_argument('--label')
     claim = verbs.add_parser('claim')
@@ -78,6 +87,7 @@ def add_role_parser(commands: argparse._SubParsersAction) -> None:
     check = verbs.add_parser('check')
     check.add_argument('power')
     check.add_argument('--fence')
+    check.add_argument('--project')
     verbs.add_parser('hook')
 
 
@@ -217,29 +227,55 @@ def _mirror_holder(conn: sqlite3.Connection, caller: Caller, stamp: str) -> None
         store.write_coordinator(conn, dict(store.read_coordinator(conn) or {}), stamp)  # type: ignore[arg-type]
 
 
-def _show(project: Path, role: str | None, as_json: bool) -> int:
+def _show(root: Path, project: Path, role: str | None, as_json: bool, env: Mapping[str, str], now: datetime,
+          records: list | None, state_of: Callable[[int, int | None], State] = process_state) -> int:
+    """Seat views; with the role lines (spec D2/D3) merged in when they can be read. A store error building the lines
+    -> the seat views alone, exit 0. Writes nothing."""
+    import sessions_role_lines as role_lines  # it imports this module
     with _reading(project) as conn:
         names = [role] if role else sorted({*ROLE_POWERS, *(r for (r,) in conn.execute(
             'SELECT role FROM role_bindings UNION SELECT role FROM role_members'))}) if conn else [role or 'coordinator']
         shown = [_seat_view(conn, name) for name in names]
+        try:
+            entries = {entry['role']: entry for entry in role_lines.role_lines(
+                root, env, now, conn, records, state_of, project=project)} if conn else {}
+        except Exception:  # spec D1: role show never fails because of a line
+            entries = {}
     hook = fence_installed(project)
     if as_json:
-        print(json.dumps({'roles': shown, 'fenceInstalled': hook}, ensure_ascii=False))
+        views = [{**entries[view['role']], 'note': view['note']} if view['role'] in entries else view
+                 for view in shown]
+        print(json.dumps({'roles': views, 'fenceInstalled': hook, 'linesVersion': role_lines.ROLE_LINES_VERSION},
+                         ensure_ascii=False))
         return 0
+    clean = note_text.one_line  # stored text is same-user writable: each field one clean line (F-M3)
+    script = Path(_script_path(root))
     for view in shown:
         holder = view['holder']
-        print(f"{view['role']}: " + (f"held by {holder['member']} ({holder['harness']}) since {view['since']}, "
-                                     f"revision {view['revision']}" if holder else
-                                     f"vacant, revision {view['revision']}"))
+        entry = entries.get(view['role'])
+        print(f"{clean(view['role'])}: " + (f"held by {clean(holder['member'])} ({clean(holder['harness'])}) since "
+                                           f"{clean(view['since'])}, revision {view['revision']}" if holder else
+                                           f"{'reserved' if view['reservedFor'] else 'vacant'}, revision {view['revision']}"))
+        if entry:
+            print(f"  state: {entry['state']}")
         if view['reservedFor']:
-            print(f"  reserved for {view['reservedFor']}")
+            print(f"  reserved for {clean(view['reservedFor'])}")
+        lined = {member['member']: member for member in entry['members']} if entry else {}
         for member in view['members']:
-            print(f"  member {member['member']} ({member['harness']}) {member['label']}"
-                  + (f", left {member['leftAt']}" if member['leftAt'] else ''))
-        if holder and holder['harness'] == 'codex':
+            found = lined.get(member['member'])
+            print(f"  member {clean(member['member'])} ({clean(member['harness'])}) {clean(member['label'])}"
+                  + (f", left {clean(member['leftAt'])}" if member['leftAt'] else '')
+                  + (f" -- {found['chat']['mode']}" if found else ''))
+            if role and entry and found:  # lines only when one role is named: the bare `role show` every agent runs stays short
+                for line in role_lines.text_lines(entry, found, script, PYTHON_NAME):
+                    print(f'    {line}')
+        if holder and holder['harness'] == 'codex' and view['role'] in ROLE_POWERS:
             print(f'  {CODEX_HOLDER}')
-        if not holder or holder['harness'] != 'claude':
+        if (not holder or holder['harness'] != 'claude') and view['role'] in ROLE_POWERS:
             print(f'  {S1_LIMIT}')
+        note = view['note']
+        for line in note_text.framed_note(note['writtenBy'], note['facts'], note['text']) if note else []:
+            print('\n'.join(f'  {part}' for part in line.splitlines()))
     print('push fence installed' if hook else NO_HOOK)
     return 0
 
@@ -249,11 +285,18 @@ def _seat_view(conn: sqlite3.Connection | None, role: str) -> dict:
     members = roles.members(conn, role) if conn else []  # type: ignore[arg-type]
     by_id = {member.member_id: member for member in members}
     holder = by_id.get(seat.holder) if seat and seat.holder else None
+    note = roles.latest_note(conn, role) if conn else None  # type: ignore[arg-type]
     return {'role': role, 'revision': seat.revision if seat else 0, 'since': seat.since if seat else None,
             'reservedFor': seat.reserved_for if seat else None,
             'holder': {'member': holder.member_id, 'harness': holder.harness, 'label': holder.label} if holder else None,
             'members': [{'member': m.member_id, 'harness': m.harness, 'label': m.label, 'joinedAt': m.joined_at,
-                         'leftAt': m.left_at} for m in members]}
+                         'leftAt': m.left_at} for m in members],
+            'note': {'revision': note.revision, 'writtenBy': note.written_by, 'at': note.at, 'facts': note.facts,
+                     'text': note.text} if note else None}
+
+
+class TableRefusal(Refusal):
+    """The harness table refused a name or could not be read: claim and release log it after their rollback."""
 
 
 def _known_harnesses() -> tuple[str, ...]:
@@ -262,29 +305,19 @@ def _known_harnesses() -> tuple[str, ...]:
     try:
         return harness_table.names()
     except harness_table.HarnessTableError as damaged:
-        raise Refusal(TABLE_UNREADABLE.format(path=harness_table.TABLE_FILE, reason=damaged.reason)) from None
+        raise TableRefusal(TABLE_UNREADABLE.format(path=harness_table.TABLE_FILE, reason=damaged.reason)) from None
 
 
 def _checked_harness(name: str) -> None:
     """Spec D3, D5: a member written or a takeover target must have a table name (no CHECK in the db)."""
     known = _known_harnesses()
     if name not in known:
-        raise Refusal(UNKNOWN_HARNESS.format(name=name, names=', '.join(known)))
+        raise TableRefusal(UNKNOWN_HARNESS.format(name=name, names=', '.join(known)))
 
 
-def _claim_gate(project: Path, role: str, env: Mapping[str, str]) -> None:
-    """Spec D5: a claim that would gain the seat needs the claimant's stored harness in the table (Refusal, nothing
-    written). The holder's own claim (kept no-op) and a non-member (the seat module refuses it) pass unchecked."""
-    walk = identity.read_walk()
-    with _reading(project) as conn:
-        if conn is None:
-            return
-        caller = identity.resolve(env, project, walk, conn)
-        mine = _member_of(conn, role, caller, joined=True)
-        found = roles.member(conn, role, mine) if mine is not None else None  # type: ignore[arg-type]
-        seat = roles.binding(conn, role)  # type: ignore[arg-type]
-    if found is not None and not (seat is not None and seat.holder == mine):
-        _checked_harness(found.harness)
+def role_name_refusal(name: str) -> str | None:
+    """Any ROLE_PATTERN name is a role; join, claim and takeover ask before any write or owner prompt."""
+    return None if ROLE_PATTERN.fullmatch(name) else BAD_ROLE.format(name=note_text.one_line(name))  # no forged line
 
 
 def _join_refusal(caller: Caller, harness: str | None) -> str | None:
@@ -298,6 +331,9 @@ def _join_refusal(caller: Caller, harness: str | None) -> str | None:
 
 
 def _join(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str, str], stamp: str) -> int:
+    bad = role_name_refusal(args.role)
+    if bad is not None:
+        return _say(bad)
     if args.harness == 'codex' and not args.label:
         raise Refusal('role join --harness codex needs --label "<chat>"')
     harness = args.harness or 'claude'  # the name both add_member calls write
@@ -311,6 +347,13 @@ def _join(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str,
             _log(conn, stamp, args.role, None, 'join refused', {'refusal': refusal, 'how': caller.how,
                                                                 'harness': caller.harness})
             return _say(refusal)
+        new = (args.role not in ROLE_POWERS and roles.binding(conn, args.role) is None  # type: ignore[arg-type]
+               and not roles.members(conn, args.role))  # type: ignore[arg-type]  # no seat, no member: typo guard
+        if new and not args.new:
+            refusal = NO_SUCH_ROLE.format(name=args.role)
+            _log(conn, stamp, args.role, None, 'join refused', {'refusal': refusal, 'how': caller.how,
+                                                                'harness': caller.harness})
+            return _say(refusal)
         if args.harness != 'codex':
             row = caller.session_rows[-1]
             name = conn.execute('SELECT name FROM sessions WHERE id = ?', (row,)).fetchone()
@@ -319,6 +362,8 @@ def _join(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str,
             _refresh(conn, process, caller)
             _log(conn, stamp, args.role, str(row), 'join', {'harness': harness, 'how': caller.how})
     if args.harness != 'codex':
+        if new:
+            print(NEW_ROLE.format(name=args.role))
         print(f'joined {args.role} as member {row}')
         return 0
     proven = identity.owner_at_console(env, walk, identity.open_console(), f'join a Codex chat to {args.role}')
@@ -331,6 +376,8 @@ def _join(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str,
              {'harness': harness} if proven else {'refusal': 'owner proof', 'harness': harness})
     if not proven:
         return _say(OWNER_ONLY)
+    if new:
+        print(NEW_ROLE.format(name=args.role))
     print(member_id)
     return 0
 
@@ -402,11 +449,9 @@ def run_role(root: Path, args: argparse.Namespace, env: Mapping[str, str], now: 
     if verb == 'show' and args.agents_line:
         print(AGENTS_LINE)
         return 0
-    if verb not in ('show', 'check', 'hook', 'join', 'leave', 'claim'):
-        print(NOT_BUILT.format(verb=verb))
-        return 2
-    folder = find_caller(root, env, need_records=False).root
-    if verb == 'check':
+    caller = None if verb == 'check' and args.project else find_caller(root, env, need_records=False)
+    folder = caller.root if caller is not None else Path(args.project)
+    if verb == 'check':  # --project: the repo a caller acts on (publish); beats the record's and the process folder
         refusal = power_refusal(folder, args.power, env, args.fence)
         return _say(refusal) if refusal else 0
     project = main_tree(folder)
@@ -415,14 +460,47 @@ def run_role(root: Path, args: argparse.Namespace, env: Mapping[str, str], now: 
     if verb != 'show' and not (project / DATABASE).is_file():  # F-M7: a refused verb never makes a db
         return _say(NO_STORE)
     if verb == 'show':
-        return _show(project, args.role, args.json)
+        records = list(caller.records) if caller is not None and caller.records_read else None
+        return _show(root, project, args.role, args.json, env, now, records)
     if verb == 'hook':
         return _hook(root, project, env, _stamp(now))
+    before = _seat_facts(project, foreign=True)  # committed state, read apart from the command's write scope
     if verb == 'join':
-        return _join(root, project, args, env, _stamp(now))
-    if verb == 'claim':
+        code = _join(root, project, args, env, _stamp(now))
+    elif verb in ('claim', 'release'):
         import sessions_role_seat as seat  # it imports this module
-        if not args.takeover:
-            _claim_gate(project, args.role, env)  # takeover checks its target itself
-        return (seat.takeover if args.takeover else seat.claim)(root, project, args, env, _stamp(now))
-    return _leave(root, project, args.role, env, _stamp(now))
+        if verb == 'release':
+            code = seat.release(root, project, args, env, _stamp(now))
+        else:
+            code = (seat.takeover if args.takeover else seat.claim)(root, project, args, env, _stamp(now))
+    else:
+        code = _leave(root, project, args.role, env, _stamp(now))
+    if code == 0 and _seat_facts(_scope_spelling(project)) != before:  # a seat or member changed: the published board follows
+        _register_patch(root, project, env, now)
+    return code
+
+
+def _seat_facts(project: Path, foreign: bool = False) -> tuple | None:
+    """Each binding's revision, each member's harness, label and left stamp: what a role write changes (a process
+    refresh is not one). After the verb: read in its own write transaction (its writes not yet committed)."""
+    try:
+        with _reading(project, foreign=foreign) as conn:
+            if conn is None:
+                return None
+            return (tuple(conn.execute('SELECT role, revision FROM role_bindings ORDER BY role')),
+                    tuple(conn.execute('SELECT role, member_id, harness, label, left_at FROM role_members '
+                                       'ORDER BY role, member_id')))
+    except Exception:  # unreadable: None, unequal to a readable state
+        return None
+
+
+def _register_patch(root: Path, project: Path, env: Mapping[str, str], now: datetime) -> None:
+    """j529 D4: patch_roles after the command's commit and output (once_saved); its note, if any, printed then."""
+    import sessions_files
+    import sessions_publish  # it imports the board, which imports the role lines, which import this module
+
+    def patch() -> None:
+        note = sessions_publish.patch_roles(root, project, env, now, process_state)
+        if note:
+            print(note)
+    sessions_files.once_saved(patch)

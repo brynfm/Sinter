@@ -1,7 +1,7 @@
 """Sinter's Pi session hook (Pi sessions spec D3, D5, D6, D8): called by the sinter-session Pi extension, stdlib
 only, never imports sessions.py; its shared rules live in outside_hook_core.py, outside_hook_paths.py,
-outside_hook_cost.py and outside_hook_process.py, found beside this file (Pi's install: <Pi agent
-dir>/extensions/sinter-session/) or one folder above (the repo and the Claude install keep them above pi/).
+outside_hook_cost.py, outside_hook_plan.py and outside_hook_process.py, found beside this file (Pi's install: <Pi
+agent dir>/extensions/sinter-session/) or one folder above (the repo and the Claude install keep them above pi/).
 `python -I` puts none of them on sys.path: this file does, after the standard library.
 
 CLI: `pi_session_hook.py <event> <session id> <cwd> <session file> [-- <value>]`.
@@ -50,6 +50,7 @@ for _folder in (_HERE, os.path.dirname(_HERE)):
 import outside_hook_core as core  # noqa: E402
 import outside_hook_paths as path_rules  # noqa: E402
 import outside_hook_cost as cost  # noqa: E402
+import outside_hook_plan as plans  # noqa: E402
 import outside_hook_process as process  # noqa: E402
 
 EVENTS = ('start', 'turn', 'heartbeat', 'idle', 'end', 'compact')
@@ -376,9 +377,9 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
             notified += [key for key, _ in notices]
             answer['lines'] = [line for _, line in notices] + _start_scan(folder, row, project, prefix) + answer['lines']
         plan_key = None
-        provider = cost.plan_provider(data, now, include_idle=True)
+        provider = plans.plan_provider(data, now, include_idle=True)
         if provider is not None:
-            notice = cost.plan_notice(folder, provider, now)
+            notice = plans.plan_notice(folder, provider, now)
             if notice is not None:
                 plan_key, line = notice
                 if plan_key not in notified:
@@ -435,6 +436,9 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
     data.pop(core.KEY_PROCESSES, None)
     if processes:
         data[core.KEY_PROCESSES] = processes
+    if event == 'turn' and mark and _owner_lost(data, mark, env):  # R-I1: a start lost (lock, timeout, fault)
+        # sent right after the extension revoked its receipt; a new generation keeps old shells dead
+        data[core.KEY_SELECTION_OWNER] = {'mark': core.mark_digest(mark), 'generation': secrets.token_hex(16)}
     if not (unknown and found is None):  # the binding still unknown: the next event tries again
         core.write_atomic(state, data)
     if bound_of(data) is not None and not placeholder(data):  # A-M4, T4b-N2: made on bind only (join, a bound reply)
@@ -474,13 +478,14 @@ def _spend(folder: Path, data: Mapping[str, Any], now: datetime) -> Spend | None
     """The row's provider (state `model` before '/') against the level file (folder / core.SPEND_LEVEL_FILE, written by
     sessions_pi_spend): total = its workersUsd + this month's Pi sessions for the provider + `unknown` (counted once).
     A file of an earlier month (no caller ran this month, so no worker did: M1): its caps, workersUsd 0.
-    None: no model, the provider not capped (local ones never are), the file missing, damaged or of a later month, any
-    error, the line's text included (M5: the hook's answer never breaks on it)."""
+    None: no model, the provider not capped (local ones never are), the row's latest kind plan (spec G2, D5;
+    idle-tolerant, pending probe ignored: only `go` needs fresh evidence), the file missing, damaged or of a later
+    month, any error, the line's text included (M5: the hook's answer never breaks on it)."""
     try:
         model = data.get(core.KEY_MODEL)
         if not isinstance(model, str) or '/' not in model:
             return None
-        if cost.plan_provider(data, now) is not None:
+        if plans.plan_provider(data, now, include_idle=True) is not None:
             return None
         provider = model.split('/', 1)[0]
         month = now.astimezone().strftime(core.COST_MONTH_FORMAT)
@@ -511,7 +516,8 @@ def _spend(folder: Path, data: Mapping[str, Any], now: datetime) -> Spend | None
 
 def _processes(data: dict, env: Mapping[str, str], event: str) -> list:
     """The row's Pi processes (stage 2 spec D4), `{pid, start, view}` each. This process (SINTER_PI_PID; unreadable:
-    none) is added once, its start measured then and never again (failed: None), with its pid view. `start` and `end`
+    none) is added once, its start measured then (failed: None, measured again at start and turn: R-M3), with its pid
+    view; at start a view-less entry of its pid (an older hook's) gives way to it (R-M3). `start` and `end`
     check every entry: another pid's GONE is dropped (end keeps this process's own: Pi may emit session_shutdown and
     live on). Every event checks the entry with this pid: GONE = an earlier process that had the pid (this one runs:
     it called the hook), measured afresh, so a start that wrote nothing (lock held, killed) leaves no stale entry.
@@ -522,8 +528,17 @@ def _processes(data: dict, env: Mapping[str, str], event: str) -> list:
     listed = data.get(core.KEY_PROCESSES)
     entries = list(listed) if isinstance(listed, list) else []
     checks_all = event in ('start', 'end')
-    entries = [each for each in entries
-               if not (_checkable(each, here) and (checks_all or each[core.PROCESS_PID] == own) and _gone(each))]
+
+    def stale_own(each: object) -> bool:
+        """R-M3: this pid's entry measured again: start unknown (start, turn); no view, an older hook's (start)."""
+        if own is None or not isinstance(each, dict) or not _readable(each) or each[core.PROCESS_PID] != own:
+            return False
+        if event == 'start' and each.get(core.PROCESS_VIEW) is None:
+            return True
+        return event in ('start', 'turn') and each[core.PROCESS_START] is None and _checkable(each, here)
+
+    entries = [each for each in entries if not stale_own(each)
+               and not (_checkable(each, here) and (checks_all or each[core.PROCESS_PID] == own) and _gone(each))]
     if own is not None and not any(_checkable(each, here) and each[core.PROCESS_PID] == own for each in entries):
         try:
             start = process.process_creation_time(own)
@@ -532,6 +547,15 @@ def _processes(data: dict, env: Mapping[str, str], event: str) -> list:
         entries.append({core.PROCESS_PID: own, core.PROCESS_START: start if type(start) is int else None,
                         core.PROCESS_VIEW: here})
     return entries
+
+
+def _owner_lost(data: dict, mark: str, env: Mapping[str, str]) -> bool:
+    """R-I1: no admission owner, or one of another mark, while this process is the row's only one."""
+    owner, listed = data.get(core.KEY_SELECTION_OWNER), data.get(core.KEY_PROCESSES)
+    own = process.pid_from_text(env.get(core.PI_PID_ENV))
+    return ((not isinstance(owner, dict) or owner.get('mark') != core.mark_digest(mark))
+            and own is not None and isinstance(listed, list) and len(listed) == 1
+            and isinstance(listed[0], dict) and listed[0].get(core.PROCESS_PID) == own)
 
 
 def _readable(entry: object) -> bool:

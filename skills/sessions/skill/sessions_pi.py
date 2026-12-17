@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Protocol
 
-import outside_hook_cost as cost
+import outside_hook_plan as plans
 import sessions_pi_runner
 import sessions_pi_session_install
 import sessions_pi_spend
@@ -276,7 +276,7 @@ def _refusals(state: Path, now: datetime, args: argparse.Namespace, job: str, re
 def _plan_refusal(state: Path, provider: str, now: datetime) -> None:
     if not native_plan_route(provider):
         raise Refusal(PLAN_ROUTE_UNVERIFIED)
-    notice = cost.plan_notice(state, provider, now)
+    notice = plans.plan_notice(state, provider, now)
     if notice is not None:
         raise Refusal(notice[1])
 

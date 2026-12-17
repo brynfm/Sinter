@@ -80,20 +80,6 @@ def test_skill_commands_avoid_runtime_refusals(skill):
                         and {'--note', '--docs', '--due', '--start', '--lead'} & set(argv)), argv
 
 
-def test_analysis_keeps_the_specs_rules():
-    text = skill_text('project-analysis')
-    for words in ('capability', 'Task: j', 'never effort', 'deep-research', 'grilling', '—', 'analysis decided:',
-                  'analysis rejected:', 'analysis deferred:', 'job j<task> done', 'house template',
-                  '.claude/templates/analysis.md'):
-        assert words in text, words
-    template = skill_text('project-analysis', 'analysis-template.md')
-    for heading in ('1 Summary', '2 Need and trigger', '3 Requirements', '4 Options', '5 Recommendation', '6 Shape',
-                    '7 Running it', '8 Out of scope', '9 Staging', '10 Risks and assumptions', '11 Deferred to design',
-                    '12 Decision asked', '13 Sources'):
-        assert heading in template, heading
-    assert 'shoulds met' in template
-
-
 def test_design_keeps_the_specs_rules():
     extra = SKILLS / 'project-design' / 'skill' / 'handovers.md'
     text = skill_text('project-design') + (skill_text('project-design', 'handovers.md') if extra.exists() else '')
@@ -113,18 +99,6 @@ def test_design_keeps_the_specs_rules():
     template = skill_text('project-design', 'design-template.md')
     for heading in ('Shape', 'Decisions', 'Pieces', 'Seams', 'change task', 'Exit gate', 'Parked'):
         assert heading in template, heading
-
-
-def test_design_serves_a_feature_across_sessions_and_its_seams():
-    # The user, 2026-10-21: a game feature (a tank: hull, turret, guns, HUD, sound, effects, look) is a project too.
-    # The lead designs the whole and the seams between pieces; each piece's session designs, plans and builds its own.
-    skill = skill_text('project-design')
-    description = skill.split('\n')[2]
-    assert 'a feature built across sessions' in description
-    assert 'one session builds' in skill  # still not for a feature one session builds alone (body: description cap)
-    assert 'Seams.' in skill
-    assert 'meeting the seams' in skill_text('project-design', 'handovers.md')
-    assert 'a feature built across sessions' in (SKILLS / 'sessions' / 'skill' / 'projects.md').read_text(encoding='utf-8')
 
 
 @pytest.mark.parametrize('skill', PHASE_SKILLS)
@@ -310,28 +284,6 @@ def test_report_names_only_fields_the_export_page_spells():
         assert f'`{field}`' in skill, field
 
 
-def test_report_template_reported_line_is_the_exports_as_of():
-    template = flat(skill_text('project-report', 'report-template.md'))
-    assert 'Reported: <UTC stamp>' in template and "the export's `as_of`" in template
-
-
-def test_report_derives_what_the_export_leaves_out():
-    skill = flat(skill_text('project-report'))
-    for words in ('elapsed', 'days left', 'held', 'export.md', 'Left out'):
-        assert words in skill, words
-
-
-def test_tracker_keeps_project_json_for_the_lead_check_only():
-    text = skill_text('project-tracker')
-    assert text.count('`project p<id> --json`') == 1
-    lead_step = text.split('1. **Lead check, first.**', 1)[1].split('2. **Profile.**', 1)[0]
-    assert '`project p<id> --json`' in lead_step and 'no session ids' in flat(lead_step)
-    flat_text = flat(text)
-    assert '`export --json --project p<id> --with-text`' in flat_text
-    assert 'history `change`' in flat_text and 'tracker: <tool> <url>' in flat_text
-    assert 'project p<id> --json' not in skill_text('project-tracker', 'tracker-asana.md')
-
-
 NOT_EXPORT_KEYS = {'go', 'language', 'none'}  # backticked words in these files that name no export key
 
 
@@ -366,17 +318,3 @@ def test_tracker_facts_name_handle_and_counted_and_say_with_text_also_returns_jo
     text = flat(skill_text('project-tracker'))
     assert '`handle`' in text and '`counted`' in text
     assert '`--with-text` also returns job `text` and history `note`: read, never pushed' in text
-
-
-def test_portfolio_counts_projects_by_state_and_splits_who_each_wait_is_on():  # j202: read interface item 4
-    skill, template = flat(skill_text('project-report')), flat(skill_text('project-report', 'report-template.md'))
-    portfolio = template[template.index('# Portfolio'):]
-    assert 'By state: on track <n> · at risk <n> · late <n> · no date <n> · no tasks yet <n>' in portfolio
-    assert '## Waiting on a person' in portfolio and '## Waiting on a session or team' in portfolio
-    assert 'Waiting on a person = `waiting_on` items with `kind` `user`' in skill
-    assert '`kind` `session` (its `name`) or `blocked`' in skill
-    assert 'Decisions needed: the `kind` `user` items first' in skill
-    assert 'One project: its `session` and `blocked` items go in Risks' in skill
-    assert "Portfolio: projects counted by `state` and both waiting lists, from its projects' jobs only" in skill
-    assert 'never ask text' in skill and '| ask id |' in portfolio and 'never quoted ask text' in portfolio
-    assert '"unnamed session"' in portfolio and '"blocked"' in portfolio

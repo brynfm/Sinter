@@ -465,16 +465,13 @@ def jobless_transcripts(connection: sqlite3.Connection, project_key: str | None 
                               (JOB_VERSION, *values)).fetchone()[0]
 
 
-def job_rows(connection: sqlite3.Connection, project_key: str | None = None) -> list[dict]:
-    """Every transcript's calls summed per (project_key, job), sorted so (spec items 3-4); job '' = none. An agent
-    transcript counts whole for its resolved job: its brief's, else the job current at the Agent call that started it
-    in its parent; when that parent is an agent itself (nested), that agent's resolved job. Each dict: project_key,
-    job, JOB_COUNTS, input_equivalent, tools {category: tokens}, rereads (Read calls of a range already read in the
-    same transcript and segment), agents (agent transcripts resolved to it), spans [[path, first_at, last_at], ...]
-    (its session transcripts' first and last call, epoch seconds, by path)."""
+def agent_jobs(connection: sqlite3.Connection, project_key: str | None = None) -> dict[str, tuple[str, str]]:
+    """Each agent transcript's (project_key, resolved job), by path; job '' = none. Resolved: its brief's, else the job
+    current at the Agent call that started it in its parent; when that parent is an agent itself (nested), that
+    agent's resolved job. A store below JOBS_LAYOUT: none."""
     scope, values = ('', ()) if project_key is None else (' WHERE project_key = ?', (project_key,))
     if connection.execute('PRAGMA user_version').fetchone()[0] < JOBS_LAYOUT:
-        return []  # a store not scanned since an older layout: no job tables yet
+        return {}
     links = {path: (key, tool_use_id, brief_job, parent) for path, key, tool_use_id, brief_job, parent in
              connection.execute(f'SELECT path, project_key, tool_use_id, brief_job, parent_path FROM agent_links{scope}',
                                 values)}
@@ -499,6 +496,19 @@ def job_rows(connection: sqlite3.Connection, project_key: str | None = None) -> 
             resolved[path] = job
         return resolved[path]
 
+    return {path: (key, job_of(path)) for path, (key, *_) in links.items()}
+
+
+def job_rows(connection: sqlite3.Connection, project_key: str | None = None) -> list[dict]:
+    """Every transcript's calls summed per (project_key, job), sorted so (spec items 3-4); job '' = none. An agent
+    transcript counts whole for its resolved job (agent_jobs). Each dict: project_key, job, JOB_COUNTS,
+    input_equivalent, tools {category: tokens}, rereads (Read calls of a range already read in the same transcript and
+    segment), agents (agent transcripts resolved to it), spans [[path, first_at, last_at], ...] (its session
+    transcripts' first and last call, epoch seconds, by path)."""
+    scope, values = ('', ()) if project_key is None else (' WHERE project_key = ?', (project_key,))
+    if connection.execute('PRAGMA user_version').fetchone()[0] < JOBS_LAYOUT:
+        return []  # a store not scanned since an older layout: no job tables yet
+    agents = agent_jobs(connection, project_key)
     rows: dict[tuple[str, str], dict] = {}
 
     def row_of(key: str, job: str) -> dict:
@@ -506,7 +516,7 @@ def job_rows(connection: sqlite3.Connection, project_key: str | None = None) -> 
                                             'tools': {}, 'rereads': 0, 'agents': 0, 'spans': {}})
 
     def owner(path: str, job: str) -> str:
-        return job_of(path) if path in links else job
+        return agents[path][1] if path in agents else job
 
     for path, key, job, *counts, first_at, last_at in connection.execute(
             f'SELECT path, project_key, job, {", ".join(JOB_COUNTS)}, first_at, last_at FROM job_tokens{scope}',
@@ -514,7 +524,7 @@ def job_rows(connection: sqlite3.Connection, project_key: str | None = None) -> 
         row = row_of(key, owner(path, job))
         for name, value in zip(JOB_COUNTS, counts):
             row[name] += value
-        if path not in links and first_at is not None and last_at is not None:
+        if path not in agents and first_at is not None and last_at is not None:
             span = row['spans'].setdefault(path, [path, first_at, last_at])
             span[1], span[2] = min(span[1], first_at), max(span[2], last_at)
     for path, key, job, category, tokens in connection.execute(
@@ -528,8 +538,8 @@ def job_rows(connection: sqlite3.Connection, project_key: str | None = None) -> 
         ranges[read] = ranges.get(read, 0) + count
     for (key, job, *_), count in ranges.items():
         row_of(key, job)['rereads'] += max(0, count - 1)
-    for path, (key, _, _, _) in links.items():
-        row_of(key, job_of(path))['agents'] += 1
+    for key, job in agents.values():
+        row_of(key, job)['agents'] += 1
     result = []
     for _, row in sorted(rows.items()):
         row['spans'] = [row['spans'][path] for path in sorted(row['spans'])]

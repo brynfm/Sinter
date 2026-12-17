@@ -208,15 +208,6 @@ def valid_billing(value: object) -> bool:
     return type(value) is str and value in ('key', 'plan')
 
 
-def billing_applies(stored: object, billing: str) -> bool:
-    """D7: a legacy trust without billing covers key use only. Unknown values never establish trust."""
-    if not valid_billing(billing):
-        return False
-    if stored is None:
-        return billing == 'key'
-    return type(stored) is str and stored == billing
-
-
 class StoreView(Protocol):
     trusted: bool
     reason: StoreReason | None  # None iff trusted

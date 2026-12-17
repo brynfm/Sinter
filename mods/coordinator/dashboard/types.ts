@@ -19,6 +19,9 @@ type BoardJob = import('../hooks/board').BoardJob
 type BoardStuck = import('../hooks/board').BoardStuck
 type BoardProject = import('../hooks/board').BoardProject
 type BoardDay = import('../hooks/board').BoardDay
+type RoleLine = import('../hooks/board').RoleLine
+type RoleHolder = import('../hooks/board').RoleHolder
+type RoleMember = import('../hooks/board').RoleMember
 type BoardBudget = import('../hooks/board').BoardBudget
 type BoardAccount = import('../hooks/board').BoardAccount
 type FableGuard = import('../hooks/board').BoardFableGuard
@@ -45,7 +48,7 @@ type JobRef = { handle: string; stage: string }
 // A question for you, or a command a session asks you to run (`session`, `run` and `ask` set).
 type Need = { id: string | null; session?: string; term: string | null; name: string; space: string | null; question: string; run?: string
   ask?: AskRef; askId?: number; age: number | null; job: JobRef | null; now?: boolean; waiting?: boolean; raised?: string
-  stuck?: string; closed?: string // closed: an open-me closed session's id (j161), its Reopen's target
+  closed?: string // closed: an open-me closed session's id (j161), its Reopen's target
   closedTerminal?: boolean // that session is route D's (board terminalTab): Reopen opens its launch terminal
   later?: boolean; sameAs?: string } // j171: the ask's own marks, as sessions.py writes them
 // A closed session's column (j161): dimmed after the running ones; `text` what the readout says of it.

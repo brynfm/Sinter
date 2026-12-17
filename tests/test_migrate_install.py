@@ -24,6 +24,7 @@ from test_migrate_plugins import FakeClaude, _checkout
 from test_rename_after import MAP, rename
 from sinterlib import antigravity, config, doctor, extensions, migrate, migrate_plan, migrate_plugins, migrate_quiet
 from sinterlib import apply as applying
+from sinterlib import harness as harnessing
 from sinterlib import migrate_end, migrate_install, migrate_rollback, migrate_store, migrate_view, old_install, packs
 from sinterlib import plan as planning
 from sinterlib import rollback as rolling
@@ -47,11 +48,12 @@ OLD_NOTICE_ID = f'{OLD_STATE}/notice/notice.py'  # old_home's notice copy, as an
 INSTALLER_ROWS = [row for row in MAP.state_sites if row[2].startswith('installer')]
 WRITERS = [  # MAP installer row (its module, a word of its pattern) -> commands writing there; a new row fails until named
     (applying, 'backup', [['install', '--apply'], ['adopt', 'rules/one.md']]),
-    (config, 'installed.json', [['install', '--machine', 'home', '--apply']]),
+    (harnessing, 'installed.json', [['install', '--machine', 'home', '--apply']]),  # the record paths moved here (T1)
     (config, 'ctx.data', [['install', '--apply'], ['keep-local', KEPT]]),
     (rule_assembly, 'OWN_RULES_FILE', [['install', '--apply'], ['adopt', 'rules/one.md']]),
     (config, 'machine.json', [['install', '--machine-file', MACHINE_FILE, '--apply']]),
     (config, 'plugins', [['install', '--harness', config.ANTIGRAVITY, '--apply']]),
+    (harnessing, 'plugins', [['install', '--harness', config.ANTIGRAVITY, '--apply']]),
     (doctor, 'machine.json', [['install', '--machine-file', MACHINE_FILE, '--apply']]),  # doctor reads install's copy
     (packs, 'packs-checked', [['packs']]),
     (planning, 'installed.json', [['install', '--machine', 'home'], ['keep-local', KEPT]]),
@@ -790,7 +792,7 @@ def _migrated(root: Path):
     built, checkout = _view_home(root)
     with contextlib.redirect_stdout(io.StringIO()):
         assert migrate.migrate_apply(built.env, checkout, NOW, STAMP, None) == 0
-    assert sorted(_pending(built)) == sorted(config.HARNESSES)
+    assert sorted(_pending(built)) == sorted(config.SWEPT_HARNESSES)
     return built, checkout
 
 
@@ -883,7 +885,7 @@ def test_end_rewrite_failure_keeps_pending(tmp_path, plan_seams, monkeypatch, ho
         end_file.unlink()
     code, out = _install(built, checkout)
     assert code == 1 and out.splitlines()[-1] == statusing.CHECK_FAIL, out
-    assert sorted(_pending(built)) == sorted(config.HARNESSES)
+    assert sorted(_pending(built)) == sorted(config.SWEPT_HARNESSES)
     if how == 'missing':
         assert f'run `migrate --rollback {STAMP}`' in out and 'run the same install again' not in out, out
         assert not end_file.exists()
@@ -914,7 +916,7 @@ def test_install_failure_keeps_pending_and_end(tmp_path, plan_seams, monkeypatch
     assert code == 1 and statusing.CHECK_FAIL in out, out
     if how == 'verify':
         assert f'{OLD_STATE}-notes.md' in out, out
-    assert sorted(_pending(built)) == sorted(config.HARNESSES) and end_file.read_bytes() == end_before
+    assert sorted(_pending(built)) == sorted(config.SWEPT_HARNESSES) and end_file.read_bytes() == end_before
 
 
 def test_install_clears_pending_and_cleans(tmp_path, plan_seams):
@@ -1070,7 +1072,7 @@ def test_install_killed_at_each_point_then_rollback_restores(tmp_path, plan_seam
     assert (seen[-1:] == [record]) == (point == 'before-done-mark'), seen  # the record written, then killed
     end = migrate_store.read_end(_stamp_dir(built))
     assert (end.install_commit is not None) == (point == 'before-flag-cleared'), point
-    assert sorted(_pending(built)) == sorted(config.HARNESSES)
+    assert sorted(_pending(built)) == sorted(config.SWEPT_HARNESSES)
     code, out = _rollback(built, checkout)
     assert code == 0, out
     _assert_restored(built, tree, predicted, states, new_folders)
@@ -1085,7 +1087,7 @@ def test_install_check_fail_abort_restores(tmp_path, plan_seams, monkeypatch):
     code, out = _install(built, checkout)
     assert code == 1 and statusing.CHECK_FAIL in out, out
     assert (applying.backup_folders(built.claude)[-1] / applying.INSTALL_DONE_MARK).is_file()  # it wrote all
-    assert sorted(_pending(built)) == sorted(config.HARNESSES)
+    assert sorted(_pending(built)) == sorted(config.SWEPT_HARNESSES)
     code, out = _rollback(built, checkout)
     assert code == 0, out
     _assert_restored(built, tree, predicted, states, new_folders)

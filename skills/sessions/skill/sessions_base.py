@@ -188,11 +188,12 @@ WARM_MINUTES = 55
 CHEAP_CONTEXT = 50_000
 STALE_MINUTES = 30  # a status line this old, with work after it, may be out of date (board truth §4)
 STALE_GAP_MINUTES = 5  # work this long past the line: a line left at a task's start, not one written on stopping
-# Stuck work (j42 T3, from OpenRig): unclaimed this long -> flagged on the board; STUCK_NEEDS_YOU_TIMES as long -> Needs you.
+# Stuck work (j42 T3, from OpenRig): unclaimed this long -> flagged on the board; STUCK_OVERDUE_TIMES as long ->
+# overdue: the coordinator's to take back or drop, never a Needs you item (j649).
 CLEARED_STUCK_HOURS = 4  # a grant with clearance left: no named job current or moved, no start, no turn
 HANDOVER_STUCK_HOURS = 24  # an open handover job, not current, no stage move
 WAIT_STUCK_HOURS = 4  # an open `wait --on`, no answer
-STUCK_NEEDS_YOU_TIMES = 2
+STUCK_OVERDUE_TIMES = 2
 STUCK_ON_WORDS = ('user', 'blocked')  # `status --on`, besides a session's name (board truth §3)
 STOP = 3  # go's exit when the session must not start the task
 BOARD_LINE_MAX = 120

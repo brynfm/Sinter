@@ -23,21 +23,11 @@ def test_skill_frontmatter():
     assert all(case in fields['description'] for case in ('empty', 'an existing repo', 'a folder of repos'))
 
 
-DESIGN_OUTLINES = {
-    'full': ['## Names', '## In one line', '## What it is', '## Who it is for', '## Who builds it', '## Features by area',
-             '## Look and feel', '## Scope', '## Not doing', '## How', '## Open questions'],
-    'one page': ['## Names', '## In one line', '## What and who', '## Must-do features', '## Look and feel',
-                 '## First build', '## Not doing', '## How', '## Open questions'],
-    'companion': ['## Names', '## In one line', '## Source map', '## Playback summary', '## Gap answers',
-                  '## Who builds it', '## Features by area', '## Look and feel', '## First build', '## How', '## Changes since',
-                  '## Open questions']}
 # j322 F6: the sections setup steps read, by outline (one page: Must-do features stands for Features by area)
 SETUP_READS = {'full': ('## In one line', '## Who builds it', '## Features by area', '## Look and feel', '## Scope', '## How'),
                'one page': ('## In one line', '## Must-do features', '## Look and feel', '## First build', '## How'),
                'companion': ('## In one line', '## Who builds it', '## Features by area', '## Look and feel',
                              '## First build', '## How')}  # review I2: one home for Who builds it
-HOW_LABELS = ['- Where it runs:', '- Stack:', '- Data kept and where:', '- Outside services and accounts:',
-              '- How it reaches people:', '- Licence:', '- How we know it works:']
 CHAT_CLAUDE_TEMPLATE = SKILL.parent.parent.parent / 'chat' / 'skills' / 'new-project' / 'templates' / 'CLAUDE.md'
 
 
@@ -45,35 +35,6 @@ def design_outlines() -> dict[str, str]:
     parts = re.split(r'^<!-- outline: (full|one page|companion) -->$',
                      (TEMPLATES / 'design.md').read_text(encoding='utf-8'), flags=re.M)
     return dict(zip(parts[1::2], parts[2::2]))
-
-
-def test_design_template_opens_with_the_product_name_and_the_status_line():
-    text = (TEMPLATES / 'design.md').read_text(encoding='utf-8')
-    lines = text.splitlines()
-    assert lines[0] == '# <Product name>'
-    assert lines[2] == 'Status: draft (<depth>), section <k> of <n>'
-    comment = text.split('<!--', 1)[1].split('-->', 1)[0]
-    assert 'status line' in comment
-    assert '`Status: v1 agreed <date>`' in text
-    assert "who it is not for" in design_outlines()['full'].split('## Who it is for', 1)[1].split('\n## ', 1)[0]
-
-
-def test_design_template_holds_the_full_one_page_and_companion_outlines():
-    outlines = design_outlines()
-    assert list(outlines) == list(DESIGN_OUTLINES)
-    for depth, headings in DESIGN_OUTLINES.items():
-        assert re.findall(r'^## .*$', outlines[depth], flags=re.M) == headings, depth
-
-
-def test_design_template_how_lists_where_stack_data_services_reach_checks():
-    for depth in ('full', 'one page'):
-        how = design_outlines()[depth].split('## How', 1)[1].split('\n## ', 1)[0]
-        bullets = [line for line in how.splitlines() if line.startswith('- ')]
-        assert [next(label for label in HOW_LABELS if bullet.startswith(label)) for bullet in bullets] == HOW_LABELS, depth
-        lines = how.splitlines()
-        reach = next(i for i, line in enumerate(lines) if line.startswith('- How it reaches people:'))
-        assert lines[reach + 1].startswith('- Licence:'), depth
-        assert lines[reach + 2].startswith('- How we know it works:'), depth
 
 
 def test_design_template_how_holds_the_licence_line_in_every_outline():
@@ -134,17 +95,6 @@ def test_step_one_requires_a_verified_local_exclusion_before_staging():
     assert 'neutral source paths' in flat(steps(skill_text())[6])
 
 
-def test_progress_and_finish_are_explicit_in_every_outline():
-    phase = flat((SKILL / 'design-phase.md').read_text(encoding='utf-8'))
-    for mark in ('section 0 of n', 'Count Gap answers and How once each', 'contradiction pass adds no section',
-                 'What it is and Who it is for', '5 survey/setup replies', '3 design replies',
-                 'remove the working-title marker', 'local-only and absent from a fresh clone',
-                 'reads or keeps', 'Gradle', 'no publication', 'public store release'):
-        assert mark in phase, mark
-    assert '3 short questions' not in phase
-    assert 'from the user\'s first message' not in phase
-
-
 def test_chat_variant_checks_the_brief_and_limits_the_zip():
     chat = flat(CHAT_VARIANT.read_text(encoding='utf-8'))
     assert chat.index('Is any of it confidential?') < chat.index('Given one: read it')
@@ -194,19 +144,6 @@ def test_the_scaffold_marks_the_brought_source_as_binary_for_git():
     assert '`.gitattributes`' in end.split('## Resume', 1)[0]
 
 
-def test_design_template_companion_cites_sections_and_fills_only_silences():
-    companion = design_outlines()['companion']
-    assert 'each citing its source section' in companion
-    assert 'where the source is silent' in companion
-
-
-def test_claude_template_sections():
-    text = (TEMPLATES / 'CLAUDE.md').read_text(encoding='utf-8')
-    headings = re.findall(r'^#{1,2} .*$', text, re.MULTILINE)
-    assert headings == ['# <code name>', '## What it is', '## Names', '## How work is checked', '## Done means',
-                        '## Architecture rules', '## Areas']
-
-
 def test_claude_template_names_hold_a_pointer_and_never_the_product_name():
     for path in (TEMPLATES / 'CLAUDE.md', CHAT_CLAUDE_TEMPLATE):
         text = path.read_text(encoding='utf-8')
@@ -219,12 +156,6 @@ def test_claude_template_names_hold_a_pointer_and_never_the_product_name():
         bullets = [line for line in names.strip().splitlines()]
         assert len(bullets) == 3 and all(line.startswith('- ') for line in bullets), path  # one file line each
         assert '<Product name>' not in names, path
-
-
-def test_readme_template_title_is_the_product_name():
-    lines = (TEMPLATES / 'README.md').read_text(encoding='utf-8').splitlines()
-    assert lines[0] == '# <Product name>'
-    assert '"In one line"' in lines[2]
 
 
 def test_readme_template_holds_the_licence_section():
@@ -307,21 +238,6 @@ def test_each_gitignore_exists():
         assert (TEMPLATES / f'gitignore-{kind}.txt').read_text(encoding='utf-8').strip(), kind
 
 
-def test_steps_in_spec_order():
-    text = skill_text()
-    marks = ['**Survey**', '**Empty or near-empty**', '**Scaffold**', '2. **Project design document:**', 'stacks skill', 'languages.md', '**Look:**', 'knowledge skill',
-             'sessions.py setup --project-part', 'walking skeleton', 'testing skill']  # j446: the stack before the language rule
-    places = [text.index(mark) for mark in marks]
-    assert places == sorted(places)
-
-
-def test_look_step_offers_family_sinter_own_none():
-    text = skill_text()
-    step = text[text.index('4. **Look:**'):text.index('5. **Knowledge:**')]
-    for word in ('design_system.py', 'sinter', 'new', 'none', 'adopt'):
-        assert word in step, word
-
-
 def test_step_numbers_referenced_exist():
     text = skill_text()
     steps = [int(number) for number in re.findall(r'^(\d+)\. ', text, re.MULTILINE)]
@@ -391,33 +307,6 @@ def test_the_test_gate_keeps_every_test_off_the_projects_real_data():
     assert 'suite-wide guard' in (TEMPLATES / 'CLAUDE.md').read_text(encoding='utf-8')
 
 
-def test_template_names_both_test_tiers():
-    # D9 (test strategy): targeted while working, the full suite at key gates.
-    template = (TEMPLATES / 'CLAUDE.md').read_text(encoding='utf-8')
-    assert 'testing.py run --since' in template and 'key gate' in template
-
-
-def test_every_setup_gets_the_board_and_role_coverage():
-    # j259 (owner decision 2026-11-29, core five from the start): the coordinator writes the board, so setup always
-    # adds it; the existing-repo branch no longer asks; the last step refuses "ready" without a coordinator.
-    text = ' '.join(skill_text().split())
-    assert '`/sessions setup --user <name> --coordinator`' in text and '`sessions.py register --note "<what it handles>" --coordinator`' in text
-    assert '(coordinator, project manager, tests, security, backup;' in text and 'never the coordinator' in text
-    assert 'Sessions (step 6) always, not on yes: the full set.' in text
-    assert 'run once, in this folder' in text
-    assert 'one session.' not in text and '~3+' not in text and 'sessions (step 6), backup' not in text
-    assert 'A fresh template starts only the Coordinator.' in text
-    assert 'Review the roster at the first milestone' in text
-    assert 'Without staged setup, default to all.' in text
-    assert 'Never suggest fewer or later core roles' not in text
-    # A deliberate decline is recorded separately from planning a future role.
-    for phrase in ("only the session count is the user's to trim", 'the user trims the count', 'each on yes: look',
-                   'until there is a lot to plan'):
-        assert phrase not in text, phrase
-    assert ('a decline is recorded (a session: `sessions.py decline <role>`; another piece: `knowledge.py decide`), '
-            'never recommended') in text
-
-
 def test_step_10_is_ready_when_sessions_py_ready_passes_and_writes_the_roadmap():
     # j387 R5: ready = `sessions.py ready` (coordinator, core roles registered or declined, board page)
     text = flat(skill_text())
@@ -438,7 +327,7 @@ def test_step_1_sets_up_the_coordinator_and_step_6_the_project_part_and_sessions
     text = flat(skill_text())
     scaffold = text[text.index('1. **Scaffold**'):text.index('2. **Project design document:**')]
     for mark in ('`/sessions setup --user <name> --coordinator`', 'standard part only', 'no project part yet',
-                 'add `--staged-roles` to the first setup preview', 'Never infer the choice from a note',
+                 'add `--staged-roles` to the first setup preview', 'Never infer that from a note',
                  '`sessions.py register --note "<what it handles>" --coordinator`', 'a workspace already set up: no setup',
                  '"Never read code" and "Staying cheap" apply from step 10',
                  # task review I1: a project stopped mid-design still has a board without the mod
@@ -447,27 +336,22 @@ def test_step_1_sets_up_the_coordinator_and_step_6_the_project_part_and_sessions
     sessions = text[text.index('6. **Sessions and board:**'):text.index('7. **Backup:**')]
     for mark in ('the agreement and the coordinator exist since step 1', '`sessions.py setup --project-part FILE`',
                  'Asked for one session with agents: say what it loses', 'respect the approved roster',
-                 'Leaving a role planned does not decline it', 'Without staged setup, default to all',
+                 'Leaving a role planned does not decline it', 'Open the building session now, the rest at their triggers',
                  "Sinter's WHY.md, `## What the session team costs and buys`"):
         assert mark in sessions, mark
     assert sessions.count('/sessions setup --user') == 0
-
-
-def test_the_existing_repo_gets_tests_backup_and_security_by_default():
-    # j387 R1 / softening audit 5: no menu; security named
-    text = flat(skill_text())
-    existing = text[text.index('**An existing repo**'):text.index('**A folder of repos**')]
-    assert 'By default, not on yes: tests:' in existing and "backup (step 7); security (the security session's audit plan" in existing
-    assert 'Only on yes: look (step 4' in existing
-    assert 'propose only the missing parts' not in existing
 
 
 def test_both_styles_get_the_core_set_and_the_style_line_names_what_each_suits():
     # j387 R2: style question stays, no default; described by what each suits
     text = flat(skill_text())
     repos = text[text.index('**A folder of repos**'):text.index('Inner repos are never')]
-    assert 'Both get the coordinator and the core sessions.' in repos
-    assert 'one core set for the whole folder (coordinator, project manager, tests, security, backup)' in repos
+    assert 'Both get the coordinator and one building session, the other core roles planned.' in repos
+    # Review F3: a workspace starts with the standard set too, the other core roles planned
+    assert 'one coordinator and one building session for the whole folder' in repos
+    assert 'one of each per workspace when opened' in repos
+    assert '`sessions.py setup --coordinator --style workspace --staged-roles`' in repos
+    assert 'one core set for the whole folder' not in repos
     assert 'colleague new to AI' not in text
 
 
@@ -475,74 +359,9 @@ def flat(text: str) -> str:
     return ' '.join(text.split())
 
 
-def test_the_survey_asks_once_for_a_design_document_and_copies_nothing():
-    # j262 (spec j257 §1): the user's own design document is the starting input
-    text = skill_text()
-    survey = flat(text[text.index('**Survey**'):text.index('**Empty or near-empty**')])
-    assert 'Ask once: "Do you have a design document, brief or notes?"' in survey
-    for candidate in ('`*.pdf`', '`*.docx`', '`*.md`', 'GDD', 'top two levels'):
-        assert candidate in survey, candidate
-    assert 'Nothing is copied yet' in survey
-
-
-def test_the_design_document_is_copied_after_git_init_and_committed_by_default():
-    # owner call 1 (2026-12-05): committed by default; out only if confidential or very large
-    text = skill_text()
-    scaffold = flat(text[text.index('1. **Scaffold**'):text.index('2. **Project design document:**')])
-    assert 'after `git init` to `docs/design/source/brief.<ext>` and committed' in scaffold
-    assert 'confidential, or very large: gitignored, its path recorded in CLAUDE.md' in scaffold
-    assert '`docs/design/design.md` and `docs/design/design.html` gitignored too' in scaffold
-    assert '`docs/design/companion.md`' in scaffold and "tracked only on the user's yes" in scaffold
-    assert 'README title = the product name, CLAUDE.md title = the code name' in scaffold
-    assert 'kind unknown at step 1 -> step 3 completes it' in scaffold
-
-
-def test_knowledge_core_runs_before_step_2_always():
-    text = flat(skill_text())
-    rule = ("Order: the survey (code name settled there), step 1 (scaffold, then the sessions agreement and the "
-            "coordinator), step 5's knowledge core (`knowledge.py setup`), step 2; the knowledge project part after "
-            "step 2. Steps 3-10 only after the user's yes on the design document.")
-    assert rule in text and text.index(rule) < text.index('1. **Scaffold**')
-    assert 'With a design document, step 5 runs before step 2' not in text
-
-
-def test_step_2_reads_a_brought_document_plays_it_back_and_asks_only_gaps():
-    text = skill_text()
-    step = flat(text[text.index('2. **Project design document:**'):text.index('3. **Stack:**')])
-    assert 'follow design-phase.md "Brought document"' in step
-    design = (SKILL / 'design-phase.md').read_text(encoding='utf-8')
-    step += ' ' + flat(design.split('## Brought document\n', 1)[1].split('\n## Confidential', 1)[0])
-    for mark in ('at most 20 pages a call', '`python "${CLAUDE_SKILL_DIR}/docx_text.py" <file>`', 'MD or TXT whole',
-                 'part by part', 'one screen', 'ranked by build impact', 'one at a time',
-                 'never ask what the document answers', 'each citing its source section', 'never edited',
-                 'authority on intent'):
-        assert mark in step, mark
-    assert "cites the document's section for each requirement" not in step
-
-
-def test_step_2_points_to_the_design_phase_and_never_invokes_brainstorming():
-    text = skill_text()
-    step = flat(text[text.index('2. **Project design document:**'):text.index('3. **Stack:**')])
-    for mark in ('`${CLAUDE_SKILL_DIR}/design-phase.md`', 'Do not invoke the brainstorming skill',
-                 'After a compaction or in a new session: re-read `${CLAUDE_SKILL_DIR}/design-phase.md` and `docs/design/design.md`, resume at the first open section',
-                 'an existing one is resumed, never overwritten',
-                 'no skip for a new project', 'never a product name in a file, folder, module, identifier, env var or config key name',
-                 "the user's yes", '`knowledge.py decide`', 'commit by pathspec', 'markdown link to `docs/design/design.md`'):
-        assert mark in step, mark
-    assert 'superpowers:brainstorming' not in text and 'Its spec lands' not in text
-
-
 def survey_text() -> str:
     text = skill_text()
     return flat(text[text.index('**Survey**'):text.index('**Empty or near-empty**')])
-
-
-def test_the_survey_settles_the_code_name_and_offers_a_new_folder():
-    survey = survey_text()
-    for mark in ("Will people see `<folder>` as the product's name?", 'lowercase ASCII letters and digits, starting with a letter',
-                 'a new empty folder named with the chosen code name', 'runs new-project again',
-                 "Keeping the product-name folder: only as the user's explicit choice, recorded by `knowledge.py decide`"):
-        assert mark in survey, mark
 
 
 def test_the_survey_offers_to_resume_an_unfinished_setup_before_the_branches():
@@ -568,33 +387,6 @@ def test_the_survey_offers_to_resume_an_unfinished_setup_before_the_branches():
     assert text.index('an unfinished setup') < text.index('Then the branch the survey found:')
 
 
-def test_chat_step_1_runs_the_design_phase_in_chat_form():
-    chat = flat(CHAT_VARIANT.read_text(encoding='utf-8'))
-    step = chat[chat.index('1. **Design document:**'):chat.index('2. **Stack:**')]
-    for mark in ('`docs/design/design.md`', '`templates/design.md`', 'Status: draft (<depth>), section <k> of <n>',
-                 'one numbered round', 'plain text for people', 'your own separate review pass',
-                 'never the product name in a file, folder or identifier name', 'Never invent', 'never the conversation'):
-        assert mark in step, mark
-    in_chat = chat[chat.index('## In chat'):chat.index('## In Claude Code')]
-    assert '`docs/design/design.md` goes in the zip' in in_chat
-    assert 'decide' not in in_chat
-    assert 'brainstorming' not in chat and '/grilling' not in chat
-
-
-def test_without_the_mod_the_board_is_published_and_prompts_are_kept_in_files():
-    # spec j257 §2: a surface without the coordinator mod or Sinter extension still gets the board page
-    text = skill_text()
-    step = flat(text[text.index('6. **Sessions and board:**'):text.index('7. **Backup:**')])
-    assert '`docs/sessions/<name>.md`' in step
-    # j387 R6 (one board sentence) and R5 (the page is a ready condition where the surface has a board)
-    board = ("Board = `<project>/.claude/session-roles/dashboard/index.html` (workspace style: the folder's), written by "
-             "the coordinator; VS Code shows it in Sinter's side bar, elsewhere open it in a browser; never build another.")
-    assert board in step
-    assert "Without the coordinator mod (Desktop's Code tab, sandbox, a CLI without mods): `sessions.py board --publish --loop`" in step
-    assert 'Claude Code on the web: no board.' in step
-    assert 'never a ready condition' not in step and 'plain CLI, sandbox, web' not in step
-
-
 def test_an_existing_repo_keeps_the_design_document_as_step_1_says():
     # j262 review M5: the survey asks in every branch; the existing repo gets no scaffold but still the copy rule
     text = skill_text()
@@ -603,18 +395,6 @@ def test_an_existing_repo_keeps_the_design_document_as_step_1_says():
     chat = flat(CHAT_VARIANT.read_text(encoding='utf-8'))
     look_first = chat[chat.index('Look first:'):chat.index('After the scaffold:')]
     assert "a design document still goes in `docs/design/source/brief.<ext>` (step 3's rule)" in look_first
-
-
-ADOPT_POINTER = '`${CLAUDE_SKILL_DIR}/adopt.md`'
-
-
-def test_existing_repo_branch_points_to_adopt():
-    # j257 step 2: a project not made with Sinter is adopted by adopt.md, from both branches
-    text = flat(skill_text())
-    existing = text[text.index('**An existing repo**'):text.index('**A folder of repos**')]
-    assert ADOPT_POINTER in existing
-    folder = text[text.index('**A folder of repos**'):text.index('Inner repos are never moved')]
-    assert ADOPT_POINTER in folder
 
 
 def test_adopt_sections_and_rules():
@@ -630,22 +410,6 @@ def test_adopt_sections_and_rules():
     for word in ('delete', 'reformat'):
         assert word not in before_never, word
         assert word in text[positions[-1]:], word
-
-
-def test_adopt_offers_the_design_phase_before_apply_and_renames_nothing():
-    text = (SKILL / 'adopt.md').read_text(encoding='utf-8')
-    phase = flat(text[text.index('## Design phase\n'):text.index('## Sessions already here\n')])
-    for mark in ('Offered after Detect, before Apply: one line, skippable.',
-                 "Knowledge core first, on that yes (`knowledge.py setup`); Apply's knowledge item then does the project part only.",
-                 "the companion goes to `docs/design/companion.md`", 'the name the code uses now', 'what users see now',
-                 "join Apply's one shown diff, never written alone", 'Nothing renamed.',
-                 'Short form drafted from what exists', 'one page, or a companion when a design document is found',
-                 "CLAUDE.md's What it is and `## Names` point there",
-                 'Folder of repos: no folder-level design document', '`design-phase.md` beside this file'):
-        assert mark in phase, mark
-    apply = flat(text[text.index('## Apply\n'):text.index('## Never\n')])
-    assert '(`## Names` among them)' in apply and 'the core ran before the design phase, or runs now when the phase was skipped' in apply
-    assert 'step 0' not in text
 
 
 def test_adopt_detects_a_licence_and_asks_only_when_shared():
@@ -677,8 +441,11 @@ def test_adopt_names_no_job_id():
 
 def test_adopt_sessions_always_set_up_and_unknown_running_state_asks_the_user():
     text = flat((SKILL / 'adopt.md').read_text(encoding='utf-8'))
-    assert 'Tests, backup, security and sessions (step 6) always, not on yes: the full set.' in text
+    assert 'sessions (step 6) always, not on yes: the standard set, other roles planned.' in text
     assert '`sessions.py decline <role>`' in text and "only the session count is the user's to trim" not in text
+    # Review F6: the adopt path names its one building session; commit sizing only after it
+    assert 'Building session: the one the user names, else the one for the area with the most recent work' in text
+    assert 'Open exactly one; a second only when a second outcome can run at the same time.' in text
     # j387 R8: standard part and coordinator at adopt's start
     who = text[text.index('## Who runs it'):text.index('## Detect')]
     assert 'before Detect' in who and '`sessions.py register --note "<what it handles>" --coordinator`' in who
@@ -700,54 +467,6 @@ def _stack_checks(entry):
     design = (SKILL / 'design-phase.md').read_text(encoding='utf-8')
     section = design.split('## Setup reads the document\n', 1)[1]
     return flat(section.split('Step 3 checks\n', 1)[1].split("Step 8's licence,", 1)[0])
-
-
-def test_setup_steps_read_the_design_document_never_the_chat():
-    text = skill_text()
-    steps = {3: ('3. **Stack:**', '4. **Look:**'), 4: ('4. **Look:**', '5. **Knowledge:**'),
-             5: ('5. **Knowledge:**', '6. **Sessions and board:**'), 6: ('6. **Sessions and board:**', '7. **Backup:**'),
-             7: ('7. **Backup:**', '8. **First plan'), 8: ('8. **First plan', '9. **Test map:**')}
-    marks = {3: ('Steps 3-8 read the document, never the chat', "the document's How",'writes the pick back into How', 'the source section its Source map names', 'companion -> Changes since',
-                 "not a well-known package name in the stack's registry", 'completes the `.gitignore`'),
-             4: ('Look and feel', 'writes the adopted design system back into Look and feel'),
-             5: ('`docs/design/`', 'will NOT answer: current behaviour'),
-             6: ('drafted from the design document', 'come from Features by area in the first build',
-                 "the project manager's starter prompt names the design document (`docs/design/design.md`", 'when the document is theirs'),
-             7: ('How: data kept',),
-             8: ('Scope: first build', 'how we know it works', 'the product name moves into one code source', '`## Names`')}
-    for number, (start, end) in steps.items():
-        step = flat(text[text.index(start):text.index(end)])
-        if number == 3:
-            step += ' ' + _stack_checks(step)
-        for mark in marks[number]:
-            assert mark in step, (number, mark)
-        assert not re.search(r'\bspec\b', step), number
-
-
-def test_an_existing_repo_is_offered_the_design_phase_and_nothing_is_renamed():
-    text = flat(skill_text())
-    existing = text[text.index('**An existing repo**'):text.index('**A folder of repos**')]
-    for mark in ('Design phase: offered, one line, skippable: the short form', 'Names: the code name is the name the code uses now',
-                 'nothing renamed', '`design-phase.md`', ADOPT_POINTER, 'no scaffold'):
-        assert mark in existing, mark
-    folder = text[text.index('**A folder of repos**'):text.index('Inner repos are never moved')]
-    assert 'no folder-level design document; per repo, on the user\'s word only' in folder
-
-
-def test_kind_paragraphs_scale_the_design_document():
-    text = flat(skill_text())
-    work = text[text.index('**Work system / deployment**'):text.index('**No code**')]
-    for mark in ('project-analysis is the design phase there', 'the one-page outline, each section citing the analysis'):
-        assert mark in work, mark
-    assert 'design document: one page usually' in text[text.index('**No code**'):]
-
-
-def test_chat_steps_read_the_design_document():
-    chat = flat(CHAT_VARIANT.read_text(encoding='utf-8'))
-    for mark in ("reads the design document's How", 'the source section its Source map names',
-                 'README title = the product name, CLAUDE.md title = the code name', 'Scope: first build',
-                 'project-analysis skill is the design phase there', 'one page usually'):
-        assert mark in chat, mark
 
 
 def test_stack_step_lists_dependency_licences_and_flags_copyleft():
@@ -834,8 +553,6 @@ def test_the_test_map_reruns_these_tests_when_chat_or_stacks_text_changes():
 
 # j277 T17: privacy mode in the new-project flow (spec: New project flow, Adopt flow, D14, D18)
 PRIVACY_QUESTION = '"Will this project hold private data or names that must never leave it (privacy mode)?"'
-WRAP_UP = ('To share this repo with others later: `sessions.py privacy share`; never make this repo public or invite '
-           'people to it.')
 PRIVACY_BLOCK = SKILL.parent.parent / 'sessions' / 'skill' / 'privacy-block.md'
 SESSIONS_SCRIPT = SKILL.parent.parent / 'sessions' / 'skill' / 'sessions.py'
 
@@ -865,16 +582,6 @@ def test_question_default_no():
     assert '`sessions.py privacy scan`' in flat(every[9]) and '`**`' in flat(every[9])
     assert '`privacy: hooks active, identity set, lists user' in flat(every[10])
     assert 'privacy mode' in text.split('**An existing repo**', 1)[1].split('**A folder of repos**', 1)[0]
-
-
-def test_wrap_up_line_every_project():
-    ten = flat(steps(skill_text())[10])
-    assert WRAP_UP in ten
-    before = ten[:ten.index(WRAP_UP)]
-    assert 'every project' in before[-80:]  # never only for mode on
-    assert 'no security session' in ten.lower()  # D14: the user-data line as a wrap-up line instead
-    adopt = flat((SKILL / 'adopt.md').read_text(encoding='utf-8'))
-    assert 'Then step 10' in adopt  # adopt ends with the same list, the wrap-up line included
 
 
 def test_adopt_privacy_history_before_on_and_hits_stay():

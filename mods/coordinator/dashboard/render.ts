@@ -152,6 +152,8 @@ const render = (fresh?: boolean): void => keepVisibleFocus(document, () => {
   keepFocus(document, () => byId('needs-rows'), () => renderNeeds(board, needs, arrived))
   keepFocus(document, () => byId('projects-rows'), () => renderProjects(board))
   keepFocus(document, () => byId('jobs-body'), () => renderJobs(board))
+  const rolesBox = document.getElementById('roles') // absent in a page from before j529
+  if (rolesBox) renderRoles(rolesBox, board)
   renderSessions(board, changed)
   renderSide(board)
   renderNotice(board)

@@ -93,6 +93,7 @@ def state_dir(env: Mapping[str, str], platform: str = sys.platform) -> Path:
 # -- models.json ------------------------------------------------------------------------------------
 
 PLAN_PROVIDERS: tuple[str, ...] = ('openai', 'openai-codex')  # j484 D1: providers whose terms allow a plan login
+PLAN_ONLY_PROVIDERS: tuple[str, ...] = ('openai-codex',)  # j484 D1: a plan login only; the one source (T2-M3)
 BILLINGS = ('key', 'plan')
 
 
@@ -184,11 +185,13 @@ def entry_from(data: object) -> ModelEntry:
     billing = data.get('billing', 'key')
     provider = model.split('/', 1)[0]
     if billing not in BILLINGS:
-        raise ValueError(f'{name}: billing {billing!r}: one of {", ".join(BILLINGS)}')
+        raise ValueError(f'{name}: billing {billing!r}: one of {", ".join(BILLINGS)}: set "billing" to key or plan')
     if billing == 'plan' and provider not in PLAN_PROVIDERS:
-        raise ValueError(f'{name}: billing plan: only for {", ".join(PLAN_PROVIDERS)}: --billing key')
-    if provider == 'openai-codex' and billing != 'plan':
-        raise ValueError(f'{name}: openai-codex signs in with a ChatGPT plan only: --billing plan')
+        raise ValueError(f'{name}: billing plan: only for {", ".join(PLAN_PROVIDERS)}: '
+                         '--billing key (or "billing": "key" in the file)')
+    if provider in PLAN_ONLY_PROVIDERS and billing != 'plan':
+        raise ValueError(f'{name}: {provider} signs in with a ChatGPT plan only: '
+                         '--billing plan (or "billing": "plan" in the file)')
     return ModelEntry(*fields, billing)
 
 

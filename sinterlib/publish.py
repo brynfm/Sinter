@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
@@ -22,6 +23,7 @@ GOOD_REF = 'refs/heads/good'
 LS_REMOTE_SECONDS = 60
 FETCH_SECONDS = 300
 PUSH_SECONDS = 600
+ROLE_CHECK_SECONDS = 60
 PUBLIC_REPO, SHARED_REPO = 'public repo', 'shared repo'  # j214 D8: what Sinter's path says; `--repo` keeps its words
 GOOD_LEFT = 'Refused: the public repo has a good branch; it holds main only: delete it there. Nothing pushed.'
 DEFAULT_BRANCH = "Set the default branch to main in the repository's settings."
@@ -48,7 +50,8 @@ CHECK_FILES = ('sinterlib/publish.py', 'sinterlib/publish_checks.py', 'sinterlib
                'skills/sessions/skill/privacy_hooks_install.py', 'skills/sessions/skill/privacy_commits.py',
                'skills/sessions/skill/privacy_config.py', 'skills/sessions/skill/privacy_metadata.py',
                'skills/sessions/skill/privacy_metadata_fields.py', 'skills/sessions/skill/privacy_metadata_image.py',
-               'skills/sessions/skill/privacy_metadata_pdf.py')
+               'skills/sessions/skill/privacy_metadata_pdf.py', 'skills/sessions/skill/role_fence.py',
+               'skills/sessions/skill/role_identity.py')
 CAUSE_PREFIXES = ('!', 'error:', 'fatal:', 'remote:')
 PLAIN_ARGUMENT = re.compile(r'[A-Za-z0-9_./:@%+=,-]+')
 
@@ -96,7 +99,7 @@ def publish(sinter: Path, env: Mapping[str, str], *, apply: bool, canary: bool, 
         if config_changed:
             checks._terminal_gate()(env)  # P5: before any network step
         code, lines = _flow(root, url, names, terms, apply=apply, canary=canary, allow_binary=allow_binary,
-                            new_top=new_top, now=now, project=project, target=target)
+                            new_top=new_top, now=now, project=project, target=target, checkout=sinter)
         return code, [*counts, *lines]
     except Refusal as refusal:
         return 1, [*counts, *checks.mask_reasons([str(refusal)], names, terms)]
@@ -203,10 +206,12 @@ def _rebuilt_shape_ok(raw: str) -> bool:
 
 def _flow(sinter: Path, url: str, names: list[str], terms: list[tuple[str, str]], *, apply: bool, canary: bool,
           allow_binary: list[str], new_top: list[str], now: datetime,
-          project: publish_repo.Project | None = None, target: str = PUBLIC_REPO) -> tuple[int, list[str]]:
+          project: publish_repo.Project | None = None, target: str = PUBLIC_REPO,
+          checkout: Path) -> tuple[int, list[str]]:
     """Spec D3 1-8 after the URL checks, in `sinter` (the repo published). `project` (`--repo`, spec D15): its
     source hash for good, no C4 or N2 (the project's code decides nothing), its identity, its config gate, the email
-    check, `main` alone pushed."""
+    check, `main` alone pushed. `checkout`: the Sinter checkout whose role check (`publish` power) runs before the
+    push."""
     if project is None:
         good, provenance_reasons = provenance(sinter, canary)  # good read once: every later step takes this hash
         _refuse_checks_differ(sinter, good)
@@ -249,6 +254,9 @@ def _flow(sinter: Path, url: str, names: list[str], terms: list[tuple[str, str]]
         return 1, [*lines, NOTHING_PUSHED]
     if not apply:
         return 0, [*lines, _apply_line(sinter, allow_binary, new_top, project)]
+    refusal = publish_role_refusal(checkout, sinter)
+    if refusal is not None:
+        raise Refusal(refusal)
     _push_if_clean(reasons, url, new, repo=sinter, target=target)
     added, changed, removed = totals  # pushed: permanent; from here a failure still names the publish (I2)
     done = (f'Publish: {new} from {"good" if project is None else project.source_ref} {good[:7]} ({added} added, '
@@ -283,6 +291,24 @@ def provenance(sinter: Path, canary: bool) -> tuple[str, list[str]]:
     if bases != [good]:
         reasons.append(f'C4 good {good}: not an ancestor of {MAIN_REF}')
     return good, reasons
+
+
+def publish_role_refusal(sinter: Path, published: Path) -> str | None:
+    """Role fence (spec D7): `sessions.py role check publish --project <published>` run from the Sinter checkout
+    `sinter`, caller's own env (its identity); `published` = the repo being published (the caller's own record folder
+    never picks the seat). Exit 0 -> None; exit 1 -> its one line; no run, timeout, other exit or exit 1 with no line -> could-not-run."""
+    script = sinter / 'skills' / 'sessions' / 'skill' / 'sessions.py'
+    ran = process.run_bounded([sys.executable, str(script), 'role', 'check', 'publish', '--project', str(published)],
+                              timeout=ROLE_CHECK_SECONDS, cwd=sinter)
+    if ran is None:
+        return f'Publish refused: role check could not run: did not run or did not finish within {ROLE_CHECK_SECONDS} s'
+    if ran.code == 0:
+        return None
+    said = [line.strip() for line in ran.out.splitlines() if line.strip()]
+    if ran.code == 1 and said:
+        return said[0]
+    shown = [line.strip() for line in (ran.err + '\n' + ran.out).splitlines() if line.strip()]
+    return f'Publish refused: role check could not run: {shown[0] if shown else f"exit {ran.code}"}'
 
 
 def push_args(url: str, new: str) -> list[str]:

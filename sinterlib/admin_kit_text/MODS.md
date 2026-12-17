@@ -44,16 +44,3 @@ Processes it starts:
 Network: none from the mod's own code. The page `dashboard/index.html` uses the installed JetBrains Mono. If that font is missing, the page uses the copy bundled with the roadmap page where it can read it (a browser tab, after the roadmap page has been written). Anywhere else, the VS Code side bar included, it uses a system monospace font. The page loads nothing from the internet.
 
 Files: reads and writes under the Claude folder and the project's `.claude/`. Writes nothing to its install folder.
-
-## screen-share
-
-Hides personal text while the user shares their screen. It is off until the user runs `/screen-share`, and the switch holds for every session on that computer.
-
-- Hides emails, the home folder's user name, names the user lists, keys and tokens, IP addresses, amounts and phone numbers in what Claude Code draws.
-- The model still reads everything. This changes the display only, so it is no data-loss control.
-
-Hooks: `session.start`, `turn.start`, `command.run`, `ui.render`.
-
-Processes it starts: `git config` to read the user's name and email, so it can hide them.
-
-Files: reads its options; writes its on or off flag to the Claude folder.

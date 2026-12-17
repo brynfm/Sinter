@@ -8,7 +8,7 @@ import re
 import sqlite3
 import textwrap
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -528,8 +528,8 @@ def run_asked(root: Path, env: Mapping[str, str], now: datetime, question: str, 
               dialog: bool = False) -> int:
     """`asked` (j54), run by the coordinator mod: a main-loop turn that ended on a question to the user, or a question
     tool's dialog (`dialog`, j152: marked, only the PC answers it), is a turn's ask (j444), in Needs you whatever turns
-    follow until the user's next prompt (`spoke`) or `--answered` (that dialog answered). Never a session's own
-    command."""
+    follow until the user's next prompt (`spoke`) or `--answered` (that dialog answered). Files nothing when the
+    session's own ask already holds the question (`_filed_since_spoken`). Never a session's own command."""
     line = _one_line(question)
     if len(line) > LINE_MAX:
         line = line[:LINE_MAX - 1] + '…'
@@ -553,10 +553,28 @@ def run_asked(root: Path, env: Mapping[str, str], now: datetime, question: str, 
     if address:
         raise Refusal('A question names other sessions by name, as the listing does, never by address: '
                       f'addresses change at every restart. This one mentions {address}.')
+    filed = None if dialog else _filed_since_spoken(payload, mine, now)
+    if filed is not None:
+        print(f'Already on the board as a{filed}: the closing question is not filed again.')
+        return 0
     number = _put_ask(payload, mine, line, now, turn=True, dialog=dialog, project=caller.root)
     _write_own(caller, payload, previous, 'record the question')
     print(f'Asked the user, as a{number}: {line}')
     return 0
+
+
+SAME_TURN_MINUTES = 20  # an own ask this recent, since the user's last prompt, is taken as filed in the closing turn
+
+
+def _filed_since_spoken(payload: dict, mine: SessionFile | None, now: datetime) -> int | None:
+    """An open, unanswered question the session filed itself (`ask --why`, no command) in this turn: since the user
+    last prompted it and within SAME_TURN_MINUTES. The turn's closing question is that ask in other words, so the
+    capture files nothing (duplicate pairs on the board). A later turn's question is filed as before."""
+    answered = {item.id for item in mine.asks if item.answer} if mine is not None else set()
+    since = max(payload.get('spokenAt') or '', _stamp(now - timedelta(minutes=SAME_TURN_MINUTES)))
+    own = [item for item in payload['asks'] if not item.get('turn') and not item.get('run')
+           and item['id'] not in answered and (item.get('at') or '') >= since]
+    return own[-1]['id'] if own else None
 
 
 def _next_listing(caller: Caller, mine: SessionFile | None, lines: list[str],

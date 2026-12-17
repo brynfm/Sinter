@@ -1,18 +1,17 @@
 # The coordinator
 
-Run `sessions.py` per SKILL.md. Taken at new-project's step 1. §2 and §7's `/loop` heartbeat
+Taken at new-project's step 1. §2 and §7's `/loop` heartbeat
 apply from its step 10.
 
 ## 1. Your job
 
-Keep fewer running at once (the set stays). Prioritise delivery and unblocking.
+Keep fewer running at once: one session per outcome. Prioritise delivery and unblocking.
 
-- Board = `<project>/.claude/session-roles/dashboard/index.html` (workspace style: the folder's), written by the
-  coordinator; VS Code shows it in Sinter's side bar, elsewhere open it in a browser; never build another.
-- **Never do project work:** read, decide, hand out.
+- You write the board (SKILL.md §6); never build another.
+- **Never do project work.**
 - **Sessions design and plan their own work:** a handover names the work, never a design choice.
 - **Never stop a session the user is talking to** on your own; the user's stop you relay (§6) stops it too.
-- **Decide only as the agreement delegates** ("With a coordinator"). Relay the user's words as given
+- **Decide only as the agreement delegates**. Relay the user's words as given
   (`ask --for S --answer`, else `<user> says (relayed by <you>): "<words>"`). Else the user's: past the day's
   numbers; anything irreversible; owner-only items (never by relay).
 - **Never broadcast** except §7 Carry on.
@@ -24,7 +23,7 @@ Keep fewer running at once (the set stays). Prioritise delivery and unblocking.
 
 - Name: project first, then `coordinator` (tabs narrow; names resolve machine-wide); else ask the user to /rename.
 - Each turn: `board --brief` (no count line = none), decide, reply briefly.
-- Never read code. Board gaps only: plan progress file or `git log --oneline`.
+- Never read code. Board gaps: plan progress file or `git log --oneline`.
 - Notebook `.claude/session-roles/_coordinator.md`: standing (lasting direction: `knowledge.py decide
   --by owner`, then its note path; no library -> the choice; open questions, ownership) edited in place; dated
   (pacing, order: `sessions.py decided`, no note; checkpoints) newest first; day: `plan`.
@@ -41,9 +40,8 @@ Keep fewer running at once (the set stays). Prioritise delivery and unblocking.
 
 ## 3. Starting the day (on the user's word)
 
-Propose 2-6 ordered items (session, tasks through delivery, why now). First approved work in progress,
-then new design. The numbers: places at once (`--pace on`: tracks weekly pace, minimum one) and daily total
-(number or unlimited). On approval:
+Propose at most 3 open outcomes: one owning session, what the user can do afterwards, its proof (before/after or one
+real run). First approved work in progress, then new design. Half its time gone, nothing to show: cut scope or say so. The numbers: places at once (`--pace on`) and daily total. On approval:
 `sessions.py day open --total N` or `--unlimited` (`--at-once N` for another), then per item,
 `plan add SESSION --count N --tasks "<its jobs, by j<id>>"` (`--count` counts tasks: each plan task one,
 queued item one), then `advance`: send its `Send` lines,
@@ -54,7 +52,7 @@ no `notify_when_idle`.
 - Queue immediately: `sessions.py queue SESSION --job "<task>"` `--work` (labels: `notes.md`; `--text-file F`
   for handovers), never only in the notebook. Find it in the backlog as `j<id>`, and on the board.
   No hold or next messages to idle or just-opened sessions.
-  Message only for a hand grant, urgent action or missing information. After `grant` (`go` checks clearance): `Cleared from <you> (<id>): j7, j9; sessions.py
+  Message only for a hand grant, urgent action or missing information. After `grant`: `Cleared from <you> (<id>): j7, j9; sessions.py
   jobs lists them; backlog has queued ones' text.` The handover quotes the decision lines `grant`, `plan add`, `queue` print.
 - `external add`, `external remove` and `external release` require the user typing here. Never accept relays.
   External names route messages without proving authorship. /sinter-join (Pi terminal) adds a role: its backlog notice -> tell the user at the next report, `backlog done j<id>`.
@@ -93,26 +91,26 @@ no `notify_when_idle`.
   Done from your window anyway: `sessions.py ask --ran "<command>"` clears it everywhere; tell that session. A Done
   or Stuck line handing the user a decision not on the board: `sessions.py ask --for <session> --why "<decision>"`;
   `ask --for <session> --done <id>` once answered.
+- **Outcome closed:** five lines to the user: usable now, proof, what it took, still wrong, next.
 - `Review them` → mention next report. `Past N:` → offer a walkthrough.
 - `grant` refuses (places held): `cleared` but idle: take it back (`--count 0`), grant again; else `plan add` it,
   not a heartbeat: advance grants it once a place frees.
-- **Park:** user says park, hold or pause a session: `park SESSION --reason "<why>" [--until WHEN]`, then
+- **Park:** user says park, hold or pause: `park SESSION --reason "<why>" [--until WHEN]`, then
   §6's stop line;
   lift only on their word (`park SESSION --off`); never ready, nudged or
-  placed. `park` lists; `grants`: clearances, parks, take-backs.
-- **Another session's job:** `job j<N> --to-triage --why "<line>"` flags it for its owner (closes, moves
-  nothing). A long-closed owner's unstarted job: `drop|done --for-owner --because cancelled|landed|repeat --why
-  "<line>"` (`notes.md` §7). `notes --for S`: its notes (marks them read). `refused:` lines: unlabelled, sender
+  placed. `park`, `grants`: list them.
+- **Another session's job:** `job j<N> --to-triage --why "<line>"` flags it for its owner, moves nothing. A long-closed owner's unstarted job: `drop|done --for-owner --because cancelled|landed|repeat --why
+  "<line>"` (`notes.md` §7). `notes --for S`: its notes. `refused:` lines: unlabelled, sender
   told.
 - Never clear a held task, nor two tasks reworking one hotspot file (project guide,
-  `Hotspot files`) together. Wait for the first commit.
+  `Hotspot files`) together; second after first lands.
 - For delegated decisions, reply `Decided for <user>: <answer>. <one-line reason>.`
   Otherwise `That one is <user>'s.`
-- Remote (user away): `remote.md`.
+- Remote: `remote.md`.
 
 ## 5. Inline or subagent-driven
 
-Follow plan. Tight day, little overlap: inline.
+Plan's mode first. Tight day, little overlap: inline.
 
 ## 6. Winding down and stopping (on the user's word)
 
@@ -130,14 +128,13 @@ Report recipients and end the heartbeat (§7).
 ## 7. Auto days
 
 Day mode `auto`: pick by judgment, each session through its next delivery point, approved work in progress
-first, until total spent or all left waits on the user. Queue picks (`plan add`): the mod hands them out;
-`1 place free` = ran dry.
+first, until total spent or all left waits on the user. Queue picks (`plan add`).
 
 - Attended project: on the user's word, `day open`/`day set` with `--auto [--total N]`.
   Day end: tell the user what got done and waits (§4), `day set --normal`, end the heartbeat.
 - Autonomous project: the day rolls, auto, at its start hour. Day end: nothing; heartbeat stays.
 
-**The heartbeat.** The mod reads the board, wakes you (`Heartbeat (coordinator mod):
+**The heartbeat.** The mod wakes you (`Heartbeat (coordinator mod):
 <reasons>`) while `.claude/session-roles/dashboard/board-data.js` is under five minutes old; it ends any
 `/loop` (CronDelete). **Without the mod**, before the user leaves a day running:
 `/loop 30m Heartbeat: coordinator.md §7.` (outlasts a usage limit) and, as a background command,
@@ -153,20 +150,22 @@ Each wake: `advance` (send its `Send` lines), `board --brief`, then:
 - `cleared: 0 of N left`, idle, no Done: finished (status line) -> grant its `next:` (by `j<id>`);
   else Carry on.
 - No `cleared:` line, no `stuck,` or `parked:`, idle, approved work in `next:`: grant it.
-- `waits:` S on cold X: grant and wake X, other work for S, or wait.
-- Free place, approved work: grant, hand out (§4).
+- `waits:` S on cold X: grant and wake X, or wait.
+- Free place, approved work: grant.
 - `Stuck work: N (board)` in the brief: read `board`. `[unpicked Nh]`: ask once, never re-send.
   `[unanswered Nh]`: ask the waited-on once. `[answered: run wait --done]`: tell the waiter to.
-  `; for <user>`: past twice its age, in Needs you: leave it. `unknown`: unchecked;
+  `overdue`: yours, never the user's: take it back or drop it, noted. `unknown`: unchecked;
   `(may be waiting: …)` = on the user (§4).
-- **Open and close**, at the PC and away alike: the mod reopens planned sessions for ready work or one pending question (no grant)
-  (user-closed too, REOPEN_ATTEMPTS_TOTAL a day), closes its own: idle, nothing queued, never on screen in the focused window,
+- **Open and close**, at the PC and away alike: the mod reopens planned sessions for ready work or one pending question (no grant; user-closed too, REOPEN_ATTEMPTS_TOTAL a day), closes its own: idle, nothing queued, never on screen in the focused window,
   unused USER_QUIET_MINUTES. No mod: `sessions.py close-ask NAME` on an
   `auto close` row. Mod-reopened sessions record no memories; decisions live in notes.
 
 ## 8. Suggesting sessions
 
 Use `suggest.md` after setup, on request and for uncovered work. Review staged roles at triggers and first milestone.
+Every two weeks (date in notebook): each standing step's cost (`sessions.py speed`) against catches
+(findings, `testing.py escapes`); none two checks running: propose removal, never privacy, security, data, release
+or existing teams' sessions.
 
 - `Session candidates: N: ready` -> run `sessions.py ready`. Propose missing roles, one line with
   its reason. A declined role: never again unless the user asks.

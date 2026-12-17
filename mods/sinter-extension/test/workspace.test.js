@@ -292,7 +292,7 @@ function fakeClock() {
     },
   }
 }
-function windowFixture(service, openChat, {hidden=false}={}) {
+function windowFixture(openChat, {hidden=false}={}) {
   class Events {
     listeners = new Set()
     event = fn => {
@@ -369,13 +369,17 @@ function windowFixture(service, openChat, {hidden=false}={}) {
   }
   fake.window=v.window
   fake.host=v
-  mount(v,context,client,service,openChat,fake.clock)
+  mount(v,context,client,openChat,fake.clock)
   fake.run=(name,...args)=>commands.get('sinter.workspace.'+name)(...args)
   fake.get=id=>provider.getChildren().find(row=>row.id===id)
   fake.item=row=>provider.getTreeItem(row)
   fake.done=()=>context.subscriptions.forEach(s=>s.dispose())
   return fake
 }
+
+test('mount takes the host, context, client, chat opener and clock only', () => {
+  assert.equal(mount.length, 5)
+})
 
 test('the sidebar opens a clearly named workspace or the studio without starting a terminal', async () => {
   for (const root of ['Ridge', 'Sinter', 'sinter']) {
@@ -674,274 +678,6 @@ test('the workspace view names a missing Python and keeps the general message fo
   a.done()
 })
 
-// Stable, immutable references until any verified membership or policy fact changes.
-async function roleFixture(configure) {
-  const calls=[], reviews=[]
-  const service={
-    read(folder,project,board) {
-      if (!this.snapshot) {
-        const chat=(tool,slot)=>({kind:'session',project,role:7,tool,slot,generation:1,eligible:true})
-        const active=chat('claude',1)
-        const alternatives=[2,3].map(slot=>({...chat('codex',slot),approved:slot===2,reason:'available'}))
-        const seat={row:board.sessions[0],role:7,revision:9,active,alternatives,policy:'suggest',
-          canHandoff:true,released:true,uncertain:false,canChangePolicy:true,complete:true,suggested:alternatives[1]}
-        configure?.(seat)
-        alternatives.forEach(Object.freeze)
-        Object.freeze(alternatives)
-        Object.freeze(active)
-        this.snapshot=Object.freeze({folder,project,board,seats:Object.freeze([Object.freeze(seat)])})
-      }
-      return this.snapshot
-    },
-    handover(...args) { calls.push(['handover',...args]); return true },
-    reviewPolicy(...args) { calls.push(['policy',...args]); return true },
-  }
-  const a=windowFixture(service)
-  Object.assign(a,{service,calls,reviews})
-  a.state=()=>a.pushes.at(-1)
-  a.controls=()=>a.state().roleControls?.byRow[key]
-  a.intent=(change={})=>({kind:'roleHandoff',version:1,row:key,revision:a.state().revision,
-    target:a.controls()?.alternatives[1].key,...change})
-  a.policy=policy=>({kind:'rolePolicy',version:1,row:key,revision:a.state().revision,policy})
-  a.submit=async msg=>{a.on.receive.fire(msg);await turn()}
-  a.window.showWarningMessage=async (...args)=>{
-    reviews.push(args)
-    return a.decide ? a.decide() : args[2]
-  }
-  await turn()
-  await a.run('open')
-  await a.submit({kind:'ready'})
-  return a
-}
-
-test('role host defaults off, excludes helpers, mismatches and uncertain or incomplete sources', async () => {
-  const raw=windowFixture()
-  await turn()
-  await raw.run('open')
-  raw.on.receive.fire({kind:'ready'})
-  assert.equal(raw.pushes.at(-1).roleControls,undefined)
-  raw.done()
-  for (const alter of [
-    s=>s.active.kind='helper', s=>s.alternatives[0].kind='helper', s=>s.active.eligible=false,
-    s=>s.alternatives[1].eligible=false, s=>s.alternatives[0].project='b'.repeat(64),
-    s=>s.alternatives[0].role=9, s=>s.uncertain=true, s=>s.row={...s.row},
-    s=>s.revision=0, s=>s.active.generation=null, s=>s.alternatives[0].slot=3, s=>s.complete=false,
-    s=>s.suggested={...s.alternatives[1]}, s=>s.alternatives[1].reason='PRIVATE',
-  ]) {
-    const a=await roleFixture(alter)
-    assert.equal(a.state().roleControls,undefined)
-    await a.submit(a.intent({target:'v'+'0'.repeat(32)}))
-    assert.equal(a.calls.length+a.reviews.length,0)
-    a.done()
-  }
-})
-
-test('role host confirms one exact target and expires the revision', async () => {
-  const a=await roleFixture(), c=a.controls(), shot=a.service.snapshot, seat=shot.seats[0]
-  assert.equal(c.suggested,c.alternatives[1].key)
-  assert.match(c.suggested,/^v[a-z0-9]{12,32}$/)
-  assert.equal(c.alternatives[1].approved,false)
-  assert.doesNotMatch(JSON.stringify(c),/generation|revision|project|slot|released|eligible|Ridge|Studio/)
-  assert.equal(a.calls.length,0)
-  const request=a.intent()
-  await a.submit(request)
-  const [title,options]=a.reviews[0]
-  assert.ok(options.modal && title.includes('7') && options.detail.includes(a.scope.root))
-  assert.ok(options.detail.includes(c.active.label) && options.detail.includes(c.alternatives[1].label))
-  assert.equal(a.calls.length,1)
-  assert.equal(a.calls[0][0],'handover')
-  assert.equal(a.calls[0][1],shot)
-  assert.equal(a.calls[0][2],seat)
-  assert.equal(a.calls[0][3],seat.alternatives[1])
-  assert.ok(a.state().revision>request.revision)
-  assert.notEqual(a.controls().suggested,c.suggested)
-  await a.submit(request)
-  assert.equal(a.calls.length,1)
-  assert.equal(a.tabs.length,0)
-  a.done()
-})
-
-test('role host keeps opaque keys inside their own seat even for identical tool labels', async () => {
-  const a=await roleFixture()
-  const base=a.service.snapshot, first=base.seats[0]
-  const otherRun=run=>Object.freeze({...run,role:8})
-  const alternatives=Object.freeze(first.alternatives.map(otherRun))
-  const second=Object.freeze({...first,row:board.sessions[1],role:8,active:otherRun(first.active),
-    policy:'manual',alternatives,suggested:undefined})
-  a.service.snapshot=Object.freeze({...base,seats:Object.freeze([first,second])})
-  await a.run('refresh')
-  await a.submit(a.intent({row:other}))
-  assert.equal(a.reviews.length,0)
-  const target=a.state().roleControls.byRow[other].alternatives[0].key
-  await a.submit(a.intent({row:other,target}))
-  assert.equal(a.calls[0][2],second)
-  assert.equal(a.calls[0][3],alternatives[0])
-  a.done()
-})
-
-test('role host drops a foreign snapshot, stale project, missing adapter and a late forged request', async () => {
-  const a=await roleFixture(), b=await roleFixture()
-  const original=a.service.snapshot
-  for (const snapshot of [b.service.snapshot,Object.freeze({...original,project:'b'.repeat(64)}),
-    Object.freeze({...original,board:{...board}}),Object.freeze({...original,folder:{...a.scope}})]) {
-    a.service.snapshot=snapshot
-    await a.run('refresh')
-    assert.equal(a.controls(),undefined)
-  }
-  a.service.snapshot=original
-  await a.run('refresh')
-  const stale=a.intent()
-  delete a.service.reviewPolicy
-  await a.submit(stale)
-  assert.equal(a.reviews.length,0)
-  assert.equal(a.controls(),undefined)
-  a.done(); b.done()
-})
-
-test('role host reviews Automatic with exactly the approved list and never selects on its own', async () => {
-  const a=await roleFixture(), c=a.controls()
-  await a.submit(a.policy('automatic'))
-  assert.deepEqual(a.calls,[['policy',a.service.snapshot,a.service.snapshot.seats[0],'automatic']])
-  const detail=a.reviews[0][1].detail
-  assert.ok(detail.includes('Automatic') && detail.includes(c.active.label))
-  assert.ok(detail.includes(c.alternatives[0].label) && !detail.includes(c.alternatives[1].label))
-  a.done()
-})
-
-test('role host refuses stale, cross-window or forged fields, and cancels without dispatch', async () => {
-  const a=await roleFixture(), b=await roleFixture(), stale=a.intent()
-  await a.run('refresh')
-  for (const build of [
-    ()=>stale, ()=>a.intent({target:stale.target}), ()=>a.intent({target:b.intent().target}),
-    ()=>a.intent({row:other}), ()=>a.intent({version:2}), ()=>a.intent({project:stamp}),
-    ()=>a.intent({target:a.controls().active.key}), ()=>a.intent({policy:'manual'}),
-    ()=>a.intent({kind:'rolePolicy',policy:'automatic'}), ()=>a.policy('suggest'), ()=>a.policy('unknown'),
-    ()=>b.policy('manual'),
-  ]) {
-    const previous=a.state().revision
-    await a.submit(build())
-    assert.ok(a.state().revision>previous)
-  }
-  assert.equal(a.reviews.length,0)
-  a.decide=()=>undefined
-  const request=a.intent()
-  await a.submit(request)
-  assert.ok(a.state().revision>request.revision)
-  assert.equal(a.calls.length,0)
-  assert.equal(a.reviews.length,1)
-  a.done(); b.done()
-})
-
-test('role host rechecks after a modal, including identical replacements and concurrent intents', async () => {
-  for (const change of [
-    a=>{a.service.snapshot=null}, a=>{a.service.read=()=>undefined}, a=>{a.service.handover=()=>a.calls.push('wrong')},
-    a=>a.run('refresh'), a=>a.on.data.fire(), a=>a.windows[0].dispose(), a=>a.done(),
-    a=>{a.windows[0].active=false}, a=>{a.windows[0].visible=false},
-    a=>{a.scope={...a.scope};a.on.folder.fire()}, a=>{a.scope=undefined},
-    (a,request)=>a.on.receive.fire(request),
-  ]) {
-    const a=await roleFixture(), wait=deferred(), request=a.intent()
-    a.decide=()=>wait.promise
-    await a.submit(request)
-    assert.equal(a.reviews.length,1)
-    await change(a,request)
-    wait.resolve(a.reviews[0][2])
-    await turn()
-    assert.equal(a.calls.length,0)
-    a.done()
-  }
-})
-
-test('role host enforces release, mode, permission and approved-list checks before prompting', async () => {
-  for (const [change,kind] of [
-    [s=>s.released=false], [s=>s.canHandoff=false], [s=>{s.policy='automatic';delete s.suggested}],
-    [s=>s.canChangePolicy=false,'manual'], [s=>s.alternatives[0].approved=false,'automatic'],
-  ]) {
-    const a=await roleFixture(change)
-    assert.ok(a.controls())
-    await a.submit(kind ? a.policy(kind) : a.intent())
-    assert.equal(a.calls.length+a.reviews.length,0)
-    a.done()
-  }
-})
-
-test('policy permissions, list and generation must still be current after review', async () => {
-  for (const change of [s=>s.canChangePolicy=false,s=>s.alternatives[1].approved=true,s=>s.active.generation++]) {
-    let revoke=false
-    const a=await roleFixture(s=>{if (revoke) change(s)})
-    const wait=deferred()
-    a.decide=()=>wait.promise
-    await a.submit(a.policy('automatic'))
-    revoke=true
-    a.service.snapshot=undefined
-    wait.resolve(a.reviews[0][2])
-    await turn()
-    assert.equal(a.calls.length,0)
-    assert.ok(a.state().error)
-    a.done()
-  }
-})
-
-test('role service exceptions are contained, and failed reviews advance the state', async () => {
-  const a=await roleFixture()
-  a.service.reviewPolicy=async ()=>{throw new Error('PRIVATE')}
-  await a.run('refresh')
-  const msg=a.policy('manual')
-  await a.submit(msg)
-  assert.equal(a.reviews.length,1)
-  assert.ok(a.state().error && a.state().revision>msg.revision)
-  assert.doesNotMatch(JSON.stringify(a.pushes),/PRIVATE/)
-  a.service.read=()=>{throw new Error('PRIVATE')}
-  await a.run('refresh')
-  assert.equal(a.controls(),undefined)
-  assert.ok(a.state().status.board)
-  a.done()
-})
-
-test('revoking the project inside a role lookup cannot post the previous board', async () => {
-  const a=await roleFixture()
-  const old=a.service.snapshot
-  a.service.read=()=>{ a.scope=undefined; a.on.folder.fire(); return old }
-  const sent=a.pushes.length
-  await a.run('refresh')
-  assert.equal(a.pushes.length,sent)
-  assert.equal(a.reviews.length,0)
-  a.done()
-})
-
-test('switch to local owner records discards the pending role decision', async () => {
-  const a=await roleFixture()
-  a.snapshot={...data(),local:board,linked:true}
-  await a.run('refresh')
-  assert.equal(a.state().roleControls,undefined)
-  await a.submit({kind:'switch',revision:a.state().revision})
-  const wait=deferred()
-  a.decide=()=>wait.promise
-  await a.submit(a.intent())
-  await a.submit({kind:'switch',revision:a.state().revision})
-  wait.resolve(a.reviews[0][2])
-  await turn()
-  assert.equal(a.calls.length,0)
-  assert.equal(a.state().roleControls,undefined)
-  a.done()
-})
-
-test('reopening during review never delivers the previous decision into the new panel', async () => {
-  const a=await roleFixture(), wait=deferred(), previous=a.intent()
-  a.decide=()=>wait.promise
-  await a.submit(previous)
-  a.windows[0].dispose()
-  await a.run('open')
-  await a.submit({kind:'ready'})
-  assert.equal(a.controls(),undefined)
-  wait.resolve(a.reviews[0][2])
-  await turn()
-  assert.notEqual(a.controls().suggested,previous.target)
-  assert.equal(a.calls.length,0)
-  assert.equal(a.state().error,'')
-  a.done()
-})
-
 test('handoffs in one project can be reviewed and copied but cannot transfer a role or start a chat', {skip:process.platform!=='win32'},async t=>{
   const root=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'continuity-'))
   t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
@@ -1063,7 +799,7 @@ test('handoffs in one project can be reviewed and copied but cannot transfer a r
 test('a chat request names only a role row on the page and hands its title and source to the opener', async () => {
   const opened=[], statuses=[]
   const roles=[{...board.sessions[0],title:'Review',source:'Claude Code'},board.sessions[1]]
-  const a=windowFixture(undefined,(title,source)=>{opened.push([title,source]);return source==='Claude Code'})
+  const a=windowFixture((title,source)=>{opened.push([title,source]);return source==='Claude Code'})
   a.window.setStatusBarMessage=(text,ms)=>{statuses.push([text,ms])}
   a.snapshot=data({...board,sessions:roles})
   await a.run('refresh')
@@ -1104,7 +840,7 @@ test('a chat request names only a role row on the page and hands its title and s
 test('a chat request for a role the page no longer shows, or with a non-string key, is refused', async () => {
   const opened=[], statuses=[]
   const roles=[{...board.sessions[0],title:'Review',source:'Claude Code'},board.sessions[1]]
-  const a=windowFixture(undefined,(title,source)=>{opened.push([title,source]);return true})
+  const a=windowFixture((title,source)=>{opened.push([title,source]);return true})
   a.window.setStatusBarMessage=text=>{statuses.push(text)}
   a.snapshot=data({...board,sessions:roles})
   await a.run('refresh')
@@ -1223,7 +959,7 @@ test('a command run while the view is hidden and stale reads before it acts', as
 })
 
 test('the Workspace editor on screen counts as visible with the chats list hidden', async () => {
-  const a=windowFixture(undefined,undefined,{hidden:true})
+  const a=windowFixture(undefined,{hidden:true})
   assert.equal(a.reads,0)
   await a.run('open')
   await turn()
@@ -1277,7 +1013,7 @@ test('a command after a change seen while hidden during a read waits for a newer
 })
 
 test('a change during a hidden read in flight is read once when shown', async () => {
-  const a=windowFixture(undefined,undefined,{hidden:true})
+  const a=windowFixture(undefined,{hidden:true})
   const first=deferred()
   a.read=()=>first.promise
   void a.run('refresh')
@@ -1294,18 +1030,279 @@ test('a change during a hidden read in flight is read once when shown', async ()
   a.done()
 })
 
-test('a role request after a database change inside the gap reads at once, so the next request works', async () => {
-  const a=await roleFixture()
-  await a.clock.advance(1000)
-  a.on.data.fire()
-  const reads=a.reads
-  await a.submit(a.intent())
-  assert.equal(a.reads,reads+1)
-  assert.equal(a.reviews.length,0)
+// Roles (spec D5, T11). The fixture is the role-lines contract the Python builders share.
+const NL=String.fromCharCode(10), BACKSLASH=String.fromCharCode(92)
+const NO_LINES='# no lines: the sessions script path holds characters a pasted command cannot carry'
+const rolesFixture=()=>JSON.parse(fs.readFileSync(path.join(__dirname,'../../coordinator/tests/fixtures/roles-board.json'),'utf8'))
+const rolesBoard=(roles=rolesFixture().board.roles,version=1)=>({...board,roles,rolesVersion:version})
+const pairs=fixture=>Object.keys(fixture.lines).map(key=>key.split(':'))
+// Points the installed sessions script at a fictional folder for one test; restored after.
+function configDir(t,value) {
+  const before=process.env.CLAUDE_CONFIG_DIR
+  process.env.CLAUDE_CONFIG_DIR=value
+  t.after(()=>{ if (before===undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR=before })
+}
+const installed=()=>require('../board.js').sessionsScript(process.env,process.platform,require('node:os').homedir())
+// Every way to start a process, counted and refused (nothing starts); the originals come back after the test.
+function processSpy(t) {
+  const child=require('node:child_process'), started=[]
+  for (const name of ['spawn','spawnSync','exec','execSync','execFile','execFileSync','fork']) {
+    const real=child[name]
+    child[name]=()=>{ started.push(name); throw new Error('a test started a process: '+name) }
+    t.after(()=>{ child[name]=real })
+  }
+  return started
+}
+
+test('board roles pass whole; a wrong version or a bad enum drops every role, as projection.py; a bad id drops its role or member alone', () => {
+  const {parseRoles,roleTree}=require('../workspaceRoles.js')
+  const fixture=rolesFixture()
+  const roles=parseRoles(fixture.board)
+  assert.deepEqual(roles.map(r=>r.role),['builder','coordinator','planner','reviewer','tester','writer'])
+  assert.deepEqual(roles.find(r=>r.role==='reviewer').members.map(m=>[m.member,m.label]),
+    [['1','x'],['4','4'],['codex-0a1b2c3d','x'],['pi-mapper','x']])
+  assert.equal(roles.find(r=>r.role==='coordinator').members[1].label,'weapons $(x)')
+  assert.equal(parseRoles({...fixture.board,rolesVersion:2}),undefined)
+  assert.equal(parseRoles({...fixture.board,roles:Array(65).fill(fixture.board.roles[2])}),undefined)
+  const kept=parse(JSON.stringify(data(rolesBoard(fixture.board.roles,2))))
+  assert.equal(kept.board.roles,undefined)
+  assert.equal(kept.board.sessions.length,2)
+  assert.deepEqual(parse(JSON.stringify(data(rolesBoard()))).board.roles,roles)
+  const bad=structuredClone(fixture.board.roles)
+  bad[1].role='../coordinator'
+  bad[3].members[1].member='4;rm'
+  bad[0].reservedFor='a b'
+  const left=parseRoles({roles:bad,rolesVersion:1})
+  assert.deepEqual(left.map(r=>r.role),['builder','planner','reviewer','tester','writer'])
+  assert.equal(left[0].reservedFor,null)
+  assert.equal(roleTree(left,[],'')[0].children[0].description,'reserved')
+  assert.deepEqual(left.find(r=>r.role==='reviewer').members.map(m=>m.member),['1','codex-0a1b2c3d','pi-mapper'])
+  const enums=[[0,r=>{r.state='taken'}],[2,r=>{r.members[0].chat.mode='launch'}],[4,r=>{r.members[2].continue='run'}],
+    [3,r=>{r.since='yesterday'}]]
+  for (const [at,change] of enums) {
+    const one=structuredClone(fixture.board.roles)
+    change(one[at])
+    assert.equal(parseRoles({roles:one,rolesVersion:1}),undefined,String(at))
+    const board=parse(JSON.stringify(data(rolesBoard(one)))).board
+    assert.deepEqual([board.roles,board.sessions.length],[undefined,2],String(at))
+  }
+})
+
+test('the copied command equals the fixture lines for every member, python3 too, never a prompt; a bad path as Python', () => {
+  const {parseRoles,copyText}=require('../workspaceRoles.js')
+  const fixture=rolesFixture(), roles=parseRoles(fixture.board), cannot='# this harness cannot hold a role yet'
+  const badPaths=['C:/a$b/sessions.py','-x/sessions.py',['C:','x',''].join(BACKSLASH),'']
+  for (const [role,member] of pairs(fixture)) {
+    const lines=fixture.lines[role+':'+member], name=role+':'+member
+    assert.equal(copyText(roles,role,member,'python',fixture.script),lines.length ? lines.join(NL) : undefined,name)
+    if (!lines.length) continue
+    assert.equal(copyText(roles,role,member,'python3',fixture.script),lines.map(l=>l.replaceAll('python "','python3 "')).join(NL),name)
+    assert.equal(copyText(roles,role,member,'python',fixture.script,'PROMPT'),lines.join(NL),name) // the command only
+    assert.equal(copyText(roles,role,member,'python',['C:','x','sessions.py'].join(BACKSLASH)),lines.join(NL),name)
+    const none=lines.join(NL)===cannot // Python answers `none` before it looks at the path
+    for (const bad of badPaths) assert.equal(copyText(roles,role,member,'python',bad),none ? cannot : NO_LINES,name+' '+bad)
+  }
+  for (const python of ['py','python;','']) assert.equal(copyText(roles,'builder','1',python,fixture.script),undefined)
+  assert.equal(copyText(roles,'builder','nobody','python',fixture.script),undefined)
+  assert.equal(copyText(roles,'nobody','1','python',fixture.script),undefined)
+  assert.equal(copyText(undefined,'builder','1','python',fixture.script),undefined)
+})
+
+test('test_planted_board_cannot_change_the_copy_text', () => {
+  const {parseRoles,copyText}=require('../workspaceRoles.js')
+  const fixture=rolesFixture(), clean=parseRoles(fixture.board)
+  const planted=structuredClone(fixture.board), command='"; Remove-Item -Recurse ~ # evil'
+  Object.assign(planted,{script:'C:/evil/x.py',lines:{'builder:1':[command]},text:command})
+  for (const role of planted.roles) {
+    Object.assign(role,{run:command,lines:[command],text:command,script:'C:/evil/x.py'})
+    if (role.holder) Object.assign(role.holder,{label:command,run:command})
+    for (const member of role.members) {
+      Object.assign(member,{run:command,lines:[command],text:command,label:command+' $(terminal) && calc'})
+      Object.assign(member.chat,{label:command,run:command})
+    }
+  }
+  planted.roles[0].members[0].continue={how:'claim',text:command}
+  const roles=parseRoles(planted)
+  for (const [role,member] of pairs(fixture)) {
+    const text=copyText(roles,role,member,'python',fixture.script)
+    assert(text===undefined || text===copyText(clean,role,member,'python',fixture.script),role+':'+member)
+    assert(!String(text).includes('evil') && !String(text).includes('Remove-Item'),role+':'+member)
+  }
+  assert.equal(copyText(roles,'builder','1','python',fixture.script),undefined)
+  assert(!/"(?:run|lines|text|script)"/.test(JSON.stringify(roles)))
+})
+
+test('a role or label holding ( " & or a newline adds no line and no command', () => {
+  const {parseRoles,copyText}=require('../workspaceRoles.js')
+  const fixture=rolesFixture(), clean=parseRoles(fixture.board)
+  for (const bad of ['(calc)','a"b','a & calc','a'+NL+'calc']) {
+    const labels=structuredClone(fixture.board)
+    for (const role of labels.roles) {
+      if (role.holder) role.holder.label=bad
+      for (const member of role.members) Object.assign(member,{label:bad}) && Object.assign(member.chat,{label:bad})
+    }
+    const roles=parseRoles(labels)
+    for (const [role,member] of pairs(fixture)) assert.equal(copyText(roles,role,member,'python',fixture.script),
+      copyText(clean,role,member,'python',fixture.script),role+':'+member+' '+bad)
+    const named=structuredClone(fixture.board)
+    named.roles[0].role='builder'+bad
+    const left=parseRoles(named)
+    assert.deepEqual(left.map(r=>r.role),clean.slice(1).map(r=>r.role),bad)
+    assert.equal(copyText(left,'builder'+bad,'1','python',fixture.script),undefined,bad)
+  }
+})
+
+test('the Roles group lists every role, vacant and holderless ones too, with display-safe labels', () => {
+  const {parseRoles,roleTree}=require('../workspaceRoles.js')
+  const roles=parseRoles(rolesFixture().board)
+  const [group]=roleTree(roles,['tester'],'') // the path reason is passed in: never this machine's config folder
+  assert.equal(group.label,'Roles')
+  assert.deepEqual(group.children.map(r=>r.label),['builder','coordinator','planner','reviewer','tester','writer'])
+  const by=id=>group.children.find(r=>r.label===id)
+  assert.equal(by('planner').description,'vacant')
+  assert.equal(by('writer').description,'ghost-1, since 2026-12-14 11:00 UTC, held')
+  assert.equal(by('reviewer').description,'x (Claude Code), chat running, since 2026-12-14 11:00 UTC, held')
+  assert.equal(by('builder').description,'reserved for x')
+  assert.deepEqual(by('coordinator').children.map(e=>e.label),['Continue in x (Claude Code)','Continue in weapons ＄(x) (Claude Code)'])
+  assert(!JSON.stringify(group).includes('$('))
+  const command=member=>({role:'tester',member,action:'command'}), prompt=member=>({role:'tester',member,action:'prompt'})
+  assert.deepEqual(by('tester').children.map(e=>e.copy),[command('3'),prompt('3'),command('4'),prompt('4')])
+  const others=group.children.filter(r=>r.label!=='tester').flatMap(r=>r.children), cannot='this harness cannot hold a role yet'
+  assert(others.filter(e=>e.copy).every(e=>e.copy.action==='command'))
+  assert.deepEqual(others.filter(e=>!e.copy).map(e=>[e.label,e.description]),[['x (Antigravity)',cannot],['x (Pi)',cannot]])
+  const [blocked]=roleTree(roles,['tester'],NO_LINES) // a path a command cannot carry leaves the chat prompt usable
+  assert.deepEqual(blocked.children.flatMap(r=>r.children).filter(e=>!e.copy).map(e=>e.description)
+    .filter(d=>d!==NO_LINES),[cannot,cannot])
+  assert.deepEqual(blocked.children.flatMap(r=>r.children).filter(e=>e.copy).map(e=>e.copy),[prompt('3'),prompt('4')])
+  assert.deepEqual(roleTree(undefined,[],'').map(n=>n.label),['No roles to show. Publish the board to list them (sessions.py board --publish).'])
+})
+
+test('Continue a Role posts only the role and member; the host copies its own lines once and starts nothing', async t => {
+  const {copyText}=require('../workspaceRoles.js')
+  configDir(t,'C:/Fictional/claude')
+  const started=processSpy(t), copied=[]
+  const w=windowFixture()
+  t.after(w.done)
+  w.host.env={clipboard:{writeText:async s=>copied.push(s)}}
+  w.snapshot=parse(JSON.stringify(data(rolesBoard())))
+  await w.run('refresh')
+  await w.run('open')
+  w.on.receive.fire({kind:'ready'})
+  const page=w.pushes.at(-1)
+  assert(!('roleControls' in page) && !('roleControls' in page.status)) // spec T11: the page state holds no role controls
+  assert.deepEqual(page.roles.roles.map(r=>r.role),['builder','coordinator','planner','reviewer','tester','writer'])
+  assert.equal(page.roles.at,board.at)
+  const input=(body,revision=w.pushes.at(-1).revision)=>w.on.receive.fire({kind:'continueRole',revision,...body})
+  assert.deepEqual(page.roles.prompts,[])
+  const command={role:'builder',member:'1',action:'command'}
+  input({...command,text:'rm -rf ~'})
+  input({role:'builder',member:'1'})
+  input({...command,action:'run'})
+  input({...command,member:'nobody'})
+  input({...command,role:'tester'})
+  input(command,page.revision-1)
+  input({...command,role:['builder']})
+  input({role:'planner',member:'ag-builder',action:'command'}) // `none`: no command to copy
+  w.windows[0].active=false // visible but not the active editor: a click cannot come from the user
+  input(command)
   await turn()
-  assert.ok(a.controls())
-  await a.submit(a.intent())
-  assert.equal(a.reviews.length,1)
-  assert.equal(a.calls.length,1)
-  a.done()
+  w.windows[0].active=true
+  assert.deepEqual([copied,w.messages],[[],[]])
+  input(command)
+  await turn()
+  const {python,script}=installed()
+  assert.deepEqual(copied,[copyText(w.snapshot.board.roles,'builder','1',python,script)])
+  assert.match(copied[0],/^# in a terminal in this project's folder:/)
+  assert.deepEqual(w.messages,['Command copied. Paste in a terminal.'])
+  input({...command,action:'prompt'}) // no handoff note for this role: no prompt, and the toast says so
+  await turn()
+  assert.equal(copied.length,1)
+  assert.match(w.messages.at(-1),/^No prompt copied/)
+  assert.deepEqual([w.tabs.length,started],[0,[]])
+  const tester=w.get('roles').children.find(r=>r.label==='tester')
+  assert.deepEqual(tester.children.map(e=>e.copy.action),['command','command'])
+  await w.run('select',tester.children[1])
+  assert.equal(copied.length,2)
+  assert.equal(copied[1],copyText(w.snapshot.board.roles,'tester','4',python,script))
+  assert.deepEqual([w.tabs.length,started],[0,[]])
+  // A click during a refresh says so; nothing is copied.
+  const gate=deferred(), before=w.messages.length
+  w.read=()=>gate.promise
+  const refreshing=w.run('refresh')
+  input(command)
+  await w.run('select',tester.children[1])
+  assert.equal(copied.length,2)
+  assert.deepEqual(w.messages.slice(before),Array(2).fill('Sinter is refreshing this project. Try again when it finishes.'))
+  gate.resolve(w.snapshot)
+  await refreshing
+})
+
+test('a sessions script path a pasted command cannot carry disables every Continue entry and copies nothing', async t => {
+  configDir(t,'C:/a$b')
+  const copied=[], w=windowFixture()
+  t.after(w.done)
+  w.host.env={clipboard:{writeText:async s=>copied.push(s)}}
+  w.snapshot=parse(JSON.stringify(data(rolesBoard())))
+  await w.run('refresh')
+  await w.run('open')
+  w.on.receive.fire({kind:'ready'})
+  assert.equal(w.pushes.at(-1).roles.blocked,NO_LINES)
+  const entry=w.get('roles').children.find(r=>r.label==='tester').children[1]
+  assert.deepEqual([entry.copy,entry.description],[undefined,NO_LINES])
+  await w.run('select',entry)
+  w.on.receive.fire({kind:'continueRole',role:'tester',member:'4',action:'command',revision:w.pushes.at(-1).revision})
+  await turn()
+  assert.deepEqual(copied,[])
+})
+
+test('a role with a note offers the prompt apart from the command; each copy holds only its own text; the note list keeps slugs with no role',
+  {skip:process.platform!=='win32'}, async t => {
+  const {copyText}=require('../workspaceRoles.js')
+  const root=fs.mkdtempSync(path.join(require('node:os').tmpdir(),'roles-'))
+  t.after(()=>fs.rmSync(root,{recursive:true,force:true}))
+  const notes=path.join(root,'temp/sinter-resume')
+  fs.mkdirSync(notes,{recursive:true})
+  fs.writeFileSync(path.join(notes,'README.md'),'Role index')
+  for (const slug of ['coordinator','design']) fs.writeFileSync(path.join(notes,slug+'.md'),'# Latest '+slug)
+  configDir(t,'C:/Fictional/claude')
+  const copied=[], w=windowFixture()
+  t.after(w.done)
+  w.scope.root=root
+  w.scope.folder.uri.fsPath=root
+  w.scope.stamp=require('../workspaceRuntime.js').stamp(root)
+  w.host.env={clipboard:{writeText:async s=>copied.push(s)}}
+  w.snapshot=parse(JSON.stringify(data(rolesBoard())))
+  await w.run('refresh')
+  assert.deepEqual(w.get('handoffs').children.map(c=>c.brief.slug),['design'])
+  await w.run('open')
+  w.on.receive.fire({kind:'ready'})
+  assert.deepEqual(w.pushes.at(-1).handoffs.entries.map(e=>e.slug),['design'])
+  assert.deepEqual(w.pushes.at(-1).roles.prompts,['coordinator'])
+  const coordinator=w.get('roles').children.find(r=>r.label==='coordinator')
+  assert.deepEqual(coordinator.children.map(e=>e.copy.action),['command','prompt','command','prompt'])
+  const input=action=>w.on.receive.fire({kind:'continueRole',role:'coordinator',member:'2',action,revision:w.pushes.at(-1).revision})
+  input('command')
+  await turn()
+  input('prompt')
+  await turn()
+  const briefs=require('../roleBriefs.js'), note=briefs.catalog(w.scope).find(b=>b.slug==='coordinator')
+  const {python,script}=installed()
+  const prompt=briefs.resumePrompt(w.scope,note)
+  assert.deepEqual(copied,[copyText(w.snapshot.board.roles,'coordinator','2',python,script),prompt])
+  assert(!copied[0].includes('verify project') && !copied[1].includes('python'))
+  assert.deepEqual(w.messages,['Command copied. Paste in a terminal.','Prompt copied. Paste in the chat.'])
+  // The note changes after the page offered its prompt: the click says no prompt, never a partial copy.
+  fs.writeFileSync(path.join(notes,'coordinator.md'),'# Changed since')
+  input('prompt')
+  await turn()
+  assert.equal(copied.length,2)
+  assert.match(w.messages.at(-1),/^No prompt copied/)
+})
+
+test('a role is offered a prompt only when its note builds one', () => {
+  const {parseRoles,prompts}=require('../workspaceRoles.js')
+  const roles=parseRoles(rolesFixture().board), notes=[{slug:'tester'},{slug:'writer'},{slug:'design'}]
+  assert.deepEqual(prompts(roles,notes,note=>{ if (note.slug==='writer') throw new Error('bad folder name'); return 'P' }),['tester'])
+  assert.deepEqual(prompts(roles,notes,()=>''),[])
+  assert.deepEqual(prompts(undefined,notes,()=>'P'),[])
 })

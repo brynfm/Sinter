@@ -18,13 +18,13 @@ Defaults for any project. The user's own instructions, or the project's, win whe
 - A question about look or feel is answered by using it: build, show, iterate.
 - Riskier than it looks (data loss, production, security, money, history): say so first; the user decides.
   Weight the process by risk: spec, review and plan for irreversible or hard-to-see work; else build, show, iterate.
-  Lighter = fewer review rounds, never a smaller session set, never unverified claims.
+  A bug fix: failing check, fix, one review. Lighter never means unverified claims.
 - A project convention fighting a tool's default -> change the convention at its source, no compensating exception.
 - Cheapest good method: pick the method that does the job well at the lowest cost, never a costlier one because
   usage looks plentiful. It picks the method, never whether work runs: usage and pace never hold or pause work,
   nor cheapen the model or effort. The user's own stop or pause, any reason, usage too: at once; never stop on your
   own for usage.
-  The session set is not a method choice: never trimmed for cost.
+  The standard session set, or the team a project already has, is not a method choice: never trimmed for cost.
 
 ## Values live in one place
 
@@ -55,9 +55,9 @@ Two readers, two styles.
 
 ## Tests
 
-- Targeted while working: the test being written while you work; the tests a change can affect at the end of
-  each task and after each fix.
-- The whole suite only at a key gate: before calling a larger piece finished, a release, or
+- No test runs while building. One run of the tests a change can affect, when the job is finished; after a failure
+  only what failed. Write a test only where a break hurts (data, security, money, timing).
+- The whole suite only at a key moment: before a release or going to production, or
   when the user asks for the full suite by name. One named test is targeted. Cannot tell what a change affects -> the whole suite. Docs-only change -> none, unless a test
   reads the doc.
 - A test checks one behaviour at the least cost: small input, an injected clock; whole-system tests in the full tier.

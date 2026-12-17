@@ -18,8 +18,8 @@ import pytest
 
 from sinterlib import publish
 from sinterlib import publish_checks as checks
-from test_publish_repo import (USER_NAME, commit, first_publish, heads, lists, make_project,  # noqa: F401 (lists:
-                               privacy_config)  # autouse fixture: the temp names lists)
+from test_publish_repo import (USER_NAME, commit, first_publish, heads, lists, make_project,  # noqa: F401 (lists,
+                               privacy_config, role_allowed)  # role_allowed: autouse: names lists, role allowed)
 
 ROOT = Path(__file__).resolve().parent.parent
 XMP_NAMESPACE = b'http://ns.adobe.com/xap/1.0/' + bytes(1)

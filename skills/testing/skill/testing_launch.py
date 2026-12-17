@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -41,17 +42,31 @@ def tree_popen_kwargs() -> dict[str, Any]:
 POSIX_NICE = 10
 
 
-def test_popen_kwargs(env: Mapping[str, str]) -> dict[str, Any]:
+def _lowered(env: Mapping[str, str]) -> bool:
+    return env_value(env, 'TESTS_NORMAL_PRIORITY') != '1'
+
+
+def test_popen_kwargs(env: Mapping[str, str], threaded: bool = False) -> dict[str, Any]:
     """tree_popen_kwargs for a test command, one step below normal priority (children inherit it): a run takes the
-    CPU other sessions leave idle instead of competing with them equally. It runs longer, never fails."""
+    CPU other sessions leave idle instead of competing with them equally. It runs longer, never fails. threaded:
+    no preexec_fn (unsafe while other threads run); start_command lowers the POSIX child after start instead."""
     kwargs = tree_popen_kwargs()
-    if env_value(env, 'TESTS_NORMAL_PRIORITY') == '1':
+    if not _lowered(env):
         return kwargs
     if WINDOWS:
         kwargs['creationflags'] |= subprocess.BELOW_NORMAL_PRIORITY_CLASS
-    else:
+    elif not threaded:
         kwargs['preexec_fn'] = lambda: os.nice(POSIX_NICE)
     return kwargs
+
+
+def _lower_after_start(proc: subprocess.Popen[Any]) -> None:
+    """POSIX, threaded launch: the child's process group POSIX_NICE below this process; best effort."""
+    try:
+        niceness = min(os.getpriority(os.PRIO_PROCESS, 0) + POSIX_NICE, 19)
+        os.setpriority(os.PRIO_PGRP, proc.pid, niceness)
+    except (AttributeError, OSError):
+        pass
 
 
 def kill_tree(proc: subprocess.Popen[Any]) -> None:
@@ -135,11 +150,68 @@ def junit_all_skipped(path: Path) -> bool:
     return bool(cases) and all(case.find('skipped') is not None for case in cases)
 
 
+class Running:
+    """A started unit. wait() (any one thread) gives its Outcome, killing the tree at the timeout counted from the
+    start; kill() ends the tree from any thread, once."""
+
+    def __init__(self, name: str, proc: subprocess.Popen[Any], counter: Any, started: datetime, clock: float,
+                 timeout: float, junit_path: Path | None, log_path: Path) -> None:
+        self.name, self.proc, self._counter = name, proc, counter
+        self._started, self._clock, self._timeout = started, clock, timeout
+        self._junit_path, self._log_path = junit_path, log_path
+        self._kill_lock = threading.Lock()
+        self._killed = False
+
+    def kill(self) -> None:
+        with self._kill_lock:
+            if self._killed:
+                return
+            self._killed = True
+        kill_tree(self.proc)
+
+    def wait(self) -> Outcome:
+        peak: int | None = None
+        processes: int | None = None
+        try:
+            code: int | None
+            left = max(self._timeout - (time.monotonic() - self._clock), 0.0)
+            code, peak = wait_with_peak(self.proc, left)
+            processes = self._counter.total() if self._counter else None
+        except subprocess.TimeoutExpired:
+            self.kill()  # taskkill /T or killpg, then reaps it
+            code = None
+        finally:
+            if self._counter:
+                self._counter.close()
+        seconds = round(time.monotonic() - self._clock, 3)
+        junit_path = self._junit_path
+        test_seconds, slowest = junit_times(junit_path) if junit_path is not None else (None, [])
+        if code is None:
+            word, reason = 'FAIL', 'timeout'
+        else:
+            word, reason = ('PASS' if code == 0 else 'PAUSED' if code == PAUSED_EXIT else 'FAIL'), None
+            if word == 'PASS' and junit_path is not None and junit_ran_nothing(junit_path):
+                word, reason = 'FAIL', 'no tests'  # exit 0 with nothing run proves nothing, and is never reused
+            elif word == 'PASS' and junit_path is not None and junit_all_skipped(junit_path):
+                reason = 'all skipped'  # PASS: a machine without the tool still lands; never reused (testing_records)
+        return Outcome(self.name, word, code, seconds, self._started, reason, test_seconds, slowest, self._log_path,
+                       self._timeout if code is None else None, peak_rss_bytes=peak, processes=processes)
+
+
 def run_command(name: str, argv: Sequence[str], root: Path, work: Path, timeout: float, junit: bool,
                 env: Mapping[str, str] | None = None, workers: int | None = None) -> Outcome:
     """Runs one command from the root, output to work/logs/<name>-<pid>-<epoch ms>.log; past timeout it is killed
     with its children.
     PASS on exit 0, PAUSED on 75, else FAIL; CANNOT RUN when the program is missing or will not start."""
+    found = start_command(name, argv, root, work, timeout, junit, env, workers)
+    return found if isinstance(found, Outcome) else found.wait()
+
+
+def start_command(name: str, argv: Sequence[str], root: Path, work: Path, timeout: float, junit: bool,
+                  env: Mapping[str, str] | None = None, workers: int | None = None,
+                  threaded: bool = False) -> Running | Outcome:
+    """run_command's start: the Running unit, or its CANNOT RUN Outcome. threaded: other threads run beside this
+    launch (no preexec_fn)."""
     started = now_utc()
     stem = f'{name}-{os.getpid()}-{int(time.time() * 1000)}'  # one file per run: parallel runs never share one
     junit_path = work / 'junit' / f'{stem}.xml' if junit else None
@@ -157,37 +229,16 @@ def run_command(name: str, argv: Sequence[str], root: Path, work: Path, timeout:
     except OSError as err:
         return Outcome(name, 'CANNOT RUN', None, 0.0, started, f'cannot write its log: {err}')
     clock = time.monotonic()
-    with log:  # closed before the log is read back
+    with log:  # the child holds its own handle: ours closes before the log is read back
         try:
             proc, counter = testing_job.start(command, cwd=root, stdin=subprocess.DEVNULL, stdout=log,
                                               stderr=subprocess.STDOUT, env={**os.environ, **extra_env, **(env or {})},
-                                              **test_popen_kwargs(os.environ))
+                                              **test_popen_kwargs(os.environ, threaded))
         except OSError as err:
             return Outcome(name, 'CANNOT RUN', None, 0.0, started, f'cannot start {command[0]}: {err}')
-        peak: int | None = None
-        processes: int | None = None
-        try:
-            code: int | None
-            code, peak = wait_with_peak(proc, timeout)
-            processes = counter.total() if counter else None
-        except subprocess.TimeoutExpired:
-            kill_tree(proc)  # taskkill /T or killpg, then reaps it
-            code = None
-        finally:
-            if counter:
-                counter.close()
-    seconds = round(time.monotonic() - clock, 3)
-    test_seconds, slowest = junit_times(junit_path) if junit_path is not None else (None, [])
-    if code is None:
-        word, reason = 'FAIL', 'timeout'
-    else:
-        word, reason = ('PASS' if code == 0 else 'PAUSED' if code == PAUSED_EXIT else 'FAIL'), None
-        if word == 'PASS' and junit_path is not None and junit_ran_nothing(junit_path):
-            word, reason = 'FAIL', 'no tests'  # exit 0 with nothing run proves nothing, and is never reused
-        elif word == 'PASS' and junit_path is not None and junit_all_skipped(junit_path):
-            reason = 'all skipped'  # PASS: a machine without the tool still lands; never reused (testing_records)
-    return Outcome(name, word, code, seconds, started, reason, test_seconds, slowest, log_path,
-                   timeout if code is None else None, peak_rss_bytes=peak, processes=processes)
+    if threaded and not WINDOWS and _lowered(os.environ):
+        _lower_after_start(proc)
+    return Running(name, proc, counter, started, clock, timeout, junit_path, log_path)
 
 
 def _log_lines(path: Path | None) -> list[str]:
