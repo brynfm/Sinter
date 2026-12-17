@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 import converse  # module attrs: tests swap converse.converse
+import feature
+import measure
 import pass_check  # module attrs: tests swap pass_check.check
 from converse import Conversation
 from driver_facts import assemble_facts, clone_folder, post_facts, screen_witness_lines
@@ -22,7 +24,8 @@ from persona import PersonaContext
 from probe import (ENV_ROOT_NAMES, GUARD_COPY_NAME, HOOK_SHELL_UNKNOWN, LIVE_LOG_NAME, MISSING, SETTINGS_NAME,
                    child_stderr, guard_files, hook_shell_of, identity)
 from redact import Redactor, scan_tree
-from report import ReportMeta, keep_hit_lines, permission_denials, review_denials, report_texts, write_report
+from report import (ReportMeta, keep_hit_lines, permission_denials, report_texts, review_denials, write_checked,
+                    write_report)
 from stage import Stage, remove_stage, sinter_folders
 from witness import WitnessError, changes
 
@@ -33,6 +36,7 @@ NOTE_ROWS = (CANNOT_ROWS - {'driver_error'}) | {'post_facts', 'token_scan', 'sta
 HOOK_SHELL_KEY = 'hook_shell'  # probe.identity key
 UNKNOWN = 'unknown'
 NO_REPORT = 'keep check hit; nothing kept'
+FEATURE_STREAM_NAME = 'feature-stream.jsonl'
 SCAN_NAMED = 5  # token-scan hits named in the row
 
 
@@ -42,8 +46,9 @@ def empty_conversation() -> Conversation:
 
 def live(staged, checked, ready, the_child, *, first: str, variant: str, wall_minutes: int, keep: bool,
          report_folder: Path, alive: Callable[[], list[str] | None], take: Callable[[], dict[str, str]], run_tool,
-         watchdog_factory) -> str:
-    """The live run after spawn -> final verdict (printed with the report line). Any raise -> caller's driver error."""
+         watchdog_factory, spawns: feature.Spawns | None = None) -> str:
+    """The live run after spawn -> final verdict (printed with the report line). Any raise -> caller's driver error.
+    spawns (run --feature): the benchmark's second child, inside the same witness window."""
     made = staged.made
     hits: list[str] = []
 
@@ -73,6 +78,10 @@ def live(staged, checked, ready, the_child, *, first: str, variant: str, wall_mi
     post = post_facts(python=checked.python, git=checked.git, home=made.home, project=made.project,
                       clone=clone_folder(variant, made.home, talk.answered_path), env=ready.env, run_tool=run_tool)
     rows.append(Criterion('post_facts', not post.problems, '; '.join(post.problems)))
+    if spawns is not None:
+        rows += _benchmark(staged, checked, ready, talk, guard_lines, wall_seconds, post.status_ok, spawns,
+                           ctx=ctx, scrubber=scrubber, hits=hits, report_folder=report_folder,
+                           wall_minutes=wall_minutes, watchdog_factory=watchdog_factory)
     witness_lines = _witness(ready.before, take, staged, rows)
     facts = assemble_facts(variant=variant, stage=made, conversation=talk, guard_log=guard_lines, post=post,
                            remote_commit=staged.remote.commit, witness_lines=witness_lines, identity_problems=problems,
@@ -88,6 +97,48 @@ def live(staged, checked, ready, the_child, *, first: str, variant: str, wall_mi
                       staged.remote.tree, review_denials(guard_lines), permission_denials(talk.kept_lines))
     return finish(staged, report_folder, combine(checked_verdict, rows, criteria), [*criteria, *rows], talk, meta,
                   leave=lambda: leave_stage(made, found, keep=keep and scan.ok))  # token hit: removed despite --keep
+
+
+def _benchmark(staged, checked, ready, talk: Conversation, guard_lines, wall_seconds: float, installed: bool,
+               spawns: feature.Spawns, *, ctx: PersonaContext, scrubber, hits: list[str],
+               report_folder: Path, wall_minutes: int, watchdog_factory) -> list[Criterion]:
+    """Feature child, then benchmark.json (numbers of both phases) and the feature stream in the report folder. An
+    error here fails the run and leaves the install's facts and report standing (an interrupt propagates)."""
+    made = staged.made
+    numbers = {'commit': staged.remote.commit, 'tree': staged.remote.tree,
+               'install': measure.measure(talk, guard_lines, wall_seconds), 'feature': None}
+
+    def kept(row: str, name: str, text: str) -> Criterion:
+        path = write_checked(report_folder, {name: staged.scrub(text)}, staged.keep_check)
+        return Criterion(row, path is not None, '' if path else NO_REPORT)
+
+    rows: list[Criterion] = []
+    try:
+        why = feature.blocked(made, installed)
+        if why is not None:
+            rows.append(Criterion('feature_works', False, why))
+        else:
+            run = feature.run_feature(made, spawns, ctx=ctx, python=checked.python, env=ready.env,
+                                      log_path=made.guard / LIVE_LOG_NAME, scrubber=scrubber,
+                                      wall_seconds=wall_minutes * 60.0, watchdog_factory=watchdog_factory,
+                                      token_hits=staged.redactor.hits)
+            hits.extend(run.talk.redaction_hits)
+            hits.extend(child_stderr(run.child, staged.redactor, staged.scrub, show=not run.talk.events,
+                                     what='feature child'))
+            rows += feature.rows(run, _shell_problem(made, ready, hook_shell_of(run.guard_lines)))
+            numbers['feature'] = {**measure.measure(run.talk, run.guard_lines, run.seconds), 'works': run.trial.works,
+                                  'questions': run.questions, 'corrections': run.corrections}
+            rows.append(kept('feature_stream', FEATURE_STREAM_NAME,
+                             ''.join(line + '\n' for line in run.talk.kept_lines)))
+    except Exception as error:  # noqa: BLE001
+        rows.append(Criterion('feature_phase', False, staged.redactor.redact(f'{type(error).__name__}: {error}')))
+    changed = guard_files(made.guard) != ready.guard_before  # also after an error
+    rows.append(Criterion('feature_guard_files', not changed, 'guard file changed' if changed else ''))
+    try:
+        rows.append(kept('benchmark', measure.BENCHMARK_NAME, json.dumps(numbers, indent=2) + '\n'))
+    except OSError as error:
+        rows.append(Criterion('benchmark', False, f'not written: {type(error).__name__}'))
+    return rows
 
 
 def driver_error(staged, text: str, *, alive: Callable[[], list[str] | None], keep: bool, variant: str,
@@ -206,13 +257,18 @@ def _guard_problems(made: Stage, ready, guard_lines: Sequence[GuardLine], rows: 
                 or ready.guard_before.get(name) != after.get(name)]  # MISSING never matches
     shell = hook_shell_of(guard_lines)
     rows.append(Criterion('live_hook_shell', shell is not None, '' if shell else f'live log: {HOOK_SHELL_UNKNOWN}'))
-    if shell is not None:
-        probed = ready.probe.hook_shell
-        same_path = probed is not None and ntpath.normcase(str(shell)) == ntpath.normcase(str(probed))  # I13
+    problem = _shell_problem(made, ready, shell) if shell is not None else None
+    return [*problems, problem] if problem else problems
+
+
+def _shell_problem(made: Stage, ready, shell: Path | None) -> str | None:
+    """A live child's hook shell vs the probe's, path and digest; None shell (unnamed or several) differs too."""
+    probed = ready.probe.hook_shell
+    if shell is not None and probed is not None and ntpath.normcase(str(shell)) == ntpath.normcase(str(probed)):  # I13
         digest = identity(made.guard / SETTINGS_NAME, made.guard / GUARD_COPY_NAME, shell).get(HOOK_SHELL_KEY)
-        if not same_path or digest == MISSING or digest != ready.probe.identity.get(HOOK_SHELL_KEY):
-            problems.append("hook shell of the live run differs from the probe's (path or digest)")
-    return problems
+        if digest != MISSING and digest == ready.probe.identity.get(HOOK_SHELL_KEY):
+            return None
+    return "hook shell of the live run differs from the probe's (path or digest)"
 
 
 def _witness(before: dict[str, str], take: Callable[[], dict[str, str]], staged, rows: list[Criterion]) -> list[str]:

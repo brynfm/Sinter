@@ -21,12 +21,12 @@ import json
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Sequence
 
 from guard_log import read_log
 from job import JobChild, Watchdog
 from pass_check import Matcher, PersonaTurn
-from persona import PersonaContext, answer
+from persona import Answer, PersonaContext, answer
 from probe_steps import DRAIN_MAX_LINES, ROTATE
 from stream import Event, parse_lines_counted
 
@@ -83,10 +83,13 @@ class _Talk:
     """State of one conversation; every `take`/`send` returns False when the run stops."""
 
     def __init__(self, child: JobChild, ctx: PersonaContext, log_path: Path, scrubber: Callable[[str], str],
-                 folder_check: Callable[[], list[str]], max_turns: int, hooks_required: bool | None) -> None:
+                 folder_check: Callable[[], list[str]], max_turns: int, hooks_required: bool | None,
+                 responder: Callable[[str, Sequence[str]], Answer | None] | None) -> None:
         self.child, self.ctx, self.log_path = child, ctx, log_path
         self.scrubber, self.folder_check, self.max_turns = scrubber, folder_check, max_turns
         self.matcher = Matcher(hooks_required)
+        self.responder = responder or (lambda text, earlier: answer(text, ctx, earlier))
+        self.answers_silence = responder is not None  # own responder: also asked after a turn with no text
         self.conversation = Conversation([], [], [], None, [], 0, None, [], [])
         self.calls: dict[str, Event] = {}
         self.last_text: Event | None = None
@@ -196,7 +199,9 @@ class _Talk:
             return True
         if self.stdin_closed:
             return True
-        reply = answer(question.text, self.ctx, earlier) if question is not None else None
+        if question is None and self.answers_silence:
+            question = Event(len(self.conversation.events) - 1, 'text')
+        reply = self.responder(question.text, earlier) if question is not None else None
         if reply is None:
             self.close()  # no question: the run ends; drain to EOF
             return True
@@ -223,11 +228,13 @@ class _Talk:
 def converse(child: JobChild, ctx: PersonaContext, first: str, log_path: Path, scrubber: Callable[[str], str],
              folder_check: Callable[[], list[str]], wall_seconds: float, max_turns: int = MAX_TURNS,
              watchdog_factory=Watchdog, *, hooks_required: bool | None = None,
-             token_hits: Callable[[str], list[str]] | None = None) -> Conversation:
+             token_hits: Callable[[str], list[str]] | None = None,
+             responder: Callable[[str, Sequence[str]], Answer | None] | None = None) -> Conversation:
     """Run the practice conversation to its end, a cap, a FAIL answer or a live kill (module doc: order, exits).
     The wall cap is a timer, independent of reads (I3): expiry terminates the job, ending child.lines().
-    token_hits (the redactor's hits) scans lines read after a stop; None = no drain."""
-    talk = _Talk(child, ctx, log_path, scrubber, folder_check, max_turns, hooks_required)
+    token_hits (the redactor's hits) scans lines read after a stop; None = no drain.
+    responder(text, earlier texts) answers every turn, a textless one as ''; None = the install persona."""
+    talk = _Talk(child, ctx, log_path, scrubber, folder_check, max_turns, hooks_required, responder)
     wall = threading.Event()
 
     def expire() -> None:

@@ -52,7 +52,8 @@ def test_every_machine_list_loads_and_names_only_what_sinter_has():
 # j394: skillOverrides `name-only` entries in settings/shared.json (token cut; docs/knowledge/context-floor-2026-12-09.md)
 NAME_ONLY = ['dataviz', 'update-config', 'keybindings-help', 'fewer-permission-prompts', 'claude-approvals', 'schedule',
              'loop', 'run', 'workflow-authoring', 'production-change', 'project-tracker', 'project-analysis',
-             'project-design', 'project-report', 'security-test', 'redesign-page', 'routine', 'private-data']
+             'project-design', 'project-report', 'redesign-page', 'routine']
+# owner 2026-12-16: private-data and security-test keep their descriptions: a missed trigger costs most there
 # Claude Code bundled skills, not in repo
 BUNDLED_NAME_ONLY = {'dataviz', 'update-config', 'keybindings-help', 'fewer-permission-prompts', 'claude-approvals',
                      'schedule', 'loop', 'run', 'workflow-authoring'}

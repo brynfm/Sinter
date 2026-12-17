@@ -2,7 +2,7 @@
 T9-b): Sinter's Pi session extension into <Pi agent dir>/extensions/sinter-session/: index.ts, pi_session_hook.py,
 outside_hook_core.py, outside_hook_paths.py, outside_hook_cost.py, outside_hook_plan.py, outside_hook_process.py, all
 in one folder (the hook finds the five outside_hook files beside itself), the guard mod's command check copies in
-guard/, joins.ts, config.ts and board.ts (index.ts imports them), and a generated session-command.json {python,
+guard/, joins.ts, config.ts, board.ts and woken.ts (index.ts imports them), and a generated session-command.json {python,
 prefix, sessions}. No package.json: Pi then loads index.ts as it is. Pi absent (no agent folder) -> skipped, one line.
 sinterlib/pi_session.py calls the same functions for sinter.py install and uninstall (python and prefix: the machine
 list's interpreter and the Claude tree's sessions.py); the verb takes the Python that runs it and pi-command.json
@@ -23,10 +23,10 @@ EXTENSION = 'sinter-session'
 COMMAND_FILE = 'session-command.json'  # pi/sinter-session/config.ts CONFIG; pi_session_hook.PREFIX_FILES[0]
 PREFIX_COPY = 'pi-command.json'  # beside sessions.py: sinter.py install writes it (plan R6); sessions_outside reads it
 GUARD_FOLDER = 'guard'  # index.ts GUARD: the copies pi_guard_copies.copy_list() names (a sessions test checks they agree)
-GUARD = ('ansic.ts', 'brackets.ts', 'claudefiles.ts', 'command.ts', 'crash.ts', 'dbwrite.ts', 'drivesearch.ts', 'envforge.ts', 'folders.ts',
-         'requests.ts', 'rules.ts', 'sessionsmode.ts', 'shell.ts')
+GUARD = ('ansic.ts', 'brackets.ts', 'claudefiles.ts', 'command.ts', 'crash.ts', 'drivesearch.ts', 'folders.ts', 'heredocs.ts',
+         'rules.ts', 'shell.ts')
 JOINS = 'joins.ts'  # index.ts imports it with the guard copies: what joins a shell line's commands
-EXTENSION_PARTS = ('config.ts', 'board.ts')  # index.ts imports both: the config and the board's events
+EXTENSION_PARTS = ('config.ts', 'board.ts', 'woken.ts')  # index.ts imports each: config, board events, woken check
 SOURCES = {'outside_hook_core.py': 'outside_hook_core.py', 'outside_hook_paths.py': 'outside_hook_paths.py',
            'outside_hook_cost.py': 'outside_hook_cost.py', 'outside_hook_plan.py': 'outside_hook_plan.py',
            'outside_hook_process.py': 'outside_hook_process.py',
@@ -39,6 +39,8 @@ INSTALLED = ('outside_hook_core.py', 'outside_hook_paths.py', 'outside_hook_cost
              'outside_hook_process.py',
              'pi_session_hook.py',
              *(f'{GUARD_FOLDER}/{name}' for name in GUARD), JOINS, *EXTENSION_PARTS, COMMAND_FILE, 'index.ts')
+# guard copies the guard cut retired: an older install's, removed by install and uninstall (index.ts imports none)
+RETIRED = tuple(f'{GUARD_FOLDER}/{name}' for name in ('dbwrite.ts', 'envforge.ts', 'requests.ts', 'sessionsmode.ts'))
 STORE_ALIAS_PARTS = ('appdata', 'local', 'microsoft', 'windowsapps')  # sinterlib/antigravity.STORE_STUB_PARTS
 TEMP_SUFFIX = '.tmp'
 # ruling T9-d: the prefix is pasted unquoted into shell lines; each path keeps to characters a shell takes as they are
@@ -160,17 +162,20 @@ def absent_line(agent: Path) -> str | None:
 
 def install(agent: Path, skill: Path, python: str, prefix: str, *, apply: bool, sessions: str) -> list[str]:
     """The extension's plan (apply False: writes nothing) or install; one line. Only files that differ are written, each
-    whole (temp file, then replace). InstallRefused: a bad python, a missing source; WriteFailed: a failed write."""
+    whole (temp file, then replace); then RETIRED copies there are removed (one that stays: a NOT_REMOVED line).
+    InstallRefused: a bad python, a missing source; WriteFailed: a failed write."""
     absent = absent_line(agent)
     if absent is not None:
         return [absent]
     files = wanted(skill, python, prefix, sessions)
     folder = extension_dir(agent)
     due = [name for name, data in files.items() if _read(folder / name) != data]
-    if not due:
+    retired = [name for name in RETIRED if (folder / name).is_file()]
+    if not due and not retired:
         return [CURRENT.format(folder=folder.as_posix())]
     if not apply:
-        return [WOULD_WRITE.format(folder=folder.as_posix(), names=', '.join(due))]
+        return ([WOULD_WRITE.format(folder=folder.as_posix(), names=', '.join(due))] if due else []) + (
+            [WOULD_REMOVE.format(folder=folder.as_posix(), names=', '.join(retired))] if retired else [])
     written: list[str] = []
     for name in due:
         try:
@@ -180,7 +185,11 @@ def install(agent: Path, skill: Path, python: str, prefix: str, *, apply: bool, 
             raise WriteFailed(WRITE_FAILED.format(path=(folder / name).as_posix(), error=error.strerror or error,
                                                      names=', '.join(written) or 'none')) from None
         written.append(name)
-    return [WROTE.format(folder=folder.as_posix(), names=', '.join(written))]
+    left = [name for name in retired if not _removed(folder / name)]
+    gone = [name for name in retired if name not in left]
+    return ([WROTE.format(folder=folder.as_posix(), names=', '.join(written))] if written else []) + (
+        [REMOVED.format(folder=folder.as_posix(), names=', '.join(gone))] if gone else []) + (
+        [NOT_REMOVED.format(folder=folder.as_posix(), names=', '.join(left))] if left else [])
 
 
 def uninstall(agent: Path, *, apply: bool) -> list[str]:
@@ -189,7 +198,7 @@ def uninstall(agent: Path, *, apply: bool) -> list[str]:
     RemoveFailed, nothing else removed: a config or hook gone under a loaded index.ts blocks every Pi write (N-M1); a
     later file that stays -> a NOT_REMOVED line, never a raise (A-M7, T9-M1)."""
     folder = extension_dir(agent)
-    present = [name for name in reversed(INSTALLED) if (folder / name).is_file()]
+    present = [name for name in (*reversed(INSTALLED), *RETIRED) if (folder / name).is_file()]
     if not present:
         return []
     if not apply:
@@ -232,6 +241,15 @@ def _read(path: Path) -> bytes | None:
 
 def _remove(path: Path) -> None:
     path.unlink(missing_ok=True)
+
+
+def _removed(path: Path) -> bool:
+    """path removed (or already gone); False when it stays."""
+    try:
+        _remove(path)
+    except OSError:
+        return False
+    return True
 
 
 def _write(path: Path, data: bytes) -> None:

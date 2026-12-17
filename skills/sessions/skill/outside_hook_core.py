@@ -399,7 +399,7 @@ def kept_keys(keys: list[str], pending_keys: set[str]) -> list[str]:
 
 
 # -- the database read: once ag_hook's layer (ruling R1); ag_hook imports it since j361 ----------------------------
-SCHEMA_OLDEST, SCHEMA_EXPECTED = 21, 22  # 21 (no role tables) up to sessions_store.SCHEMA_VERSION; else none read
+SCHEMA_OLDEST, SCHEMA_EXPECTED = 21, 23  # 21 (no role tables) up to sessions_store.SCHEMA_VERSION; else none read
 DB_TIMEOUT_S = 0.3  # a writer holding the database past this: nothing read (the hook never waits on it)
 DATABASE = Path('.claude') / 'session-roles' / 'sessions.db'  # sessions_base.DATABASE
 AG_HARNESS = 'antigravity:'  # sessions_outside.AG.name_prefix: a bound Antigravity row's name starts so
@@ -429,12 +429,20 @@ class Binding(NamedTuple):
     row: int  # sessions.id
 
 
+def read_only_uri(db: Path) -> str:
+    """`db`'s read-only SQLite URI (absolute; a space or '#' escaped). A share (UNC; a mapped drive resolve() names by
+    its share) gets an empty authority: SQLite refuses `file://server/...` (j570). sessions_store.connect uses it too."""
+    uri = Path(os.path.abspath(db)).as_uri()
+    if not uri.startswith('file:///'):
+        uri = 'file:////' + uri[len('file://'):]
+    return uri + '?mode=ro'
+
+
 @contextlib.contextmanager
 def snapshot(db: Path, timeout_s: float = DB_TIMEOUT_S) -> Iterator[sqlite3.Connection]:
     """One read transaction on a read-only connection (`mode=ro`: never creates or writes the file); the schema checked
     first (Unreadable). A hot journal or a writer past `timeout_s` fails the open (sqlite3.Error)."""
-    conn = sqlite3.connect(Path(os.path.abspath(db)).as_uri() + '?mode=ro', uri=True, timeout=timeout_s,
-                           isolation_level=None)
+    conn = sqlite3.connect(read_only_uri(db), uri=True, timeout=timeout_s, isolation_level=None)
     try:
         conn.execute('BEGIN')
         if not SCHEMA_OLDEST <= conn.execute('PRAGMA user_version').fetchone()[0] <= SCHEMA_EXPECTED:

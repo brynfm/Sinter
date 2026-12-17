@@ -6,7 +6,7 @@ path (its fix needs it).
 The shim (T6, privacy_hooks_install: installed there, its names re-exported here) runs `python privacy_hooks.py <hook>
 [git's arguments]` in the repo; prepush_scan's entry calls pre_push. privacy.json absent or `mode` false: the commit
 hooks pass, pre-push runs prepush_scan's path (P15). pre-push runs the role fence first (j508 D7: role_fence). Stdlib
-plus privacy_* / outside_hook_privacy / prepush_scan / role_fence / role_identity only: never a sessions module."""
+plus privacy_* / outside_hook_privacy / prepush_scan / role_fence / role_identity / role_console only: never a sessions module."""
 from __future__ import annotations
 
 import os

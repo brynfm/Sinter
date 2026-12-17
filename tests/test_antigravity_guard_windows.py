@@ -16,7 +16,8 @@ _spec = importlib.util.spec_from_file_location('guard', HARNESS / 'guard.py')
 guard = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(guard)
 BACKSLASH = chr(92)  # no backslash in this file's text (tool layers halve them)
-PARTS = ('guard_claudefiles.py', 'guard_requests.py')  # G10, G11 (j436): without one guard.py denies every call
+# G10, Codex's plain-read test, the lexer, the POSIX parse (j524): without one guard.py denies every call
+PARTS = ('guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py', 'guard_reader.py', 'guard_shell.py')
 
 
 def payload(command):

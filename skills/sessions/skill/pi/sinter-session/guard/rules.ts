@@ -1,12 +1,11 @@
 // The guard's rules (design §4.2). G1, python with no program, G5, a search over a whole drive (drivesearch.ts),
-// G8, claude without an explicit non-Fable model, and G9, a write to the sessions database outside sessions.py
-// (dbwrite.ts; called from command.ts: judgeCommand for shell text, judgeFileText for a file tool's text), apply
-// everywhere. G2-G4, the git rules, apply only in a project
-// set up for /sessions, where several sessions share one working tree. Pure: the caller says which directories
+// and G8, claude without an explicit non-Fable model, apply everywhere. G2-G4, the git rules, apply only in a project
+// set up for /sessions, where several sessions share one working tree, never in a throwaway repository under the
+// system temp folder (command.ts inScratchRepo). Pure: the caller says which directories
 // belong to such a project (`sessionsAt`; undefined = not known, rules off) and what an absolute path is on disk
 // (`kindOf`; undefined = not known or not there).
 
-import { cmdName, resolvePath, type Command, type Parsed } from './shell.ts'
+import { cmdName, resolvePath, type Command, type Parsed, type Shell } from './shell.ts'
 import { driveSearch } from './drivesearch.ts'
 
 export type SessionsAt = (dir: string) => boolean | undefined
@@ -18,40 +17,137 @@ export const judge = (parsed: Parsed, sessionsAt: SessionsAt, kindOf: KindOf = (
   for (const cmd of parsed.commands) {
     const tooWide = driveSearch(cmd, parsed.home)
     if (tooWide) return tooWide
-    const name = cmdName(cmd.argv[0])
     const env = modelEnv(cmd, lineEnv)
-    if (CLAUDE.test(name)) {
-      const refused = headlessClaude(cmd, env)
-      if (refused) return refused
-      continue
+    for (const name of commandNames(cmd.argv[0], cmd.shell)) {
+      if (CLAUDE.test(name)) {
+        const refused = headlessClaude(cmd, env)
+        if (refused) return refused
+        continue
+      }
+      if (PYTHON.test(name)) {
+        const refused = python(name, cmd)
+        if (refused) return refused
+        continue
+      }
+      if (name !== 'git') continue
+      // D-F1: a folder the command hides is judged as the session's; path questions keep it unknown, so only literal
+      // sweeps (`-A`, `.`, no paths, `--hard`) refuse there. j668: the reading before first, then its expansion readings.
+      for (const git of gitReadings(cmd, parsed.home)) {
+        const project = git.dir ?? parsed.fallbackDir
+        if (project === null || sessionsAt(project) !== true) continue
+        const refused = gitRule(git.sub, git.args, git.dir, kindOf)
+        if (!refused) continue
+        const hidden = git.dir === null ? " (Directory not readable from the command: judged as this session's project.)" : ''
+        return `${refused}${hidden} Another repository? Put \`cd <dir> &&\` or \`git -C <dir>\` in the same command.`
+      }
     }
-    if (PYTHON.test(name)) {
-      const refused = python(name, cmd)
-      if (refused) return refused
-      continue
-    }
-    if (name !== 'git') continue
-    const git = splitGit(cmd, parsed.home)
-    // D-F1: a folder the command hides is judged as the session's; path questions keep it unknown, so only literal
-    // sweeps (`-A`, `.`, no paths, `--hard`) refuse there.
-    const project = git?.dir ?? parsed.fallbackDir
-    if (git === null || project === null || sessionsAt(project) !== true) continue
-    const refused = gitRule(git.sub, git.args, git.dir, kindOf)
-    if (!refused) continue
-    const hidden = git.dir === null ? " (Directory not readable from the command: judged as this session's project.)" : ''
-    return `${refused}${hidden} Another repository? Put \`cd <dir> &&\` or \`git -C <dir>\` in the same command.`
   }
   return null
 }
+
+// j667: a command word an expansion starts names what follows it (`$(true)python`, `${x}python` run python when it
+// expands to nothing): the text after its last `)`, `}` or backtick, judged besides the name itself (only adds refusals).
+// M4: only a word that starts with one (`x$(true)python` runs xpython). The git rules (gitDirs, G7) read it too.
+// j668 RR-M2 (Bash only; PowerShell reads `${GIT:-git}` as a variable's name): also the name the word's text gives with
+// its expansions empty (`git${x}`, `g${x}it`) or taking their defaults (`${GIT:-/usr/bin/git}`, `${1:-git}`), and the
+// last word of a lookup bash runs as the command (`$(command -v git)`, `$(type -P git)`, backticks too).
+export const commandNames = (word: string, shell: Shell = 'bash'): string[] => {
+  const name = cmdName(word)
+  const names = [name]
+  if (name[0] === '$' || name[0] === '`') {
+    const last = Math.max(name.lastIndexOf(')'), name.lastIndexOf('}'), name.lastIndexOf('`'))
+    if (last >= 0) names.push(name.slice(last + 1))
+  }
+  if (shell !== 'bash' || !/[$`]/.test(word)) return names
+  for (const text of [expansionText(word, false), expansionText(word, true), lookedUp(word)]) {
+    const more = text ? cmdName(text) : ''
+    if (more && !names.includes(more)) names.push(more)
+  }
+  return names
+}
+
+// j668 RR-M2: the last word of a word that is one whole `$(...)` or backtick lookup (`$(command -v -- git)` -> `git`).
+const LOOKUP = /^(?:\$\(([^()`$]*)\)|`([^`$]*)`)$/
+const lookedUp = (word: string): string => {
+  const inner = LOOKUP.exec(word)
+  if (!inner) return ''
+  const words = (inner[1] ?? inner[2]).trim().split(/[ \t]+/)
+  return words[words.length - 1].replace(/["']/g, '')
+}
+
+// j668 RR-M2: a word's text with its expansions empty (`stash${x}` -> `stash`, `--no-veri${x}fy` -> `--no-verify`), or
+// (defaults) with each `${NAME:-word}` (`-`, `=`, `+`; `:` or not) giving its word, quotes dropped (one holding an
+// expansion gives nothing). Expansions `$NAME`, `$1`, `$?` and the like, `${...}`, `$(...)`, backticks; one never closed
+// drops the rest. Linear.
+const DEFAULT_HEAD = /^\$\{(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+):?[-=+]/
+const expansionText = (word: string, defaults: boolean): string => {
+  let text = ''
+  let i = 0
+  while (i < word.length) {
+    const c = word[i]
+    const n = word[i + 1] ?? ''
+    if (c === '`') {
+      const end = word.indexOf('`', i + 1)
+      i = end < 0 ? word.length : end + 1
+    } else if (c === '$' && (n === '{' || n === '(')) {
+      const close = n === '{' ? '}' : ')'
+      let depth = 0
+      let k = i + 1
+      for (; k < word.length; k++) {
+        if (word[k] === n) depth++
+        else if (word[k] === close && --depth === 0) break
+      }
+      if (defaults && n === '{' && k < word.length) {
+        const head = DEFAULT_HEAD.exec(word.slice(i, k))
+        const value = head ? word.slice(i + head[0].length, k).replace(/["']/g, '') : ''
+        if (!/[$`{}]/.test(value)) text += value
+      }
+      i = k + 1
+    } else if (c === '$' && /[A-Za-z_]/.test(n)) {
+      i += 2
+      while (i < word.length && /[A-Za-z0-9_]/.test(word[i])) i++
+    } else if (c === '$' && /[0-9@*#?$!-]/.test(n)) i += 2
+    else {
+      text += c
+      i++
+    }
+  }
+  return text
+}
+
+// j668 RR-M2: a git command read as git runs it: the reading before, then (when a word holds an expansion) each word as
+// its expansion text (empty expansions; Bash: their defaults too). A word that is only expansions keeps its own text
+// among the arguments (`git add "$f"` stays a path) and is skipped where the subcommand stands (`git ${x} add -A` ->
+// `git add -A`). Only adds refusals: the reading before is judged first.
+const gitReadings = (cmd: Command, home?: string): Git[] => {
+  const first = splitGit(cmd, home)
+  const readings = first === null ? [] : [first]
+  if (!cmd.argv.some(word => /[$`]/.test(word))) return readings
+  for (const defaults of cmd.shell === 'bash' ? [false, true] : [false]) {
+    const argv = cmd.argv.map((word, i) => {
+      if (i === 0 || !/[$`]/.test(word)) return word
+      const text = expansionText(word, defaults)
+      // a folder then an expansion (`./$f`, `src/$f`, `.\$f`) names a file in it: kept as written (j668 R1 I1)
+      return text === '' || /[\\/]$/.test(text) ? word : text
+    })
+    const empty = (word: string) => /[$`]/.test(word) && expansionText(word, defaults) === ''
+    const git = splitGit({ ...cmd, argv }, home, empty)
+    if (git !== null && !readings.some(seen => sameGit(seen, git))) readings.push(git)
+  }
+  return readings
+}
+const sameGit = (a: Git, b: Git) =>
+  a.dir === b.dir && a.sub === b.sub && a.args.join('\0') === b.args.join('\0') && a.configs.join('\0') === b.configs.join('\0')
 
 // The directories the call's git commands run in, each once; one the command hides is the session's (D-F1).
 export const gitDirs = (parsed: Parsed): string[] => {
   const dirs: string[] = []
   for (const cmd of parsed.commands) {
-    if (cmdName(cmd.argv[0]) !== 'git') continue
-    const git = splitGit(cmd, parsed.home)
-    const dir = git === null ? null : (git.dir ?? parsed.fallbackDir)
-    if (dir && !dirs.includes(dir)) dirs.push(dir)
+    if (!commandNames(cmd.argv[0], cmd.shell).includes('git')) continue
+    for (const git of gitReadings(cmd, parsed.home)) {
+      const dir = git.dir ?? parsed.fallbackDir
+      if (dir && !dirs.includes(dir)) dirs.push(dir)
+    }
   }
   return dirs
 }
@@ -215,7 +311,8 @@ const GIT_FLAGS = new Set([
   '--exec-path', '--html-path', '--man-path', '--info-path',
 ])
 
-const splitGit = (cmd: Command, home?: string): Git | null => {
+// skip (j668 gitReadings): a word read past where the subcommand would stand
+const splitGit = (cmd: Command, home?: string, skip?: (word: string) => boolean): Git | null => {
   const a = cmd.argv
   let dir = cmd.dir
   const configs: string[] = []
@@ -237,6 +334,7 @@ const splitGit = (cmd: Command, home?: string): Git | null => {
       configs.push(x.slice('--config-env='.length))
       i++
     } else if (/^--(namespace|exec-path|super-prefix)=/.test(x) || GIT_FLAGS.has(x)) i++
+    else if (skip?.(x)) i++
     else break
   }
   if (i >= a.length || a[i].startsWith('-')) return null
@@ -253,12 +351,13 @@ const HOOKS_PATH = /^core\.hookspath(=|$)/i
 export const hookSkippingPushes = (parsed: Parsed): string[] => {
   const dirs: string[] = []
   for (const cmd of parsed.commands) {
-    if (cmdName(cmd.argv[0]) !== 'git') continue
-    const git = splitGit(cmd, parsed.home)
-    const dir = git?.dir ?? parsed.fallbackDir
-    if (git === null || git.sub !== 'push' || dir === null) continue
-    const skips = git.args.some(x => x.length >= 8 && NO_VERIFY.startsWith(x)) || git.configs.some(c => HOOKS_PATH.test(c))
-    if (skips && !dirs.includes(dir)) dirs.push(dir)
+    if (!commandNames(cmd.argv[0], cmd.shell).includes('git')) continue
+    for (const git of gitReadings(cmd, parsed.home)) {
+      const dir = git.dir ?? parsed.fallbackDir
+      if (git.sub !== 'push' || dir === null) continue
+      const skips = git.args.some(x => x.length >= 8 && NO_VERIFY.startsWith(x)) || git.configs.some(c => HOOKS_PATH.test(c))
+      if (skips && !dirs.includes(dir)) dirs.push(dir)
+    }
   }
   return dirs
 }

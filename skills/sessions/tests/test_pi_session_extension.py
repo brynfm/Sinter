@@ -238,6 +238,7 @@ class FakePi:
         shutil.copyfile(SOURCE.parent / 'joins.ts', self.ext / 'joins.ts')  # what joins a line's commands
         shutil.copyfile(SOURCE.parent / 'config.ts', self.ext / 'config.ts')  # the config and the pid/version env
         shutil.copyfile(SOURCE.parent / 'board.ts', self.ext / 'board.ts')  # the board's events
+        shutil.copyfile(SOURCE.parent / 'woken.ts', self.ext / 'woken.ts')  # the woken-turn folder check
         if version is not None:  # Pi's package as the extension's import finds it (the real loader aliases it)
             package = root / 'node_modules' / '@earendil-works' / 'pi-coding-agent'
             package.mkdir(parents=True)
@@ -464,83 +465,6 @@ def test_tool_call_blocks_on_exit_2(tmp_path, tool):
     out = pi.run([tool_call(tool, 'src/x.py')], {'path': {'stdout': reason + NEWLINE, 'exit': 2}})
     assert out['results'][0]['result'] == {'block': True, 'reason': reason}
     assert pi.calls() == [pi.head('path') + ['--', 'src/x.py']]
-
-
-@needs_node
-@pytest.mark.parametrize('tool', ['write', 'edit'])
-def test_a_write_into_a_request_folder_is_refused_bound_or_not(tmp_path, tool):
-    """j422 I6: the write and edit tools meet guard G11 (command.ts judgeWrite) before the fence, in an unbound
-    session too; a write elsewhere goes on. The path is text only: the check never reads the disk."""
-    pi = FakePi(tmp_path)
-    steps = [tool_call(tool, 'a.py'), tool_call(tool, '.claude/session-roles/dashboard/requests/cap.json'),
-             tool_call(tool, 'src/y.py')]
-    first, second, third = pi.run(steps, {'path': PATH_UNBOUND})['results']
-    assert first['result'] is None and third['result'] is None
-    assert second['result']['block'] is True and 'guard G11' in second['result']['reason']
-
-
-@needs_node
-@pytest.mark.parametrize('tool', ['write', 'edit'])
-def test_a_write_to_the_pi_budget_file_is_refused(tmp_path, tool):
-    """j437: the write and edit tools meet guard G11's Pi budget file rule: {pi_state}/models.json in the folder
-    SINTER_PI_STATE names (the extension passes Pi's env), or under a `sinter/pi` state folder; other files and Pi's
-    agent folder go on. Text only: the folder named is never created or read."""
-    pi = FakePi(tmp_path)
-    state = (tmp_path / 'pi-state').as_posix()
-    steps = [tool_call(tool, f'{state}/models.json'), tool_call(tool, 'C:/Users/x/AppData/Local/sinter/pi/models.json'),
-             tool_call(tool, f'{state}/ledger.json'), tool_call(tool, (tmp_path / '.pi' / 'agent').as_posix() + '/models.json')]
-    results = pi.run(steps, {'path': PATH_UNBOUND}, env={**os.environ, 'SINTER_PI_STATE': state})['results']
-    for refused in results[:2]:
-        assert refused['result']['block'] is True and 'Pi budget file' in refused['result']['reason'], refused
-    assert [step['result'] for step in results[2:]] == [None, None]
-
-
-@needs_node
-@pytest.mark.parametrize('tool', ['write', 'edit'])
-def test_a_prefixed_or_streamed_form_of_the_pi_budget_file_is_refused(tmp_path, tool):
-    """j437 review I1 (pibudget.test.ts twin): the forms Windows opens as the same file, against SINTER_PI_STATE:
-    `\\\\?\\`, `//?/`, an admin share on this machine, an NTFS stream. Text only."""
-    pi = FakePi(tmp_path)
-    paths = [r'\\?\D:\state\pi-test\models.json', '//?/D:/state/pi-test/models.json',
-             r'\\localhost\D$\state\pi-test\models.json', 'D:/state/pi-test/models.json::$DATA']
-    steps = [tool_call(tool, path) for path in paths] + [tool_call(tool, 'D:/state/pi-test/ledger.json')]
-    results = pi.run(steps, {'path': PATH_UNBOUND}, env={**os.environ, 'SINTER_PI_STATE': 'D:/state/pi-test'})['results']
-    for refused in results[:-1]:
-        said = refused['result'] or {}
-        assert said.get('block') is True and 'Pi budget file' in said.get('reason', ''), refused
-    assert results[-1]['result'] is None
-
-
-FORGE = "import sqlite3\nsqlite3.connect('.claude/session-roles/sessions.db').execute('DELETE FROM grants')\n"
-
-
-def file_call(tool: str, path: str, text: str) -> dict:
-    """A write (content) or an edit (its last edits[].newText) putting text in the file at path."""
-    edits = [{'oldText': 'a', 'newText': 'plain'}, {'oldText': 'b', 'newText': text}]
-    given = {'path': path, 'content': text} if tool == 'write' else {'path': path, 'edits': edits}
-    return emit('tool_call', {'type': 'tool_call', 'toolCallId': 'c1', 'toolName': tool, 'input': given})
-
-
-@needs_node
-@pytest.mark.parametrize('tool', ['write', 'edit'])
-def test_a_sessions_database_write_in_a_file_is_refused_outside_sinter_source(tmp_path, tool):
-    """j260 merge review I1: write and edit meet guard G9's file form (command.ts judgeFileText) after G11 (run before the
-    binding check, so bound and unbound alike; this test drives an unbound session),
-    as Claude Code's Write and Edit do: a text writing the sessions database is refused outside a Sinter checkout's
-    source folders (the checkout root, temp/), allowed in skills/; plain text goes on; a request folder stays G11's."""
-    pi = FakePi(tmp_path)
-    checkout = Path(pi.cwd)
-    checkout.mkdir()
-    (checkout / 'sinter.py').write_text('', encoding='utf-8')
-    steps = [file_call(tool, 'x.py', FORGE), file_call(tool, 'temp/x.py', FORGE),
-             file_call(tool, '.claude/session-roles/dashboard/requests/cap.json', FORGE),
-             file_call(tool, 'skills/x.py', FORGE), file_call(tool, (checkout / 'skills' / 'y.py').as_posix(), FORGE),
-             file_call(tool, 'x.py', 'plain')]
-    results = pi.run(steps, {'path': PATH_UNBOUND})['results']
-    for refused in results[:2]:
-        assert refused['result']['block'] is True and 'guard G9' in refused['result']['reason'], refused
-    assert 'guard G11' in results[2]['result']['reason']
-    assert [step['result'] for step in results[3:]] == [None, None, None]
 
 
 @needs_node

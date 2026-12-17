@@ -157,6 +157,7 @@ Run, once the plan shows no unanswered `edited` line:
 - The user types `/status` in a new session (a session cannot run it) and reads its warnings: a broken agent,
   skill, command or output-style file, or a hook matcher that never matches. One Sinter installed: Stop section. Their
   own: say so, leave it.
+- Pi workers and local models: optional; offer once after the install works, then follow `sessions` skill `pi-setup.md`. Never blocks setup.
 
 ## Stop
 

@@ -15,7 +15,7 @@ CLAUDE_RULE = 'claude_rule'
 HANDOFF_RULE = 'handoff_rule'
 HIGH_WATER_RULE = 'high_water_rule'
 HIGH_WATER_EDIT = 'Edit({high_water_rule}/**)'
-GUARD_PATHS_EDIT = 'Edit({claude_rule}/sinter/guard-paths.json)'  # G12's list, out of the file tools' reach
+GUARD_PATHS_EDIT = 'Edit({claude_rule}/sinter/guard-paths.json)'  # the guard paths list, out of the file tools' reach
 # `//**/` = anywhere on disk; bare `**/` matches below the session's folder only (review 12-14 F1); the bare pair
 # stays until a live check proves `//**/` (review M1). Windows only (R18): sandbox-on machines merge Edit denies into
 # the sandbox write deny, which stops sandboxed privacy verbs.

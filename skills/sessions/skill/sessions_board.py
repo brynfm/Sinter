@@ -21,6 +21,7 @@ import sessions_projects  # beside this script: projects' counting, date check a
 import sessions_relayed  # beside this script: the coordinator's relayed answers, kept until seen (j377 G10)
 import sessions_role_lines  # j529 D4: each role's seat, members and how they continue it
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
+import sessions_user_view  # S2 D5: the user's view needs a walk with no harness on it
 from sessions_base import (
     ACTIVE_MINUTES, _age, ASK_NOW_SLACK, ASKS_NUDGE, ASKS_WALK, BOARD_CLOSED_MAX, BOARD_LINE_MAX, BOARD_NEXT_MAX, CHEAP_CONTEXT, CLEARED_STUCK_HOURS, _clock,
     CLOSE_FILE, CLOSE_IDLE_MINUTES, FILES_DIR, OPENED_FILE, REOPEN_WAIT_MINUTES, USER_QUIET_MINUTES,
@@ -90,9 +91,17 @@ from sessions_board_text import (_board_state, _doing_with_handle, _board_standi
 
 
 def _sees_outside(caller: Caller, holder: Record | None) -> bool:
-    """Who the board shows uncleared outside work to (j58 T5): the coordinator, who clears it, and the user (no
-    session in the env: a terminal, the dashboard). An ordinary session sees none: not its work until cleared."""
-    return not caller.session_id or (holder is not None and caller.own is not None and holder.pid == caller.own.pid)
+    """Who the board shows uncleared outside work to (j58 T5): the coordinator, who clears it, and the user (S2 D5:
+    no session in the env and no harness on the process walk: a terminal, the dashboard). An ordinary session sees
+    none: not its work until cleared. A non-Claude harness's caller none, whatever session id its env carries."""
+    if caller.session_unproven:  # j676: an env id not bound to the process above is neither the user nor a session
+        return False
+    walk = sessions_user_view.process_walk()
+    if sessions_user_view.non_claude_walk(walk):
+        return False
+    if not caller.session_id:
+        return sessions_user_view.is_user_view(caller.session_id, walk)
+    return holder is not None and caller.own is not None and holder.pid == caller.own.pid
 
 
 def _outside_waiting(root: Path, project: Path, directory: Directory) -> tuple[list[dict], int]:
@@ -250,7 +259,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     orphans = board_orphans(caller.root, directory)  # j219 M10: only when a merge left one
     lines += [BOARD_ORPHANS.format(count=orphans)] if orphans else []
     if relayed is None:  # j377 G10: brief too, for the user to spot a stray; run_board passes the rows it stamps
-        relayed = sessions_relayed.relayed_of(caller.root, now, _names_of(directory))
+        relayed = _relayed_for(caller, directory, now)
     newest = sessions_relayed.newest(relayed)  # own name: `shown` above holds another type
     more = [f'  +{len(relayed) - len(newest)} more (board --json)'] if len(newest) < len(relayed) else []
     lines += ['Relayed answers:', *(f'  {sessions_relayed.relay_line(item, BOARD_LINE_MAX - 2)}'
@@ -511,8 +520,8 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     data['staleJobs'] = len(stale_jobs(caller.root, directory, files, now, commits=False))  # j161 4c, mod: no copy
     if orphans := board_orphans(caller.root, directory):  # j219 M10: the key only when a merge left one
         data['mergeOrphans'] = orphans
-    if relayed is None:  # j377 G10: run_board passes the rows it stamps
-        relayed = sessions_relayed.relayed_of(caller.root, now, _names_of(directory))
+    if relayed is None:  # j377 G10: run_board passes the rows it stamps; publish reads them here
+        relayed = _relayed_for(caller, directory, now)
     if relayed:  # the key only when any
         data['relayedAnswers'] = [sessions_relayed.relay_data(item) for item in relayed]
     working: set[str] = set()
@@ -681,8 +690,8 @@ def run_board(root: Path, env: Mapping[str, str], now: datetime,
         return 0
     caller, directory, files, relayed = _board_inputs(root, env, now, state_of)
     print(format_board(root, caller, directory, files, now, state_of, brief=brief, env=env, relayed=relayed))
-    # The text shows the newest only (M3); marked after printing, never failing it.
-    sessions_relayed.mark_shown_quietly(caller.root, _stamp(now), sessions_relayed.newest(relayed))
+    if relayed:  # The text shows the newest only (M3); marked after printing, never failing it.
+        sessions_relayed.mark_shown_quietly(caller.root, _stamp(now), sessions_relayed.newest(relayed))
     return 0
 
 
@@ -691,7 +700,8 @@ def board_json(root: Path, env: Mapping[str, str], now: datetime,
     """`board --json`'s answer, as data (tick's board part too); the relayed answers in it marked shown."""
     caller, directory, files, relayed = _board_inputs(root, env, now, state_of)
     data = board_data(root, caller, directory, files, now, state_of, env, relayed=relayed)
-    sessions_relayed.mark_shown_quietly(caller.root, _stamp(now), relayed)  # the rows in the data only (M2)
+    if relayed:
+        sessions_relayed.mark_shown_quietly(caller.root, _stamp(now), relayed)  # the rows in the data only (M2)
     return data
 
 
@@ -703,8 +713,17 @@ def _board_inputs(root: Path, env: Mapping[str, str], now: datetime, state_of: C
     files = load_session_files(caller.root)
     if sessions_gh_closed.clear_closed_quietly(root, env, now, caller, files):  # j189: asks for closed issues clear
         directory, files = build_directory(root, env, now, state_of, caller=caller), load_session_files(caller.root)
-    # j377 G10: read once, so the stamp marks only the rows shown
-    return caller, directory, files, sessions_relayed.relayed_of(caller.root, now, _names_of(directory))
+    return caller, directory, files, _relayed_for(caller, directory, now)  # j377 G10: read once, stamp only those
+
+
+def _relayed_for(caller: Caller, directory: Directory, now: datetime) -> list[sessions_relayed.RelayedAnswer]:
+    """The relayed answers this caller's board carries; S2 D5: none for a caller neither the user nor a Claude session
+    (a Codex chat, any non-Claude harness, an unreadable walk with no session id), whatever its env says."""
+    walk = sessions_user_view.process_walk()
+    if caller.session_unproven or (not sessions_user_view.is_user_view(caller.session_id, walk) and (
+            not caller.session_id or sessions_user_view.non_claude_walk(walk))):  # j676: unproven = neither
+        return []
+    return sessions_relayed.relayed_of(caller.root, now, _names_of(directory))
 
 
 def run_close_ask(root: Path, env: Mapping[str, str], now: datetime, session: str,

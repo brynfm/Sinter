@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 import outside_hook_plan as plans
+import sessions_pi_onboard
 import sessions_pi_runner
 import sessions_pi_session_install
 import sessions_pi_spend
@@ -119,6 +120,7 @@ def add_pi_parser(commands: argparse._SubParsersAction) -> None:
     import sessions_pi_local_cli  # j272: lazy, it imports parts after this one
     sessions_pi_local_cli.add_local_parser(verbs)
     add_session_parser(verbs)  # j353 T4b: `pi session <verb>`
+    sessions_pi_onboard.add_onboard_verbs(verbs)  # pi scan
     setup = verbs.add_parser('install-session', help="Sinter's Pi session extension into Pi's agent folder "
                              '(sinter.py install runs it too)')
     setup.add_argument('--plan', action='store_true', help='say what it would write or remove; change nothing')
@@ -132,6 +134,8 @@ def run_pi(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Nam
     if args.pi_verb == 'install-session':  # plan R2: outside the `pi session` group, refused for Pi callers
         return _install_session(env, args)
     state = state_dir(env)
+    if (code := sessions_pi_onboard.run_onboard(root, env, now, state, args)) is not None:
+        return code
     if args.pi_verb == 'models':
         return run_models(state, env, args, now=now)
     if args.pi_verb == 'local':

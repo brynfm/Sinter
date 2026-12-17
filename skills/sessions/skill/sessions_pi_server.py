@@ -36,7 +36,7 @@ from sessions_gpu import (STAMP_FORMAT, GpuBusy, GpuUnreachable, Holder, Waiter,
                           job_not_closed, refused_text, root_key, take)
 from sessions_land_state import pid_view
 from sessions_pi_local import (PROVIDER_CHANGED, LocalProvider, is_local_name, is_loopback, local_root,
-                               provider_checksum, read_key, url_refusal)
+                               provider_checksum, required_key, url_refusal)
 from sessions_pi_server_stop import (HOST_VIEWS, SERVER_WHAT, UNKNOWN, NotOurs, _clear, _holder_of, _ownership,
                                      _pidfile, _pidfile_process, _process_of, _read_file, _remove_server_file,
                                      _server_int, _servers, _stop_locked, _write, carrying, server_file, server_json,
@@ -538,7 +538,7 @@ def acquire(env: Mapping[str, str], p: LocalProvider, lease: Lease | None, start
     refusal = _start_refusal(p)
     if refusal is not None:
         raise Refusal(refusal)
-    key = read_key(p, env)
+    key = required_key(p, env)  # M3: a server Sinter starts always takes its key; a keyless record refused here
     servers = live_servers(env)  # before any lock (D2d), probes too
     own = _read_file(server_json(env, p.name))
     answering = not (own and _record_up(env, p.name, own)) and _get(p.base_url.rstrip('/') + MODELS_ROUTE, None)[0] \

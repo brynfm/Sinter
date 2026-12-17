@@ -22,7 +22,8 @@ SCANNER_MODULES = ('skills/sessions/skill/privacy_scan.py', 'skills/sessions/ski
 # The privacy git hooks (j277 T5, T6): the push-safety list holds them too.
 HOOK_MODULES = ('skills/sessions/skill/privacy_hooks.py', 'skills/sessions/skill/privacy_hooks_install.py',
                 'skills/sessions/skill/privacy_commits.py', 'skills/sessions/skill/privacy_config.py',
-                'skills/sessions/skill/role_fence.py', 'skills/sessions/skill/role_identity.py')
+                'skills/sessions/skill/role_fence.py', 'skills/sessions/skill/role_identity.py',
+                'skills/sessions/skill/role_console.py')
 
 
 @pytest.fixture(autouse=True)

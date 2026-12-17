@@ -113,10 +113,16 @@ export const registerBroadTests = (on: Parameters<Register>[0]) => {
       const raw = await $.session.cwd().catch(() => null)
       const cwd = raw ? (absolute(raw) ?? null) : null
       for (const shell of shells) {
-        const parsed = parse(command, shell, { cwd })
-        if (parsed.uncertain) continue
-        const deny = await judge($, parsed.commands)
-        if (deny) return { deny }
+        // j591 net: Bash read both ways (shell.ts parse bash52), the reading before first
+        for (const bash52 of shell === 'bash' ? [false, true] : [false]) {
+          const reading = async () => {
+            const parsed = parse(command, shell, { cwd }, bash52)
+            return parsed.uncertain ? null : judge($, parsed.commands)
+          }
+          // RR-C1: a bash52 reading that throws is dropped; the other readings still judge
+          const deny = bash52 ? await reading().catch(() => null) : await reading()
+          if (deny) return { deny }
+        }
       }
       return next(e)
     }).catch(($, e, next) => next(e))

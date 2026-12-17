@@ -22,24 +22,29 @@ from typing import Any, NamedTuple
 import sessions_busy
 import sessions_pi_lease as pi_lease
 import sessions_pi_local
+import sessions_pi_server
 from sessions_base import Refusal
 from sessions_directory import _terminal_only
 from sessions_gpu import Waiter, job_not_closed, job_open, wake_lines
+from sessions_pi_fingerprint import at_adopt
 from sessions_pi_job import KILL_SECONDS, kill_tree
-from sessions_pi_local import (KEY_NAME_CLASH, MODES, PI_MODELS_FILE, PROVIDER_CHANGED, LocalProvider,
-                               _without_userinfo, is_loopback, key_env_name, key_path, name_refusal, provider_checksum,
-                               start_refusal, url_refusal, write_key)
+from sessions_pi_local import (KEY_NAME_CLASH, KEYLESS_ON_DEMAND, MODES, PI_MODELS_FILE, PROVIDER_CHANGED,
+                               LocalProvider, _without_userinfo, is_loopback, key_env_name, key_path, name_refusal,
+                               provider_checksum, read_key, start_refusal, url_refusal, write_key)
 from sessions_pi_land import stopper_ids
+from sessions_pi_local_estimate import Memory, machine_memory, memory_given, summary_line
 from sessions_pi_local_fetch import run_fetch
 from sessions_pi_local_fit import (FIT_MULTI_GPU, FIT_NO_READER, ContextArgument, FitLimits, FitResult, context_argument,
                                    fit_limits, run_fit, with_context)
 from sessions_pi_local_template import gguf_chat_template, later_system_fixed, template_path
+from sessions_pi_manifest import artefact_name_refusal, write_uses
 from sessions_pi_run_local import project_of
-from sessions_pi_server import (BUSY_NOW, NOT_LOCAL, MachineBusy, _lock_wait, acquire, reconcile_local, server_lock,
-                                 status_lines, stop_server)
+from sessions_pi_server import (BUSY_NOW, KEYED_ROUTE, MODELS_ROUTE, NOT_LOCAL, MachineBusy, _get, _lock_wait, _origin,
+                                 acquire, reconcile_local, server_lock, status_lines, stop_server)
 from sessions_pi_server_stop import _pidfile, _read_file, server_json, server_names, woken_of
 from sessions_pi_state import (Models, _write_atomic, end_run_forced, load_models, models_lock, models_text, save_models,
                                state_dir)
+from sessions_sender_verbs import GIB as GIB_SHAPE  # this module's GIB is the unit
 
 DEFAULT_HEALTH_SECONDS = 120
 DEFAULT_STOP_GRACE_SECONDS = 10
@@ -51,8 +56,16 @@ SLEEP = time.sleep
 MONOTONIC = time.monotonic
 
 NO_START = 'An on-demand provider needs its start command: --start JSON or --start-file FILE (a JSON list).'
-START_ALWAYS_ON = ('always-on: Sinter never starts that server, so --start, --start-file, --measure and --fit do not '
-                   'apply.')
+START_ALWAYS_ON = ('always-on: Sinter never starts that server, so --start, --start-file, --memory-gb, --measure and '
+                   '--fit do not apply.')
+KEYLESS_API_KEY = 'sinter-keyless'  # R26: Pi's apiKey for a keyless server: a literal, no key variable
+KEYLESS_BUT_KEYED = '{url} asks for a key: adopt it with --key-prompt, not --keyless.'
+KEYLESS_NOT_LOOPBACK = ('--keyless is for a server on this machine only (127.0.0.0/8 or ::1): {url} takes a key '
+                        '(--key-file).')
+KEYLESS_WITH_KEY = '--keyless and --key-file together: a keyless server takes no key. Give one of them.'
+ESTIMATE_ONLY = 'memory: estimate only, not measured'  # R7: where --fit cannot measure
+BAD_MEMORY_GB = '--memory-gb {value!r}: a number of GiB above 0, such as 16 or 31.5.'
+BASELINE_NOT_RECORDED = '{name}: its model fingerprint was not recorded ({detail}): its first run records it.'
 BAD_START = 'The start command must be a JSON list of arguments, the program first.'
 NO_KEY = 'always-on needs --key-file FILE: a file holding the key the server takes.'
 BAD_KEY = 'The key in {path} must be one line of printable characters without spaces.'
@@ -96,6 +109,8 @@ def add_local_parser(verbs: argparse._SubParsersAction) -> None:
     setup.add_argument('--key-file', help="a file holding the server's key (always-on; on-demand: else generated)")
     setup.add_argument('--pi-file', help="Pi's provider fields, a JSON object as Pi's models.json holds one")
     setup.add_argument('--private-ok', action='store_true', help='http to a private address is meant')
+    setup.add_argument('--keyless', action='store_true', help='always-on, on this machine: the server takes no key')
+    setup.add_argument('--memory-gb', help='GiB of memory, only where nothing here measures it')
     setup.add_argument('--measure', action='store_true', help='start once, record its video memory and memory use')
     setup.add_argument('--fit', action='store_true', help="the largest context up to the start command's -c that fits "
                        "this machine's graphics card, found by trial loads; implies --measure")
@@ -106,6 +121,13 @@ def add_local_parser(verbs: argparse._SubParsersAction) -> None:
     fetch.add_argument('--sha256', required=True)
     fetch.add_argument('--unzip-to', help='unzip into this folder under <localRoot> (a runner)')
     fetch.add_argument('--to', help='a drive or folder for a model file')
+    fetch.add_argument('--name', help='the artefact this fetch installs: its own folder and manifest')
+    fetch.add_argument('--size', help='bytes the proposal saw: a different size now refuses')
+    fetch.add_argument('--companion-url', help="a runner build's second zip (with --name), unzipped beside it")
+    fetch.add_argument('--companion-sha256')
+    fetch.add_argument('--companion-size', help='bytes the proposal saw for the companion zip')
+    fetch.add_argument('--context', help='model file: the context its memory check assumes (default: standard)')
+    fetch.add_argument('--memory-gb', help='model file: GiB of memory, only where nothing here measures it')
     fetch.add_argument('--yes', action='store_true', help='no question: the size was shown and agreed')
     start = local_verbs.add_parser('start', help="start a provider's server by hand")
     start.add_argument('name')
@@ -113,13 +135,19 @@ def add_local_parser(verbs: argparse._SubParsersAction) -> None:
     stop = local_verbs.add_parser('stop', help='stop a server (every one without a name); its runs end first')
     stop.add_argument('name', nargs='?')
     local_verbs.add_parser('status', help='local providers and their servers')
+    remove = local_verbs.add_parser('remove', help="uninstall what Sinter installed for an entry or an unused artefact "
+                                                   "(the user's terminal; paths and sizes shown before the yes)")
+    remove.add_argument('name', nargs='?')
+    remove.add_argument('--drop-identity', action='store_true', help="also drop the entry's trust identity")
+    remove.add_argument('--artefact', help='an artefact no entry uses')
 
 
 def run_local(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:
     verb = args.local_verb
     if verb == 'fetch':
+        _terminal_only(env)  # d332: fetch holds the owner's terminal, never a session's
         return run_fetch(env, now, args)
-    if verb == 'setup':
+    if verb in ('setup', 'remove'):
         _terminal_only(env)
     if verb == 'start' and args.force:
         _terminal_only(env)
@@ -136,6 +164,9 @@ def run_local(root: Path, env: Mapping[str, str], now: datetime, args: argparse.
         return _start(project, env, now, args.name, args.force)
     if verb == 'stop':
         return _stop(project, env, now, args.name, caller)
+    if verb == 'remove':
+        import sessions_pi_remove  # call time: it imports this module's import chain (propose rules)
+        return sessions_pi_remove.run_remove(project, env, now, args)
     return _status(env, now)
 
 
@@ -147,7 +178,10 @@ def _wake(waiters: list[Waiter], project: Path) -> None:
 # -- setup ------------------------------------------------------------------------------------------------------------
 
 
-def _start_argv(args: argparse.Namespace, key: Path) -> tuple[str, ...]:
+def _read_start(args: argparse.Namespace) -> list[str] | None:
+    """--start or --start-file's JSON list (the CLI's reading; setup_from takes the list); None when neither."""
+    if not (args.start or args.start_file):
+        return None
     try:
         text = Path(args.start_file).read_text(encoding='utf-8') if args.start_file else args.start
         argv = json.loads(text)
@@ -155,7 +189,26 @@ def _start_argv(args: argparse.Namespace, key: Path) -> tuple[str, ...]:
         raise Refusal(f'{BAD_START} ({error})') from None
     if not isinstance(argv, list) or not all(isinstance(item, str) for item in argv):
         raise Refusal(BAD_START)
-    argv = [item.replace(KEY_FILE_MARK, str(key)) for item in argv]
+    return argv
+
+
+def _read_pi_fields(args: argparse.Namespace) -> dict[str, Any] | None:
+    """--pi-file's JSON object (the CLI's reading); None without the flag."""
+    if not args.pi_file:
+        return None
+    try:
+        fields = json.loads(Path(args.pi_file).read_text(encoding='utf-8'))
+    except (OSError, ValueError) as error:
+        raise Refusal(BAD_PI_FILE.format(path=args.pi_file, why=error)) from None
+    if not isinstance(fields, dict):
+        raise Refusal(BAD_PI_FILE.format(path=args.pi_file, why='not a JSON object'))
+    return fields
+
+
+def _start_argv(start: Sequence[str], key: Path) -> tuple[str, ...]:
+    if not all(isinstance(item, str) for item in start):
+        raise Refusal(BAD_START)
+    argv = [item.replace(KEY_FILE_MARK, str(key)) for item in start]
     refusal = start_refusal(argv)
     if refusal is not None:
         raise Refusal(refusal)
@@ -172,15 +225,12 @@ def _given_key(path: str) -> str:
     return value
 
 
-def _pi_entry(args: argparse.Namespace, name: str) -> dict[str, Any]:
-    """Pi's provider object: --pi-file's fields (Pi's own shape) or the least one, with setup's baseUrl and apiKey."""
-    own = {'baseUrl': args.base_url, 'apiKey': '$' + key_env_name(name)}
-    fields: Any = {'api': 'openai-completions', 'authHeader': True, 'models': [{'id': args.alias}]}
-    if args.pi_file:
-        try:
-            fields = json.loads(Path(args.pi_file).read_text(encoding='utf-8'))
-        except (OSError, ValueError) as error:
-            raise Refusal(BAD_PI_FILE.format(path=args.pi_file, why=error)) from None
+def _pi_entry(args: argparse.Namespace, name: str, given: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Pi's provider object: the given fields (Pi's own shape) or the least one, with setup's baseUrl and apiKey (a
+    keyless server: the literal KEYLESS_API_KEY, R26)."""
+    own = {'baseUrl': args.base_url, 'apiKey': KEYLESS_API_KEY if args.keyless else '$' + key_env_name(name)}
+    fields: Any = given if given is not None else {'api': 'openai-completions', 'authHeader': True,
+                                                   'models': [{'id': args.alias}]}
     why = None
     if not isinstance(fields, dict):
         why = 'not a JSON object'
@@ -192,7 +242,7 @@ def _pi_entry(args: argparse.Namespace, name: str) -> dict[str, Any]:
     elif not all(_no_cost(model) for model in fields['models']):
         why = "a local model costs 0 (cost is setup's own): leave cost out, or give it 0"
     if why is not None:
-        raise Refusal(BAD_PI_FILE.format(path=args.pi_file, why=why))
+        raise Refusal(BAD_PI_FILE.format(path=args.pi_file or 'the Pi provider fields', why=why))
     models = [{**model, 'cost': dict(ZERO_COST)} if isinstance(model, dict) else model for model in fields['models']]
     return {**fields, 'models': models, **own}
 
@@ -255,12 +305,20 @@ def _save_setup(env: Mapping[str, str], now: datetime, p: LocalProvider, entry: 
     both files written: another writer's change meanwhile is kept, only `p` merged in."""
     with models_lock(state_dir(env), now):
         files = _setup_files(env, p)
-        write_key(key, secret)
+        if not p.keyless:  # R26: no key file for a keyless server
+            write_key(key, secret)
         pi_data = {**files.pi_data, 'providers': {**files.pi_data.get('providers', {}), p.name: entry}}
         _write_atomic(files.pi_path, json.dumps(pi_data, indent=2) + '\n', mode=files.pi_mode)
         save_models(files.state, replace(files.models, local={**files.models.local, p.name: p}))
-    print(f'Local provider {p.name} set up: {p.mode}, {p.base_url}, serves {p.alias}. Key: {key} (Pi reads it as '
-          f'${key_env_name(p.name)}). Pi provider written to {files.pi_path}.')
+        dropped = False  # FL-9: a keyed setup's secret goes (derived path only), after both writes (RR-2)
+        if p.keyless and key.is_file():
+            with contextlib.suppress(OSError):
+                key.unlink()
+                dropped = True
+    keyed = f'Key: {key} (Pi reads it as ${key_env_name(p.name)}).'
+    keyless = f'Keyless: Pi sends {KEYLESS_API_KEY}.' + (f' Its old key file {key} was removed.' if dropped else '')
+    print(f'Local provider {p.name} set up: {p.mode}, {p.base_url}, serves {p.alias}. '
+          f'{keyless if p.keyless else keyed} Pi provider written to {files.pi_path}.')
 
 
 def follow_alias(state: Path, local: LocalProvider, new: str, now: datetime) -> bool:
@@ -294,40 +352,82 @@ def follow_alias(state: Path, local: LocalProvider, new: str, now: datetime) -> 
 
 
 def _setup(project: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:
-    name = args.name
-    refusal = name_refusal(name)  # first: no path is built from an unchecked name (T2-R1)
-    if refusal is None:
-        refusal = url_refusal(args.base_url, args.private_ok)
-    if refusal is None and args.mode == 'on-demand' and not is_loopback(args.base_url):
-        refusal = NOT_LOCAL.format(provider=name, url=_without_userinfo(args.base_url))
-    if refusal is None and args.mode == 'always-on' and (args.start or args.start_file or args.measure or args.fit):
-        refusal = START_ALWAYS_ON
-    if refusal is None and args.mode == 'on-demand' and not (args.start or args.start_file):
-        refusal = NO_START
-    if refusal is None and args.mode == 'always-on' and not args.key_file:
-        refusal = NO_KEY
+    """The CLI's setup: --start / --start-file and --pi-file read here, the rest setup_from's. FL-4: the name, URL and
+    mode refusals first, before either file is read (setup_from checks again on the content)."""
+    refusal = _setup_refusal(args, [] if (args.start or args.start_file) else None, ())
     if refusal is not None:
         raise Refusal(refusal)
+    return setup_from(project, env, now, args, _read_start(args), _read_pi_fields(args))
+
+
+def _setup_refusal(args: argparse.Namespace, start: list[str] | None, uses: tuple[str, ...]) -> str | None:
+    """setup's refusals before anything is read or written; the name first (T2-R1)."""
+    refusal = name_refusal(args.name) or next(filter(None, map(artefact_name_refusal, uses)), None)
+    if refusal is None:
+        refusal = url_refusal(args.base_url, args.private_ok)
+    on_demand, always_on = args.mode == 'on-demand', args.mode == 'always-on'
+    if refusal is None and on_demand and not is_loopback(args.base_url):
+        refusal = NOT_LOCAL.format(provider=args.name, url=_without_userinfo(args.base_url))
+    if refusal is None and always_on and (start is not None or args.measure or args.fit or args.memory_gb):
+        refusal = START_ALWAYS_ON
+    if refusal is None and on_demand and start is None:
+        refusal = NO_START
+    if refusal is None and args.keyless:  # R26: an always-on loopback server, no key file given
+        refusal = (KEYLESS_ON_DEMAND if not always_on else KEYLESS_WITH_KEY if args.key_file else None
+                   if is_loopback(args.base_url) else KEYLESS_NOT_LOOPBACK.format(url=_without_userinfo(args.base_url)))
+    if refusal is None and always_on and not args.key_file and not args.keyless:
+        refusal = NO_KEY
+    return refusal
+
+
+def _given_memory(text: str | None) -> Memory | None:
+    """--memory-gb (R27): only where nothing measures the memory (MEMORY_GIVEN_KNOWN otherwise)."""
+    if text is None:
+        return None
+    if not GIB_SHAPE(text) or float(text) <= 0:  # FL-8: the sender gate's own shape, one place
+        raise Refusal(BAD_MEMORY_GB.format(value=text))
+    return memory_given(machine_memory(), float(text))
+
+
+def setup_from(project: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace,
+               start: list[str] | None, pi_provider: dict[str, Any] | None, uses: tuple[str, ...] = ()) -> int:
+    """pi local setup from given content (M2): `start` (the JSON list, {keyFile} not filled in) and `pi_provider`
+    (Pi's provider fields) as given, never reread from --start-file / --pi-file (pi apply passes a proposal's).
+    `uses` (R19): the artefacts the entry runs, written once it is set up; () keeps an earlier list. Keyless: one
+    keyed-route request without a key first (R26). An always-on server's fingerprint is the baseline (at_adopt)."""
+    refusal = _setup_refusal(args, start, uses)
+    if refusal is not None:
+        raise Refusal(refusal)
+    name, memory = args.name, _given_memory(args.memory_gb)
+    routes = (_origin(args.base_url) + KEYED_ROUTE, args.base_url.rstrip('/') + MODELS_ROUTE)  # FL-2: vLLM keys /v1
+    if args.keyless and any(_get(route, None)[0] in (401, 403) for route in routes):  # outside every lock
+        raise Refusal(KEYLESS_BUT_KEYED.format(url=_without_userinfo(args.base_url)))
     key = key_path(env, name)
-    start = _start_argv(args, key) if args.mode == 'on-demand' else ()
+    start_argv = _start_argv(start, key) if args.mode == 'on-demand' and start is not None else ()
     limits = fit_limits() if args.fit else None  # j374 D1: limits and -c refused before any card read or write
-    argument = context_argument(start, limits.context_floor) if limits is not None else None
-    template = _chat_template(env, name, start) if args.mode == 'on-demand' else None
+    argument = context_argument(start_argv, limits.context_floor) if limits is not None else None
+    template = _chat_template(env, name, start_argv) if args.mode == 'on-demand' else None
     if template is not None:  # in the start before its checksum: spawn and ownership use the start verbatim
-        start = (*start, '--chat-template-file', template[0])
-    secret = _given_key(args.key_file) if args.key_file else secrets.token_hex(32)
-    entry = _pi_entry(args, name)
+        start_argv = (*start_argv, '--chat-template-file', template[0])
+    secret = '' if args.keyless else _given_key(args.key_file) if args.key_file else secrets.token_hex(32)
+    entry = _pi_entry(args, name, pi_provider)
     p = LocalProvider(name=name, mode=args.mode, base_url=args.base_url, alias=args.alias, key_file=str(key),
-                      start=start, health_seconds=max(1, args.health_seconds),
+                      start=start_argv, health_seconds=max(1, args.health_seconds),
                       stop_grace_seconds=max(0, args.stop_grace_seconds), vram_gb=None, ram_gb=None,
-                      vram_measurable=False, private_ok=args.private_ok, checksum='')
+                      vram_measurable=False, private_ok=args.private_ok, checksum='', keyless=args.keyless)
     p = replace(p, checksum=provider_checksum(p))
     files = _setup_files(env, p)
+    if uses:  # FL-5: before the provider is saved, on every path: a list naming a provider not set up protects more
+        write_uses(env, name, uses)
     if limits is not None and argument is not None:
         cards = sessions_busy.gpu_cards()
         if cards is not None and len(cards) == 1:
             return _setup_fit(project, env, now, p, entry, key, secret, limits, argument, cards[0][0], template)
         print((FIT_MULTI_GPU if cards else FIT_NO_READER).format(cards=len(cards or []), asked=argument.asked))
+        print(ESTIMATE_ONLY)
+        memory = memory or machine_memory(cards or [])
+    if memory is not None:
+        print(summary_line(memory))
     earlier = files.models.local.get(name)
     measured = earlier is not None and (earlier.vram_gb is not None or earlier.ram_gb is not None)
     if measured and earlier is not None and earlier.checksum == p.checksum:  # final review M5: same server, same load
@@ -339,6 +439,11 @@ def _setup(project: Path, env: Mapping[str, str], now: datetime, args: argparse.
         _restore_template(template, template_before)
         raise
     _template_line(template)
+    if p.mode == 'always-on':
+        try:
+            at_adopt(state_dir(env), p, read_key(p, env), sessions_pi_server.HTTP_GET, now)
+        except (OSError, Refusal) as error:  # FL-6: set up already; the baseline only waits for the first run
+            print(BASELINE_NOT_RECORDED.format(name=name, detail=error))
     if args.measure or args.fit:
         return _measure(project, env, now, p)
     if measured and p.vram_gb is None and p.ram_gb is None:

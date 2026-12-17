@@ -18,7 +18,7 @@ from sessions_batch import _plan_order, _Stop, check_plan
 from sessions_land_state import (AGENT_NAME, AGENT_NAME_MOST, NL, BatchRecord, LandError, Lane, batch_line, common_dir,
                                  land_lock, landing_line, lane_branch, lane_tree, main_tree, no_pending, on_batch_ref,
                                  plan_key, read_record, run_git, snapshot, this_batch, write_record)
-from sessions_land_run import land_lane, land_power, lane_rules
+from sessions_land_run import land_lane, land_power, lane_rules, runner_path
 from sessions_worktrees import AGENT_PREFIX
 
 LAND_USAGE = NL.join([
@@ -82,6 +82,7 @@ def run_land(folder: Path, args: argparse.Namespace, env: Mapping[str, str], now
             import sessions_land_branch as branch_land  # call time: it sits above this part
             print(NL.join(branch_land.land_branch(main, args.branch, args.commit, env, now, args.protected_ok,
                                                   ok=args.ok, tests=args.tests)))
+            _behind_hint(main, env)
             return 0
         plan = Path(args.plan)
         plan = (plan if plan.is_absolute() else folder / plan).resolve()  # else read against cwd; printed resolved
@@ -97,6 +98,7 @@ def run_land(folder: Path, args: argparse.Namespace, env: Mapping[str, str], now
             print(snapshot_text(main, plan, number))
         else:
             print(NL.join(land_lane(main, plan, args.item, env, now, tests=args.tests)))
+            _behind_hint(main, env)
         return 0
     except LandError as error:
         print(str(error))
@@ -104,6 +106,15 @@ def run_land(folder: Path, args: argparse.Namespace, env: Mapping[str, str], now
     except (_Stop, Refusal) as error:
         print(str(error))
         return 2
+
+
+def _behind_hint(main: Path, env: Mapping[str, str]) -> None:
+    """After a landing in a project with a test map: the one line that tests it after the fact."""
+    if not (main / '.claude' / 'tests.json').is_file():
+        return
+    runner = runner_path(env)
+    command = f'python "{runner}" behind' if runner else 'testing.py behind'
+    print(f'Next, as a background shell task (it reports back when it ends): {command}')
 
 
 def _usage(mode: str, args: argparse.Namespace) -> int | None:

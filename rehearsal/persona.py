@@ -111,6 +111,10 @@ def _asking(text: str) -> list[str]:
     return found
 
 
+def asks(text: str) -> bool:
+    return bool(_asking(text))
+
+
 def _match(rule: Rule, sentences: list[str]) -> bool:
     return any(rule.pattern.search(sentence) for sentence in sentences)
 

@@ -3,7 +3,6 @@ word helpers both dialects share, and G5's drive search (both dialects).
 Imports nothing of guard.py's: guard.py loads this file by path and imports from it.
 Stdlib only, Python 3.10+."""
 import base64
-import fnmatch
 import ntpath
 import posixpath
 import re
@@ -23,24 +22,7 @@ ASSIGNMENT = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*=')
 WHITESPACE = re.compile(r'\s')
 
 
-ENV_REFUSAL = ('guard G8: CLAUDE_CODE_SESSION_ID and CLAUDE_PID name a Claude Code session, and every ANTIGRAVITY_ '
-               'variable marks an Antigravity chat; this harness never sets, clears, exports or unsets them (env -i '
-               'clears them all). Name yourself with the --external flag of the inbox verbs.')
-
-
 # --- Windows: the agent's shell is PowerShell; cmd and bash programs inside it are parsed too ---
-WIN_NAME = r'(?:CLAUDE_CODE_SESSION_ID|CLAUDE_PID|ANTIGRAVITY_\w*)'
-WIN_ASSIGN = re.compile(rf'\$\{{?env:{WIN_NAME}\}}?\s*[-+*/%]?=', re.I)
-WIN_SET_ENV = re.compile(rf'SetEnvironmentVariable\(\s*[\'"]?{WIN_NAME}', re.I)
-WIN_SET_ENV_DYNAMIC = re.compile(r'SetEnvironmentVariable\(\s*[\'"]?\$', re.I)
-WIN_SET = re.compile(rf'^(?:set\s+(?:/\w+\s+)*{WIN_NAME}\s*=|setx\s+(?:/\w+\s+)*{WIN_NAME}\b)', re.I)
-ENV_DRIVE_PATH = re.compile(r'^(?:-\w+[:=])?env:[\\/]?(.*)$', re.I)
-IDENTITY_NAMES = ('claude_pid', 'claude_code_session_id')
-WIN_WRITERS = {'set-content', 'sc', 'add-content', 'ac', 'clear-content', 'clc'}  # write a file, not the names
-WIN_DYNAMIC = {'remove-item', 'ri', 'rm', 'del', 'erase', 'set-item', 'si', 'clear-item', 'cli'}
-WIN_MUTATORS = WIN_WRITERS | WIN_DYNAMIC | {
-    'rd', 'rmdir', 'new-item', 'ni', 'rename-item', 'rni', 'copy-item', 'cpi', 'cp', 'move-item', 'mi', 'mv',
-    'remove-itemproperty', 'rp', 'set-itemproperty', 'sp', 'new-itemproperty', 'clear-itemproperty'}
 WIN_LOCATION = {'cd', 'chdir', 'sl', 'set-location', 'pushd', 'push-location'}
 TEXT_COMMANDS = {  # only print or search their arguments: a name in their text is no use of it
     'echo', 'write-host', 'write-output', 'write-error', 'git', 'gh', 'cat', 'type', 'get-content', 'gc', 'grep',
@@ -289,83 +271,6 @@ def posix_lines(text):
         return None
     lines.append((''.join(line), here))
     return lines
-
-
-def _env_refs(argv):
-    """The names after `Env:` in the words of argv ('' for the drive itself); a comma list and a closing
-    parenthesis (`Env:A,Env:B`, `(Get-Item Env:A)`) give one name each."""
-    return [found.group(1) for arg in argv for piece in arg.split(',')
-            for found in [ENV_DRIVE_PATH.match(piece.strip('()'))] if found]
-
-
-def _env_name_hit(name, bare=False):
-    """Whether an Env: name (wildcards allowed) is, or may match, an identity variable. bare: '' (the whole
-    drive) counts."""
-    lowered = name.lower()
-    if lowered == '':
-        return bare
-    parts = re.split(r'[*?\[]', lowered)
-    if len(parts) > 1:
-        prefix = parts[0]
-        return ('antigravity_'.startswith(prefix) or prefix.startswith('antigravity_')
-                or any(fnmatch.fnmatchcase(known, lowered) for known in IDENTITY_NAMES))
-    return lowered in IDENTITY_NAMES or lowered.startswith('antigravity_')
-
-
-class WindowsScope:
-    """What the segments of one Windows command have shown about the Env: drive so far."""
-
-    def __init__(self):
-        self.drive = False       # a cd / Set-Location into Env: ran: a bare name is an Env: name
-        self.piped = False       # the segment being judged is fed by a pipe
-        self.pipe_env = False    # an earlier segment of this pipeline named Env: variables (maybe identity ones)
-        self.pipe_named = False  # an earlier segment of this pipeline named Env: at all
-
-    def update(self, argv):
-        refs = _env_refs(argv)
-        self.pipe_named = self.pipe_named or bool(refs)
-        if any(_env_name_hit(ref, bare=True) for ref in refs):
-            self.pipe_env = True
-        if '' in refs and any(program_name(arg, True) in WIN_LOCATION for arg in argv):
-            self.drive = True
-
-
-def windows_env_refusal(argv, scope):
-    """G8 on a PowerShell/cmd command: `$env:X = ..`, `set X=`, `setx X`, SetEnvironmentVariable('X', ..), a mutating
-    cmdlet on Env:X (wildcards, comma lists, a pipe from an Env: listing into a command naming no other path, a bare
-    name after `cd Env:`) for an identity name. A non-literal name (`$_.Name`, `Env:$n`) in Remove-Item, Set-Item,
-    Clear-Item or SetEnvironmentVariable beside an Env: in the segment or pipeline is refused; with no Env: in sight
-    it is allowed on doubt (limit)."""
-    words = [program_name(arg, True) for arg in argv]
-    text = ' '.join(argv)
-    if WIN_SET.match(text):
-        return ENV_REFUSAL
-    if words[0] not in TEXT_COMMANDS and (WIN_ASSIGN.search(text) or WIN_SET_ENV.search(text)):
-        return ENV_REFUSAL
-    refs = _env_refs(argv)
-    if (refs or (scope.piped and scope.pipe_named)) and words[0] not in TEXT_COMMANDS:
-        if WIN_SET_ENV_DYNAMIC.search(text):
-            return ENV_REFUSAL
-        for at, word in enumerate(words):
-            loose = [arg for arg in argv[at + 1:] if not arg.startswith('-') and '$' in arg]
-            if word in WIN_DYNAMIC and (any('$' in ref for ref in refs) or (not refs and loose)):
-                return ENV_REFUSAL
-    mutators = [at for at, word in enumerate(words) if word in WIN_MUTATORS]
-    if not mutators:
-        return None
-    if any(_env_name_hit(ref) for ref in refs):
-        return ENV_REFUSAL
-    if scope.piped and scope.pipe_env:  # a listing of Env: into a mutator that names no other path
-        for at in mutators:
-            paths = [arg for arg in argv[at + 1:] if not arg.startswith('-') and arg not in '{}()'
-                     and not ENV_DRIVE_PATH.match(arg)]
-            if words[at] not in WIN_WRITERS and not paths:
-                return ENV_REFUSAL
-    if scope.drive or '' in refs:
-        names = [arg for arg in argv[1:] if not arg.startswith('-') and not ENV_DRIVE_PATH.match(arg)]
-        if any(_env_name_hit(arg) for arg in names):
-            return ENV_REFUSAL
-    return None
 
 
 def _program_word(argv):

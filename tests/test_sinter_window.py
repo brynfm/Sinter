@@ -2651,3 +2651,16 @@ def test_rollback_with_tracked_edit_stops_before_anything_reversed(fake, monkeyp
 
     assert code == 0 and asked == [[]] and 'Undone' in out, out
     assert_original(fake, before)
+
+
+def test_session_titles_open_a_share_by_the_empty_authority_uri(monkeypatch):
+    """j661: SQLite refuses file://server/...; a share needs file:////server/...."""
+    opened = []
+
+    def connect(target, **_):
+        opened.append(target)
+        raise sqlite3.OperationalError('refused')
+
+    monkeypatch.setattr(sw.sqlite3, 'connect', connect)
+    assert sw.session_titles(Path('//server/share/repo')) is None
+    assert opened == ['file:////server/share/repo/.claude/session-roles/sessions.db?mode=ro']

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Mapping, Sequence
 
 TOOLS = 'Bash,Read,Write,Edit,Glob,Grep'
+INSTALLED_TOOLS = TOOLS + ',Skill,TodoWrite'  # feature child: guard.ALLOW_TOOLS too
 WEB_TOOL = 'WebFetch'  # post-flip runs only (spec I7)
 FORBIDDEN_FLAGS = ('--bare', '--safe-mode', '--dangerously-skip-permissions', '--allow-dangerously-skip-permissions')
 FORBIDDEN_ENV = ('CLAUDE_CODE_SIMPLE', 'CLAUDE_CODE_SAFE_MODE')  # switch hooks off (spec M-7)
@@ -66,12 +67,15 @@ def _flag_present(argv: Sequence[str], flags: Sequence[str]) -> str | None:
 
 
 def child_argv(claude: Path, stage: Path, guard_settings: Path, budget_usd: float, web: bool = False,
-               prevention: bool = PREVENTION) -> list[str]:
-    """Spec §5 Child flags; prompt goes by stdin only (no positional: variadic flags swallow it, M-7)."""
-    tools = TOOLS + (',' + WEB_TOOL if web else '')
+               prevention: bool = PREVENTION, installed: bool = False) -> list[str]:
+    """Spec §5 Child flags; prompt goes by stdin only (no positional: variadic flags swallow it, M-7).
+    installed: the feature child, on the stage's installed Sinter: user and project settings load, so no --restricted
+    (it ignores them); the guard hook's deny still outranks any allow rule they hold."""
+    tools = (INSTALLED_TOOLS if installed else TOOLS) + (',' + WEB_TOOL if web else '')
+    confinement = ['--setting-sources', 'user,project'] if installed else ['--restricted', '--setting-sources', '']
     argv = [str(claude), '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-            '--include-hook-events', '--no-session-persistence', '--strict-mcp-config', '--restricted',
-            '--setting-sources', '', '--add-dir', str(stage), '--settings', str(guard_settings), '--tools', tools]
+            '--include-hook-events', '--no-session-persistence', '--strict-mcp-config', *confinement,
+            '--add-dir', str(stage), '--settings', str(guard_settings), '--tools', tools]
     if not prevention:
         argv += ['--allowedTools', tools]
     argv += ['--permission-mode', 'manual', '--permission-prompts', 'none', '--max-budget-usd', str(float(budget_usd))]

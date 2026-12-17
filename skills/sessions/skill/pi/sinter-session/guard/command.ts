@@ -1,30 +1,29 @@
-// The command check, pure but for the disk it is handed (j363 D1): what a shell command, a search or a file tool call is
-// refused for, from the raw text, the session's folder and home as the host gives them (a Windows `c:\x` too). One
-// rule source: register.ts calls it for Claude Code's tools; the Pi extension runs byte-equal copies of this file and
-// its imports (skills/sessions/skill/pi/sinter-session/guard/, pi_guard_copies.py in the sessions tests refreshes them).
+// The command check, pure but for the disk it is handed (j363 D1): what a shell command or a search is refused for,
+// from the raw text, the session's folder and home as the host gives them (a Windows `c:\x` too). One rule source:
+// register.ts calls it for Claude Code's tools; the Pi extension runs byte-equal copies of this file and its imports
+// (skills/sessions/skill/pi/sinter-session/guard/, pi_guard_copies.py in the sessions tests refreshes them).
 // Imports only ./*.ts: the copies run where no mod kit is.
 // Each disk lookup fails open on its own: a project lookup's error goes to onError and turns the git rules off for
 // that folder, never the python rule. A throw anywhere else is a bug in the check: it reaches the caller (crash.ts).
 
-import { parse, resolvePath, type Shell } from './shell.ts'
+import { parse, resolvePath, type Parsed, type Reading, type Shell } from './shell.ts'
 import { gitDirs, hookSkippingPushes, judge, type KindOf } from './rules.ts'
 import { driveTool } from './drivesearch.ts'
-import { sessionsMode } from './sessionsmode.ts'
-import { envForgery } from './envforge.ts'
-import { dbWrite, dbWriteFile, inSinterSource } from './dbwrite.ts'
 import { claudeText, claudeWords } from './claudefiles.ts'
-import { budgetFile, requestsFile, requestsLine } from './requests.ts'
 
 export { gitDirs } from './rules.ts'
-export { PI_STATE_ENV } from './requests.ts'
 export { parse, type Command, type Parsed, type Shell } from './shell.ts'
 
 export type FileKind = NonNullable<ReturnType<KindOf>>
-// The disk as the check reads it; each call may throw (a path that cannot be read).
+// The disk as the check reads it; each call may throw (a path that cannot be read). temp: the system temp folder, raw
+// as the host gives it; real: where a folder lands (links, 8.3 names resolved), throws when it cannot say. Either
+// absent or null: no repository counts as scratch (scratchTemp).
 export type GuardFs = {
   exists: (path: string) => Promise<boolean>
   stat: (path: string) => Promise<FileKind>
   read: (path: string) => Promise<string>
+  temp?: string | null
+  real?: (path: string) => Promise<string>
 }
 
 const CACHE_MS = 60_000
@@ -60,15 +59,58 @@ const parent = (d: string) => {
   const up = d.replace(/\/[^/]*$/, '')
   return up === d || up === '' ? undefined : up
 }
-const sessionsProject = async (fs: GuardFs, dir: string): Promise<boolean> => {
-  const hit = known.get(dir)
+// Whether `repo`, a repository's root, lies under the system temp folder `temp` (both absolute, `/` separated): a
+// throwaway repository (a session's scratchpad, a test's), never a project tree, so G2-G4 leave it alone. A drive
+// path compares in any case, as Windows reads it. No temp folder, or a root: false.
+const trimmed = (path: string) => (path.endsWith('/') ? path.slice(0, -1) : path)
+const isRoot = (path: string) => /^([A-Za-z]:)?$/.test(trimmed(path))
+export const inScratchRepo = (repo: string, temp: string | undefined): boolean => {
+  if (temp === undefined || isRoot(temp)) return false
+  const drive = /^[A-Za-z]:/.test(temp)
+  const [inside, root] = drive ? [repo.toLowerCase(), temp.toLowerCase()] : [repo, temp]
+  const base = trimmed(root)
+  return inside === base || inside.startsWith(`${base}/`)
+}
+// Where `raw` lands, absolute and `/` separated; undefined when unknown (no real, a throw, a spelling absolute()
+// cannot read).
+const landed = async (fs: GuardFs, raw: string): Promise<string | undefined> => {
+  if (fs.real === undefined) return undefined
+  try {
+    return folder(await fs.real(raw))
+  } catch {
+    return undefined
+  }
+}
+// The temp folder G2-G4 may leave repositories alone under, where it lands; undefined (every rule on) when unknown, a
+// drive or file system root, or home or a folder above it: those hold projects. Home: the raw one and where it lands.
+const scratchTemp = async (fs: GuardFs, home: string | undefined): Promise<string | undefined> => {
+  const raw = folder(fs.temp)
+  if (raw === undefined || home === undefined) return undefined
+  const temp = await landed(fs, raw)
+  const homes = [home, await landed(fs, home)]
+  if (temp === undefined || isRoot(temp) || homes.some(at => at === undefined || inScratchRepo(at, temp))) return undefined
+  return temp
+}
+// A command that names its git folder or work tree (flag, either form; variable, any shell): the folder judged may not
+// be the one git writes, so no repository counts as scratch for it (Codex's guard judges every target instead).
+const NAMES_GIT_FOLDER = /--git-dir|--work-tree|\bGIT_DIR\b|\bGIT_WORK_TREE\b/
+// The repository root `repo` is scratch where both it and temp land (temp from scratchTemp; undefined: no).
+const scratchRepo = async (fs: GuardFs, repo: string, temp: string | undefined): Promise<boolean> => {
+  if (temp === undefined) return false
+  const real = await landed(fs, repo)
+  return real !== undefined && inScratchRepo(real, temp)
+}
+const sessionsProject = async (fs: GuardFs, dir: string, temp: string | undefined): Promise<boolean> => {
+  const key = `${temp ?? ''}\u0000${dir}`
+  const hit = known.get(key)
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.value
   let value = false
   let repo: string | undefined
   for (let d: string | undefined = dir; d !== undefined; d = parent(d)) {
     const git = join(d, '.git')
     if (await fs.exists(git)) {
-      repo = (await fs.stat(git)) === 'dir' || (await sharedGitFile(fs, git)) ? d : undefined
+      const scratch = await scratchRepo(fs, d, temp)
+      repo = !scratch && ((await fs.stat(git)) === 'dir' || (await sharedGitFile(fs, git))) ? d : undefined
       if (repo !== undefined) value = await fs.exists(join(d, AGREEMENT))
       break
     }
@@ -76,7 +118,7 @@ const sessionsProject = async (fs: GuardFs, dir: string): Promise<boolean> => {
   if (repo !== undefined && !value) {
     for (let d = parent(repo); d !== undefined && !value; d = parent(d)) value = await fs.exists(join(d, AGREEMENT))
   }
-  known.set(dir, { at: Date.now(), value })
+  known.set(key, { at: Date.now(), value })
   return value
 }
 
@@ -125,17 +167,10 @@ export const judgeCommand = async (
   shell: Shell,
   onError: (error: unknown) => void | Promise<void>,
   parseCommand: typeof parse = parse,
+  readings: Readings = 'both',
 ): Promise<string | null> => {
-  const switched = sessionsMode(command) // G6: raw text, needs no parse or disk
-  if (switched) return switched
-  const forged = envForgery(command) // j58 T8: raw text too; after G6, so G6 keeps its own text where it matches
-  if (forged) return forged
-  const written = dbWrite(command) // G9: raw text too; after G6 and envforge, so each keeps its own text
-  if (written) return written
   const named = claudeText(command, folder(home)) // G10 raw half: before the parse, so a parse crash cannot hide it
   if (named) return named
-  const capped = requestsLine(command, folder(cwd) ?? null, shell) // G11: the whole line, before the parse too
-  if (capped) return capped
   const report = async (error: unknown) => {
     try {
       await onError(error)
@@ -143,15 +178,56 @@ export const judgeCommand = async (
       // Reporting is a courtesy: it never turns a lookup's fail-open into a refusal.
     }
   }
-  const parsed = parseCommand(command, shell, { cwd: folder(cwd) ?? null, home: folder(home) })
+  // j591 net: Bash is read twice, as before and by bash 5.2's rules (shell.ts parse bash52); each misreads shapes the
+  // other reads right, so both are judged, the reading before first (its refusal text wins).
+  const where = { cwd: folder(cwd) ?? null, home: folder(home) }
+  const projects = new Map<string, boolean | undefined>() // shared: each folder looked up (and a failure logged) once
+  // j667: the bash52 reading twice, as j591 left it and with the j667 rules, so neither loses what the other refuses;
+  // j668: a fourth, the j667 reading plus the j668 rules (shell.ts), judged last (only adds refusals)
+  const passes: Reading[] = shell === 'bash' ? [false, true, 'j667', 'j668'] : [false]
+  for (const bash52 of passes) {
+    if (readings !== 'both' && (bash52 !== false) !== (readings === 'bash52')) continue
+    const judged = () => judgeParsed(fs, parseCommand(command, shell, where, bash52), command, home, report, projects)
+    if (!bash52) {
+      const deny = await judged()
+      if (deny) return deny
+      continue
+    }
+    // RR-C1: the bash52 reading only adds refusals. Its throw (a bug, a stack overflow on deep nesting) drops it, the
+    // reading before stands: never the crash refusal, whose streak opens the breaker (crash.ts).
+    try {
+      const deny = await judged()
+      if (deny) return deny
+    } catch {
+      // dropped, unlogged: not a crash
+    }
+  }
+  return null
+}
+
+// Which Bash readings judgeCommand judges: both (the one before bash52 first), or one (register.ts Monitor: every
+// shell's reading before bash52 first, RR-M1). A shell with no bash52 reading has none to judge under 'bash52'.
+export type Readings = 'both' | 'before' | 'bash52'
+
+// One reading of a shell command: its refusal, or null.
+const judgeParsed = async (
+  fs: GuardFs,
+  parsed: Parsed,
+  command: string,
+  home: string | undefined,
+  report: (error: unknown) => Promise<void>,
+  projects: Map<string, boolean | undefined>, // undefined: the lookup failed
+): Promise<string | null> => {
   const worded = claudeWords(parsed) // G10 words half: each command's resolved words, no disk
   if (worded) return worded
   for (const dir of hookSkippingPushes(parsed)) if (await autonomousProject(fs, dir)) return AUTONOMOUS_PUSH
-  const projects = new Map<string, boolean>()
-  for (const dir of gitDirs(parsed)) {
+  const dirs = gitDirs(parsed).filter(dir => !projects.has(dir))
+  const temp = dirs.length === 0 || NAMES_GIT_FOLDER.test(command) ? undefined : await scratchTemp(fs, folder(home))
+  for (const dir of dirs) {
     try {
-      projects.set(dir, await sessionsProject(fs, dir))
+      projects.set(dir, await sessionsProject(fs, dir, temp))
     } catch (error) {
+      projects.set(dir, undefined)
       await report(error)
     }
   }
@@ -187,43 +263,3 @@ export const judgeWalk = (
   }
 }
 
-// G11 for the file tools (Write, Edit, MultiEdit, NotebookEdit): a write into a board's request folder or to Pi's
-// budget file. piState: PI_STATE_ENV's value in the host's env. Fails open on any error, as judgeWalk.
-export const judgeWrite = (
-  cwd: string | null,
-  home: string | undefined,
-  path: string,
-  piState?: string | null,
-): string | null => {
-  try {
-    const at = folder(cwd) ?? null
-    return requestsFile(at, folder(home), path) ?? budgetFile(at, folder(home), path, piState)
-  } catch {
-    return null
-  }
-}
-
-// G9's file form for the file tools (Write, Edit, MultiEdit, NotebookEdit; Pi's write, edit): the refusal when one of
-// the texts the call puts in the file writes the sessions database outside Sinter source (dbwrite.ts), else null. Each
-// text judged alone. cwd, home: raw, as the host gives them; a relative path is read from cwd. A path that cannot be
-// resolved (a variable, no folder; a UNC, \\?\ or \\wsl$ path, which resolvePath reads as none) is not Sinter source:
-// its hit is refused even inside a checkout (tripwire grade; honest Sinter work sits on a local drive). exists is asked
-// only on a hit; its error throws: the caller fails open (a guard error never blocks a write).
-export const judgeFileText = async (
-  exists: (path: string) => Promise<boolean>,
-  cwd: string | null,
-  home: string | undefined,
-  path: string,
-  texts: readonly string[],
-): Promise<string | null> => {
-  const isSinterSource = async (raw: string) => {
-    const at = folder(cwd) ?? null
-    const resolved = resolvePath(at, raw, folder(home), (at ?? raw).startsWith('/'))
-    return resolved !== null && (await inSinterSource(resolved, exists))
-  }
-  for (const text of texts) {
-    const deny = await dbWriteFile(path, text, isSinterSource)
-    if (deny) return deny
-  }
-  return null
-}

@@ -71,10 +71,12 @@ def process_store() -> StoreView:
 
 
 def recipient_for_session(row_id: str | None, store: StoreView, name: str | None = None) -> Recipient:
-    """The reader `row_id` names, shown as `name` (else its id). An outside row (Pi, AG; Codex: S3) or an `external:`
-    name -> `open`, a constant: no Pi state file, AG label or store entry read (R23, I2: a Pi state's `identity` is
+    """The reader `row_id` names, shown as `name` (else its id). An outside row (Pi, AG) or an `external:` name ->
+    `open`, a constant: no Pi state file, AG label or store entry read (R23, I2: a Pi state's `identity` is
     user-writable and every trusted key public; `model` is never a trust source). A Claude id or None -> below every
-    rule (R2). `store` is S2's: it reads a Pi recipient's identity trust there, with its forgery answer."""
+    rule (R2). Codex: below every rule (S2 D4): a `codex-` member id has no HARNESS_PREFIX entry (adding one would
+    make it `open`), and msg send judges a `role:` recipient as None, whoever holds it. `store` is S2's: it reads a
+    Pi recipient's identity trust there, with its forgery answer."""
     if row_id is not None and (row_id.startswith(EXTERNAL) or harness_of(row_id) is not None):
         return Recipient(name or row_id, 'open')
     return _claude(name or row_id or CLAUDE_UNNAMED)

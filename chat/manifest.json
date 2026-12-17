@@ -4,7 +4,7 @@
     "pins": {
       "rules/testing.md": "c5a5543aab060f5bb44b1170ba2d134cd01c5ca4127d7bbc74320bc92bcb5618",
       "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
-      "rules/working-with-the-user.md": "2f28909ad147d0d2de847d611bd442a9a5ce952a6f627f72e1b6fbc9d0b10636",
+      "rules/working-with-the-user.md": "8d6408889525b56cff7da683c373da953725297f5cecde8257c68788e7925480",
       "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77"
     }
   },
@@ -730,7 +730,7 @@
       "variant": "chat/skills/testing/SKILL.md",
       "variant_of": "skills/testing/skill/SKILL.md",
       "pins": {
-        "skills/testing/skill/SKILL.md": "d1ab7b23db657750c22d173afce3c786b96fc34ee7e0061acfe8ec4fbbc50b77",
+        "skills/testing/skill/SKILL.md": "fe3e85f3e90a1dab81b6311b704651752b06ac46b6596daecea7dbacd78186f5",
         "skills/testing/skill/adopt.md": "53d3735ad2942d3c65ca4121f9a41eaa950b3b7a336eb560a078ec9138b2ef00"
       },
       "files": [
@@ -777,6 +777,21 @@
         {
           "path": "testing_select.py",
           "source": "skills/testing/skill/testing_select.py",
+          "action": "copy"
+        },
+        {
+          "path": "testing_short.py",
+          "source": "skills/testing/skill/testing_short.py",
+          "action": "copy"
+        },
+        {
+          "path": "testing_behind.py",
+          "source": "skills/testing/skill/testing_behind.py",
+          "action": "copy"
+        },
+        {
+          "path": "testing_covered.py",
+          "source": "skills/testing/skill/testing_covered.py",
           "action": "copy"
         },
         {
@@ -1106,7 +1121,7 @@
       "variant_of": "rules/working-with-the-user.md",
       "pins": {
         "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
-        "rules/working-with-the-user.md": "2f28909ad147d0d2de847d611bd442a9a5ce952a6f627f72e1b6fbc9d0b10636",
+        "rules/working-with-the-user.md": "8d6408889525b56cff7da683c373da953725297f5cecde8257c68788e7925480",
         "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77",
         "rules/testing.md": "c5a5543aab060f5bb44b1170ba2d134cd01c5ca4127d7bbc74320bc92bcb5618",
         "rules/budget.md": "65cb93b13a9d9e2cf3675f5bcbfb66f57bb3d7452a95ab905ce8761d07fc9439",

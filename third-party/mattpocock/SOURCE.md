@@ -21,6 +21,8 @@ built-in skill of that name answers instead.
   overwrites or writes outside the test before its first run. A RED run executes the bug: a data web app,
   2026-10-23, a red run of an unconfined delete resolved a relative path against the repo root (the fixture
   redirected only the fixed code's root) and deleted 47 gitignored research models. A refresh re-applies it.
+- `tdd/SKILL.md`, "Test only at pre-agreed seams", marked `Sinter local change`: in a project switched to autonomous
+  mode its lead confirms the seams; elsewhere the user still does (owner decision 2026-12-16).
 - `implement/SKILL.md`, marked `Sinter local change`: its test-first step calls `superpowers:test-driven-development`,
   not `tdd`: Sinter switches tdd off in Claude Code (one winner per duplicate pair, `tests/test_skill_pairs.py`).
 

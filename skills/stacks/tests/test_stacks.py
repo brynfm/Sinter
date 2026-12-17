@@ -198,3 +198,35 @@ def test_other_skills_call_stacks_script_with_config_dir_note():
                  root / 'skills' / 'sessions' / 'skill' / 'suggest.md'):
         after = path.read_text(encoding='utf-8').split('$HOME/.claude/skills/stacks/stacks.py', 1)[1][:160]
         assert note in ' '.join(after.split()), path.name
+
+
+def test_contribute_takes_hardware_lessons():
+    text = ' '.join((SKILL / 'contribute.md').read_text(encoding='utf-8').split())
+    assert 'hardware lesson for local-model-runners' in text
+    for field in ('GPU class', 'memory band', 'runner + version', 'model family + quant', 'context',
+                  'measured bands', 'agent task pass'):
+        assert field in text, field
+
+
+def test_local_model_runners_profiles_dated():
+    body = (SKILL / 'pieces' / 'local-model-runners.md').read_text(encoding='utf-8')
+    lessons = body.split('\n## Lessons\n', 1)[1].split('\n## ', 1)[0]
+    parts = re.split(r'^### ', lessons, flags=re.M)
+    assert len(parts) > 1 and 're-check an old lesson before trusting it' in parts[0]
+    for part in parts[1:]:
+        heading, _, rest = part.partition('\n')
+        assert re.match(r'^.+, .+$', heading), heading
+        assert re.search(r'20\d\d-\d\d', rest), heading
+    assert any(p.startswith('24 GB dedicated VRAM (RTX 4090 class), 32 GB RAM\n') for p in parts[1:])
+
+
+def test_local_model_runners_fetch_lines():
+    body = (SKILL / 'pieces' / 'local-model-runners.md').read_text(encoding='utf-8')
+    fetch = [line for line in body.splitlines() if 'pi local fetch' in line]
+    assert fetch
+    for line in fetch:
+        assert '--name' in line and '--yes' not in line and '--unzip-to' not in line, line
+    assert 'copied by hand' not in body and '--yes' not in body
+    for key in ('kvFactor', 'contextGbPer32k', 'unifiedShare', 'contextFloor'):
+        assert key in body, key
+    assert 'sessions.py pi smoke' in body

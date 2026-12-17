@@ -282,8 +282,9 @@ def test_device_name_only_the_reserved_ones(name):
 
 def test_name_refusal():
     assert local.name_refusal('sinter-local') is None
-    for bad in ('', 'Upper', '../x', 'a/b', 'anthropic', 'con'):
+    for bad in ('', 'Upper', '../x', 'a/b', 'anthropic', 'con', 'qwen.'):  # qwen. = qwen's key file on Windows
         assert local.name_refusal(bad) is not None, bad
+    assert not local.is_local_name('qwen.')  # remove and the record readers go by this one
 
 
 @pytest.mark.parametrize('url', ['http://user:hun/ter2@127.0.0.1/v1', 'http://user:hun?ter2@127.0.0.1/v1',

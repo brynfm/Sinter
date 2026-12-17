@@ -37,6 +37,8 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
     sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 sys.modules.setdefault('testing', sys.modules[__name__])
+import testing_behind
+import testing_covered
 import testing_done_when
 import testing_escapes
 import testing_findings
@@ -1263,6 +1265,7 @@ def _expected(records: Sequence[Mapping[str, Any]], unit: str) -> float | None:
     """Median wall seconds of the unit's last 10 passed runs ('full': the whole tier's); None without history."""
     seconds = [s for r in records if r.get('kind') == 'run' and r.get('target') == unit and r.get('passed') is True
                and not r.get('reused') and not r.get('files')  # a narrowed run times part of the target
+               and not (r.get('lane') and r.get('workers'))  # short lane's capped -n: slower than the map's
                and (s := _number(r.get('seconds'))) is not None][-SLOWER_HISTORY:]
     return round(statistics.median(seconds), 3) if seconds else None
 
@@ -1281,7 +1284,7 @@ def _is_heavy(config: Config, records: Sequence[Mapping[str, Any]], unit: str, f
 
 REVIEW_CHECKS = {'findings': testing_findings, 'done-when': testing_done_when, 'models': testing_models,
                  'escapes': testing_escapes}  # read-only
-MODULE_COMMANDS = {'sizes': testing_sizes, 'turn': testing_turn, **REVIEW_CHECKS}  # each: add_parser, command
+MODULE_COMMANDS = {'sizes': testing_sizes, 'turn': testing_turn, 'behind': testing_behind, 'covered': testing_covered, **REVIEW_CHECKS}  # each: add_parser, command
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1842,8 +1845,11 @@ def _status(args: argparse.Namespace) -> int:
     except ConfigError as err:
         print(f'{err} (budgets unknown)', file=sys.stderr)
         config = None
-    status = rebuild_status(record_dir(root, os.environ), config, main_root(root), now_utc())
-    print(json.dumps(status, indent=2) if args.json else '\n'.join(_status_lines(status)))
+    folder = record_dir(root, os.environ)
+    status = rebuild_status(folder, config, main_root(root), now_utc())
+    status['behind'] = testing_behind.open_failures(folder)  # landed work's open failures (behind passes)
+    lines = [*_status_lines(status), *testing_behind.status_lines(folder)]
+    print(json.dumps(status, indent=2) if args.json else '\n'.join(lines))
     return 0
 
 

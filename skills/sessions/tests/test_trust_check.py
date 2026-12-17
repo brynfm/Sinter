@@ -80,12 +80,12 @@ def test_check_rewrites_guard_paths(sample):
     assert 'guard paths: refreshed' in lines and 'store: absent' in lines
     assert sample.project.as_posix() + '/fictional' in data['marked'] and 'obsolete' not in data['marked']
     assert path.as_posix() in data['writeProtected']
-    assert not any(line.startswith('G12 has no entries') for line in lines)
+    assert not any(line.startswith('guard paths have no entries') for line in lines)
 
 
 def test_check_says_empty_guard_list(sample, monkeypatch):
     """Review part 2 G6: no marked path after the write -> said, never a bare `refreshed`."""
-    empty = 'G12 has no entries: no path marked private'
+    empty = 'guard paths have no entries: no path marked private'
     monkeypatch.setattr(floor, 'here', lambda: [])
     lines = check.store_check_lines(sample.env)
     assert empty in lines and json.loads(floor.guard_paths_file(sample.env).read_text(encoding='utf-8'))['marked'] == []
@@ -109,15 +109,15 @@ def test_check_guard_write_failure_is_not_fresh(sample, monkeypatch):
 @pytest.mark.parametrize('plugins,off', [({}, True), ({'guard@sinter-mods': False}, True),
                                         ({'guard@sinter-mods': 1}, True), ({'guard@other': True}, True),
                                         ({'guard@sinter-mods': True}, False), ({'guard@cide-mods': True}, False)])
-def test_check_warns_g12_off_without_mod(sample, plugins, off):
+def test_check_warns_guard_off_without_mod(sample, plugins, off):
     write(sample.project / '.claude/settings.json', {'enabledPlugins': {'guard@sinter-mods': True}})
     write(sample.config / 'settings.json', {'enabledPlugins': plugins})
-    assert ('G12 off: guard mod not enabled' in check.store_check_lines(sample.env)) is off
+    assert ('guard off: guard mod not enabled' in check.store_check_lines(sample.env)) is off
 
 
 @pytest.mark.parametrize('managed,user,off', [(True, None, False), (True, False, False), (False, True, True),
                                               (None, True, False)])
-def test_check_g12_reads_managed_settings_first(sample, monkeypatch, tmp_path, managed, user, off):
+def test_check_guard_reads_managed_settings_first(sample, monkeypatch, tmp_path, managed, user, off):
     """The admin kit enables the guard in managed settings, which the user file need not repeat; a managed value
     wins over the user's (final review M2)."""
     import sessions_setup
@@ -127,11 +127,11 @@ def test_check_g12_reads_managed_settings_first(sample, monkeypatch, tmp_path, m
         write(folder / 'managed-settings.json', {'enabledPlugins': {'guard@sinter-mods': managed}})
     if user is not None:
         write(sample.config / 'settings.json', {'enabledPlugins': {'guard@sinter-mods': user}})
-    assert ('G12 off: guard mod not enabled' in check.store_check_lines(sample.env)) is off
+    assert ('guard off: guard mod not enabled' in check.store_check_lines(sample.env)) is off
 
 
 def test_check_missing_or_ambiguous_settings_do_not_enable_guard(sample):
-    warning = 'G12 off: guard mod not enabled'
+    warning = 'guard off: guard mod not enabled'
     assert warning in check.store_check_lines(sample.env)
     path = sample.config / 'settings.json'
     for text in ('[', '[]', '{"enabledPlugins":[]}',
@@ -180,7 +180,7 @@ def test_board_never_visits_another_projects_marks_or_writes_the_guard_list(samp
     before = path.read_bytes()
     reads = []
     monkeypatch.setattr(floor, 'marks_at', lambda root: reads.append(root) or [])
-    monkeypatch.setattr(floor, 'write_guard_paths', lambda *_: pytest.fail('board refreshed G12'))
+    monkeypatch.setattr(floor, 'write_guard_paths', lambda *_: pytest.fail('board refreshed the guard paths list'))
     monkeypatch.chdir(other)
     assert check.board_store_lines(sample.env, project=sample.project) == []
     assert reads == [sample.project] and path.read_bytes() == before

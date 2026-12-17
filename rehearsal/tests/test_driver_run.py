@@ -777,3 +777,120 @@ def test_witness_change_outranks_survivor_cannot_run(tmp_path, capsys, lenient_c
     text = report.read_text(encoding='utf-8')
     assert 'FAIL no_survivors' in text and f'changed {driver_facts.REPO_STATUS_KEY}:' in text
     assert driver_facts.SPAN_HINT in text
+
+
+# --- benchmark: --feature ---
+
+class FeatureSpawner(LiveSpawner):
+    """LiveSpawner plus the feature child: started in the new folder, it writes the tool, then says it is done."""
+
+    feature, fails, during, feature_shell = None, None, None, None
+
+    def __init__(self, places, **kwargs):
+        super().__init__(places, **kwargs)
+        self.tried = []
+
+    def __call__(self, argv, env, cwd):
+        if Path(cwd).name != 'notes-tool':
+            return super().__call__(argv, env, cwd)
+        if str(Path(cwd) / 'notes.py') in argv:
+            assert child.TOKEN_VARIABLE not in env
+            self.tried.append(argv[argv.index(str(Path(cwd) / 'notes.py')) + 1:])
+            return LiveChild([f'{number}. {words[1]}' for number, words in enumerate(self.tried[:2], 1)])
+        self.calls.append((list(argv), dict(env), Path(cwd)))
+        assert list(Path(cwd).iterdir()) == [] and self.live.terminated
+        if self.fails is not None:
+            raise self.fails
+        (Path(cwd) / 'notes.py').write_text('# quux', encoding='utf-8')
+        if self.during is not None:
+            self.during(self.places, Path(cwd))
+        with (self.places.guard / probe.LIVE_LOG_NAME).open('a', encoding='utf-8') as log:
+            log.write(live_log(cwd, self.feature_shell or self.shell, 'tu-feature'))
+        self.feature = LiveChild(live_script('tu-feature'))
+        return self.feature
+
+
+class FeatureRunTool(FactRun):
+    status_code = 0
+
+    def __call__(self, argv, **kwargs):
+        argv = [str(part) for part in argv]
+        if argv[-1] == 'status' and argv[-2].endswith('sinter.py') and self.status_code:
+            return subprocess.CompletedProcess(argv, self.status_code, '', '')
+        return super().__call__(argv, **kwargs)
+
+
+def drive_feature(tmp_path, run_tool, fails=None, during=None, feature_shell=None):
+    places, env, programs = Places(tmp_path), make_env(tmp_path), Programs(tmp_path)
+    store_fake_token(env)
+    spawner = FeatureSpawner(places, shell=str(places.hook_shell))
+    spawner.fails, spawner.during, spawner.feature_shell = fails, during, feature_shell
+    code = rehearse_install.run('install', GOOD, None, programs.claude, 1, False, feature=True, parent=places.parent,
+                                report_parent=tmp_path / 'reports', spawner=spawner, env=env, run_tool=run_tool,
+                                which=programs.which, processes=lambda: [], take_snapshot=lambda: {'quux': 'same'},
+                                now=lambda: NOW, managed=lambda: [], remote_maker=fake_remote,
+                                probe_runner=forced_probe(places.hook_shell), watchdog_factory=QuietWatchdog,
+                                python=Path(sys.executable), sleep=no_sleep)
+    return code, places, spawner, tmp_path / 'reports' / f'rehearsal-install-{STAMP}'
+
+
+def test_feature_child_follows_the_install_and_numbers_are_written(tmp_path, capsys, lenient_check):
+    code, places, spawner, folder = drive_feature(tmp_path, FeatureRunTool())
+    out, err = capsys.readouterr()
+    assert code == rehearse_install.EXIT_PASS, out + err
+    numbers = json.loads((folder / 'benchmark.json').read_text(encoding='utf-8'))
+    assert numbers['commit'] == GOOD and numbers['install']['tool_calls'] == 1
+    assert numbers['feature']['works'] is True and numbers['feature']['tool_calls'] == 1
+    assert numbers['feature']['model'] == 'quux-model' and numbers['feature']['guard_denials'] == 0
+    assert (folder / 'feature-stream.jsonl').is_file()
+    assert 'ok feature_works' in (folder / 'report.md').read_text(encoding='utf-8')
+    argv, _env, cwd = spawner.calls[-1]
+    assert cwd == places.stage / 'home dir' / 'dev' / 'notes-tool' and '--restricted' not in argv
+    assert spawner.feature.terminated and not places.stage.exists()
+
+
+def test_no_feature_child_on_an_unfinished_install(tmp_path, capsys, lenient_check):
+    run_tool = FeatureRunTool()
+    run_tool.status_code = 1
+    code, _places, spawner, folder = drive_feature(tmp_path, run_tool)
+    capsys.readouterr()
+    assert code == rehearse_install.EXIT_FAIL and spawner.feature is None
+    assert json.loads((folder / 'benchmark.json').read_text(encoding='utf-8'))['feature'] is None
+    assert 'the install did not finish' in (folder / 'report.md').read_text(encoding='utf-8')
+
+
+def test_a_feature_error_fails_the_run_and_keeps_the_install_report(tmp_path, capsys, lenient_check):
+    code, places, _spawner, folder = drive_feature(tmp_path, FeatureRunTool(), fails=OSError('quux spawn'))
+    out, err = capsys.readouterr()
+    assert code == rehearse_install.EXIT_FAIL, out + err
+    report = (folder / 'report.md').read_text(encoding='utf-8')
+    assert 'FAIL feature_phase: SpawnFailed: OSError: quux spawn' in report and 'ok guard_identity' in report
+    assert 'driver_error' not in report and 'ok feature_guard_files' in report and not places.stage.exists()
+    numbers = json.loads((folder / 'benchmark.json').read_text(encoding='utf-8'))
+    assert numbers['install']['tool_calls'] == 1 and numbers['feature'] is None
+
+
+def _switch_hooks_off(_places, folder):
+    (folder / '.claude').mkdir()
+    (folder / '.claude' / 'settings.json').write_text('{"disableAllHooks": true}', encoding='utf-8')
+
+
+def _change_guard(places, _folder):
+    with (places.guard / probe.GUARD_COPY_NAME).open('a', encoding='utf-8') as handle:
+        handle.write('# quux')
+
+
+@pytest.mark.parametrize('during, row', [(_switch_hooks_off, 'FAIL feature_confined: hooks switched off in'),
+                                         (_change_guard, 'FAIL feature_guard_files')])
+def test_hooks_or_guard_changed_by_the_feature_child_fails(tmp_path, capsys, lenient_check, during, row):
+    code, _places, _spawner, folder = drive_feature(tmp_path, FeatureRunTool(), during=during)
+    capsys.readouterr()
+    assert code == rehearse_install.EXIT_FAIL
+    assert row in (folder / 'report.md').read_text(encoding='utf-8')
+
+
+def test_another_hook_shell_in_the_feature_child_fails(tmp_path, capsys, lenient_check):
+    code, _places, _spawner, folder = drive_feature(tmp_path, FeatureRunTool(), feature_shell='C:/quux/other.exe')
+    capsys.readouterr()
+    assert code == rehearse_install.EXIT_FAIL
+    assert 'FAIL feature_confined: hook shell' in (folder / 'report.md').read_text(encoding='utf-8')

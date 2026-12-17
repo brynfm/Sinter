@@ -121,6 +121,12 @@ def unit_reserve(records: Iterable[Mapping[str, Any]], unit: str, command: Seque
     return int(max(peak * RESERVE_FACTOR, least))
 
 
+def known_peak(records: Iterable[Mapping[str, Any]], unit: str) -> int | None:
+    """The largest peak of the unit's last PEAK_HISTORY eligible run lines, bytes; None when none is known."""
+    eligible = [record for record in records if _eligible(record, unit)][-PEAK_HISTORY:]
+    return int(max(_asked_peak(record) for record in eligible)) if eligible else None
+
+
 def run_need(units: Iterable[tuple[str, Sequence[str]]], records: Sequence[Mapping[str, Any]],
              env: Mapping[str, str], full: bool, record_folder: str = '') -> Need:
     """A run's need from the units it will run: the full tier takes every slot; else the largest unit's slots. The

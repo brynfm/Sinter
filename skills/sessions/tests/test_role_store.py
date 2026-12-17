@@ -62,7 +62,7 @@ def test_upgrade_21_to_22_keeps_rows_adds_empty_role_tables(tmp_path):
         rows = [tuple(found) for found in conn.execute('SELECT * FROM sessions ORDER BY id')]
     assert len(rows) == 1
     with sessions._writing(project(tmp_path)) as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION == 22
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
         assert [tuple(found) for found in conn.execute('SELECT * FROM sessions ORDER BY id')] == rows
         assert [conn.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0] for table in ROLE_TABLES] == [0] * 4
 
@@ -78,7 +78,7 @@ def test_upgrade_20_through_the_notes_shape_check_to_22(tmp_path):
         conn.execute('PRAGMA user_version = 20')
         rows = [tuple(found) for found in conn.execute('SELECT * FROM sessions ORDER BY id')]
     with sessions._writing(project(tmp_path)) as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION == 22
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
         assert [tuple(found) for found in conn.execute('SELECT * FROM sessions ORDER BY id')] == rows
         assert [conn.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0] for table in ROLE_TABLES] == [0] * 4
         upgraded = schema(conn)
@@ -260,7 +260,7 @@ def test_write_coordinator_takes_holder_from_binding(conn):
 
 def test_outside_hook_core_reads_schema_22(tmp_path):
     assert core.SCHEMA_EXPECTED == store.SCHEMA_VERSION
-    for version in (22, 21, 20):
+    for version in (store.SCHEMA_VERSION, 22, 21, 20):
         path = tmp_path / str(version) / store.DB_NAME
         connection = store.connect(path)
         try:
@@ -268,7 +268,7 @@ def test_outside_hook_core_reads_schema_22(tmp_path):
             store.create(connection)
             if version < 22:
                 at_21(connection)
-                connection.execute(f'PRAGMA user_version = {version}')
+            connection.execute(f'PRAGMA user_version = {version}')
             session(connection, 1, SID_C)
             store.commit(connection)
             assert connection.execute('PRAGMA user_version').fetchone()[0] == version

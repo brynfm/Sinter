@@ -50,7 +50,8 @@ def test_guard_paths_refreshed_by_session_start_hook(tmp_path):
 
 
 def test_guard_paths_timeout_says_one_line(tmp_path):
-    """Review F3: a refresh past its budget leaves the list as it was (marks typed in by hand unguarded): one line says so."""
+    """Review F3: a refresh past its budget leaves the list as it was: one line says so. No guard reads the list since
+    the guard cut (it feeds trust setup's known projects): the line claims no protection."""
     claude, home = tmp_path / 'claude', tmp_path / 'home'
     script = claude / 'skills' / 'sessions' / 'sessions.py'
     script.parent.mkdir(parents=True)
@@ -66,3 +67,5 @@ def test_guard_paths_timeout_says_one_line(tmp_path):
     assert done.returncode == 0
     assert len(lines) == 1, lines
     assert 'privacy guard-paths' in lines[0] and 'not refreshed' in lines[0]
+    said = lines[0].split('`')[0]  # the words before the command (its path holds this test's name)
+    assert 'guard' not in said.replace('guard-paths.json', '') and 'trust setup' in said

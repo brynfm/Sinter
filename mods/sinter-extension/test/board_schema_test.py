@@ -32,7 +32,9 @@ CREATE TABLE job_links(job INTEGER, other INTEGER, kind TEXT, at TEXT, by INTEGE
 CREATE TABLE refused(id INTEGER PRIMARY KEY, target INTEGER, sender INTEGER, sender_name TEXT,
                      title TEXT, text TEXT, at TEXT, resent INTEGER, resent_kind TEXT);
 CREATE TABLE role_members(role TEXT, member_id TEXT, PRIMARY KEY(role, member_id));
+CREATE TABLE messages(id INTEGER PRIMARY KEY, body TEXT, collected_at TEXT);
 INSERT INTO notes(owner, origin, title, text) VALUES (1, 'notice', 'Heads up', 'Body');
+INSERT INTO messages(body, collected_at) VALUES ('PRIVATE body', NULL), ('PRIVATE read', '2026-01-01');
 """
 
 
@@ -54,11 +56,17 @@ class StoreContract(unittest.TestCase):
                 conn.commit()
             data = live.read(root, expected=live.binding(root))  # queue tables required, unread notes counted
             self.assertEqual([row["detail"] for row in data["sessions"]], ["1 unread note"])
-            with closing(sqlite3.connect(path)) as conn:
-                conn.execute("DROP TABLE notes")
-                conn.commit()
-            with self.assertRaises(live.snapshot.Unavailable):
-                live.read(root, expected=live.binding(root))
+            self.assertEqual(data["messagesUnread"], 1)  # schema 23: a count only, never a body
+            self.assertNotIn("PRIVATE", repr(data))
+            for table in ("messages", "notes"):
+                with closing(sqlite3.connect(path)) as conn:
+                    conn.execute(f"ALTER TABLE {table} RENAME TO hidden")
+                    conn.commit()
+                with self.assertRaises(live.snapshot.Unavailable):
+                    live.read(root, expected=live.binding(root))
+                with closing(sqlite3.connect(path)) as conn:
+                    conn.execute(f"ALTER TABLE hidden RENAME TO {table}")
+                    conn.commit()
 
     def test_queue_columns_match_the_store_its_own_create_makes(self):
         # The store's own create, on a file in this test's temp folder only: never a real store.
@@ -93,6 +101,7 @@ class StoreContract(unittest.TestCase):
             pin = live.binding(root)
             data = live.read(root, expected=pin)  # every table and queue column as the store makes them
             self.assertEqual([row["title"] for row in data["sessions"]], ["Review"])
+            self.assertEqual(data["messagesUnread"], 0)
             for table, columns in live._QUEUE.items():
                 drifted = "x" + columns  # first column renamed: the check must see it
                 with self.subTest(table=table), patch.dict(live._QUEUE, {table: drifted}):

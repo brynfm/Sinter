@@ -8,21 +8,21 @@ import decimal
 import json
 import os
 import re
-import secrets
 import sqlite3
-import string
 import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
+
+# j676 T1 M5: the console lives in role_console (stdlib leaf); its names stay importable from here
+from role_console import (  # noqa: F401 -- re-exported for callers and tests
+    CODE_LETTERS, code_typed_back, Console, open_console, OWNER_PROMPT, ROLE_CONFIRM_SECONDS, _TtyConsole,
+    _WindowsConsole)
 
 CHAIN_HOPS_MAX = 64  # walk length cap: a loop or a deep tree is never the caller's own chain
-ROLE_CONFIRM_SECONDS = 60  # owner's time to type the code back
-OWNER_PROMPT = 'Only the user types this code; a chat or agent never does. Type {code} to {action}:'
-CODE_LETTERS = 4
 FILETIME_PER_SECOND = 10_000_000
 LSTART_FORMAT = '%a %b %d %H:%M:%S %Y'  # macOS `ps -o lstart` in UTC: Claude Code's procStart there
 PS = '/bin/ps'  # full path, fixed env: a PATH `ps` could forge the chain
@@ -36,13 +36,51 @@ HARNESSES = ('claude', 'pi', 'antigravity', 'codex')
 # Pi's entry script as node's script argument (as sessions_strays.PI_CLI); Codex CLI's npm package in node's command
 PI_CLI = re.compile(r'pi-coding-agent[\\/]dist[\\/](?:[^\\/]+[\\/])*cli\.js\Z', re.IGNORECASE)
 CODEX_PACKAGE = '@openai/codex'
-NODE_VALUE_OPTIONS = {'-r', '--require', '--import', '--loader', '--experimental-loader', '-C', '--conditions',
-                      '--title', '--env-file', '--inspect-port', '--debug-port', '--input-type', '--redirect-warnings'}
-NODE_EVAL_OPTIONS = {'-e', '--eval', '-p', '--print'}
-_NODE_PATH = re.compile(r'\s*(?:"[^"]*"|.*?node(?:\.exe)?(?=\s|\Z)|\S+)', re.IGNORECASE)
-_ARGUMENT = re.compile(r'(?:"[^"]*"|[^\s"])+')
+# Claude Code's npm install: node runs the package's cli.js (its `bin`); the script argument only (j568, j508 F-M8)
+CLAUDE_CLI = re.compile(r'(?:\A|[\\/])@anthropic-ai[\\/]claude-code[\\/]cli\.js\Z', re.IGNORECASE)
+# node's script argument, read fail closed (j665, j568 review M5, j670 Part A): an option before it must be known
+# neither to change what node runs nor to load other code first; any other option -> no script, marker UNPROVEN.
+# Checked against node 26 (`node --help`).
+# Options that make node run something other than the next argument as main (eval, check, a package script, a
+# snapshot, a config file that may take the script's place, a virtual file system), or load code before it or change
+# which files load (j670: preloads, env files that may set NODE_OPTIONS, an OpenSSL config that may load providers,
+# the debugger, resolution conditions and symlink modes), `=` form or bare: no script.
+NODE_MODE_OPTIONS = frozenset({
+    '-e', '--eval', '-p', '--print', '-c', '--check', '-i', '--interactive', '-v', '--version', '-h', '--help',
+    '--v8-options', '--completion-bash', '--run', '--test', '--prof-process', '--snapshot-blob', '--build-snapshot',
+    '--build-snapshot-config', '--build-sea', '--experimental-sea-config', '--config-file',
+    '--experimental-config-file', '--experimental-default-config-file', '--vfs-load', '--test-global-setup',
+    '--entry-url', '--experimental-package-map',
+    '-r', '--require', '--import', '--loader', '--experimental-loader', '--env-file', '--env-file-if-exists',
+    '--openssl-config', '--inspect', '--inspect-brk', '--inspect-wait', '--inspect-port', '--debug-port',
+    '--inspect-publish-uid', '-C', '--conditions', '--preserve-symlinks', '--preserve-symlinks-main'})
+# Options whose value may come as the next argument and that leave the script as main: the value is skipped.
+NODE_VALUE_OPTIONS = frozenset({
+    '--title', '--input-type',
+    '--redirect-warnings', '--report-dir', '--report-directory', '--report-filename', '--report-signal',
+    '--allow-fs-read', '--allow-fs-write', '--cpu-prof-dir', '--cpu-prof-interval', '--cpu-prof-name',
+    '--diagnostic-dir', '--disable-proto', '--disable-warning', '--dns-result-order', '--heap-prof-dir',
+    '--heap-prof-interval', '--heap-prof-name', '--heapsnapshot-near-heap-limit', '--heapsnapshot-signal',
+    '--icu-data-dir', '--localstorage-file', '--max-http-header-size', '--max-old-space-size-percentage',
+    '--network-family-autoselection-attempt-timeout', '--secure-heap', '--secure-heap-min',
+    '--tls-cipher-list', '--tls-keylog', '--trace-event-categories', '--trace-event-file-pattern',
+    '--unhandled-rejections', '--use-largepages', '--v8-pool-size'})
+# Bare switches known to leave the script as main. An unknown bare option may take a value: no script.
+NODE_SWITCHES = frozenset({
+    '--no-warnings', '--no-deprecation', '--enable-source-maps', '--expose-gc', '--trace-warnings',
+    '--trace-deprecation', '--trace-uncaught', '--experimental-strip-types', '--no-experimental-strip-types',
+    '--experimental-vm-modules', '--experimental-require-module', '--abort-on-uncaught-exception', '--watch'})
+# value only inline (V8 `--max-old-space-size=N`); bare form: unknown
+NODE_INLINE_VALUE_OPTIONS = frozenset({'--max-old-space-size', '--max-semi-space-size', '--stack-size'})
+UNPROVEN = 'unknown'  # marker of a node row whose script is unproven: the walk proves no harness (j670 Part 0)
+CLAUDE_ENV_ROWS = ('claude', UNPROVEN)  # nearest markers a Claude env id may bind to (j676 D1 C2 a: macOS npm node)
+# The kernel's exe path of a native Claude Code (j670 Part C): `claude`, or the version file the native installer's
+# `~/.local/bin/claude` symlink points at (`~/.local/share/claude/versions/2.1.348`); ' (deleted)' once updated past.
+CLAUDE_EXE = re.compile(r'(?:\A|/)(?:claude|claude/versions/\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)(?: \(deleted\))?\Z')
+PROC_PIDPATH_SIZE = 4096  # PROC_PIDPATHINFO_MAXSIZE (macOS libproc)
 PI_ENV_KEYS = ('PI_CODING_AGENT', 'PI_SESSION_ID', 'SINTER_PI_MARK')  # present, empty too = Pi's shell
 SESSION_ENV = 'CLAUDE_CODE_SESSION_ID'
+WALKS: dict[int, 'list[Proc] | None'] = {}  # read_walk's own-process walk by pid (tests reset it)
 
 
 @dataclass(frozen=True)
@@ -52,18 +90,19 @@ class Proc:
     name: str  # exe name (Windows), comm (Linux), ps comm (macOS)
     created: int  # FILETIME (Windows), clock ticks since boot (Linux), epoch seconds (macOS): procStart's units
     command: str  # read for `node` only, else ''
+    # node's exact argv when the reader has it (Linux NUL split, Windows CommandLineToArgvW); None = no exact argv:
+    # the node row's script is unproven (j670 Part B)
+    arguments: tuple[str, ...] | None = None
+    # comm (Linux) or argv0 (macOS) says claude, the kernel's exe path does not: marker UNPROVEN (j670 Part C)
+    claude_unproven: bool = False
 
 
 @dataclass(frozen=True)
 class Caller:
-    harness: str | None  # one of HARNESSES, None = no harness seen
+    harness: str | None  # one of HARNESSES, None = no harness seen or none proven
     how: str  # 'env' | 'bridge' | 'anonymous' | 'worker'
     session_rows: tuple[int, ...]  # sessions.id rows proven; () for every non-Claude caller
     walk_readable: bool
-
-
-class Console(Protocol):
-    def ask(self, prompt: str, seconds: int) -> str | None: ...
 
 
 class WalkUnreadable(Exception):
@@ -179,6 +218,87 @@ def _windows_process(pid: int, need_command: bool) -> tuple[int, str] | None:
         kernel32.CloseHandle(handle)
 
 
+def _plain_argv0(command: str) -> bool:
+    """argv[0] both splitters read alike: shell32 ends an unquoted argv[0] at any char <= 0x20 with quotes literal,
+    UCRT (node's wmain) only at space or tab with quotes toggling (j670 T1 C1). Plain = no NUL, and argv[0] either
+    quote-free or exactly `"<no quote>"` then space, tab or the end. Control chars: `_windows_arguments`, up to the
+    script only (j670 R1 I1: after it both splitters agree, a multi-line prompt keeps its role)."""
+    if '\0' in command:
+        return False
+    if not command.startswith('"'):
+        return '"' not in re.split(r'[ \t]', command, maxsplit=1)[0]
+    closing = command.find('"', 1)
+    return closing > 0 and (closing + 1 == len(command) or command[closing + 1] in ' \t')
+
+
+def _raw_tokens(command: str, count: int) -> tuple[list[str], int] | None:
+    """The first `count` arguments of `command` by the rules shell32 and UCRT share (space or tab ends one outside
+    quotes, a quote toggles, other characters literal) and the offset where the last ends; None: fewer, or one ends
+    inside a quote."""
+    tokens: list[str] = []
+    index, size = 0, len(command)
+    while len(tokens) < count:
+        while index < size and command[index] in ' \t':
+            index += 1
+        if index == size:
+            return None
+        token: list[str] = []
+        quoted = False
+        while index < size and (quoted or command[index] not in ' \t'):
+            if command[index] == '"':
+                quoted = not quoted
+            else:
+                token.append(command[index])
+            index += 1
+        if quoted:
+            return None
+        tokens.append(''.join(token))
+    return tokens, index
+
+
+def _command_line_to_argv(command: str) -> tuple[str, ...] | None:
+    """shell32 CommandLineToArgvW; None when the call fails. Never called with empty text (it would return this
+    process's own path)."""
+    import ctypes
+    from ctypes import wintypes
+    shell32 = ctypes.WinDLL('shell32', use_last_error=True)  # type: ignore[attr-defined,unused-ignore]
+    shell32.CommandLineToArgvW.restype = ctypes.POINTER(wintypes.LPWSTR)
+    shell32.CommandLineToArgvW.argtypes = [wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_int)]
+    kernel32 = _kernel32()
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    count = ctypes.c_int()
+    block = shell32.CommandLineToArgvW(command, ctypes.byref(count))
+    if not block:
+        return None
+    try:
+        return tuple(str(block[index]) for index in range(count.value))
+    finally:
+        kernel32.LocalFree(ctypes.cast(block, ctypes.c_void_p))
+
+
+def _windows_arguments(command: str) -> tuple[str, ...] | None:
+    r"""A node row's argv: shell32's parse of its command line (j670 Part B). None (unproven): empty text, an argv[0]
+    the splitters read differently (`_plain_argv0`), the call failing, or up to the end of node's script token a `\"`,
+    a `""`, a control char but tab, a quote left open, or a split that differs from the shared rules (UCRT and shell32 differ there). Text
+    after the script is the script's own arguments: not checked (`claude -p "say \"hi\""` keeps its role)."""
+    if not command.strip() or not _plain_argv0(command):
+        return None
+    arguments = _command_line_to_argv(command)
+    if arguments is None:
+        return None
+    script = _node_script_index(arguments)
+    if script is None:
+        return arguments  # no script proven: the marker reads UNPROVEN
+    raw = _raw_tokens(command, script + 1)
+    if raw is None or raw[0] != list(arguments[:script + 1]):
+        return None
+    head = command[:raw[1]]
+    if any(ord(character) < 0x20 and character != '\t' for character in head):
+        return None
+    return None if '\\"' in head or '""' in head else arguments
+
+
 def _windows_hop() -> Callable[[int], Proc | None]:
     table = _windows_table()
 
@@ -186,32 +306,78 @@ def _windows_hop() -> Callable[[int], Proc | None]:
         if pid not in table:
             return None  # exited: the chain ends (a detached start)
         parent, name = table[pid]
-        read = _windows_process(pid, _short_name(name) == 'node')
+        node = _short_name(name) == 'node'
+        read = _windows_process(pid, node)
         if read is None:  # listed but denied (another account, a service): its marker unknown
             raise WalkUnreadable(f'{name} ({pid}) listed, not readable')
-        return Proc(pid, parent, name, read[0], read[1])
+        return Proc(pid, parent, name, read[0], read[1], _windows_arguments(read[1]) if node else None)
     return hop
 
 
+def _linux_stat(folder: Path) -> tuple[str, int, int]:
+    """/proc/<pid>/stat: (comm (field 2, may hold spaces or ')'), ppid (4), starttime (22))."""
+    text = (folder / 'stat').read_text(encoding='utf-8', errors='replace')
+    head, tail = text.rsplit(')', 1)
+    fields = tail.split()
+    return head.split('(', 1)[1], int(fields[1]), int(fields[19])
+
+
+def _linux_arguments(folder: Path) -> tuple[str, ...]:
+    """/proc/<pid>/cmdline split exactly at NUL, one trailing '' dropped (more stay: a title's zero fill)."""
+    parts = (folder / 'cmdline').read_bytes().decode(errors='replace').split('\0')
+    return tuple(parts[:-1] if parts[-1] == '' else parts)
+
+
+def _linux_exe(folder: Path) -> str:
+    return os.readlink(folder / 'exe')  # the kernel's exe path: comm is process-set (prctl, `--title`)
+
+
 def _linux_hop(pid: int) -> Proc | None:
-    """/proc/<pid>/stat: comm (field 2, may hold spaces or ')'), ppid (4), starttime (22); cmdline for node only."""
+    """stat; node -> its exact argv; comm claude -> the kernel's exe must be Claude's (j670 Part C). An extra read
+    re-reads stat's start: a pid reused meanwhile -> WalkUnreadable."""
+    folder = PROC_ROOT / str(pid)
     try:
-        text = (PROC_ROOT / str(pid) / 'stat').read_text(encoding='utf-8', errors='replace')
-        head, tail = text.rsplit(')', 1)
-        fields = tail.split()
-        name = head.split('(', 1)[1]
-        command = ''
-        if _short_name(name) == 'node':
-            command = ' '.join((PROC_ROOT / str(pid) / 'cmdline').read_bytes().decode(errors='replace').split('\0')).strip()
-        return Proc(pid, int(fields[1]), name, int(fields[19]), command)
+        name, parent, start = _linux_stat(folder)
+        short = _short_name(name)
+        claude = short == 'claude'
+        arguments = _linux_arguments(folder) if short == 'node' else None
+        unproven = claude and CLAUDE_EXE.search(_linux_exe(folder)) is None
+        if (claude or arguments is not None) and _linux_stat(folder)[2] != start:
+            raise WalkUnreadable(f'/proc/{pid} reused while read')
+        command = ' '.join(arguments).strip() if arguments is not None else ''
+        return Proc(pid, parent, name, start, command, arguments, unproven)
     except (OSError, ValueError, IndexError) as error:  # an orphan is re-parented: a failed read is never "gone"
         raise WalkUnreadable(f'/proc/{pid} unreadable') from error
 
 
-def _ps_walk(start: int, clock: Callable[[], float] = time.monotonic) -> list[Proc]:
+def _macos_exe_path(pid: int) -> str:
+    """libproc proc_pidpath: the kernel's exe path of `pid` (j670 Part C; unverified until a Mac run). OSError on a
+    failed call."""
+    import ctypes
+    libsystem = ctypes.CDLL('/usr/lib/libSystem.B.dylib', use_errno=True)
+    libsystem.proc_pidpath.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    libsystem.proc_pidpath.restype = ctypes.c_int
+    buffer = ctypes.create_string_buffer(PROC_PIDPATH_SIZE)
+    size = libsystem.proc_pidpath(pid, buffer, PROC_PIDPATH_SIZE)
+    if size <= 0:
+        raise OSError(ctypes.get_errno(), f'proc_pidpath {pid} failed')
+    return buffer.raw[:size].decode(errors='replace')
+
+
+def _ps_claude_unproven(pid: int, exe_path: Callable[[int], str]) -> bool:
+    """ps comm is argv0 (`exec -a claude`): a claude row needs the kernel's exe path to be Claude's."""
+    try:
+        return CLAUDE_EXE.search(exe_path(pid)) is None
+    except (OSError, AttributeError) as error:  # no libproc (other POSIX), a denied or gone pid
+        raise WalkUnreadable(f'claude {pid} exe path unread') from error
+
+
+def _ps_walk(start: int, clock: Callable[[], float] = time.monotonic,
+             exe_path: Callable[[int], str] = _macos_exe_path) -> list[Proc]:
     """One `ps -A` table (macOS, other POSIX): pid, ppid, lstart (5 words, UTC), comm; args for node only. Every ps
     call shares one PS_SECONDS deadline (T2-M2); past it, a pid missing from the table or an args read failing ->
-    WalkUnreadable (T2-I1)."""
+    WalkUnreadable (T2-I1). No exact argv reader here: a node row's script is unproven (j670 Part B, D1 I2); a
+    claude row by its exe path (`exe_path`)."""
     deadline = clock() + PS_SECONDS
 
     def left() -> float:
@@ -241,7 +407,8 @@ def _ps_walk(start: int, clock: Callable[[], float] = time.monotonic) -> list[Pr
             if args.returncode != 0:
                 raise WalkUnreadable(f'node {pid} args unread')
             command = args.stdout.strip()
-        return Proc(pid, parent, name, started, command)
+        unproven = _short_name(name) == 'claude' and _ps_claude_unproven(pid, exe_path)
+        return Proc(pid, parent, name, started, command, None, unproven)
     return walk_from(start, hop)
 
 
@@ -269,63 +436,85 @@ def _walk_here(start: int) -> list[Proc]:
 
 
 def read_walk(pid: int | None = None) -> list[Proc] | None:
-    """This process's chain upward (`pid` None = this process), nearest first; None = unreadable here (any read
-    error, unknown start). Never raises: a gate never crashes."""
+    """This process's chain upward (`pid` None = this process, read once per process: WALKS), nearest first; None =
+    unreadable here (any read error, unknown start). Never raises: a gate never crashes."""
+    if pid is None:  # j676 D1 M1: one walk per process for find_caller and the role verbs
+        return WALKS[os.getpid()] if os.getpid() in WALKS else WALKS.setdefault(os.getpid(), read_walk(os.getpid()))
     try:
-        return _walk_here(os.getpid() if pid is None else pid) or None
+        return _walk_here(pid) or None
     except Exception:  # ruling: any read error = unreadable, never a crash
         return None
 
 
 # -- markers -----------------------------------------------------------------------------------------------------------
 
-def _node_script(arguments: Sequence[str]) -> str | None:
-    """node's script: first argument after argv[0] that is no node option nor its value, or the one after `--`."""
-    rest = iter(arguments[1:])
-    for argument in rest:
+def _node_script_index(arguments: Sequence[str]) -> int | None:
+    """Index of node's script: first argument after argv[0] that is no node option nor its value, or the one after
+    `--`. None (no script proven: fail closed) for a mode option, a short-option cluster or single-dash V8 flag (`-pe`
+    evals), any option not known to leave the script as main, stdin (`-` or `''`: node reads stdin for both), or no
+    script at all (the REPL)."""
+    index = 1
+    while index < len(arguments):
+        argument = arguments[index]
         if argument == '--':
-            return next(rest, None)
-        if argument.split('=', 1)[0] in NODE_EVAL_OPTIONS:
+            index += 1
+            return index if index < len(arguments) and arguments[index] not in ('', '-') else None
+        if argument in ('', '-'):
+            return None  # code from stdin: unproven
+        if not argument.startswith('-'):
+            return index
+        name = argument.split('=', 1)[0]
+        if name in NODE_MODE_OPTIONS or (len(argument) > 2 and argument[1] != '-'):
             return None
-        if argument in NODE_VALUE_OPTIONS:
-            next(rest, None)
-        elif argument == '-' or not argument.startswith('-'):
-            return argument
+        if '=' in argument:  # `--name=value`: inline value, only for a known value option or inline-only one
+            if name not in NODE_VALUE_OPTIONS and name not in NODE_INLINE_VALUE_OPTIONS:
+                return None  # unknown name, `_` spelling (`--snapshot_blob=`), a switch given a value: fail closed
+        elif argument in NODE_VALUE_OPTIONS:
+            index += 1  # its value
+        elif argument not in NODE_SWITCHES:
+            return None
+        index += 1
     return None
 
 
-def _command_arguments(command: str) -> list[str]:
-    found = _NODE_PATH.match(command)
-    first = found.group().strip() if found is not None else ''
-    rest = command[found.end():] if found is not None else command
-    return [first.replace('"', ''), *(argument.replace('"', '') for argument in _ARGUMENT.findall(rest))]
+def _node_script(arguments: Sequence[str]) -> str | None:
+    index = _node_script_index(arguments)
+    return None if index is None else arguments[index]
 
 
 def marker(proc: Proc) -> str | None:
     """'claude' | 'pi' | 'antigravity' (agy) | 'codex' by exe name (`codex*`: the Codex app's helper exes too); a
-    `node` row by its command: Pi's cli.js as script -> 'pi', the Codex npm package -> 'codex'. Else None."""
+    `node` row by its exact argv: Pi's cli.js as script -> 'pi', the Codex npm package -> 'codex', Claude Code's cli.js
+    -> 'claude', no exact argv or no script proven -> UNPROVEN (never in HARNESSES), a proven script of none -> None. A
+    claude name the kernel's exe path does not back -> UNPROVEN. Else None."""
     short = _short_name(proc.name)
     if short in ('claude', 'pi'):
-        return short
+        return UNPROVEN if proc.claude_unproven else short  # readers set claude_unproven on claude rows only
     if short == 'agy':
         return 'antigravity'
     if short.startswith('codex'):
         return 'codex'
     if short == 'node':
-        script = _node_script(_command_arguments(proc.command))
-        if script is not None and PI_CLI.search(script) is not None:
+        script = _node_script(proc.arguments) if proc.arguments is not None else None
+        if script is None:
+            return UNPROVEN
+        if PI_CLI.search(script) is not None:
             return 'pi'
-        if script is not None and CODEX_PACKAGE + '/' in script.replace('\\', '/').lower():
+        if CODEX_PACKAGE + '/' in script.replace('\\', '/').lower():
             return 'codex'
+        if CLAUDE_CLI.search(script) is not None:
+            return 'claude'
     return None
 
 
 def nearest_harness(walk: list[Proc]) -> str | None:
-    """agy anywhere in the walk -> 'antigravity' (j215 ruling); else the nearest marker; None = none."""
+    """agy anywhere in the walk -> 'antigravity' (j215 ruling); else the nearest marker; None = none, or the nearest is
+    UNPROVEN (j670 D1 C1: an unproven node row never hands the caller to a harness above it)."""
     found = [marker(proc) for proc in walk]
     if 'antigravity' in found:
         return 'antigravity'
-    return next((name for name in found if name is not None), None)
+    nearest = next((name for name in found if name is not None), None)
+    return None if nearest == UNPROVEN else nearest
 
 
 # -- Claude identity ---------------------------------------------------------------------------------------------------
@@ -354,16 +543,71 @@ def _same_start(first: int, second: int) -> bool:
 
 
 def _record(env: Mapping[str, str]) -> tuple[int, int] | None:
-    """(pid, start) of this session's CLAUDE_PID record (<config root>/sessions/<pid>.json); unreadable -> None."""
+    """(pid, start) of this session's CLAUDE_PID record; unreadable -> None."""
+    found = _pid_record(env, env.get('CLAUDE_PID', ''))
+    return None if found is None else (found[0], found[1])
+
+
+def _pid_record(env: Mapping[str, str], pid_text: str | int) -> tuple[int, int, str] | None:
+    """(pid, start, sessionId) of a process's Claude Code record (<config root>/sessions/<pid>.json); unreadable ->
+    None."""
     try:
-        pid = int(env.get('CLAUDE_PID', ''))
+        pid = int(pid_text)
         data = json.loads((config_root(env) / 'sessions' / f'{pid}.json').read_text(encoding='utf-8'))
         start = start_value(data.get('procStart'))
         if pid <= 0 or int(data['pid']) != pid or start is None:
             return None
-        return pid, start
+        return pid, start, str(data.get('sessionId') or '')
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
+
+
+def harness_row(walk: list[Proc]) -> Proc | None:
+    """j676: the nearest marked row when claude or unknown (macOS npm node, D1 C2 a); None = agy anywhere (j215),
+    another harness nearest, or none. The row a Claude env id must be bound to (sessions_caller_proof too)."""
+    if nearest_harness(walk) == 'antigravity':  # agy anywhere: nearest_harness holds the j215 rule
+        return None
+    nearest = next(((proc, name) for proc in walk if (name := marker(proc)) is not None), None)
+    return nearest[0] if nearest is not None and nearest[1] in CLAUDE_ENV_ROWS else None
+
+
+def bound_session(env: Mapping[str, str], walk: list[Proc]) -> str | None:
+    """j676 D1 C1: the conversation id of the Claude Code process the walk proves: harness_row's record, its start
+    the row's; None = no such record."""
+    row = harness_row(walk)
+    record = _pid_record(env, row.pid) if row is not None else None
+    if row is None or record is None or not _same_start(record[1], row.created):
+        return None
+    return record[2] or None
+
+
+BOUND_SESSION = bound_session  # the test seam: read as role_identity.BOUND_SESSION (conftest: an honest caller)
+
+
+def _bound_env_rows(conn: sqlite3.Connection, env: Mapping[str, str], walk: list[Proc]) -> tuple[int, ...]:
+    """The env id's rows only when it is the bound process's conversation, or one its session held before (/clear:
+    both ids on one sessions row through former_ids) and no Claude Code record holds now (T1 C1 b)."""
+    session_id, bound = env.get(SESSION_ENV) or '', BOUND_SESSION(env, walk)
+    if not session_id or not bound:
+        return ()
+    rows = _env_rows(conn, session_id)
+    if session_id == bound:
+        return rows
+    if _held_by_a_record(env, session_id):  # a running session's id is never another process's former id
+        return ()
+    return tuple(sorted(set(rows) & set(_env_rows(conn, bound))))
+
+
+def _held_by_a_record(env: Mapping[str, str], session_id: str) -> bool:
+    """A Claude Code record (<config root>/sessions/*.json) whose current conversation is `session_id`. A crashed
+    process's stale record counts too (fail closed); an unreadable record file proves nothing either way."""
+    for path in (config_root(env) / 'sessions').glob('*.json'):
+        try:
+            if json.loads(path.read_text(encoding='utf-8')).get('sessionId') == session_id:
+                return True
+        except (OSError, ValueError, AttributeError):
+            continue
+    return False
 
 
 def _env_rows(conn: sqlite3.Connection, session_id: str) -> tuple[int, ...]:
@@ -405,7 +649,8 @@ def _bridge_rows(conn: sqlite3.Connection, env: Mapping[str, str], walk: list[Pr
 def resolve(env: Mapping[str, str], project: Path, walk: list[Proc] | None,
             conn: sqlite3.Connection | None) -> Caller:
     """Who calls (spec D2). Nearest non-Claude harness -> that harness, no Claude env read; another harness marker
-    above it -> 'worker', else 'anonymous'. Claude: CLAUDE_CODE_SESSION_ID -> sessions or former_ids rows ('env');
+    above it -> 'worker', else 'anonymous'. Claude: CLAUDE_CODE_SESSION_ID bound to the process (bound_session) ->
+    sessions or former_ids rows ('env');
     else the /clear bridge ('bridge'). Claude env counts only when the readable walk's nearest harness is claude
     (T2-I3): no harness in the walk (a detached retry) or an unreadable walk -> 'anonymous'. `project`: the caller's
     project folder (`conn` is its db)."""
@@ -415,9 +660,11 @@ def resolve(env: Mapping[str, str], project: Path, walk: list[Proc] | None,
         at = next(index for index, proc in enumerate(walk) if marker(proc) == nearest)
         above = any(marker(proc) is not None for proc in walk[at + 1:])
         return Caller(nearest, 'worker' if above else 'anonymous', (), readable)
-    if conn is not None and walk is not None and nearest == 'claude':
+    if nearest is not None and _pi_env(env):  # claude nearest; j670 belt: never Claude's proof under Pi's env marks
+        nearest = None
+    if conn is not None and walk is not None and nearest is not None:  # claude nearest
         try:
-            rows = _env_rows(conn, env[SESSION_ENV]) if env.get(SESSION_ENV) else ()
+            rows = _bound_env_rows(conn, env, walk)  # j676 D1 C1: the id must be this process's, not any in the db
             if rows:
                 return Caller('claude', 'env', rows, readable)
             rows = _bridge_rows(conn, env, walk)
@@ -437,11 +684,16 @@ def _has_key(env: Mapping[str, str], name: str) -> bool:
 def _harness_env(env: Mapping[str, str]) -> bool:
     """A harness's env marks (as sessions_directory._terminal_only): CLAUDE_CODE_SESSION_ID present (empty too), Pi's
     keys or AI_AGENT=pi, any ANTIGRAVITY_ key."""
-    if _has_key(env, SESSION_ENV) or any(_has_key(env, name) for name in PI_ENV_KEYS):
-        return True
-    if any(key.upper() == 'AI_AGENT' and value.strip().lower() == 'pi' for key, value in env.items()):
+    if _has_key(env, SESSION_ENV) or _pi_env(env):
         return True
     return any(key.upper().startswith('ANTIGRAVITY_') for key in env)
+
+
+def _pi_env(env: Mapping[str, str]) -> bool:
+    """Pi's env marks: its keys (empty too) or AI_AGENT=pi."""
+    if any(_has_key(env, name) for name in PI_ENV_KEYS):
+        return True
+    return any(key.upper() == 'AI_AGENT' and value.strip().lower() == 'pi' for key, value in env.items())
 
 
 def owner_at_console(env: Mapping[str, str], walk: list[Proc] | None, console: Console | None, action: str) -> bool:
@@ -450,114 +702,7 @@ def owner_at_console(env: Mapping[str, str], walk: list[Proc] | None, console: C
     but cannot type the code."""
     if walk is None or any(marker(proc) is not None for proc in walk) or _harness_env(env) or console is None:
         return False
-    code = ''.join(secrets.choice(string.ascii_uppercase) for _ in range(CODE_LETTERS))
-    began = time.monotonic()
-    try:
-        answer = console.ask(OWNER_PROMPT.format(code=code, action=action), ROLE_CONFIRM_SECONDS)
-    except Exception:  # a console that fails mid-read proves nothing
-        return False
-    in_time = time.monotonic() - began <= ROLE_CONFIRM_SECONDS
-    return answer is not None and in_time and secrets.compare_digest(answer.strip().upper(), code)
-
-
-class _WindowsConsole:
-    """Prompt on CONOUT$; keys read by msvcrt, which reads the console input (CONIN$), never stdin."""
-
-    def __init__(self, output: Any) -> None:
-        self.output = output
-
-    def ask(self, prompt: str, seconds: int) -> str | None:
-        import msvcrt
-        while msvcrt.kbhit():  # type-ahead typed before the prompt does not count
-            msvcrt.getwch()
-        self.output.write(prompt + ' ')
-        self.output.flush()
-        typed: list[str] = []
-        deadline = time.monotonic() + seconds
-        while time.monotonic() < deadline:
-            if not msvcrt.kbhit():
-                time.sleep(0.05)
-                continue
-            char = msvcrt.getwch()
-            if char in '\r\n':
-                self.output.write('\n')
-                self.output.flush()
-                return ''.join(typed)
-            if char in ('\x00', '\xe0'):
-                msvcrt.getwch()  # a special key's second code
-            elif char == '\b' and typed:
-                typed.pop()
-                self.output.write('\b \b')
-            elif char == '\x03':
-                break
-            elif char.isprintable():
-                typed.append(char)
-                self.output.write(char)
-            self.output.flush()
-        self.output.write('\n')
-        self.output.flush()
-        return None
-
-
-class _TtyConsole:
-    """Prompt and answer on /dev/tty, the controlling terminal; never stdin."""
-
-    def __init__(self, tty: Any) -> None:
-        self.tty = tty
-
-    def ask(self, prompt: str, seconds: int) -> str | None:
-        self._flush_input()
-        self.tty.write(prompt + ' ')
-        self.tty.flush()
-        typed: list[str] = []
-        deadline = time.monotonic() + seconds
-        while (remaining := deadline - time.monotonic()) > 0:  # T2-M5: keys as they come; a raw tty never blocks
-            if not self._wait(remaining):
-                continue
-            chunk = self._read()
-            if not chunk:  # the tty closed
-                break
-            for char in chunk:
-                if char in '\r\n':
-                    self.tty.write('\n')
-                    self.tty.flush()
-                    return ''.join(typed)
-                if char in ('\x7f', '\b'):
-                    typed = typed[:-1]
-                elif char == '\x03':
-                    remaining = 0
-                    break
-                elif char.isprintable():
-                    typed.append(char)
-            if remaining <= 0:
-                break
-        self.tty.write('\n')
-        self.tty.flush()
-        return None
-
-    def _flush_input(self) -> None:
-        import termios
-        termios.tcflush(self.tty.fileno(), termios.TCIFLUSH)  # type: ignore[attr-defined,unused-ignore]  # no type-ahead
-
-    def _wait(self, seconds: float) -> bool:
-        import select
-        return bool(select.select([self.tty], [], [], seconds)[0])
-
-    def _read(self) -> str:
-        return os.read(self.tty.fileno(), 64).decode('utf-8', errors='replace')
-
-
-def open_console() -> Console | None:
-    """This process's own console (Windows CONIN$/CONOUT$, POSIX /dev/tty), never stdin; None when there is none (a
-    detached start, a service, a pipe-only session)."""
-    try:
-        if sys.platform == 'win32':
-            with open('CONIN$', encoding='utf-8'):
-                pass
-            return _WindowsConsole(open('CONOUT$', 'w', encoding='utf-8'))
-        return _TtyConsole(open('/dev/tty', 'r+', encoding='utf-8', buffering=1))
-    except OSError:
-        return None
+    return code_typed_back(console, action)
 
 
 # -- the project's db --------------------------------------------------------------------------------------------------

@@ -2,10 +2,8 @@
 routing lines rewritten on adjacency only, everything else naming a party a mention left as is, prompts for the
 notebook and the sources' handoff notes. The planner writes nothing."""
 import os
-import re
 import stat
 import subprocess
-from pathlib import Path
 
 import pytest
 
@@ -418,15 +416,6 @@ def test_lone_cr_is_no_line_end(tmp_path):
     assert result.refusals == []
     assert changed(result) == {lf: '# Rules\nprogress\rbar\n- Mixing -> effects\n',
                                crlf_file: 'Odd\r mark.\r\n- Mixing -> effects\r\n'}
-
-
-def test_core_role_names_are_suggest_mds_core_list():
-    """T4-m2: CORE_ROLE_NAMES = suggest.md's `Core roles by style (...)` list plus the project manager: a core role
-    added there fails here until the set takes it."""
-    text = (Path(merge_files.__file__).parent / 'suggest.md').read_text(encoding='utf-8')
-    listed = re.search(r'\*\*Core roles by style \(([^)]*)\):\*\*', text)
-    assert listed is not None
-    assert merge_files.CORE_ROLE_NAMES == {*(name.strip() for name in listed[1].split(',')), 'project manager'}
 
 
 # -- spaces ---------------------------------------------------------------------------------------

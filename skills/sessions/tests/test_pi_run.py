@@ -52,6 +52,10 @@ sessions_pi_identity._job_member_pids = lambda: []
 sessions_pi_identity._runner_mark_at = lambda pid: False
 sessions_directory._process_rows = lambda: None
 sessions_directory._markers_above = lambda: set()
+import role_identity, sessions_caller_proof  # j676: this child runs under pytest, not Claude: conftest's honest caller
+sessions_caller_proof.PROVE = lambda env, records, records_read, linked_ids, walk_reader=None: (
+    sessions_caller_proof.Proof(env.get(role_identity.SESSION_ENV, ''), False,
+                                next((r for r in records if str(r.pid) == env.get('CLAUDE_PID')), None)))
 sys.exit(sessions.main(sys.argv[2:], {**os.environ, **seams['env']}))
 '''
 

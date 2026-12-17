@@ -68,6 +68,10 @@ Terms used on this page:
    your own terminal. It sets up the admin-protected store for privacy rules and destination trust, with one admin
    prompt. `sessions.py check` reports the store's state. On Windows the store helper is not built yet, so
    `store setup` only says so. Marks stay `restricted` meanwhile, and there is nothing to run.
+9. Optional: Pi and models. Start a Claude session and ask it to set up Pi. It scans the machine without changing
+   anything, shows what it found (local model servers, API keys) and writes a proposal for each choice you make. Run the
+   printed commands in your own terminal to apply them. Skipping this leaves the machine on Claude only, and you can ask
+   again at any time. Download and memory limits are the values in `local-limits.json`.
 
 ### VS Code on one machine, Claude Code on another
 
@@ -179,7 +183,7 @@ A files-only list (`cloud`) writes `CLAUDE.md`, skills, agents and `sinter/insta
 | `env.CLAUDE_CODE_SUBAGENT_EFFORT` | `"high"` | all but `cloud` | the effort a subagent runs at when its caller names none |
 | `attribution` | `{"commit": "", "pr": "", "sessionUrl": false}` | all but `cloud` | no AI credit line or session link in commits and pull requests |
 | `permissions.allow` | `["Edit(~/.claude/sinter/handoffs/**)"]` | all but `cloud` | sessions write their handoff notes without a prompt |
-| `skillOverrides` | off: diagnosing-bugs, tdd, grill-with-docs; name-only: dataviz, update-config, keybindings-help, fewer-permission-prompts, claude-approvals, schedule, loop, run, workflow-authoring, production-change, project-tracker, project-analysis, project-design, project-report, security-test, redesign-page, routine, private-data | all but `cloud` | off: a skill another installed skill duplicates; name-only: a skill used now and then, listed by name only so its description stays out of every session |
+| `skillOverrides` | off: diagnosing-bugs, tdd, grill-with-docs; name-only: dataviz, update-config, keybindings-help, fewer-permission-prompts, claude-approvals, schedule, loop, run, workflow-authoring, production-change, project-tracker, project-analysis, project-design, project-report, redesign-page, routine | all but `cloud` | off: a skill another installed skill duplicates; name-only: a skill used now and then, listed by name only so its description stays out of every session |
 | `modelSettings` | `autoCompactWindow` 400000 for opus, fable, sonnet, haiku | all but `cloud` | the conversation size at which a session compacts, per model |
 | `outputStyle` | `"Concise"` | all but `cloud` | shorter answers, so fewer output tokens |
 | `permissions.additionalDirectories` | `["{claude}"]` | `linux-sandbox`, `linux` | sessions may edit the Claude config folder, where handoff notes and Sinter's state live |
@@ -282,8 +286,9 @@ whole list: it installs only the skills, rules and settings it names, deny entri
 The profile describes how you work; a key left out gets the generic line.
 
 - `reviews_code`: whether you read code. With `true`, Claude points you at the diff and the review when a job closes.
-  With `false`, Claude proves work by the checks it ran and never asks you to review code, a spec or a plan. Left out,
-  it counts as `false` until you say otherwise.
+  With `false`, Claude proves work by the checks it ran and never asks you to review code. Either way, Claude asks you
+  to review each spec and plan after its independent review, unless the project is switched to autonomous mode. Left
+  out, it counts as `false` until you say otherwise.
 - `tier`: which row set of the `agents` rule picks the model for each agent; that rule says which plans each fits.
   Left out: `standard`.
 - `languages`: the languages Claude may pick for new code. Left out: those the project already uses.
@@ -369,8 +374,7 @@ python3 sinter.py status --harness antigravity
 What works: Sinter's skills; Sinter's rules, all in one `rules/AGENTS.md`; `testing.py`; the guard. On every system the
 guard stops a bare `python` and searches of a whole drive or your home folder, such as `find /` on macOS and Linux
 or `Get-ChildItem -Recurse C:\` and `dir /s C:\` on Windows. It also stops any command naming Claude's login file,
-history or `~/.claude.json`, and a command touching a board's request folder other than a plain read, or running
-`sessions.py pi models budget` or `apply`: only you raise a paid cap. The guard is not yet checked live in Antigravity.
+history or `~/.claude.json`. The guard is not yet checked live in Antigravity.
 
 What does not work: mods (side bar, coordinator), the statusline, Claude Code's own hooks, the sessions
 skill, token-audit, new-project, a project's `CLAUDE.md` and `.claude/rules` (Antigravity reads `AGENTS.md` and
@@ -470,7 +474,7 @@ The guard is a useful guardrail, not a complete enforcement boundary. It does no
 
 - hosted tools such as web search, which it never sees;
 - `apply_patch` file edits, until a probe shows their shape (Codex's `workspace-write` sandbox is the write fence);
-- scripts or `apply_patch` rewriting the project's `.claude/session-roles/sessions.db`, which sits inside Codex's writable workspace: they can change who holds or belongs to a role (the guard stops shell commands naming that folder, not a script's own actions);
+- changes to the project's `.claude/session-roles/` folder, `sessions.db` included, which sits inside Codex's writable workspace: a shell command, script or `apply_patch` edit there can change who holds or belongs to a role. The guard no longer checks that folder; only a sandbox that keeps it read-only stops such a write;
 - MCP tool calls;
 - commands built at run time (variables, a script's own actions), including `python -c` code that reads the environment;
 - programs it does not model, which can still run `git push` or the other commands above: other shells and launchers

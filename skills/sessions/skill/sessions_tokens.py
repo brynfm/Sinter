@@ -200,7 +200,8 @@ def read_store(claude: Path) -> sqlite3.Connection | None:
     path = db_path(claude)
     if not path.is_file():
         return None
-    connection = sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)
+    from outside_hook_core import read_only_uri  # a share's empty authority (j570)
+    connection = sqlite3.connect(read_only_uri(path.resolve()), uri=True)
     connection.execute('PRAGMA query_only = 1')
     connection.execute(f'PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}')
     _check_layout(connection, path)

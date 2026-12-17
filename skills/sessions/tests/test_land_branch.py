@@ -942,7 +942,7 @@ def test_cli_land_branch_lands(repo, capsys, monkeypatch):
     patch_all(monkeypatch, 'run_tests', passing)
     assert land(repo, '--branch', BRANCH, '--commit', sha) == 0
     head = head_of(repo.main)
-    last = said(capsys).splitlines()[-1]
+    last = next(line for line in said(capsys).splitlines() if sha in line)  # the landing line; a behind hint may follow
     assert head != repo.start and sha in last and head in last
 
 

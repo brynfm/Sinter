@@ -8,12 +8,12 @@ description: Find and message the project's registered sessions by role. Use bef
 Several sessions can back a project role, one active at a time; one holds it (`sessions.py role show|join|claim|release`). Check registration first. §8: suggest sessions to start.
 
 - Run it with the `sessions` tool (`args`: words after `sessions.py`) or Bash: `python "${CLAUDE_SKILL_DIR}/sessions.py"` (`python3` off Windows). Below, `sessions.py` means either.
-- Pi sessions on the board: `${CLAUDE_SKILL_DIR}/pi-sessions.md`.
+- Pi sessions: `${CLAUDE_SKILL_DIR}/pi-sessions.md`.
 - Projects (delivery date, cross-session tasks, a handover's `Project:` line): `${CLAUDE_SKILL_DIR}/projects.md`.
-- Project guide defaults to CLAUDE.md. For shared guides see suggest.md.
+- Project guide defaults to CLAUDE.md. Shared guides: suggest.md.
 - The project's agreement, "Working with the other sessions" in `.claude/rules/sessions.md`, is the user's permission for all of this, and its limits. Not in context: read that file now.
 - Never run `register`, `backlog`, `wait`, `park` (bare: fine), `adopt`, `ask`, `space`, `status`, `go` or `job` from a subagent: it acts as you.
-- `pi run|status|stop|report|diff|verdict|land|clean|models`, `pi local`, `gpu`: Pi workers, local models, GPU: `${CLAUDE_SKILL_DIR}/pi-workers.md`; inside one only `busy` runs.
+- `pi run|status|stop|report|diff|verdict|land|clean|models|local`, `gpu`: `${CLAUDE_SKILL_DIR}/pi-workers.md`; `pi scan|propose`: `${CLAUDE_SKILL_DIR}/pi-setup.md`; a Pi worker runs only `busy`.
 - **Jobs:** the mod moves your current job's stage by the workflow skills and plan scripts you run (not in an Agent). `sessions.py job` shows it; fix it with `job --stage <stage>`, `job [j<id>] done|drop|current|reopen` (`reopen --keep-current`: yours stays current), `job new "<title>"` or `job j<id> --merge j<id>`.
 
 **Arguments:** `$ARGUMENTS`. Empty: list this project's sessions (§1). `all`: every project's. `register`: §5. `setup`: §6. `suggest`, `space`, `survey`: §8.

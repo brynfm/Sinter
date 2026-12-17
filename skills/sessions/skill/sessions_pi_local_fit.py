@@ -33,8 +33,23 @@ LIMIT_RULES = {
     'othersVramMaxGb': 'a number of GiB above 0: video memory other programs may hold while a fit measures',
     'contextFloor': 'a whole number of tokens above 0, a multiple of contextStep: the least context --fit accepts',
     'contextStep': 'a whole number of tokens above 0: --fit sizes the context in these steps',
+    'unifiedShare': 'a number above 0, at most 1: the share of RAM a unified GPU may take, checked before a download',
+    'kvFactor': 'a number of 1 or more: model file size times this = weights, buffers and runtime before a download',
+    'contextGbPer32k': 'a number of GiB above 0: context memory per 32768 tokens, estimated before a download',
+    'smokeSeconds': 'a number of seconds above 0: the one total deadline of the pi smoke chat request',
+    'smokeMaxTokens': 'a whole number of tokens above 0: the most the pi smoke request lets the model write',
 }
-WHOLE_KEYS = ('contextFloor', 'contextStep')
+WHOLE_KEYS = ('contextFloor', 'contextStep', 'smokeMaxTokens')
+
+
+def _in_range(key: str, value: float) -> bool:
+    if key == 'diskFloorGb':
+        return value >= 0
+    if key == 'unifiedShare':
+        return 0 < value <= 1
+    if key == 'kvFactor':
+        return value >= 1
+    return value > 0
 CONTEXT_FLAGS = ('-c', '--ctx-size')  # llama.cpp
 SLOT_FLAGS = ('-np', '--parallel')  # llama.cpp splits -c over its slots
 WHOLE = re.compile(r'[0-9]+')
@@ -110,7 +125,7 @@ def local_limit(key: str) -> float:
     value = data.get(key) if isinstance(data, dict) and data.get('schema') == 1 else None
     if (not isinstance(value, (int, float)) or isinstance(value, bool)
             or (key in WHOLE_KEYS and not isinstance(value, int)) or not math.isfinite(value)
-            or not (value >= 0 if key == 'diskFloorGb' else value > 0)):
+            or not _in_range(key, value)):
         raise _unusable(key, f'{key} {value!r}')
     return value
 

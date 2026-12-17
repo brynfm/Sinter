@@ -41,7 +41,7 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py batch <plan.md>                       prove a plan's `Batch:` mark (tasks run at once), print the steps (j207)
     sessions.py land --open <plan.md> <n> | land --agents <plan.md> <n> <task id>=<agent id> ...  a batch's lanes (j208)
     sessions.py land <plan.md> <task id> [--tests on|off]  one lane on main: rebase, tests only when --tests on, merge
-    sessions.py push-main [--protected-ok d<N>] [--unproven-tests d<N>] [--dry-run]  the coordinator: main to origin, on a full pass (j554)
+    sessions.py push-main [--protected-ok d<N>] [--unproven-tests d<N>] [--dry-run]  the coordinator: main to origin, on passed job runs or a full pass (j554)
     sessions.py merge --suggest                       merge candidates for the coordinator: busy pairs, idle sessions
     sessions.py land (--accept | --snapshot | --close [--given-up <task id>]...) <plan.md> <n> | land --status
     sessions.py roadmap                               the project's roadmap page, a static file; prints its path
@@ -66,6 +66,8 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py account track|set|moved|not-now|never|reset|retire WHICH [--plan P] [--size N] [--name TEXT] [--into WHICH]
     sessions.py check                                 does it work on this machine?
     sessions.py role show|join|claim|release|leave|check|hook [ROLE|POWER]   project roles: holder, members (j508)
+    sessions.py msg join --label L|admit CODE|revoke MEMBER|leave|members [--json]   chat members: Codex by code (S2)
+    sessions.py msg send --to WHO --text T|--text-file F|inbox [--peek] [--after mN]|read mN|sent [--all]   messages (S2)
     sessions.py worktrees [--clean] [NAME ...] [--brief] [--into BRANCH]   agent worktrees; --clean removes merged,
                                                       clean ones: NAME (its agent done), else those idle a day
     sessions.py updates                               Anthropic's changes that touch Sinter, new since the last look (j18)
@@ -98,9 +100,13 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_external_store     outside work's rows: names, outside jobs, outbox replies (j478; re-exported by store)
     sessions_notes_store        schema 21's rows: notes, job links (folds, repeats), refused messages (j478)
     sessions_role_store         schema 22's rows: role members, seats, release notes, role log (j508)
+    sessions_msg_store          schema 23's rows: chat members, messages, msg log, job harness columns (S2 D1)
+    sessions_msg_members        msg join, admit, revoke, leave, members; speaker: who a msg caller is (S2 D2)
+    sessions_msg                msg: the parser and the sub-verb dispatch (S2)
     sessions_role               role: show, join, leave, check, hook; role_check, power_refusal, fence (j508)
     sessions_role_seat          role claim and owner takeover: seat moves, holder_gone (j508)
     sessions_harness_verb       harnesses: the harness table (harnesses.json) printed, read-only (j530)
+    sessions_msg_send           msg send, inbox, read, sent; the message frame, caps, dedupe (S2 D3, D4)
     sessions_harness            resume lines per harness; render: typed argv items -> one command line, no free text (j531)
     sessions_role_lines         role lines: seat state, chat mode, how each member continues a role; role show lines (j529)
     sessions_foreign_store      another project's database, read only as it is: `all`, the board (j552)
@@ -123,6 +129,7 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_wake_file          a Pi row's wake file: made after the commit (grant, message, clear), its cap; grant line
     sessions_ag_rows            sessions_outside_rows' old name: its Antigravity names, re-exported
     sessions_pi_caller          pi session: a Pi caller, a refused Pi shell or none; a Pi caller's project (j353)
+    sessions_caller_proof       a caller's env session id counts only when bound to the Claude process above (j676)
     sessions_directory          who is calling; the directory of sessions: rows, warnings
     sessions_listing            the listing's text (no command, all): columns, former names
     sessions_background         background --hook: a session idle on its own background run is working (j291)
@@ -168,6 +175,7 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_board_views        board and here JSON fragments, optional summaries and test status
     sessions_board_text         text board and here presentation
     sessions_board              board, close-ask (j169)
+    sessions_user_view          who reads the board as the user: the process walk, no harness on it (S2 D5)
     sessions_here               here, state; the caller's grant go reads
     sessions_tick               tick: the coordinator mod's cycle in one run: roll, board, advance, line (j597)
     sessions_nesting            board: opened sessions under their parent; parent, opened, did not start (j404)
@@ -227,9 +235,19 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_pi_spend           pi: paid spend per provider: month total (workers + Pi sessions), levels, the level file (j402)
     sessions_pi_local           pi local: local-model provider records, URL and key rules, checksum, drift check (j272)
     sessions_pi_local_cli       pi local: setup, start, stop, status: records, key, Pi's provider, measure (j272)
+    sessions_pi_local_estimate  pi local: memory class and budget, model need estimate, pre-download refusal (j299)
     sessions_pi_local_fetch     pi local fetch: one file over https, size + yes, disk floor, resume, sha256, unzip (j272)
+    sessions_pi_local_fetch_named fetch --name: artefact placement, runner + companion zips, manifest, d336 (j299)
     sessions_pi_local_fit       pi local setup --fit: local-limits.json, the start's -c, the fit rule, trial loads (j374)
+    sessions_pi_onboard         pi onboarding verbs: scan, propose, apply; their parser and dispatch (j299)
+    sessions_pi_scan            pi scan: read-only machine scan, local servers on loopback, scan.json (j299)
+    sessions_pi_smoke           pi smoke: one add_numbers tool-call request to a loopback local model (j299)
+    sessions_pi_propose         pi propose: proposal verbs, steps, the proposals folder, hash, load re-check, ask (j299)
+    sessions_pi_propose_rules   pi propose: content rules: start argv (R2), manifests (R5), Pi fields (R3), R30 text
+    sessions_pi_apply           pi apply ID: owner's yes, steps in order, key prompt, one trust prompt, marker; --status
     sessions_pi_local_template  pi local setup: the GGUF chat template, later system turns allowed (j359)
+    sessions_pi_manifest        pi local: artefact manifests, entry uses, file placement (R4, R19; j299)
+    sessions_pi_remove          pi local remove: deletion rules (R15), stop first, removal, propose row, orphan identities
     sessions_pi_identity        pi: a worker's env allowlist; the kernel-state worker mark every verb but busy refuses (j240)
     sessions_pi_models          pi models: list, spend, track record, TIER_UP; add/set/remove/budget/apply; PI_PROBE (j240)
     sessions_pi_job             pi: the runner's kill-on-close Job Object, its end, kill_tree, breakaway check (j240)
@@ -264,7 +282,7 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_trust              destination trust: level and trust ranks, identity, shipped defaults (j325)
     sessions_trust_change       store change file, its console text, helper choice, elevated launch (j325)
     sessions_trust_floor        project id, floors, privacy confirm/lower, mark's admin offer, guard paths (j325)
-    sessions_trust_check        machine store diagnostics, G12 list refresh and board count (j325)
+    sessions_trust_check        machine store diagnostics, guard paths refresh and board count (j325)
     sessions_trust_cli          store setup [--update-helper]; trust list, set, remove; privacy rules set (j325)
     sessions_high_water         high-water records: raise (never lower), inherit on re-key and Pi takeover (j325)
     sessions_sender_check       sender checks: free text only to readers the rule trusts; code-made titles (j325)
@@ -299,6 +317,7 @@ if __name__ == '__main__' and sys.argv[1:] == ['background', '--hook']:  # revie
 
 import sessions_parts  # first: loads every part in its order
 import sessions_parser
+import sessions_caller_proof
 import sessions_pi_caller
 import sessions_sender_verbs
 import sessions_directory
@@ -316,6 +335,7 @@ import sessions_privacy
 import sessions_trust_cli
 from sessions_parser import build_parser
 from sessions_role import run_role
+from sessions_msg import run_msg
 from sessions_harness_verb import run_harnesses
 from sessions_harness import run_resume
 from sessions_busy import run_busy
@@ -387,14 +407,16 @@ from sessions_check import run_check as _run_check, _spaces_checks, _sandbox_che
 
 def run_check(root: Path, env: Mapping[str, str]) -> int:
     """Show the optional store diagnostics without changing the session checks' exit status."""
+    from sessions_pi_remove import orphan_identity_lines
     from sessions_trust_check import store_check_lines
-    for line in store_check_lines(env):
+    for line in store_check_lines(env) + orphan_identity_lines(env):
         print('info  ' + line)
     return _run_check(root, env)
 
 
 def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now: datetime) -> int:
     """One command, as the command line named it."""
+    sessions_caller_proof.COMMAND = args.command or sessions_caller_proof.LISTING  # j676: an unproven kept env id runs identity-free verbs only
     if args.command != 'busy' and (worker := sessions_pi_identity.worker_refusal(env)):  # j240 D4: Pi worker code
         raise Refusal(worker)
     if args.command == 'role' and args.role_verb == 'show':  # j508 D8: read-only, before the Pi and AG gates
@@ -421,6 +443,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return 0
     if args.command == 'role':
         return run_role(root, args, env, now)
+    if args.command == 'msg':
+        return run_msg(root, args, env, now)
     if args.command == 'setup':
         return run_setup(root, env, args.user, args.project_part, args.refresh, args.dry_run, args.coordinator,
                          args.state_dir, args.style, args.own_board, staged=args.staged_roles,

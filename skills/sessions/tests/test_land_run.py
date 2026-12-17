@@ -603,13 +603,15 @@ def test_step_one_refusals(repo, capsys, case):
 
 # -- the command --------------------------------------------------------------------------------------
 
+BEHIND_LINE = 'Next, as a background shell task (it reports back when it ends): testing.py behind'  # the map's there
+
 
 def test_cli_land_task_lands(repo, capsys, monkeypatch):
     opened(repo, capsys)
     old = lane_commit(repo)
     patch_all(monkeypatch, 'run_tests', lambda tree, since, output, env: (0, 'total 2 passed'))
     assert land(repo, 'plan.md', '1', '--tests', 'on') == 0
-    assert said(capsys).splitlines()[-1] == line('1', repo.base, old, old, 'total 2 passed')
+    assert said(capsys).splitlines()[-2:] == [line('1', repo.base, old, old, 'total 2 passed'), BEHIND_LINE]
     assert head_of(repo) == old
 
 
@@ -632,7 +634,7 @@ def test_skip_note_printed_before_landing_line(repo, capsys, monkeypatch, listed
     old = lane_commit(repo)
     patch_all(monkeypatch, 'run_tests', passing)
     assert land(repo, 'plan.md', '1', '--tests', 'on') == 0
-    landing = line('1', repo.base, old, old)
+    landing = line('1', repo.base, old, old) + NL + BEHIND_LINE
     assert said(capsys) == (landing + NL if listed else land_run.SKIP_NOTE + NL + landing + NL)
 
 
@@ -658,7 +660,7 @@ def test_default_off_on_a_lane_skips_the_run(repo, capsys, monkeypatch):
     old = lane_commit(repo)
     patch_all(monkeypatch, 'run_tests', never)
     assert land(repo, 'plan.md', '1') == 0
-    last = said(capsys).splitlines()[-1]
+    last = said(capsys).splitlines()[-2]  # [-1]: BEHIND_LINE
     assert last == f'Task 1: landed {repo.base}..{old}; rebased {old} -> {old}; ' + OFF_LINE
     assert lane_of(repo).landings[-1].tests == 'off' and head_of(repo) == old
 

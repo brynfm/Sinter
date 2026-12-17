@@ -201,9 +201,9 @@ def entry_data(entry: ModelEntry) -> dict[str, Any]:
     return {**data, 'billing': 'plan'} if entry.billing == 'plan' else data  # key: unwritten, old files unchanged
 
 
-def budget_from(provider: object, data: object, local: bool = False) -> Budget:
+def budget_from(provider: object, data: object, local: bool = False, loopback: bool = True) -> Budget:
     """One provider's budget; a missing cap is none, fixRounds is required. ValueError names the bad field. `local`
-    (j272 D5, a local provider): no USD cap (no spend), and maxTurns, maxMinutes, idleMinutes required."""
+    (j272 D5): no USD cap (no spend); maxTurns, maxMinutes, idleMinutes required unless not `loopback` (R21)."""
     if not isinstance(provider, str) or not PROVIDER.fullmatch(provider):
         raise ValueError(f'budget {provider!r}: a provider name, lowercase')
     if not isinstance(data, dict):
@@ -219,7 +219,7 @@ def budget_from(provider: object, data: object, local: bool = False) -> Budget:
         values[field] = None if value is None else float(value)
     for key, field in COUNT_KEYS:
         value = data.get(key)
-        if local and value is None:
+        if local and loopback and value is None:
             raise ValueError(f'budget {provider}: {key}: a local provider needs it (its only caps are counts)')
         values[field] = None if value is None else _count(value, 1, f'budget {provider}: {key}')
     return Budget(fix_rounds=_count(data.get('fixRounds'), 0, f'budget {provider}: fixRounds'), **values)
@@ -239,7 +239,7 @@ def models_from(data: object) -> Models:
         raise ValueError('entries: not a list')
     if not isinstance(budgets, dict):
         raise ValueError('budgets: not an object')
-    from sessions_pi_local import local_from  # lazy: that module imports nothing from here
+    from sessions_pi_local import local_from, loopback_of  # lazy: that module imports nothing from here
     local = local_from(data.get('local', {}))
     entries: dict[str, ModelEntry] = {}
     for item in listed:
@@ -249,7 +249,7 @@ def models_from(data: object) -> Models:
         if entry.billing == 'plan' and entry.provider in local:
             raise ValueError(f'{entry.name}: {entry.provider} is a local provider: no billing plan, --billing key')
         entries[entry.name] = entry
-    return Models(entries, {provider: budget_from(provider, value, provider in local)
+    return Models(entries, {provider: budget_from(provider, value, provider in local, loopback_of(local, provider))
                             for provider, value in budgets.items()}, local)
 
 

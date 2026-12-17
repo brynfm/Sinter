@@ -81,7 +81,9 @@ def job_line(job: str, head: str | None, outcomes: Mapping[str, Any], time: str,
         return None
     failed = {name: failed_tests(o.log) if o.reason != 'timeout' else []
               for name, o in outcomes.items() if o.word == 'FAIL'}
-    return {'kind': JOB_KIND, 'job': job, 'head': head, 'time': time, 'failed': failed, 'who': dict(who)}
+    clean = all(o.word == 'PASS' for o in outcomes.values())  # no FAIL, no CANNOT RUN: `covered` trusts only these
+    return {'kind': JOB_KIND, 'job': job, 'head': head, 'time': time, 'failed': failed, 'clean': clean,
+            'who': dict(who)}
 
 
 def still_there(root: Path, test: str) -> bool:

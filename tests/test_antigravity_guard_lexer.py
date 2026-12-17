@@ -1,4 +1,4 @@
-"""harness/antigravity/guard.py's shell lexer (j452): stdlib shlex.shlex.read_token grows its token by `self.token +=`
+"""harness/antigravity/guard_lexer.py, guard.py's shell lexer (j452): stdlib shlex.shlex.read_token grows its token by `self.token +=`
 on an attribute, no in-place str append: a long word cost O(n^2) (4x length -> about 8x time). LinearShellLexer
 gathers it in a list. Pins: linear growth (tests/growth.py), and the same tokens, errors and end state as stdlib shlex
 on every input: the existing guard test texts plus seeded random ones."""

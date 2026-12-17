@@ -4,8 +4,9 @@
 // `uncertain`; the guard still judges the commands read (D-F8: Bash runs the lines before a parse error, and a
 // command whose heredoc never closes). Text a quote or heredoc swallowed is never read as commands.
 
-import { ansiC, endOfAnsiC, unquoted } from './ansic.ts'
-import { closeOf, endOfBacktick, endOfDouble, requoted } from './brackets.ts'
+import { ansiC, endOfAnsiC } from './ansic.ts'
+import { closeOf, endOfBacktick, endOfDouble, parenCloser, setCodeReading } from './brackets.ts'
+import { stripHeredocs } from './heredocs.ts'
 import { CD, changeDir, folderAt, stepPath, UNKNOWN, type Folder } from './folders.ts'
 // Importers read these from shell.ts; they live in folders.ts.
 export { colonOf, fileHint, flagValue, POWERSHELL_PATH, resolvePath, VARIABLE } from './folders.ts'
@@ -38,15 +39,33 @@ export type Where = { cwd: string | null; home?: string }
 
 type Word = { v: string; subs: string[] }
 type Tok = { t: 'w'; w: Word } | { t: 'op'; v: string }
-type State = { uncertain: boolean; depth: number }
+// bash52 (j591): read Bash by bash 5.2's own rules for `${...}`, `$$` and heredocs (brackets.ts, heredocs.ts); false =
+// the reading before them. Each misreads some shapes the other reads right: the guard judges both (judgeCommand).
+// j667: bash52 'j667' = that reading plus the j667 rules (heredocs.ts, brackets.ts CodeWords, innerSubs); true = without
+// them, as j591 left it, so each reading only adds refusals (command.ts judges all three).
+// j668: bash52 'j668' = the j667 reading plus the j668 rules (heredocs.ts RR-M1 joins; an unclosed `$(`/`<(` read as
+// a subshell's `(`; memoised `(` scans); 'j667' stays as j667 left it (command.ts judges all four).
+type State = { uncertain: boolean; depth: number; bash52: boolean; j667: boolean; j668: boolean }
 
 const MAX_DEPTH = 8
-// What a stripped heredoc leaves behind: `<<` and a target no later pass reads as a heredoc again.
-const HEREDOC_MARK = '<< \u0001'
 
-export const parse = (text: string, shell: Shell, where: Where): Parsed => {
-  const st: State = { uncertain: false, depth: 0 }
-  const commands = run(text, shell, folderAt(where.cwd), where.home, false, st)
+export type Reading = boolean | 'j667' | 'j668'
+
+export const parse = (text: string, shell: Shell, where: Where, bash52: Reading = false): Parsed => {
+  const st: State = {
+    uncertain: false,
+    depth: 0,
+    bash52: bash52 !== false,
+    j667: bash52 === 'j667' || bash52 === 'j668',
+    j668: bash52 === 'j668',
+  }
+  const was = setCodeReading(st.j667)
+  let commands: Command[]
+  try {
+    commands = run(text, shell, folderAt(where.cwd), where.home, false, st)
+  } finally {
+    setCodeReading(was)
+  }
   return { commands, uncertain: st.uncertain, home: where.home, fallbackDir: where.cwd }
 }
 
@@ -77,113 +96,6 @@ const run = (
   }
 }
 
-// ---- Bash heredocs: bodies out first, over the whole text, so no later pass reads them (design §4.1 step 1).
-
-// The delimiter: a word bash reads as one (`END-MSG`, D-F8), never HEREDOC_MARK; j510: of plain, `'...'`, `"..."`,
-// `$'...'`, `$"..."` and `\x` parts (`<<E"O"F` waits for `EOF`).
-const HEREDOC = /<<(-?)[ \t]*((?:'[^'\n]*'|\$'(?:[^'\\\n]|\\.)*'|\$?"(?:[^"\\\n]|\\.)*"|\\.|[^\s;&|<>()'"\\\u0001])+)/g
-
-type HeredocOp = { start: number; end: number; strip: boolean; word: string; quoted: boolean }
-
-const heredocOps = (line: string): HeredocOp[] => {
-  // `<<` is text inside single quotes, inside double quotes (M6: `python -c "print(1<<20)"`) and inside `((...))`
-  // or `$((...))` (a shift). Inside `$(...)` it counts again, whatever quotes surround the `$(`: a substitution
-  // opens a fresh quote state (`"$(cat <<EOF`). An arithmetic `((` that never closes on the line is a subshell or
-  // text (M7), not a skip.
-  const quoted: boolean[] = []
-  let single = false
-  let double = false
-  const subs: { savedDouble: boolean; depth: number }[] = [] // open `$(`
-  const opens: { start: number; depth: number }[] = [] // open `((` / `$((`
-  const shifts: [number, number][] = [] // closed arithmetic spans
-  for (let i = 0; i < line.length; i++) {
-    quoted[i] = single || double
-    const c = line[i]
-    const arithmetic = opens.length > 0 ? opens[opens.length - 1] : undefined
-    if (c === '\\' && !single) {
-      quoted[i + 1] = single || double
-      i++
-    } else if (single) {
-      if (c === "'") single = false
-    } else if (c === '$' && line[i + 1] === "'" && !double) {
-      const end = endOfAnsiC(line, i + 2) // j510: a backslash escapes its quote (`$'\''`)
-      const stop = end < 0 ? line.length - 1 : end
-      for (let k = i + 1; k <= stop; k++) quoted[k] = true
-      i = stop
-    } else if (c === '$' && line[i + 1] === '(' && line[i + 2] === '(') {
-      opens.push({ start: i, depth: 0 })
-      i += 2
-    } else if (c === '(' && line[i + 1] === '(' && !double && !arithmetic) {
-      opens.push({ start: i, depth: 0 })
-      i++
-    } else if (arithmetic && !double && c === '(') arithmetic.depth++
-    else if (arithmetic && !double && c === ')') {
-      if (arithmetic.depth > 0) arithmetic.depth--
-      else if (line[i + 1] === ')') {
-        shifts.push([arithmetic.start, i + 1])
-        opens.pop()
-        i++
-      }
-    } else if (c === '$' && line[i + 1] === '(') {
-      subs.push({ savedDouble: double, depth: 0 })
-      double = false
-      i++
-    } else if (subs.length > 0 && !double && c === '(') subs[subs.length - 1].depth++
-    else if (subs.length > 0 && !double && c === ')') {
-      const top = subs[subs.length - 1]
-      if (top.depth > 0) top.depth--
-      else double = subs.pop()!.savedDouble
-    } else if (c === "'" && !double) single = true
-    else if (c === '"') double = !double
-  }
-  for (const [from, to] of shifts) for (let i = from; i <= to; i++) quoted[i] = true
-  const found: HeredocOp[] = []
-  for (const m of line.matchAll(HEREDOC)) {
-    const at = m.index ?? 0
-    if (quoted[at] || line[at - 1] === '<' || line[at + 2] === '<') continue
-    const written = m[2] ?? ''
-    const textBody = /['"\\]/.test(written) // j509 FR-I1: else the body's substitutions run
-    found.push({ start: at, end: at + m[0].length, strip: m[1] === '-', word: unquoted(written), quoted: textBody })
-  }
-  return found
-}
-
-const stripHeredocs = (text: string, st: State): string => {
-  const lines = text.split('\n')
-  const out: string[] = []
-  let i = 0
-  while (i < lines.length) {
-    const line = lines[i++]
-    const ops = heredocOps(line)
-    if (ops.length === 0) {
-      out.push(line)
-      continue
-    }
-    let kept = ''
-    let from = 0
-    for (const op of ops) {
-      let body = ''
-      let closed = false
-      while (i < lines.length) {
-        const bodyLine = lines[i++]
-        if ((op.strip ? bodyLine.replace(/^\t+/, '') : bodyLine).replace(/[ \t]+$/, '') === op.word) {
-          closed = true
-          break
-        }
-        body += bodyLine + '\n'
-      }
-      if (!closed) st.uncertain = true
-      // j509 FR-I1: an unquoted delimiter runs the body's substitutions: they ride the mark (build runs a target's)
-      const code = op.quoted ? { word: '', whole: true } : requoted(body)
-      if (!code.whole) st.uncertain = true
-      kept += line.slice(from, op.start) + HEREDOC_MARK + code.word
-      from = op.end
-    }
-    out.push(kept + line.slice(from))
-  }
-  return out.join('\n')
-}
-
 // Reads a double-quoted string whose opening quote is before `i`; returns the index after its closing quote.
 const readDouble = (
   s: string,
@@ -193,7 +105,7 @@ const readDouble = (
   subs: string[],
   st: State,
 ): number => {
-  const end = endOfDouble(s, i, shell)
+  const end = endOfDouble(s, i, shell, st.bash52)
   if (end < 0) {
     st.uncertain = true
     add(s.slice(i))
@@ -209,22 +121,49 @@ const readDouble = (
     } else if (shell === 'powershell' && (c === '`' || c === '"')) {
       add(s[j + 1])
       j += 2
-    } else if (c === '$' && s[j + 1] === '(') {
-      const k = closeOf(s, j + 2, '(', ')', shell)
-      subs.push(s.slice(j + 2, k))
-      add(s.slice(j, k + 1))
-      j = k + 1
-    } else if (shell === 'bash' && c === '`') {
-      const k = endOfBacktick(s, j + 1)
-      subs.push(s.slice(j + 1, k))
-      add(s.slice(j, k + 1))
-      j = k + 1
+    } else if (st.bash52 && shell === 'bash' && c === '$' && s[j + 1] === '$') {
+      add('$$')
+      j += 2
+    } else if ((c === '$' && s[j + 1] === '(') || (shell === 'bash' && c === '`')) {
+      const from = c === '`' ? j + 1 : j + 2
+      const k = c === '`' ? endOfBacktick(s, from) : closeOf(s, from, '(', ')', shell, st.bash52)
+      if (k < 0 || k >= end) {
+        // only inside a `${...}` endOfDouble passed whole, where a `'` hides the close: plain text
+        add(c)
+        j++
+      } else {
+        subs.push(s.slice(from, k))
+        add(s.slice(j, k + 1))
+        j = k + 1
+      }
     } else {
       add(c)
       j++
     }
   }
   return end + 1
+}
+
+// j667 bash52: the `$(...)` and backticks inside an unquoted `${...}` or `$((...))` (text `from` to `to`) run too
+// (`echo ${x:-$(python)}`): collected into subs. Quotes as scan52 reads them there.
+const innerSubs = (s: string, from: number, to: number, subs: string[], st: State): void => {
+  let i = from
+  while (i < to) {
+    const c = s[i]
+    let end = i + 1
+    if (c === '\\' || (c === '$' && s[i + 1] === '$')) end = i + 2
+    else if (c === "'") end = s.indexOf("'", i + 1) + 1
+    else if (c === '$' && s[i + 1] === "'") end = endOfAnsiC(s, i + 2) + 1
+    else if (c === '"') end = readDouble(s, i + 1, 'bash', () => {}, subs, st)
+    else if (c === '`' || (c === '$' && s[i + 1] === '(' && s[i + 2] !== '(')) {
+      const open = c === '`' ? i + 1 : i + 2
+      const k = c === '`' ? endOfBacktick(s, open) : closeOf(s, open, '(', ')', 'bash', true)
+      if (k >= 0 && k < to) subs.push(s.slice(open, k))
+      end = k + 1
+    }
+    if (end <= i) return // never closes here: bash stops reading (the bracket around was read whole)
+    i = end
+  }
 }
 
 // ---- Bash tokens.
@@ -251,9 +190,18 @@ const tokenizeBash = (s: string, st: State): Tok[] => {
     if (word !== null && /^\d+$/.test(word)) word = null
     op(v)
   }
+  // j668: `(` scans memoised (runs of unclosed `$(` / `$((` read in linear time); every other reading scans as before
+  const closer = st.j668 ? parenCloser() : null
   // Text up to the bracket closing the one before `from` joins the word whole; -1 marks the parse uncertain.
   const bracketed = (at: number, from: number, open: string, close: string, sub: boolean): number => {
-    const j = closeOf(s, from, open, close, 'bash')
+    const j = closer && open === '(' ? closer(s, from - 1) : closeOf(s, from, open, close, 'bash', st.bash52)
+    if (j < 0 && sub && closer) {
+      // j668: a `$(` or `<(` never closed: its `(` read as a subshell's, so the text after it is still read
+      st.uncertain = true
+      add(s.slice(at, from - 1))
+      op('(')
+      return from
+    }
     if (j < 0) {
       st.uncertain = true
       add(s.slice(at))
@@ -289,22 +237,30 @@ const tokenizeBash = (s: string, st: State): Tok[] => {
       if (j < 0) st.uncertain = true
       add(ansiC(s.slice(i + 2, j < 0 ? s.length : j))) // j510: decoded as bash does
       i = j < 0 ? s.length : j + 1
+    } else if (st.bash52 && c === '$' && n === '$') {
+      add('$$') // the pid: `$${` is not `${`
+      i += 2
     } else if (c === '"' || (c === '$' && n === '"')) {
       i = readDouble(s, i + (c === '"' ? 1 : 2), 'bash', add, subs, st) // `$"..."`: its text (ansic.ts)
     } else if (c === '$' && n === '(' && s[i + 2] === '(') {
-      const j = closeOf(s, i + 3, '(', ')', 'bash')
-      if (j < 0 || s[j + 1] !== ')') {
+      const j = closer ? closer(s, i + 2) : closeOf(s, i + 3, '(', ')', 'bash', st.bash52)
+      if (st.j667 && (j < 0 || s[j + 1] !== ')')) {
+        i = bracketed(i, i + 2, '(', ')', true) // j667: bash reads a `$((` that closes no `))` as `$( (`
+      } else if (j < 0 || s[j + 1] !== ')') {
         st.uncertain = true
         add(s.slice(i))
         i = s.length
       } else {
+        if (st.j667) innerSubs(s, i + 3, j, subs, st)
         add(s.slice(i, j + 2))
         i = j + 2
       }
     } else if (c === '$' && n === '(') {
       i = bracketed(i, i + 2, '(', ')', true)
     } else if (c === '$' && n === '{') {
+      const at = i
       i = bracketed(i, i + 2, '{', '}', false)
+      if (st.j667 && s[i - 1] === '}') innerSubs(s, at + 2, i - 1, subs, st)
     } else if (c === '`') {
       const j = endOfBacktick(s, i + 1)
       if (j < 0) {
@@ -450,6 +406,19 @@ const tokenizePs = (s: string, st: State): Tok[] => {
       const j = s.indexOf('}', i + 2)
       add(s.slice(i, j < 0 ? s.length : j + 1))
       i = j < 0 ? s.length : j + 1
+    } else if (c === '(' && (word !== null || toks.at(-1)?.t === 'w')) {
+      // An argument's `( ... )`, as `$( ... )`: its commands run; the words after it stay with this command
+      // (`Join-Path (Split-Path $p) 'python.exe'` runs no python).
+      const j = closeOf(s, i + 1, '(', ')', 'powershell')
+      if (j < 0) {
+        st.uncertain = true
+        add(s.slice(i))
+        i = s.length
+      } else {
+        subs.push(s.slice(i + 1, j))
+        add(s.slice(i, j + 1))
+        i = j + 1
+      }
     } else if (c === ';' || c === '(' || c === ')' || c === '{' || c === '}') {
       op(';')
       i++

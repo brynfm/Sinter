@@ -52,16 +52,36 @@ NUMBER = _shape(r'none|[0-9]{1,9}')
 SHA = _shape(r'[0-9a-fA-F]{7,64}')
 PHASE = _shape(r'analysis|design|build|rollout|none')
 STAGE = _shape(r'intake|spec|plan|build|review|gates')
+GIB = _shape(r'[0-9]{1,4}(?:\.[0-9]{1,2})?')  # j299 R27: --memory-gb N
+BYTES = _shape(r'[0-9]{1,15}')  # j299 M16: fetch --size, --companion-size
+PROPOSAL_ID = _shape(r'[0-9a-f]{32}')  # j299 T8: pi apply ID, pi propose --status ID
+DESTINATION = _shape(r'[A-Za-z0-9][A-Za-z0-9:._-]{0,63}|identity:[0-9a-f]{12,64}')  # j299 T9: trust remove
 
 SUBVERBS: dict[tuple[str, ...], str] = {  # a verb path -> the dest naming its sub-verb (the parser's subparsers)
     (): 'command', ('backlog',): 'action', ('day',): 'action', ('plan',): 'action', ('space',): 'space_action',
     ('pi',): 'pi_verb', ('pi', 'session'): 'verb', ('pi', 'models'): 'models_verb', ('pi', 'local'): 'local_verb',
+    ('pi', 'propose'): 'propose_verb',
     ('ag',): 'verb', ('gpu',): 'gpu_verb', ('privacy',): 'privacy_verb', ('privacy', 'rules'): 'rules_verb',
-    ('trust',): 'trust_verb', ('store',): 'store_verb', ('role',): 'role_verb'}
+    ('trust',): 'trust_verb', ('store',): 'store_verb', ('role',): 'role_verb', ('msg',): 'msg_verb'}
+
+
+def _admit_code(value: str) -> bool:
+    from sessions_msg_members import admit_code_shape  # here, not at the top: that module sits above this gate
+    return admit_code_shape(value)
+
+
+def _member_id(value: str) -> bool:
+    from sessions_msg_members import member_id_shape
+    return member_id_shape(value)
+
 
 _RUN: dict[str, Validator] = {'run': HANDLE}
 _SESSION: dict[str, Validator] = {'session': HANDLE}
 _OUTSIDE_STATUS: dict[str, Validator] = {'doing': FREE, 'stuck': FREE, 'on': HANDLE}
+_PROPOSE_LOCAL: dict[str, Validator] = {  # pi propose's local-entry verbs and their model group (j299 T7)
+    'name': HANDLE, 'base_url': FREE, 'alias': FREE, 'trust': CHOICE, 'add_model': HANDLE, 'thinking': HANDLE,
+    'fix_rounds': NUMBER, 'max_turns': NUMBER, 'max_minutes': NUMBER, 'idle_minutes': NUMBER, 'project': FREE,
+    'job': JOB}
 TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('setup',): {'user': FREE, 'project_part': FREE, 'style': CHOICE, 'state_dir': FREE},
     ('register',): {'note': FREE, 'role': CHOICE}, ('decline',): {'role': HANDLE},
@@ -101,9 +121,27 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('pi', 'models', 'remove'): {'name': HANDLE}, ('pi', 'models', 'budget'): {'provider': HANDLE},
     ('pi', 'models', 'apply'): {'file': FREE},
     ('pi', 'local', 'setup'): {'name': HANDLE, 'mode': CHOICE, 'alias': FREE, 'base_url': FREE, 'start': FREE,
-                               'start_file': FREE, 'key_file': FREE, 'pi_file': FREE},
-    ('pi', 'local', 'fetch'): {'url': FREE, 'sha256': SHA, 'unzip_to': FREE, 'to': FREE},
+                               'start_file': FREE, 'key_file': FREE, 'pi_file': FREE, 'memory_gb': GIB},
+    ('pi', 'local', 'fetch'): {'url': FREE, 'sha256': SHA, 'unzip_to': FREE, 'to': FREE, 'name': HANDLE,
+                               'size': BYTES, 'companion_url': FREE, 'companion_sha256': SHA, 'companion_size': BYTES,
+                               'context': NUMBER, 'memory_gb': GIB},
     ('pi', 'local', 'start'): {'name': HANDLE}, ('pi', 'local', 'stop'): {'name': HANDLE},
+    ('pi', 'local', 'remove'): {'name': HANDLE, 'artefact': HANDLE},  # j299 T9
+    ('pi', 'propose', 'remove'): {'name': HANDLE, 'artefact': HANDLE, 'job': JOB},
+    ('pi', 'propose'): {'status': PROPOSAL_ID},  # j299 T7: every propose verb's text FREE or validated (D10)
+    ('pi', 'apply'): {'id': PROPOSAL_ID}, ('pi', 'smoke'): {'name': HANDLE},  # j299 T10
+    ('pi', 'propose', 'adopt-server'): {**_PROPOSE_LOCAL},
+    ('pi', 'propose', 'add-endpoint'): {**_PROPOSE_LOCAL},
+    ('pi', 'propose', 'add-model'): {'name': HANDLE, 'model': FREE, 'thinking': HANDLE, 'project': FREE,
+                                     'at_once': NUMBER, 'monthly_usd': FREE, 'max_run_usd': FREE,
+                                     'fix_rounds': NUMBER, 'trust': CHOICE, 'job': JOB},
+    ('pi', 'propose', 'fetch'): {'name': HANDLE, 'url': FREE, 'sha256': SHA, 'companion_url': FREE,
+                                 'companion_sha256': SHA, 'to': FREE, 'context': NUMBER, 'memory_gb': GIB,
+                                 'job': JOB},
+    ('pi', 'propose', 'install-model'): {**{key: rule for key, rule in _PROPOSE_LOCAL.items() if key != 'base_url'},
+                                         'port': NUMBER, 'start_file': FREE, 'pi_file': FREE,
+                                         'runner_artefact': HANDLE, 'model_artefact': HANDLE, 'context': NUMBER,
+                                         'memory_gb': GIB},
     ('pi', 'session', 'join'): {'role': HANDLE}, ('pi', 'session', 'status'): _OUTSIDE_STATUS,
     ('pi', 'session', 'go'): {'entry': JOB}, ('pi', 'session', 'done'): {'job': JOB, 'note_file': FREE},
     ('pi', 'session', 'send'): {'to': HANDLE, 'text_file': FREE}, ('pi', 'session', 'lease'): {'provider': HANDLE},
@@ -115,7 +153,7 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('privacy', 'unmark'): {'target': FREE}, ('privacy', 'confirm'): {'paths': FREE},
     ('privacy', 'lower'): {'target': FREE, 'level': CHOICE},
     ('privacy', 'rules', 'set'): {'level': CHOICE, 'trust': CHOICE},
-    ('trust', 'set'): {'destination': HANDLE, 'level': CHOICE}, ('trust', 'remove'): {'destination': HANDLE},
+    ('trust', 'set'): {'destination': HANDLE, 'level': CHOICE}, ('trust', 'remove'): {'destination': DESTINATION},
     ('job',): {'words': FREE, 'stage': STAGE, 'title': FREE, 'merge': JOB, 'why': FREE, 'event_file': FREE,
                'agent_seen': FREE, 'project': HANDLE, 'phase': PHASE, 'after': JOBS, 'owner': HANDLE, 'because': CHOICE,
                'handed_to': JOB},
@@ -149,6 +187,7 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('role', 'claim'): {'role': HANDLE, 'because': FREE, 'to': HANDLE},
     ('role', 'release'): {'role': HANDLE, 'to': HANDLE, 'text': FREE, 'text_file': FREE, 'fence': HANDLE},
     ('role', 'leave'): {'role': HANDLE}, ('role', 'check'): {'power': HANDLE, 'fence': HANDLE, 'project': FREE},
+    ('msg', 'join'): {'label': FREE}, ('msg', 'admit'): {'code': _admit_code}, ('msg', 'revoke'): {'member': _member_id},
 }
 
 # Every other path with free text is 'broadcast' (board text or a Claude reader). 'named': the target resolves only in
@@ -162,6 +201,15 @@ AT_DELIVERY: dict[tuple[str, ...], frozenset[str]] = {
     ('pi', 'session', 'send'): frozenset({'text_file'}), ('pi', 'session', 'done'): frozenset({'note_file'}),
     ('ag', 'done'): frozenset({'note_file'}), ('pi', 'run'): frozenset({'brief'})}
 EXTERNAL_SEND = frozenset({'text', 'text_file'})  # `send --external N`: kind 'external', judged in file_sent
+
+# msg send/inbox/read/sent (Task 4a, S2 D4): ids, recipients and kinds by validator; the text judged at delivery
+# (judge_named in sessions_msg_send.run_send once `--to` resolves). SUBVERBS[('msg',)]: Task 3's `msg` parser.
+MESSAGE_ID = _shape(r'[mM]?[0-9]{1,9}')
+TEXT_ARGUMENTS.update({
+    ('msg', 'send'): {'to': HANDLE, 'kind': CHOICE, 'reply_to': MESSAGE_ID, 'text': FREE, 'text_file': FREE},
+    ('msg', 'inbox'): {'after': MESSAGE_ID}, ('msg', 'read'): {'message_id': MESSAGE_ID}})
+RECIPIENTS[('msg', 'send')] = 'named'
+AT_DELIVERY[('msg', 'send')] = frozenset({'text', 'text_file'})
 
 
 def verb_path(args: argparse.Namespace) -> tuple[str, ...]:

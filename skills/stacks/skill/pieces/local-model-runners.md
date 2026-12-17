@@ -51,24 +51,29 @@ test before moving off the tested build.
   `id` = the alias. `contextWindow` is rewritten by `--fit` (the number here is a placeholder), never set by hand.
   `baseUrl`, `apiKey` and `cost` are setup's own: never in the file (setup refuses a different `baseUrl`/`apiKey` or a
   cost above 0).
-- Setup lines (verify flags with `-h` on each verb first; `<name>` = provider name, `<localRoot>` = Sinter's local
-  folder):
+- Setup lines (verify flags with `-h` on each verb first; `<name>` = provider name, `<A>` = the runner's or model's
+  folder name, `<localRoot>` = Sinter's local folder). Fetch runs in the owner's terminal only: it holds the terminal
+  until done and a re-run resumes; a tool call never runs it:
 
   ```
-  sessions.py pi local fetch --url <runner zip url> --sha256 <hex> --unzip-to <runner subfolder> --yes
-  sessions.py pi local fetch --url <cudart zip url> --sha256 <hex> --unzip-to <cudart subfolder> --yes
-  sessions.py pi local fetch --url <model url> --sha256 2a5f3565f39cf885103da591182c1266da64745737b42b452fd3e675369f1211 --to <drive or folder> --yes
+  sessions.py pi local fetch --name <A> --url <runner zip url> --sha256 <hex> --companion-url <cudart zip url> --companion-sha256 <hex>
+  sessions.py pi local fetch --name <A> --url <model url> --sha256 2a5f3565f39cf885103da591182c1266da64745737b42b452fd3e675369f1211 --to <drive or folder>
   sessions.py pi local setup <name> --mode on-demand --alias <id> --base-url http://127.0.0.1:<port>/v1 --start-file <file> --pi-file <file> --fit
   sessions.py pi models add <worker> --model <name>/<id>
   ```
 
   `pi models add` for a local model defaults thinking to off: the recipe's level for workers (see Lessons).
-  `--unzip-to` takes a plain new subfolder name under `<localRoot>` (no drive or `\`; not keys, logs, servers,
-  downloads or models), one per zip and per build; fetch unzips only into an empty folder. The cudart zip goes to its
-  own subfolder and its DLLs are copied by hand beside `llama-server.exe`: without them the runner falls back to the
-  processor and `--fit` refuses ("did not load onto the graphics card"). `--to <drive>` puts the model in
-  `<drive>/sinter-models/`; the start file's `-m` names that file. With no terminal (a tool call) fetch refuses
-  without `--yes`: show the user the size first (the model is 17.7 GB), then pass `--yes`.
+  The runner zip and the cudart zip are one fetch: the companion's files land beside `llama-server.exe` in
+  `<localRoot>/runners/<A>` (one folder per build; fetch unzips only into an empty folder). Without the cudart files the
+  runner falls back to the processor and `--fit` refuses ("did not load onto the graphics card"). `--to <drive or
+  folder>` with `--name` puts the model in `<folder>/sinter-models/<A>/`; the start file's `-m` names that file.
+  Optional on fetch: `--context N` and `--memory-gb N` for the pre-download check below. Show the user the size first
+  (the model is 17.7 GB).
+- Pre-download check: fetch refuses before downloading a model that will not fit. Need = model file GiB x `kvFactor` +
+  `contextGbPer32k` x context / 32768. Context = `contextFloor` when `--fit` will measure (one measurable card), else
+  the context asked. A unified-memory machine's budget uses `unifiedShare` of its memory. The keys live in
+  `pi/local-limits.json`.
+- Agent fit: a model that loads can still fail as a worker; `sessions.py pi smoke NAME` runs the agent task test.
 
 ## Pros
 
@@ -105,6 +110,9 @@ Others (SGLang, MLX on Apple, anything OpenAI-compatible): through `--start`; no
 
 ## Lessons
 
+General lessons first; measured lines sit under the profile they were measured on (`### <GPU class>, <memory band>`).
+Rule: re-check an old lesson before trusting it: builds, drivers and models move. Profile lines are dated.
+
 - What decides the size: `--fit` loads the model with the context asked (`-c`) and measures the card's video-memory
   footprint; if what is left would be under `vramReserveGb`, it loads at `contextFloor`, estimates the largest context
   that stays above the reserve from the footprint's slope (a second trial load when the first points do not give
@@ -114,16 +122,11 @@ Others (SGLang, MLX on Apple, anything OpenAI-compatible): through `--start`; no
   (`did not start ... for a reason other than memory`, "did not load onto the graphics card") is a setup error: the
   refusal shows the failed start's log tail; fix the model file, the runner's files or a flag, then rerun. "GPU held" =
   exit 75: another program holds the card, run again. Nothing is written on any refusal.
-- Measured 2026-12-07 (RTX 4090 24,564 MiB, desktop idle 565 MiB, b12971, UD-Q4_K_XL, q8_0 KV): free video memory
-  with the server up: 40K 5.8 GiB, 64K 4.9, 96K 3.7, 128K 2.5. At 128K about 2.5 GiB stays free: one load, no
-  step down on a 24 GB card.
 - Below the floor the fit answers none: use an API model; never a smaller context than the floor.
 - No NVIDIA card reader, unified memory (Apple, shared-memory PCs) or two or more cards: the fit does not read them
   and setup falls back to the plain path; not maintained here: a smaller `-c` by hand, else an API model.
 - The old 40K context cap came from a llama.cpp issue about another model (Qwen3-Coder-Next on Vulkan, closed): not
   a Qwen3.8 limit. Qwen's agentic runs used 256K and its card advises keeping at least 128K to preserve thinking.
-- `-lm none` (no memory-mapped load): default mmap load held a 16 GB working set and left 0.3 GB of RAM free; `-lm
-  none` held 1.25 GB working set, 14.5 GB free (2026-12-05).
 - Setup's own footprint reading is a drop in free video memory during load: it under-reads when other programs release
   memory at the same time (a game editor open measured 14.4 GiB against ~17.6 GiB real). The fit verifies by a
   fresh load and falls back to a verified size.
@@ -131,11 +134,6 @@ Others (SGLang, MLX on Apple, anything OpenAI-compatible): through `--start`; no
   top-k; Qwen's thinking setting is temp 1.0, top-p 0.95, top-k 20, presence 0, repeat 1.0.
 - KV type: q8_0 for both K and V (mixed types fall to a slow path on CUDA); q4_0 hurts tool calling per llama.cpp's
   docs. One unconfirmed report of q8_0 decoding slower than f16 on this GPU family: A/B on the target card.
-- Thinking: Pi with `thinkingFormat: "qwen-chat-template"` sends only `enable_thinking` (on or off) and replays past
-  reasoning each request; any level but off runs the model's default (highest). Bounded tasks at 128K, 8 tasks x2:
-  off 16/16 (20 s mean), low 16/16 (49 s, low sent by hand, not by Pi), on 15/16 (56 s, one stop on length) ->
-  workers thinking off (2026-12-07).
-  Without `reasoning` and `compat` in the Pi entry, Pi sends no thinking setting and the model thinks at maximum.
 - Known issues, 2026-12-07 (issue text, mostly not reproduced here): silent EOS at some very long prompts (past ~96K,
   unfixed, non-monotonic); a tool call returned as content with `finish_reason: stop`; stray `<think>` after a
   complete turn gives HTTP 500; Windows long sessions can die on "bad allocation" from context checkpoints (`-cram 0`
@@ -143,10 +141,25 @@ Others (SGLang, MLX on Apple, anything OpenAI-compatible): through `--start`; no
   `properties` plus `oneOf` returns only an empty call. Log per request: finish reason, completion tokens, whether
   `tool_calls` is present, whether content holds `<tool_call>` or `<function=`; classify each early stop before blaming
   the model.
-- Speed on the 4090 (2026-12-05, 3,706-token prompt): prompt 2,300 t/s, generation ~35 t/s. A Pi task (add a
-  function, a refusal and two tests, run them) finished in 27 s over 6 turns.
 - Local runner docs mention more than the recipe uses (MTP speculative decoding for extra speed, 1-2 GB more video
   memory): untested here.
+
+### 24 GB dedicated VRAM (RTX 4090 class), 32 GB RAM
+
+Measured on one Windows PC, 2026-12.
+
+- Measured 2026-12-07 (RTX 4090 24,564 MiB, desktop idle 565 MiB, b12971, UD-Q4_K_XL, q8_0 KV): free video memory
+  with the server up: 40K 5.8 GiB, 64K 4.9, 96K 3.7, 128K 2.5. At 128K about 2.5 GiB stays free: one load, no
+  step down on a 24 GB card.
+- `-lm none` (no memory-mapped load): default mmap load held a 16 GB working set and left 0.3 GB of RAM free; `-lm
+  none` held 1.25 GB working set, 14.5 GB free (2026-12-05).
+- Speed on the 4090 (2026-12-05, 3,706-token prompt): prompt 2,300 t/s, generation ~35 t/s. A Pi task (add a
+  function, a refusal and two tests, run them) finished in 27 s over 6 turns.
+- Thinking: Pi with `thinkingFormat: "qwen-chat-template"` sends only `enable_thinking` (on or off) and replays past
+  reasoning each request; any level but off runs the model's default (highest). Bounded tasks at 128K, 8 tasks x2:
+  off 16/16 (20 s mean), low 16/16 (49 s, low sent by hand, not by Pi), on 15/16 (56 s, one stop on length) ->
+  workers thinking off (2026-12-07).
+  Without `reasoning` and `compat` in the Pi entry, Pi sends no thinking setting and the model thinks at maximum.
 
 ## Proven by
 

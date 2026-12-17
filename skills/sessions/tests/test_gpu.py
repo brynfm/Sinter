@@ -588,3 +588,18 @@ def test_bare_gpu_hides_old_and_unreadable_entries(tmp_path, capsys):
     old_record(tmp_path)
     assert cli(tmp_path, 'gpu', **session_env(SID_A, 100)) == 0
     assert capsys.readouterr().out == 'GPU: free\n'
+
+
+def test_job_state_opens_a_share_by_the_empty_authority_uri(monkeypatch):
+    """j661: SQLite refuses file://server/...; a share needs file:////server/.... resolve, is_file stubbed: no network."""
+    opened = []
+
+    def connect(target, **_):
+        opened.append(target)
+        raise gpu.sqlite3.OperationalError('refused')
+
+    monkeypatch.setattr(gpu.sqlite3, 'connect', connect)
+    monkeypatch.setattr(Path, 'resolve', lambda self, strict=False: self)
+    monkeypatch.setattr(Path, 'is_file', lambda self: True)
+    assert gpu.job_state('//server/share/work', 'j1') == 'unknown'
+    assert opened == ['file:////server/share/work/' + Path(gpu.DATABASE).as_posix() + '?mode=ro']

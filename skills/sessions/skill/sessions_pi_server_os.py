@@ -7,10 +7,14 @@ Part of sessions.py, one module per area (j207)."""
 from __future__ import annotations
 
 import contextlib
+import functools
 import http.client
+import io
 import json
 import os
 import signal
+import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -18,6 +22,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from sessions_base import (FILETIME_PER_SECOND, NO_WINDOW, PS, PS_ENV, State, _creation_filetime, _kernel32,
                            process_creation_time, process_state)
@@ -26,6 +31,7 @@ from sessions_process_arguments import process_arguments
 LAUNCH_SECONDS = 60
 PROBE_SECONDS = 2.0  # most one HTTP call to a local server takes (Global Constraints)
 BODY_MOST = 1 << 20
+CLOCK = time.monotonic  # seam: tests move a fake clock, no real waiting
 KILL_WAIT_SECONDS = 10  # after the forced kill
 POLL_SECONDS = 0.1
 PS_SECONDS = 5
@@ -109,12 +115,148 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None  # a 3xx comes back as its status: never followed
 
 
-def http_get(url: str, key: str | None, timeout: float) -> tuple[int, bytes]:
-    """(status, body) of a GET; OSError when nothing answers (refused, timeout, not HTTP)."""
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
-    request = urllib.request.Request(url, headers={'Authorization': f'Bearer {key}'} if key else {}, method='GET')
+def _left(deadline: float) -> float:
+    """Seconds left before the call's one total deadline; TimeoutError (an OSError) once it has passed."""
+    left = deadline - CLOCK()
+    if left <= 0:
+        raise TimeoutError('the HTTP call ran past its total deadline')
+    return left
+
+
+def deadline_connect(address: tuple[str, int], deadline: float,
+                     source_address: tuple[str, int] | None = None) -> socket.socket:
+    """socket.create_connection's address loop, each attempt bounded by the time left (N2: several dead addresses
+    share one deadline, not one each). The name lookup itself is unbounded (getaddrinfo takes no timeout); checked
+    after it."""
+    host, port = address
+    failure: OSError = OSError(f'no address for {host}')
+    for family, kind, protocol, _name, where in socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM):
+        left = _left(deadline)  # passed: TimeoutError, no further address tried
+        sock = socket.socket(family, kind, protocol)
+        try:
+            sock.settimeout(left)
+            if source_address:
+                sock.bind(source_address)
+            sock.connect(where)
+            return sock
+        except OSError as error:
+            sock.close()
+            failure = error
+    raise failure
+
+
+CONNECT = deadline_connect  # seam (address, deadline, source): tests hand back a fake socket
+
+
+class _DeadlineSocket:
+    """Wraps a connected socket: before every send and receive its timeout is reset to the time left, so the status
+    line, headers and body together never outlast the deadline (a peer trickling one byte at a time included)."""
+
+    def __init__(self, sock: Any, deadline: float) -> None:
+        self._sock, self._deadline, self._io_refs, self._closed = sock, deadline, 0, False
+
+    def _wait(self) -> None:
+        self._sock.settimeout(_left(self._deadline))
+
+    def sendall(self, data: Any) -> None:
+        self._wait()
+        self._sock.sendall(data)
+
+    def send(self, data: Any) -> int:
+        self._wait()
+        return int(self._sock.send(data))
+
+    def recv_into(self, buffer: Any, nbytes: int = 0) -> int:
+        self._wait()
+        return int(self._sock.recv_into(buffer, nbytes))
+
+    def recv(self, size: int) -> bytes:
+        self._wait()
+        return bytes(self._sock.recv(size))
+
+    def makefile(self, mode: str = 'rb', *args: Any, **kwargs: Any) -> io.BufferedReader:
+        """http.client reads the response through this: every read comes back to recv_into above."""
+        self._io_refs += 1
+        return io.BufferedReader(socket.SocketIO(self, 'rb'))  # type: ignore[arg-type]
+
+    def _decref_socketios(self) -> None:  # SocketIO.close calls it
+        self._io_refs -= 1
+        if self._closed and self._io_refs <= 0:
+            self._sock.close()
+
+    def setsockopt(self, *args: Any) -> None:
+        self._sock.setsockopt(*args)
+
+    def settimeout(self, seconds: float | None) -> None:
+        pass  # the deadline sets it
+
+    def fileno(self) -> int:
+        return int(self._sock.fileno())
+
+    def close(self) -> None:
+        """Closes the socket once the response reading it is closed too (as socket.socket does)."""
+        self._closed = True
+        if self._io_refs <= 0:
+            self._sock.close()
+
+
+class _DeadlineHTTP(http.client.HTTPConnection):
+    def __init__(self, *args: Any, deadline: float, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.deadline = deadline
+
+    def connect(self) -> None:
+        sock = CONNECT((self.host, self.port), self.deadline, getattr(self, 'source_address', None))
+        self.sock = _DeadlineSocket(sock, self.deadline)  # type: ignore[assignment]
+
+
+class _DeadlineHTTPS(http.client.HTTPSConnection):
+    def __init__(self, *args: Any, deadline: float, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.deadline = deadline
+
+    def connect(self) -> None:
+        """The TLS handshake runs on the raw socket, each step at most the time left; then the deadline wrapper."""
+        sock = CONNECT((self.host, self.port), self.deadline, getattr(self, 'source_address', None))
+        sock.settimeout(_left(self.deadline))
+        context = getattr(self, '_context', None) or ssl.create_default_context()
+        self.sock = _DeadlineSocket(context.wrap_socket(sock, server_hostname=self.host),  # type: ignore[assignment]
+                                    self.deadline)
+
+
+class _DeadlineHTTPHandler(urllib.request.HTTPHandler):
+    def __init__(self, deadline: float) -> None:
+        super().__init__()
+        self.deadline = deadline
+
+    def http_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(functools.partial(_DeadlineHTTP, deadline=self.deadline), req)  # type: ignore[arg-type]
+
+
+class _DeadlineHTTPSHandler(urllib.request.HTTPSHandler):
+    def __init__(self, deadline: float) -> None:
+        super().__init__()
+        self.deadline = deadline
+
+    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(functools.partial(_DeadlineHTTPS, deadline=self.deadline), req)  # type: ignore[arg-type]
+
+
+def _opener(deadline: float | None = None) -> urllib.request.OpenerDirector:
+    """The one opener: no proxy (env HTTP_PROXY ignored), no redirect, and with a deadline its own transport, which
+    holds every socket step (connect, send, status line, headers, body) inside it."""
+    transport: tuple[urllib.request.BaseHandler, ...] = ()
+    if deadline is not None:
+        transport = (_DeadlineHTTPHandler(deadline), _DeadlineHTTPSHandler(deadline))
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect(), *transport)
+
+
+def _exchange(request: urllib.request.Request, timeout: float, most: float = PROBE_SECONDS) -> tuple[int, bytes]:
+    """One total deadline (min(timeout, most)) covers connect, headers and every body read; body capped. `most` is
+    PROBE_SECONDS for every probe; only http_post's loopback-only caller raises it."""
+    deadline = CLOCK() + min(timeout, most)
     try:
-        with opener.open(request, timeout=min(timeout, PROBE_SECONDS)) as response:
+        with _opener(deadline).open(request, timeout=_left(deadline)) as response:
             return int(response.status), response.read(BODY_MOST)
     except urllib.error.HTTPError as error:
         with contextlib.closing(error):
@@ -124,6 +266,30 @@ def http_get(url: str, key: str | None, timeout: float) -> tuple[int, bytes]:
                 return int(error.code), b''
     except http.client.HTTPException as error:
         raise OSError(f'not an HTTP answer: {error!r}') from None
+
+
+def _auth(key: str | None) -> dict[str, str]:
+    return {'Authorization': f'Bearer {key}'} if key else {}
+
+
+def http_get(url: str, key: str | None, timeout: float) -> tuple[int, bytes]:
+    """(status, body) of a GET; OSError when nothing answers (refused, timeout, not HTTP)."""
+    return _exchange(urllib.request.Request(url, headers=_auth(key), method='GET'), timeout)
+
+
+def http_post(url: str, key: str | None, body: bytes, timeout: float,
+              most: float = PROBE_SECONDS) -> tuple[int, bytes]:
+    """(status, body) of a JSON POST; OSError as http_get. Clamped to PROBE_SECONDS; `most` above that (a chat
+    generation, j299 T10 smokeSeconds) only for a loopback URL, else ValueError."""
+    if most != PROBE_SECONDS:
+        from sessions_pi_local import is_loopback  # lazy: that module imports nothing from here at load
+        if not is_loopback(url):
+            raise ValueError('a longer deadline is for a loopback server only')
+    headers = {**_auth(key), 'Content-Type': 'application/json'}
+    return _exchange(urllib.request.Request(url, data=body, headers=headers, method='POST'), timeout, most)
+
+
+HTTP_POST = http_post  # seam: tests refuse it (conftest); sessions_pi_server.HTTP_GET is the GET one
 
 
 def command_argv(pid: int) -> list[str] | None:

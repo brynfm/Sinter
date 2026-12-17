@@ -100,6 +100,24 @@ def test_a_read_only_connection_cannot_write(tmp_path):
             reader.execute("INSERT INTO settings (key, value) VALUES ('a', '1')")
 
 
+def test_a_read_only_connection_to_a_share_uses_the_empty_authority_uri(monkeypatch):
+    """j570: `file://server/...` names server as the authority, which SQLite refuses; resolve() stubbed: no network."""
+    opened = []
+
+    class Refused(Exception):
+        pass
+
+    def connect(target, **_):
+        opened.append(target)
+        raise Refused
+
+    monkeypatch.setattr(store.sqlite3, 'connect', connect)
+    monkeypatch.setattr(store.Path, 'resolve', lambda self, strict=False: self)
+    with pytest.raises(Refused):
+        store.connect(store.Path('//server/share/work/sessions.db'), read_only=True)
+    assert opened == ['file:////server/share/work/sessions.db?mode=ro']
+
+
 def test_backups_keep_the_newest_seven(tmp_path):
     conn = made(tmp_path)
     folder = db(tmp_path).parent

@@ -1,4 +1,4 @@
-"""Read the local schema-20, 21 or 22 queue. Never combine it with published board rows.
+"""Read the local schema-20, 21, 22 or 23 queue. Never combine it with published board rows.
 
 The caller must keep an independently approved binding outside the checkout.
 Neither schema has authenticated project identity. A cwd is only a consistency
@@ -159,7 +159,7 @@ def _select(db, root, version):
     return sorted(needed + kept, key=lambda row: row[0])
 
 
-SCHEMAS = (20, 21, 22)  # store versions read; board_schema_test.py holds it to the skill's
+SCHEMAS = (20, 21, 22, 23)  # store versions read; board_schema_test.py holds it to the skill's
 
 
 def _schema(db):
@@ -168,6 +168,8 @@ def _schema(db):
     tables = {name: kind for schema, name, kind, *_ in db.execute("PRAGMA table_list") if schema == "main"}
     if version == 20:
         _require(not any(name.lower() in _QUEUE for name in tables))
+    if version >= 23:  # sessions_msg_store.MSG_DDL: read for a count only
+        _require(tables.get("messages") == "table")
     for table in _TABLES.union(_QUEUE if version >= 21 else ()):
         _require(tables.get(table) == "table")
         columns = db.execute(f"PRAGMA table_xinfo({table})").fetchall()
@@ -240,6 +242,11 @@ def _project(db, root, pin, links, titles, version):
     data = projection.project(board, links=links)
     for row in data["sessions"]:
         row["source"] = "Recorded session"  # neither schema guarantees a harness
+    if version >= 23:
+        # Uncollected messages in the project: a count, never a body, sender or label (S2 D6).
+        unread, = db.execute("SELECT COUNT(*) FROM messages WHERE collected_at IS NULL").fetchone()
+        _require(type(unread) is int and unread >= 0)
+        data["messagesUnread"] = unread
     return data
 
 

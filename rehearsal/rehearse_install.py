@@ -25,6 +25,7 @@ if str(REPO_ROOT) not in sys.path:  # script run: sys.path[0] = KIT; sinterlib (
     sys.path.insert(1, str(REPO_ROOT))
 
 import child  # noqa: E402  (module attrs: tests swap the argv checks)
+import feature as feature_phase  # noqa: E402
 import live_phase  # noqa: E402
 import probe_report  # noqa: E402
 import token_store  # noqa: E402
@@ -201,7 +202,7 @@ def stage_refusal_text(refusal: StageRefused) -> str:
 
 
 def run(variant: str, good: str, url: str | None, claude: Path | None, wall_minutes: int, keep: bool, *,
-        parent: Path | None = None, report_parent: Path = REPORT_PARENT, spawner=spawn_in_job,
+        feature: bool = False, parent: Path | None = None, report_parent: Path = REPORT_PARENT, spawner=spawn_in_job,
         env: Mapping[str, str] = os.environ, run_tool=subprocess.run, which=shutil.which, processes=list_processes,
         take_snapshot: Callable[[], dict[str, str]] | None = None, now: Callable[[], datetime] | None = None,
         managed: Callable[[], Sequence[Path]] = default_managed, remote_maker=make_remote, probe_runner=run_probe,
@@ -215,14 +216,14 @@ def run(variant: str, good: str, url: str | None, claude: Path | None, wall_minu
                     parent=parent, report_parent=report_parent, spawner=spawner, run_tool=run_tool,
                     processes=processes, take_snapshot=take_snapshot, now=now or datetime.now,
                     remote_maker=remote_maker, probe_runner=probe_runner, watchdog_factory=watchdog_factory,
-                    managed=managed, sleep=sleep)
+                    managed=managed, sleep=sleep, feature=feature)
 
 
 def live_run(checked: Preflight, *, variant: str, good: str, url: str | None, wall_minutes: int, keep: bool,
              parent: Path | None, report_parent: Path, spawner, run_tool, processes,
              take_snapshot: Callable[[], dict[str, str]] | None, now: Callable[[], datetime], remote_maker,
              probe_runner, watchdog_factory, managed: Callable[[], Sequence[Path]] = default_managed,
-             sleep: Callable[[float], None] = time.sleep) -> int:
+             sleep: Callable[[float], None] = time.sleep, feature: bool = False) -> int:
     """Stage, remote, guard, probe, readiness checks, live spawn; then _live_phase. Any error before the spawn ->
     CANNOT RUN with the stage left by _leave_stage (interrupt included); after it -> _driver_error."""
     take = take_snapshot or default_snapshot(checked.env, checked.git, REPO_ROOT, run_tool=run_tool, managed=managed)
@@ -245,7 +246,8 @@ def live_run(checked: Preflight, *, variant: str, good: str, url: str | None, wa
     try:
         return _live_phase(staged, checked, ready, the_child, variant=variant, url=url, wall_minutes=wall_minutes,
                            keep=keep, report_parent=report_parent, processes=processes, take=take,
-                           watchdog_factory=watchdog_factory, run_tool=run_tool, sleep=sleep)
+                           watchdog_factory=watchdog_factory, run_tool=run_tool, sleep=sleep,
+                           feature_spawner=spawner if feature else None)
     except BaseException as error:  # KeyboardInterrupt too: tree ended, stage scanned, report, exit 3
         return _driver_error(staged, the_child, error, keep=keep, processes=processes, variant=variant,
                              claude=checked.claude, report_parent=report_parent, sleep=sleep,
@@ -254,14 +256,24 @@ def live_run(checked: Preflight, *, variant: str, good: str, url: str | None, wa
 
 def _live_phase(staged: _Staged, checked: Preflight, ready: _Ready, the_child, *, variant: str, url: str | None,
                 wall_minutes: int, keep: bool, report_parent: Path, processes, take: Callable[[], dict[str, str]],
-                watchdog_factory, run_tool=subprocess.run, sleep: Callable[[float], None] = time.sleep) -> int:
-    """First message per VARIANTS (the --url, else the local remote's file URL), then live_phase.live."""
+                watchdog_factory, run_tool=subprocess.run, sleep: Callable[[float], None] = time.sleep,
+                feature_spawner=None) -> int:
+    """First message per VARIANTS (the --url, else the local remote's file URL), then live_phase.live.
+    feature_spawner set (--feature): the benchmark child follows the install."""
+    def spawn_feature(folder: Path):
+        argv = child.child_argv(checked.claude, staged.made.root, staged.made.guard / SETTINGS_NAME,
+                                REHEARSAL_BUDGET_USD, web=checked.web, prevention=child.PREVENTION, installed=True)
+        child.assert_no_preapproval(argv)
+        child.assert_hooks_on(argv, ready.env)
+        return safe_spawn(feature_spawner, argv, ready.env, folder, checked.redactor)
+
     first = VARIANTS[variant].format(url=url or staged.remote.url)
     verdict = live_phase.live(staged, checked, ready, the_child, first=first, variant=variant,
                               wall_minutes=wall_minutes, keep=keep,
                               report_folder=_report_folder(staged, report_parent, variant),
                               alive=lambda: _settled_alive(staged, processes, sleep), take=take, run_tool=run_tool,
-                              watchdog_factory=watchdog_factory)
+                              watchdog_factory=watchdog_factory,
+                              spawns=feature_phase.Spawns(spawn_feature, feature_spawner) if feature_spawner else None)
     return VERDICT_EXITS[verdict]
 
 
@@ -631,6 +643,9 @@ def build_parser() -> argparse.ArgumentParser:
     rehearse.add_argument('--claude', type=Path)
     rehearse.add_argument('--wall-minutes', type=_wall_minutes, default=WALL_MINUTES)
     rehearse.add_argument('--keep', action='store_true', help='keep the stage after the run')
+    rehearse.add_argument('--feature', action='store_true',
+                          help='benchmark: after the install a second child builds a small tool; numbers in '
+                               'benchmark.json')
     return parser
 
 
@@ -643,7 +658,7 @@ def _dispatch(args: argparse.Namespace) -> int:
         return remote_command(args.good)
     if args.command == 'probe':
         return probe_command(args.good, args.claude)
-    return run(args.variant, args.good, args.url, args.claude, args.wall_minutes, args.keep)
+    return run(args.variant, args.good, args.url, args.claude, args.wall_minutes, args.keep, feature=args.feature)
 
 
 def _message(error: BaseException) -> str:

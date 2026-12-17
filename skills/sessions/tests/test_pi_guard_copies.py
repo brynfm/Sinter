@@ -1,11 +1,7 @@
-"""j363 spec D1 + D3: the Pi extension's guard copies match the mod sources byte for byte, and envforge.ts's one list
-of identity names holds the names sessions_pi_caller.py reads (a variable missing there could be forged unseen)."""
-import re
-
+"""j363 spec D1: the Pi extension's guard copies match the mod sources byte for byte."""
 import pytest
 
 import pi_guard_copies as copies
-import sessions_pi_caller as caller
 import sessions_pi_session_install as install
 
 
@@ -16,8 +12,8 @@ def test_the_copies_are_the_mod_sources_byte_for_byte():
 def test_the_copy_list_is_command_ts_crash_ts_and_their_imports():
     """crash.ts joins as a second root (j363 D2: the Pi side counts check failures as the guard does)."""
     assert copies.ROOTS == ('command.ts', 'crash.ts')
-    assert copies.copy_list() == ['ansic.ts', 'brackets.ts', 'claudefiles.ts', 'command.ts', 'crash.ts', 'dbwrite.ts', 'drivesearch.ts',
-                                  'envforge.ts', 'folders.ts', 'requests.ts', 'rules.ts', 'sessionsmode.ts', 'shell.ts']
+    assert copies.copy_list() == ['ansic.ts', 'brackets.ts', 'claudefiles.ts', 'command.ts', 'crash.ts', 'drivesearch.ts',
+                                  'folders.ts', 'heredocs.ts', 'rules.ts', 'shell.ts']
 
 
 def test_pi_install_ships_exactly_the_copy_list():
@@ -37,16 +33,3 @@ def test_an_import_from_outside_is_refused(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="a.ts imports claude-code"):
         copies.copy_list()
 
-
-def _identity_names() -> list[str]:
-    text = (copies.SOURCE / 'envforge.ts').read_text(encoding='utf-8')
-    block = re.search(r'export const IDENTITY_NAMES = \[(.*?)\]', text, re.DOTALL)
-    assert block, 'envforge.ts exports IDENTITY_NAMES = [...]'
-    return re.findall(r"'([A-Z_]+)'", block.group(1))
-
-
-def test_envforge_lists_every_name_the_pi_caller_reads():
-    names = _identity_names()
-    for name in (caller.PI_AGENT_ENV, caller.PI_SESSION_ENV, caller.PI_SESSION_FILE_ENV, caller.PI_MARK_ENV,
-                 *caller.CLAUDE_ENV_MARKERS):
-        assert name in names

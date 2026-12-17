@@ -4,6 +4,7 @@ console proof, the project's db path. Walks are fixture Proc lists and the conso
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -25,8 +26,22 @@ CODE = re.escape(identity.OWNER_PROMPT).replace(re.escape('{code}'), '([A-Za-z]{
     re.escape('{action}'), re.escape(ACTION))
 
 
-def proc(pid, parent, name, created, command=''):
-    return identity.Proc(pid=pid, parent=parent, name=name, created=created, command=command)
+WINDOWS = sys.platform == 'win32'
+
+
+def proc(pid, parent, name, created, command='', arguments=None):
+    """A walk row. A node row's argv, unless given, as its platform's reader gives it (j670 Part B): POSIX `node` ->
+    the shell's split of `command` (/proc cmdline); `node.exe` -> CommandLineToArgvW on win32, else none (unproven)."""
+    if arguments is None and command and name == 'node':
+        arguments = tuple(shlex.split(command))
+    elif arguments is None and command and name == 'node.exe' and WINDOWS:
+        arguments = identity._windows_arguments(command)
+    return identity.Proc(pid=pid, parent=parent, name=name, created=created, command=command, arguments=arguments)
+
+
+def here(rows):
+    """(name, command) rows this platform can read: a `node.exe` command line only on win32 (CommandLineToArgvW)."""
+    return [row for row in rows if WINDOWS or row[0] != 'node.exe']
 
 
 def chain(*names, top=None):
@@ -109,6 +124,8 @@ MARKER_ROWS = (  # (exe name, command); a command only on node rows: the walk re
     ('codex.exe', ''), ('codex', ''), ('/opt/homebrew/bin/codex', ''),
     ('node.exe', r'"C:\nodejs\node.exe" C:\Users\u\AppData\Roaming\npm\node_modules\@openai\codex\bin\codex.js'),
     ('node', 'node /usr/lib/node_modules/@openai/codex/bin/codex.js exec'),
+    ('node.exe', r'"C:\nodejs\node.exe" C:\Users\u\AppData\Roaming\npm\node_modules\@anthropic-ai\claude-code\cli.js'),
+    ('node', 'node /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js'),  # j568: never pi, codex or agy
     ('agy.exe', ''), ('agy', ''), ('Antigravity.exe', ''),
     ('claude.exe', ''), ('python.exe', ''), ('bash.exe', ''), ('git.exe', ''), ('node.exe', 'node server.js'),
     ('Code.exe', ''), ('ChatGPT.exe', ''), ('node_repl.exe', ''),
@@ -117,7 +134,7 @@ MARKER_ROWS = (  # (exe name, command); a command only on node rows: the walk re
 
 def test_markers_match_sessions_strays_on_same_rows():
     seen = set()
-    for name, command in MARKER_ROWS:
+    for name, command in here(MARKER_ROWS):
         found = identity.marker(proc(20, 21, name, 5, command))
         row = strays.Process(pid=20, parent=21, name=name, age=1.0, handles=None, command=command)
         child = strays.Process(pid=19, parent=20, name='python.exe', age=1.0, handles=None, command='')
@@ -130,9 +147,9 @@ def test_markers_match_sessions_strays_on_same_rows():
 
 def test_a_command_naming_the_codex_package_is_no_codex():
     """Only node's script argument counts: a shell, npm or linter naming the package is no Codex."""
-    for name, command in (('bash', 'bash -c "npm install -g @openai/codex"'),
-                          ('node.exe', 'node.exe eslint node_modules/@openai/codex/bin/codex.js'),
-                          ('node', 'node /usr/lib/node_modules/npm/bin/npm-cli.js install -g @openai/codex')):
+    for name, command in here((('bash', 'bash -c "npm install -g @openai/codex"'),
+                               ('node.exe', 'node.exe eslint node_modules/@openai/codex/bin/codex.js'),
+                               ('node', 'node /usr/lib/node_modules/npm/bin/npm-cli.js install -g @openai/codex'))):
         row = strays.Process(pid=20, parent=21, name=name, age=1.0, handles=None, command=command)
         assert identity.marker(proc(20, 21, name, 5, command)) is None, command
         assert not strays.is_codex(row), command
@@ -142,6 +159,149 @@ def test_codex_helper_exes_mark_codex():
     # this machine, 2026-12-14 (task 2 report): the Codex app runs codex-code-mode-host.exe and the sandbox service
     for name in ('codex-code-mode-host.exe', 'codex-windows-sandbox-service.exe', 'Codex.EXE'):
         assert identity.marker(proc(20, 21, name, 5)) == 'codex', name
+
+
+NODE_CLAUDE_WIN = (r'"C:\Program Files\nodejs\node.exe" C:\Users\u\AppData\Roaming\npm\node_modules'
+                   r'\@anthropic-ai\claude-code\cli.js --resume')
+NODE_CLAUDE_LINUX = 'node /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js'
+
+
+def test_node_running_claude_code_cli_marks_claude():
+    """j568 (j508 F-M8): an npm install runs Claude Code as node + the package's cli.js: node's script argument only."""
+    assert identity.marker(proc(20, 21, 'node', 5, NODE_CLAUDE_LINUX)) == 'claude'
+    for command in ('node --max-old-space-size=8192 /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js',
+                    'node -- /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js',
+                    # j665: a value option's value is skipped, the script after it read
+                    'node --report-dir /tmp/r --disable-warning X /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js'):
+        assert identity.marker(proc(20, 21, 'node', 5, command)) == 'claude', command
+
+
+def test_node_claude_and_pi_nearest_wins_both_ways(conn, tmp_path):
+    """j568 review M2: node-Claude below Pi -> Claude's env proof (as claude.exe below Pi); Pi below it -> worker."""
+    session(conn, 7, SID_A)
+    env = env_of(tmp_path, CLAUDE_CODE_SESSION_ID=SID_A)
+    below_pi = [*chain('python.exe'), proc(11, 12, 'node', CLAUDE_START + 999, NODE_CLAUDE_LINUX),
+                proc(12, 13, 'pi.exe', CLAUDE_START)]
+    found = identity.resolve(env, tmp_path, below_pi, conn)
+    assert (found.harness, found.how, found.session_rows) == ('claude', 'env', (7,))
+    pi_below = [*chain('python.exe', 'pi.exe'), proc(12, 13, 'node', CLAUDE_START, NODE_CLAUDE_LINUX)]
+    found = identity.resolve(env, tmp_path, pi_below, conn)
+    assert (found.harness, found.how, found.session_rows) == ('pi', 'worker', ())
+
+
+def test_a_command_naming_the_claude_code_package_is_no_claude():
+    """A linter, npm or another script of the package naming it is no Claude: never a looser caller marker. A script
+    read and of no harness -> None (skipped); no script proven -> UNPROVEN (j670: the walk proves nothing)."""
+    for name, command in here((('node.exe', 'node.exe eslint node_modules/@anthropic-ai/claude-code/cli.js'),
+                               ('node', 'node /usr/lib/node_modules/npm/bin/npm-cli.js install -g @anthropic-ai/claude-code'),
+                               ('node', 'node /x/@anthropic-ai/claude-code/vendor/other.js'),
+                               ('node', 'node /x/@anthropic-ai/claude-code-fork/cli.js'),
+                               ('node', 'node /x/not@anthropic-ai/claude-code/cli.js'),
+                               # j665: a value option's value is no script
+                               ('node', 'node --report-dir /x/@anthropic-ai/claude-code/cli.js /x/app.js'),
+                               ('bash', 'bash /x/@anthropic-ai/claude-code/cli.js'))):
+        assert identity.marker(proc(20, 21, name, 5, command)) is None, command
+    for command in ('node -e "require(\'/x/@anthropic-ai/claude-code/cli.js\')"',
+                    # j665: an unknown bare option or a `-pe` cluster reads no script
+                    'node --watch-path /x/@anthropic-ai/claude-code/cli.js /x/app.js',
+                    'node -pe /x/@anthropic-ai/claude-code/cli.js',
+                    # j665 review C1, C2, I1: a mode option, or an unknown bare option, reads no script
+                    'node --config-file evil.js /x/@anthropic-ai/claude-code/cli.js',
+                    'node --run evil /x/@anthropic-ai/claude-code/cli.js',
+                    'node --snapshot-blob s.blob /x/@anthropic-ai/claude-code/cli.js',
+                    'node --build-snapshot-config c.json /x/@anthropic-ai/claude-code/cli.js',
+                    'node --snapshot-blob=s.blob /x/@anthropic-ai/claude-code/cli.js',
+                    'node --test-isolation /x/@anthropic-ai/claude-code/cli.js evil.js',
+                    'node -c /x/@anthropic-ai/claude-code/cli.js',
+                    # j665 re-review C1, I1: `=` form only for a known value option; node reads `_` as `-`
+                    'node --snapshot_blob=s.blob /x/@anthropic-ai/claude-code/cli.js',
+                    'node --future-mode=evil.js /x/@anthropic-ai/claude-code/cli.js',
+                    # j670: stdin or the REPL is no script
+                    'node - /x/@anthropic-ai/claude-code/cli.js', 'node -- -', 'node',
+                    # j670 T1 I1: node reads stdin for an empty script argument too
+                    "node '' /x/@anthropic-ai/claude-code/cli.js", "node -- ''"):
+        assert identity.marker(proc(20, 21, 'node', 5, command)) == identity.UNPROVEN, command
+
+
+# j670 Part A: options that load code before the script, set NODE_OPTIONS, load OpenSSL providers, start the
+# debugger, or change which files load: the script after them is unproven, bare and `=` forms alike
+CODE_LOADING_OPTIONS = (
+    '-r ./x.js', '-r=./x.js', '--require ./x.js', '--require=./x.js', '--import ./x.mjs', '--import=./x.mjs',
+    '--loader ./l.mjs', '--loader=./l.mjs', '--experimental-loader ./l.mjs', '--experimental-loader=./l.mjs',
+    '--env-file .env', '--env-file=.env', '--env-file-if-exists .env', '--env-file-if-exists=.env',
+    '--openssl-config o.cnf', '--openssl-config=o.cnf',
+    '--inspect', '--inspect=9229', '--inspect-brk', '--inspect-brk=9229', '--inspect-wait', '--inspect-wait=9229',
+    '--inspect-port 9229', '--inspect-port=9229', '--debug-port 9229', '--debug-port=9229',
+    '--inspect-publish-uid http', '--inspect-publish-uid=http',
+    '-C dev', '-C=dev', '--conditions dev', '--conditions=dev', '--preserve-symlinks', '--preserve-symlinks-main')
+
+
+@pytest.mark.parametrize('option', CODE_LOADING_OPTIONS)
+def test_code_loading_option_before_the_script_proves_no_harness(option):
+    for script in ('/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js',
+                   '/usr/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js'):
+        assert identity.marker(proc(20, 21, 'node', 5, f'node {option} {script}')) == identity.UNPROVEN
+
+
+PI_INSPECTED = (('node.exe', r'"C:\Program Files\nodejs\node.exe" --inspect C:\Users\u\AppData\Roaming\npm'
+                              r'\node_modules\@earendil-works\pi-coding-agent\dist\bundle\cli.js'),
+                ('node', 'node --inspect /usr/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js'))
+
+
+@pytest.mark.parametrize('name, command', PI_INSPECTED)
+def test_unproven_node_row_never_hands_the_caller_to_claude_above(conn, tmp_path, name, command):
+    """j670 D1 C1: Pi's node row run with --inspect sits under claude.exe with Claude's env inherited: the walk proves
+    no harness, so no Claude session either (before: the unproven row was skipped and Claude above proved it)."""
+    session(conn, 7, SID_A)
+    walk = [*chain('python.exe', 'bash.exe'), proc(12, 13, name, CLAUDE_START + 998, command),
+            proc(13, 14, 'bash.exe', CLAUDE_START + 997), proc(14, 15, 'claude.exe', CLAUDE_START)]
+    assert identity.nearest_harness(walk) is None
+    found = identity.resolve(env_of(tmp_path, CLAUDE_CODE_SESSION_ID=SID_A), tmp_path, walk, conn)
+    assert found == identity.Caller(harness=None, how='anonymous', session_rows=(), walk_readable=True)
+
+
+def test_empty_script_argument_never_hands_the_caller_to_claude_above():
+    """j670 T1 I1: node runs stdin for an empty script argument (`node '' <Pi cli.js>`): unproven, not skipped."""
+    pi_cli = '/usr/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js'
+    walk = [*chain('python.exe'), proc(11, 12, 'node', CLAUDE_START + 999, f"node '' {pi_cli}", ('node', '', pi_cli)),
+            proc(12, 13, 'claude.exe', CLAUDE_START)]
+    assert identity.nearest_harness(walk) is None
+
+
+def test_node_app_under_claude_is_claudes_caller(conn, tmp_path):
+    """A node row whose script is read and is no harness's is skipped: Claude above proves the session."""
+    session(conn, 7, SID_A)
+    walk = [*chain('python.exe'), proc(11, 12, 'node', CLAUDE_START + 999, 'node app.js'),
+            proc(12, 13, 'claude.exe', CLAUDE_START)]
+    found = identity.resolve(env_of(tmp_path, CLAUDE_CODE_SESSION_ID=SID_A), tmp_path, walk, conn)
+    assert (found.harness, found.how, found.session_rows) == ('claude', 'env', (7,))
+
+
+@pytest.mark.parametrize('pi_mark', [{'PI_CODING_AGENT': ''}, {'AI_AGENT': 'pi'}])
+def test_claude_nearest_under_pi_env_marks_proves_nothing(conn, tmp_path, pi_mark):
+    """j670 belt: Pi's env marks with claude.exe nearest: Claude's env proof is not read."""
+    session(conn, 7, SID_A)
+    found = identity.resolve(env_of(tmp_path, CLAUDE_CODE_SESSION_ID=SID_A, **pi_mark), tmp_path,
+                             chain('python.exe', 'claude.exe'), conn)
+    assert found == identity.Caller(harness=None, how='anonymous', session_rows=(), walk_readable=True)
+
+
+def test_node_claude_session_proves_itself_by_its_env(conn, tmp_path):
+    """Same proof as claude.exe: the marker only lets the env test run; the session id must be a sessions row."""
+    session(conn, 7, SID_A)
+    walk = [*chain('python.exe', 'bash.exe'), proc(12, 13, 'node', CLAUDE_START, NODE_CLAUDE_LINUX)]
+    found = identity.resolve(env_of(tmp_path, CLAUDE_CODE_SESSION_ID=SID_A), tmp_path, walk, conn)
+    assert (found.harness, found.how, found.session_rows) == ('claude', 'env', (7,))
+    unknown = identity.resolve(env_of(tmp_path, CLAUDE_CODE_SESSION_ID=SID_C), tmp_path, walk, conn)
+    assert (unknown.harness, unknown.how, unknown.session_rows) == ('claude', 'anonymous', ())
+
+
+def test_owner_at_console_refused_under_node_claude_by_the_walk_alone():
+    """No harness env marks at all: the node row alone refuses the owner's proof, before any prompt."""
+    walk = [*chain('python.exe', 'pwsh.exe'), proc(12, 13, 'node', CLAUDE_START, NODE_CLAUDE_LINUX)]
+    console = FakeConsole(lambda code: code)
+    assert identity.owner_at_console({'PATH': '/usr/bin'}, walk, console, ACTION) is False
+    assert console.asked == []
 
 
 # -- the walk --------------------------------------------------------------------------------------------------------
@@ -197,12 +357,63 @@ def test_windows_parent_gone_from_snapshot_ends_walk(monkeypatch):
     assert identity.nearest_harness(identity.walk_from(10, identity._windows_hop())) == 'codex'
 
 
+NPM_CLAUDE_CLI = r'C:\Users\u\AppData\Roaming\npm\node_modules\@anthropic-ai\claude-code\cli.js'
+NODE_EXE = r'"C:\Program Files\nodejs\node.exe"'
+WINDOWS_ARGV_CASES = (
+    # npm shim (`node "<npm>\...\cli.js" %*`): two spaces, both quoted -> its own argv
+    (f'{NODE_EXE}  "{NPM_CLAUDE_CLI}" --resume', 'claude'), (NODE_CLAUDE_WIN, 'claude'),
+    (NODE_EXE + r' "C:\Program Files\npm\node_modules\@anthropic-ai\claude-code\cli.js"', 'claude'),  # script with spaces
+    # unquoted exe path with a space: argv[1] is `Files\nodejs\node.exe`, a cwd-relative script (D1 I3)
+    (r'C:\Program Files\nodejs\node.exe ' + NPM_CLAUDE_CLI, None),
+    # quote shapes UCRT, node's wmain and shell32 split differently: unproven
+    (NODE_EXE + r' --title "x\" ' + NPM_CLAUDE_CLI, identity.UNPROVEN),
+    (f'{NODE_EXE} --title "" {NPM_CLAUDE_CLI}', identity.UNPROVEN),
+    (f'{NODE_EXE} --title "x {NPM_CLAUDE_CLI}', identity.UNPROVEN),
+    (NODE_EXE + r' --title "a\"b" ' + NPM_CLAUDE_CLI, identity.UNPROVEN),  # `\"` before the script (T1 I2)
+    ('', identity.UNPROVEN), ('   ', identity.UNPROVEN),
+    # T1 I2: the script's own arguments after it are not node's to split: quotes there keep the role
+    (f'{NODE_EXE}  "{NPM_CLAUDE_CLI}" -p "say \\"hi\\""', 'claude'),
+    (f'{NODE_EXE}  "{NPM_CLAUDE_CLI}" --append-system-prompt ""', 'claude'),
+    (f'{NODE_EXE}  "{NPM_CLAUDE_CLI}" -p "open', 'claude'),
+    # T1 C1: argv[0] shell32 and UCRT split differently (a quote inside it, text after its closing quote, a control
+    # character): node runs another script than shell32 shows
+    (r'C:\a"b c"\node.exe evil.js ' + NPM_CLAUDE_CLI, identity.UNPROVEN),
+    (r'"C:\nodejs\node"' + NPM_CLAUDE_CLI + ' evil.js', identity.UNPROVEN),
+    ('node\n' + NPM_CLAUDE_CLI, identity.UNPROVEN), ('node\t' + NPM_CLAUDE_CLI, 'claude'),
+    # R1 I1: control chars after the script are the script's own arguments; before it, unproven
+    (f'{NODE_EXE}  "{NPM_CLAUDE_CLI}" -p "line1\nline2"', 'claude'),
+    (f'{NODE_EXE} --title a\rb "{NPM_CLAUDE_CLI}"', identity.UNPROVEN))
+
+
+@pytest.mark.skipif(not WINDOWS, reason='CommandLineToArgvW: Windows')
+@pytest.mark.parametrize('command, expected', WINDOWS_ARGV_CASES)
+def test_windows_node_argv_comes_from_command_line_to_argv(monkeypatch, command, expected):
+    """j670 Part B (D1 I3): the walk parses a node row's command line with shell32; argv[0] from the parse."""
+    monkeypatch.setattr(identity, '_windows_table', lambda: {10: (11, 'python.exe'), 11: (12, 'node.exe'),
+                                                             12: (0, 'explorer.exe')})
+    monkeypatch.setattr(identity, '_windows_process', lambda pid, need_command: (1000 - pid, command * need_command))
+    walk = identity.walk_from(10, identity._windows_hop())
+    assert walk[0].arguments is None and walk[2].arguments is None
+    assert identity.marker(walk[1]) == expected
+
+
+@pytest.mark.skipif(not WINDOWS, reason='CommandLineToArgvW: Windows')
+def test_windows_argv_parse_keeps_quoted_spaces_and_guards_empty_text():
+    shim = f'{NODE_EXE}  "{NPM_CLAUDE_CLI}" --resume'
+    assert identity._windows_arguments(shim) == (r'C:\Program Files\nodejs\node.exe', NPM_CLAUDE_CLI, '--resume')
+    assert identity._windows_arguments('') is None  # the call would answer with this process's own path
+
+
+def _write_stat(root, pid, ppid, comm, start):
+    fields = ['S', str(ppid), *['0'] * 17, str(start)]  # stat fields 3..22: state, ppid, ..., starttime
+    (root / str(pid) / 'stat').write_text(f'{pid} ({comm}) ' + ' '.join(fields), encoding='utf-8')
+
+
 def _proc_files(root, rows, ns_pids=(10,)):
     """Fake /proc under `root`: rows pid -> (ppid, comm, starttime); self/status NSpid = `ns_pids` (one per level)."""
     for pid, (ppid, comm, start) in rows.items():
         (root / str(pid)).mkdir(parents=True)
-        fields = ['S', str(ppid), *['0'] * 17, str(start)]  # stat fields 3..22: state, ppid, ..., starttime
-        (root / str(pid) / 'stat').write_text(f'{pid} ({comm}) ' + ' '.join(fields), encoding='utf-8')
+        _write_stat(root, pid, ppid, comm, start)
     (root / 'self').mkdir(exist_ok=True)
     (root / 'self' / 'status').write_text('Name:\tpython3\nNSpid:\t' + '\t'.join(map(str, ns_pids)) + '\n',
                                           encoding='utf-8')
@@ -225,6 +436,78 @@ def test_linux_walk_ending_at_nested_namespace_root_is_unreadable(tmp_path, monk
         identity._linux_walk(10)
     (tmp_path / 'self' / 'status').write_text('NSpid:\t10\n', encoding='utf-8')  # the root namespace: init ends it
     assert [row.pid for row in identity._linux_walk(10)] == [10, 11, 1]
+
+
+LINUX_CLI = '/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js'
+LINUX_ARGV_CASES = (
+    (f'node\0{LINUX_CLI}\0', 'node', 'claude'),
+    # --title's empty value is an argument: evil.js is the script (a join and re-split read cli.js)
+    (f'node\0--title\0\0evil.js\0{LINUX_CLI}\0', 'node', None),
+    # process.title rewrote argv: one part holding spaces is no script (D1 I1); nor its zero fill ('' = stdin)
+    (f'aaaaaaaaaa/node {LINUX_CLI}\0', 'aaaaaaaaaa/node', identity.UNPROVEN),
+    (f'aaaaaaaaaa/node {LINUX_CLI}\0\0\0', 'aaaaaaaaaa/node', identity.UNPROVEN),  # '' as script: stdin (T1 I1)
+    ('', 'node', identity.UNPROVEN))
+
+
+@pytest.mark.parametrize('cmdline, comm, expected', LINUX_ARGV_CASES)
+def test_linux_node_argv_is_the_exact_nul_split(tmp_path, monkeypatch, cmdline, comm, expected):
+    """j670 Part B (D1 I1, M1): /proc cmdline split at NUL only, exactly one trailing '' dropped."""
+    _proc_files(tmp_path, {20: (1, comm, 500)})
+    (tmp_path / '20' / 'cmdline').write_bytes(cmdline.encode())
+    monkeypatch.setattr(identity, 'PROC_ROOT', tmp_path)
+    assert identity.marker(identity._linux_hop(20)) == expected
+
+
+def test_linux_pid_reused_while_read_is_unreadable(tmp_path, monkeypatch):
+    """D1 M1: stat's start re-read after cmdline; another process at the pid meanwhile -> unreadable."""
+    _proc_files(tmp_path, {20: (1, 'node', 500)})
+    (tmp_path / '20' / 'cmdline').write_bytes(f'node\0{LINUX_CLI}\0'.encode())
+    monkeypatch.setattr(identity, 'PROC_ROOT', tmp_path)
+    read = identity._linux_arguments
+
+    def reused(folder):
+        found = read(folder)
+        _write_stat(tmp_path, 20, 1, 'node', 900)
+        return found
+    monkeypatch.setattr(identity, '_linux_arguments', reused)
+    with pytest.raises(identity.WalkUnreadable):
+        identity._linux_hop(20)
+
+
+NATIVE_CLAUDE = '/home/u/.local/share/claude/versions/2.1.348'  # ~/.local/bin/claude's target
+
+
+@pytest.mark.parametrize('exe, expected', [('/usr/bin/node', identity.UNPROVEN), ('/tmp/claude-x', identity.UNPROVEN),
+                                           ('/usr/local/bin/claude', 'claude'), (NATIVE_CLAUDE, 'claude'),
+                                           (NATIVE_CLAUDE + ' (deleted)', 'claude')])
+def test_linux_claude_by_comm_needs_the_kernels_exe(tmp_path, monkeypatch, exe, expected):
+    """j670 Part C (D1 C2): comm is process-set (`node --title claude evil.js`): 'claude' only from the exe path."""
+    _proc_files(tmp_path, {20: (1, 'claude', 500)})
+    (tmp_path / '20' / 'cmdline').write_bytes(b'node\0evil.js\0')
+    monkeypatch.setattr(identity, 'PROC_ROOT', tmp_path)
+    monkeypatch.setattr(identity, '_linux_exe', lambda folder: exe)
+    assert identity.marker(identity._linux_hop(20)) == expected
+
+
+def test_linux_titled_claude_under_real_claude_proves_nothing(tmp_path, monkeypatch):
+    _proc_files(tmp_path, {10: (11, 'python3', 500), 11: (12, 'claude', 400), 12: (1, 'claude', 300),
+                           1: (0, 'systemd', 100)})
+    exes = {'11': '/usr/bin/node', '12': NATIVE_CLAUDE}
+    monkeypatch.setattr(identity, 'PROC_ROOT', tmp_path)
+    monkeypatch.setattr(identity, '_linux_exe', lambda folder: exes[folder.name])
+    assert identity.nearest_harness(identity._linux_walk(10)) is None
+    exes['11'] = NATIVE_CLAUDE
+    assert identity.nearest_harness(identity._linux_walk(10)) == 'claude'
+
+
+def test_linux_claude_exe_unreadable_makes_walk_unreadable(tmp_path, monkeypatch):
+    def denied(folder):
+        raise PermissionError(13, 'denied')
+    _proc_files(tmp_path, {20: (1, 'claude', 500)})
+    monkeypatch.setattr(identity, 'PROC_ROOT', tmp_path)
+    monkeypatch.setattr(identity, '_linux_exe', denied)
+    with pytest.raises(identity.WalkUnreadable):
+        identity._linux_hop(20)
 
 
 def _ps_line(pid, parent, comm, epoch=1_797_242_400):
@@ -265,6 +548,35 @@ def test_macos_walk_shares_one_deadline(monkeypatch):
     assert [row.pid for row in identity._ps_walk(10)] == [10, 11, 12, 13, 1]
 
 
+MAC_WALK = [_ps_line(10, 11, '/usr/bin/python3'), _ps_line(11, 12, 'node'), _ps_line(12, 1, 'claude'),
+            _ps_line(1, 0, '/sbin/launchd')]
+
+
+def test_macos_node_row_is_unproven_and_claude_needs_its_exe_path(monkeypatch):
+    """j670: no exact argv reader on macOS (D1 I2): a node row is unproven; ps comm is argv0 (`exec -a claude`), so
+    'claude' needs libproc's exe path (Part C, injected here)."""
+    _ps(monkeypatch, MAC_WALK)
+    native = '/Users/u/.local/share/claude/versions/2.1.348'
+    walk = identity._ps_walk(10, exe_path={12: native}.__getitem__)
+    assert [identity.marker(row) for row in walk] == [None, identity.UNPROVEN, 'claude', None]
+    walk = identity._ps_walk(10, exe_path={12: '/bin/sh'}.__getitem__)
+    assert identity.marker(walk[2]) == identity.UNPROVEN
+
+
+def test_macos_claude_exe_path_or_node_args_unread_makes_walk_unreadable(monkeypatch):
+    def failed(pid):
+        raise OSError(3, 'no such process')
+    _ps(monkeypatch, MAC_WALK)
+    with pytest.raises(identity.WalkUnreadable):
+        identity._ps_walk(10, exe_path=failed)
+
+    def run(command, **kwargs):  # ps -A lists the walk; the node row's args read fails (D1 I4)
+        return subprocess.CompletedProcess(command, 0 if '-A' in command else 1, '\n'.join(MAC_WALK), '')
+    monkeypatch.setattr(identity.subprocess, 'run', run)
+    with pytest.raises(identity.WalkUnreadable):
+        identity._ps_walk(10, exe_path=lambda pid: '/Users/u/.local/bin/claude')
+
+
 # -- Claude identity: env and the /clear bridge (T10) ----------------------------------------------------------------
 
 def test_env_identity_from_conversation_and_former_ids(conn, tmp_path):
@@ -275,6 +587,42 @@ def test_env_identity_from_conversation_and_former_ids(conn, tmp_path):
     for sid, row in ((SID_A, 7), (SID_C, 8)):
         found = identity.resolve(env_of(tmp_path, CLAUDE_CODE_SESSION_ID=sid), tmp_path, walk, conn)
         assert found == identity.Caller(harness='claude', how='env', session_rows=(row,), walk_readable=True)
+
+
+def test_env_id_counts_only_bound_to_the_claude_process_above(conn, tmp_path, monkeypatch):
+    """j676 D1 C1: inside a real Claude, another session's conversation id (a db row) proves nothing: only the claude
+    row's own record id, or one its session held before /clear (former_ids); else the bridge by pid+start."""
+    monkeypatch.setattr(identity, 'BOUND_SESSION', identity.bound_session)
+    session(conn, 7, SID_A)
+    session(conn, 8, SID_B)
+    conn.execute('INSERT INTO former_ids (conversation_id, session, position) VALUES (?, 8, 0)', (SID_C,))
+    walk = chain('python.exe', 'claude.exe')  # claude.exe: pid 11, created CLAUDE_START + 999
+    claude_record(tmp_path, pid=11, start=CLAUDE_START + 999, sid=SID_B)
+    forged = identity.resolve(env_of(tmp_path, CLAUDE_CODE_SESSION_ID=SID_A), tmp_path, walk, conn)
+    assert forged == identity.Caller(harness='claude', how='anonymous', session_rows=(), walk_readable=True)
+    for sid in (SID_B, SID_C):
+        found = identity.resolve(env_of(tmp_path, CLAUDE_CODE_SESSION_ID=sid), tmp_path, walk, conn)
+        assert found == identity.Caller(harness='claude', how='env', session_rows=(8,), walk_readable=True)
+    claude_record(tmp_path, pid=11, start=CLAUDE_START + 999 + 5 * identity.FILETIME_PER_SECOND, sid=SID_B)
+    restarted = identity.resolve(env_of(tmp_path, CLAUDE_CODE_SESSION_ID=SID_B), tmp_path, walk, conn)
+    assert restarted.how == 'anonymous'  # a record whose start is not the row's: a reused pid
+    claude_record(tmp_path, pid=11, start=CLAUDE_START + 999, sid=SID_B)
+    join(conn, 7, pid=11, start=CLAUDE_START + 999)  # the bridge: this very process is row 7's member
+    bridged = identity.resolve(env_of(tmp_path, CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='11'), tmp_path, walk, conn)
+    assert bridged == identity.Caller(harness='claude', how='bridge', session_rows=(7,), walk_readable=True)
+
+
+def test_a_former_id_another_record_holds_now_proves_nothing(conn, tmp_path, monkeypatch):
+    """j676 T1 C1 b: a /clear link (former_ids) to an id a running session holds now is a planted link, never this
+    process's past."""
+    monkeypatch.setattr(identity, 'BOUND_SESSION', identity.bound_session)
+    session(conn, 8, SID_B)
+    conn.execute('INSERT INTO former_ids (conversation_id, session, position) VALUES (?, 8, 0)', (SID_C,))
+    walk = chain('python.exe', 'claude.exe')
+    claude_record(tmp_path, pid=11, start=CLAUDE_START + 999, sid=SID_B)
+    claude_record(tmp_path, pid=40, start=CLAUDE_START, sid=SID_C)  # another process runs conversation C now
+    found = identity.resolve(env_of(tmp_path, CLAUDE_CODE_SESSION_ID=SID_C), tmp_path, walk, conn)
+    assert found == identity.Caller(harness='claude', how='anonymous', session_rows=(), walk_readable=True)
 
 
 @pytest.mark.parametrize('walk', [chain('python.exe', 'git.exe'), None], ids=['no harness in walk', 'unreadable'])

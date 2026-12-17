@@ -6,26 +6,25 @@ the agent's shell is PowerShell (cmd also parsed): windows_segments splits it; G
 Rules: G1 python with no program (its prompt prints errors without end on a console-less call), G5 recursive search
 of a whole drive or home folder. Ported from mods/guard/hooks/rules.ts and drivesearch.ts; the mod is unchanged.
 G7 sessions.py: only `ag <verb>` and the inbox verbs (inbox, send --external, external with no argument beyond
-flags); G8 no change to the session-identity env (CLAUDE_CODE_SESSION_ID, CLAUDE_PID, any ANTIGRAVITY_ name, any
-case) by assignment, export, unset, env -i/-u, $env:, set, Remove-Item/Set-Item Env:, SetEnvironmentVariable (D8: an
-agent that drops its ANTIGRAVITY_ variables would pass the sessions.py caller check); G9 (D8) no agentapi, no agy
-beyond --version/--help, on every platform: agentapi is reachable from the agent's shell. G10 (j415,
-guard_claudefiles.py) no command naming Claude's login file, history or account file (port of
+flags); G9 no agentapi, no agy beyond --version/--help, on every platform: agentapi is reachable from the agent's shell.
+G10 (guard_claudefiles.py) no command naming Claude's login file, history or account file (port of
 mods/guard/hooks/claudefiles.ts; its raw half needs no parse and no guard_windows.py, judged first in hook_output).
-G11 (j422, guard_requests.py) any line naming a board's request folder or (j437) Pi's budget file
-{pi_state}/models.json but a plain read, and `sessions.py pi models budget` or `apply` (port of
-mods/guard/hooks/requests.ts; raw half as G10's). Both parts load by path at import; one missing or broken -> every
-call denied, naming it (j436).
+guard_requests.py: Codex's plain-read test and bash unquoting. guard_shell.py: the POSIX parse (newlines, heredocs,
+comments, substitutions as bash reads them; every reading judged), on guard_lexer.py's shlex. The parts load by path at
+import; one missing or broken -> every call denied, naming it.
+Not here (owner 2026-12-17, the guard cut): the session-identity env check and the board request folder / Pi budget
+rule; their text matching refused ordinary work, and a sandbox or sessions.py's own checks hold that line.
 Profile: judge's per-harness policy (G7 verbs and text, reinstall text, extra raw and segment rules); AG =
 the rules above, the default.
-Allow on doubt: anything unparsed, unknown or unreadable (variables, scripts' own walks, heredoc bodies) passes."""
+Allow on doubt: anything unparsed, unknown or unreadable (variables, scripts' own walks, heredoc bodies but the
+substitutions an unquoted delimiter's body runs) passes."""
 import importlib.util
 import json
 import ntpath
 import posixpath
 import re
-import shlex
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,18 +43,20 @@ def _load_sibling(name):
 try:
     _load_sibling('guard_windows')
     from guard_windows import (  # noqa: F401 (windows_segments: the tests' entry point)
-        ASSIGNMENT, ENV_REFUSAL, TEXT_COMMANDS, WHITESPACE, WindowsScope, _cmd_programs, _joined, _powershell_programs,
-        _windows_parse, agentapi_refusal, program_name, windows_drive_path, windows_env_refusal, windows_location,
+        TEXT_COMMANDS, WHITESPACE, WIN_LOCATION, _cmd_programs, _joined, _powershell_programs,
+        _windows_parse, agentapi_refusal, program_name, windows_drive_path, windows_location,
         posix_recursive, windows_search_roots, windows_segments, WINDOWS_SEARCHES,
         MAX_DEPTH, drive_path, search_refusal)  # G5 (split out); _drive_search below calls search_refusal
     DIALECT_LOADED = True
 except Exception:
     DIALECT_LOADED = False
 
-# j436: G10 in guard_claudefiles.py, G11 in guard_requests.py (it imports the first's glob and fold helpers: loads
-# second). Fail closed, unlike F1: one missing or broken -> PART_MISSING, and hook_output and judge deny every call
-# with it, the raw half included. The install writes both before guard.py and removes them after it.
-PARTS = ('guard_claudefiles', 'guard_requests')
+# G10 in guard_claudefiles.py; guard_requests.py (Codex's plain-read test, bash unquoting) imports the first's glob and
+# token helpers: loads second; guard_lexer.py (linear shlex) and guard_reader.py (the bash reader's text pass) before
+# guard_shell.py (the POSIX parse), which imports the first's quoting helpers, the lexer and the text pass. Fail closed,
+# unlike F1: one missing or broken -> PART_MISSING, and hook_output and judge deny every call with it, the raw half
+# included. The install writes them before guard.py, removes them after.
+PARTS = ('guard_claudefiles', 'guard_requests', 'guard_lexer', 'guard_reader', 'guard_shell')
 REINSTALL = 'reinstall Sinter for Antigravity (`python sinter.py install --harness antigravity --apply`)'
 
 
@@ -86,183 +87,33 @@ if MISSING_PART is None:
         MISSING_PART = 'guard_claudefiles'
 if MISSING_PART is None:
     try:
-        from guard_requests import (  # noqa: F401
-            BUDGET_FILE_LINE_TEXT, BUDGET_TEXT, CAP_TAIL, PI_CAP_TAIL, REQUEST_LINE_TEXT, _FILTERS, _READERS,
-            requests_line_refusal, requests_refusal)
+        from guard_requests import _bash_unquoted, _plain_read  # noqa: F401 (what Codex uses: lacking one = broken)
     except ImportError:
         MISSING_PART = 'guard_requests'
+if MISSING_PART is None:
+    try:
+        from guard_lexer import LinearShellLexer  # noqa: F401 (Codex's parse and the lexer tests read it here)
+    except ImportError:
+        MISSING_PART = 'guard_lexer'
+if MISSING_PART is None:
+    try:
+        from guard_reader import read_bash  # noqa: F401 (guard_shell's text pass: lacking it = broken)
+    except ImportError:
+        MISSING_PART = 'guard_reader'
+if MISSING_PART is None:
+    try:
+        from guard_shell import (  # noqa: F401 (Codex's parse reads the plain parse's names from here)
+            FD_BEFORE_REDIRECT, REDIRECTS, SEPARATORS, STDIN_REDIRECTS, SUBSTITUTED, plain_segments, readings, segments)
+    except ImportError:
+        MISSING_PART = 'guard_shell'
 PART_MISSING = _part_text(MISSING_PART) if MISSING_PART else None  # AG's text: hook_output's check
 
 ARG_KEYS = ('command', 'CommandLine', 'commandLine', 'cmd')
 CWD_KEYS = ('Cwd', 'cwd')
-SEPARATORS = {';', '&&', '||', '|', '|&', '&', '(', ')', ';;'}
-REDIRECTS = {'<', '>', '>>', '>&', '&>', '&>>', '<&', '>|', '<>', '<<', '<<<'}
-STDIN_REDIRECTS = {'<', '<<', '<<<'}
-HEREDOCS = {'<<', '<<<'}
 PYTHON_NAME = re.compile(r'^((python|pypy)[0-9.]*w?|py)$')
 PYTHON_FLAGS = set('bBdEOPqsSuvxI')
-SESSION_ENV = r'CLAUDE_CODE_SESSION_ID|CLAUDE_PID|ANTIGRAVITY_\w*'
-ENV_ASSIGNMENT = re.compile(rf'^({SESSION_ENV})=', re.I)
-ENV_NAMING = re.compile(rf'^(?:-u|--unset=)?({SESSION_ENV})(?:=.*)?$', re.I)
-ENV_OPTIONS_WITH_VALUE = {'-u', '-C', '-S', '--unset', '--chdir', '--split-string'}
-ENV_CLEARS = re.compile(r'^-[^SuC-]*i')  # `-i`, `-vi`: env with an empty environment
-ENV_COMMANDS = {'export', 'unset', 'env', 'declare', 'typeset', 'readonly', 'local', 'set'}
 SESSIONS_SCRIPT = 'sessions.py'
-# A fd number glued to a redirect (`2>`, `1>>`) and starting a word: dropped before shlex, which splits it off and
-# loses the adjacency; a spaced digit (`-maxdepth 2 > x`) is an argument and stays.
-FD_BEFORE_REDIRECT = re.compile(r'(?<![^\s;&|()])\d+(?=[<>])')
-
-
-class LinearShellLexer(shlex.shlex):
-    """shlex.shlex in linear time (j452): stdlib read_token grows `self.token +=`, an attribute, which CPython copies
-    whole each time (in-place append is for locals only): O(n^2) on a long word. Same tokens, errors and end state as
-    stdlib on every input (tests/test_antigravity_guard_lexer.py); read_token's text checked identical on 3.8, 3.13
-    and 3.14 only (2026-12, not 3.10-3.12)."""
-
-    def read_token(self):
-        # Copy of CPython 3.13.5 Lib/shlex.py shlex.read_token (PSF License); self.token gathered in `parts`.
-        # Every piece appended is non-empty, so `parts` is truthy exactly when the stdlib's self.token is.
-        parts = [self.token] if self.token else []
-        quoted = False
-        escapedstate = ' '
-        try:
-            while True:
-                if self.punctuation_chars and self._pushback_chars:
-                    nextchar = self._pushback_chars.pop()
-                else:
-                    nextchar = self.instream.read(1)
-                if nextchar == '\n':
-                    self.lineno += 1
-                if self.debug >= 3:
-                    print("shlex: in state %r I see character: %r" % (self.state, nextchar))
-                if self.state is None:
-                    parts.clear()  # past end of file
-                    break
-                elif self.state == ' ':
-                    if not nextchar:
-                        self.state = None  # end of file
-                        break
-                    elif nextchar in self.whitespace:
-                        if self.debug >= 2:
-                            print("shlex: I see whitespace in whitespace state")
-                        if parts or (self.posix and quoted):
-                            break  # emit current token
-                        else:
-                            continue
-                    elif nextchar in self.commenters:
-                        self.instream.readline()
-                        self.lineno += 1
-                    elif self.posix and nextchar in self.escape:
-                        escapedstate = 'a'
-                        self.state = nextchar
-                    elif nextchar in self.wordchars:
-                        parts[:] = [nextchar]
-                        self.state = 'a'
-                    elif nextchar in self.punctuation_chars:
-                        parts[:] = [nextchar]
-                        self.state = 'c'
-                    elif nextchar in self.quotes:
-                        if not self.posix:
-                            parts[:] = [nextchar]
-                        self.state = nextchar
-                    elif self.whitespace_split:
-                        parts[:] = [nextchar]
-                        self.state = 'a'
-                    else:
-                        parts[:] = [nextchar]
-                        if parts or (self.posix and quoted):
-                            break  # emit current token
-                        else:
-                            continue
-                elif self.state in self.quotes:
-                    quoted = True
-                    if not nextchar:  # end of file
-                        if self.debug >= 2:
-                            print("shlex: I see EOF in quotes state")
-                        raise ValueError("No closing quotation")
-                    if nextchar == self.state:
-                        if not self.posix:
-                            parts.append(nextchar)
-                            self.state = ' '
-                            break
-                        else:
-                            self.state = 'a'
-                    elif self.posix and nextchar in self.escape and self.state in self.escapedquotes:
-                        escapedstate = self.state
-                        self.state = nextchar
-                    else:
-                        parts.append(nextchar)
-                elif self.state in self.escape:
-                    if not nextchar:  # end of file
-                        if self.debug >= 2:
-                            print("shlex: I see EOF in escape state")
-                        raise ValueError("No escaped character")
-                    # In posix shells, only the quote itself or the escape character may be escaped within quotes.
-                    if escapedstate in self.quotes and nextchar != self.state and nextchar != escapedstate:
-                        parts.append(self.state)
-                    parts.append(nextchar)
-                    self.state = escapedstate
-                elif self.state in ('a', 'c'):
-                    if not nextchar:
-                        self.state = None  # end of file
-                        break
-                    elif nextchar in self.whitespace:
-                        if self.debug >= 2:
-                            print("shlex: I see whitespace in word state")
-                        self.state = ' '
-                        if parts or (self.posix and quoted):
-                            break  # emit current token
-                        else:
-                            continue
-                    elif nextchar in self.commenters:
-                        self.instream.readline()
-                        self.lineno += 1
-                        if self.posix:
-                            self.state = ' '
-                            if parts or (self.posix and quoted):
-                                break  # emit current token
-                            else:
-                                continue
-                    elif self.state == 'c':
-                        if nextchar in self.punctuation_chars:
-                            parts.append(nextchar)
-                        else:
-                            if nextchar not in self.whitespace:
-                                self._pushback_chars.append(nextchar)
-                            self.state = ' '
-                            break
-                    elif self.posix and nextchar in self.quotes:
-                        self.state = nextchar
-                    elif self.posix and nextchar in self.escape:
-                        escapedstate = 'a'
-                        self.state = nextchar
-                    elif (nextchar in self.wordchars or nextchar in self.quotes
-                          or (self.whitespace_split and nextchar not in self.punctuation_chars)):
-                        parts.append(nextchar)
-                    else:
-                        if self.punctuation_chars:
-                            self._pushback_chars.append(nextchar)
-                        else:
-                            self.pushback.appendleft(nextchar)
-                        if self.debug >= 2:
-                            print("shlex: I see punctuation in word state")
-                        self.state = ' '
-                        if parts or (self.posix and quoted):
-                            break  # emit current token
-                        else:
-                            continue
-        finally:
-            self.token = ''.join(parts)  # an error leaves the partial token, as stdlib's does
-        result = self.token
-        self.token = ''
-        if self.posix and not quoted and result == '':
-            result = None
-        if self.debug > 1:
-            if result:
-                print("shlex: raw token=" + repr(result))
-            else:
-                print("shlex: raw token=EOF")
-        return result
+HEREDOCS = {'<<', '<<<'}  # Codex's parse reads it here, with the plain parse's other sets
 
 
 def command_of(payload):
@@ -284,45 +135,6 @@ def command_of(payload):
         if isinstance(workspaces, list) and workspaces and isinstance(workspaces[0], str):
             cwd = workspaces[0]
     return command, cwd
-
-
-def segments(command):
-    """[(argv, stdin)] per simple command, split on ; && || |; None when shlex cannot parse it.
-    stdin = piped into, or `<`/`<<`/`<<<` in it. Redirect operators, their targets and a fd number glued to one
-    (FD_BEFORE_REDIRECT) are dropped from argv. After the first heredoc/here-string delimiter judging stops: the rest
-    is a body or unparsed = allowed. A newline is not a separator (`cd x\\npython` escapes G1): accepted under
-    allow-on-doubt. A quoted token that is exactly an operator (`";"`, `"|"`) splits like the operator, harmlessly;
-    a longer quoted string holding one (`"a; b"`) stays one token. j510: bash_for_shlex reads bash quoting first."""
-    lexer = LinearShellLexer(FD_BEFORE_REDIRECT.sub('', bash_for_shlex(command)), posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    result = []
-    argv = []
-    stdin = False
-
-    def flush():
-        nonlocal argv, stdin
-        if argv:
-            result.append((argv, stdin))
-        argv = []
-        stdin = False
-
-    try:
-        for token in lexer:
-            if token in SEPARATORS:
-                flush()
-                stdin = token in ('|', '|&')
-            elif token in REDIRECTS:
-                if token in STDIN_REDIRECTS:
-                    stdin = True
-                next(lexer, None)  # the operator's target (or a heredoc delimiter)
-                if token in HEREDOCS:
-                    break
-            else:
-                argv.append(token)
-    except ValueError:
-        return None
-    flush()
-    return result
 
 
 def python_refusal(argv, stdin, windows=False):
@@ -399,46 +211,11 @@ SHELL_COMMAND_FLAG = re.compile(r'^(-[a-zA-Z]*c[a-zA-Z]*|--command|-Command)$')
 VERB_WORD = re.compile(r'^[a-z][a-z0-9-]*$')
 
 
-def env_refusal(argv):
-    """G8: this harness must not set, export or unset the Claude session identity (a forged one reads or sends as
-    another session). A name used only as an argument (`echo $CLAUDE_PID`) is not a change. An assignment-shaped word
-    with a space in it is a message (`git commit -m "fix: CLAUDE_PID=1"`) unless it leads the command or follows a
-    word that sets env (export, env, declare...): `export CLAUDE_PID="1 "` is a working id (int("1 ") is 1)."""
-    leading = 0
-    while leading < len(argv) and ASSIGNMENT.match(argv[leading]):
-        leading += 1
-    setter_at = next((index for index, arg in enumerate(argv) if posixpath.basename(arg) in ENV_COMMANDS), len(argv))
-
-    def counts(index, arg):
-        return index < leading or index > setter_at or not WHITESPACE.search(arg)
-
-    changes = any(ENV_ASSIGNMENT.match(arg) and counts(index, arg) for index, arg in enumerate(argv))
-    if not changes and setter_at < len(argv):
-        changes = any(ENV_NAMING.match(arg) and counts(index, arg) for index, arg in enumerate(argv[setter_at + 1:],
-                                                                                              start=setter_at + 1))
-        changes = changes or (posixpath.basename(argv[setter_at]) == 'env' and _env_clears(argv[setter_at + 1:]))
-    return ENV_REFUSAL if changes else None
-
-
-def _env_clears(args):
-    """`env -i ...` / `env - ...`: runs the command with an empty environment, the identity variables gone."""
-    words = iter(args)
-    for arg in words:
-        if arg in ENV_OPTIONS_WITH_VALUE:
-            next(words, None)
-        elif (arg == '-' or ENV_CLEARS.match(arg)
-              or (arg.startswith('--') and len(arg) > 3 and '--ignore-environment'.startswith(arg))):
-            return True
-        elif not arg.startswith('-') and not ASSIGNMENT.match(arg):
-            return False
-    return False
-
-
 @dataclass(frozen=True)
 class Profile:
     """One harness's policy on the shared rules. sessions_allowed(verb, rest) -> G7 lets the verb run, else
     sessions_text; reinstall names the harness's reinstall command in part/dialect deny texts; raw_rules(command, cwd,
-    home, windows) run on the raw text after G10/G11, before any parse; segment_rules(argv, windows) run on every
+    home, windows) run on the raw text after G10, before any parse; segment_rules(argv, windows) run on every
     command, runner programs included; context_segment_rules(argv, windows, cwd, home, before) too, cwd = the
     payload's, before = argvs run earlier on the line (inner: outer earlier, the runner, inner earlier; piped: none, cwd
     None); dialect_required: no guard_windows.py -> every call denied (fail closed). parse(text, dialect) replaces
@@ -461,6 +238,55 @@ def parse_line(text, dialect, profile):
     if profile.parse is not None:
         return profile.parse(text, dialect)
     return _windows_parse(text, dialect == 'cmd') if dialect else segments(text)
+
+
+_memo = None  # within one judge() pass (FR-M2): a text's readings, a runner program's verdict; None outside judge()
+_pass = None  # judge()'s pass: 'plain' = main's parse at every depth, 'reader' = every bash reading (None: same),
+# 'stays' = the reader's again with a cd of too many operands not followed (J-M3)
+_too_many_operands = False  # the reader pass met such a cd
+_extras = True  # j590's additions: the j590 reader's readings, RR-M5, J-M3; off = aa6ff618's passes, exactly (RR-C1)
+_deferred = None  # within judge(): RR-M5's first refusal in this pass, given only when main's rules refuse nothing (M1)
+_deadline = None  # time.monotonic() past which the reader pass stops (R2-I2)
+# AG's hook timeout is 5 s (hooks.json); the plain pass costs what main's guard did. The reader pass stops this long
+# after judge() starts, leaving the plain pass's verdict: well inside the timeout on the slowest shapes measured.
+READER_BUDGET_SECONDS = 1.5
+
+
+class _BudgetSpent(Exception):
+    """The reader pass ran past READER_BUDGET_SECONDS."""
+
+
+def _check_budget():
+    """Every pass but pass 1 (main's plain parse, extras off) stops at the deadline (RR-C1)."""
+    if _pass is not None and (_pass != 'plain' or _extras) and time.monotonic() > _deadline:
+        raise _BudgetSpent()
+
+
+def _memoized(key, compute):
+    """compute() once per key within one judge(): each outer reading meets the same runner program again."""
+    if _memo is None:
+        return compute()
+    if key not in _memo:
+        _memo[key] = compute()
+    return _memo[key]
+
+
+def line_readings(text, dialect, profile):
+    """Each reading of one line, all judged (a refusal in any stands): bash's readings() (j524) for POSIX text under a
+    profile with no parser of its own, once per text within one judge(): aa6ff618's, then (_extras) the j590 reader's
+    after them; else parse_line's one (None: unparsed). The budget is checked before each reader parse (I1)."""
+    if dialect or profile.parse is not None:
+        return [parse_line(text, dialect, profile)]
+    if _pass == 'plain':
+        return _memoized(('plain', text), lambda: [plain_segments(text)])
+    _check_budget()
+    if _pass == 'j668':  # judge()'s j668 pass: the j668 reader's readings only (passes 2a and 2b judged the rest)
+        return _memoized(('readings j668', text), lambda: readings(text, 'j668', _check_budget))
+    found = _memoized(('readings', text), lambda: readings(text, check=_check_budget))
+    if not _extras:
+        return found
+    return _memoized(('readings j590', text),
+                     lambda: found + [each for each in readings(text, True, _check_budget) if each not in found])
 
 
 def _ag_sessions_allowed(verb, rest):
@@ -605,32 +431,26 @@ def _shell_programs(argv):
 def piped_shell_refusal(previous, argv, profile=AG):
     """A shell runner with no program of its own, fed by a pipe (`echo "..." | sh`, `| xargs -0 sh -c`), runs the
     text the segment before it printed: that segment's words are judged as a command line."""
-    runs_stdin = any(posixpath.basename(arg) in SHELL_RUNNERS for arg in argv) and not list(_shell_programs(argv))
+    programs = [text for text, dialect in _shell_programs(argv)
+                if not (_extras and dialect is True and text == '-')]  # RR-M2: `pwsh -Command -` reads stdin
+    runs_stdin = any(posixpath.basename(arg) in SHELL_RUNNERS for arg in argv) and not programs
     if not runs_stdin:
         return None
     for program in [' '.join(previous[1:])] + [arg for arg in previous[1:] if WHITESPACE.search(arg)]:
-        for inner, _ in parse_line(program, False, profile) or []:
-            text = inner and session_refusal(inner, 1, profile=profile)
-            if text:
-                return text
+        for parsed in line_readings(program, False, profile):
+            for inner, _ in parsed or []:
+                text = inner and session_refusal(inner, 1, profile=profile)
+                if text:
+                    return text
     return None
 
 
-def session_refusal(argv, depth=0, windows=False, scope=None, piped=False, place=None, profile=AG, context=None):
-    """G7, G8, G9 and the profile's segment rules on one command; a runner's program (`bash -c "..."`, `eval ...`,
+def session_refusal(argv, depth=0, windows=False, place=None, profile=AG, context=None):
+    """G7, G9 and the profile's segment rules on one command; a runner's program (`bash -c "..."`, `eval ...`,
     powershell -Command, cmd /c, iex) is one more command line, parsed in the runner's own dialect (twice deep at most)
     and judged with G1 too (and G5 when place = (cwd, home, host is Windows)). Other quoted text is a message, never a
-    command. windows: PowerShell/cmd rules; scope: Env: facts across segments."""
-    scope = scope or WindowsScope()
-    if windows:
-        scope.piped = piped
-        scope.pipe_env = scope.pipe_env and piped
-        scope.pipe_named = scope.pipe_named and piped
-        env_text = windows_env_refusal(argv, scope)
-        scope.update(argv)
-    else:
-        env_text = env_refusal(argv)
-    text = (sessions_refusal(argv, windows, profile) or env_text or agentapi_refusal(argv)
+    command. windows: PowerShell/cmd rules."""
+    text = (sessions_refusal(argv, windows, profile) or agentapi_refusal(argv)
             or segment_rule_refusal(argv, windows, profile)
             or (context_rule_refusal(argv, windows, profile, context) if profile.context_segment_rules else None))
     if text or depth >= 2:
@@ -643,33 +463,172 @@ def session_refusal(argv, depth=0, windows=False, scope=None, piped=False, place
         programs = _shell_programs(argv)
     outer = context or (None, None, ())
     for program, dialect in programs:  # each program judged in its own dialect, whatever the host
-        inner_scope = WindowsScope()
-        inner_place = place  # cd inside the program followed from the outer cwd (j396 M5)
-        earlier = [*outer[2], argv]  # context rules: the runner, then the program's own earlier commands
-        parsed = parse_line(program, dialect, profile)
-        if parsed is None and profile.unparsed_text:
-            return profile.unparsed_text
-        for inner, flag in parsed or []:
-            text = inner and (python_refusal(inner, flag, dialect)
-                              or (inner_place and _drive_search(inner, inner_place[0], inner_place[1], dialect,
-                                                                inner_place[2]))
-                              or session_refusal(inner, depth + 1, dialect, inner_scope, flag and dialect, inner_place,
-                                                 profile, (outer[0], outer[1], tuple(earlier))))
-            if text:
-                return text
-            if inner:
-                earlier.append(inner)
-            if inner and inner_place:
-                cwd = windows_location(inner, inner_place[0], inner_place[1], not dialect,
-                                       not dialect and inner_place[2])
-                inner_place = (cwd, inner_place[1], inner_place[2])
+        if profile.context_segment_rules:  # its verdict reads the runner's surroundings: judged each time
+            text = _runner_program_refusal(program, argv, depth, dialect, place, profile, outer)
+        else:
+            key = place if _extras or not place else place[:3]  # RR-C1: extras off -> aa6ff618's key, work and time
+            text = _memoized(('program', _pass, _extras, program, dialect, depth, key),
+                             lambda: _runner_program_refusal(program, argv, depth, dialect, place, profile, outer))
+        if text:
+            return text
     return None
 
 
+def _runner_program_refusal(program, runner, depth, dialect, place, profile, outer):
+    """Each reading of a runner's program judged (bash may give several, j524): deny text or None."""
+    for parsed in line_readings(program, dialect, profile):
+        if parsed is None and profile.unparsed_text:
+            return profile.unparsed_text
+        text = _program_refusal(parsed or [], runner, depth, dialect, place, profile, outer)
+        if text:
+            return text
+    return None
+
+
+CD_OPTION = re.compile(r'^-[LPe@]+$')
+
+
+def _followed(argv, cwd, home, posix=False, git_bash=False, bash=False):
+    """windows_location; bash (a POSIX text): a cd/pushd with more than one operand goes to its first (older bash) and,
+    in judge()'s 'stays' pass, stays (bash 5: too many arguments, J-M3): both judged."""
+    global _too_many_operands
+    if bash and _pass in ('reader', 'stays', 'j668') and program_name(argv[0], True) in WIN_LOCATION:
+        args = argv[1:]
+        at = next((index for index, arg in enumerate(args) if not CD_OPTION.match(arg)), len(args))
+        at += at < len(args) and args[at] == '--'
+        if len(args) - at > 1:
+            _too_many_operands = True
+            if _pass == 'stays':
+                return cwd
+    return windows_location(argv, cwd, home, posix, git_bash)
+
+
+def _context(profile, cwd, home, earlier):
+    """Context rules' (cwd, home, earlier argvs); None when the profile has none (FR-M2: copying `earlier` per command
+    is quadratic in a long program)."""
+    return (cwd, home, tuple(earlier)) if profile.context_segment_rules else None
+
+
+def _program_refusal(parsed, runner, depth, dialect, place, profile, outer):
+    """session_refusal on one reading of a runner's program: deny text or None. place = (G5's cwd, home, host is
+    Windows, G10's folder): with _extras, G10's words half judges the program too, from G10's folder (RR-M5); within
+    judge() its refusal goes to _deferred, after main's rules (M1), and it stops at the pass's first such refusal;
+    extras passes are budgeted (RR-C1)."""
+    global _deferred
+    inner_place = place  # cd inside the program followed from the outer cwd (j396 M5)
+    named = None  # j441: G10's folder facts, carried per cd; found when RR-M5 first judges here
+    earlier = [*outer[2], runner]  # context rules: the runner, then the program's own earlier commands
+    outside = []  # the place outside each open subshell: a cd in one stays in it (j524)
+    for inner, flag in parsed:
+        _check_budget()
+        if inner is None:  # SCOPE_OPEN / SCOPE_CLOSE
+            if flag == 'open':
+                outside.append((inner_place, named))
+            elif outside:
+                inner_place, named = outside.pop()
+            continue
+        text = inner and (python_refusal(inner, flag, dialect)
+                          or (inner_place and _drive_search(inner, inner_place[0], inner_place[1], dialect,
+                                                            inner_place[2]))
+                          or session_refusal(inner, depth + 1, dialect, inner_place, profile,
+                                             _context(profile, outer[0], outer[1], earlier)))
+        if text:
+            return text
+        if inner:
+            earlier.append(inner)
+        if inner and inner_place:
+            cwd, home, host, folder = inner_place
+            bash = not dialect
+            after = folder
+            if _extras and _deferred is None:  # RR-M5; once off, off for the pass. A bug here never costs main's
+                try:  # rules their verdict: no refusal
+                    named = named or (names_claude(folder), file_hint(folder))
+                    late = _program_g10(inner, inner_place, named)
+                    if late and _pass is None:  # outside judge(): no later rule to wait for
+                        return late
+                    _deferred = late
+                    after = _followed(inner, folder, home, bash, bash and host, bash)
+                    named = (folder_named_after(inner, folder, after, named[0], home),
+                             folder_named_after(inner, folder, after, named[1], home, file_hint))
+                except Exception:  # noqa: BLE001
+                    after = folder
+            inner_place = (_followed(inner, cwd, home, bash, bash and host, bash), home, host, after)
+    return None
+
+
+def _program_g10(argv, place, named):
+    """G10's words half on a runner program's command, from its followed folder (RR-M5)."""
+    folder, home = place[3], place[1]
+    return (claude_words_refusal(argv, folder, home, named[0], named[1])
+            or _unsubstituted_refusal(argv, folder, home, named[0], named[1]))
+
+
+def _unsubstituted_refusal(argv, cwd, home, folder_named, folder_hint):
+    """G10's words half on each word with its substitutions dropped (J-M5): one may print nothing
+    (`.credentials.json$(true)`). A word that is only substitutions stays as it is (no root, no folder)."""
+    if not any(SUBSTITUTED in word for word in argv[1:]):
+        return None
+    bare = [argv[0]] + [word.replace(SUBSTITUTED, '') or word for word in argv[1:]]
+    return None if bare == argv else claude_words_refusal(bare, cwd, home, folder_named, folder_hint)
+
+
 def judge(payload, home, platform='linux', profile=AG):
+    """_judge() in passes, aa6ff618's first and exactly (extras off: same work, memo and time), so what it refuses
+    stays refused with its text (C1, C2, M1, RR-C1). Pass 1: main's plain parse at every depth (runner programs, eval,
+    piped text), no reader, unbudgeted: a refusal returns. Pass 2a: aa6ff618's bash readings and rules. Pass 1b: pass
+    1 again with extras (RR-M5's G10 on runner programs, after main's rules). A profile with its own parser has one
+    reading: passes 1 and 1b. Pass 2b: the j590 reader's readings after aa6ff618's, RR-M5; met a cd of too many
+    operands and allowed: judged again with that cd not followed (J-M3). Pass j668, last: the j668 reader's readings
+    (guard_shell._commands: function definitions), so it only adds refusals. Every pass after 1 runs until
+    READER_BUDGET_SECONDS after the start (checked before each pass and reader parse: I1); an exception there or the
+    budget spent -> the verdict so far (allowed), never less than pass 1's. Own memos for passes 1 and 2 (R2-I1,
+    R2-I2); 1b reuses 1's plain parses, 2b 2a's readings."""
+    global _memo, _pass, _deadline, _too_many_operands, _extras, _deferred
+    _deadline = time.monotonic() + READER_BUDGET_SECONDS
+    try:
+        _memo, _pass, _extras, _deferred = {}, 'plain', False, None
+        text = _judge(payload, home, platform, profile)
+        if text:
+            return text
+        plain_memo, reader_memo = _memo, {}
+        try:
+            if profile.parse is None:
+                _memo, _pass = reader_memo, 'reader'
+                _check_budget()
+                text = _judge(payload, home, platform, profile)
+                if text:
+                    return text
+            _memo, _pass, _extras, _deferred = plain_memo, 'plain', True, None
+            _check_budget()  # each _judge() repeats the raw text's rules before its first check
+            text = _judge(payload, home, platform, profile) or _deferred
+            if text or profile.parse is not None:
+                return text
+            _memo, _pass, _deferred, _too_many_operands = reader_memo, 'reader', None, False
+            _check_budget()
+            text = _judge(payload, home, platform, profile) or _deferred
+            if text:
+                return text
+            if _too_many_operands:
+                _pass, _deferred = 'stays', None  # the readings memo stays: one parse per text
+                _check_budget()
+                text = _judge(payload, home, platform, profile) or _deferred
+                if text:
+                    return text
+            _pass, _deferred = 'j668', None  # j668: its reader's readings, after every reading before
+            _check_budget()
+            return _judge(payload, home, platform, profile) or _deferred
+        except Exception:  # noqa: BLE001 -- a reader bug or the budget: pass 1's verdict stands
+            return None
+    finally:
+        _memo = _pass = _deadline = _deferred = None
+        _too_many_operands = False
+        _extras = True
+
+
+def _judge(payload, home, platform, profile):
     """Deny text for the payload's command, or None. home = posix string. platform 'win32' = PowerShell/cmd rules,
     cd/Set-Location followed across segments (G10 follows cd on POSIX too); anything else = POSIX shell rules. Both:
-    G1, G5, G7 (profile's verb policy), G8, G9, G10, G11, then the profile's raw and segment rules. A missing part
+    G1, G5, G7 (profile's verb policy), G9, G10, then the profile's raw and segment rules. A missing part
     (j436) -> its deny text, whatever the payload; profile.dialect_required and no guard_windows.py -> denied too."""
     missing = part_missing_text(profile)
     if missing:
@@ -680,41 +639,59 @@ def judge(payload, home, platform='linux', profile=AG):
     if found is None:
         return None
     command, cwd = found
-    # G10, G11: raw text, before any parse
-    named = claude_text_refusal(command, home) or requests_line_refusal(command, cwd, platform != 'win32')
+    # G10: raw text, before any parse
+    named = claude_text_refusal(command, home)
     if named:
         return named
     windows = platform == 'win32'
-    for rule in profile.raw_rules:  # after G10/G11, before the parse
+    for rule in profile.raw_rules:  # after G10, before the parse
         named = rule(command, cwd, home, windows)
         if named:
             return named
-    parsed = parse_line(command, windows, profile)
-    if parsed is None:
-        return profile.unparsed_text
+    for parsed in line_readings(command, windows, profile):  # each bash reading (j524)
+        if parsed is None:
+            if profile.unparsed_text:
+                return profile.unparsed_text
+            continue
+        text = _segments_refusal(parsed, cwd, home, windows, profile)
+        if text:
+            return text
+    return None
+
+
+def _segments_refusal(parsed, cwd, home, windows, profile):
+    """judge() on one reading's segments, from the payload's folder: deny text or None."""
     previous = []
-    scope = WindowsScope()
     here = cwd  # G10's folder on POSIX: cd followed (G5 keeps the payload's cwd there)
     folder_named = names_claude(cwd)  # j441: G10's folder holds 'claude'; carried per cd, never rescanned whole
     folder_hint = file_hint(cwd)
     payload_cwd, earlier = cwd, []  # context rules: the payload's cwd always, never one a cd sets
+    outside = []  # G10's folder state outside each open subshell: a cd in one stays in it (j524)
     for argv, stdin in parsed:
+        _check_budget()
+        if argv is None:  # SCOPE_OPEN / SCOPE_CLOSE
+            if stdin == 'open':
+                outside.append((here, folder_named, folder_hint))
+            elif outside:
+                here, folder_named, folder_hint = outside.pop()
+            continue
         if not argv:
             continue
-        context = (payload_cwd, home, tuple(earlier))
+        context = _context(profile, payload_cwd, home, earlier)
         if windows:
             text = (python_refusal(argv, stdin, True) or _drive_search(argv, cwd, home, True)
-                    or session_refusal(argv, 0, True, scope, stdin, (cwd, home, True), profile, context)
+                    or session_refusal(argv, 0, True, (cwd, home, True, cwd), profile, context)
                     or claude_words_refusal(argv, cwd, home, folder_named, folder_hint))
             before, cwd = cwd, windows_location(argv, cwd, home)
             folder_named = folder_named_after(argv, before, cwd, folder_named, home)
             folder_hint = folder_named_after(argv, before, cwd, folder_hint, home, file_hint)
         else:
             text = (python_refusal(argv, stdin) or _drive_search(argv, cwd, home)
-                    or session_refusal(argv, place=(cwd, home, False), profile=profile, context=context)
+                    or session_refusal(argv, place=(cwd, home, False, here), profile=profile, context=context)
                     or (stdin and piped_shell_refusal(previous, argv, profile))
-                    or claude_words_refusal(argv, here, home, folder_named, folder_hint))
-            before, here = here, windows_location(argv, here, home)
+                    or claude_words_refusal(argv, here, home, folder_named, folder_hint)
+                    or _unsubstituted_refusal(argv, here, home, folder_named, folder_hint))
+            before, here = here, _followed(argv, here, home, bash=True)
             folder_named = folder_named_after(argv, before, here, folder_named, home)
             folder_hint = folder_named_after(argv, before, here, folder_hint, home, file_hint)
         previous = argv
@@ -758,18 +735,18 @@ def main(stdin_text, home, platform=sys.platform):
 
 
 def _raw_claude_refusal(text, home):
-    """M4: G10's and G11's raw halves alone (json, command_of, re), so a missing guard_windows.py (F1) or a parse
-    crash cannot hide the file, the request folder or pi models budget; any error -> None."""
+    """M4: G10's raw half alone (json, command_of, re), so a missing guard_windows.py (F1) or a parse crash cannot
+    hide the file; any error -> None."""
     try:
         found = command_of(json.loads(text))
-        return (claude_text_refusal(found[0], home.as_posix()) or requests_line_refusal(*found)) if found else None
+        return claude_text_refusal(found[0], home.as_posix()) if found else None
     except Exception:
         return None
 
 
 def hook_output(raw, home, platform=sys.platform):
     """main() on stdin's bytes, never raising: undecodable bytes are replaced; any error (RecursionError from deep
-    JSON) or no guard_windows.py beside this file (F1) -> '' = allowed; a missing G10/G11 part -> denied (j436). G10's
+    JSON) or no guard_windows.py beside this file (F1) -> '' = allowed; a missing part -> denied (j436). G10's
     raw half first, on its own (M4); a payload it refuses skips main's opt-in log."""
     if PART_MISSING:
         return json.dumps({'decision': 'deny', 'reason': PART_MISSING})

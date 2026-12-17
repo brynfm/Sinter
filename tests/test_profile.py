@@ -10,11 +10,13 @@ from sinterlib import config
 
 NOW = datetime(2026, 11, 12, 9, 30, 0)
 MOVED = ('The user does not write or review code, nor long technical documents. Done = proven by checks Claude ran and '
-         'read (tests, build, gates); anything else is reported as unverified. Never ask the user to review code, a '
-         'spec or a plan.')
+         'read (tests, build, gates); anything else is reported as unverified. Never ask the user to review code. A '
+         'spec or plan: after its independent review, ask the user to review it (plain-words summary, file linked); '
+         'in a project switched to autonomous mode its lead approves instead.')
 READS_CODE = ("The user reads code. Done = proven by checks Claude ran and read; anything else is reported as "
-              "unverified. At a job's close, point them at the diff and the review file; never ask them to approve a "
-              "spec or plan line by line: its independent review stays.")
+              "unverified. At a job's close, point them at the diff and the review file. A spec or plan: after its "
+              "independent review, ask them to review it; in a project switched to autonomous mode its lead approves "
+              "instead.")
 
 
 def flat(data: bytes) -> str:
@@ -53,8 +55,8 @@ def test_no_profile_renders_the_generic_one(tmp_path):
     text = rendered(tmp_path)
     assert 'Plan tier: standard: use that row set in the agents rule.' in text
     assert ('Unknown whether the user reviews code: treat them as not reviewing it (Done = proven by checks Claude ran '
-            'and read; anything else is reported as unverified; never ask them to review code, a spec or a plan) until '
-            'they say they do.') in text
+            'and read; anything else is reported as unverified; never ask them to review code; a spec or plan goes to '
+            'them after its independent review, except in autonomous mode) until they say they do.') in text
     assert 'Ask them' not in text
     assert 'Languages: those the project already uses; ask before a new one.' in text
     assert 'does not write or review code' not in text and 'The user reads code' not in text

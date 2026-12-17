@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import types
 from datetime import datetime
 
@@ -18,14 +19,24 @@ from helpers import ROOT
 AG_DIR = ROOT / 'harness' / 'antigravity'
 CODEX_DIR = ROOT / 'harness' / 'codex'
 SOURCES = {'guard.py': AG_DIR, 'guard_windows.py': AG_DIR, 'guard_requests.py': AG_DIR,
-           'guard_claudefiles.py': AG_DIR, 'guard_git_tree.py': CODEX_DIR, 'guard_git.py': CODEX_DIR,
-           'guard_codex_forms.py': CODEX_DIR, 'guard_codex.py': CODEX_DIR,
-           'codex_guard.py': CODEX_DIR}
-MODULE_NAMES = ('guard', 'guard_windows', 'guard_requests', 'guard_claudefiles', 'guard_git_tree', 'guard_git',
-                'guard_codex_forms', 'guard_codex')
+           'guard_claudefiles.py': AG_DIR, 'guard_lexer.py': AG_DIR, 'guard_reader.py': AG_DIR,
+           'guard_shell.py': AG_DIR,
+           'guard_git_tree.py': CODEX_DIR, 'guard_git.py': CODEX_DIR, 'guard_codex_forms.py': CODEX_DIR,
+           'guard_codex.py': CODEX_DIR, 'codex_guard.py': CODEX_DIR}
+MODULE_NAMES = ('guard', 'guard_windows', 'guard_requests', 'guard_claudefiles', 'guard_lexer', 'guard_reader',
+                'guard_shell',
+                'guard_git_tree', 'guard_git', 'guard_codex_forms', 'guard_codex')
 REINSTALL_COMMAND = 'python sinter.py install --harness codex --apply'
 HOOK_COMMAND = '"C:/py/python.exe" -I "C:/h/.codex/sinter/codex_guard.py"'
 NEWLINE = chr(10)
+
+
+@pytest.fixture(autouse=True)
+def temp_elsewhere(monkeypatch, tmp_path_factory):
+    """G2-G4 leave scratch repos below the temp folder alone; pytest's repos sit there: temp moved to a sibling."""
+    root = tmp_path_factory.getbasetemp() / 'guard-temp'
+    root.mkdir(exist_ok=True)
+    monkeypatch.setattr(tempfile, 'tempdir', str(root))
 
 
 @pytest.fixture(autouse=True)
@@ -143,6 +154,9 @@ FAIL_MODES = [  # (id, change to the folder copy, text the stderr must hold)
     ('codex_without_anchored', lambda f: append(f / 'guard_codex.py', 'del anchored'), None),
     ('claudefiles_missing', lambda f: (f / 'guard_claudefiles.py').unlink(), 'guard_claudefiles'),
     ('requests_missing', lambda f: (f / 'guard_requests.py').unlink(), 'guard_requests'),
+    ('lexer_missing', lambda f: (f / 'guard_lexer.py').unlink(), 'guard_lexer'),
+    ('reader_missing', lambda f: (f / 'guard_reader.py').unlink(), 'guard_reader'),
+    ('shell_missing', lambda f: (f / 'guard_shell.py').unlink(), 'guard_shell'),
     ('windows_missing', lambda f: (f / 'guard_windows.py').unlink(), None),
     ('git_missing', lambda f: (f / 'guard_git.py').unlink(), None),
     ('git_tree_missing', lambda f: (f / 'guard_git_tree.py').unlink(), None),
@@ -209,7 +223,7 @@ def test_proof_only_when_prove(adapter, home, folder):
     assert datetime.fromisoformat(proof['at']).utcoffset() is not None
     assert proof['command'] == command
     assert proof['interpreter'] == os.path.realpath(sys.executable)
-    assert set(adapter.GUARD_FILES) == set(SOURCES) and len(adapter.GUARD_FILES) == 9
+    assert set(adapter.GUARD_FILES) == set(SOURCES) and len(adapter.GUARD_FILES) == 12
     assert proof['hashes'] == {name: hashlib.sha256((folder / name).read_bytes()).hexdigest()
                                for name in adapter.GUARD_FILES}
 

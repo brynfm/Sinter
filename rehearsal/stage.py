@@ -15,9 +15,10 @@ import sys
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Mapping
+from typing import Callable, Mapping, Sequence
 
 from acl import TOOL_SECONDS, Run, restrict_to_user, system32_tool, user_sid
+from child import FORBIDDEN_ENV
 from sinterlib.rehearsal_seam import DRIVES_NAME, HOME_NAME, MARKER, rehearsal_parent
 
 PYTHON_VERSION = sys.version_info[:2]
@@ -259,17 +260,18 @@ def remove_stage(made: Stage) -> bool:
     return True
 
 
-def settings_clean(made: Stage) -> list[Path]:
-    """Settings files under the fake home or project holding `disableAllHooks` (I7); empty = clean."""
+def settings_clean(made: Stage, more: Sequence[Path] = ()) -> list[Path]:
+    """Settings files under the fake home, project or `more` folders holding `disableAllHooks` (I7) or an env name that
+    switches hooks off; empty = clean."""
     found = []
-    for folder in (made.home / '.claude', made.project / '.claude'):
+    for folder in (made.home / '.claude', made.project / '.claude', *(folder / '.claude' for folder in more)):
         for name in SETTINGS_NAMES:
             path = folder / name
             try:
                 text = path.read_text(encoding='utf-8', errors='replace')
             except OSError:
                 continue
-            if DISABLE_HOOKS_KEY in text:
+            if any(word in text for word in (DISABLE_HOOKS_KEY, *FORBIDDEN_ENV)):
                 found.append(path)
     return found
 

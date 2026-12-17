@@ -180,7 +180,8 @@ def _clear_marker(marker: Path, provider: str) -> None:
 
 
 def _endpoint(env: Mapping[str, str], now: datetime, local: LocalProvider, lease: Lease) -> int | None:
-    """D1 always-on: never started or stopped here. Up (the models route answers 200 with the key) -> its down marker
+    """D1 always-on: never started or stopped here. Up (the models route answers 200 with the key; keyless: none sent,
+    R26) -> its down marker
     removed, then the fingerprint flow (T18: a moved alias followed). Down -> exit 75 + stuck line (no waiter: no
     release event exists, D2b), this job added to the marker; down again while the marker names this job -> Refusal
     (M3: one 75 per job, whichever ran between)."""
@@ -283,8 +284,8 @@ def settle(project: str | os.PathLike[str], env: Mapping[str, str], now: datetim
 
 
 def pi_env(worker: dict[str, str], record: Mapping[str, Any], env: Mapping[str, str]) -> dict[str, str]:
-    """Pi's env (D1): the worker env plus PI_LOCAL_KEY_<PROVIDER> for a local run. The test command and git keep the
-    worker env without it (Rev 2: worker_env unchanged)."""
+    """Pi's env (D1): the worker env plus PI_LOCAL_KEY_<PROVIDER> for a local run, none for a keyless one (R26: Pi's
+    block holds the literal). The test command and git keep the worker env without it (Rev 2: worker_env unchanged)."""
     local = record.get('local')
     if not isinstance(local, dict):
         return worker
@@ -292,4 +293,5 @@ def pi_env(worker: dict[str, str], record: Mapping[str, Any], env: Mapping[str, 
     provider = load_models(state_dir(env)).local.get(name)
     if provider is None:
         raise Refusal(PROVIDER_GONE.format(name=name))
-    return {**worker, key_env_name(provider.name): read_key(provider, env)}
+    key = read_key(provider, env)
+    return worker if key is None else {**worker, key_env_name(provider.name): key}

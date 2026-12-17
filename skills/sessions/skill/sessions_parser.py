@@ -16,6 +16,7 @@ import sessions_gpu
 import sessions_privacy
 import sessions_trust_cli
 from sessions_role import add_role_parser
+from sessions_msg import add_msg_parser
 from sessions_harness_verb import add_harnesses_parser
 from sessions_harness import add_resume_parser
 from sessions_base import CORE_ROLES, DEFAULT_AT_ONCE, GRANT_MAX, RUN_MAX, STOP, SUBAGENT_DAYS, SURVEY_DAYS
@@ -32,6 +33,7 @@ def build_parser() -> argparse.ArgumentParser:
         description='The Claude sessions on this project, by name, with the address to message each at today.')
     commands = parser.add_subparsers(dest='command')
     add_role_parser(commands)
+    add_msg_parser(commands)
     add_harnesses_parser(commands)
     add_resume_parser(commands)
     commands.add_parser('all', help="every project's sessions on this machine")

@@ -23,20 +23,22 @@ UNLOADED = 'Sinter command check could not load: '
 G1, G2, G5 = 'guard G1:', 'guard G2:', 'Refused by the guard mod (guard G5)'
 
 
-def constant(name: str) -> str:
-    """A string constant of index.ts, as written there (review M6: tests read the one constant)."""
-    found = re.search(rf'^const {name} =\s*"([^"]*)";', SOURCE.read_text(encoding='utf-8'), re.MULTILINE)
+WOKEN = SOURCE.parent / 'woken.ts'  # the woken-turn folder check, split from index.ts (RR-M2)
+
+
+def constant(name: str, source: Path = SOURCE) -> str:
+    """A string constant of index.ts (or woken.ts), as written there (review M6: tests read the one constant)."""
+    found = re.search(rf'^const {name} =\s*"([^"]*)";', source.read_text(encoding='utf-8'), re.MULTILINE)
     assert found, name
     return found.group(1)
 
 
-WOKEN_OUTSIDE = constant('WOKEN_OUTSIDE')
-TREE_UNTOLD = constant('TREE_UNTOLD')
-GIT_UNTOLD = constant('GIT_UNTOLD')
-CD_UNSURE = constant('CD_UNSURE')
+WOKEN_OUTSIDE = constant('WOKEN_OUTSIDE', WOKEN)
+TREE_UNTOLD = constant('TREE_UNTOLD', WOKEN)
+GIT_UNTOLD = constant('GIT_UNTOLD', WOKEN)
+CD_UNSURE = constant('CD_UNSURE', WOKEN)
 CUSTOM_TYPE = constant('CUSTOM_TYPE')
 RULES_LINE = constant('RULES_LINE')
-PI_ASK_LINE = re.search(r"^const PI_ASK_LINE =\s*'([^']*)';", SOURCE.read_text(encoding='utf-8'), re.MULTILINE).group(1)
 
 
 def call(tool: str, input: dict, **extra) -> dict:
@@ -120,17 +122,52 @@ def test_bound_bare_python_blocked_no_hook_per_command(tmp_path):
 
 @needs_node
 def test_git_add_all_in_sessions_tree_blocked_from_a_raw_cwd(tmp_path):
-    """A sessions project tree (agreement file beside .git): G2; the cwd as Pi gives it (Windows: backslashes)."""
-    board = Board(tmp_path)
+    """A sessions project tree (agreement file beside .git): G2; the cwd as Pi gives it (Windows: backslashes). Node's
+    temp folder (os.tmpdir) set outside it: a repository under temp is throwaway, G2-G4 leave it alone (second run).
+    The board sits in box/: temp = box holds the project, not home (conftest: home = tmp_path; a temp holding home
+    exempts nothing)."""
+    box = tmp_path / 'box'
+    box.mkdir()
+    board = Board(box)
     project = Path(board.pi.cwd)
     (project / '.git').mkdir(parents=True)
     (project / '.claude' / 'rules').mkdir(parents=True)
     (project / '.claude' / 'rules' / 'sessions.md').write_text('x', encoding='utf-8')
     if sys.platform == 'win32':
         assert BACKSLASH in board.pi.cwd
-    results = board.run([start(), bash('git add -A'), bash('git status')])
+    def temp_at(folder: Path) -> dict:
+        return {**os.environ, **{name: str(folder) for name in ('TEMP', 'TMP', 'TMPDIR')}}
+    outside = tmp_path / 'system-temp'
+    outside.mkdir()
+    results = board.run([start(), bash('git add -A'), bash('git status')], env=temp_at(outside))
     assert blocked(results[1], G2), results[1]
+    scratch = board.run([start(), bash('git add -A')], env=temp_at(box))
+    assert scratch[1] is None, scratch[1]
     assert results[2] is None
+    held = board.run([start(), bash('git add -A')], env=temp_at(tmp_path))  # temp = home: no exemption
+    assert blocked(held[1], G2), held[1]
+
+
+@needs_node
+def test_a_link_in_temp_to_a_sessions_tree_keeps_g2(tmp_path):
+    """Final review F-M3: temp and the repository compare where they land. A junction (Windows) or symlink in the temp
+    folder leading to a sessions tree is that tree, not scratch: G2 still refuses through it. All under tmp_path."""
+    board = Board(tmp_path)
+    project = Path(board.pi.cwd)
+    (project / '.git').mkdir(parents=True)
+    (project / '.claude' / 'rules').mkdir(parents=True)
+    (project / '.claude' / 'rules' / 'sessions.md').write_text('x', encoding='utf-8')
+    temp = tmp_path / 'system-temp'
+    temp.mkdir()
+    link = temp / 'proj'
+    if sys.platform == 'win32':
+        import _winapi
+        _winapi.CreateJunction(str(project), str(link))
+    else:
+        link.symlink_to(project, target_is_directory=True)
+    env = {**os.environ, **{name: str(temp) for name in ('TEMP', 'TMP', 'TMPDIR')}}
+    results = board.run([start(), bash(f'git -C {link.as_posix()} add -A')], env=env)
+    assert blocked(results[1], G2), results[1]
 
 
 @needs_node
@@ -163,20 +200,14 @@ def test_user_bang_command_refused_by_result(tmp_path):
 
 
 @needs_node
-def test_rule_refusal_carries_the_sinter_line_and_a_pi_ask_line_only_for_g6(tmp_path):
-    """Review M1: the rule texts are the Claude sessions' (parity); one fixed line says whose rules, and G6's
-    `ask --run` advice, which a Pi caller cannot run, gets the Pi form beside it."""
+def test_rule_refusal_carries_the_sinter_line(tmp_path):
+    """Review M1: the rule texts are the Claude sessions' (parity); one fixed line says whose rules."""
     board = Board(tmp_path)
-    mode = 'sessions.py ' + 'mode x'
-    results = board.run([start(), bash('python'), bash(mode), user_bash(mode, board.pi.cwd),
+    results = board.run([start(), bash('python'), user_bash('python', board.pi.cwd),
                          call('find', {'pattern': '*.py', 'path': Path(tmp_path.anchor).as_posix()})])
-    plain, g6, bang, walk = results[1]['reason'], results[2]['reason'], results[3]['result']['output'], results[4]['reason']
-    ask = PI_ASK_LINE.replace('{prefix}', PREFIX)
-    assert plain.startswith(RULES_LINE + NEWLINE + G1) and ask not in plain and 'ask --run' not in plain
-    assert g6.startswith(RULES_LINE + NEWLINE + 'guard G6:') and g6.endswith(NEWLINE + ask), g6
-    assert bang.startswith(RULES_LINE + NEWLINE + 'guard G6:') and bang.endswith(NEWLINE + ask)
-    assert walk.startswith(RULES_LINE + NEWLINE + G5) and ask not in walk
-    assert 'pi session status --stuck' in ask and '--on user' in ask
+    plain, bang, walk = results[1]['reason'], results[2]['result']['output'], results[3]['reason']
+    assert plain.startswith(RULES_LINE + NEWLINE + G1) and bang.startswith(RULES_LINE + NEWLINE + G1)
+    assert walk.startswith(RULES_LINE + NEWLINE + G5)
 
 
 @needs_node
@@ -572,8 +603,8 @@ def cd_sets(text: str, opener: str) -> dict[str, list[str]]:
 
 
 def test_cd_commands_match_the_guard_parser():
-    """Review M2: index.ts exempts exactly the words the guard's parser moves the folder for (folders.ts CD)."""
-    ours = cd_sets(SOURCE.read_text(encoding='utf-8'), 'const CD_COMMANDS: Record<Shell, Set<string>> = {')
+    """Review M2: woken.ts exempts exactly the words the guard's parser moves the folder for (folders.ts CD)."""
+    ours = cd_sets(WOKEN.read_text(encoding='utf-8'), 'const CD_COMMANDS: Record<Shell, Set<string>> = {')
     folders_ts = (SOURCE.parent / 'guard' / 'folders.ts').read_text(encoding='utf-8')
     theirs = cd_sets(folders_ts, 'export const CD: Record<Shell, Set<string>> = {')
     assert ours == theirs and sorted(ours) == ['bash', 'powershell'], (ours, theirs)

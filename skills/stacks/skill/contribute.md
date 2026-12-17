@@ -14,7 +14,9 @@ it (installed only where the person said yes at install).
    lines a read). Run `python "${CLAUDE_SKILL_DIR}/stacks.py" index` and `show` the entries the project overlaps.
 2. List the candidates to the user in one message, one line each: new piece, new lesson (for which entry),
    correction, new stack, tools for a stack (a skill, plugin or mod that helped or failed: what for, how long),
-   roles for a stack (use `sessions.py` notes to identify ongoing responsibilities across jobs and sessions). The user picks. A pick in step 2 is not a yes to post.
+   roles for a stack (use `sessions.py` notes to identify ongoing responsibilities across jobs and sessions). hardware lesson for local-model-runners (what a machine class measured: a new `### <GPU class>, <memory band>`
+   subsection; fields: `GPU class`, `memory band`, `runner + version`, `model family + quant`, `context`,
+   `measured bands`, `agent task pass`; bands as ranges, no exact serials or paths). The user picks. A pick in step 2 is not a yes to post.
 3. Rules for every field, the title included:
    - Strip: host names, URLs, IP addresses, file paths, repository or branch names,
      internal product, team or system names, internal packages or libraries, table or field names, customer or
@@ -29,7 +31,7 @@ it (installed only where the person said yes at install).
 4. Per pick, write the body, already stripped, to a file: `<sinter>/issues/<YYYY-MM-DD>-stacks-<short>.md`
    (`<sinter>` = the Sinter folder on this machine, the one holding `sinter.py`; the folder is gitignored). Shape:
 
-       # stacks: <new piece|lesson|correction|new stack|tools for <stack>|roles for <stack>>: <name>
+       # stacks: <new piece|lesson|correction|new stack|tools for <stack>|roles for <stack>|hardware lesson for local-model-runners>: <name>
        Realm:
        Piece (version used):
        Project: <generic description>, machine <its --machine name>, in use since <month>, scale <rough band>

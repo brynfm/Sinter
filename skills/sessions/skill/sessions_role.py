@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import secrets
 import sqlite3
 import sys
 from collections.abc import Callable, Mapping
@@ -19,6 +18,7 @@ import role_fence
 import role_identity as identity
 import role_note_text as note_text
 import sessions_claude_md as claude_md
+import sessions_msg_store as msg_store
 import sessions_role_store as roles
 from role_fence import FENCE_ENV, POWER_REFUSED, ROLE_POWERS, fence_hash  # one source: the push fence's stdlib module
 from role_identity import Caller
@@ -367,8 +367,8 @@ def _join(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str,
         print(f'joined {args.role} as member {row}')
         return 0
     proven = identity.owner_at_console(env, walk, identity.open_console(), f'join a Codex chat to {args.role}')
-    member_id = f'codex-{secrets.token_hex(4)}'
     with _writing(project) as conn:
+        member_id = msg_store.mint_codex_id(conn)  # S2 D1: free in chat_members and role_members alike
         if proven:
             roles.add_member(conn, roles.Member(args.role, member_id, None, harness, None, None, args.label, stamp,
                                                 'owner', None))

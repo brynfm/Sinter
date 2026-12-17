@@ -305,7 +305,8 @@ def run_hook(world, cwd):
                           env=hook_env(world), cwd=cwd, timeout=30)
 
 
-def test_the_hook_nudges_after_the_notice_line(tmp_path):
+def test_the_hook_nudges_after_the_notice_line(tmp_path, monkeypatch):
+    monkeypatch.setenv('SINTER_NOTICE_SECONDS', '60')  # the 1 s budget dropped the line on a loaded machine (j664)
     world = World(tmp_path)
     shutil.copytree(ROOT / 'sinterlib', world.sinter / 'sinterlib', ignore=shutil.ignore_patterns('__pycache__'))
     installed(world)
@@ -313,6 +314,15 @@ def test_the_hook_nudges_after_the_notice_line(tmp_path):
     done = run_hook(world, git_tree(tmp_path))
     lines = done.stdout.decode().splitlines()
     assert lines[0].startswith('Sinter: 1 here but unknown to Sinter') and lines[1:] == [NUDGE]
+
+
+def test_a_notice_slower_than_its_budget_is_dropped_and_the_nudge_stays(tmp_path, monkeypatch):
+    monkeypatch.setenv('SINTER_NOTICE_SECONDS', '0.001')
+    world = World(tmp_path)
+    shutil.copytree(ROOT / 'sinterlib', world.sinter / 'sinterlib', ignore=shutil.ignore_patterns('__pycache__'))
+    installed(world)
+    world.live_file('skills/other/SKILL.md', 'O')
+    assert run_hook(world, git_tree(tmp_path)).stdout.decode().splitlines() == [NUDGE]
 
 
 def test_in_the_usage_probe_the_hook_prints_nothing(tmp_path):

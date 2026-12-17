@@ -10,8 +10,9 @@ each part of a project has its own Claude session and the sessions hand each oth
 The guard refuses commands that can do damage and says what to do instead. It also sends a broad `pytest` run, in a project with a test map, to the test runner; up to three named test files and single tests run as typed.
 
 In projects `/sessions` has set up, it refuses git commands that are unsafe in a working tree several sessions share:
-`git add -A`, a commit of the whole index, and a revert that can discard another session's edits. In an autonomous
-project (its CLAUDE.md holds `## Decisions: autonomous project`) it also refuses a push that skips the pre-push secret
+`git add -A`, a commit of the whole index, and a revert that can discard another session's edits. A throwaway
+repository in the temp folder is left alone, unless the temp folder is a drive root, your home folder or a folder above
+it, or the command names another git folder or work tree. In an autonomous project (its CLAUDE.md holds `## Decisions: autonomous project`) it also refuses a push that skips the pre-push secret
 scan (`--no-verify`, `core.hooksPath`).
 
 In every project it refuses:
@@ -24,12 +25,9 @@ In every project it refuses:
   `--model $VAR` is refused because the guard cannot read it.
 - A shell command naming Claude's login file (`.credentials.json`), its conversation history or `~/.claude.json`. The
   machine's Read deny covers only the Read tool.
-- A model's write into a board's request folder (`.claude/session-roles/dashboard/requests/`): by a file tool, or by
-  any shell line naming it except plain reads, optionally piped into filters and chained with each other (no cd).
-  The same goes for Sinter's Pi budget file (`models.json` in Sinter's Pi state folder: one plain read only) and
-  for `sessions.py pi models budget` or `apply`. Only you raise a
-  paid spending cap: the board's Set cap types the command into a terminal and you press Enter, or you run it in your
-  own terminal.
+
+The guard matches command text, so it catches accidents, not a model set on getting round it. Security comes from a
+sandbox.
 
 In every project it also watches subagents:
 

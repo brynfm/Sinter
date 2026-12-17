@@ -1,0 +1,1 @@
+{"schema": 1, "servers": [{"runner": "ollama", "port": 11434, "path": "/api/tags"}, {"runner": "lmstudio", "port": 1234, "path": "/v1/models"}, {"runner": "llamacpp", "port": 8080, "path": "/v1/models"}, {"runner": "vllm", "port": 8000, "path": "/v1/models"}]}

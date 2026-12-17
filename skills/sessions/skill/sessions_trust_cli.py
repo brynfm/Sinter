@@ -26,8 +26,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import re
 import urllib.parse
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -62,6 +63,8 @@ NO_STORE_LIST = 'trust: no trusted machine store ({reason}): every destination c
 PRIVATE_LOCAL = ('; pi run --private still counts a pi local setup entry at its recorded local address as machine '
                  '(PRIV S4)')  # review M1: the D23 gate's branch for an absent or untrusted store
 UNPARSEABLE = 'store: {name} does not parse; sessions.py store setup resets it (its entries are lost)'
+IDENTITY_FORM = 'identity:'  # j299 T9: trust remove identity:<hex>
+IDENTITY_HEX = re.compile(r'[0-9a-f]{12,64}')
 
 
 def add_store_parser(commands: argparse._SubParsersAction) -> None:
@@ -81,7 +84,7 @@ def add_trust_parser(commands: argparse._SubParsersAction) -> None:
     put.add_argument('destination', metavar='DEST', help=DEST_FORMS)
     put.add_argument('level', metavar='LEVEL', choices=TRUSTS, help=' | '.join(TRUSTS))
     remove = verbs.add_parser('remove', help="a destination's entry out through the admin prompt (it counts open)")
-    remove.add_argument('destination', metavar='DEST', help=DEST_FORMS)
+    remove.add_argument('destination', metavar='DEST', help=DEST_FORMS + '; or identity:<12+ hex> (sessions.py check)')
 
 
 def add_rules_parser(verbs: argparse._SubParsersAction) -> None:
@@ -113,7 +116,7 @@ def run_rules(root: Path, env: Mapping[str, str], now: datetime, args: argparse.
     """`privacy rules set LEVEL TRUST`; `root` and `now` unused (the dispatch's order)."""
     import sessions_directory  # deferred: large
     sessions_directory._terminal_only(env)
-    store, documents = _changing_store(store_reader.RULES_JSON)
+    store, documents = changing_store(store_reader.RULES_JSON)
     level, new = args.level, args.trust
     old = _held(documents, store_reader.RULES_JSON, 'rules', level, TRUSTS)
     if old == new and store.rule_for(level) == new:
@@ -403,7 +406,7 @@ def _offered(roots: list[Path], store: privacy.StoreView | None = None) -> list[
 
 # -- trust, trust set|remove, privacy rules set (T11) ----------------------------------------------------------------
 
-def _changing_store(name: str) -> tuple[store_reader.TrustedStore, dict[str, object]]:
+def changing_store(name: str) -> tuple[store_reader.TrustedStore, dict[str, object]]:
     """The trusted store a change verb edits and its files as the helper parses them; `name`, the file it edits,
     unparseable -> refused here (the helper would refuse it: setup resets it)."""
     view = privacy.current_store(floor.PLATFORM)
@@ -418,20 +421,56 @@ def _changing_store(name: str) -> tuple[store_reader.TrustedStore, dict[str, obj
     return view, documents
 
 
-def _set_trust(env: Mapping[str, str], name: str, new: Trust | None) -> int:
-    """`trust set` (new) or `trust remove` (None); each also removes the entries labelled DEST at other identities
-    (review I1, C1 ruling b): `changed` clears, nothing stays silent under DEST's name."""
+def trust_changes(env: Mapping[str, str], name: str, new: Trust | None,
+                  changing: Callable[[], tuple[store_reader.TrustedStore, dict[str, object]]]
+                  ) -> tuple[store_reader.TrustedStore, str | None, list[Change]]:
+    """DEST's changes as `trust set` (new) or `trust remove` (None) build them, before any prompt; `pi apply` uses it
+    too (j299 T8-3). (store, DEST's identity, changes). `changing` gives the store and its parsed files (changing_store),
+    called after DEST resolves: a bad DEST is refused first. Each also removes the entries labelled DEST at other
+    identities (review I1, C1 ruling b): `changed` clears, nothing stays silent under DEST's name."""
+    if name.startswith(IDENTITY_FORM):
+        return _identity_changes(name, new, changing)
     fields = resolve_destination(name, env) if new is not None else _removed_fields(name, env)
     if new == 'machine' and fields is not None and fields.harness in MACHINE_REFUSED_HARNESSES:
         raise Refusal('trust: ' + MACHINE_REFUSED.format(harness=fields.harness))
     identity = _identity(name, fields, new is None)
-    store, documents = _changing_store(store_reader.TRUST_JSON)
+    store, documents = changing()
     batch: list[Change] = []
     if fields is not None and identity is not None:
         old = cast('Trust | None', _held(documents, store_reader.TRUST_JSON, 'destinations', identity, TRUSTS))
         if (old is not None) if new is None else (old != new or store.trust_for_identity(identity) != new):
             batch.append(trust_change.trust_change(fields, name, old, new))
-    batch += _labelled(documents, name, identity)
+    return store, identity, batch + _labelled(documents, name, identity)
+
+
+def _identity_changes(name: str, new: Trust | None,
+                      changing: Callable[[], tuple[store_reader.TrustedStore, dict[str, object]]]
+                      ) -> tuple[store_reader.TrustedStore, str | None, list[Change]]:
+    """`trust remove identity:<hex>` (j299 T9: an orphan identity, sessions.py check): the one entry the store reads
+    whose key starts with <hex> (12 to 64 lowercase hex), removed under its own label."""
+    prefix = name[len(IDENTITY_FORM):]
+    if new is not None:
+        raise Refusal(f'trust: {IDENTITY_FORM}<hex> takes remove only: trust set names a destination')
+    if not IDENTITY_HEX.fullmatch(prefix):
+        raise Refusal(f'trust: {name!r}: {IDENTITY_FORM} takes 12 to 64 lowercase hex digits')
+    store, documents = changing()
+    document = documents.get(store_reader.TRUST_JSON)
+    entries = document.get('destinations') if isinstance(document, dict) else None
+    keys = [key for key in sorted(entries) if key.startswith(prefix)] if isinstance(entries, dict) else []
+    if len(keys) != 1:
+        raise Refusal(f'trust: {name}: ' + ('no store entry has it' if not keys else
+                                           f'{len(keys)} store entries start with it: give more hex'))
+    assert isinstance(entries, dict)
+    entry, read = entries[keys[0]], _store_reads(keys[0], entries[keys[0]])
+    if read is None:
+        raise Refusal(f'trust: {name}: ' + _unlisted_note('', True, False))
+    label = entry.get('label') if isinstance(entry.get('label'), str) else name
+    return store, keys[0], [trust_change.trust_change(read[0], label, read[1], None)]
+
+
+def _set_trust(env: Mapping[str, str], name: str, new: Trust | None) -> int:
+    """`trust set` (new) or `trust remove` (None): trust_changes, one admin prompt, the store read back."""
+    store, identity, batch = trust_changes(env, name, new, lambda: changing_store(store_reader.TRUST_JSON))
     if not batch:
         subject = f'trust: {name}' + (f' {identity[:12]}' if identity is not None else '')
         print(f'{subject}: no entry the store reads (it counts open): nothing to remove' if new is None else

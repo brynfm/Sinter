@@ -15,7 +15,8 @@ Guard paths (R14, F8): `<config root>/sinter/guard-paths.json` `{schema, marked,
 (`*`, `?`, `[...]`, `**` any names; a name's own glob characters as one-character classes); a path is covered when it
 or a folder above it matches. Projects: the roots named, the previous file's (its privacy.json entries), every floor
 root of a trusted store; one without privacy.json and floor drops out. Rewritten by every mark or floor change,
-`privacy guard-paths` (SessionStart notice hook) and `check` (T22)."""
+`privacy guard-paths` (SessionStart notice hook) and `check` (T22). No guard reads it since the guard cut (G12 gone):
+its projects feed known_roots (trust setup)."""
 from __future__ import annotations
 
 import argparse
@@ -438,7 +439,7 @@ def add_floor_parsers(verbs: argparse._SubParsersAction) -> None:
                                            'machine store: privacy.json alone)')
     lower.add_argument('target', metavar='PATH|GLOB')
     lower.add_argument('--level', choices=LEVELS, required=True)
-    verbs.add_parser('guard-paths', help="rewrite the guard's list of marked and write-protected paths")
+    verbs.add_parser('guard-paths', help='rewrite the list of marked and write-protected paths (trust setup reads its projects)')
 
 
 def run_privacy_floor(root: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace) -> int:
@@ -537,7 +538,7 @@ def unmark_floor(top: Path, env: Mapping[str, str], pattern: str) -> bool:
 # -- guard paths (R14) -----------------------------------------------------------------------------------------------
 
 def guard_paths_file(env: Mapping[str, str]) -> Path:
-    return config_root(env) / 'sinter' / GUARD_PATHS  # Ruling F8: the fixed path the guard mod reads
+    return config_root(env) / 'sinter' / GUARD_PATHS  # Ruling F8's fixed path; no guard reads it since the guard cut
 
 
 def _glob(path: Path | str) -> str:
@@ -577,7 +578,7 @@ def listed_roots(path: Path) -> list[Path]:
 
 
 def write_guard_paths(env: Mapping[str, str], roots: Iterable[Path] = ()) -> Path:
-    """The guard's list rewritten (temp + replace); raises OSError when it cannot be. Projects: `roots` plus every one
+    """The marked-paths list rewritten (temp + replace); raises OSError when it cannot be. Projects: `roots` plus every one
     setup knows (security review F2: a list a file tool emptied is rebuilt, not only re-read)."""
     path = guard_paths_file(env)
     store = privacy.current_store(PLATFORM)

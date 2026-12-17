@@ -229,7 +229,7 @@ def test_with_a_coordinator_a_session_holding_requests_until_cleared_draws_no_wa
 
 
 def test_the_coordinator_never_holds_a_session_for_the_users_spec_or_plan_approval():
-    # Review A-F16: the working-with-the-user rule never asks the user to review a spec or plan; independent review passes them.
+    # Review A-F16: spec and plan approval is the user's (the lead's in autonomous mode), never the coordinator's to hold.
     from pathlib import Path
     text = ' '.join((Path(sessions.__file__).parent / 'coordinator.md').read_text(encoding='utf-8').split())
     assert 'approves its specs and plans' not in text

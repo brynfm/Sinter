@@ -10,6 +10,7 @@ import pytest
 
 import testing
 import testing_budget
+import testing_short
 from test_pause_peak import busy_json_stub
 from test_record import budget_config, history, run_line, status_of
 from test_run import project, run_lines  # noqa: F401  (the fixture)
@@ -264,6 +265,7 @@ def argv_seen(tmp_path):
 
 def test_cpu_at_its_limit_runs_fewer_workers_and_keeps_the_identity(project, tmp_path):
     pytest_target(project, tmp_path)
+    project.mp.setattr(testing_short, 'SHORT_SECONDS', 0)  # a normal-slot run: the short lane caps -n at 2
     project.mp.setattr(testing_budget, 'read_memory', roomy)
     busy_json_stub(tmp_path, json.dumps(load(busy=True, cpu=97.0, reasons=['CPU at 97%'])))
     result = project.run('--target', 'a')

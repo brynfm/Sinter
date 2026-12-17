@@ -39,7 +39,8 @@ if TYPE_CHECKING:
 
 PROVIDER_ENV = {'anthropic': ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_OAUTH_TOKEN'),
                 'google': ('GEMINI_API_KEY', 'GOOGLE_API_KEY'), 'openai': ('OPENAI_API_KEY',),
-                'openai-codex': ()}  # j484: OAuth only, pi-ai env-api-keys.js maps no env key for it
+                'openai-codex': (),  # j484: OAuth only, pi-ai env-api-keys.js maps no env key for it
+                'openrouter': ('OPENROUTER_API_KEY',)}  # provider id -> its key variables
 HOME_PROVIDER = 'anthropic'  # code stays with the provider the user already works with: no projects list needed
 TIER_UP_ACCEPTED = 5  # spec D6: tier-up suggested at this many accepted, none rejected, at the model's top tier
 PROBE_SECONDS = 60
@@ -126,6 +127,19 @@ def pi_command(which: Callable[[str], str | None] = shutil.which) -> list[str] |
     if not isinstance(script, str) or not (package / script).is_file():
         return None
     return [node, str(package / script)]
+
+
+def pi_package_version(cli: Path) -> str | None:
+    """The version in the package.json named PI_PACKAGE above Pi's entry script `cli`; None when none is found."""
+    for folder in cli.parents:
+        try:
+            data = json.loads((folder / 'package.json').read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            continue
+        if isinstance(data, dict) and data.get('name') == '/'.join(PI_PACKAGE[1:]):
+            version = data.get('version')
+            return version if isinstance(version, str) else None
+    return None
 
 
 class LoginNotReady(Refusal):
@@ -473,6 +487,7 @@ def _budget(state: Path, models: Models, args: argparse.Namespace, now: datetime
 def set_budget(state: Path, provider: str, changes: Mapping[str, Any], now: datetime) -> Budget:
     """The one budget writer (`pi models budget`): `changes` (models.json keys) over the provider's budget as
     reloaded under models_lock, checked, saved, the level file refreshed. Refusal on a bad budget."""
+    from sessions_pi_local import loopback_of  # lazy: not a part
     with models_lock(state, now):
         models = load_models(state)
         current = models.budgets.get(provider)
@@ -480,7 +495,7 @@ def set_budget(state: Path, provider: str, changes: Mapping[str, Any], now: date
         if data.get('fixRounds') is None:
             raise Refusal(FIX_ROUNDS_NEEDED.format(provider=sanitize(str(provider))))
         try:
-            budget = budget_from(provider, data, provider in models.local)
+            budget = budget_from(provider, data, provider in models.local, loopback_of(models.local, provider))
         except ValueError as error:
             raise Refusal(BUDGET_REFUSED.format(detail=error)) from None
         save_models(state, replace(models, budgets={**models.budgets, provider: budget}))

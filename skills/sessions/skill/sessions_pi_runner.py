@@ -116,19 +116,19 @@ def _pi_found() -> tuple[str, Path]:
     if command is None:
         raise Refusal(PI_MISSING.format(least=least, major=PI_LEAST[0], detail='pi or node is not on PATH'))
     cli = Path(command[1])
-    for folder in cli.parents:
-        try:
-            data = json.loads((folder / 'package.json').read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            continue
-        if isinstance(data, dict) and data.get('name') == PI_PACKAGE_NAME:
-            version = str(data.get('version'))
-            found = re.match(r'(\d+)\.(\d+)\.(\d+)', version)
-            parts = tuple(int(part) for part in found.groups()) if found else ()
-            if not parts or parts[0] != PI_LEAST[0] or parts < PI_LEAST:
-                raise Refusal(PI_MISSING.format(least=least, major=PI_LEAST[0], detail=f'found {version}'))
-            return command[0], cli
-    raise Refusal(PI_MISSING.format(least=least, major=PI_LEAST[0], detail=f'no {PI_PACKAGE_NAME} package.json'))
+    version = sessions_pi_models.pi_package_version(cli)
+    if version is None:
+        raise Refusal(PI_MISSING.format(least=least, major=PI_LEAST[0], detail=f'no {PI_PACKAGE_NAME} package.json'))
+    if not pi_version_meets(version):
+        raise Refusal(PI_MISSING.format(least=least, major=PI_LEAST[0], detail=f'found {version}'))
+    return command[0], cli
+
+
+def pi_version_meets(version: str) -> bool:
+    """PI_LEAST or a later release of the same major."""
+    found = re.match(r'(\d+)\.(\d+)\.(\d+)', version)
+    parts = tuple(int(part) for part in found.groups()) if found else ()
+    return bool(parts) and parts[0] == PI_LEAST[0] and parts >= PI_LEAST
 
 
 def pi_cli() -> Path:

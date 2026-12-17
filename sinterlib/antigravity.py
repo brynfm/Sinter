@@ -18,8 +18,9 @@ PLUGIN_DESCRIPTION = "Sinter's skills, rules and command guard for Antigravity."
 HARNESS_SOURCE = 'harness/antigravity'
 GUARD, HOOKS, RULES, PLUGIN = 'scripts/guard.py', 'hooks.json', 'rules/AGENTS.md', 'plugin.json'
 GUARD_WINDOWS = 'scripts/guard_windows.py'  # guard.py imports it: written before guard.py (final review F1)
-# G10, G11 (j436): guard.py loads both by path and denies every call without one: written before it, removed after
-GUARD_PARTS = ('guard_claudefiles.py', 'guard_requests.py')
+# G10, Codex's plain-read test, the lexer, the POSIX parse (j524): guard.py loads each by path and denies every call
+# without one: written before it, removed after
+GUARD_PARTS = ('guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py', 'guard_reader.py', 'guard_shell.py')
 BOARD_HOOK, PREFIX_FILE = 'scripts/ag_hook.py', 'scripts/ag-command.json'  # the hook reads only this copy, beside it
 BOARD_CORE = 'scripts/outside_hook_core.py'  # ag_hook imports it from beside itself (j361): written before the hook
 # Plugin path -> repo source of the board hook's files, in write order (the core before the hook that imports it)

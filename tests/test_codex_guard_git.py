@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 
 import pytest
 
@@ -81,13 +82,23 @@ def tmp_home(monkeypatch, tmp_path):
     monkeypatch.setenv('USERPROFILE', str(tmp_path))
 
 
+@pytest.fixture(autouse=True)
+def temp_elsewhere(monkeypatch, tmp_path_factory):
+    """pytest's folders sit under the temp folder, where G2-G4 leave scratch repos alone: the temp folder moved to a
+    sibling, so the repos here are project trees."""
+    root = tmp_path_factory.getbasetemp() / 'guard-temp'
+    root.mkdir(exist_ok=True)
+    monkeypatch.setattr(tempfile, 'tempdir', str(root))
+    return root
+
+
 def posix(path):
     return path.as_posix()
 
 
 def judge_line(text, windows, cwd, home=None):
     """What T3 wires: each command of the line through C-PUSH and the git rules, the commands before it passed on."""
-    parsed = guard._windows_parse(text) if windows else guard.segments(text)
+    parsed = guard._windows_parse(text) if windows else guard.plain_segments(text)
     assert parsed is not None, text
     before = []
     for argv, _ in parsed:
@@ -267,6 +278,61 @@ def test_no_tree_rules_on(tmp_path):
     """Outside any checkout the target is no linked worktree: the rules stay on (d348 ruling 1)."""
     for windows in (False, True):
         assert judge_line('git stash', windows, tmp_path).startswith('guard G4:')
+
+
+# ---- scratch repos: under the temp folder G2-G4 stay off (paths only, nothing made)
+
+def _scratch_cases(rule, lines, project, scratch):
+    for line in lines:
+        for windows in (False, True):
+            said = judge_line(line, windows, posix(project)) or ''
+            assert said.startswith(f'guard {rule}:'), (line, windows, said)
+            assert judge_line(line, windows, posix(scratch)) is None, (line, windows)
+
+
+def test_g2_whole_tree_add_allowed_in_a_scratch_repo(tmp_path, temp_elsewhere):
+    _scratch_cases('G2', ['git add -A', 'git add .'], tmp_path / 'Dev' / 'proj', temp_elsewhere / 'scratch')
+
+
+def test_g3_commit_without_paths_allowed_in_a_scratch_repo(tmp_path, temp_elsewhere):
+    _scratch_cases('G3', ['git commit -m x', 'git commit -a -m x'], tmp_path / 'Dev' / 'proj',
+                   temp_elsewhere / 'scratch')
+
+
+def test_g4_discard_allowed_in_a_scratch_repo(tmp_path, temp_elsewhere):
+    lines = ['git checkout -- .', 'git restore .', 'git reset --hard', 'git stash', 'git merge x', 'git pull',
+             'git rebase x', 'git switch -f x']
+    _scratch_cases('G4', lines, tmp_path / 'Dev' / 'proj', temp_elsewhere / 'scratch')
+
+
+def test_scratch_repo_is_below_the_temp_folder_resolved():
+    temp = tempfile.gettempdir()
+    scratch = guard_git.in_scratch_repo
+    assert scratch(os.path.join(temp, 'scratch', 'sub')) and not scratch(temp)
+    assert not scratch(os.path.join(temp, 'scratch', '..', '..', 'proj')) and not scratch(None)
+    assert not scratch(temp + 'x')  # a sibling sharing the prefix
+    assert scratch(os.path.join(temp.upper(), 'scratch')) == (os.name == 'nt')  # case-insensitive on Windows only
+
+
+def test_scratch_repo_not_when_temp_is_a_root_or_holds_home(tmp_path, monkeypatch):
+    """Final review F-M2: a temp folder that is a drive or file system root, or home (tmp_home: tmp_path) or a folder
+    above it, holds projects: nothing below it counts as scratch. A temp folder below home still does. Paths only."""
+    scratch = guard_git.in_scratch_repo
+    target = str(tmp_path / 'tmp' / 'scratch')
+    for temp in (os.path.abspath(os.sep), str(tmp_path.parent), str(tmp_path)):
+        monkeypatch.setattr(tempfile, 'tempdir', temp)
+        assert not scratch(target), temp
+        assert not scratch(target, str(tmp_path)), temp
+    monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path / 'tmp'))
+    assert scratch(target) and scratch(target, str(tmp_path))
+    assert not scratch(target, str(tmp_path / 'tmp' / 'scratch' / 'home'))  # a given home below temp
+
+
+def test_scratch_repo_moved_by_git_env_or_a_target_outside_stays_refused(tmp_path, temp_elsewhere):
+    scratch = posix(temp_elsewhere / 'scratch')
+    assert judge_line('GIT_DIR=x git add -A', False, scratch).startswith('guard G2:')
+    assert judge_line(f'git -C {posix(tmp_path)} add -A', False, scratch).startswith('guard G2:')
+    assert judge_line(f'git --work-tree={posix(tmp_path)} add -A', False, scratch).startswith('guard G2:')
 
 
 # ---- C-PUSH

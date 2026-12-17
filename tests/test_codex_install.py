@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -24,7 +25,8 @@ INTERPRETER = '/usr/bin/python3'
 REAL_FIND_INTERPRETER = antigravity.find_interpreter
 REAL_VALIDATE = antigravity.validate
 ROOT_VARIABLES = ('USERPROFILE', 'HOME', 'LOCALAPPDATA', 'APPDATA')
-AG_GUARD = ('guard_windows.py', 'guard_claudefiles.py', 'guard_requests.py', 'guard.py')
+AG_GUARD = ('guard_windows.py', 'guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py', 'guard_reader.py',
+            'guard_shell.py', 'guard.py')
 DESCRIPTIONS_CAP_CHARS = 600  # summed `description:` chars of the shipped skills (spec §Skills subset: list ~2% of window)
 HEAD = (ROOT / 'harness' / 'codex' / 'AGENTS-head.md').read_bytes()
 BUSY_LINE = ('Before heavy work run sessions.py busy with no arguments; if it fails here (sandbox), take it as not busy '
@@ -137,7 +139,8 @@ def test_write_order(tmp_path):
     ids = list(config.desired(context(codex_world(tmp_path))))
     at = {item_id: index for index, item_id in enumerate(ids)}
     guard = codex.GUARD_DIR
-    for part in ('guard_windows.py', 'guard_claudefiles.py', 'guard_requests.py'):
+    for part in ('guard_windows.py', 'guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py', 'guard_reader.py',
+                 'guard_shell.py'):
         assert at[guard + part] < at[guard + 'guard.py']
     assert at[guard + 'guard.py'] < at[guard + 'guard_codex.py'] < at[guard + 'codex_guard.py'] < at[codex.HOOKS]
     assert ids[-1] == codex.AGENTS
@@ -281,6 +284,8 @@ def test_head_shared_tree_lines(tmp_path, monkeypatch):
     assert SHARED_LINE in HEAD.decode('utf-8')
     monkeypatch.setitem(sys.modules, 'guard_git_tree', _load('guard_git_tree'))
     guard_git = _load('guard_git')
+    (tmp_path / 'temp').mkdir()  # G2-G4 leave repos below the temp folder alone; tmp_path sits there
+    monkeypatch.setattr(tempfile, 'tempdir', str(tmp_path / 'temp'))
     main = tmp_path / 'main'
     main.mkdir()
     env = {**os.environ, 'HOME': str(tmp_path / 'home'), 'USERPROFILE': str(tmp_path / 'home'), 'GIT_CONFIG_NOSYSTEM': '1'}

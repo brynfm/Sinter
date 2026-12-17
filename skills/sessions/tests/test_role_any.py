@@ -20,7 +20,8 @@ from test_role_commands import CLAUDE_WALK, SHELL_WALK, Console, git, log_rows, 
 REPO = Path(__file__).resolve().parents[3]
 TOKEN = re.compile(r'\b[0-9a-f]{48}\b')
 CODEX_EXE = [identity.Proc(10, 1, 'codex.exe', 5, '')]
-CODEX_NODE = [identity.Proc(10, 1, 'node.exe', 5, 'node C:/npm/node_modules/@openai/codex/bin/codex.js')]
+CODEX_NODE = [identity.Proc(10, 1, 'node', 5, 'node /npm/node_modules/@openai/codex/bin/codex.js',
+                            ('node', '/npm/node_modules/@openai/codex/bin/codex.js'))]  # the reader's exact argv
 
 
 @pytest.fixture

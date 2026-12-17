@@ -314,5 +314,117 @@ class Platforms(unittest.TestCase):
             self.assertEqual(reader.sample(), EMPTY)
 
 
+class Drives:
+    """Fake kernel32 drive calls."""
+    def __init__(self, types, sizes=None, list_ok=True):
+        self.types, self.list_ok = types, list_ok
+        self.sizes = sizes or {root: (500 * MIB, 100 * MIB) for root in types}
+
+    def GetLogicalDriveStringsW(self, length, buf):
+        if not self.list_ok:
+            return 0
+        text = "".join(root + "\0" for root in self.types) + "\0"
+        buf[:len(text)] = text
+        return len(text) - 1
+
+    def GetDriveTypeW(self, root):
+        return self.types[root]
+
+    def GetDiskFreeSpaceExW(self, root, available, total, unused):
+        total._obj.value, available._obj.value = self.sizes[root]
+        return 1
+
+
+def disks_on(platform, **seams):
+    with patch.object(reader, "_PLATFORM", platform):
+        patches = [patch.object(reader, name, value) for name, value in seams.items()]
+        for item in patches:
+            item.start()
+        try:
+            return reader.fixed_disks()
+        finally:
+            for item in patches:
+                item.stop()
+
+
+class FixedDisks(unittest.TestCase):
+    def test_fixed_disks_windows_fixed_only(self):
+        kernel = Drives({"C:\\": 3, "E:\\": 2, "Z:\\": 4})
+        rows = disks_on("win32", _dll=lambda name, **kw: kernel)
+        self.assertEqual([row[0] for row in rows], ["C:\\"])
+
+    def test_fixed_disks_values_mib(self):
+        kernel = Drives({"C:\\": 3}, {"C:\\": (500 * MIB + 5, 120 * MIB)})
+        self.assertEqual(disks_on("win32", _dll=lambda name, **kw: kernel), [("C:\\", 500, 120)])
+
+    def test_fixed_disks_unreadable_none(self):
+        kernel = Drives({"C:\\": 3}, list_ok=False)
+        self.assertIsNone(disks_on("win32", _dll=lambda name, **kw: kernel))
+        self.assertIsNone(disks_on("win32", _dll=Mock(side_effect=OSError("hidden"))))
+        self.assertIsNone(disks_on("linux", _read_mounts=Mock(side_effect=OSError("hidden"))))
+        self.assertIsNone(disks_on("plan9"))
+
+    def test_report_fields_unchanged(self):
+        self.assertEqual(set(core.report()), set(EMPTY))
+        self.assertEqual(core.report(), EMPTY)
+
+    def test_fixed_disks_skips_network_mounts(self):
+        mounts = "/dev/sda1 / ext4 rw 0 0\nserver:/x /mnt/share nfs4 rw 0 0\n//h/s /media/smb cifs rw 0 0\n"
+        asked = []
+
+        def statvfs(path):
+            asked.append(path)
+            if path != "/":
+                raise AssertionError("network or unlisted path statted: " + path)
+            return SimpleNamespace(f_blocks=1000, f_bavail=250, f_frsize=MIB)
+
+        listing = {"/mnt": ["share"], "/media": ["smb"]}
+        rows = disks_on("linux", _read_mounts=lambda: mounts, _statvfs=statvfs, _home=lambda: "/",
+                        _listdir=lambda path: listing[path])
+        self.assertEqual(rows, [("/", 1000, 250)])
+        self.assertEqual(asked, ["/"])
+
+    def test_fixed_disks_linux_real_local_mounts_only(self):
+        mounts = ("/dev/sda1 / ext4 rw 0 0\n/dev/sdb1 /mnt/data ext4 rw 0 0\ntmpfs /mnt/wsl tmpfs rw 0 0\n"
+                  "overlay /mnt/layer overlay rw 0 0\nrc: /mnt/cloud fuse.rclone rw 0 0\n"
+                  "systemd-1 /mnt/auto autofs rw 0 0\nhost /mnt/ceph ceph rw 0 0\n/dev/sdc1 /media/me/usb\\040disk ext4 rw 0 0\n")
+        asked = []
+
+        def statvfs(path):
+            asked.append(path)
+            return SimpleNamespace(f_blocks=1000, f_bavail=250, f_frsize=MIB)
+
+        listing = {"/mnt": ["data", "wsl", "layer", "cloud", "auto", "ceph", "plain"], "/media": ["me"]}
+        rows = disks_on("linux", _read_mounts=lambda: mounts, _statvfs=statvfs, _home=lambda: "/home/me",
+                        _listdir=lambda path: listing[path])  # /mnt/plain, /media/me, /home/me: not mount points
+        self.assertEqual([row[0] for row in rows], ["/", "/mnt/data"])
+        self.assertEqual(asked, ["/", "/mnt/data"])
+
+    def test_fixed_disks_linux_truncated_mount_table_unreadable(self):
+        from unittest.mock import mock_open
+        big = "x" * ((1 << 20) + 1)
+        with patch.object(reader, "open", mock_open(read_data=big), create=True):
+            self.assertIsNone(disks_on("linux", _statvfs=Mock(side_effect=AssertionError("statted"))))
+
+    def test_fixed_disks_macos_local_only(self):
+        def statvfs(path):
+            return SimpleNamespace(f_blocks=10, f_bavail=5, f_frsize=MIB)
+
+        mounts = ("/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)\n"
+                  "/dev/disk5s1 on /Volumes/My Data (apfs, local, nodev, nosuid, journaled, noowners)\n"
+                  "//u@nas/share on /Volumes/Net (smbfs, nodev, nosuid, mounted by u)\n"
+                  "/dev/disk3s4@snap on /Volumes/com.apple.TimeMachine.localsnapshots/Backups.backupdb/m/x/Data "
+                  "(apfs, local, read-only, journaled, nobrowse)\n"
+                  "map auto_home on /System/Volumes/Data/home (autofs, automounted, nobrowse)\n")
+        rows = disks_on("darwin", _mac_mounts=lambda: mounts, _statvfs=statvfs)
+        self.assertEqual([row[0] for row in rows], ["/", "/Volumes/My Data"])
+
+    def test_fixed_disks_macos_mount_timeout_unreadable(self):
+        # a hung mount listing marks disks unknown; it never escapes as a crash
+        hung = Mock(side_effect=reader.subprocess.TimeoutExpired(["/sbin/mount"], 5))
+        with patch.object(reader.subprocess, "run", hung):
+            self.assertIsNone(disks_on("darwin", _statvfs=Mock(side_effect=AssertionError("statted"))))
+
+
 if __name__ == "__main__":
     unittest.main()

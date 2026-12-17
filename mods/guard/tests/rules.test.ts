@@ -48,6 +48,11 @@ describe('G1 python with no program', () => {
     ], { shell: 'powershell' })
   })
 
+  test('blocks it in an unquoted heredoc body and in a redirect target', () => {
+    blocked('G1', ['cat <<EOF > n.md\nnote $(python)\nEOF', 'echo x > "$(python)"'])
+    blocked('G2', ['cat <<EOF\n$(git add -A)\nEOF', 'echo x > "$(git add -A)"'])
+  })
+
   test('blocks it in every project, set up for /sessions or not', () => {
     blocked('G1', ['python'], { sessions: false })
   })
@@ -60,6 +65,19 @@ describe('G1 python with no program', () => {
       'python3 -I -c x', 'python -- f.py', 'python -W ignore f.py', 'echo python', 'pip install x', 'pytest -q',
     ])
     allowed(['Start-Process python -ArgumentList "f.py"', "'print(1)' | python -", 'python -c "print(1)"'], {
+      shell: 'powershell',
+    })
+  })
+
+  // A PowerShell argument in `( ... )`: the words after it stay with the command it belongs to (refusal sample
+  // 2026-12-05, docs/evidence/guard-refusals-2026-12-17.md); the commands inside it are still judged.
+  test('a PowerShell word after a ( ... ) argument is no command of its own', () => {
+    allowed([
+      "Test-Path (Join-Path (Split-Path $py) 'pythonw.exe')",
+      "\"p: \" + (Test-Path (Join-Path (Split-Path $py) 'pythonw.exe'))",
+      "Join-Path (Split-Path $py) 'python.exe'",
+    ], { shell: 'powershell' })
+    blocked('G1', ['Write-Output (python)', 'Write-Output (Split-Path $p) (python)', '(python)', 'if (python) { 1 }'], {
       shell: 'powershell',
     })
   })

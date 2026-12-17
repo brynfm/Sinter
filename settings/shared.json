@@ -165,10 +165,8 @@
     "project-analysis": "name-only",
     "project-design": "name-only",
     "project-report": "name-only",
-    "security-test": "name-only",
     "redesign-page": "name-only",
-    "routine": "name-only",
-    "private-data": "name-only"
+    "routine": "name-only"
   },
   "modelSettings": {
     "opus": {"autoCompactWindow": 400000},

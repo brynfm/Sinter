@@ -27,7 +27,7 @@ import sessions_triage  # beside this script: each session triages its own list 
 from sessions_base import (
     _age, _clock, EVENTS_DIR, FILES_DIR, JOB_ACTIONS, JOB_HANDLE, KEPT_NOTE, KEPT_QUIET_DAYS, _line, MERGE_NOTE,
     CUT_REST, _cut_text, _one_line,
-    ORIGIN_WORDS, process_state, _queue_items, Queued, Record, Refusal, ROLE_UNREADABLE, SESSION_ID, _stamp,
+    ORIGIN_WORDS, process_state, _queue_items, Queued, Record, RecordsUnavailable, Refusal, ROLE_UNREADABLE, _stamp,
     State, TEMP_MAX_AGE, _trim_job)
 from sessions_files import (
     asks_on_user, once_saved, stuck_on_user, _input_text, last_job_id, load_session_files, _own_key, _reading,
@@ -35,7 +35,7 @@ from sessions_files import (
 from sessions_coordination import (
     BY_PROCESS, Coordinator, coordinator_process, holder_record, _next_queue_id, own_process, project_coordinator,
     _queue_data, queued_for, _save_coordinator, say_unavailable)
-from sessions_directory import (build_directory, Caller, Directory, _holder_name, _mine, _owner_name,
+from sessions_directory import (build_directory, Caller, Directory, find_caller, _holder_name, _mine, _owner_name,
                                 _session_caller)
 from sessions_harness import session_word
 from sessions_resolve import resolve_session
@@ -52,6 +52,15 @@ from sessions_workload import session_work
 # spec D3: a peer's filing proves its sender by process and conversation; outside agents send instead
 PEER_UNPROVEN = ('queue files work as a running session of this project: run it from that session (outside agents: '
                  'sessions.py send --external).')
+
+
+def _proven_id(root: Path, env: Mapping[str, str]) -> str | None:
+    """The caller's proven session id (j676 D1 M2: never the raw env id); records unreadable -> None, and
+    _session_caller refuses with ROLE_UNREADABLE as before."""
+    try:
+        return find_caller(root, env).session_id
+    except RecordsUnavailable:
+        return None
 
 
 def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | None, job: str | None = None,
@@ -79,7 +88,7 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     if replaces is not None and (job is None or drop is not None):
         raise Refusal('--replaces goes with --job: the new work the old jobs fold under.')
     _link_words(project, phase)
-    as_coordinator = job is None or not SESSION_ID.fullmatch(env.get('CLAUDE_CODE_SESSION_ID', ''))
+    as_coordinator = job is None or _proven_id(root, env) == ''  # None: records unreadable, refused below
     import sessions_role
     if as_coordinator:  # j508 D7: listing, --drop, a filing from no session: role check before the write scope
         sessions_role.fence(root, 'queue', env)

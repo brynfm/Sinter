@@ -18,7 +18,7 @@ from pathlib import Path
 tree = sys.modules['guard_git_tree']  # the checkout reader; the adapter loads it first (missing -> guard broken)
 GitTree, is_link, git_tree, inside_project = tree.GitTree, tree.is_link, tree.git_tree, tree.inside_project
 own_codex_worktree, PAYLOAD_CWD, _anchor = tree.own_codex_worktree, tree.PAYLOAD_CWD, tree._anchor
-_absolute, _norm = tree._absolute, tree._norm
+_absolute, _norm, in_scratch_repo = tree._absolute, tree._norm, tree.in_scratch_repo
 
 
 # ---- rules.ts folders.ts resolvePath, ported: an absolute `/`-joined path, or None when not known here
@@ -330,7 +330,8 @@ def git_rule(argv: list[str], windows: bool, cwd: str, before=(), home: str | No
              anchor=PAYLOAD_CWD) -> str | None:
     """G2-G4 for one command. before: the argvs that ran earlier in the same command line, in order (a runner's inner
     commands: the outer ones plus the runner's own argv, then the inner ones). cwd = where the line runs; anchor = the
-    session's cwd (default: cwd). Off only when the tree the call acts on is the anchor's own linked worktree."""
+    session's cwd (default: cwd). Off when the tree the call acts on is the anchor's own linked worktree or every
+    folder it names is a scratch repo below the temp folder (no GIT_* variable moving the tree)."""
     words = _git_words(argv)
     if words is None:
         return None
@@ -353,6 +354,8 @@ def git_rule(argv: list[str], windows: bool, cwd: str, before=(), home: str | No
         return shared
     if not env_moved and _acts_on_linked(call, _own_root(_anchor(cwd, anchor))):
         return _linked_refusal(call)  # G-13
+    if not env_moved and all(in_scratch_repo(target, home) for target in call.targets):
+        return None  # a throwaway repo: no other session's work to lose
     if any(re.match(r'^alias\.', config, re.IGNORECASE) for config in call.configs):
         return g4(call.sub, call.args)  # an alias set inline runs a command the rules cannot see
     return _rule(call.sub, call.args, call.dir)

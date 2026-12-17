@@ -288,3 +288,19 @@ def test_plan_carries_the_former_name_bundle(tmp_path):
     bundle = f'{backup.FORMER_NAMES[0]}-history-9.bundle'
     (tmp_path / bundle).write_text('b', encoding='utf-8')
     assert f'outside/{bundle}' in [name for _, name in backup.plan(project, tmp_path / 'home')]
+
+
+def test_a_db_in_a_folder_named_with_a_hash_is_backed_up_whole(tmp_path):
+    """j661: `file:<path>` read '#' as a fragment's start (mode=ro lost, a stray empty database opened); the escaped
+    URI opens the real file."""
+    source = tmp_path / 'a#b'
+    source.mkdir()
+    good = source / 'good.db'
+    with closing(sqlite3.connect(good)) as database:
+        database.execute('create table t (a)')
+        database.execute('insert into t values (1)')
+        database.commit()
+    target = tmp_path / 'staged'
+    assert backup.stage([(good, 'project/good.db')], target) == []
+    with closing(sqlite3.connect(target / 'project' / 'good.db')) as copy:
+        assert copy.execute('select a from t').fetchall() == [(1,)]

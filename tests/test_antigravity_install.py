@@ -23,7 +23,8 @@ REAL_FIND_INTERPRETER = antigravity.find_interpreter
 INBOX_SKILL = 'skills/sinter-inbox/SKILL.md'  # j58 T9: ships in every Antigravity install, from the harness folder
 CLAUDE_COPY = 'skills/sessions/ag-command.json'  # j215 T7: the Claude install writes and records it
 CORE_SOURCE = 'skills/sessions/skill/outside_hook_core.py'  # the board hook's core (j361)
-GUARD_PARTS = ('guard_claudefiles.py', 'guard_requests.py')  # G10, G11 (j436): guard.py loads both from beside it
+# G10, Codex's plain-read test, the lexer, the POSIX parse (j524): guard.py loads each from beside it
+GUARD_PARTS = ('guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py', 'guard_reader.py', 'guard_shell.py')
 _hook_spec = importlib.util.spec_from_file_location('ag_hook', ROOT / 'harness' / 'antigravity' / 'ag_hook.py')
 ag_hook = importlib.util.module_from_spec(_hook_spec)
 _hook_spec.loader.exec_module(ag_hook)
@@ -295,9 +296,10 @@ def test_antigravity_plan_exact_file_set(tmp_path):
     wants = config.desired(ag_context(world))
     assert set(wants) == {'skills/s/SKILL.md', 'skills/s/a.py', 'skills/t/SKILL.md', 'skills/t/b.txt',
                           'scripts/guard.py', 'scripts/guard_windows.py', 'scripts/guard_claudefiles.py',
-                          'scripts/guard_requests.py', 'scripts/ag_hook.py',
-                          'scripts/outside_hook_core.py', 'scripts/ag-command.json', 'hooks.json', 'rules/AGENTS.md',
-                          'plugin.json'}
+                          'scripts/guard_requests.py', 'scripts/guard_lexer.py', 'scripts/guard_reader.py',
+                          'scripts/guard_shell.py',
+                          'scripts/ag_hook.py', 'scripts/outside_hook_core.py', 'scripts/ag-command.json', 'hooks.json',
+                          'rules/AGENTS.md', 'plugin.json'}
     assert list(wants)[-1] == 'plugin.json'
     assert not any(rel.startswith(('sinter/', 'hooks/', 'agents/')) or rel == 'CLAUDE.md' for rel in wants)
 
@@ -1462,7 +1464,7 @@ def test_plugin_removes_guard_before_guard_windows(tmp_path, monkeypatch):
 
 
 def test_plugin_ships_guard_parts_before_guard(tmp_path):
-    """j436: guard.py denies every call without its G10 and G11 parts: both are written before it, verbatim."""
+    """guard.py denies every call without its two parts (G10, plain-read test): both are written before it, verbatim."""
     world = World(tmp_path)
     ag(world)
     order = list(config.desired(ag_context(world)))
@@ -1492,7 +1494,7 @@ def test_plugin_removes_guard_before_its_parts(tmp_path, monkeypatch):
     code, out = plugin_install(world, '--apply')
     assert code == 0, out
     guards = [name for name in removed if name.startswith('guard')]
-    assert guards == ['guard.py', *GUARD_PARTS, 'guard_windows.py'], removed
+    assert guards == ['guard.py', *sorted(GUARD_PARTS), 'guard_windows.py'], removed  # guard.py first, rest by path
 
 
 def plugin_hook_due(out):

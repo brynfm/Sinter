@@ -3,10 +3,12 @@
 
 - git_tree(cwd): the checkout a folder sits in, read from disk as `git rev-parse --show-toplevel --git-common-dir`.
 - inside_project (W1), own_codex_worktree (d348 ruling 2, C10's narrower exception): path questions, links refused.
+- in_scratch_repo: a throwaway repo below the temp folder, where G2-G4 stay off.
 """
 import os
 import re
 import stat
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -121,6 +123,41 @@ def git_tree(cwd: str) -> GitTree | None:
             folder = parent
     except (OSError, ValueError):  # UnicodeDecodeError is a ValueError
         return None
+
+
+
+def _below(path, folder) -> bool:
+    """path strictly below folder, both already resolved."""
+    return _norm(path).startswith(_norm(folder).rstrip(os.sep) + os.sep)
+
+
+def _holds_projects(temp: str, home) -> bool:
+    """A temp folder (resolved) that may hold projects: a drive or file system root, or a home (the one given, the
+    environment's) at or below it. No home known: True."""
+    if os.path.dirname(temp) == temp:
+        return True
+    homes = [str(found) for found in (home, os.path.expanduser('~')) if found and os.path.isabs(str(found))]
+    resolved = [os.path.realpath(found) for found in homes]
+    return not resolved or any(_norm(found) == _norm(temp).rstrip(os.sep) or _below(found, temp) for found in resolved)
+
+
+def in_scratch_repo(folder, home=None) -> bool:
+    """A throwaway repo, where G2-G4 stay off: folder, links resolved, strictly below the temp folder
+    (tempfile.gettempdir(); case-insensitive on Windows), and the checkout it sits in (when one is found) has its
+    root and git common dir there too (a temp worktree of a project repo shares that repo's stash and refs). A temp
+    folder that may hold projects (_holds_projects) exempts nothing."""
+    if not folder:
+        return False
+    try:
+        temp = os.path.realpath(tempfile.gettempdir())
+        path = os.path.realpath(str(folder))
+        if path.startswith('\\\\') or _holds_projects(temp, home) or not _below(path, temp):
+            return False
+        tree = git_tree(path)
+        return tree is None or (_below(os.path.realpath(tree.root), temp)
+                                and _below(os.path.realpath(tree.common), temp))
+    except (OSError, ValueError):
+        return False
 
 
 # ---- W1: path questions for C10

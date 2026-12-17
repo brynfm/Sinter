@@ -34,6 +34,7 @@ ENV = 'SINTER_TEST_TURN'    # the holder's token, in its targets' environment: a
 UNLISTED = 'unlisted'       # the token of a holder that could not write turn.info
 RESERVED = re.compile(r'(.*), (place \d+ of \d+), reserved')  # what Turn.take returns when it left a reservation
 SLOT_LOCK = re.compile(r'turn-(\d+)\.lock')
+SHORT_SLOT = 99             # the short lane's slot (testing_short.py): never taken by a run of the normal slots
 
 
 def folder(env: Mapping[str, str]) -> Path:
@@ -246,14 +247,16 @@ def _holder(where: Path, project: Path | str, held: list[int] | None = None, slo
     infos = [_info(where, slot) for slot in sorted(held)]
     ending = [info for info in infos if isinstance(info.get('until'), str)]
     text = _holder_text(min(ending, key=_free_order) if ending else infos[0], project)
-    return text if slots == 1 else f'{len(held)} of {len(set(range(slots)) | set(held))} slots held: {text}'
+    normal = [slot for slot in held if slot != SHORT_SLOT]  # the short lane is no normal slot
+    lane = ' (and the short lane)' if len(normal) < len(held) else ''
+    return text if slots == 1 else f'{len(normal)} of {len(set(range(slots)) | set(normal))} slots held{lane}: {text}'
 
 
 def held(env: Mapping[str, str]) -> int:
     """How many slots runs hold now, without keeping any (--plan). 0 where that cannot be told."""
     try:
         where = folder(env)
-        return sum(not _lock_free(where, slot) for slot in slot_indices(where, _slot_count(env)))
+        return sum(not _lock_free(where, slot) for slot in slot_indices(where, _slot_count(env)) if slot != SHORT_SLOT)
     except RuntimeError:  # no home folder
         return 0
 
@@ -330,6 +333,7 @@ class Turn:
         self.memory_gated = False           # the last failed try was the memory check
         self.waited_s = 0.0
         self.records: Path | None = None  # the record folder: take() writes its wait there (testing_waits)
+        self.lane = ''                      # 'short': holds the short lane's slot (try_short)
 
     def child_env(self) -> dict[str, str]:
         return {ENV: self.token} if self.token and not self.nested else {}
@@ -340,6 +344,31 @@ class Turn:
         folder cannot lock. `slots` None: the slot count this machine and environment give."""
         return self._try_slots(where, project, expected, need, _slot_count(os.environ) if slots is None else slots,
                                keep=True)
+
+    def try_short(self, where: Path, project: Path | str, expected: float, need: Need) -> str | None:
+        """The short lane's one slot, never queued: None = held by us now; else who holds it, or why the other
+        holders refuse (their memory, a shared unit). Counted in overlap and memory like any slot. OSError: cannot lock."""
+        if self.descriptors:
+            raise AssertionError('this run holds slots already: release them first')
+        descriptor = _open(where, SHORT_SLOT)
+        try:
+            _lock(descriptor)
+        except OSError as err:
+            os.close(descriptor)
+            if err.errno not in HELD_ERRNOS:
+                raise
+            return f'short lane: {_holder_text(_info(where, SHORT_SLOT), project)}'
+        slots = _slot_count(os.environ)
+        others = _still_held(where, [slot for slot in slot_indices(where, slots)
+                                     if slot != SHORT_SLOT and not _lock_free(where, slot)])
+        refusal = self._refusal(where, project, need, slots, others)
+        if refusal is not None:
+            _free(descriptor)
+            return refusal
+        self._keep(where, project, expected, need, slots, [(SHORT_SLOT, descriptor)])
+        self.overlap |= set(others)
+        self.lane = 'short'
+        return None
 
     def _try_slots(self, where: Path, project: Path | str, expected: float, need: Need, slots: int,
                    keep: bool) -> str | None:
@@ -369,7 +398,7 @@ class Turn:
         self.memory_gated = False
         indices = slot_indices(where, slots)
         whole = need.slots is None
-        candidates = set(indices) if whole else set(range(slots))  # a run of some slots never takes a foreign one
+        candidates = set(indices) - {SHORT_SLOT} if whole else set(range(slots))  # some slots: never a foreign one
         kept: list[tuple[int, int]] = []
         others: list[int] = []
         openable = 0
@@ -513,7 +542,7 @@ class Turn:
         seen = self.units_seen.get(unit) if unit is not None else None
         overlap = seen[1] if seen is not None else self.overlap | set(self.taken_since(self.taken_ns))
         return {'slots': [slot for slot, _ in self.descriptors], 'overlap': sorted(overlap),
-                'turn_wait_s': round(self.waited_s, 1)}
+                'turn_wait_s': round(self.waited_s, 1), **({'lane': self.lane} if self.lane else {})}
 
     def poll(self, queue: Queue, key: str, now_ns: int, project: Path | str = '', expected: float = 0.0,
              need: Need = ALL, slots: int | None = None) -> str | None:

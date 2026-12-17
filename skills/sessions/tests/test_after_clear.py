@@ -2,10 +2,13 @@
 with the process that goes on, so the conversation after the /clear carries it over (`_continued`). A file's process is
 stamped at registration only, and a VS Code restart resumes every conversation in a new process: without this, a
 session cleared after a restart lost its status line, its queue and its jobs (server auth, 2026-10-18)."""
+import io
 import json
 
 import sessions
-from helpers import NOW, SID_A, SID_D, START, crew, directory, me, project, put_file, read_file, write_record
+import sessions_caller_proof as caller_proof
+from helpers import NOW, SID_A, SID_B, SID_D, START, crew, directory, me, project, put_file, read_file, write_record
+from role_identity import Proc
 
 OLD_PID = 77  # guns registered in process 77; a VS Code restart resumed it in process 100
 
@@ -63,9 +66,37 @@ def test_bad_input_is_left_alone(tmp_path):
     assert read_file(tmp_path)['pid'] == OLD_PID
 
 
+def stdin(monkeypatch, text):
+    monkeypatch.setattr('sys.stdin', io.TextIOWrapper(io.BytesIO(b'\xef\xbb\xbf' + text.encode('utf-8'))))
+
+
 def test_the_cli_reads_the_hook_input_from_stdin(tmp_path, monkeypatch):
-    import io
     restarted_guns(tmp_path)
-    monkeypatch.setattr('sys.stdin', io.TextIOWrapper(io.BytesIO(b'\xef\xbb\xbf' + end().encode('utf-8'))))
+    stdin(monkeypatch, end())
     assert sessions.main(['after-clear'], me(tmp_path), NOW) == 0
+    assert read_file(tmp_path)['pid'] == 100
+
+
+def real_proof(monkeypatch, claude_pid):
+    """j676: the real sessions_caller_proof.prove, the walk python -> bash -> claude `claude_pid` (its record's start)."""
+    monkeypatch.setattr(caller_proof, 'PROVE', caller_proof.prove)
+    walk = [Proc(1, 2, 'python', 0, ''), Proc(2, claude_pid, 'bash', 0, ''),
+            Proc(claude_pid, claude_pid + 1, 'claude', START + claude_pid, '')]
+    monkeypatch.setattr(caller_proof, 'caller_walk', lambda: walk)
+
+
+def test_a_session_cannot_stamp_another_sessions_file(tmp_path, monkeypatch):
+    # j676 T1 C1 (review's shape): ships (101) runs after-clear from its own shell, stdin naming guns' conversation:
+    # a stamp would link guns' id to ships' process, and ships could then act as guns
+    restarted_guns(tmp_path)
+    real_proof(monkeypatch, 101)
+    stdin(monkeypatch, end(sid=SID_A))
+    assert sessions.main(['after-clear'], me(tmp_path, SID_B, 101), NOW) == 0
+    assert read_file(tmp_path)['pid'] == OLD_PID
+
+
+def test_a_proven_session_stamps_its_own_ending_conversation(tmp_path, monkeypatch):
+    restarted_guns(tmp_path)  # record 100 still holds A at SessionEnd: the proven id is the ending one
+    real_proof(monkeypatch, 100)
+    assert sessions.run_after_clear(tmp_path, me(tmp_path), end()) == 0
     assert read_file(tmp_path)['pid'] == 100

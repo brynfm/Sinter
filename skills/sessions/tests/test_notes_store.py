@@ -75,7 +75,7 @@ def test_upgrade_20_to_21_keeps_every_job_and_history_row(tmp_path):
     finally:
         old.close()
     with sessions._writing(project(tmp_path)) as conn:
-        assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION == 22
+        assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
         assert [tuple(found) for found in conn.execute('SELECT * FROM jobs ORDER BY id')] == jobs
         assert [tuple(found) for found in conn.execute('SELECT rowid, * FROM job_history ORDER BY rowid')] == history
         upgraded = schema_of(conn)

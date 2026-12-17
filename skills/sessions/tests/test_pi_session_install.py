@@ -22,6 +22,7 @@ COPIES = {'index.ts': SKILL / 'pi' / 'sinter-session' / 'index.ts',
           'joins.ts': SKILL / 'pi' / 'sinter-session' / 'joins.ts',
           'config.ts': SKILL / 'pi' / 'sinter-session' / 'config.ts',
           'board.ts': SKILL / 'pi' / 'sinter-session' / 'board.ts',
+          'woken.ts': SKILL / 'pi' / 'sinter-session' / 'woken.ts',
           'pi_session_hook.py': SKILL / 'pi' / 'pi_session_hook.py',
           'outside_hook_core.py': SKILL / 'outside_hook_core.py',
           'outside_hook_paths.py': SKILL / 'outside_hook_paths.py',
@@ -129,6 +130,28 @@ def test_uninstall_removes(tmp_path, agent, capsys, clean_prefix):
     (folder / 'notes.md').write_text('mine\n', encoding='utf-8')
     assert verb(tmp_path, agent, '--uninstall') == 0
     assert installed(agent) == ['notes.md']
+
+
+def test_retired_guard_copies_removed_on_install_and_uninstall(tmp_path, agent, capsys, clean_prefix):
+    """Final review F-M6: the guard copies the guard cut retired, left by an older install, go on the next install
+    (--plan names them, removes none) and on uninstall, so guard/ and the folder go too. All under tmp_path."""
+    folder = install.extension_dir(agent)
+    retired = ['guard/dbwrite.ts', 'guard/envforge.ts', 'guard/requests.ts', 'guard/sessionsmode.ts']
+    assert verb(tmp_path, agent) == 0
+    for name in retired:
+        (folder / name).write_text('// old copy\n', encoding='utf-8')
+    capsys.readouterr()
+    assert verb(tmp_path, agent, '--plan') == 0
+    assert capsys.readouterr().out.strip() == install.WOULD_REMOVE.format(folder=folder.as_posix(),
+                                                                          names=', '.join(retired))
+    assert all((folder / name).is_file() for name in retired)
+    assert verb(tmp_path, agent) == 0
+    assert capsys.readouterr().out.strip() == install.REMOVED.format(folder=folder.as_posix(), names=', '.join(retired))
+    assert installed(agent) == sorted([*COPIES, 'session-command.json'])
+    for name in retired:
+        (folder / name).write_text('// old copy\n', encoding='utf-8')
+    assert verb(tmp_path, agent, '--uninstall') == 0
+    assert not folder.exists()
 
 
 def test_pi_caller_refused_install(tmp_path, agent, capsys):

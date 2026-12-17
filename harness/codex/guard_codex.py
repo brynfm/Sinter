@@ -1,4 +1,4 @@
-"""Codex guard profile: AG's shared rules (G1, G5, G8, G10, G11) plus Codex's own, as CODEX for
+"""Codex guard profile: AG's shared rules (G1, G5, G9, G10) plus Codex's own, as CODEX for
 guard.judge(..., profile=CODEX). Stdlib only, Python 3.10+. Loaded by path beside guard.py: the adapter registers
 guard, guard_windows, guard_requests, guard_claudefiles, guard_git and guard_codex_forms in sys.modules first; one
 missing -> import fails -> the adapter refuses every command. Security area: in doubt, refuse.
@@ -9,13 +9,11 @@ missing -> import fails -> the adapter refuses every command. Security area: in 
 - C10: Codex's folders (`.codex`, CODEX~n, $CODEX_HOME): auth.json, history.jsonl, sessions never; the rest one plain
   read only. Exception (W1, d348): a path in this chat's own worktree under <home>/.codex/worktrees (guard_git).
   Project `.codex` folders count too: their config.toml or hooks.json would loosen Codex for a trusted project.
-- C-ROLES: the session-roles folder (database, notes) other than one plain read, or any command run inside it.
 - G7-codex verbs; G9-codex any codex program; C-PUSH and G2-G4 via guard_git (context rule: payload cwd, earlier argvs).
 - C2 (AG parser splits an unquoted `$(`): word rules also run on every substitution, subexpression and block body.
 - C-DEPTH: three or more shell runners in one line; the parser judges two levels, a third runs unseen.
 """
 import dataclasses
-import fnmatch
 import functools
 import ntpath
 import os
@@ -36,7 +34,6 @@ SESSIONS_TEXT = ('guard G7: from Codex sessions.py runs only `role show`, `inbox
                  'NAME --to SESSION --text-file FILE`, `external` (the list) and bare `busy`. Anything else belongs '
                  'to a Claude Code session or the user.')
 FENCE_NAME = 'SINTER_ROLE_FENCE'
-ROLES_NAME = requests._ROLES_NAME
 
 
 def _name(word):
@@ -249,14 +246,14 @@ def _cmd_uncaret(text):
 
 
 def _posix_parse(text, depth=0):
-    """G-8: guard.segments per line; a heredoc or here-string fed to a shell (or xargs, eval, ssh) has its body judged
-    as lines too; text piped into a shell too (GR-1)."""
+    """G-8: guard.plain_segments per line; a heredoc or here-string fed to a shell (or xargs, eval, ssh) has its body
+    judged as lines too; text piped into a shell too (GR-1)."""
     lines = dialect.posix_lines(text)
     if lines is None:
         return None
     out = []
     for line, bodies in lines:
-        parsed = guard.segments(line)
+        parsed = guard.plain_segments(line)
         parsed = parsed and _with_fed(parsed, _posix_pipes(line), False, depth)
         if parsed is None:
             return None
@@ -297,7 +294,7 @@ _ECHOES = {'echo', 'printf', 'write-output', 'write'}
 
 
 def _posix_pipes(line):
-    """Per guard.segments(line) segment: True when fed by `|` with no `<` of its own; None when unreadable."""
+    """Per guard.plain_segments(line) segment: True when fed by `|` with no `<` of its own; None when unreadable."""
     lexer = guard.LinearShellLexer(guard.FD_BEFORE_REDIRECT.sub('', guard.bash_for_shlex(line)), posix=True,
                                    punctuation_chars=True)
     lexer.whitespace_split = True
@@ -621,21 +618,6 @@ def codex_files_refusal(command, cwd, home, windows, anchor=guard_git.PAYLOAD_CW
             'user or the Sinter install.')
 
 
-# ---- C-ROLES: the session-roles folder
-
-def roles_folder_refusal(command, cwd, home, windows):
-    """C-ROLES: the folder named (spellings, 8.3 name, classes, braces) or cwd inside it, other than one plain read."""
-    joined = claudefiles._CONTINUATION.sub('', command)
-    named = any(requests._holds_part(reading, ROLES_NAME) for reading in _readings(command)) or any(
-        requests._holds_spelled_part(text, ROLES_NAME) for text in requests._spelled_readings(joined))
-    inside = bool(cwd) and any(requests._request_named(part, *ROLES_NAME) for part in requests._request_segments(cwd))
-    if not (named or inside) or requests._plain_read(command, inside):
-        return None
-    return (f'guard C-ROLES: `{_shown(command)}` names the {ROLES_NAME[0]} folder (.claude/{ROLES_NAME[0]}/: the roles '
-            'database and notes) other than in one plain read. Role changes go through `sessions.py role ...` in a '
-            'Claude Code session; the database is never changed by hand.')
-
-
 # ---- Start-Process (G-5, G-9): `Start-Process X -ArgumentList A` runs `X A`
 
 def launcher_refusal(argv, windows, cwd, home, before, anchor=guard_git.PAYLOAD_CWD):
@@ -706,8 +688,8 @@ def unread_runner_refusal(argv, windows, cwd, home, before, anchor=guard_git.PAY
 
 CODEX = guard.Profile(
     name='codex', reinstall=REINSTALL, sessions_allowed=codex_sessions_allowed, sessions_text=SESSIONS_TEXT,
-    raw_rules=(fence_text_refusal, codex_files_refusal, forms.brace_refusal, forms.agents_refusal, roles_folder_refusal,
-               env_text_refusal, forms.alias_refusal, substitution_refusal, depth_refusal),
+    raw_rules=(fence_text_refusal, codex_files_refusal, forms.brace_refusal, forms.agents_refusal, env_text_refusal,
+               forms.alias_refusal, substitution_refusal, depth_refusal),
     segment_rules=(guard_git.push_refusal, codex_program_refusal, env_dump_refusal),
     context_segment_rules=(git_context_rule, launcher_refusal, unread_runner_refusal),
     dialect_required=True, parse=codex_parse, unparsed_text=UNPARSED_TEXT)

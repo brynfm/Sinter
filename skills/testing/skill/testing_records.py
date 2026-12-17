@@ -67,12 +67,18 @@ def _number(value: Any) -> float | None:
     return float(value)
 
 
+BEHIND_ENV = 'SINTER_BEHIND'  # set by `testing.py behind` for the runs it starts
+
+
 def _who() -> dict[str, str | None]:
-    """The record's `who`; a Pi worker's test command (SINTER_PI_RUN set) adds `pi`: its run id."""
+    """The record's `who`; a Pi worker's test command (SINTER_PI_RUN set) adds `pi`: its run id; a behind pass's
+    run adds `behind`."""
     who = {'session': os.environ.get('CLAUDE_CODE_SESSION_ID') or None, 'pid': os.environ.get('CLAUDE_PID') or None}
     run = os.environ.get('SINTER_PI_RUN')
     if run:
         who['pi'] = run
+    if os.environ.get(BEHIND_ENV):
+        who['behind'] = '1'
     return who
 
 

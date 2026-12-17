@@ -1180,3 +1180,21 @@ def test_rollback_removes_a_bytecode_only_folder_then_migrates_again(tmp_path, p
     assert _refusals(built, checkout) == []
     with contextlib.redirect_stdout(io.StringIO()):
         assert migrate.migrate_apply(built.env, checkout, NOW, '20261206-130000', None) == 0
+
+
+def test_a_database_on_a_share_is_opened_by_the_empty_authority_uri(monkeypatch):
+    """j661: SQLite refuses file://server/...; a share needs file:////server/.... resolve stubbed: no network."""
+    opened = []
+
+    class Refused(Exception):
+        pass
+
+    def connect(target, **_):
+        opened.append(target)
+        raise Refused
+
+    monkeypatch.setattr(migrate_view.sqlite3, 'connect', connect)
+    monkeypatch.setattr(Path, 'resolve', lambda self, strict=False: self)
+    with pytest.raises(Refused):
+        migrate_view._open_read_only(Path('//server/share/claude/tokens.db'))
+    assert opened == ['file:////server/share/claude/tokens.db?mode=ro']

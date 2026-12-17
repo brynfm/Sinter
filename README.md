@@ -213,6 +213,13 @@ The same install step by step, for a machine with no session to run it or an AI 
   only.
 - `sinter.py rollback` shows how it would undo the last install, and `sinter.py rollback --apply` undoes it.
 
+## Pi and local models
+
+After the install, Sinter can offer to set up Pi and models. Ask a session to set up Pi; it scans the machine
+(read-only), shows the local model servers and API keys it found, and proposes what to adopt or add. Skipping leaves the
+machine on Claude only, and you can ask again later: new hardware, a company endpoint, another API key. Every change is
+applied from your own terminal after you confirm it. Limits on downloads and memory are in `local-limits.json`.
+
 ## Updates
 
 Update your clone with `git -C "<sinter>" pull`. In that folder, run `python sinter.py install` to review the plan,

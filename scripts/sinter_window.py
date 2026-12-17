@@ -822,9 +822,11 @@ def session_titles(checkout: Path) -> list[str] | None:
     """F9's `/rename` titles, read at F1: the project's sessions named `cide <title>`, coordinator first; read-only
     (`mode=ro`), joined with SESSION_TITLES (a live session can be registered in another store); None when unreadable or
     none named so (F9 then prints SESSION_TITLES)."""
+    uri = checkout.joinpath(*SESSIONS_DB).absolute().as_uri()
+    if not uri.startswith('file:///'):  # a share: SQLite refuses file://server/... (outside_hook_core.read_only_uri;
+        uri = 'file:////' + uri[len('file://'):]  # inlined: this copy runs outside the checkout)
     try:
-        with contextlib.closing(sqlite3.connect(f'{checkout.joinpath(*SESSIONS_DB).absolute().as_uri()}?mode=ro',
-                                                uri=True)) as db:
+        with contextlib.closing(sqlite3.connect(f'{uri}?mode=ro', uri=True)) as db:
             names = [row[0] for row in db.execute('SELECT name FROM sessions ORDER BY id')]
     except (sqlite3.Error, ValueError):
         return None

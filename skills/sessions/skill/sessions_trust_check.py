@@ -1,4 +1,4 @@
-"""j325 S1 T22. Check refreshes G12's list. The text board only reads the caller's project and store."""
+"""j325 S1 T22. Check refreshes the guard paths list. The text board only reads the caller's project and store."""
 from __future__ import annotations
 
 import hashlib
@@ -93,10 +93,10 @@ def store_check_lines(env: Mapping[str, str]) -> list[str]:
     else:
         lines.append('guard paths: refreshed')
         marked = written.get('marked') if isinstance(written, dict) else None
-        if not isinstance(marked, list) or not marked:  # review part 2 G6: as written; Sinter state alone guards no file
-            lines.append('G12 has no entries: no path marked private')
+        if not isinstance(marked, list) or not marked:  # review part 2 G6: as written; Sinter state entries are no marks
+            lines.append('guard paths have no entries: no path marked private')
     if not _guard_enabled(config):
-        lines.append('G12 off: guard mod not enabled')
+        lines.append('guard off: guard mod not enabled')
     return lines
 
 

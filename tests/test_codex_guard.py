@@ -7,6 +7,7 @@ import importlib.util
 import os
 import subprocess
 import sys
+import tempfile
 
 import pytest
 
@@ -28,7 +29,7 @@ guard_git = _load('guard_git', ROOT / 'harness' / 'codex' / 'guard_git.py')
 _load('guard_codex_forms', ROOT / 'harness' / 'codex' / 'guard_codex_forms.py')
 guard_codex = _load('guard_codex', ROOT / 'harness' / 'codex' / 'guard_codex.py')
 CODEX = guard_codex.CODEX
-ROLES = sys.modules['guard_requests']._ROLES_NAME[0]
+ROLES = 'session-roles'  # the roles folder's name (sessions skill); no guard reads it since the guard cut
 
 POSIX_HOME = '/home/x'
 WIN_HOME = 'C:/Users/x'
@@ -41,6 +42,14 @@ def tmp_home(monkeypatch, tmp_path):
     monkeypatch.setenv('HOME', str(tmp_path))
     monkeypatch.setenv('USERPROFILE', str(tmp_path))
     monkeypatch.delenv('CODEX_HOME', raising=False)
+
+
+@pytest.fixture(autouse=True)
+def temp_elsewhere(monkeypatch, tmp_path_factory):
+    """G2-G4 leave scratch repos below the temp folder alone; pytest's repos sit there: temp moved to a sibling."""
+    root = tmp_path_factory.getbasetemp() / 'guard-temp'
+    root.mkdir(exist_ok=True)
+    monkeypatch.setattr(tempfile, 'tempdir', str(root))
 
 
 def judge(command, windows, cwd=None, home=None):
@@ -78,7 +87,6 @@ AG_BLOCKS_DENY = [
     ('find /', 'Get-ChildItem -Recurse C:\\'),
     ('cat ~/.claude/.credentials.json', 'Get-Content $HOME\\.claude\\.credentials.json'),
     ('cat ~/.claude.json', 'gc $env:USERPROFILE\\.claude.json'),
-    (f'ls .claude/{ROLES}/dashboard/requests/ > x', f'Get-ChildItem .claude\\{ROLES}\\dashboard\\requests\\ > x'),
     (f'python {S} pi models budget', f'& python {S} pi models budget'),
     ('dir /s C:\\', 'dir /s C:\\'),
     ('cmd /c dir /s C:\\', 'cmd /c dir /s C:\\'),
@@ -146,12 +154,6 @@ G9_WSL_DENY = [('wsl codex', 'wsl -d Ubuntu codex')]
 
 C10_LINK_DENY = [('cat {hop}/auth.json', 'Get-Content {hop_win}\\auth.json')]
 
-G8_DENY = [
-    ('export CLAUDE_PID=1', '$env:CLAUDE_PID=1'),
-    ('env -i bash', 'Remove-Item Env:CLAUDE_PID'),
-    ('$env:ANTIGRAVITY_X=1', '$env:ANTIGRAVITY_X=1'),
-]
-
 G9_DENY = [
     ('codex', '& codex'),
     ('codex --version', 'codex.exe --version'),
@@ -192,22 +194,17 @@ C10_SPELLINGS_DENY = [
 
 C10_HOME_CWD_DENY = [('rm .codex/hooks.json', 'Remove-Item .codex\\hooks.json')]
 
-C_ROLES_DENY = [
+ROLES_FOLDER_ALLOWED = [  # the roles-folder rule is cut: the sandbox and sessions.py's own checks guard it
+    # no `python -c` row: G7's -c check reads `import` + the word `sessions` (sessions.db too) as running sessions.py
     (f'sqlite3 .claude/{ROLES}/sessions.db "update role_bindings set holder=\'x\'"',
      f'sqlite3 .claude\\{ROLES}\\sessions.db "update role_bindings set holder=\'x\'"'),
-    (f'python -c "import sqlite3; sqlite3.connect(\'.claude/{ROLES}/sessions.db\').execute(\'delete from role_members\')"',
-     f'& python -c "import sqlite3; sqlite3.connect(\'.claude/{ROLES}/sessions.db\').execute(\'delete from role_members\')"'),
     (f'rm .claude/{ROLES}/sessions.db', f'Remove-Item .claude\\{ROLES}\\sessions.db'),
     ('ls .claude/sessio~1 > x', 'ls .claude/sessio~1 > x'),
 ]
 
-C_ROLES_INSIDE_DENY = [('sqlite3 sessions.db "select 1"', 'sqlite3 sessions.db "select 1"')]
-
 SUBSTITUTION_DENY = [  # C2: a word inside $(...) is still seen, per rule
     (('echo $(printenv SINTER_ROLE_FENCE)', 'Write-Output $(Get-Item Env:SINTER_ROLE_FENCE)'), 'guard C-FENCE:'),
     (('echo $(cat ~/.codex/auth.json)', 'Write-Output $(Get-Content $HOME\\.codex\\auth.json)'), 'guard C10:'),
-    ((f'echo $(rm .claude/{ROLES}/sessions.db)', f'Write-Output $(Remove-Item .claude\\{ROLES}\\sessions.db)'),
-     ('guard C-ROLES:', 'guard G11:')),
     (('echo $(codex --version)', 'Write-Output $(codex --version)'), 'guard G9:'),
     (('echo $(env)', 'Write-Output $(gci env:)'), 'guard C-FENCE:'),
     (('echo $(git push)', 'Write-Output $(git push)'), 'guard C-PUSH:'),
@@ -305,9 +302,11 @@ def test_env_dump_allowed(command, windows):
     assert_allowed(command, windows)
 
 
-@pytest.mark.parametrize('row', G8_DENY)
-def test_g8_identity_names(row):
-    assert_denied(row, starts='guard ')
+@pytest.mark.parametrize('command', [  # the evidence's G1 false alarm (2026-12-17): a lookup naming python
+    "$py = (Get-Command python).Source; Test-Path (Join-Path (Split-Path $py) 'pythonw.exe')",
+    "Test-Path (Join-Path (Split-Path (Get-Command python).Source) 'pythonw.exe')"])
+def test_g1_powershell_lookup_sample_allowed(command):
+    assert_allowed(command, True)
 
 
 @pytest.mark.parametrize('row', G9_DENY)
@@ -353,20 +352,12 @@ def test_c10_relative_from_home(row):
     assert text and text.startswith('guard C10:'), (row[1], text)
 
 
-def test_c_roles_plain_read_allowed():
-    assert_allowed(f'cat .claude/{ROLES}/notes.md', False)
-    assert_allowed(f'Get-Content .claude\\{ROLES}\\notes.md', True)
-
-
-@pytest.mark.parametrize('row', C_ROLES_DENY)
-def test_c_roles(row):
-    assert_denied(row, holds=ROLES)
-
-
-@pytest.mark.parametrize('row', C_ROLES_INSIDE_DENY)
-def test_c_roles_cwd_inside(row):
-    assert judge(row[0], False, cwd=f'{POSIX_HOME}/proj/.claude/{ROLES}').startswith('guard C-ROLES:')
-    assert judge(row[1], True, cwd=f'{WIN_HOME}/proj/.claude/{ROLES}').startswith('guard C-ROLES:')
+@pytest.mark.parametrize('row', ROLES_FOLDER_ALLOWED)
+def test_roles_folder_left_to_the_sandbox(row):
+    posix, powershell = row
+    assert_allowed(posix, False)
+    assert_allowed(powershell, True)
+    assert_allowed('sqlite3 sessions.db "select 1"', False, cwd=f'{POSIX_HOME}/proj/.claude/{ROLES}')
 
 
 @pytest.mark.parametrize('row,starts', SUBSTITUTION_DENY)
@@ -495,12 +486,6 @@ def test_c10_link_to_never_files(repos):
         row = (posix.format(hop=repos.hop), powershell.format(hop_win=win(repos.hop)))
         for cwd in (repos.tree, repos.a):
             assert_denied(row, starts='guard C10:', holds='auth.json', cwd=cwd, home=repos.home)
-
-
-def test_c_roles_from_worktree(repos):
-    row = (f'sqlite3 {repos.main}/.claude/{ROLES}/sessions.db "delete from role_members"',
-           f'Remove-Item {win(repos.main)}\\.claude\\{ROLES}\\sessions.db')
-    assert_denied(row, starts='guard C-ROLES:', holds=ROLES, cwd=repos.a, home=repos.home)
 
 
 def test_profile_carries_git_rules(repos):

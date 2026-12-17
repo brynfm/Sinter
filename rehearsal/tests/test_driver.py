@@ -268,10 +268,10 @@ def test_main_run_maps_arguments(monkeypatch):
 
     monkeypatch.setattr(rehearse_install, 'run', fake_run)
     code = rehearse_install.main(['run', '--variant', 'url-only', '--good', 'abc', '--url',
-                                  'https://github.com/zorbo/sinter', '--claude', 'zorbo.exe', '--keep'])
+                                  'https://github.com/zorbo/sinter', '--claude', 'zorbo.exe', '--keep', '--feature'])
     assert code == rehearse_install.EXIT_UNPROVEN
     assert seen == dict(variant='url-only', good='abc', url='https://github.com/zorbo/sinter',
-                        claude=Path('zorbo.exe'), wall=rehearse_install.WALL_MINUTES, keep=True, extra={})
+                        claude=Path('zorbo.exe'), wall=rehearse_install.WALL_MINUTES, keep=True, extra={'feature': True})
 
 
 def test_main_exception_line_is_redacted(monkeypatch, capsys):

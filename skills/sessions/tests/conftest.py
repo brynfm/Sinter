@@ -20,17 +20,20 @@ import sessions  # noqa: E402
 import sessions_base  # noqa: E402
 import sessions_busy  # noqa: E402
 import sessions_busy_top  # noqa: E402
+import sessions_caller_proof  # noqa: E402
 import sessions_coordination  # noqa: E402
 import sessions_directory  # noqa: E402
 import sessions_pi_billing  # noqa: E402
 import sessions_pi_identity  # noqa: E402
 import sessions_pi_models  # noqa: E402
 import sessions_pi_server  # noqa: E402
+import sessions_pi_server_os  # noqa: E402
 import sessions_pi_server_stop  # noqa: E402
 import sessions_sender_check  # noqa: E402
 import sessions_setup  # noqa: E402
 import sessions_trust_change  # noqa: E402
 import sessions_trust_floor  # noqa: E402
+import sessions_user_view  # noqa: E402
 from helpers import patch_all  # noqa: E402
 from helpers import project  # noqa: E402
 from helpers import use_home  # noqa: E402
@@ -136,6 +139,7 @@ def no_real_gpu_or_server(request, tmp_path, monkeypatch):
         for seam in ('_windows', '_linux', '_darwin'):  # snapshot() then answers {}
             monkeypatch.setattr(sessions_busy_top, seam, _refuse(f'sessions_busy_top.{seam}'))
     for module, seam in ((sessions_pi_server, 'SPAWN'), (sessions_pi_server, 'HTTP_GET'),
+                         (sessions_pi_server_os, 'HTTP_POST'),
                          (sessions_pi_server_stop, 'KILL_TREE'), (sessions_pi_server_stop, 'PROCESS_ARGUMENTS')):
         monkeypatch.setattr(module, seam, _refuse(f'{module.__name__}.{seam}'))
     if importlib.util.find_spec('sessions_pi_local') is not None:
@@ -145,6 +149,15 @@ def no_real_gpu_or_server(request, tmp_path, monkeypatch):
         import sessions_pi_local_fetch
         for seam in ('URL_SIZE', 'URL_OPEN'):
             monkeypatch.setattr(sessions_pi_local_fetch, seam, _refuse(f'sessions_pi_local_fetch.{seam}'))
+        monkeypatch.setattr(sessions_pi_local_fetch, 'DRIVE_ROOT',  # j299 M9: every drive (D:) a temp folder
+                            lambda letter: tmp_path / 'drives' / letter.upper())
+    if importlib.util.find_spec('sessions_pi_local_estimate') is not None:  # no real capacity reader
+        import sessions_pi_local_estimate
+        for seam in ('CAPACITY', 'DISKS'):
+            monkeypatch.setattr(sessions_pi_local_estimate, seam, _refuse(f'sessions_pi_local_estimate.{seam}'))
+    if importlib.util.find_spec('sessions_pi_scan') is not None:  # no real pi on PATH, nor its package.json
+        import sessions_pi_scan
+        monkeypatch.setattr(sessions_pi_scan, 'PI_COMMAND', _refuse('sessions_pi_scan.PI_COMMAND'))
 
 
 @pytest.fixture(autouse=True)
@@ -184,6 +197,20 @@ def confine_role_identity(monkeypatch, path):
 @pytest.fixture(autouse=True)
 def role_identity_scrubbed(request, monkeypatch, privacy_roots, pi_state_in_the_temp_folder):
     confine_role_identity(monkeypatch, request.path)
+
+
+TERMINAL_WALK = [role_identity.Proc(pid=4100, parent=4000, name='pwsh.exe', created=1, command='')]  # no marker
+
+
+@pytest.fixture(autouse=True)
+def user_view_walk(monkeypatch):
+    """S2 D5: the board reads the user's terminal (a walk with no harness marker) unless a test sets its own walk;
+    the per-process cache (role_identity.WALKS) is reset by caller_proof_is_honest; no Codex env mark leaks in from the
+    runner."""
+    monkeypatch.setattr(sessions_user_view, 'process_walk', lambda: list(TERMINAL_WALK))
+    for key in list(os.environ):
+        if key.upper().startswith('CODEX_'):
+            monkeypatch.delenv(key, raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -240,12 +267,102 @@ def deny_settings(tmp_path):
     return path
 
 
+# j299 M9: write, delete and kill tests (manifests, fetch, remove) run confined. One audit hook per process (hooks
+# cannot be removed), live only while a pi_confined test runs: every open for writing, create, delete, rename, link
+# and kill is judged at the interpreter, whatever module or call made it.
+_CONFINED_ROOTS: list[tuple[str, ...]] = []  # the folders writes may touch; empty = no confinement
+_CONFINED_REFUSED: list[list[str]] = []
+_CONFINEMENT_HOOKED: list[bool] = []
+_PATH_EVENTS = {'os.remove': (0,), 'os.rmdir': (0,), 'os.mkdir': (0,), 'shutil.rmtree': (0,), 'os.rename': (0, 1),
+                'os.symlink': (1,), 'os.link': (1,), 'os.truncate': (0,), 'os.chmod': (0,),
+                '_winapi.CreateJunction': (1,)}  # os.replace audits as os.rename
+_KILL_EVENTS = ('os.kill', 'os.killpg', 'signal.pthread_kill', '_winapi.TerminateProcess',
+                # FL-1: any launch (taskkill is Sinter's Windows kill; a child's writes are not audited here)
+                'subprocess.Popen', 'os.system', 'os.posix_spawn', 'os.posix_spawnp', 'os.exec', 'os.spawn',
+                'os.startfile', '_winapi.CreateProcess')
+_WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
+
+
+def _confined_targets(event, args):
+    if event == 'subprocess.Popen' and args and args[0] == sessions_base.PS:
+        return []  # RR-1: macOS `/bin/ps` (process start, argv) only reads; every lock's liveness check runs it
+    if event in _KILL_EVENTS:
+        return [f'process {args[0] if args else "?"}']
+    if event == 'open':
+        path, mode, flags = (tuple(args) + (None, None, None))[:3]
+        writing = (isinstance(mode, str) and any(char in mode for char in 'wax+')) or (
+            isinstance(flags, int) and flags & _WRITE_FLAGS)
+        return [path] if writing else []
+    return [args[index] for index in _PATH_EVENTS.get(event, ()) if index < len(args)]
+
+
+def _outside(path, roots):
+    if isinstance(path, int) or path is None:  # an open descriptor: its file was judged when opened
+        return False
+    if isinstance(path, str) and path.startswith('process '):
+        return True
+    full = os.path.normcase(os.path.abspath(os.fsdecode(path)))
+    if '__pycache__' in full.split(os.sep):  # the interpreter's own bytecode cache
+        return False
+    return not any(full == root or full.startswith(root.rstrip(os.sep) + os.sep) for root in roots)
+
+
+def _confinement_hook(event, args):
+    if not _CONFINED_ROOTS:
+        return
+    for target in _confined_targets(event, args):
+        if _outside(target, _CONFINED_ROOTS[-1]):
+            text = f'pi_confined: {event} outside the test folder: {target}'
+            _CONFINED_REFUSED[-1].append(text)
+            raise PermissionError(text)
+
+
+@pytest.fixture
+def pi_confined(tmp_path):
+    """Writes, deletes, renames and links outside tmp_path, and every kill or process launch, raise PermissionError
+    while the test runs (M9, FL-1); each
+    refusal is also kept, and the test fails at teardown when one was swallowed. Yields that list: a test proving a
+    refusal clears it."""
+    if not _CONFINEMENT_HOOKED:
+        sys.addaudithook(_confinement_hook)
+        _CONFINEMENT_HOOKED.append(True)
+    roots = {os.path.normcase(os.path.abspath(tmp_path)), os.path.normcase(os.path.realpath(tmp_path))}
+    refused: list[str] = []
+    _CONFINED_REFUSED.append(refused)
+    _CONFINED_ROOTS.append(tuple(roots))
+    try:
+        yield refused
+    finally:
+        _CONFINED_ROOTS.pop()
+        _CONFINED_REFUSED.pop()
+    assert not refused, 'writes outside the test folder were refused: ' + '; '.join(refused)
+
+
 @pytest.fixture(autouse=True)
 def no_process_list(monkeypatch):
     """No terminal-only gate reads the machine's processes (F2): a run inside Claude Code would refuse, one outside
     would not. A test that needs rows sets its own. Nor does the Antigravity gate's ancestor walk (j215 D3)."""
     monkeypatch.setattr(sessions_directory, '_process_rows', lambda: None)
     monkeypatch.setattr(sessions_directory, '_markers_above', lambda: set())
+
+
+def _honest_proof(env, records, records_read, linked_ids, walk_reader=None):
+    """j676: tests model a session whose env id is bound to its Claude Code process (the runner's real walk and
+    records never decide). Forgery tests put sessions_caller_proof.prove back and feed their own walk."""
+    session_id = env.get('CLAUDE_CODE_SESSION_ID', '')
+    own_pid = sessions_base._int_or_none(env.get('CLAUDE_PID'))
+    own = next((record for record in records if record.pid == own_pid), None)
+    proven = session_id if sessions_base.SESSION_ID.fullmatch(session_id) else ''
+    return sessions_caller_proof.Proof(proven, False, own)
+
+
+@pytest.fixture(autouse=True)
+def caller_proof_is_honest(monkeypatch):
+    monkeypatch.setattr(sessions_caller_proof, 'PROVE', _honest_proof)
+    monkeypatch.setattr(sessions_caller_proof, 'COMMAND', None)
+    monkeypatch.setattr(role_identity, 'WALKS', {})  # D1 I4: no walk cached across tests
+    # role verbs (resolve): the fed walk's claude row is the env id's own process; binding tests put bound_session back
+    monkeypatch.setattr(role_identity, 'BOUND_SESSION', lambda env, walk: env.get('CLAUDE_CODE_SESSION_ID') or None)
 
 
 @pytest.fixture(autouse=True)

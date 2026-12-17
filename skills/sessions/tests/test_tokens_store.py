@@ -585,3 +585,24 @@ def test_a_layout_1_store_gains_the_test_columns_and_keeps_its_rows(tmp_path):
         assert connection.execute('SELECT COUNT(*) FROM buckets').fetchone()[0] == 3
     finally:
         connection.close()
+
+
+def test_read_store_opens_a_share_by_the_empty_authority_uri(monkeypatch):
+    """j661: SQLite refuses file://server/...; a share needs file:////server/.... resolve, is_file stubbed: no network."""
+    opened = []
+
+    class Refused(Exception):
+        pass
+
+    def connect(target, **_):
+        opened.append(target)
+        raise Refused
+
+    share = store.Path('//server/share/state/tokens.db')
+    monkeypatch.setattr(store, 'db_path', lambda claude: share)
+    monkeypatch.setattr(store.sqlite3, 'connect', connect)
+    monkeypatch.setattr(store.Path, 'resolve', lambda self, strict=False: self)
+    monkeypatch.setattr(store.Path, 'is_file', lambda self: True)
+    with pytest.raises(Refused):
+        store.read_store(store.Path('//server/share/claude'))
+    assert opened == ['file:////server/share/state/tokens.db?mode=ro']

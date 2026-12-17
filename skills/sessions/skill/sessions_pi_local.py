@@ -47,9 +47,11 @@ START_EMPTY_ARGUMENT = 'The start command holds an empty argument: drop it.'
 START_NOT_ABSOLUTE = ('The start command begins with {argv0}, not a full path: the server is started by that path, '
                       'never looked up on PATH.')
 START_MISSING = 'The start command begins with {argv0}, which is not a file here.'
-BAD_NAME = ('{name} is not a provider name: lowercase letters, digits, . _ -, starting with a letter or digit, and '
-            f'not a Windows device name ({DEVICE_LIST}, with or without an extension).')
+BAD_NAME = ('{name} is not a provider name: lowercase letters, digits, . _ -, starting with a letter or digit, not '
+            f'ending in a dot, and not a Windows device name ({DEVICE_LIST}, with or without an extension).')
 KEY_MISSING = 'The key file for {name} ({path}) is missing or empty: rerun pi local setup {name}.'
+KEYLESS_ON_DEMAND = ('--keyless is for an always-on server only: an on-demand server Sinter starts always takes its '
+                     'key.')
 
 
 @dataclass(frozen=True)
@@ -67,6 +69,7 @@ class LocalProvider:
     vram_measurable: bool
     private_ok: bool
     checksum: str
+    keyless: bool = False  # j299 R26: an adopted always-on loopback server that takes no key; no key file
 
 
 def local_root(env: Mapping[str, str]) -> Path:
@@ -103,8 +106,9 @@ def device_name(name: str) -> bool:
 
 
 def is_local_name(name: str) -> bool:
-    """A name a local provider can have, so a file stem Sinter may build a path from: NAME, no device name (C1)."""
-    return bool(NAME.fullmatch(name)) and not device_name(name)
+    """A name a local provider can have, so a file stem Sinter may build a path from: NAME, no device name (C1), no
+    trailing dot (Windows drops it: `qwen.` would share `qwen`'s key and record files)."""
+    return bool(NAME.fullmatch(name)) and not device_name(name) and not name.endswith('.')
 
 
 def name_refusal(name: str) -> str | None:
@@ -213,9 +217,12 @@ def check_unchanged_data(provider: LocalProvider, data: object) -> None:
         raise changed
 
 
-def read_key(provider: LocalProvider, env: Mapping[str, str]) -> str:
-    """The provider's key from <localRoot>/keys/<provider>, the path derived from its name. A stored keyFile that is
-    any other file is refused, never read (a hand-edited record cannot point Pi's key at another secret)."""
+def read_key(provider: LocalProvider, env: Mapping[str, str]) -> str | None:
+    """The provider's key from <localRoot>/keys/<provider>, the path derived from its name; None for a keyless one
+    (R26: no file read). A stored keyFile that is any other file is refused, never read (a hand-edited record cannot
+    point Pi's key at another secret)."""
+    if provider.keyless:
+        return None
     path = key_path(env, provider.name)
     if os.path.normcase(os.path.realpath(provider.key_file)) != os.path.normcase(os.path.realpath(path)):
         raise Refusal(KEY_PATH_CHANGED.format(name=provider.name, expected=path))
@@ -226,6 +233,20 @@ def read_key(provider: LocalProvider, env: Mapping[str, str]) -> str:
     if not value:
         raise Refusal(KEY_MISSING.format(name=provider.name, path=path))
     return value
+
+
+def required_key(provider: LocalProvider, env: Mapping[str, str]) -> str:
+    """read_key where a key must exist (a server Sinter starts, M3): a keyless record -> Refusal(KEYLESS_ON_DEMAND)."""
+    key = read_key(provider, env)
+    if key is None:
+        raise Refusal(KEYLESS_ON_DEMAND)
+    return key
+
+
+def loopback_of(local: Mapping[str, LocalProvider], provider: str) -> bool:
+    """R21: False only for a local provider off this machine (a company endpoint): its count caps are optional."""
+    found = local.get(provider)
+    return found is None or is_loopback(found.base_url)
 
 
 def write_key(path: Path, value: str) -> None:
@@ -278,8 +299,8 @@ def _flag(data: dict[str, Any], key: str, name: str) -> bool:
 
 
 def provider_from(name: object, data: object) -> LocalProvider:
-    if not isinstance(name, str) or not NAME.fullmatch(name):
-        raise ValueError(f'local {name!r}: a provider name, lowercase letters, digits, . _ -')
+    if not isinstance(name, str) or not NAME.fullmatch(name) or name.endswith('.'):
+        raise ValueError(f'local {name!r}: a provider name, lowercase letters, digits, . _ -, no trailing dot')
     if device_name(name):
         raise ValueError(f'local {name!r}: a Windows device name ({DEVICE_LIST}), not a provider')
     if not isinstance(data, dict):
@@ -290,6 +311,9 @@ def provider_from(name: object, data: object) -> LocalProvider:
     start = data.get('start')
     if not isinstance(start, list) or not all(isinstance(item, str) and item for item in start):
         raise ValueError(f'local {name}: start: a list of non-empty arguments, the program first (values not shown)')
+    keyless = _flag({'keyless': False, **data}, 'keyless', name)  # absent (a record from before R26): keyed
+    if keyless and (mode != 'always-on' or not is_loopback(_text(data, 'baseUrl', name))):
+        raise ValueError(f'local {name}: keyless: only an always-on server on 127.0.0.0/8 or ::1')
     return LocalProvider(
         name=name, mode=mode, base_url=_text(data, 'baseUrl', name), alias=_text(data, 'alias', name),
         key_file=_text(data, 'keyFile', name), start=tuple(start),
@@ -297,7 +321,7 @@ def provider_from(name: object, data: object) -> LocalProvider:
         stop_grace_seconds=_count(data, 'stopGraceSeconds', name, 0),
         vram_gb=_gigabytes(data, 'vramGb', name), ram_gb=_gigabytes(data, 'ramGb', name),
         vram_measurable=_flag(data, 'vramMeasurable', name), private_ok=_flag(data, 'privateOk', name),
-        checksum=_text(data, 'checksum', name))
+        checksum=_text(data, 'checksum', name), keyless=keyless)
 
 
 def local_from(data: object) -> dict[str, LocalProvider]:
@@ -324,5 +348,6 @@ def local_data(providers: Mapping[str, LocalProvider]) -> dict[str, Any]:
     return {name: {'mode': p.mode, 'baseUrl': p.base_url, 'alias': p.alias, 'keyFile': p.key_file,
                    'start': list(p.start), 'healthSeconds': p.health_seconds,
                    'stopGraceSeconds': p.stop_grace_seconds, 'vramGb': p.vram_gb, 'ramGb': p.ram_gb,
-                   'vramMeasurable': p.vram_measurable, 'privateOk': p.private_ok, 'checksum': p.checksum}
+                   'vramMeasurable': p.vram_measurable, 'privateOk': p.private_ok, 'checksum': p.checksum,
+                   **({'keyless': True} if p.keyless else {})}  # written only when true: older readers see no change
             for name, p in sorted(providers.items())}

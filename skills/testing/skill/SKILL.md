@@ -21,20 +21,21 @@ project guide test lines (adopt.md), CI test rules; feature-test findings go to 
 - `testing.py sizes`: code files past the line limits (`fileLines`); exit 1 = one new or grown past hard
   (`--since REF`).
 
-**Review checks** `findings`, `done-when`, `models`: read-only, 1 = flagged; `--help` each. `escapes`: read-only
-count, exit 0.
+- `testing.py behind`: background task after a landing: tests landed commits in own checkout, names the breaker.
+
+**Review checks** `findings`, `done-when`, `models`: read-only, 1 = flagged; `escapes`: count, exit 0; `--help` each.
 
 **Exit codes:** 0 = PASS, REUSED, or NOTHING TO TEST. 1 = a failure or timeout: fix it.
-2 = map error, bad `--since`, nothing changed, NOT COVERED: the reason says.
+2 = map error, bad `--since`, nothing changed, NOT COVERED.
 3 = CANNOT RUN: unverified, report it, never "fix the tests". 75 = PAUSED, machine busy: held, not failed;
 heavy runs queue first-come; `turn --wait` (foreground) waits for the place.
 
 **Map** `.claude/tests.json`, version 1: `full` (`budget_minutes`, `side_by_side` (targets at once; check.md); no `command` = every target), `targets` (name,
 paths, argv `command`, `one`, `tier: full`, `inputs`, budgets, `junit`, `alone`), `no_tests`, `full_on` (full tier; keys every id), `shared_inputs`.
 `tier: full`: `inputs` wait for the full tier, `paths` still select. Placeholders: `{python}` = the running Python; `{junit}` = the report file
-(`junit: true`); `{node}` = `SINTER_NODE`, else `node` on PATH, else VS Code's runtime (`ELECTRON_RUN_AS_NODE=1`); none found -> CANNOT RUN.
+(`junit: true`); `{node}` = `SINTER_NODE`, else `node` on PATH, else VS Code's runtime; none -> CANNOT RUN.
 
-**Record** (per machine): `{claude}/sinter/tests/<repo>/` (`SINTER_TESTS_DIR`). Reuse = same content id within `reuse_max_age_hours`. `SINTER_TESTS_NOW`: test clock only. Pauses add `kind: paused`; runs `peak_rss_bytes`.
+**Record** (per machine): `{claude}/sinter/tests/<repo>/` (`SINTER_TESTS_DIR`). Reuse = same content id within `reuse_max_age_hours`. `SINTER_TESTS_NOW`: test clock only.
 
 **Flags** -> check mode: OVER BUDGET, SLOWER, FELL BACK, CHECK DUE.
 

@@ -5,7 +5,7 @@ sandboxed Bash may write <sinter>, so code from there would escape it. No copy y
 
 Then, after that line, one more when cwd is a git work tree without a Sinter marker, an empty folder, or a non-empty
 folder with no git above it (project_nudge).
-Then, quietly, the guard's marked-path list rewritten by the installed sessions.py (guard_paths, j325 R14).
+Then, quietly, the marked-paths list (feeds trust setup) rewritten by the installed sessions.py (guard_paths, j325 R14).
 Then, only for a session that starts on Fable, one more when the Fable week is past its share (fable_line, j116 D7).
 Data only on cwd: stat and scandir, nothing in it is opened, read or run.
 
@@ -125,20 +125,29 @@ def fable_line(claude: Path, model: object) -> str | None:
 
 
 def guard_paths(claude: Path) -> str | None:
-    """R14: the guard's marked and write-protected paths rewritten at session start, in the session's folder (its repo
-    listed). A failure or a slow run leaves the list as it was (written by temp + replace); a slow run (review F3:
-    marks typed in by hand stay unguarded) returns one line saying so, else None."""
+    """R14: the marked-paths list (guard-paths.json) rewritten at session start, in the session's folder (its repo
+    listed). No guard reads it since the guard cut; it feeds trust setup's known projects (known_roots). A failure or a
+    slow run leaves the list as it was (written by temp + replace); a slow run returns one line saying so, else None."""
     script = claude / 'skills' / 'sessions' / 'sessions.py'
     try:
         if script.is_file():
             subprocess.run([sys.executable, str(script), 'privacy', 'guard-paths'], capture_output=True,
                            timeout=GUARD_PATHS_SECONDS, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     except subprocess.TimeoutExpired:
-        return (f"Sinter: the guard's private-path list was not refreshed (over {GUARD_PATHS_SECONDS:g} s); marks added "
-                f'by hand may be unguarded until `python "{script.as_posix()}" privacy guard-paths` runs.')
+        return (f'Sinter: the marked-projects list (guard-paths.json) was not refreshed (over {GUARD_PATHS_SECONDS:g} '
+                f's); trust setup may miss a project marked by hand until `python "{script.as_posix()}" privacy '
+                f'guard-paths` runs.')
     except Exception:
         pass
     return None
+
+
+def notice_seconds() -> float:
+    """BUDGET_SECONDS; SINTER_NOTICE_SECONDS overrides it (tests: a loaded machine starts Python slower than 1 s)."""
+    try:
+        return float(os.environ.get('SINTER_NOTICE_SECONDS') or BUDGET_SECONDS)
+    except ValueError:
+        return BUDGET_SECONDS
 
 
 def emit(line: str) -> None:
@@ -161,7 +170,7 @@ def main() -> int:
         try:
             record = json.loads((claude / 'sinter' / 'installed.json').read_text(encoding='utf-8'))
             done = subprocess.run([sys.executable, '-I', str(claude / 'sinter' / 'notice' / 'sinterlib' / 'notice.py'),
-                                   record['sinter']], capture_output=True, timeout=BUDGET_SECONDS,
+                                   record['sinter']], capture_output=True, timeout=notice_seconds(),
                                   creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
             line = done.stdout.decode('utf-8', 'replace').strip()
             if done.returncode == 0 and line:

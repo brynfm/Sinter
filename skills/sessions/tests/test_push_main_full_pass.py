@@ -82,6 +82,41 @@ def test_a_passed_full_run_on_the_sha_pushes(repo, origin, capsys, exit_code):
     assert origin_main(origin) == sha and f'Pushed {sha[:12]} to origin/main.' in out and 'unproven' not in out
 
 
+def fake_covered(repo, code):
+    """The config's testing.py answers `covered BASE SHA` with `code` and `status --json` with an empty record."""
+    path = Path(repo.env['CLAUDE_CONFIG_DIR']) / 'skills' / 'testing' / 'testing.py'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('import sys\nif sys.argv[1:2] == ["covered"]:\n    sys.exit(%d)\n'
+                    'print(\'{"full_by_head": {}}\')\n' % code, encoding='utf-8')
+
+
+def test_a_range_whose_commits_each_had_a_passed_job_run_pushes_without_a_full_run(repo, origin, capsys):
+    sha = main_commit(repo)
+    fake_covered(repo, 0)
+    code, out = push(repo, capsys)
+    assert code == 0 and origin_main(origin) == sha, out
+
+
+def test_a_failed_full_run_on_the_sha_beats_a_covered_range(repo, origin, capsys):
+    sha = main_commit(repo)
+    path = Path(repo.env['CLAUDE_CONFIG_DIR']) / 'skills' / 'testing' / 'testing.py'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    failed = json.dumps({'full_by_head': {sha: {**PASS, 'passed': False, 'exit': 1}}})
+    path.write_text('import sys\nif sys.argv[1:2] == ["covered"]:\n    sys.exit(0)\nprint(%r)\n' % failed,
+                    encoding='utf-8')
+    before = origin_main(origin)
+    code, out = push(repo, capsys)
+    assert code == 1 and out.rstrip().endswith(refused_line(sha)) and origin_main(origin) == before, out
+
+
+def test_a_range_with_an_uncovered_commit_still_needs_the_full_pass(repo, origin, capsys):
+    sha = main_commit(repo)
+    fake_covered(repo, 1)
+    before = origin_main(origin)
+    code, out = push(repo, capsys)
+    assert code == 1 and out.rstrip().endswith(refused_line(sha)) and origin_main(origin) == before, out
+
+
 def test_a_dry_run_without_a_full_pass_is_refused_too(repo, origin, capsys):
     sha = main_commit(repo)
     fake_testing(repo, {})

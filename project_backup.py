@@ -79,6 +79,16 @@ def not_a_database(error: sqlite3.Error) -> bool:
     return code == SQLITE_NOTADB if code is not None else 'not a database' in str(error).lower()
 
 
+def _read_only_uri(path: Path) -> str:
+    """outside_hook_core.read_only_uri from this checkout's sessions skill: escaped ('#', '?', spaces) and a share's
+    empty authority (j570, j661)."""
+    folder = str(ROOT / 'skills' / 'sessions' / 'skill')
+    if folder not in sys.path:
+        sys.path.append(folder)  # last: nothing already importable is shadowed
+    from outside_hook_core import read_only_uri
+    return read_only_uri(path)
+
+
 def stage(files: list[tuple[Path, str]], target: Path) -> list[str]:
     """Copies into target. Returns WARNING lines for the delivered log: a real database copied as bytes, or left out."""
     warnings: list[str] = []
@@ -87,7 +97,7 @@ def stage(files: list[tuple[Path, str]], target: Path) -> list[str]:
         copy.parent.mkdir(parents=True, exist_ok=True)
         if source.suffix == '.db':  # a live database: its own backup call, never a torn copy
             try:
-                with contextlib.closing(sqlite3.connect(f'file:{source}?mode=ro', uri=True)) as database, \
+                with contextlib.closing(sqlite3.connect(_read_only_uri(source), uri=True)) as database, \
                         contextlib.closing(sqlite3.connect(copy)) as out:
                     database.backup(out)
             except sqlite3.Error as error:  # one odd file never stops the backup

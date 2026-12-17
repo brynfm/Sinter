@@ -244,7 +244,7 @@ def test_setup_always_on_takes_a_key_file_and_no_start(tmp_path, capsys):
 
 def test_setup_refuses_while_its_server_is_up(tmp_path, machine, capsys, monkeypatch):
     """OS4: setup changes the start command and key a live server runs with: refused until pi local stop."""
-    monkeypatch.setattr(server, 'read_key', lambda p, env: KEY)  # the fake server takes the test key
+    monkeypatch.setattr(server, 'required_key', lambda p, env: KEY)  # the fake server takes the test key
     assert pi_local(*setup_args(tmp_path)) == 0
     assert pi_local('start', 'sinter-local') == 0
     before = (state_dir(ENV) / 'models.json').read_bytes(), key_path(ENV, 'sinter-local').read_bytes()
@@ -262,7 +262,7 @@ def test_setup_measure_records_the_load(tmp_path, machine, capsys, monkeypatch):
         return spawn(argv, log, pidfile)
 
     seam(monkeypatch, 'SPAWN', loading)
-    monkeypatch.setattr(server, 'read_key', lambda p, env: KEY)  # the fake server takes the test key
+    monkeypatch.setattr(server, 'required_key', lambda p, env: KEY)  # the fake server takes the test key
     assert pi_local(*setup_args(tmp_path, 'sinter-local', '--measure')) == 0, capsys.readouterr().out
     p = load_models(state_dir(ENV)).local['sinter-local']
     assert (p.vram_gb, p.ram_gb, p.vram_measurable) == (18.0, 4.5, True)
@@ -271,7 +271,7 @@ def test_setup_measure_records_the_load(tmp_path, machine, capsys, monkeypatch):
 
 def test_setup_measure_without_vram_reader_says_so(tmp_path, machine, capsys, monkeypatch):
     machine.vram = None
-    monkeypatch.setattr(server, 'read_key', lambda p, env: KEY)
+    monkeypatch.setattr(server, 'required_key', lambda p, env: KEY)
     assert pi_local(*setup_args(tmp_path, 'sinter-local', '--measure')) == 0
     p = load_models(state_dir(ENV)).local['sinter-local']
     assert p.vram_gb is None and not p.vram_measurable
@@ -298,7 +298,7 @@ def test_setup_measure_floors_vram_at_the_model_file(tmp_path, machine, capsys, 
         return spawn(argv, log, pidfile)
 
     seam(monkeypatch, 'SPAWN', loading)
-    monkeypatch.setattr(server, 'read_key', lambda p, env: KEY)
+    monkeypatch.setattr(server, 'required_key', lambda p, env: KEY)
     model_args = [flag, str(tmp_path / model)] if flag else []
     argv = [str(program()), *model_args, '--api-key-file', '{keyFile}', '--port', '9931']
     assert pi_local('setup', 'sinter-local', '--mode', 'on-demand', '--alias', 'model-a', '--base-url', URL,
@@ -759,7 +759,7 @@ def test_measure_keeps_an_entry_added_during_the_measure(tmp_path, machine, caps
         return spawn(argv, log, pidfile)
 
     seam(monkeypatch, 'SPAWN', loading)
-    monkeypatch.setattr(server, 'read_key', lambda p, env: KEY)
+    monkeypatch.setattr(server, 'required_key', lambda p, env: KEY)
     assert pi_local(*setup_args(tmp_path, 'sinter-local', '--measure')) == 0, capsys.readouterr().out
     models = load_models(state_dir(ENV))
     assert 'flash' in models.entries and models.local['sinter-local'].vram_measurable
@@ -773,7 +773,7 @@ def test_setup_and_measure_save_under_the_models_lock(tmp_path, machine, capsys,
         real(state, models)
 
     monkeypatch.setattr(local_cli, 'save_models', saving)
-    monkeypatch.setattr(server, 'read_key', lambda p, env: KEY)
+    monkeypatch.setattr(server, 'required_key', lambda p, env: KEY)
     assert pi_local(*setup_args(tmp_path, 'sinter-local', '--measure')) == 0, capsys.readouterr().out
     assert held == [True, True]
 
@@ -791,7 +791,7 @@ def test_measure_never_saves_over_a_record_changed_meanwhile(tmp_path, machine, 
         return machine.vram
 
     monkeypatch.setattr(sessions_busy, 'free_vram_gb', free_vram)
-    monkeypatch.setattr(server, 'read_key', lambda p, env: KEY)
+    monkeypatch.setattr(server, 'required_key', lambda p, env: KEY)
     assert pi_local(*setup_args(tmp_path, 'sinter-local', '--measure')) == 2
     assert 'changed while measuring' in capsys.readouterr().out
     p = load_models(state).local['sinter-local']

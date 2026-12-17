@@ -438,6 +438,9 @@ def v16_database(root):
         conn.execute('PRAGMA user_version = 16')
 
 
+AFTER_17 = ['cleared_at', 'cleared_by', 'prefer_harness', 'prefer_model']  # jobs columns a v16 store lacks: 17's, then 23's
+
+
 def fresh_database(root):
     conn = store.connect(root / 'fresh' / store.DB_NAME)
     store.begin_write(conn)
@@ -474,9 +477,9 @@ def test_upgrade_16_to_17_keeps_every_job_row_and_column(tmp_path):
     assert old_columns[-4:] == ['project', 'phase', 'model', 'effort'] and len(old_jobs) == 3
     with sessions._writing(project(tmp_path)) as conn:  # current code: brought forward first
         assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
-        assert columns(conn) == old_columns + ['cleared_at', 'cleared_by']
+        assert columns(conn) == old_columns + AFTER_17
         assert [{name: job[name] for name in old_columns} for job in jobs_of(conn)] == old_jobs
-        assert {(job['cleared_at'], job['cleared_by']) for job in jobs_of(conn)} == {(None, None)}
+        assert {tuple(job[name] for name in AFTER_17) for job in jobs_of(conn)} == {(None,) * len(AFTER_17)}
         assert naming_jobs(conn) == old_naming and store.last_job_id(conn) == 40  # ids and their sequence kept
         assert {'jobs_open', 'jobs_current', 'jobs_project'} <= {
             row['name'] for row in conn.execute('PRAGMA index_list(jobs)')}
@@ -514,8 +517,8 @@ def test_upgrade_under_a_concurrent_reader(tmp_path):
         with sessions._reading(project(tmp_path)) as conn:  # a read meeting version 16 upgrades first
             assert conn.execute('PRAGMA user_version').fetchone()[0] == store.SCHEMA_VERSION
             assert [row['id'] for row in conn.execute('SELECT id FROM jobs ORDER BY id')] == [5, 9, 12]
-            assert columns(conn)[-2:] == ['cleared_at', 'cleared_by']
-        assert columns(other)[-2:] == ['cleared_at', 'cleared_by']  # its next read sees the new schema
+            assert columns(conn)[-len(AFTER_17):] == AFTER_17
+        assert columns(other)[-len(AFTER_17):] == AFTER_17  # its next read sees the new schema
         assert [row['id'] for row in other.execute('SELECT id FROM jobs ORDER BY id')] == [5, 9, 12]
     finally:
         other.close()

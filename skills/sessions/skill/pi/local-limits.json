@@ -1,1 +1,1 @@
-{"schema": 1, "diskFloorGb": 20, "vramReserveGb": 2.5, "othersVramMaxGb": 2.0, "contextFloor": 40960, "contextStep": 4096}
+{"schema": 1, "diskFloorGb": 20, "vramReserveGb": 2.5, "othersVramMaxGb": 2.0, "contextFloor": 40960, "contextStep": 4096, "unifiedShare": 0.6, "kvFactor": 1.1, "contextGbPer32k": 1.0, "smokeSeconds": 120, "smokeMaxTokens": 256}

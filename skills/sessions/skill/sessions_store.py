@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 import sessions_next as next_lines
 
 DB_NAME = 'sessions.db'
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 BUSY_SECONDS = 5  # how long a statement waits on another process's write before it gives up (spec J8)
 BACKUPS_KEPT = 7
 CONVERSATION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')  # a queue key the coordinator could have written
@@ -107,6 +107,8 @@ def _remake_jobs(conn: Connection, table: str, create: str, indexes: Iterable[st
     old = found[0] if found is not None else 0
     conn.execute(create)
     if columns is None:
+        import sessions_msg_store  # lazy: it imports this module
+        sessions_msg_store.carry_job_columns(conn, table)  # schema 23's own jobs columns move, never refused
         held = [row[1] for row in conn.execute('PRAGMA table_info(jobs)')]
         made = [row[1] for row in conn.execute(f'PRAGMA table_info({table})')]
         lost = [name for name in held if name not in made]
@@ -393,6 +395,13 @@ def _role_tables(conn: Connection) -> None:
     sessions_role_store.create_tables(conn)
 
 
+def _msg_tables(conn: Connection) -> None:
+    """Schema 23 (S2 D1): chat_members, messages, msg_log, jobs' prefer columns; in sessions_msg_store."""
+    import sessions_msg_store  # lazy: it imports this module
+    sessions_msg_store.create_tables(conn)
+    sessions_msg_store.add_job_columns(conn)
+
+
 # Steps taking version N to N + 1, in order: SQL text, or a callable taking the connection.
 UPGRADES: dict[int, tuple[str | Callable[[Connection], None], ...]] = {
     1: (_USAGE,), 2: (*_JOB_STAGES, *_JOB_STAGES_FILL), 3: (_rebuild_jobs, _list_status_lines), 4: _PROJECTS,
@@ -400,7 +409,9 @@ UPGRADES: dict[int, tuple[str | Callable[[Connection], None], ...]] = {
     11: _JOB_FACTS, 12: (_per_job_blocks,), 13: (_decisions,), 14: (_key_flag,), 15: (_ask_log,),
     16: (_rebuild_jobs_v17, *_INBOX), 17: _MERGES, 18: (_opened_columns,),
     # 19 -> 20 adds the opened columns again where missing: a database the j377 branch made at its own 19 lacks them
-    19: (_opened_columns, *_RELAYED_ANSWERS), 20: (_notes_tables,), 21: (_role_tables,)}
+    # 22 -> 23 adds jobs columns: _remake_jobs (16 -> 17) carries them for a test's set-back store
+    # (sessions_msg_store.carry_job_columns); a later step adding jobs columns needs the same carry (review T2-M1)
+    19: (_opened_columns, *_RELAYED_ANSWERS), 20: (_notes_tables,), 21: (_role_tables,), 22: (_msg_tables,)}
 
 
 class StoreError(Exception):
@@ -497,7 +508,8 @@ def connect(path: Path, read_only: bool = False) -> Connection:
     DELETE, which a database left in WAL would otherwise keep; read-only opens an existing file only."""
     with classified(path):
         if read_only:
-            conn = sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True, timeout=BUSY_SECONDS,
+            from outside_hook_core import read_only_uri  # stdlib-only core; a share's URI rule lives there (j570)
+            conn = sqlite3.connect(read_only_uri(path.resolve()), uri=True, timeout=BUSY_SECONDS,
                                    isolation_level=None, factory=Connection)
         else:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -564,6 +576,7 @@ def create(conn: Connection) -> None:
         _opened_columns(conn)
         _notes_tables(conn)
         _role_tables(conn)
+        _msg_tables(conn)  # its jobs ALTERs after _rebuild_jobs_v17 (spec D1)
         conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
 
 
@@ -874,6 +887,8 @@ def _merge(conn: Connection, gone: int, into: int, stamp: str, carried_asks: Map
     sessions_notes_store.repoint_sessions(conn, gone, into)  # j478: notes, link writers, refused rows name `into`
     import sessions_role_store  # lazy: it imports this module
     sessions_role_store.repoint(conn, gone, into, stamp)  # j508: members, seats, notes, log name `into`
+    import sessions_msg_store  # lazy: it imports this module
+    sessions_msg_store.repoint(conn, gone, into)  # S2 D1: message members, msg_log, admitters name `into`
     conn.execute('DELETE FROM sessions WHERE id = ?', (gone,))
 
 

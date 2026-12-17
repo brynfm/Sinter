@@ -807,7 +807,7 @@ def role_scene(tmp, with_db=True, **db):
     shutil.copy(ROOT / 'hooks' / 'compact-handoff.py', hooks)
     skill = tmp / 'config' / 'skills' / 'sessions'
     skill.mkdir(parents=True)
-    for name in ('role_identity.py', 'role_note_text.py'):
+    for name in ('role_identity.py', 'role_console.py', 'role_note_text.py'):
         shutil.copy(SESSIONS_SKILL / name, skill)
     repo = git_repo(tmp / 'repo')
     if with_db:

@@ -355,7 +355,7 @@ def test_a_targeted_run_holding_two_slots_stays_serial(lanes, monkeypatch):
     given, real = [], testing_lanes.run_units
     monkeypatch.setattr(testing_lanes, 'run_units', lambda ctx, to_run: given.append(ctx.lanes) or real(ctx, to_run))
     arrange(lanes, {'a': lane_script('a'), 'b': lane_script('b')})
-    lanes.data['targets'][0]['budget_seconds'] = lanes.data['targets'][1]['budget_seconds'] = 60  # heavy: takes slots
+    lanes.data['targets'][0]['budget_seconds'] = lanes.data['targets'][1]['budget_seconds'] = 100  # heavy, not short
     lanes.set_map()
     lanes.repo.write('a/x.py', 'changed' + NL)
     lanes.repo.write('b/y.py', 'changed' + NL)

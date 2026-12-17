@@ -504,3 +504,12 @@ def test_coordinator_keeps_the_trimmed_rules_and_the_two_weekly_check():
                  "never privacy, security, data, release or existing teams' sessions"):
         assert line in coordinator, line
     assert len(coordinator.split()) <= 2000
+
+
+def test_pi_setup_md_flow():  # j299 T11: the proposal verbs in code and in the onboarding text cannot drift
+    import sys
+    sys.path.insert(0, str(SKILL))
+    from sessions_pi_propose import PROPOSAL_VERBS
+    words = text('pi-setup.md')
+    for verb in PROPOSAL_VERBS:
+        assert verb in words, verb

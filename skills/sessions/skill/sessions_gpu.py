@@ -585,7 +585,8 @@ def job_state(root: str, job: str) -> str:
     if not path.is_file():
         return 'unknown'
     try:
-        conn = sqlite3.connect(f'{path.resolve().as_uri()}?mode=ro', uri=True, timeout=JOB_READ_SECONDS)
+        from outside_hook_core import read_only_uri  # a share's empty authority (j570)
+        conn = sqlite3.connect(read_only_uri(path.resolve()), uri=True, timeout=JOB_READ_SECONDS)
     except (sqlite3.Error, OSError, ValueError):
         return 'unknown'
     try:

@@ -12,7 +12,7 @@ from sinterlib import admin_kit, placeholders as p, publish_checks
 ROOT = Path(__file__).resolve().parents[1]
 COMMON = ['Read(~/.claude/.credentials.json)', 'Read(~/.claude/history*)', 'Read({pi_state_rule}/private/**)',
           'Read(~/.pi/agent/sessions/**)', 'Read({handoff_rule}/**)', 'Edit({high_water_rule}/**)']
-GUARD_LIST = 'Edit({claude_rule}/sinter/guard-paths.json)'  # G12's list: the file tools may not rewrite it (review F2)
+GUARD_LIST = 'Edit({claude_rule}/sinter/guard-paths.json)'  # the guard paths list: the file tools may not rewrite it (review F2)
 # `//**/` = anywhere on disk; a bare `**/` is relative to the session's folder (review F1). The relative pair stays
 # beside it until a live check proves `//**/` (review M1). Windows only: plan R18.
 MARKER_DENIES = ['Edit(//**/.claude/privacy.json)', 'Edit(//**/.sinter-project)', 'Edit(**/.claude/privacy.json)',

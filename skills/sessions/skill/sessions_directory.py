@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import sessions_caller_proof as caller_proof  # PROVE read at call time (the test seam)
 import sessions_process_chain  # markers_here read at call time
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
@@ -51,8 +52,9 @@ class Caller:
     own: Record | None
     folder: Path
     root: Path
-    session_id: str  # '' when not run from a session
+    session_id: str  # '' when not run from a session, or its env id is not bound to the process above (j676)
     records_read: bool = True  # False when the records could not be read and the command went on without them
+    session_unproven: bool = False  # an env id was given, not proven (sessions_caller_proof): '' or kept identity-free only
 
     @property
     def set_up(self) -> bool:
@@ -73,13 +75,25 @@ def find_caller(root: Path, env: Mapping[str, str], need_records: bool = True) -
         if need_records:
             raise
         records, unreadable, records_read = [], 0, False
-    own_pid = _int_or_none(env.get('CLAUDE_PID'))
-    own = next((record for record in records if record.pid == own_pid), None)
+    proof = caller_proof.PROVE(env, records, records_read, _linked_ids)  # j676: env id bound to the process above
+    own = proof.own
     folder = Path(own.cwd) if own is not None and own.cwd else Path(os.getcwd())
-    session_id = env.get('CLAUDE_CODE_SESSION_ID', '')
     return Caller(stamp=stamp, records=tuple(records), unreadable=unreadable, own=own, folder=folder,
-                  root=project_root(folder), session_id=session_id if SESSION_ID.fullmatch(session_id) else '',
-                  records_read=records_read)
+                  root=project_root(folder), session_id=proof.session_id, records_read=records_read,
+                  session_unproven=proof.unproven)
+
+
+def _linked_ids(record: Record) -> set[str]:
+    """Ids this record's process held before (/clear, as `_continued` links them): its project's files with its pid
+    and start. Unreadable -> none."""
+    if record.proc_start is None or not record.cwd:
+        return set()
+    try:
+        files = load_session_files(project_root(Path(record.cwd)))
+    except Exception:  # ruling: an unreadable store proves nothing, never crashes the caller
+        return set()
+    return {file.session_id for file in files.values() if file.pid == record.pid and file.proc_start is not None
+            and _same_start(file.proc_start, record.proc_start)}
 
 
 def _mine(caller: Caller, files: Mapping[str, SessionFile]) -> tuple[SessionFile | None, Path | None]:
@@ -521,6 +535,8 @@ def _session_caller(root: Path, env: Mapping[str, str], need_records: bool = Tru
         caller = find_caller(root, env, need_records)
     except RecordsUnavailable as error:
         raise Refusal(unreadable) from error
+    if caller.session_unproven and not caller.session_id:  # j676: forged, or inherited by another harness
+        raise Refusal(caller_proof.FORGED)
     if not caller.set_up:
         raise Refusal(NOT_SET_UP)
     if writes:

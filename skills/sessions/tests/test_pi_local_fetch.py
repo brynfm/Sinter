@@ -27,6 +27,8 @@ from sessions_base import Refusal, process_creation_time
 from sessions_land_state import pid_view
 from sessions_pi_local import local_root
 
+pytestmark = pytest.mark.usefixtures('pi_confined')  # j299 M9: writes, deletes and renames inside tmp_path only
+
 GB = 1 << 30
 MODEL = b'GGUF' + bytes(range(256)) * 4
 MODEL_URL = 'https://models.example.com/org/repo/resolve/main/Model-Q4.gguf'
@@ -85,6 +87,7 @@ def net(monkeypatch):
     monkeypatch.setattr(fetch, 'FREE_BYTES', lambda path: fake.free)
     monkeypatch.setattr(fetch, 'IS_TERMINAL', lambda: False)
     monkeypatch.setattr(sessions_busy, 'busy_reasons', lambda env: [])
+    monkeypatch.setattr(sessions_busy, 'gpu_cards', lambda: [(24.0, 0.0)])  # j299 T6: model files memory-checked
     return fake
 
 
@@ -178,8 +181,9 @@ def test_fetch_to_places_model_only(net, tmp_path, capsys):
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='Windows drive letters')
 def test_fetch_to_a_drive_uses_a_sinter_folder():
-    assert fetch.to_folder('D:') == Path('D:/sinter-models')
-    assert fetch.to_folder('d:\\') == Path('d:/sinter-models')
+    assert fetch.drive_root('D') == Path('D:/')  # the seam's own value: conftest points DRIVE_ROOT at tmp (M9)
+    assert fetch.to_folder('D:') == fetch.DRIVE_ROOT('D') / 'sinter-models'
+    assert fetch.to_folder('d:\\') == fetch.DRIVE_ROOT('d') / 'sinter-models'
     assert fetch.to_folder('D:\\models') == Path('D:/models')
 
 
@@ -527,7 +531,7 @@ def test_fetch_to_a_drive_is_windows_only():
     """M7: `D:` is a drive on Windows only; elsewhere it is a relative folder: refused."""
     with pytest.raises(Refusal):
         fetch.to_folder('D:', platform='linux')
-    assert fetch.to_folder('D:', platform='win32') == Path('D:' + os.sep) / 'sinter-models'
+    assert fetch.to_folder('D:', platform='win32') == fetch.DRIVE_ROOT('D') / 'sinter-models'
 
 
 def test_fetch_on_a_missing_drive_refuses(net, monkeypatch, capsys):

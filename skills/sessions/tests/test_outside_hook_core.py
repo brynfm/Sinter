@@ -733,3 +733,27 @@ def test_pi_tested_range_is_one_ascending_pair():
     assert core.PI_VERSION_ENV == 'SINTER_PI_VERSION'
     assert core.PI_TESTED_FROM < core.PI_TESTED_BELOW
     assert all(type(part) is int for part in core.PI_TESTED_FROM + core.PI_TESTED_BELOW)
+
+
+def test_read_only_uri_gives_a_share_an_empty_authority(tmp_path):
+    """j570: SQLite refuses `file://server/...` (server read as the authority); a share needs `file:////server/...`."""
+    assert core.read_only_uri(Path('//server/share/work/x.db')) == 'file:////server/share/work/x.db?mode=ro'
+    local = tmp_path / 'a b#c.db'
+    assert core.read_only_uri(local) == local.as_uri() + '?mode=ro'  # a local path: unchanged, escaped
+
+
+def test_snapshot_opens_a_share_by_the_empty_authority_uri(monkeypatch):
+    opened = []
+
+    class Refused(Exception):
+        pass
+
+    def connect(target, **_):
+        opened.append(target)
+        raise Refused
+
+    monkeypatch.setattr(core.sqlite3, 'connect', connect)
+    with pytest.raises(Refused):
+        with core.snapshot(Path('//server/share/work/x.db')):
+            pass
+    assert opened == ['file:////server/share/work/x.db?mode=ro']

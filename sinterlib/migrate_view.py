@@ -8,6 +8,7 @@ import dataclasses
 import json
 import re
 import sqlite3
+import sys
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
@@ -47,7 +48,11 @@ FROZEN = (OLD_STATE, MIGRATION_DIR)  # <claude> folders verify never walks: the 
 
 def _open_read_only(path: Path) -> None:
     """Opens `path` read-only and reads its schema: a read-only connection never checkpoints, so the bytes stay."""
-    connection = sqlite3.connect(path.resolve().as_uri() + '?mode=ro', uri=True)
+    folder = str(Path(__file__).resolve().parents[1] / 'skills' / 'sessions' / 'skill')
+    if folder not in sys.path:
+        sys.path.append(folder)  # last: nothing already importable is shadowed
+    from outside_hook_core import read_only_uri  # a share's empty authority (j570)
+    connection = sqlite3.connect(read_only_uri(path.resolve()), uri=True)
     try:
         connection.execute('SELECT count(*) FROM sqlite_master').fetchone()
     finally:

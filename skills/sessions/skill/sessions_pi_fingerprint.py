@@ -305,14 +305,22 @@ def _observe_provider(state: Path, provider: str, fp: Fingerprint, now: datetime
         observe(state, entry, f'probe:{fingerprint_hash(fp)}', now)
 
 
-def at_verify(state: Path, local: LocalProvider, key: str, http_get: HttpGet, now: datetime) -> None:
+def at_verify(state: Path, local: LocalProvider, key: str | None, http_get: HttpGet, now: datetime) -> None:
     """On-demand, its server verified by acquire (a served id other than the alias refused there, j272 D2 step 4)."""
     fp = probe(local.base_url, key, http_get)
     if fp is not None:
         _observe_provider(state, local.name, fp, now)
 
 
-def at_health(state: Path, local: LocalProvider, key: str, served: list[str], http_get: HttpGet,
+def at_adopt(state: Path, local: LocalProvider, key: str | None, http_get: HttpGet, now: datetime) -> None:
+    """`pi local setup` of an always-on server (j299 spec D2: recorded at adopt): what it serves now observed for each
+    entry on it, a first value the baseline (`same`: no reset, no note). No entry on it yet: nothing probed (the first
+    run's health check sets the baseline)."""
+    if any(item.provider == local.name for item in load_models(state).entries.values()):
+        at_verify(state, local, key, http_get, now)
+
+
+def at_health(state: Path, local: LocalProvider, key: str | None, served: list[str], http_get: HttpGet,
               now: datetime) -> None:
     """Always-on, its models route up (spec D1 per mode: the fingerprint flow wins, the run carries on): alias not
     served, one id served -> follow_alias (the provider records' writer); several or none -> said, nothing changed.

@@ -8,6 +8,7 @@ import pytest
 
 import sessions_busy
 import sessions_pi_local_cli as local_cli
+import sessions_pi_local_estimate
 import sessions_pi_local_fit as fit
 import sessions_pi_server as server
 from helpers import NOW
@@ -278,7 +279,7 @@ def card(machine, monkeypatch):
     seam(monkeypatch, 'SPAWN', fake.spawn)
     monkeypatch.setattr(sessions_busy, 'gpu_cards', fake.cards)
     monkeypatch.setattr(sessions_busy, 'available_ram_gb', lambda: machine.ram - (RAM_TAKEN if machine.up else 0.0))
-    monkeypatch.setattr(server, 'read_key', lambda p, env: KEY)  # the fake server takes the test key
+    monkeypatch.setattr(server, 'required_key', lambda p, env: KEY)  # the fake server takes the test key
     monkeypatch.setattr(fit, 'SLEEP', machine.sleep)
     monkeypatch.setattr(fit, 'MONOTONIC', machine.monotonic)
     monkeypatch.setattr(fit, 'NOW', lambda: NOW)
@@ -549,6 +550,7 @@ def test_setup_fit_without_one_readable_card_sets_up_as_today(tmp_path, machine,
                                                              said):
     """D1: no reader or more than one card: today's setup, then --measure, the asked -c kept, said plainly."""
     monkeypatch.setattr(sessions_busy, 'gpu_cards', lambda: cards)
+    monkeypatch.setattr(sessions_pi_local_estimate, 'CAPACITY', lambda: None)  # j299 T5: the estimate-only line
     assert fit_setup(tmp_path) == 0
     out = capsys.readouterr().out
     assert said in out and 'give a smaller -c by hand' in out and 'Measured sinter-local' in out

@@ -308,7 +308,8 @@ def test_the_tdd_skill_confines_a_destructive_bug_before_its_red_run():
     # project's real, gitignored models. A Sinter local change to the mattpocock copy, recorded in its SOURCE.md.
     text = (ROOT / 'third-party' / 'mattpocock' / 'tdd' / 'SKILL.md').read_text(encoding='utf-8')
     rule = text.index('confine the test before its first run')
-    assert text.index('## Rules of the loop') < text.index('Sinter local change') < rule  # upstream 2026-10-27 layout
+    # upstream 2026-10-27 layout; the seams rule above carries a local change of its own
+    assert text.index('## Rules of the loop') < text.rindex('Sinter local change', 0, rule) < rule
     source = (ROOT / 'third-party' / 'mattpocock' / 'SOURCE.md').read_text(encoding='utf-8')
     assert '## Local changes' in source and 'tdd/SKILL.md' in source.split('## Local changes')[1]
 

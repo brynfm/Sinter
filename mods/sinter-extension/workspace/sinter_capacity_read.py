@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 import sys
 
 from sinter_capacity import Gpu, MAX_GPUS, MAX_MIB, Vendor, report
@@ -62,6 +63,148 @@ def _disk(kernel) -> tuple[int | None, int | None]:
     if not kernel.GetDiskFreeSpaceExW(root, c.byref(available), c.byref(total), None):
         return None, None
     return _pair(total.value, available.value)  # both reflect the caller's quota
+
+
+_MAX_DISKS = 26
+_MOUNTS_MOST = 1 << 20
+# Network, auto-mounted (autofs: statvfs triggers the mount) or FUSE cloud types: statvfs may block on these.
+_NETWORK_FS = re.compile(r"^(nfs.*|cifs|smb.*|9p|afs|autofs|ceph|glusterfs|davfs.*|lustre|"
+                         r"fuse\.(sshfs|rclone|s3fs|gcsfuse|glusterfs|davfs2))$")
+_PSEUDO_FS = re.compile(r"^(tmpfs|ramfs|overlay|squashfs|devtmpfs|devpts|proc|sysfs|cgroup2?|securityfs|debugfs|"
+                        r"tracefs|configfs|fusectl|bpf|pstore|mqueue|hugetlbfs|binfmt_misc|autofs)$")
+
+
+def _read_mounts() -> str:  # seam: Linux mount table
+    with open("/proc/self/mounts", encoding="utf-8", errors="replace") as handle:
+        text = handle.read(_MOUNTS_MOST + 1)
+    if len(text) > _MOUNTS_MOST:
+        raise OSError("mount table past the read cap")  # a cut table could hide a network mount: unreadable
+    return text
+
+
+def _statvfs(path: str):  # seam
+    return os.statvfs(path)
+
+
+def _listdir(path: str) -> list[str]:  # seam
+    return sorted(os.listdir(path))
+
+
+def _home() -> str:  # seam
+    return str(Path.home())
+
+
+def _mac_mounts() -> str:  # seam: /sbin/mount lists from the kernel table (MNT_NOWAIT): asks no volume, never blocks
+    try:
+        done = subprocess.run(["/sbin/mount"], capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL)
+    except subprocess.SubprocessError as error:  # a hung listing (TimeoutExpired) = disks unknown, never a crash
+        raise OSError(f"mount: {type(error).__name__}") from None
+    if done.returncode != 0:
+        raise OSError(f"mount exit {done.returncode}")
+    return done.stdout[:1 << 20]
+
+
+def _mac_local_points(text: str) -> list[str]:
+    """Mount points whose option list holds `local` ("<device> on <point> (<type>, <options>)")."""
+    points = []
+    for line in text.splitlines():
+        found = re.match(r"^.+? on (.+) \(([^()]*)\)$", line)
+        if found and "local" in [option.strip() for option in found.group(2).split(",")]:
+            points.append(found.group(1))
+    return points
+
+
+def _vfs_row(root: str, stats) -> tuple[str, int, int] | None:
+    total, free = _pair(stats.f_blocks * stats.f_frsize, stats.f_bavail * stats.f_frsize)
+    return (root, total, free) if total is not None and free is not None else None
+
+
+def _windows_disks() -> list[tuple[str, int, int]] | None:
+    kernel = _dll("kernel32.dll")
+    buf = c.create_unicode_buffer(256)
+    length = kernel.GetLogicalDriveStringsW(len(buf), buf)
+    if not 0 < length < len(buf):
+        return None
+    rows = []
+    for root in buf[:length].split("\0"):
+        if not re.match(r"^[A-Za-z]:\\$", root) or kernel.GetDriveTypeW(root) != 3:  # DRIVE_FIXED
+            continue
+        available, total = c.c_uint64(), c.c_uint64()
+        if not kernel.GetDiskFreeSpaceExW(root, c.byref(available), c.byref(total), None):
+            continue
+        size, free = _pair(total.value, available.value)
+        if size is not None and free is not None:
+            rows.append((root, size, free))
+    return rows
+
+
+def _mount_types(text: str) -> dict[str, str]:
+    """Mount point -> filesystem type from /proc/self/mounts (a later line shadows an earlier one)."""
+    types = {}
+    for line in text.splitlines():
+        parts = line.split(" ")
+        if len(parts) >= 3:
+            types[re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), parts[1])] = parts[2]
+    return types
+
+
+def _linux_disks() -> list[tuple[str, int, int]] | None:
+    types = _mount_types(_read_mounts())
+    candidates = ["/", _home()]
+    for parent in ("/mnt", "/media"):
+        try:
+            candidates += [f"{parent}/{name}" for name in _listdir(parent)]
+        except OSError:
+            pass
+
+    def is_disk(path: str) -> bool:  # before any statvfs: a dead network mount blocks it
+        kind = types.get(path)
+        if kind is not None and _NETWORK_FS.match(kind):
+            return False
+        # A folder that is no mount point repeats its parent's disk; a pseudo type is no disk (root excepted: a container's)
+        return path == "/" or (kind is not None and not _PSEUDO_FS.match(kind))
+    return _stat_rows(candidates, is_disk)
+
+
+def _mac_disks() -> list[tuple[str, int, int]] | None:
+    local = _mac_local_points(_mac_mounts())  # before any statvfs: a dead network volume blocks it
+    # Time Machine local snapshots mount under /Volumes too: the same disk again, never a disk of their own
+    candidates = ["/"] + [point for point in local if point.startswith("/Volumes/")
+                          and not point.startswith("/Volumes/com.apple.TimeMachine.")]
+    return _stat_rows(candidates, lambda path: path == "/" or path in local)
+
+
+def _stat_rows(candidates: list[str], allowed) -> list[tuple[str, int, int]] | None:
+    rows, seen = [], set()
+    for path in candidates:
+        if path in seen or len(rows) >= _MAX_DISKS:
+            continue
+        seen.add(path)
+        try:
+            if not allowed(path):  # before any statvfs: a dead network mount blocks
+                continue
+            row = _vfs_row(path, _statvfs(path))
+        except _UNAVAILABLE:
+            continue
+        if row:
+            rows.append(row)
+    return rows
+
+
+def fixed_disks() -> list[tuple[str, int, int]] | None:
+    """Fixed local drives as (root, total MiB, free MiB), at most 26. None when unreadable."""
+    try:
+        if _PLATFORM == "win32":
+            rows = _windows_disks()
+        elif _PLATFORM == "linux":
+            rows = _linux_disks()
+        elif _PLATFORM == "darwin":
+            rows = _mac_disks()
+        else:
+            return None
+    except _UNAVAILABLE:
+        return None
+    return None if rows is None else rows[:_MAX_DISKS]
 
 
 def _value(reg, key, name: str) -> str | int | None:

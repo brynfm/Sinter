@@ -12,7 +12,8 @@ Defaults for any project. The user's own instructions, or the project's, win whe
 
 ## Working with the user
 
-- The user may not read code or long technical documents: never ask them to review code, a spec or a plan.
+- The user may not read code or long technical documents: never ask them to review code. A spec or plan: after its
+  independent review, ask them to review it, a plain-words summary first.
 - Ask only real decisions: a design choice, a taste call. Else draft first, ask the gaps in one round.
 - Deliver usable steps: something the user can try (open, click, run), not a list of features.
 - A question about look or feel is answered by using it: build, show, iterate.
@@ -88,5 +89,5 @@ No AI credit in commits, PR bodies or files: no `Co-Authored-By` trailer, no "Ge
 - Where a subagent tool exists, use one for an independent review of a spec, a plan or a finished branch.
 - A spec or plan written -> its independent review, unasked; check each finding against the code before folding it in
   (how each was settled -> the review file, one pointer line in the spec; a spec's revision note keeps only its latest
-  line), then tell the user in plain words what it found and what changed.
+  line), then ask the user to review it, saying in plain words what it found and what changed; build on their yes.
 - Report at the end: what changed, the commands run and their result, what was not checked.

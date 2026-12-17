@@ -15,6 +15,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 import testing_budget
 import testing_peak
+import testing_short
 import testing_slots
 import testing_turn
 from testing_launch import PAUSED_EXIT, Outcome, Running, kill_tree
@@ -180,6 +181,9 @@ def turn_or_holder(turn: Any, config: Any, root: Path, records: Sequence[Mapping
         return turn.drop_reservation()  # light: now, not at release
     need = testing_slots.run_need(startable, records, os.environ, plan.full,
                                   str(hooks.record_dir(root, os.environ)))
+    short = testing_short.short_seconds(config, records, plan, [unit for unit, _ in startable], hooks)
+    if short is not None:
+        return testing_short.take(turn, hooks.main_root(root), short, report.note, need)
     slots = testing_slots.slot_count(os.environ, testing_slots.machine_threads())
     expected = packed_seconds(units, lane_count(config.full.side_by_side and plan.full, slots, slots))
     return testing_turn.take_for(turn, hooks.main_root(root), expected, report.note, turn.key, need)
@@ -211,6 +215,8 @@ def _run_serial(ctx: LaneContext, to_run: list[str]) -> Ran:
                                   unit, busy)
                     break
             gate = ctx.gates.get(unit, testing_budget.GO)
+            if getattr(turn, 'lane', '') == 'short':
+                gate = testing_short.capped(gate, argv)
             if (fewer := gate.note(unit)) is not None:
                 report.note(fewer)
             timeout = hooks._timeout(config, unit) * gate.scale

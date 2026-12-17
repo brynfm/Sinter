@@ -33,8 +33,7 @@ def stub(**changes):
 def test_default_profile_is_ag(home):
     commands = [
         ('python', 'G1'), ('find / -name x', 'G5'), ('python x/sessions.py status', 'G7'),
-        ('export CLAUDE_PID=1', 'G8'), ('agentapi list', 'G9'), ('cat ~/.claude/.credentials.json', 'G10'),
-        ('python ~/.claude/skills/sessions/sessions.py pi models budget openrouter --monthly 50', 'G11'),
+        ('agentapi list', 'G9'), ('cat ~/.claude/.credentials.json', 'G10'),
         ('python x/sessions.py inbox', None), ('git status', None), ('ls -la', None)]
     for command, rule in commands:
         said = guard.judge(payload(command), home.as_posix())
@@ -42,7 +41,7 @@ def test_default_profile_is_ag(home):
         assert (said is None) == (rule is None), (command, said)
 
 
-def test_raw_rule_called_after_g10_g11(home):
+def test_raw_rule_called_after_g10(home):
     profile = stub(raw_rules=(lambda command, cwd, home_text, windows: 'RAW' if 'zz' in command else None,))
     assert guard.judge(payload('echo zz'), home.as_posix(), profile=profile) == 'RAW'
     said = guard.judge(payload('cat ~/.claude/.credentials.json zz'), home.as_posix(), profile=profile)

@@ -27,7 +27,7 @@
 // bare word (no dot or slash: `git log -- history`) is no path; a recursive search (grep -r, rg, ag, ack, findstr /s,
 // Select-String -Recurse) of the home config folder names the login file (claudeWords). `.` and `..` folded first, a
 // segment's trailing dots and spaces dropped (Windows does).
-// Accepted false positives (as G6's R38): a commit message or search pattern holding such a path: reword it; a glob in
+// Accepted false positives: a commit message or search pattern holding such a path: reword it; a glob in
 // the home config folder matching the file (`ls ~/.claude/*.json`, `cd ~/.claude && ls *`): list the folder instead;
 // `history.jsonl` in any `.claude*` folder, a test fixture too (`.claude/worktrees/x/tests/fixtures/history.jsonl`).
 // Blind to a name built at run time (a variable, a script file), to a config folder not named `.claude*` typed as its
@@ -117,7 +117,7 @@ const HOME_WORD = new RegExp(
   String.raw`(?<![\w.\-~])~(?![\w.\-~])|\$\{?(?:env:)?(?:HOME|USERPROFILE|HOMEPATH)\}?|%(?:USERPROFILE|HOMEPATH)%|expanduser|Path\.home|homedir|GetFolderPath`,
   'i',
 )
-export const WILDCARD = /[*?[]/
+const WILDCARD = /[*?[]/
 const SEPARATOR = /[/\\]/
 const LEADING_SEPARATORS = /^[/\\]+/
 const BARE_WORD = /^[\w-]+$/ // no dot or slash: a verb or a filter (`git log -- history`), not read as a path (M6)
@@ -140,8 +140,8 @@ const homePatterns = (home = ''): HomePatterns => {
   return made
 }
 
-// Windows drops a name's trailing dots and spaces (`requests./a.json`). By hand: a regex end anchor is quadratic.
-export const trimmedEnd = (part: string): string => {
+// Windows drops a name's trailing dots and spaces (`.claude./x`). By hand: a regex end anchor is quadratic.
+const trimmedEnd = (part: string): string => {
   let end = part.length
   while (end > 0 && (part[end - 1] === '.' || part[end - 1] === ' ')) end--
   return part.slice(0, end)
@@ -315,12 +315,6 @@ const tokensMatch = (tokens: readonly GlobToken[], name: string): boolean => {
   }
   while (tokens[token] === '*') token++
   return token === tokens.length
-}
-export const globMatches = (glob: string, name: string): boolean => tokensMatch(globParse.tokensOf(glob), name)
-// One parse asked for several names (requests.ts: a shell line's unit against the Pi budget file's names).
-export const globMatcher = (glob: string): ((name: string) => boolean) => {
-  const tokens = globParse.tokensOf(glob)
-  return name => tokensMatch(tokens, name)
 }
 // I2: the glob parsed once for every name.
 const globMatchesAny = (glob: string, names: readonly string[]): boolean => {

@@ -56,6 +56,13 @@ describe('bash', () => {
     expect(argvs('diff <(git show HEAD:a) a')).toContainEqual(['git', 'show', 'HEAD:a'])
   })
 
+  test('an unquoted heredoc body and a redirect target run their substitutions', () => {
+    expect(argvs('cat <<EOF > n.md\nnote $(python)\nEOF')).toContainEqual(['python'])
+    expect(argvs('cat <<EOF\n$(git add -A)\nEOF')).toContainEqual(['git', 'add', '-A'])
+    expect(argvs('echo x > "$(python)"')).toContainEqual(['python'])
+    expect(argvs('echo x > $(git add -A)')).toContainEqual(['git', 'add', '-A'])
+  })
+
   test('arithmetic is not a command', () => {
     expect(argvs('echo $((1 + 2))')).toEqual([['echo', '$((1 + 2))']])
   })

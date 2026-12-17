@@ -501,7 +501,8 @@ def run_after_clear(root: Path, env: Mapping[str, str], text: str) -> int:
     conversation's file with the process that goes on, so the conversation after the /clear carries it over
     (`_continued`). Registration alone stamps a file's process, and a VS Code restart resumes each conversation in a
     new one. Never a session's own command; silent; anything off (not a clear, no file, not set up, bad input)
-    leaves all alone."""
+    leaves all alone. j676 T1 C1 a: stamps only the caller's own proven conversation (`ending` == its proven id):
+    a foreign `ending` would plant a /clear link to another session's id. Unproven or moved on -> no stamp."""
     try:
         payload = json.loads(text)
     except ValueError:
@@ -514,6 +515,8 @@ def run_after_clear(root: Path, env: Mapping[str, str], text: str) -> int:
     try:
         caller = _session_caller(root, env)  # records unreadable or foreign: a Refusal too
     except Refusal:
+        return 0
+    if ending != caller.session_id:  # T1 C1 a: never another session's file (fail closed)
         return 0
     own, file = caller.own, load_session_files(caller.root).get(ending)
     if own is None or own.proc_start is None or file is None or (

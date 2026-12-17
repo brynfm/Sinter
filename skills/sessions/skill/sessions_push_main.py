@@ -65,7 +65,7 @@ def run_push_main(folder: Path, env: Mapping[str, str], ok: str | None, dry_run:
         print(NL.join(_shown(line) for line in _text(_git(main, 'log', '--oneline', f'{base}..{sha}').stdout)
                       .split('\n')))
         covered = _covered(main, env, ok, base, sha)
-        unproven_ok = _tests_checked(main, env, unproven, sha)
+        unproven_ok = _tests_checked(main, env, unproven, sha, base)
         done = (f'{sha[:SHORT]} to origin/main' + (f', covered by {covered}' if covered is not None else '')
                 + (f'; {UNPROVEN}' if unproven_ok else '') + '.')
         if dry_run:
@@ -178,7 +178,7 @@ def _covered(main: Path, env: Mapping[str, str], ok: str | None, base: str, sha:
     return ok
 
 
-def _tests_checked(main: Path, env: Mapping[str, str], unproven: str | None, sha: str) -> bool:
+def _tests_checked(main: Path, env: Mapping[str, str], unproven: str | None, sha: str, base: str) -> bool:
     """True: the owner's recorded yes stands in for the full pass (`--unproven-tests d<N>`, the coordinator's
     `push-ok <sha> unproven-tests`, checked as _covered checks its OK); False: the record holds a passed full run on
     `sha`; else refused. The record is asked only without the flag."""
@@ -187,9 +187,39 @@ def _tests_checked(main: Path, env: Mapping[str, str], unproven: str | None, sha
         if why is not None:
             raise LandError(1, NO_UNPROVEN_OK.format(ok=sanitize(unproven), why=why))
         return True
+    if _range_covered(main, env, base, sha):  # test each change once: every commit had its job's passed run
+        if _full_failed(main, env, sha):  # ... unless a full run recorded on exactly this sha failed
+            raise LandError(1, NO_FULL_PASS.format(sha=sha[:SHORT]))
+        return False
     if not full_passed(_full_runs(main, env, sha).get(sha)):
         raise LandError(1, NO_FULL_PASS.format(sha=sha[:SHORT]))
     return False
+
+
+def _full_failed(main: Path, env: Mapping[str, str], sha: str) -> bool:
+    """True: the record holds a full run on `sha` that did not pass. A record that cannot be read says nothing."""
+    try:
+        run = _full_runs(main, env, sha).get(sha)
+    except LandError:
+        return False
+    return isinstance(run, dict) and run.get('passed') is False
+
+
+def _range_covered(main: Path, env: Mapping[str, str], base: str, sha: str) -> bool:
+    """`testing.py covered base sha` exits 0: every commit pushed had a passed job run. Any doubt (no runner, an older
+    one without the command, a failure, a hang) is not covered: the full pass is asked for as before."""
+    import sessions_land_run
+
+    runner = sessions_land_run.runner_path(env)
+    if runner is None:
+        return False
+    try:
+        ran = subprocess.run([sys.executable, str(runner), 'covered', base, sha], cwd=main, env=dict(env),
+                             stdin=subprocess.DEVNULL, capture_output=True, timeout=STATUS_TIMEOUT_SECONDS,
+                             creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+    return ran.returncode == 0
 
 
 def full_passed(run: object) -> bool:
