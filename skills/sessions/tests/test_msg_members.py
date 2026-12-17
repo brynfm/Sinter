@@ -315,7 +315,7 @@ def test_two_pending_rows_each_code_admits_its_own(rig):
 
 
 def test_claude_under_codex_never_admits_or_revokes(rig):
-    """T3-I1: a Codex chat's nested `claude -p` holds a registered session (S1 resolve sees the nearest Claude only),
+    """T3-I1: a Codex chat's nested `claude -p` holds a registered session,
     yet any other harness marker in the walk, UNPROVEN included, refuses admit and revoke."""
     other = rig.member('Other', OTHER)
     code = rig.joined()
@@ -325,7 +325,7 @@ def test_claude_under_codex_never_admits_or_revokes(rig):
         assert rig.admit(code, walk=walk) == (1, members.ONLY_USER_ADMITS + chr(10)), walk
         assert rig.revoke(other, walk=walk) == (1, members.ONLY_MEMBERS_REVOKE + chr(10)), walk
     assert (rig.chat().state, rig.chat(OTHER).state) == ('pending', 'member')
-    assert rig.log()[-1] == (None, 'admit refused', {'reason': 'caller', 'harness': 'claude', 'how': 'env'})
+    assert rig.log()[-1] == (None, 'admit refused', {'reason': 'caller', 'harness': 'claude', 'how': 'worker'})
     assert rig.admit(code)[0] == 0  # the same session with a Claude-only walk admits
 
 
@@ -448,8 +448,8 @@ def test_worker_inherited_claude_or_pi_env_refused(rig):
 
 
 def test_claude_under_codex_is_a_worker_a_plain_claude_a_session(rig):
-    """j684 (security, j682): S1's resolve stops at the nearest Claude; a Codex chat's nested `claude -p` holding a
-    registered session sends, reads, joins and leaves as nobody."""
+    """j684, j682: a Codex chat's nested `claude -p` holding a registered session sends, reads, joins and leaves as
+    nobody."""
     for walk, thread in ((CLAUDE_UNDER_CODEX, None), (CLAUDE_UNDER_CODEX, THREAD), (CLAUDE, THREAD), (CLAUDE, '')):
         assert rig.refusal(walk, thread, CLAUDE_CODE_SESSION_ID=SID_A) == members.WORKER_NO_MEMBERSHIP, (walk, thread)
         for verb in (lambda **env: rig.join('Twice', thread, **env), lambda **env: rig.leave(thread, **env)):
@@ -461,7 +461,7 @@ def test_claude_under_codex_is_a_worker_a_plain_claude_a_session(rig):
 
 def test_codex_env_id_under_claude_walk_ignored(rig):
     rig.member()
-    assert rig.refusal(CLAUDE, THREAD) == members.NOT_MEMBER
+    assert rig.refusal(CLAUDE, THREAD) == members.WORKER_NO_MEMBERSHIP
     assert rig.speaker(TERMINAL, THREAD).proof == members.ENV_ONLY  # d410: a cut walk + thread id is the chat
     assert rig.refusal(PI, THREAD) == members.NOT_MEMBER
     assert rig.join('Twice', None, walk=CLAUDE, CLAUDE_CODE_SESSION_ID=SID_A) == (1, members.CODEX_ONLY + chr(10))
@@ -475,8 +475,9 @@ def test_join_leave_name_codex_only_to_a_proven_claude_only(rig):
     in the env keeps it anonymous."""
     for walk, env in ((PI, {}), (AG, {}), (TERMINAL, {'CLAUDE_PID': '4242'}), (CLAUDE, {}), (CLAUDE, {'CLAUDE_CODE_SESSION_ID': SID_C}),
                       (CODEX_UNDER_AG, {})):
-        assert rig.join('Chat', THREAD, walk=walk, **env) == (1, members.NOT_MEMBER + chr(10)), (walk, env)
-        assert rig.leave(walk=walk, **env) == (1, members.NOT_MEMBER + chr(10)), (walk, env)
+        thread = None if walk is CLAUDE else THREAD  # a Claude with a thread id in its env is a worker (j682)
+        assert rig.join('Chat', thread, walk=walk, **env) == (1, members.NOT_MEMBER + chr(10)), (walk, env)
+        assert rig.leave(thread, walk=walk, **env) == (1, members.NOT_MEMBER + chr(10)), (walk, env)
     assert rig.join('Chat', None, walk=CLAUDE, CLAUDE_CODE_SESSION_ID=SID_A) == (1, members.CODEX_ONLY + chr(10))
     assert rig.rows() == []
 
@@ -680,8 +681,8 @@ def test_cut_walk_codex_chat_by_thread_id_env_only_proof(rig):
 def test_cut_walk_with_harness_above_or_harness_env_not_a_chat(rig):
     """Ruling d410 negatives: a claude or pi row on the walk, or a Claude or Pi key in the env: never env-only."""
     rig.member()
-    for walk in (walk_of('python.exe', 'pwsh.exe', 'claude.exe'), walk_of('python.exe', 'pwsh.exe', 'pi.exe')):
-        assert rig.refusal(walk, THREAD) == members.NOT_MEMBER
+    assert rig.refusal(walk_of('python.exe', 'pwsh.exe', 'claude.exe'), THREAD) == members.WORKER_NO_MEMBERSHIP  # j682
+    assert rig.refusal(walk_of('python.exe', 'pwsh.exe', 'pi.exe'), THREAD) == members.NOT_MEMBER
     for key, value in (('CLAUDE_CODE_SESSION_ID', SID_A), ('CLAUDE_PID', '4242'), ('PI_SESSION_ID', 'p1')):
         assert rig.refusal(CUT_WALK, THREAD, **{key: value}) == members.NOT_MEMBER, key
     assert rig.join('Fork', OTHER, walk=CUT_WALK, CLAUDE_PID='4242') == (1, members.NOT_MEMBER + chr(10))

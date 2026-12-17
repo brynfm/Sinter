@@ -41,6 +41,7 @@
     },
     {
       "name": "root-migrate",
+      "main": true,
       "budget_seconds": 150,
       "paths": ["tests/test_migrate_*.py", "sinter.py", "project_backup.py", "sinterlib/**", "scripts/sinter_*",
                 "settings/**", "machines/**", "tests/helpers.py", "tests/conftest.py"],
@@ -109,6 +110,7 @@
     },
     {
       "name": "publish",
+      "main": true,
       "budget_seconds": 70,
       "paths": ["sinterlib/publish.py", "sinterlib/publish_checks.py", "sinterlib/publish_repo.py", "sinterlib/join_lines.py", "tests/test_publish*.py",
                 "tests/test_join_lines.py", ".gitattributes", "skills/sessions/skill/prepush_scan.py",
@@ -180,6 +182,7 @@
     },
     {
       "name": "chat-pins",
+      "main": true,
       "budget_seconds": 15,
       "paths": ["tests/test_chat_pins.py", "chat/manifest.json", "sinterlib/chat_pack.py",
                 ".claude/lane-rules.json", "skills/testing/skill/SKILL.md", "skills/testing/skill/adopt.md"],
@@ -362,6 +365,7 @@
     },
     {
       "name": "sessions-privacy",
+      "main": true,
       "budget_seconds": 60,
       "paths": ["skills/sessions/tests/test_privacy*.py", "skills/sessions/tests/test_prepush*.py",
                 "skills/sessions/tests/test_trust*.py", "skills/sessions/skill/*privacy*.py",
@@ -403,6 +407,7 @@
     },
     {
       "name": "sessions-land",
+      "main": true,
       "budget_seconds": 120,
       "paths": ["skills/sessions/tests/test_land*.py", "skills/sessions/tests/test_merge*.py",
                 "skills/sessions/tests/test_lanes*.py", "skills/sessions/tests/test_worktrees*.py",
@@ -535,8 +540,10 @@
     },
     {
       "name": "private-names",
+      "main": true,
       "budget_seconds": 25,
-      "paths": ["**"],
+      "paths": ["tests/test_capture.py", "sinterlib/pack.py", "sinterlib/publish.py", "sinterlib/publish_checks.py",
+               "sinterlib/config.py", ".gitignore", ".claude/tests.json", "LICENSE", "NOTICE", "cide.py"],
       "inputs": ["tests/conftest.py", "tests/helpers.py"],
       "command": ["{python}", "-m", "pytest", "tests/test_capture.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}", "-k",
                   "private_name", "--junitxml={junit}"],
@@ -617,6 +624,7 @@
     },
     {
       "name": "guard",
+      "main": true,
       "alone": true,
       "note": "growth.ts times on the wall clock: the plugin runner has no CPU clock (docs/evidence/j625/probe.md)",
       "budget_seconds": 10,

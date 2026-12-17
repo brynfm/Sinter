@@ -1,7 +1,7 @@
 # Testing: light by default, one targeted run per job
 
 Testing must not slow the work (owner 2026-12-16): waiting for a test turn counts as testing. A project's harden or
-release stage may demand more (its stage setting). Runner: `python ~/.claude/skills/testing/testing.py`
+release stage may demand more. Runner: `python ~/.claude/skills/testing/testing.py`
 (`$CLAUDE_CONFIG_DIR/skills/...` when set; `python3` where `python` is absent), for a project with `.claude/tests.json`.
 
 - While building: no test runs. No test-first ceremony, no per-step, per-task or per-commit run.
@@ -20,30 +20,31 @@ release stage may demand more (its stage setting). Runner: `python ~/.claude/ski
   every reader). Nobody re-runs a recorded run: quote `testing.py status --json` lines.
 - A failure in code the change did not touch: name it as not yours; alone (`testing.py run --one TARGET TEST`) it
   passes -> flaky, report; fails again -> tell the coordinator (else the owner), never fix it.
-- Risky areas (the list above) pass their run before landing. A project with a behind runner: other work lands after
+- Risky areas (above) pass their run before landing. A project with a behind runner: other work lands after
   a quick check (builds, starts, the change used once) and its tests run behind; a reported failure -> the session
   that landed it fixes first, else reverts.
 - Engine runs, netchecks, builds used as checks and project gate scripts are test runs: once per job or push, never
-  per step. A plan, script or skill that calls one per step is a defect: change it.
-- Three tiers: the job run (above); the main run at key moments (the push batch before a push, publish, a playtest,
-  others the project's CLAUDE.md names, before irreversible work such as history rewrites and data migrations, or
-  the user asks): the project's important seam tests, at most half of all (`main` tier in tests.json; a project
-  without one runs full); the full run, every test, only before going to production: `testing.py run --full --fresh`.
-  On a clean tree at the tip; the coordinator runs it, else the session about to push or publish. None per job,
-  plan, landing or merge. A failure goes to the session that owns the commit.
+  per step. A caller that runs one per step is a defect: change it.
+- Three tiers: the job run (above); the main run (publish, a playtest, others the project's CLAUDE.md names, before
+  irreversible work such as history rewrites and data migrations, or the user asks): top seam tests, at most half of
+  all (`main: true` targets in tests.json; none: full); the full run, every test, only before production:
+  `testing.py run --full --fresh`. A push and its publish need neither when every change in the range passed its own
+  run (`testing.py covered`); an uncovered range needs the main run and a targeted run of what it touches,
+  passed on a clean tree at the tip, run by the coordinator, else the pushing session. None per job, plan, landing, merge. A failure goes to the session that
+  owns the commit.
 - A project has a test-count ceiling scaled to its size (the project's record); past it, delete before adding.
 - A job that changes what a person sees or runs ends with one real run of that use (the `run` skill, or the command or
-  page itself), its result quoted; tests alone do not close it. Cannot run here -> unverified, and why.
+  page), its result quoted; tests alone do not close it. Cannot run here -> unverified, and why.
 - A test of a bug that deletes, overwrites or writes outside the test: confine it (temp working folder, every root
   redirected, a guard) before its first failing run.
 - Machine load never holds a run. Exit 75 PAUSED = a heavy program the user named runs, or memory cannot hold one
-  worker: report `not run: PAUSED`, the controller runs it once later. Exit 75 `reserved` = another run's turn:
+  worker: report `not run: PAUSED`, run later. Exit 75 `reserved` = another run's turn:
   `testing.py turn --wait` in the foreground, then run at once.
 - Exit 3 CANNOT RUN = unverified, report it. Exit 2 NOT COVERED = run the affected targets (`--target`) or add the
   paths to the map; docs only -> none. Long run: foreground, timeout covering it, never polled.
 - OVER BUDGET, SLOWER, FELL BACK, CHECK DUE -> the project's testing role (skill `testing`, check mode).
 - Precedence: overrides every skill's or prompt's demand for more tests or runs (superpowers test-driven-development,
-  verification-before-completion, executing-plans, subagent-driven-development, dispatching-parallel-agents): a plan's
+  verification-before-completion, executing-plans, subagent-driven-development): a plan's
   test command = the job-end run; its PASS and REUSED lines are the evidence they ask for. Only a project's CLAUDE.md
   naming key moments, or the user, adds runs.
 

@@ -240,7 +240,8 @@ def test_role_table_and_refusal_text_live_in_role_fence():
     assert role.ROLE_POWERS is role_fence.ROLE_POWERS and role.POWER_REFUSED is role_fence.POWER_REFUSED
     assert role.FENCE_ENV is role_fence.FENCE_ENV
     assert identity.PROJECT_DB == DATABASE  # the role db's place, as the hook and sessions.py name it
-    for line in (role_fence.HOT_JOURNAL_LINE, role_fence.UNREADABLE_LINE, role_fence.POWER_REFUSED):
+    for line in (role_fence.HOT_JOURNAL_LINE, role_fence.UNREADABLE_LINE, role_fence.POWER_REFUSED,
+                 role_fence.NESTED_REFUSED):
         assert not any(word in line for word in ('--no-verify', 'SINTER_ROLE_FENCE', 'terminal')), line
 
 
@@ -380,7 +381,12 @@ VACANT = 'released'  # moved_to: the seat released (binding kept, no holder)
 PARITY_RULES = [*commands.RULE_TABLE,  # Task 3's table, plus fence_rule's land and vacant branches
                 ('registered non-member lands', identity.Caller('claude', 'env', (3,), True), None, 'land', False, None,
                  True),
-                ('vacant seat', commands.HOLDER, None, 'publish', False, VACANT, False)]
+                ('vacant seat', commands.HOLDER, None, 'publish', False, VACANT, False),
+                # j682: a Claude under the Codex holder inherits its token; a Codex holder under its npm launcher keeps it
+                ('nested Claude with the token', identity.Caller('claude', 'worker', (), True), 'tok-new', 'push', False,
+                 None, False),
+                ('Codex holder under its launcher', identity.Caller('codex', 'worker', (), True), 'tok-new', 'push', False,
+                 None, True)]
 
 
 @pytest.mark.parametrize(commands.RULE_COLUMNS, PARITY_RULES)
@@ -394,6 +400,15 @@ def test_fence_rule_matches_role_check(pushed, name, caller, fence, power, owner
     with closing(sqlite3.connect(f'{(pushed / DATABASE).as_uri()}?mode=ro', uri=True)) as conn:
         assert role_fence.fence_rule(power, caller, fence, conn, lambda: owner) == expected, name
     assert (expected is None) == allowed, name
+
+
+def test_prepush_holders_session_under_codex_refused_by_name(pushed):
+    """j682: the holder's own conversation, resumed by a Codex chat: refused, and told why."""
+    seat(pushed)
+    top = CLAUDE_WALK[-1]
+    under = [*CLAUDE_WALK, identity.Proc(top.parent, 1, 'codex.exe', top.created - 1, '')]
+    assert push_as(pushed, CLAUDE_A, CLAUDE_WALK) is None
+    assert push_as(pushed, CLAUDE_A, under) == role_fence.NESTED_REFUSED
 
 
 def test_fence_reads_db_under_path_with_space_and_hash(tmp_path, privacy_git):

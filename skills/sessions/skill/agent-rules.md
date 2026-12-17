@@ -16,7 +16,7 @@ The always-loaded agents rule keeps the model table, effort, review rounds and t
 - Sinter's WorktreeCreate hook keeps LFS files as pointers and refuses a tree over its size cap or below its
   free-disk floor (constants in `hooks/worktree-create.py`): then run that agent in the main tree, one at a time.
 - Its work on the main branch and its task closed (no fix will resume it): the controller runs `sessions.py worktrees
-  --clean agent-<id>` (/sessions skill's script). A bare `--clean` removes only those idle a day. It reports what it keeps, never deletes that. The guard mod says after
+  --clean agent-<id>` (/sessions skill's script). A bare `--clean` removes those idle a day, and at once a merged one with big build output (`BIG_BUILD`, sessions_worktrees.py). It reports what it keeps, never deletes that. The guard mod says after
   an Agent call what is removable.
 
 ## The brief, the rest

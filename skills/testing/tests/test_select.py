@@ -160,3 +160,16 @@ def test_a_narrowed_run_is_no_memory_baseline():
     import testing_slots  # noqa: PLC0415
     line = {'kind': 'run', 'target': 't', 'passed': True, 'peak_rss_bytes': 10}
     assert testing_slots._eligible(line, 't') and not testing_slots._eligible({**line, 'files': ['a']}, 't')
+
+
+def test_run_main_takes_the_targets_marked_main_and_never_counts_as_a_job_run(repo, monkeypatch):
+    monkeypatch.delenv('SINTER_JOB', raising=False)
+    project(repo)
+    assert repo.cli('run', '--main', '--plan').code == 2  # no target marked: the error names the key
+    repo.write_map({**MAP, 'targets': [{**MAP['targets'][0], 'main': True},
+                                       {'name': 'u', 'paths': ['pkg/**'], 'command': COMMAND}]})
+    repo.commit()
+    plan = json.loads(repo.cli('run', '--main', '--plan', '--json').out)
+    assert plan['selected'] == ['t']
+    assert repo.cli('run', '--main', '--job', 'j1').code == 0
+    assert repo.cli('run', '--main', '--job', 'j1', '--fresh').code == 0  # a main run is not the job's one run

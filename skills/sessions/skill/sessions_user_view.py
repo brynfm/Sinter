@@ -12,7 +12,7 @@ import role_identity  # beside this script: the process walk and its markers (S1
 from role_identity import Proc
 
 CLAUDE = 'claude'
-CODEX_THREAD_ENV = 'CODEX_THREAD_ID'  # Codex puts its thread id in its shell commands' env (T0)
+CODEX_THREAD_ENV = role_identity.CODEX_THREAD_ENV
 
 
 def process_walk() -> list[Proc] | None:

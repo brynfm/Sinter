@@ -9,6 +9,7 @@ import time
 
 import pytest
 import testing_turn
+from testing_budget import Gate
 from conftest import NO_WINDOW, SKILL
 from test_run import project, run_lines, script, with_one  # noqa: F401  (the fixture)
 from testing_queue import CALL_LIMIT_SECONDS, POLL_SECONDS, RESERVE_S, WAITING, Queue
@@ -123,9 +124,44 @@ def test_the_wait_says_so_once_and_ends_at_its_limit(tmp_path):
     first.release()
 
 
+def test_only_a_claude_code_session_that_is_no_pi_worker_waits_long_by_default(monkeypatch):
+    monkeypatch.delenv('SINTER_TEST_HARD_CALL_LIMIT')
+    monkeypatch.delenv('CLAUDE_CODE_SESSION_ID', raising=False)
+    monkeypatch.delenv('SINTER_PI_RUN', raising=False)
+    assert testing_turn.hard_limited() and testing_turn.wait_limit(0) == 570  # another harness: the call-limit cap
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'abc')
+    assert not testing_turn.hard_limited()
+    assert testing_turn.wait_limit(0) == testing_turn.wait_limit(900) == testing_turn.WAIT_SECONDS == 1200
+    assert 'not waited' not in testing_turn.wait_note(testing_turn.WAIT_SECONDS, 900)
+    monkeypatch.setenv('SINTER_PI_RUN', '1')
+    assert testing_turn.hard_limited()  # a Pi worker is killed at its call limit
+    monkeypatch.delenv('SINTER_PI_RUN')
+    monkeypatch.setenv('SINTER_TEST_HARD_CALL_LIMIT', '0')
+    assert not testing_turn.hard_limited()  # the env wins both ways: 0 = no cap
+    monkeypatch.setenv('SINTER_TEST_HARD_CALL_LIMIT', '1')
+    assert testing_turn.hard_limited()
+
+
+def test_a_memory_pause_is_asked_again_until_memory_frees_or_the_wait_ends(monkeypatch):
+    monkeypatch.setenv('SINTER_TEST_HARD_CALL_LIMIT', '0')
+    monkeypatch.delenv('SINTER_TEST_MEMORY_WAIT_SECONDS')
+    short, free = Gate(pause='memory 1 GiB', kind='memory'), Gate()
+    answers, said, naps, now = [short, short, free], [], [], [0.0]
+    ask = lambda: answers.pop(0)  # noqa: E731
+    sleep = lambda seconds: (naps.append(seconds), now.__setitem__(0, now[0] + seconds))  # noqa: E731
+    assert testing_turn.wait_for_memory(ask, said.append, sleep, lambda: now[0]) is free
+    assert naps == [testing_turn.MEMORY_POLL_SECONDS] * 2 and len(said) == 1
+    now[0], naps[:] = 0.0, []
+    program = Gate(pause='blender runs', kind='program')
+    assert testing_turn.wait_for_memory(lambda: program, said.append, sleep, lambda: now[0]) is program and naps == []
+    stuck = Gate(pause='memory 1 GiB', kind='memory')
+    assert testing_turn.wait_for_memory(lambda: stuck, said.append, sleep, lambda: now[0]) is stuck
+    assert sum(naps) >= testing_turn.WAIT_SECONDS  # bounded: it gave up at the end of the wait
+
+
 def test_the_wait_leaves_room_for_the_run():
-    assert testing_turn.wait_limit(0) == testing_turn.WAIT_SECONDS
-    assert testing_turn.wait_limit(100) == testing_turn.WAIT_SECONDS
+    assert testing_turn.wait_limit(0) == 570  # CALL_LIMIT_SECONDS less CALL_MARGIN_SECONDS
+    assert testing_turn.wait_limit(100) == 470
     assert testing_turn.wait_limit(400) == 170
     assert testing_turn.wait_limit(900) == 0
 

@@ -28,7 +28,12 @@ from testing_queue import CALL_LIMIT_SECONDS, HELD_ERRNOS, POLL_SECONDS, RESERVE
 from testing_slots import ALL, Need
 from testing_waits import record_wait
 
-WAIT_SECONDS = 300          # longest wait for the turn; then PAUSED (exit 75), as for a busy machine
+WAIT_SECONDS = 1200         # longest wait for the turn or memory inside `run`; then PAUSED (exit 75)
+MEMORY_POLL_SECONDS = 15    # between memory readings while a lone run waits for free memory
+MEMORY_WAIT_ENV = 'SINTER_TEST_MEMORY_WAIT_SECONDS'  # seconds a lone run waits for memory; unset: wait_limit(0)
+HARD_CALL_LIMIT_ENV = 'SINTER_TEST_HARD_CALL_LIMIT'  # 1: the caller kills a call at CALL_LIMIT_SECONDS; 0: it does not
+                            # unset: a Claude Code session moves a long call to the background (no cap); anything else
+                            # (Pi workers, other harnesses) is capped so wait and run fit one call
 CALL_MARGIN_SECONDS = 30    # CALL_LIMIT_SECONDS less this: room for the wait and the run in one tool call
 ENV = 'SINTER_TEST_TURN'    # the holder's token, in its targets' environment: a run they start takes no turn
 UNLISTED = 'unlisted'       # the token of a holder that could not write turn.info
@@ -53,11 +58,42 @@ def _stretched(expected: float, may_overlap: bool) -> float:
     return expected * testing_slots.OVERLAP_FACTOR if may_overlap else expected
 
 
+def hard_limited() -> bool:
+    """True: wait and run must fit one tool call (the old cap). The env says so; else only a Claude Code session
+    that is no Pi worker waits long."""
+    asked = os.environ.get(HARD_CALL_LIMIT_ENV, '').strip().lower()
+    if asked:
+        return asked not in ('0', 'false', 'no')
+    return not os.environ.get('CLAUDE_CODE_SESSION_ID') or bool(os.environ.get('SINTER_PI_RUN'))
+
+
+def _memory_wait() -> float:
+    try:
+        return max(0.0, float(os.environ[MEMORY_WAIT_ENV]))
+    except (KeyError, ValueError):
+        return wait_limit(0.0)
+
+
+def wait_for_memory(ask: Callable[[], Any], say: Callable[[str], None], sleep: Callable[[float], None] = time.sleep,
+                    clock: Callable[[], float] = time.monotonic) -> Any:
+    """`ask()` = the busy gate. A pause for memory is asked again every MEMORY_POLL_SECONDS up to wait_limit(0);
+    a named heavy program, CPU or the end of the wait returns the gate as it stands."""
+    limit = _memory_wait()
+    gate, end, noted = ask(), clock() + limit, False
+    while gate.pause is not None and gate.kind == 'memory' and clock() < end:
+        if not noted:
+            say(f'waiting for free memory ({gate.pause}), up to {limit:.0f} s')
+            noted = True
+        sleep(MEMORY_POLL_SECONDS)
+        gate = ask()
+    return gate
+
+
 def wait_note(limit: float, expected: float, may_overlap: bool = False) -> str:
     """Why a paused run waited as long as it did (the PAUSED line): a run this long never waits, the wait and the run
     would not fit one tool call."""
     expected = _stretched(expected, may_overlap)
-    if expected >= CALL_LIMIT_SECONDS - CALL_MARGIN_SECONDS:
+    if hard_limited() and expected >= CALL_LIMIT_SECONDS - CALL_MARGIN_SECONDS:
         alone = 'beside another run' if may_overlap else 'alone'
         return (f'not waited: this run {alone} is expected to take about {expected / 60:.0f} min, a wait plus the run '
                 'would not fit one tool call')
@@ -66,7 +102,10 @@ def wait_note(limit: float, expected: float, may_overlap: bool = False) -> str:
 
 def wait_limit(expected: float, may_overlap: bool = False) -> float:
     """Seconds to wait when the run that follows should take at least `expected` (stretched when it may overlap
-    another): the two fit one tool call. Only this run's own estimate counts: never a waiting ticket's."""
+    another): the two fit one tool call when the caller hard-limits calls (HARD_CALL_LIMIT_ENV); else WAIT_SECONDS.
+    Only this run's own estimate counts: never a waiting ticket's."""
+    if not hard_limited():
+        return float(WAIT_SECONDS)
     return max(0.0, min(WAIT_SECONDS, CALL_LIMIT_SECONDS - CALL_MARGIN_SECONDS - _stretched(expected, may_overlap)))
 
 

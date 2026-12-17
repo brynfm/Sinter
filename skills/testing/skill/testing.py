@@ -95,6 +95,7 @@ class Target:
     budget_processes: int | None = None  # processes its command may start (Windows count); needs headroom
     keys: tuple[str, ...] = ()           # files that key its id and never select it: an old pass is not reused
     alone: bool = False                  # lanes: runs with no other unit, last; outside its config hash
+    main: bool = False                   # in the main tier (`run --main`): the top seams a push checks; outside its hash
 
 
 @dataclass(frozen=True)
@@ -139,7 +140,7 @@ TOP_KEYS = frozenset({'version', 'full', 'targets', 'no_tests', 'full_on', 'shar
                       'reuse_max_age_hours', 'tool_versions', 'env_keys', 'fileLines'})
 FULL_KEYS = frozenset({'command', 'covers', 'budget_minutes', 'junit', 'timeout_seconds', 'side_by_side'})
 TARGET_KEYS = frozenset({'name', 'paths', 'command', 'inputs', 'budget_seconds', 'timeout_seconds', 'junit', 'one',
-                         'tier', 'fallback', 'always', 'budget_processes', 'keys', 'batch_shared', 'alone', 'note'})
+                         'tier', 'fallback', 'always', 'budget_processes', 'keys', 'batch_shared', 'alone', 'main', 'note'})
 NAME_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*\Z')  # names start file names: logs/<name>-<pid>-<ms>.log
 
 
@@ -267,7 +268,7 @@ def load_config(root: Path) -> Config:
         targets.append(Target(name, paths, command, inputs, _optional_positive(raw, 'budget_seconds', where),
                               _optional_positive(raw, 'timeout_seconds', where), junit, one, tier == 'full',
                               fallback, always, count, _strings(raw.get('keys', []), f'{where}.keys', globs=True),
-                              _flag(raw, 'alone', where)))
+                              _flag(raw, 'alone', where), _flag(raw, 'main', where)))
         # Only what changes a result: budget and timeout edits keep reuse; paths and inputs change the id's entries.
         hashes[name] = _config_hash({'command': list(command), 'junit': junit})
 
@@ -1131,9 +1132,13 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
     picks: dict[str, list[str]] = {}
     if args.full:
         scope = 'full tier (--full)'
-    elif getattr(args, 'target', None):
-        names = list(args.target)
-        scope, source = f'target {", ".join(names)} (--target)', '--target'
+    elif getattr(args, 'main', False) or getattr(args, 'target', None):
+        main_names = [t.name for t in config.targets if t.main]
+        if getattr(args, 'main', False) and not main_names:
+            error = 'the map has no main tier (set main: true on its top seam targets)'
+        names = main_names if getattr(args, 'main', False) else list(args.target)
+        flag = '--main' if getattr(args, 'main', False) else '--target'
+        scope, source = f'target {", ".join(names)} ({flag})', flag
         not_running = {t.name: 'not named by --target' for t in config.targets if t.name not in names}
     elif args.since is None and args.files is None:  # a bare `run` guessed a base: the last full run, whatever it was
         error = 'nothing picked'
@@ -1297,6 +1302,7 @@ def build_parser() -> argparse.ArgumentParser:
     pick.add_argument('--files', nargs='+', metavar='P', help='these changed paths')
     pick.add_argument('--full', action='store_true', help='the full tier')
     pick.add_argument('--target', nargs='+', metavar='NAME', help='exactly these targets: no selection, no full-tier fallback')
+    pick.add_argument('--main', action='store_true', help="the main tier: the map's targets with main: true (a push's top seams)")
     pick.add_argument('--one', nargs=2, metavar=('TARGET', 'TEST'),
                       help="one named test through the target's `one` command: never escalates, reuses and records nothing")
     pick.add_argument('--failed', action='store_true', help="only what the job's one targeted run failed")
@@ -1493,7 +1499,7 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
                 report.say(f'  {name}  {why}')
         return report.finish(0)
     job = None
-    if not (args.full or args.no_record or args.plan or turn.nested):  # one targeted run per job
+    if not (args.full or args.main or args.no_record or args.plan or turn.nested):  # one targeted run per job; a main run is a push check
         job = testing_once.job_id(root, args.job, args.since, os.environ)
         done = None if job is None else testing_once.last_run(records, job)
         if done is not None and any(unit not in plan.reused for unit in plan.units):
@@ -1529,12 +1535,14 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
         if resolve_argv(argv, os.environ, Path('junit.xml') if junit else None, root, Path('basetemp')) is None:
             cannot[unit] = _cannot_start_reason(argv, os.environ)
     gates: dict[str, testing_budget.Gate] = {}  # unit -> the machine's answer, asked before it runs
-    lanes = testing_lanes.lane_count(config.full.side_by_side and plan.full, len(turn.descriptors), turn.slot_count)
+    lanes = testing_lanes.lane_count(testing_lanes.packs_lanes(config, plan.full, len(to_run)), len(turn.descriptors),
+                                     turn.slot_count)
     ctx = testing_lanes.LaneContext(config, root, folder, folder, records, plan, turn, report, args, cannot, gates,
                                     not args.no_record, lanes, sys.modules[__name__])
     first = testing_lanes.first_unit(ctx, to_run)
     if plan.full and first is not None and not args.plan and not turn.nested:  # --full or a fallback: one heavy run
-        gates[first] = _busy_gate(os.environ, _unit_command(config, first, plan, root)[0])
+        first_argv = _unit_command(config, first, plan, root)[0]
+        gates[first] = testing_turn.wait_for_memory(lambda: _busy_gate(os.environ, first_argv), report.note)
         if (busy := gates[first].pause) is not None:
             report.note(f'PAUSED: the machine is busy ({busy}): the full tier waits for a free machine'
                         + _place_kept(turn))
@@ -1622,7 +1630,9 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
                                           ran=ran), turn)
         if job is not None:
             head = testing_once._git(root, 'rev-parse', 'HEAD').strip()
-            line = testing_once.job_line(job, head, outcomes, stamp(now_utc()), _who())
+            base = testing_once._git(root, 'rev-parse', '--verify', '--quiet', f'{args.since}^{{commit}}').strip() if args.since else None
+            tree_clean = not testing_once._git(root, 'status', '--porcelain', '--untracked-files=no').strip()
+            line = testing_once.job_line(job, head, outcomes, stamp(now_utc()), _who(), base or None, tree_clean)
             lines = [*lines, line] if line else lines
 
     main_folder = main_root(root)

@@ -182,3 +182,49 @@ def test_protected_and_unproven_both_show_on_the_push_line(repo, origin, capsys)
     code, out = push(repo, capsys, '--protected-ok', covered, '--unproven-tests', unproven)
     assert code == 0, out
     assert f"Pushed {sha[:12]} to origin/main, covered by {covered}; tests: unproven (owner's yes)." in out
+
+
+def fake_main_plan(repo, plan, since=None, code=0):
+    """An uncovered range; `run --main --plan --json` answers `plan`, `run --since .. --plan --json` answers `since`
+    (default: the same plan); the record holds no full run."""
+    path = Path(repo.env['CLAUDE_CONFIG_DIR']) / 'skills' / 'testing' / 'testing.py'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('import sys\nif sys.argv[1:2] == ["covered"]:\n    sys.exit(1)\n'
+                    'if sys.argv[1:2] == ["run"]:\n    print({"--main": %r, "--since": %r}[sys.argv[2]])\n'
+                    '    sys.exit(%d)\nprint(\'{"full_by_head": {}}\')\n'
+                    % (json.dumps(plan), json.dumps(since if since is not None else plan), code), encoding='utf-8')
+
+
+def test_an_uncovered_range_whose_main_tier_and_touched_targets_all_passed_pushes_without_a_full_run(repo, origin, capsys):
+    sha = main_commit(repo)
+    fake_main_plan(repo, {'selected': ['guard', 'publish'], 'reused': [{'name': 'publish'}, {'name': 'guard'}]})
+    code, out = push(repo, capsys)
+    assert code == 0 and origin_main(origin) == sha, out
+
+
+@pytest.mark.parametrize('plan, since, code', [
+    ({'selected': ['guard', 'publish'], 'reused': [{'name': 'guard'}]}, None, 0),  # a main target still to run
+    ({'selected': [], 'reused': []}, None, 0),  # no main tier
+    ({'selected': ['guard'], 'reused': [{'name': 'guard'}]}, None, 2),  # the planner failed
+    ({'selected': ['guard'], 'reused': [{'name': 'guard'}]}, {'selected': ['sessions'], 'reused': []}, 0),
+    # a main tier all passed, but the uncovered commit's own target did not run at this content
+    ({'selected': ['guard'], 'reused': [{'name': 'guard'}]}, {'selected': [], 'reused': []}, 0),
+    # the uncovered commit touches a path no target reads: nothing tested it
+    ({'selected': ['guard'], 'reused': [{'name': 'guard'}]},
+     {'full': True, 'selected': ['sessions'], 'reused': [{'name': 'sessions'}]}, 0),  # forced full tier
+    ([], None, 0)])
+def test_a_main_tier_not_fully_passed_still_needs_the_full_pass(repo, origin, capsys, plan, since, code):
+    sha = main_commit(repo)
+    fake_main_plan(repo, plan, since, code)
+    before = origin_main(origin)
+    result, out = push(repo, capsys)
+    assert result == 1 and out.rstrip().endswith(refused_line(sha)) and origin_main(origin) == before, out
+
+
+def test_a_dirty_main_tree_never_lets_a_main_tier_pass_stand_for_the_sha(repo, origin, capsys):
+    sha = main_commit(repo)
+    fake_main_plan(repo, {'selected': ['guard'], 'reused': [{'name': 'guard'}]})
+    edit(repo.main, 'tools/beta.py', 'uncommitted fix\n')
+    before = origin_main(origin)
+    code, out = push(repo, capsys)
+    assert code == 1 and out.rstrip().endswith(refused_line(sha)) and origin_main(origin) == before, out

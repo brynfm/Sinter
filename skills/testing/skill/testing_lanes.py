@@ -42,6 +42,12 @@ def lane_count(side_by_side: bool, held: int, slot_count: int) -> int:
     return max(1, min(held, slot_count)) if side_by_side else 1
 
 
+def packs_lanes(config: Any, full: bool, unit_count: int) -> bool:
+    """One queue that finishes each run fast: the full tier, and a targeted run of two or more units, go side by
+    side when the map opts in (full.side_by_side). The run then holds every slot, units share them by memory."""
+    return bool(config.full.side_by_side) and (full or unit_count > 1)
+
+
 def ordered(units: Sequence[Unit]) -> list[Unit]:
     """Lanes order: units that may share first, unknown expected first (learn them early), then longest first; alone
     units last, the same way. Stable among equals."""
@@ -179,13 +185,14 @@ def turn_or_holder(turn: Any, config: Any, root: Path, records: Sequence[Mapping
         units.append(Unit(unit, testing_slots.unit_need(resolved[0], os.environ), seconds, is_alone(config, unit), 0))
     if not heavy:
         return turn.drop_reservation()  # light: now, not at release
+    packs = packs_lanes(config, plan.full, len(startable))
     need = testing_slots.run_need(startable, records, os.environ, plan.full,
-                                  str(hooks.record_dir(root, os.environ)))
+                                  str(hooks.record_dir(root, os.environ)), pack=packs)
     short = testing_short.short_seconds(config, records, plan, [unit for unit, _ in startable], hooks)
     if short is not None:
         return testing_short.take(turn, hooks.main_root(root), short, report.note, need)
     slots = testing_slots.slot_count(os.environ, testing_slots.machine_threads())
-    expected = packed_seconds(units, lane_count(config.full.side_by_side and plan.full, slots, slots))
+    expected = packed_seconds(units, lane_count(packs, slots, slots))
     return testing_turn.take_for(turn, hooks.main_root(root), expected, report.note, turn.key, need)
 
 
@@ -208,7 +215,8 @@ def _run_serial(ctx: LaneContext, to_run: list[str]) -> Ran:
             heavy = hooks._is_heavy(config, ctx.records, unit, ctx.plan.full) and not turn.nested
             others = turn.others_held() if heavy else []
             if unit not in ctx.gates and heavy:
-                ctx.gates[unit] = hooks._busy_gate(os.environ, argv, ignore_cpu=ran_heavy and bool(others))
+                ctx.gates[unit] = testing_turn.wait_for_memory(
+                    lambda: hooks._busy_gate(os.environ, argv, ignore_cpu=ran_heavy and bool(others)), report.note)
                 if (busy := ctx.gates[unit].pause) is not None:
                     place = '' if ran_heavy else hooks._place_kept(turn)
                     ran.paused = (f'PAUSED: the machine is busy ({busy}): {unit} waits for a free machine{place}',

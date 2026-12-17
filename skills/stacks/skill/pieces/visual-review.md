@@ -30,6 +30,7 @@ description: Visual checks that cost little: numeric and text checks first, then
 - Image tokens grow with pixels, about width x height / 750 with no automatic downscale near full size: a 1932 x 1932 sheet measured 4851 tokens -> sheets at 1568 px or less where the detail allows, about half the cost (a game project, 2026-10).
 - Most capture cost was the number of rounds, not the pixels: each capture is a normal tool call -> fewer, better-aimed rounds; numeric checks between them (a game project, 2026-10).
 - Capture folders grew to gigabytes from re-runs of one sweep -> a new run of a sweep deletes the older runs of it, keeping the newest one or two (a game project, 2026-10).
+- Review galleries, captures and frame dumps reached 5-7 GB per session -> one current per asset, the new one replaces the old; compressed video and a few stills, never a full-resolution frame set; model files linked, never embedded; kept until the user's feedback, then deleted, the final video, the chosen stills and the recipe to make it again kept (a game project, 2026-12).
 - Images were about 1% of all input over a week, and about a tenth in art-heavy sessions -> worth these habits in art work, not a rule for every project (a game project, 2026-11).
 
 ## Proven by

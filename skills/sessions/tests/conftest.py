@@ -382,6 +382,7 @@ def chain_is_honest(monkeypatch):
     real walk: tests run outside the sessions they model. Forgery tests set False, unreadable ones None."""
     monkeypatch.setattr(sessions_coordination, 'CHAIN', lambda pid, caller: caller.own is not None
                         and pid == caller.own.pid)
+    monkeypatch.setattr(sessions_coordination, 'NESTED', lambda: False)  # j682: no test reads the runner's walk
     monkeypatch.setattr(sessions_coordination, '_unavailable_said', False)
 
 

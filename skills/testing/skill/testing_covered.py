@@ -10,7 +10,7 @@ import os
 import re
 import subprocess
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from testing_launch import NO_WINDOW
 from testing_once import JOB_KIND
@@ -25,14 +25,17 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
                           creationflags=NO_WINDOW, timeout=GIT_SECONDS)
 
 
-def passed_heads(records: Sequence[Mapping[str, Any]]) -> dict[str, list[str]]:
-    """job id -> heads of its job-run lines that ran clean (every unit PASS; older lines without `clean` never count)."""
-    heads: dict[str, list[str]] = {}
+def passed_heads(records: Sequence[Mapping[str, Any]]) -> dict[str, list[tuple[str, str]]]:
+    """job id -> (base, head) of its job-run lines that ran clean: every unit PASS, a clean committed tree and a known
+    base. Older lines without `clean`, `committed_tree` or `base` never count: a run on uncommitted edits, or one
+    whose base is unknown, proves nothing about the commits it names."""
+    heads: dict[str, list[tuple[str, str]]] = {}
     for line in records:
-        job, head = line.get('job'), line.get('head')
-        if (line.get('kind') == JOB_KIND and line.get('clean') is True and not line.get('failed')
-                and isinstance(job, str) and isinstance(head, str)):
-            heads.setdefault(job, []).append(head)
+        job, head, base = line.get('job'), line.get('head'), line.get('base')
+        if (line.get('kind') == JOB_KIND and line.get('clean') is True and line.get('committed_tree') is True
+                and not line.get('failed') and isinstance(job, str) and isinstance(head, str)
+                and isinstance(base, str) and base):
+            heads.setdefault(job, []).append((base, head))
     return heads
 
 
@@ -52,31 +55,54 @@ def _patch_ids(main: Path, *log_args: str) -> dict[str, str]:
     return {row[1]: row[0] for row in pairs if len(row) == 2}
 
 
-def untested(main: Path, start: str, to: str, records: Sequence[Mapping[str, Any]]) -> list[str]:
-    """Commits in start..to (oldest first) that no passed job run covers; [] means the whole range is covered.
-    A git failure lists every commit it could not judge, so the caller runs the range."""
+def counter(main: Path) -> Callable[[str], bool] | None:
+    """The map's own test of "this path can need a test" (False: a no_tests path); None when the map cannot be read."""
+    import testing  # noqa: PLC0415  testing.py imports this module: imported when called, never at load
+    try:
+        return testing._counted(testing.load_config(main))
+    except Exception:  # noqa: BLE001  a missing or broken map: every commit needs a run, as before
+        return None
+
+
+def _nothing_to_test(main: Path, commit: str, counted: Callable[[str], bool] | None) -> bool:
+    """True: every path the commit touches is one the map says needs no test (docs, markdown)."""
+    if counted is None:
+        return False
+    try:
+        done = _git(main, 'diff-tree', '--no-commit-id', '--name-only', '-r', '-z', '--root', commit)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    paths = [path for path in done.stdout.decode('utf-8', 'replace').split('\0') if path]
+    return done.returncode == 0 and bool(paths) and not any(counted(path) for path in paths)
+
+
+def untested(main: Path, start: str, to: str, records: Sequence[Mapping[str, Any]],
+             counted: Callable[[str], bool] | None = None) -> list[str]:
+    """Commits in start..to (oldest first) that no passed job run covers and that touch something testable; []
+    means the whole range is covered. A git failure lists every commit it could not judge, so the caller runs the
+    range."""
     try:
         listing = _git(main, 'log', '--reverse', '--format=%H%x09%s', f'{start}..{to}')
         if listing.returncode != 0:
             return [to]
         landed = _patch_ids(main, f'{start}..{to}')
         heads = passed_heads(records)
-        seen: dict[str, tuple[set[str], set[str]]] = {}  # head -> (shas, patch ids) of its last commits
+        seen: dict[tuple[str, str], tuple[set[str], set[str]]] = {}  # (base, head) -> shas, patch ids in base..head
 
-        def branch(head: str) -> tuple[set[str], set[str]]:
-            if head not in seen:
-                ids = _patch_ids(main, '-n', str(HEAD_COMMITS), head)
-                seen[head] = (set(ids), set(ids.values()))
-            return seen[head]
+        def branch(span: tuple[str, str]) -> tuple[set[str], set[str]]:
+            if span not in seen:
+                ids = _patch_ids(main, '-n', str(HEAD_COMMITS), f'{span[0]}..{span[1]}')
+                seen[span] = (set(ids), set(ids.values()))
+            return seen[span]
 
         missing = []
         for row in listing.stdout.decode('utf-8', 'replace').splitlines():
             commit, _, subject = row.partition('\t')
             job = _job_of(subject)
             covered = job is not None and any(
-                commit in (known := branch(head))[0] or landed.get(commit) in known[1]
-                for head in heads.get(job, []))
-            if not commit or not covered:
+                commit in (known := branch(span))[0] or landed.get(commit) in known[1]
+                for span in heads.get(job, []))
+            if not commit or not (covered or _nothing_to_test(main, commit, counted)):
                 missing.append(commit)
         return missing
     except (OSError, subprocess.TimeoutExpired):
@@ -100,7 +126,7 @@ def command(args: argparse.Namespace) -> int:
         if _git(main, 'rev-parse', '--verify', '--quiet', f'{word}^{{commit}}').returncode != 0:
             print(f'covered: {word} is not a commit here')
             return 2
-    missing = untested(main, args.start, args.to, read_records(folder))
+    missing = untested(main, args.start, args.to, read_records(folder), counter(main))
     print('covered: every commit had a passed job run' if not missing
           else f'covered: {len(missing)} commit(s) with no passed job run, first {missing[0][:10]}')
     return 1 if missing else 0

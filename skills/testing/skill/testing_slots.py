@@ -128,15 +128,15 @@ def known_peak(records: Iterable[Mapping[str, Any]], unit: str) -> int | None:
 
 
 def run_need(units: Iterable[tuple[str, Sequence[str]]], records: Sequence[Mapping[str, Any]],
-             env: Mapping[str, str], full: bool, record_folder: str = '') -> Need:
-    """A run's need from the units it will run: the full tier takes every slot; else the largest unit's slots. The
-    reserve is the largest unit's."""
+             env: Mapping[str, str], full: bool, record_folder: str = '', pack: bool = False) -> Need:
+    """A run's need from the units it will run: the full tier takes every slot, and so does a run that packs its
+    units into lanes (`pack`); else the largest unit's slots. The reserve is the largest unit's."""
     chosen = list(units)
     names = tuple(name for name, _ in chosen)
     if not chosen:
         return Need(1, int(testing_budget.workers_gib(1) * testing_budget.GIB), record_folder, ())
     reserve = max(unit_reserve(records, name, command) for name, command in chosen)
-    slots = None if full else max(unit_need(command, env) for _, command in chosen)
+    slots = None if full or pack else max(unit_need(command, env) for _, command in chosen)
     return Need(slots, reserve, record_folder, names)
 
 
@@ -151,6 +151,9 @@ def memory_short(own: int, others: Iterable[int],
     found = (memory or testing_budget.read_memory)()
     if found is None:
         return MEMORY_UNKNOWN
-    room = testing_budget.room_gib(found) + in_use / testing_budget.GIB
-    needed = (own + sum(others)) / testing_budget.GIB
+    held = list(others)
+    lone = not held and own <= testing_budget.SINGLE_RUN_BYTES  # one small run: the smaller floor, as the busy gate's
+    room = testing_budget.room_gib(found, testing_budget.SINGLE_FLOOR_GIB if lone else testing_budget.FLOOR_GIB) \
+        + in_use / testing_budget.GIB  # single worker
+    needed = (own + sum(held)) / testing_budget.GIB
     return None if room >= needed else f'memory {room:.1f} GiB room < {needed:.1f} GiB needed'

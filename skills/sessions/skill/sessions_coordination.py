@@ -17,6 +17,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import role_identity  # beside this script: the process walk (j682)
 import sessions_next  # beside this script: next lines as jobs (stage 4)
 import sessions_process_chain  # chain_state read at call time: tests replace its readers
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
@@ -463,6 +464,21 @@ def _real_chain(pid: int, caller: Caller) -> bool | None:
 CHAIN: Chain = _real_chain  # the one test seam: read as sessions_coordination.CHAIN, never imported by name
 
 
+def _real_nested() -> bool:
+    """j682: this process's Claude runs under another harness (a Codex chat's `claude -p`): that harness's worker. An
+    unreadable walk says nothing here (own_process answers for it). Its own row is left out: unproven for an npm Claude
+    on macOS, which caller_proof binds (R1-I1)."""
+    walk = role_identity.read_walk()
+    if walk is None:
+        return False
+    own = role_identity.harness_row(walk)
+    above = walk[walk.index(own) + 1:] if own is not None else walk
+    return role_identity.under_other_harness(os.environ, above)
+
+
+NESTED: Callable[[], bool] = _real_nested  # a test seam like CHAIN
+
+
 def say_unavailable() -> None:
     """Tell the user once per run that identity came from the environment: the process chain is unreadable here."""
     global _unavailable_said
@@ -494,9 +510,10 @@ def coordinator_process(caller: Caller, coordinator: Coordinator,
                         chain: Chain | None = None) -> bool | None:
     """Whether the caller is the role holder's process (proves the process, not that the row is the owner's).
     None = chain unreadable and today's env compare holds (an UNVERIFIED holder too: a sandboxed coordinator's
-    records are out of view); the caller decides what None may do."""
+    records are out of view); the caller decides what None may do. A Claude under another harness never is (j682):
+    `claude -p --resume` of the holder's conversation from a Codex chat runs as the holder's record."""
     own, unavailable = own_process(caller, state_of, chain)
-    if own is None:
+    if own is None or NESTED():
         return False
     holder = holder_record(coordinator, caller.records, state_of)
     if unavailable:

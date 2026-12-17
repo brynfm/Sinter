@@ -107,20 +107,21 @@ def test_a_green_pass_moves_from(repo, tmp_path):
     assert stored_from(tmp_path) == head and any('PASS' in line for line in said), said
 
 
-def job_run(tmp_path, job, head, failed=None, clean=True):
+def job_run(tmp_path, job, head, base, failed=None, clean=True, tree=True):
     """A passed (or failed) `job-run` line in the record folder, as testing.py writes it."""
     (tmp_path / 'records').mkdir(exist_ok=True)
     with (tmp_path / 'records' / 'runs.jsonl').open('a', encoding='utf-8') as out:
         out.write(json.dumps({'kind': 'job-run', 'job': job, 'head': head, 'time': '2026-12-17T10:00:00Z',
-                              'failed': failed or {}, 'clean': clean and not failed}) + '\n')
+                              'failed': failed or {}, 'clean': clean and not failed, 'base': base,
+                              'committed_tree': tree}) + '\n')
 
 
 def test_a_range_whose_commits_each_had_a_passed_job_run_runs_nothing(repo, tmp_path):
     base = commit(repo, 'ok', 'base')
     commit(repo, 'broken', 'j7: first')
     head = commit(repo, 'broken 2', 'j8: second')
-    job_run(tmp_path, 'j7', head)  # the run's head holds both commits: a landing is the run's own commits
-    job_run(tmp_path, 'j8', head)
+    job_run(tmp_path, 'j7', head, base)  # the run's head holds both commits: a landing is the run's own commits
+    job_run(tmp_path, 'j8', head, base)
     start_at(tmp_path, base)
     said, fake = [], Fake(tmp_path / 'a.log')
     assert run(repo, tmp_path, fake, said) == 0
@@ -140,7 +141,7 @@ def test_a_rebased_landing_is_covered_by_its_branchs_passed_job_run(repo, tmp_pa
     git(repo, 'cherry-pick', branch_head)  # the landing: another sha, the same change
     landed = git(repo, 'rev-parse', 'HEAD')
     assert landed != branch_head
-    job_run(tmp_path, 'j7', branch_head)
+    job_run(tmp_path, 'j7', branch_head, base)
     said, fake = [], Fake(tmp_path / 'a.log')
     assert run(repo, tmp_path, fake, said) == 0
     assert fake.calls == [] and stored_from(tmp_path) == landed, said
@@ -149,13 +150,29 @@ def test_a_rebased_landing_is_covered_by_its_branchs_passed_job_run(repo, tmp_pa
 def test_a_run_that_was_not_clean_or_a_commit_made_after_it_is_not_covered(repo, tmp_path):
     base = commit(repo, 'ok', 'base')
     first = commit(repo, 'ok 2', 'j7: first')
-    job_run(tmp_path, 'j7', first, clean=False)  # CANNOT RUN or a subset: proves nothing
+    job_run(tmp_path, 'j7', first, base, clean=False)  # CANNOT RUN or a subset: proves nothing
     commit(repo, 'ok 3', 'j8: after its run')
-    job_run(tmp_path, 'j8', first)  # the run's head predates the commit
+    job_run(tmp_path, 'j8', first, base)  # the run's head predates the commit
     from testing_records import read_records
     import testing_covered
     missing = testing_covered.untested(repo, base, git(repo, 'rev-parse', 'HEAD'), read_records(tmp_path / 'records'))
     assert len(missing) == 2
+
+
+def test_a_commit_touching_only_paths_the_map_says_need_no_test_is_covered(repo, tmp_path):
+    import testing_covered
+    base = commit(repo, 'ok', 'base')
+    (repo / 'docs').mkdir()
+    (repo / 'docs' / 'note.md').write_text('words')
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-q', '-m', 'docs only')
+    docs = git(repo, 'rev-parse', 'HEAD')
+    code = commit(repo, 'ok 2', 'code with no job run')
+    (tmp_path / 'records').mkdir(exist_ok=True)
+    counted = lambda path: not path.startswith('docs/')  # noqa: E731
+    assert testing_covered.untested(repo, base, code, [], counted) == [code]
+    assert testing_covered.untested(repo, base, docs, [], counted) == []
+    assert testing_covered.untested(repo, base, docs, [], None) == [docs]  # an unreadable map: every commit needs a run
 
 
 def test_the_covered_command_exits_by_whether_every_commit_had_a_passed_run(repo, tmp_path, monkeypatch, capsys):
@@ -169,7 +186,7 @@ def test_the_covered_command_exits_by_whether_every_commit_had_a_passed_run(repo
     monkeypatch.setattr(testing, 'record_dir', lambda root, env: tmp_path / 'records')
     args = argparse.Namespace(start=base, to=head)
     assert testing_covered.command(args) == 1  # no job-run line yet
-    job_run(tmp_path, 'j7', head)
+    job_run(tmp_path, 'j7', head, base)
     assert testing_covered.command(args) == 0
     assert testing_covered.command(argparse.Namespace(start='0' * 40, to=head)) == 2
 
@@ -178,8 +195,8 @@ def test_one_commit_without_a_passed_job_run_makes_behind_run_the_range(repo, tm
     base = commit(repo, 'ok', 'base')
     commit(repo, 'ok 2', 'j7: first')
     head = commit(repo, 'ok 3', 'j8: second')
-    job_run(tmp_path, 'j7', head)
-    job_run(tmp_path, 'j8', head, failed={'a': ['t']})  # j8's only run failed: not covered
+    job_run(tmp_path, 'j7', head, base)
+    job_run(tmp_path, 'j8', head, base, failed={'a': ['t']})  # j8's only run failed: not covered
     start_at(tmp_path, base)
     said, fake = [], Fake(tmp_path / 'a.log')
     assert run(repo, tmp_path, fake, said) == 0
@@ -356,3 +373,17 @@ def test_a_report_of_exit_2_with_nothing_run_is_no_error():
     report = json.dumps({'scope': 'x', 'results': [], 'reused': [{'name': 'a'}], 'exit': 2})
     assert 'error' not in testing_behind.parsed(report, '', 2)
     assert testing_behind.parsed('', 'boom', 2)['error'] == 'boom'
+
+
+def test_a_run_on_a_dirty_tree_or_without_a_base_or_before_its_base_covers_nothing(repo, tmp_path):
+    from testing_records import read_records
+    import testing_covered
+    base = commit(repo, 'ok', 'base')
+    early = commit(repo, 'ok 2', 'j7: made before the run\'s base')
+    middle = commit(repo, 'ok 3', 'j8: dirty')
+    last = commit(repo, 'ok 4', 'j9: no base')
+    job_run(tmp_path, 'j7', last, middle)  # base after the commit: it lies outside base..head
+    job_run(tmp_path, 'j8', last, base, tree=False)  # uncommitted edits in the tree: the line proves nothing
+    job_run(tmp_path, 'j9', last, None)  # no base recorded
+    missing = testing_covered.untested(repo, base, last, read_records(tmp_path / 'records'))
+    assert missing == [early, middle, last]

@@ -3,7 +3,7 @@
 from pathlib import Path
 
 RULES = Path(__file__).resolve().parent.parent / 'rules'
-CEILING_WORDS = 5465  # raised only on the owner's yes
+CEILING_WORDS = 5518  # raised only on the owner's yes (2026-12-17: disk paragraph in heavy-work.md)
 SLACK_WORDS = 100  # a cut larger than this lowers the ceiling, so it cannot be spent again unseen
 
 

@@ -18,6 +18,8 @@ import role_identity as identity
 ROLE_POWERS = {'coordinator': ('push', 'grant', 'queue', 'land', 'publish')}  # one place; docs name it
 POWER_REFUSED = ('{role} is held by {member} ({harness}) since {time}. You may read and discuss only (role show {role}). '
                  'Ask the user if you think you should hold it.')
+NESTED_REFUSED = ('This Claude Code counts as a worker and holds no role: it was started from a Codex or Pi chat, or by a '
+                  'node program Sinter cannot identify. The holder acts from a Claude Code window started outside those.')
 FENCE_ENV = 'SINTER_ROLE_FENCE'  # a Codex holder's token by env (spec D2); never printed
 TOKEN_LINE = f'Set {FENCE_ENV} in the shell before starting codex; never paste it into a chat.'  # one source
 ROLE_FENCE_DB_SECONDS = 5  # a writer's lock waited for, per read
@@ -53,7 +55,10 @@ def _session_rows(caller: identity.Caller) -> set[str]:
 
 def holder_proof(caller: identity.Caller, fence: str | None, holder: str | None, stored: str | None) -> bool:
     """The one holder proof (power rule and release): the caller's own session row is the seat's holder, or `fence`
-    hashes to the seat's stored token hash. A display form, a former token or no seat proves nothing."""
+    hashes to the seat's stored token hash. A display form, a former token or no seat proves nothing; nor does the
+    token a Claude worker inherited from a Codex holder's env (j682)."""
+    if identity.nested_claude(caller):
+        return False
     if holder is not None and holder in _session_rows(caller):
         return True
     return bool(fence and stored and secrets.compare_digest(fence_hash(fence), stored))
@@ -76,6 +81,8 @@ def fence_rule(power: str, caller: identity.Caller, fence: str | None, conn: sql
         return None
     if owner():
         return None
+    if identity.nested_claude(caller):
+        return NESTED_REFUSED
     harness = _harness(conn, role, holder) if holder else None
     return POWER_REFUSED.format(role=role, member=holder or 'nobody', harness=harness or 'vacant', time=since)
 

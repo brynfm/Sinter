@@ -102,9 +102,10 @@ def test_no_tracked_file_holds_a_private_name():
     assert pack.private_hits(ROOT) == []
 
 
-def test_every_change_runs_the_private_name_check():
-    """j139: 91280d6 pushed a project's name in skills/testing/tests: the check lived in `root` alone, whose paths
-    miss that folder, so the targeted run never ran it. A target with paths `**` runs it for any changed file."""
+def test_the_private_name_check_is_in_the_main_tier_and_selected_by_its_own_code():
+    """The check runs in the main tier (an uncovered push range) and when the scanner or its test changes; the
+    pre-push scan and the publish check still catch a name in any file."""
     targets = json.loads((ROOT / '.claude/tests.json').read_text(encoding='utf-8'))['targets']
     check = [target for target in targets if 'private_name' in ' '.join(target['command'])]
-    assert check and check[0]['paths'] == ['**']
+    assert check and check[0].get('main') is True
+    assert {'tests/test_capture.py', 'sinterlib/pack.py'} <= set(check[0]['paths'])

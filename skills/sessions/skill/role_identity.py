@@ -74,6 +74,8 @@ NODE_SWITCHES = frozenset({
 NODE_INLINE_VALUE_OPTIONS = frozenset({'--max-old-space-size', '--max-semi-space-size', '--stack-size'})
 UNPROVEN = 'unknown'  # marker of a node row whose script is unproven: the walk proves no harness (j670 Part 0)
 CLAUDE_ENV_ROWS = ('claude', UNPROVEN)  # nearest markers a Claude env id may bind to (j676 D1 C2 a: macOS npm node)
+NO_OTHER_HARNESS = (None, 'claude')  # markers of a walk with no harness but Claude Code (j682)
+CODEX_THREAD_ENV = 'CODEX_THREAD_ID'  # Codex puts its thread id in its shell commands' env (S2 T0)
 # The kernel's exe path of a native Claude Code (j670 Part C): `claude`, or the version file the native installer's
 # `~/.local/bin/claude` symlink points at (`~/.local/share/claude/versions/2.1.348`); ' (deleted)' once updated past.
 CLAUDE_EXE = re.compile(r'(?:\A|/)(?:claude|claude/versions/\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)(?: \(deleted\))?\Z')
@@ -584,6 +586,19 @@ def bound_session(env: Mapping[str, str], walk: list[Proc]) -> str | None:
 BOUND_SESSION = bound_session  # the test seam: read as role_identity.BOUND_SESSION (conftest: an honest caller)
 
 
+def under_other_harness(env: Mapping[str, str], walk: list[Proc]) -> bool:
+    """j682: another harness's marker (UNPROVEN too: fail closed) anywhere in the walk, or a Codex thread id in the env
+    (empty too). A Claude Code process there (a Codex chat's `claude -p`) is that harness's worker, whatever session it
+    holds or resumes. Claude under Claude is no other harness."""
+    return _has_key(env, CODEX_THREAD_ENV) or any(name not in NO_OTHER_HARNESS for name in map(marker, walk))
+
+
+def nested_claude(caller: Caller) -> bool:
+    """resolve's answer for a Claude under another harness: a worker. A Codex worker is none (a Codex holder under its own
+    npm launcher reads as one and keeps its token)."""
+    return caller.how == 'worker' and caller.harness in CLAUDE_ENV_ROWS
+
+
 def _bound_env_rows(conn: sqlite3.Connection, env: Mapping[str, str], walk: list[Proc]) -> tuple[int, ...]:
     """The env id's rows only when it is the bound process's conversation, or one its session held before (/clear:
     both ids on one sessions row through former_ids) and no Claude Code record holds now (T1 C1 b)."""
@@ -629,6 +644,8 @@ def _running_record(env: Mapping[str, str], walk: list[Proc] | None) -> tuple[in
 def runs_as(env: Mapping[str, str], walk: list[Proc] | None, pid: int | None, start: int | None) -> bool:
     """The caller is process pid+start, proven as the /clear bridge proves it (spec D3: a legacy holder that is the
     caller's own running session under a new conversation id)."""
+    if walk is None or under_other_harness(env, walk):  # j682: a worker is no legacy holder
+        return False
     own = _running_record(env, walk)
     return own is not None and pid == own[0] and start is not None and _same_start(start, own[1])
 
@@ -649,8 +666,8 @@ def _bridge_rows(conn: sqlite3.Connection, env: Mapping[str, str], walk: list[Pr
 def resolve(env: Mapping[str, str], project: Path, walk: list[Proc] | None,
             conn: sqlite3.Connection | None) -> Caller:
     """Who calls (spec D2). Nearest non-Claude harness -> that harness, no Claude env read; another harness marker
-    above it -> 'worker', else 'anonymous'. Claude: CLAUDE_CODE_SESSION_ID bound to the process (bound_session) ->
-    sessions or former_ids rows ('env');
+    above it -> 'worker', else 'anonymous'. Claude under another harness (under_other_harness, j682) -> 'worker', no
+    rows. Claude: CLAUDE_CODE_SESSION_ID bound to the process (bound_session) -> sessions or former_ids rows ('env');
     else the /clear bridge ('bridge'). Claude env counts only when the readable walk's nearest harness is claude
     (T2-I3): no harness in the walk (a detached retry) or an unreadable walk -> 'anonymous'. `project`: the caller's
     project folder (`conn` is its db)."""
@@ -662,6 +679,8 @@ def resolve(env: Mapping[str, str], project: Path, walk: list[Proc] | None,
         return Caller(nearest, 'worker' if above else 'anonymous', (), readable)
     if nearest is not None and _pi_env(env):  # claude nearest; j670 belt: never Claude's proof under Pi's env marks
         nearest = None
+    if walk is not None and nearest is not None and under_other_harness(env, walk):
+        return Caller(nearest, 'worker', (), readable)
     if conn is not None and walk is not None and nearest is not None:  # claude nearest
         try:
             rows = _bound_env_rows(conn, env, walk)  # j676 D1 C1: the id must be this process's, not any in the db

@@ -75,7 +75,7 @@ def failed_tests(log: Path | None) -> list[str]:
 
 
 def job_line(job: str, head: str | None, outcomes: Mapping[str, Any], time: str,
-             who: Mapping[str, Any]) -> dict[str, Any] | None:
+             who: Mapping[str, Any], base: str | None = None, committed_tree: bool = False) -> dict[str, Any] | None:
     """The completed run's line; None when no test ran (CANNOT RUN only: the job still has its run)."""
     if not any(o.word in ('PASS', 'FAIL') for o in outcomes.values()):
         return None
@@ -83,7 +83,7 @@ def job_line(job: str, head: str | None, outcomes: Mapping[str, Any], time: str,
               for name, o in outcomes.items() if o.word == 'FAIL'}
     clean = all(o.word == 'PASS' for o in outcomes.values())  # no FAIL, no CANNOT RUN: `covered` trusts only these
     return {'kind': JOB_KIND, 'job': job, 'head': head, 'time': time, 'failed': failed, 'clean': clean,
-            'who': dict(who)}
+            'base': base, 'committed_tree': committed_tree, 'who': dict(who)}
 
 
 def still_there(root: Path, test: str) -> bool:

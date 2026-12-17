@@ -350,19 +350,29 @@ def test_side_by_side_overlaps_with_whole_blocks_and_the_serial_records(lanes, m
     assert serial.code == result.code and runs(lanes) == side, (serial.out, runs(lanes), side)
 
 
-def test_a_targeted_run_holding_two_slots_stays_serial(lanes, monkeypatch):
-    monkeypatch.setattr(testing_slots, 'unit_need', lambda *args: 2)
+def test_a_targeted_run_of_two_units_packs_them_into_lanes_like_the_full_tier(lanes, monkeypatch):
     given, real = [], testing_lanes.run_units
     monkeypatch.setattr(testing_lanes, 'run_units', lambda ctx, to_run: given.append(ctx.lanes) or real(ctx, to_run))
-    arrange(lanes, {'a': lane_script('a'), 'b': lane_script('b')})
+    monkeypatch.setenv('LANES_WAIT', '1')  # each waits for the other's start: only a side by side run passes
+    arrange(lanes, {'a': lane_script('a', wait_for='b'), 'b': lane_script('b', wait_for='a')})
     lanes.data['targets'][0]['budget_seconds'] = lanes.data['targets'][1]['budget_seconds'] = 100  # heavy, not short
     lanes.set_map()
     lanes.repo.write('a/x.py', 'changed' + NL)
     lanes.repo.write('b/y.py', 'changed' + NL)
     result = lanes.run('--since', 'HEAD')
-    assert result.code == 0 and stamps(lanes) == ['start a', 'stop a', 'start b', 'stop b'], (result.out, stamps(lanes))
-    assert all(line.get('slots') == [0, 1] for line in lanes.lines()), lanes.lines()
-    assert given == [1], given
+    assert result.code == 0 and sorted(stamps(lanes)[:2]) == ['start a', 'start b'], (result.out, stamps(lanes))
+    assert all(line.get('slots') == [0, 1] for line in lanes.lines()), lanes.lines()  # one run, every slot
+    assert given == [2], given
+
+
+def test_a_targeted_run_of_one_unit_stays_serial(lanes, monkeypatch):
+    given, real = [], testing_lanes.run_units
+    monkeypatch.setattr(testing_lanes, 'run_units', lambda ctx, to_run: given.append(ctx.lanes) or real(ctx, to_run))
+    arrange(lanes, {'a': lane_script('a'), 'b': lane_script('b')})
+    lanes.data['targets'][0]['budget_seconds'] = 100
+    lanes.set_map()
+    lanes.repo.write('a/x.py', 'changed' + NL)
+    assert lanes.run('--since', 'HEAD').code == 0 and given == [1], given
 
 
 def test_a_cannot_run_target_in_lanes_is_not_passed_and_exits_3(lanes):

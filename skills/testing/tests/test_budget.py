@@ -97,7 +97,7 @@ def test_need_and_fit_follow_the_floor_and_the_share_per_worker():
     assert testing_budget.need_gib(0) == testing_budget.need_gib(1) == FLOOR + EACH
     assert testing_budget.need_gib(4) == FLOOR + 4 * EACH
     assert testing_budget.fit_workers(free_for(4)()) == 4
-    assert testing_budget.fit_workers(Memory(FLOOR + 0.5 * EACH, None)) == 0
+    assert testing_budget.fit_workers(Memory(testing_budget.SINGLE_FLOOR_GIB + 0.5 * EACH, None)) == 0
     commit = testing_budget.COMMIT_FACTOR * testing_budget.need_gib(3)  # commit holds 3: the tighter one caps
     assert testing_budget.fit_workers(Memory(FLOOR + 10 * EACH, commit)) == 3
 
@@ -137,8 +137,24 @@ def test_cpu_at_its_limit_runs_two_workers_and_never_pauses():
                                                                                     why='memory, cpu')
 
 
+def test_one_worker_fits_on_the_smaller_floor_but_two_workers_keep_the_full_one():
+    low = Memory(2.3, None)  # 3 GiB free was the old need for one worker; a lone run now needs 2
+    assert testing_budget.fit_workers(low) == 1
+    assert testing_budget.fit_workers(Memory(1.9, None)) == 0
+    assert testing_budget.fit_workers(Memory(4.9, None)) == 2  # 4.9 - 2 floor = 2.9: two workers, never three
+
+
+def test_a_lone_small_run_keeps_the_smaller_floor_in_the_slot_memory_check_a_second_holder_does_not():
+    import testing_slots
+    gib = testing_budget.GIB
+    low = lambda: Memory(2.3, None)  # noqa: E731
+    assert testing_slots.memory_short(gib, [], low) is None
+    assert testing_slots.memory_short(gib, [gib // 2], low) is not None
+    assert testing_slots.memory_short(2 * gib, [], low) is not None  # a run reserving over the lone cap
+
+
 def test_a_pause_only_for_a_heavy_program_or_memory_short_of_one_worker():
-    need = testing_budget.need_gib(1)
+    need = testing_budget.SINGLE_FLOOR_GIB + EACH  # one worker's need: the smaller floor
     assert testing_budget.gate(load(running=['blender']), PYTEST, memory=roomy).pause == 'blender runs'
     assert testing_budget.gate(load(gpu=99.0), PYTEST, memory=roomy).pause is None  # load never holds a run
     short = testing_budget.gate(load(), ['/node', '--test'], memory=lambda: Memory(need - 0.1, None))
@@ -307,7 +323,7 @@ def test_memory_short_of_one_worker_pauses_and_cpu_alone_never_does(project, tmp
     project.set_map()
     project.repo.commit()
     project.repo.write('a/x.py', 'changed\n')
-    project.mp.setattr(testing_budget, 'read_memory', lambda: Memory(testing_budget.need_gib(1) - 0.5, None))
+    project.mp.setattr(testing_budget, 'read_memory', lambda: Memory(testing_budget.SINGLE_FLOOR_GIB + EACH - 0.5, None))
     busy_json_stub(tmp_path, json.dumps(load()))
     short = project.run('--target', 'a')
     assert short.code == 75 and project.ran() == [], short.out

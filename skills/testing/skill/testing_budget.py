@@ -13,11 +13,13 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 FLOOR_GIB = 2.0           # left free for the rest of the machine
+SINGLE_FLOOR_GIB = 1.0    # the same for a lone run of one worker: 90% of runs peak under 1.1 GiB (measured 2026-12-17)
 PER_WORKER_GIB = 1.0      # one pytest worker
 COMMIT_FACTOR = 1.5       # commit headroom must hold this times the need: workers commit more than they touch
 CPU_BUSY_WORKERS = 2      # CPU at its busy limit: at most this many workers (the run is below normal priority already)
 MAX_TIMEOUT_SCALE = 4.0   # fewer workers stretch the timeout at most this much: past it a run is hung, not slow
 GIB = 1024 ** 3
+SINGLE_RUN_BYTES = int(1.5 * GIB)  # a lone run reserving up to this keeps the SINGLE_FLOOR_GIB floor
 KIB_PER_GIB = 1024 ** 2
 WORKER_OPTIONS = ('-n', '--numprocesses')
 MAX_PROCESSES = '--maxprocesses'
@@ -95,16 +97,17 @@ def need_gib(workers: int) -> float:
     return FLOOR_GIB + workers_gib(workers)
 
 
-def room_gib(memory: Memory) -> float:
+def room_gib(memory: Memory, floor: float = FLOOR_GIB) -> float:
     """Memory a test run may take: physical, and commit at COMMIT_FACTOR times the need, less the floor. The busy
     gate and the test slots' memory check read this one room."""
     room = memory.avail_gib if memory.commit_gib is None else min(memory.avail_gib, memory.commit_gib / COMMIT_FACTOR)
-    return room - FLOOR_GIB
+    return room - floor
 
 
 def fit_workers(memory: Memory) -> int:
-    """Most workers the room holds."""
-    return max(math.floor(room_gib(memory) / PER_WORKER_GIB), 0)
+    """Most workers the room holds; one worker fits on the smaller SINGLE_FLOOR_GIB floor (a lone run leaves less)."""
+    fit = max(math.floor(room_gib(memory) / PER_WORKER_GIB), 0)
+    return fit if fit >= 1 or room_gib(memory, SINGLE_FLOOR_GIB) < PER_WORKER_GIB else 1
 
 
 def _program(token: str) -> str:

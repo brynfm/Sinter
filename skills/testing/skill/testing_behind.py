@@ -427,7 +427,7 @@ def _rounds(main: Path, folder: Path, branch: str | None, env: Mapping[str, str]
                     one._close_green(to)
                 break
             records = read_records(folder)
-            if not testing_covered.untested(main, start, to, records):
+            if not testing_covered.untested(main, start, to, records, testing_covered.counter(main)):
                 one.covered(start, to)
             elif not one.run(start, to):
                 break

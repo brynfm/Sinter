@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+import role_identity
 import sessions_base
 import sessions_coordination as coordination
 import sessions_external as external
@@ -112,6 +113,25 @@ def test_in_process_chain_is_chain_state_true_only(monkeypatch):
 def test_honest_holder_is_coordinator(tmp_path):
     own = record(100, SID_A)
     assert coordinator_process(caller(tmp_path, own), holding(), judged(State.RUNNING)) is True
+
+
+REAL_NESTED = coordination.NESTED  # bound before the conftest seam
+
+
+def test_holder_process_under_another_harness_is_not(tmp_path, monkeypatch):
+    """j682: a Codex chat's `claude -p --resume` of the holder's conversation runs as the holder's record."""
+    monkeypatch.setattr(coordination, 'NESTED', REAL_NESTED)
+    claude, codex, shell, npm = (role_identity.Proc(pid, pid + 1, name, 1000 - pid, '') for pid, name in (
+        (100, 'claude.exe'), (101, 'codex.exe'), (99, 'bash.exe'), (100, 'node')))  # npm: no exact argv (macOS)
+    assert role_identity.marker(npm) == role_identity.UNPROVEN
+    own = record(100, SID_A)
+    for walk, expected in (([shell, claude, codex], False), ([shell, claude], True), (None, True),
+                           ([shell, npm], True), ([shell, npm, codex], False)):
+        monkeypatch.setattr(role_identity, 'read_walk', lambda walk=walk: walk)
+        assert coordinator_process(caller(tmp_path, own), holding(), judged(State.RUNNING)) is expected, walk
+    monkeypatch.setattr(role_identity, 'read_walk', lambda: [shell, claude])
+    monkeypatch.setenv(role_identity.CODEX_THREAD_ENV, 'thread-1')
+    assert coordinator_process(caller(tmp_path, own), holding(), judged(State.RUNNING)) is False
 
 
 def test_forged_pid_chain_false_is_not(tmp_path, monkeypatch):

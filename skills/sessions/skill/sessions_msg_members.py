@@ -119,32 +119,14 @@ def _sha(text: str) -> str:
 # -- who calls ----------------------------------------------------------------------------------------------------------
 
 def _claude_row(caller: Caller) -> int | None:
-    """The caller's sessions row when it is a Claude session this project's store proves (S1 env or /clear bridge)."""
+    """The caller's sessions row when it is a Claude session this project's store proves (S1 env or /clear bridge).
+    Every msg verb's one Claude gate: resolve makes a Claude under another harness a worker, no rows (j682)."""
     proven = msg_store.membership(caller.harness) == msg_store.SESSION and caller.how in ('env', 'bridge') and caller.session_rows
     return caller.session_rows[-1] if proven else None
 
 
-def _admitter_row(env: Mapping[str, str], walk: list[Proc] | None, caller: Caller) -> int | None:
-    """Every msg verb's Claude caller (T3-I1, j684): the proven Claude row only when no other harness marker (UNPROVEN
-    too) sits anywhere in the walk and the env holds no Codex thread id. S1's resolve looks no higher than the nearest
-    Claude: a Codex chat's nested `claude -p` would else admit itself, revoke others, or send and read as a session."""
-    row = _claude_row(caller)
-    if row is None or walk is None or identity._has_key(env, CODEX_THREAD_ENV):
-        return None
-    return None if any(identity.marker(proc) not in (None, 'claude') for proc in walk) else row
-
-
-def _session_row(env: Mapping[str, str], walk: list[Proc] | None, caller: Caller) -> int | None:
-    """The Claude session calling send, inbox, read, sent, join or leave; None: no proven one. A proven one under
-    another harness is a worker."""
-    row = _admitter_row(env, walk, caller)
-    if row is None and _claude_row(caller) is not None:
-        raise Refusal(WORKER_NO_MEMBERSHIP)
-    return row
-
-
 def _codex_worker(walk: list[Proc]) -> bool:
-    """Review F-I1 (lead ruling d409; S1 resolve left as is, j682): codex rows directly above the nearest one are that
+    """Review F-I1 (lead ruling d409; S1 resolve left as is): codex rows directly above the nearest one are that
     chat's own launcher (command runner -> codex.exe, npm's node codex.js, the desktop app); any marker past them
     (another harness, UNPROVEN, a codex row after a shell) makes the caller a worker."""
     found = [identity.marker(proc) for proc in walk]
@@ -197,7 +179,7 @@ def speaker(env: Mapping[str, str], project: Path, conn: Connection, walk: list[
     row by thread hash. Refusal: NO_THREAD, WORKER_NO_MEMBERSHIP, NOT_MEMBER (unreadable walk, anonymous, Pi, AG, no
     row), WAITING (pending; WAIT_EXPIRED once `now` passes its code's expiry)."""
     caller = identity.resolve(env, project, walk, conn)
-    row = _session_row(env, walk, caller)
+    row = _claude_row(caller)
     if row is not None:
         with classified(conn.path):
             found = conn.execute('SELECT name FROM sessions WHERE id = ?', (row,)).fetchone()
@@ -222,7 +204,7 @@ def _codex_thread(env: Mapping[str, str], project: Path, conn: Connection,
     """join and leave: the Codex caller's (thread hash, proof); a proven Claude session: CODEX_ONLY; any other: _thread_hash's
     refusal (NOT_MEMBER names no route, T3-M3)."""
     caller = identity.resolve(env, project, walk, conn)
-    if _session_row(env, walk, caller) is not None:
+    if _claude_row(caller) is not None:
         raise Refusal(CODEX_ONLY)
     return _thread_hash(env, walk, caller)
 
@@ -368,7 +350,7 @@ def run_admit(root: Path, env: Mapping[str, str], now: datetime, code: str) -> i
     stamp = _stamp(now)
     with _writing(project) as conn:
         caller = identity.resolve(env, project, walk, conn)
-        row = _admitter_row(env, walk, caller)
+        row = _claude_row(caller)
         if row is None and caller.harness is not None:  # Codex, Pi, AG, a Claude unproven here or under another harness
             msg_store.log(conn, stamp, None, 'admit refused', {'reason': 'caller', 'harness': caller.harness,
                                                                'how': caller.how})
@@ -407,7 +389,7 @@ def run_trust(root: Path, env: Mapping[str, str], now: datetime, state: str | No
         walk = user_view.process_walk()
         with _reading(project) as conn:
             caller = identity.resolve(env, project, walk, conn)
-        row = _admitter_row(env, walk, caller)
+        row = _claude_row(caller)
         if row is None and (caller.harness is not None or not _console_owner(env, walk, f'turn Codex trust {state}')):
             return _say(ONLY_USER_TRUSTS)
         with _writing(project) as conn:
@@ -437,7 +419,7 @@ def run_revoke(root: Path, env: Mapping[str, str], now: datetime, member: str) -
     stamp = _stamp(now)
     with _reading(project) as conn:
         caller = identity.resolve(env, project, walk, conn)
-    row = _admitter_row(env, walk, caller)
+    row = _claude_row(caller)
     if row is None and (caller.harness is not None or not _console_owner(env, walk, 'revoke a Codex chat')):
         return _say(ONLY_MEMBERS_REVOKE)
     with _writing(project) as conn:
@@ -490,7 +472,7 @@ def run_members(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
         chats = [(chat, msg_store.last_use(conn, chat.member_id), msg_store.last_proof(conn, chat.member_id))
                  for chat in msg_store.live_members(conn)]
         trust, trust_line = msg_trust.since(conn), msg_trust.line(conn)
-    inside = _admitter_row(env, walk, caller) is not None or user_view.is_user_view(env.get(identity.SESSION_ENV), walk, env)
+    inside = _claude_row(caller) is not None or user_view.is_user_view(env.get(identity.SESSION_ENV), walk, env)
     claude = [{'id': str(row), 'name': _clean((name if inside else _shown_outside(project, name, sid)) or str(row))}
               for row, name, sid in sessions]
     stamp = _stamp(now)

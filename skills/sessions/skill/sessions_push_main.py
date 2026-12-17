@@ -191,9 +191,54 @@ def _tests_checked(main: Path, env: Mapping[str, str], unproven: str | None, sha
         if _full_failed(main, env, sha):  # ... unless a full run recorded on exactly this sha failed
             raise LandError(1, NO_FULL_PASS.format(sha=sha[:SHORT]))
         return False
-    if not full_passed(_full_runs(main, env, sha).get(sha)):
+    if _full_failed(main, env, sha):
+        raise LandError(1, NO_FULL_PASS.format(sha=sha[:SHORT]))
+    if not full_passed(_full_runs(main, env, sha).get(sha)) and not _main_passed(main, env, base, sha):
         raise LandError(1, NO_FULL_PASS.format(sha=sha[:SHORT]))
     return False
+
+
+def _main_passed(main: Path, env: Mapping[str, str], base: str, sha: str) -> bool:
+    """True: HEAD is `sha` on a clean tree, and two planned runs show every target already passed on its current
+    content: `run --main` (the main tier) and `run --since base` (what the uncovered commits touch, so each changed
+    file is read by a target that passed; a path no target reads, or a forced full tier, is not). Any doubt (no
+    runner, an older one without --main, empty tier, bad json, a hang) is False: the full pass is asked for."""
+    import sessions_land_run
+
+    runner = sessions_land_run.runner_path(env)
+    if runner is None:
+        return False
+    try:
+        head = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=main, capture_output=True, text=True,
+                              timeout=STATUS_TIMEOUT_SECONDS).stdout.strip()
+        dirty = subprocess.run(['git', 'status', '--porcelain', '--untracked-files=no'], cwd=main,
+                               capture_output=True, text=True, timeout=STATUS_TIMEOUT_SECONDS).stdout.strip()
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+    if head != sha or dirty:  # a pass on uncommitted or newer content proves nothing about `sha`
+        return False
+    return (_plan_all_reused(main, env, runner, ['--main']) and
+            _plan_all_reused(main, env, runner, ['--since', base]))
+
+
+def _plan_all_reused(main: Path, env: Mapping[str, str], runner: Path, picks: list[str]) -> bool:
+    """`testing.py run <picks> --plan --json` exits 0, runs the full tier for nothing, selects at least one target and
+    shows every selected target reused (passed on this exact content)."""
+    import json
+
+    try:
+        ran = subprocess.run([sys.executable, str(runner), 'run', *picks, '--plan', '--json'], cwd=main,
+                             env=dict(env), stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                             timeout=STATUS_TIMEOUT_SECONDS, creationflags=NO_WINDOW if sys.platform == 'win32' else 0)
+        plan = json.loads(ran.stdout)
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        return False
+    if ran.returncode != 0 or not isinstance(plan, dict) or plan.get('full') is True:
+        return False
+    selected, reused = plan.get('selected'), plan.get('reused')
+    if not isinstance(selected, list) or not selected or not isinstance(reused, list):
+        return False
+    return {item.get('name') for item in reused if isinstance(item, dict)} == set(selected)
 
 
 def _full_failed(main: Path, env: Mapping[str, str], sha: str) -> bool:

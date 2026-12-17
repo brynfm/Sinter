@@ -47,8 +47,8 @@ over-budget, slower or process-count runs it names). The testing role runs it; f
    one line.
 14. `testing.py checked`: records the check, clears CHECK DUE.
 
-Side by side (`full.side_by_side: true`): full-tier targets share the run's slots, several at once; targeted runs stay
-serial. Off by default. Offer it only once this probe is done and fixed:
+Side by side (`full.side_by_side: true`): full-tier targets share the run's slots, several at once; so do the targets of a
+targeted run of two or more. Off by default. Offer it only once this probe is done and fixed:
 - Each target run alone (`--target NAME`): compare before and after the git status (porcelain, ignored files
   included), new or changed files under the home Claude config folder and the top of the temp folder: names only,
   never contents, never a credential file. A write outside its own run folder -> isolate it (own temp, port 0, own

@@ -174,7 +174,8 @@ def claim(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str,
     with _table_refusal_row(project, stamp, name, 'claim refused', caller, joined=True), _writing(project) as conn:
         now = roles.binding(conn, name)
         mine = role._member_of(conn, name, caller, joined=True)
-        refusal = _claim_refusal(conn, name, mine, seen, now, legacy, own_legacy, gone)
+        refusal = (role_fence.NESTED_REFUSED if identity.nested_claude(caller)
+                   else _claim_refusal(conn, name, mine, seen, now, legacy, own_legacy, gone))
         if refusal is None and now is None and name == roles.COORDINATOR and _key(_legacy(conn)) != _key(legacy):
             refusal = CHANGED  # F-M5: a register --coordinator since the read; no revision guards a legacy holder
         if refusal is not None:
@@ -287,6 +288,8 @@ def _release_refusal(conn: store.Connection, name: str, seat: roles.Binding | No
         return NOT_HELD.format(role=name)
     if role_fence.holder_proof(caller, fence, seat.holder, seat.fence_hash):
         return None
+    if identity.nested_claude(caller):
+        return role_fence.NESTED_REFUSED
     found = roles.member(conn, name, seat.holder)
     return role.POWER_REFUSED.format(role=name, member=seat.holder, harness=found.harness if found else 'unknown',
                                      time=seat.since)

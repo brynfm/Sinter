@@ -321,6 +321,8 @@ def role_name_refusal(name: str) -> str | None:
 
 
 def _join_refusal(caller: Caller, harness: str | None) -> str | None:
+    if identity.nested_claude(caller):
+        return role_fence.NESTED_REFUSED
     if caller.how == 'worker':
         return WORKER_REFUSED
     if caller.harness in ('pi', 'antigravity'):
@@ -394,7 +396,7 @@ def _leave(root: Path, project: Path, role: str, env: Mapping[str, str], stamp: 
                 print(ALREADY_LEFT.format(role=role, at=roles.member(conn, role, former).left_at))  # type: ignore
                 return 0
             _log(conn, stamp, role, None, 'leave refused', {'refusal': 'not a member', 'how': caller.how})
-            return _say(NOT_MEMBER.format(role=role))
+            return _say(role_fence.NESTED_REFUSED if identity.nested_claude(caller) else NOT_MEMBER.format(role=role))
         _refresh(conn, process, caller)
         seat = roles.binding(conn, role)  # type: ignore[arg-type]
         if seat is not None and seat.holder == member:
@@ -428,7 +430,7 @@ def _hook(root: Path, project: Path, env: Mapping[str, str], stamp: str) -> int:
         member = next((found for name in names if (found := _member_of(conn, name, caller, joined=True))), None)
         if member is None:
             _log(conn, stamp, role, None, 'hook refused', {'refusal': 'not a member', 'how': caller.how})
-            return _say(HOOK_MEMBERS)
+            return _say(role_fence.NESTED_REFUSED if identity.nested_claude(caller) else HOOK_MEMBERS)
         _refresh(conn, process, caller)  # spec D1: every role command (F-M4)
         _mirror_holder(conn, caller, stamp)
     before = claude_md.hook_state(project)

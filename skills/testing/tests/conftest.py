@@ -35,6 +35,8 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv('SINTER_TEST_QUEUE_DIR', str(tmp_path / 'queue'))  # never the machine's test turn
     monkeypatch.delenv('SINTER_TEST_TURN', raising=False)
     monkeypatch.setenv('SINTER_TEST_SLOTS', '1')  # one heavy run at a time unless a test asks for more slots
+    monkeypatch.setenv('SINTER_TEST_MEMORY_WAIT_SECONDS', '0')  # a memory pause never waits for real in a test
+    monkeypatch.setenv('SINTER_TEST_HARD_CALL_LIMIT', '1')  # the call-limited wait; a test of the long default deletes it
     for name in ('SINTER_TEST_WORKERS', 'SINTER_TEST_RESERVE_THREADS'):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path / 'claude'))

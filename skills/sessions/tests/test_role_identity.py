@@ -177,16 +177,43 @@ def test_node_running_claude_code_cli_marks_claude():
 
 
 def test_node_claude_and_pi_nearest_wins_both_ways(conn, tmp_path):
-    """j568 review M2: node-Claude below Pi -> Claude's env proof (as claude.exe below Pi); Pi below it -> worker."""
+    """j568 review M2, j682: node-Claude below Pi is Pi's worker (as claude.exe below Pi); Pi below it -> worker."""
     session(conn, 7, SID_A)
     env = env_of(tmp_path, CLAUDE_CODE_SESSION_ID=SID_A)
     below_pi = [*chain('python.exe'), proc(11, 12, 'node', CLAUDE_START + 999, NODE_CLAUDE_LINUX),
                 proc(12, 13, 'pi.exe', CLAUDE_START)]
     found = identity.resolve(env, tmp_path, below_pi, conn)
-    assert (found.harness, found.how, found.session_rows) == ('claude', 'env', (7,))
+    assert (found.harness, found.how, found.session_rows) == ('claude', 'worker', ())
     pi_below = [*chain('python.exe', 'pi.exe'), proc(12, 13, 'node', CLAUDE_START, NODE_CLAUDE_LINUX)]
     found = identity.resolve(env, tmp_path, pi_below, conn)
     assert (found.harness, found.how, found.session_rows) == ('pi', 'worker', ())
+
+
+def test_claude_under_another_harness_is_a_worker(conn, tmp_path):
+    """j682: a Codex chat's `claude -p` (its record and env id honest, its session a member) proves no role: neither by
+    env id nor by the /clear bridge, nor as a legacy holder. The same Claude alone, or under Claude, still does."""
+    top = proc(CLAUDE_PID, 900, 'claude.exe', CLAUDE_START)
+    above = {'codex': proc(900, 1, 'codex.exe', CLAUDE_START - 9), 'pi': proc(900, 1, 'pi.exe', CLAUDE_START - 9),
+             'unproven': proc(900, 1, 'node.exe', CLAUDE_START - 9), 'claude': proc(900, 1, 'claude.exe', CLAUDE_START - 9)}
+    session(conn, 7, SID_A)
+    join(conn, 7)
+    claude_record(tmp_path)  # holds SID_B: SID_A's member process after a /clear
+    bridge = env_of(tmp_path, CLAUDE_CODE_SESSION_ID=SID_B, CLAUDE_PID=str(CLAUDE_PID))
+    alone = chain('python.exe', top=top)
+    worker = identity.Caller('claude', 'worker', (), True)
+
+    def answers(env, walk):
+        return identity.resolve(env, tmp_path, walk, conn), identity.runs_as(env, walk, CLAUDE_PID, CLAUDE_START)
+    refused = [(bridge, [*alone, above[name]]) for name in ('codex', 'pi', 'unproven')]
+    refused += [({**bridge, 'CODEX_THREAD_ID': value}, alone) for value in ('thread-1', '')]
+    for env, walk in refused:
+        assert answers(env, walk) == (worker, False), (env, walk)
+    for walk in (alone, [*alone, above['claude']]):
+        assert answers(bridge, walk) == (identity.Caller('claude', 'bridge', (7,), True), True)
+    claude_record(tmp_path, sid=SID_A)
+    env = {**bridge, 'CLAUDE_CODE_SESSION_ID': SID_A}
+    assert answers(env, [*alone, above['codex']]) == (worker, False)
+    assert answers(env, alone) == (identity.Caller('claude', 'env', (7,), True), True)
 
 
 def test_a_command_naming_the_claude_code_package_is_no_claude():
