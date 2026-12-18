@@ -65,3 +65,144 @@ const renderRoles = (container: HTMLElement, board: Board | null): void => {
       .map(member => h('li', {}, roleMemberText(member))))))))
   container.hidden = false
 }
+
+// ---- Role rows (j614 S6 T3, n63): the Sessions list by role ------------------------------------------------------
+// The coordinator's role first; then one row per role by its holder's state group (GROUPS order), a vacant role by
+// its best member's; each with its chats' own rows (joined from sessions[], antigravity[], piSessions[],
+// codexSessions[] by `chats[].row`; a Codex chat through its member's `row`) and its other members as lines; then
+// No role: the chats in none, by tool. Null for older data (no chats[] or no roles): the page draws as before.
+
+const COORDINATOR_ROLE = 'coordinator'
+// A member state's GROUPS place: busy -> Working, idle -> No tasks, quiet -> Unknown; closed, then none, after all.
+const stateRank = (state: string | null | undefined): number =>
+  state === 'busy' ? 0 : state === 'idle' ? 3 : state === 'quiet' ? 4 : state === 'closed' ? GROUPS.length : GROUPS.length + 1
+const outsideRank = (r: AgBoardRow): number =>
+  !Number.isFinite(ms(r.seenAt)) || Number.isFinite(r.quietSeconds) ? 4 : r.busy ? 0 : 3
+const groupRank = (kind: Kind): number => GROUPS.findIndex(group => group.kind === kind)
+
+const chatsOf = (board: Board): BoardChat[] | null => {
+  const chats = (board as Board & { chats?: unknown }).chats
+  if (!Array.isArray(chats)) return null
+  return (chats as Partial<BoardChat>[]).filter((chat): chat is BoardChat =>
+    Boolean(chat) && typeof chat.row === 'string' && typeof chat.tool === 'string')
+}
+
+// A Codex chat in no role has no codexSessions[] row: drawn from its chat alone, named by its row.
+const codexChatRow = (chat: BoardChat): CodexBoardRow => ({ name: chat.row, id: chat.row, status: null,
+  seenAt: chat.seenAt ?? null, busy: chat.busy, quietSeconds: null, open: 0, place: null, holder: false })
+
+const roleTitle = (role: RoleLine, holder: RoleChat | undefined, held: RoleMemberChat | undefined,
+  current: number, now: number): string => {
+  if (role.state === 'reserved' || (role.holder && role.holder.legacy)) return roleLineText(role, now)
+  if (!role.holder || role.state === 'vacant') return `${role.role}: vacant, ${current} member${current === 1 ? '' : 's'}`
+  const tool = role.holder.harnessLabel ? shown(role.holder.harnessLabel, role.holder.harness || '') : ''
+  const name = holder ? holder.name : shown(role.holder.label, role.holder.member || role.role)
+  const state = held?.state || (role.state === 'holder-gone' ? 'closed' : 'unknown')
+  return `${role.role}: ${[tool, name, state].filter(Boolean).join(', ')}${role.state === 'holder-gone' ? ', holder gone' : ''}`
+}
+
+const roleRowOf = (role: RoleLine, chats: RoleChat[], now: number): RoleRow => {
+  const members = (role.members || []).filter(m => m && typeof m.member === 'string' && ROLE_ID.test(m.member)) as RoleMemberChat[]
+  const holderId = role.holder && !role.holder.legacy ? role.holder.member : null
+  const held = holderId ? members.find(m => m.member === holderId) : undefined
+  const holder = chats.find(c => c.chat.holder)
+  const current = members.filter(m => !m.leftAt)
+  const rank = holder ? holder.rank : held ? stateRank(held.state)
+    : Math.min(stateRank(null), ...chats.map(c => c.rank), ...current.map(m => stateRank(m.state)))
+  const rows = new Set(chats.map(c => c.chat.row)), joined = new Set(chats.map(c => c.chat.member).filter(Boolean))
+  return { role, title: roleTitle(role, holder, held, current.length, now), chats, rank,
+    members: members.filter(m => !joined.has(m.member) && !(typeof m.row === 'string' && rows.has(m.row))) }
+}
+
+const roleBoard = (board: Board, query = ''): RoleBoard | null => {
+  const roles = rolesOf(board)
+  const chats = chatsOf(board)
+  if (!roles || !roles.length || !chats) return null
+  const named = new Set(roles.map(r => r.role))
+  const codexOf = new Map<string, string>()
+  for (const role of roles) for (const m of (role.members || []) as RoleMemberChat[])
+    if (m && m.harness === 'codex' && typeof m.row === 'string') codexOf.set(m.row, m.member)
+  const outside: Record<string, AgBoardRow[]> = { antigravity: outsideKept(board.antigravity, query),
+    pi: outsideKept(board.piSessions, query), codex: outsideKept(board.codexSessions, query) }
+  const co = coordinatorEntry(board, query) && board.coordinator ? board.coordinator : null
+  const join = (chat: BoardChat): RoleChat | null => {
+    if (chat.tool === 'claude') {
+      const session = board.sessions.find(s => s.id === chat.row)
+      return session ? { chat, kind: 'session', session, name: nameOf(session), rank: groupRank(kindOf(session)) } : null
+    }
+    const id = chat.tool === 'codex' ? chat.member ?? codexOf.get(chat.row) ?? chat.row : chat.row
+    const row = (outside[chat.tool] || []).find(r => r.id === id)
+    if (!row) return null
+    // FR1: busy and open from the read model (chats[]), never the tool's own row alone: a gone chat is never busy
+    const shown = { ...row, busy: chat.open && chat.busy, seenAt: row.seenAt ?? chat.seenAt ?? null }
+    return { chat, kind: chat.tool as RoleChat['kind'], outside: shown, name: row.name,
+      rank: !chat.open ? GROUPS.length : chat.busy ? 0 : outsideRank(shown) }
+  }
+  // FR2: a chat's role from roles[] (a role write refreshes them alone): the member it is (`member`, or a member's
+  // `row`), the role whose seat it holds first, else its first role.
+  const placeOf = (chat: BoardChat): { role: string; holder: boolean; member: string } | null => {
+    let found: { role: string; holder: boolean; member: string } | null = null
+    for (const role of roles) for (const m of (role.members || []) as RoleMemberChat[]) {
+      if (!m || m.leftAt || !((chat.member && m.member === chat.member) || (typeof m.row === 'string' && m.row === chat.row))) continue
+      const holder = Boolean(role.holder && !role.holder.legacy && role.holder.member === m.member)
+      if (!found || (holder && !found.holder)) found = { role: role.role, holder, member: m.member }
+    }
+    return found
+  }
+  const drawn = new Map<string, RoleChat[]>()
+  for (const chat of chats) {
+    const place = placeOf(chat)
+    if (!place || (co && chat.row === co.id)) continue
+    const found = join({ ...chat, ...place })
+    if (found) drawn.set(place.role, [...(drawn.get(place.role) || []), found])
+  }
+  if (co && named.has(COORDINATOR_ROLE)) // the coordinator's row heads its role, running or not
+    drawn.set(COORDINATOR_ROLE, [{ chat: { row: co.id, tool: 'claude', role: COORDINATOR_ROLE, holder: true, open: co.running,
+      busy: coordinatorBusy(co), member: chats.find(c => c.row === co.id)?.member ?? null }, kind: 'coordinator',
+      name: co.name || 'coordinator', rank: 0 },
+    ...(drawn.get(COORDINATOR_ROLE) || []).map(c => ({ ...c, chat: { ...c.chat, holder: false } }))])
+  const now = Date.now()
+  const rows = roles.map(role => roleRowOf(role, [...(drawn.get(role.role) || [])]
+    .sort((a, b) => Number(b.chat.holder) - Number(a.chat.holder)), now))
+  const placed = [...drawn.values()].flat()
+  const taken = (kind: RoleChat['kind']): Set<string> =>
+    new Set(placed.filter(c => c.kind === kind).map(c => (c.kind === 'session' ? c.session?.id : c.outside?.id) || ''))
+  const members = new Set(roles.flatMap(role => (role.members || []).map(m => m && m.member)))
+  const codexLeft = (board.codexSessions || []).filter(r => !members.has(r.id))
+  const codexLoose = chats.filter(c => c.tool === 'codex' && !placeOf(c)
+    && !codexLeft.some(r => r.id === (c.member ?? codexOf.get(c.row) ?? c.row))).map(codexChatRow)
+  const sessions = taken('session'), ag = taken('antigravity'), pi = taken('pi')
+  return {
+    coordinator: rows.find(r => r.role.role === COORDINATOR_ROLE) || null,
+    roles: rows.filter(r => r.role.role !== COORDINATOR_ROLE).map((r, at) => ({ r, at }))
+      .sort((a, b) => a.r.rank - b.r.rank || a.at - b.at).map(x => x.r),
+    noRole: { ...board, coordinator: named.has(COORDINATOR_ROLE) ? null : board.coordinator,
+      sessions: board.sessions.filter(s => !sessions.has(s.id)),
+      antigravity: board.antigravity?.filter(r => !ag.has(r.id)),
+      piSessions: board.piSessions?.filter(r => !pi.has(r.id)),
+      codexSessions: [...codexLeft, ...codexLoose] },
+  }
+}
+
+// FR6: the `under <name>` mark for a session whose parent is drawn elsewhere (another role row, No role, closed);
+// null when its parent is in `near` (it nests there), missing (the coordinator) or itself.
+const parentName = (s: BoardSession, board: Board, near: Set<string>): string | null => {
+  if (!s.parent || s.parent === s.id || near.has(s.parent)) return null
+  const parent = [...board.sessions, ...(board.notRunning || [])].find(p => p.id === s.parent)
+  return parent ? nameOf(parent as BoardSession) : null
+}
+
+// A member drawn as a line: `<label> (<harness label>): <chat mode>, <state>`, `, left` once it left.
+const roleMemberLine = (member: RoleMemberChat): string => `${roleMemberText(member)}${member.state ? `, ${member.state}` : ''}`
+
+const roleChatItem = (c: RoleChat, board: Board, changed: Set<string>, showSpace: boolean, query: string): HTMLElement | null =>
+  c.kind === 'session' ? sessionRow(c.session as BoardSession, board, changed, showSpace, 0,
+    parentName(c.session as BoardSession, board, new Set()))
+    : c.kind === 'coordinator' ? coordinatorItem(board, query)
+      : outsideItem(c.kind, c.kind === 'pi' ? piEntry(c.outside as PiBoardRow) : outsideEntry(c.outside as AgBoardRow))
+
+const roleGroup = (r: RoleRow, board: Board, changed: Set<string>, showSpace: boolean, query: string): HTMLElement =>
+  h(`div.group.role${r.role.role === COORDINATOR_ROLE ? '.honorary' : ''}`, {},
+    h('h3.group-title', {}, r.title),
+    r.chats.length ? h('ul.group-rows', {}, r.chats.map(c => roleChatItem(c, board, changed, showSpace, query))) : null,
+    r.members.length ? h('ul.relayed.muted', {}, r.members.map(m => h('li', {}, roleMemberLine(m)))) : null)

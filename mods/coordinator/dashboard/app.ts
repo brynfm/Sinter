@@ -18,7 +18,7 @@ if (typeof module === 'object' && module.exports)
     jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
     projectTasks, projectsOf, keepFocus, keepVisibleFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens, renderPiSpend, piCapRefused, renderSinterUpdate, PI_CAP_USD_MOST,
     troubleLines, goneSummary, goneMark, goneRow, sessionRow, reopenTitle, nestRows, nestedClass, groupNested, spaceRows, otherParent, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle,
-    renderRoles, roleLineText, roleMemberText }
+    renderRoles, roleLineText, roleMemberText, roleBoard, roleMemberLine }
 
 // The page itself, drawn only with a DOM: a test load has none and stops at the exports above.
 const start = (): void => {

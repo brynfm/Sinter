@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import sessions_base  # PID_NAMESPACE_NESTED read at call time (the test seam)
 import sessions_caller_proof as caller_proof  # PROVE read at call time (the test seam)
 import sessions_process_chain  # markers_here read at call time
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
@@ -636,14 +637,16 @@ def _terminal_only(env: Mapping[str, str], processes: Callable[[], list[Process]
     coordinator mod's sessions tool), present-but-empty too (a stripped value is still a session's shell); Pi's env
     marks (`pi_env_marked`); (F2) a Claude Code, Pi or Codex process above this one (`harness_markers`): a child can
     drop the variables, not its parents; an Antigravity caller by `antigravity_decision` on the same rows (refused
-    with OUTSIDE_VERBS, first). List unreadable (a sandbox, no `ps`) -> the variables alone. Limit: a process whose
+    with OUTSIDE_VERBS, first). Linux Bash sandbox (j729 review I1): refused, its process list cut at the sandbox's
+    pid 1. List unreadable (a sandbox, no `ps`) -> the variables alone. Limit: a process whose
     parent has exited is cut off from the tree. The lister runs by fixed path with its own PATH: a caller's PATH or
     PSModulePath cannot blind it."""
     rows = (processes or _process_rows)()
     markers: set[str] = set() if rows is None else harness_markers(os.getpid() if pid is None else pid, rows)
     if antigravity_decision(env, markers):
         raise Refusal(OUTSIDE_VERBS)
-    if 'CLAUDE_CODE_SESSION_ID' in env or pi_env_marked(env) or markers & {'claude', 'pi', 'codex'}:
+    if ('CLAUDE_CODE_SESSION_ID' in env or pi_env_marked(env) or markers & {'claude', 'pi', 'codex'}
+            or sessions_base.PID_NAMESPACE_NESTED()):
         raise Refusal(TERMINAL_ONLY)
 
 

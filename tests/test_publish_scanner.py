@@ -23,7 +23,7 @@ SCANNER_MODULES = ('skills/sessions/skill/privacy_scan.py', 'skills/sessions/ski
 HOOK_MODULES = ('skills/sessions/skill/privacy_hooks.py', 'skills/sessions/skill/privacy_hooks_install.py',
                 'skills/sessions/skill/privacy_commits.py', 'skills/sessions/skill/privacy_config.py',
                 'skills/sessions/skill/role_fence.py', 'skills/sessions/skill/role_identity.py',
-                'skills/sessions/skill/role_console.py')
+                'skills/sessions/skill/role_console.py', 'skills/sessions/skill/pid_namespace.py')
 
 
 @pytest.fixture(autouse=True)

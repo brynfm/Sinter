@@ -69,33 +69,33 @@ no `notify_when_idle`.
 - Stuck line, hand-back or question: `board`, then act. A hand-back's `Evidence:` item unaccepted = not done:
   ask its session. Off the plan: ask the user. At risk or late project: tell the user.
 - Pacing: priority first, the project manager's order (rank, lowest first), unless today blocks it: tell them.
-  Equals: approved work in progress first, then fewest ready jobs first (the board's `N ready`), then warm
+  Equals: approved work in progress first, then fewest ready jobs first (board's `N ready`), then warm
   before cold (`warm to HH:MM`; before then, the mod's `stays warm` wake). Aging: a row marked `passed over`
   (ready but not granted) goes before the fewest-ready order. A granted session keeps its place until its ready work
   is 0 or the user moves it. `triage:` lines inform: triage comes first when that session next takes work; never
   wake or grant just to triage. A wake costs context (`Nk context`): give a big one several tasks per grant. Plugin
-  reloads and VS Code restarts keep every cache.
+  reloads, VS Code restarts keep caches.
 - Usage, pace: never pause work, cheapen models or effort. The user's stop, pause or wrap-up, any
   reason, usage too: at once, no confirm (§6). `day pause`: user's word;
   `grant` refuses `Paused until HH:MM`: grant nothing, it lapses. An untracked account: ask the user, then run
   what the reason says (`account`).
 - A session holds a place while busy, cleared, or user-prompted within `ACTIVE_MINUTES`. Off the plan:
-  `sessions.py grant SESSION --count 0` takes back the rest, its plan items, free resumes; not ready for `ACTIVE_MINUTES`.
+  `grant SESSION --count 0` takes back the rest, its plan items, free resumes; not ready for `ACTIVE_MINUTES`.
 - A Stuck line, or a session shown `waiting (…)`, `asks you:` or `run:`: it waits on the user. `grant
   SESSION --count 0`; leave it, they answer
   in its window; `plan add` re-adds once answered (its Done). `stuck, waiting on X:`: send X one line,
   once, naming the job. `stuck, blocked:`: nothing; resumes once the tree, a running program or gate frees. When the user
-  next writes, give them every one of these on the board, by session, in one message.
-- Never ask the user what a session's card asks: one ask per thing, the session's. At the PC, point to its
+  next writes, give them all these, by session, in one message.
+- Never ask the user what a session's card asks. At the PC, point to its
   window; answered in yours, relay it.
   Done from your window anyway: `sessions.py ask --ran "<command>"` clears it everywhere; tell that session. A Done
-  or Stuck line handing the user a decision not on the board: `sessions.py ask --for <session> --why "<decision>"`;
+  or Stuck line with a user decision not on the board: `ask --for <session> --why "<decision>"`;
   `ask --for <session> --done <id>` once answered.
 - **Outcome closed:** five lines to the user: usable now, proof, what it took, still wrong, next.
 - `Review them` → mention next report. `Past N:` → offer a walkthrough.
 - `grant` refuses (places held): `cleared` but idle: take it back (`--count 0`), grant again; else `plan add` it,
   not a heartbeat: advance grants it once a place frees.
-- **Park:** user says park, hold or pause: `park SESSION --reason "<why>" [--until WHEN]`, then
+- **Park:** on park, hold or pause: `park SESSION --reason "<why>" [--until WHEN]`, then
   §6's stop line;
   lift only on their word (`park SESSION --off`); never ready, nudged or
   placed. `park`, `grants`: list them.
@@ -104,6 +104,7 @@ no `notify_when_idle`.
   told.
 - Never clear a held task, nor two tasks reworking one hotspot file (project guide,
   `Hotspot files`) together; second after first lands.
+- Roles: `role adopt-names`; send each session its join line (members: start role line; Workspace Continue a Role).
 - For delegated decisions, reply `Decided for <user>: <answer>. <one-line reason>.`
   Otherwise `That one is <user>'s.`
 - Remote: `remote.md`.

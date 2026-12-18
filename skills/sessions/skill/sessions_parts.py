@@ -49,6 +49,7 @@ import sessions_seen
 import sessions_merge_proof
 import sessions_merge_suggest
 import sessions_board_outside
+import sessions_chat_view
 import sessions_progress
 import sessions_board_jobs
 import sessions_board_activity
@@ -132,8 +133,8 @@ PARTS = (outside_hook_process, sessions_base, sessions_transcript, sessions_proc
          sessions_outside, sessions_ag, sessions_ask_record, sessions_handover, sessions_ask, sessions_digest,
          sessions_work, sessions_adopt, sessions_stale, sessions_busy, sessions_busy_top, sessions_closed,
          sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
-         sessions_merge_proof, sessions_merge_suggest, sessions_board_outside, sessions_progress, sessions_board_jobs,
-         sessions_board_activity, sessions_board_views, sessions_board_text, sessions_board, sessions_here,
+         sessions_merge_proof, sessions_merge_suggest, sessions_board_outside, sessions_chat_view, sessions_progress,
+         sessions_board_jobs, sessions_board_activity, sessions_board_views, sessions_board_text, sessions_board, sessions_here,
          sessions_tick, sessions_reach, sessions_publish, sessions_decline, sessions_ready, sessions_roadmap,
          sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_check, sessions_worktrees,
          sessions_rename, sessions_rename_names, sessions_speed, sessions_calls, sessions_export, sessions_lanes,

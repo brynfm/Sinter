@@ -42,6 +42,13 @@ them. The path matters because the install records it and the mods are read from
 setting you edited since that install is kept: rollback refuses and names it. `--discard <id>` rolls that one back
 too, and your edit stays in the backup.
 
+An install can upgrade a project's session store to a newer layout, which older code refuses to open. The rollback plan
+lists each such store with the backup it would go back to. `sinter.py rollback --apply --restore-stores` rolls back the
+files and then those stores. Each store is copied aside first, and the writes made since its backup stay only in that
+copy. Stop started runners and Pi sessions first. After a rollback of the files alone, `sinter.py restore-stores`
+shows the same list and `sinter.py restore-stores --apply` restores them. A store with no upgrade record on this
+machine may have been upgraded on another one, so it is restored only with `--include-elsewhere`.
+
 An install made under Sinter's earlier name updates as [INSTALL.md](INSTALL.md#a-machine-with-an-older-install), "A machine with an older install", describes.
 
 ## Updates are proven on one machine first

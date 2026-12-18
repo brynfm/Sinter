@@ -213,7 +213,8 @@ The same install step by step, for a machine with no session to run it or an AI 
 - `sinter.py status`: how this machine differs from Sinter. A session start says so in one line when it does.
 - `sinter.py adopt <id>`: keep this machine's edit (copies it into Sinter). `sinter.py keep-local <path>`: this machine's
   only.
-- `sinter.py rollback` shows how it would undo the last install, and `sinter.py rollback --apply` undoes it.
+- `sinter.py rollback` shows how it would undo the last install, and `sinter.py rollback --apply` undoes it. Add
+  `--restore-stores` to also put back a project's session store that is too new for the older code.
 
 ## Pi and local models
 

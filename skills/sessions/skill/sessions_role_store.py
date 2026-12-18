@@ -32,6 +32,7 @@ ROLE_DDL: tuple[str, ...] = (
         detail TEXT NOT NULL)""",
 )
 _MEMBER = 'role, member_id, session_row, harness, pid, proc_start, label, joined_at, joined_how, left_at'
+_MEMBER_READ = f'{_MEMBER}, chat_member'  # schema 25's column last: Member's default keeps older constructors
 
 
 class SeatChanged(Exception):
@@ -50,6 +51,7 @@ class Member:
     joined_at: str
     joined_how: str
     left_at: str | None
+    chat_member: str | None = None  # schema 25 (j614 S6 P8): a Codex member's chat_members.member_id; None = unknown
 
 
 @dataclass(frozen=True)
@@ -80,11 +82,29 @@ def create_tables(conn: sqlite3.Connection) -> None:
         conn.execute(statement)
 
 
+def add_chat_member(conn: sqlite3.Connection) -> None:
+    """Schema 25 (j614 S6 P8): role_members gains nullable chat_member; existing rows NULL. Skipped when there (a
+    create() store and its 24 -> 25 step alike)."""
+    if 'chat_member' not in {found[1] for found in conn.execute('PRAGMA table_info(role_members)')}:
+        conn.execute('ALTER TABLE role_members ADD COLUMN chat_member TEXT')
+
+
 # -- members ---------------------------------------------------------------------------------------------------------
+
+def _member_read(conn: sqlite3.Connection) -> str:
+    """The member columns to select: chat_member, or NULL in its place on a store before schema 25 (a foreign read
+    never upgrades, review T2R7). Seen once, kept on the connection."""
+    kept = getattr(conn, '__dict__', {})
+    if not kept.get('role_chat_member'):
+        if 'chat_member' not in {found[1] for found in conn.execute('PRAGMA table_info(role_members)')}:
+            return f'{_MEMBER}, NULL'
+        kept['role_chat_member'] = True
+    return _MEMBER_READ
+
 
 def member(conn: Connection, role: str, member_id: str) -> Member | None:
     with classified(conn.path):
-        found = conn.execute(f'SELECT {_MEMBER} FROM role_members WHERE role = ? AND member_id = ?',
+        found = conn.execute(f'SELECT {_member_read(conn)} FROM role_members WHERE role = ? AND member_id = ?',
                              (role, member_id)).fetchone()
     return Member(*found) if found is not None else None
 
@@ -93,18 +113,20 @@ def members(conn: Connection, role: str) -> list[Member]:
     """Every member row of `role`, left ones included (left_at set), by join time."""
     with classified(conn.path):
         return [Member(*found) for found in conn.execute(
-            f'SELECT {_MEMBER} FROM role_members WHERE role = ? ORDER BY joined_at, member_id', (role,))]
+            f'SELECT {_member_read(conn)} FROM role_members WHERE role = ? ORDER BY joined_at, member_id', (role,))]
 
 
 def add_member(conn: Connection, row: Member) -> None:
     """A member joins. One already there (left or not) is re-activated in its own row: left_at NULL, its process
-    and label refreshed; joined_at and joined_how keep the first join (the log keeps each)."""
+    and label refreshed; joined_at and joined_how keep the first join (the log keeps each). chat_member written
+    only when the row names one: a rejoin without it keeps the link."""
     with classified(conn.path):
-        conn.execute(f'INSERT INTO role_members ({_MEMBER}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL) '
+        conn.execute(f'INSERT INTO role_members ({_MEMBER_READ}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?) '
                      'ON CONFLICT (role, member_id) DO UPDATE SET left_at = NULL, pid = excluded.pid, '
-                     'proc_start = excluded.proc_start, label = excluded.label',
+                     'proc_start = excluded.proc_start, label = excluded.label, '
+                     'chat_member = COALESCE(excluded.chat_member, chat_member)',
                      (row.role, row.member_id, row.session_row, row.harness, row.pid, row.proc_start, row.label,
-                      row.joined_at, row.joined_how))
+                      row.joined_at, row.joined_how, row.chat_member))
 
 
 def set_left(conn: Connection, role: str, member_id: str, at: str) -> None:

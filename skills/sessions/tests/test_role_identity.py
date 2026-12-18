@@ -812,6 +812,30 @@ def test_owner_at_console_true_with_clean_walk_and_typed_code():
     assert len(console.asked) == 1 and console.asked[0][1] == identity.ROLE_CONFIRM_SECONDS
 
 
+def test_owner_at_console_is_never_proven_in_a_bash_sandbox(monkeypatch):
+    # j729: the sandbox's walk ends at its own pid 1 (bubblewrap's /proc): a clean walk there proves no user
+    console = FakeConsole(lambda code: code)
+    monkeypatch.setattr(identity, 'BASH_SANDBOX', lambda: True)
+    assert identity.owner_at_console({'PATH': '/usr/bin'}, chain(*CLEAN_WALK), console, ACTION) is False
+    assert not console.asked
+
+
+def test_role_identitys_kernel_readers_feed_the_one_sandbox_rule(tmp_path, monkeypatch):
+    # review M1: BASH_SANDBOX is pinned in every test; its readers must read what sessions_base's read
+    import pid_namespace
+    _proc_files(tmp_path, {1: (0, 'bwrap', 300)}, ns_pids=(10,))
+    (tmp_path / '1' / 'comm').write_text('bwrap\n', encoding='utf-8')
+    (tmp_path / '1' / 'cmdline').write_bytes(b'/proc/self/fd/3\0/bin/bash\0-c\0true\0')
+    monkeypatch.setattr(identity, 'PROC_ROOT', tmp_path)
+    assert identity._pid_one_comm() == 'bwrap'
+    assert identity._pid_one_argv() == ['/proc/self/fd/3', '/bin/bash', '-c', 'true']
+    sandbox_namespace = (lambda path: 'pid:[4026532494]')
+    assert pid_namespace.live_nested('linux', identity._ns_levels, sandbox_namespace, identity._pid_one_comm,
+                                     identity._pid_one_argv, lambda: False) is True
+    assert pid_namespace.live_nested('linux', identity._ns_levels, lambda path: pid_namespace.INITIAL_PID_NAMESPACE,
+                                     identity._pid_one_comm, identity._pid_one_argv, lambda: False) is False
+
+
 @pytest.mark.parametrize('case, asks', [
     ('harness in walk', False), ('walk unreadable', False), ('session id empty', False), ('pi session id', False),
     ('pi mark', False), ('pi coding agent', False), ('ai agent pi', False), ('antigravity key', False),

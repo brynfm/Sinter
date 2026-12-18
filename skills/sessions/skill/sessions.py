@@ -21,7 +21,7 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py setup --refresh [--style workspace|per-project] [--dry-run]
     sessions.py setup --coordinator | --no-coordinator [--dry-run]   a set-up project: add or remove the section
     sessions.py setup --state-dir PATH [--user NAME] [--dry-run]   from your own terminal: Linux Bash sandbox
-    sessions.py register --note TEXT [--coordinator] [--role coordinator|pm|tests|security|backup]
+    sessions.py register --note TEXT [--coordinator] [--role coordinator|pm|tests|security|backup] [--join ROLE]
     sessions.py ready [--json]                        is the setup in place: coordinator, core roles, board page
     sessions.py decline [--undo] ROLE                 record a declined session role in the agreement (ready counts it)
     sessions.py backlog                               this session's open requests, in full
@@ -67,7 +67,7 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py account [list]                        the Claude accounts the board tracks
     sessions.py account track|set|moved|not-now|never|reset|retire WHICH [--plan P] [--size N] [--name TEXT] [--into WHICH]
     sessions.py check                                 does it work on this machine?
-    sessions.py role show|join|claim|release|leave|check|hook [ROLE|POWER]   project roles: holder, members (j508)
+    sessions.py role show|join|claim|release|leave|check|hook|adopt-names [ROLE|POWER]   project roles (j508)
     sessions.py msg join --label L|admit CODE|revoke MEMBER|leave|trust [on|off]|members [--json]   chat members: Codex by code or trust (S2)
     sessions.py msg send --to WHO --text T|--text-file F|inbox [--peek] [--after mN]|read mN|sent [--all]   messages (S2)
     sessions.py worktrees [--clean] [NAME ...] [--brief] [--into BRANCH]   agent worktrees; --clean removes merged,
@@ -98,6 +98,7 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_command_words      a session as a printed command's word: bare name, else its id key (leaf module)
     sessions_files              project root, each session's own file, the database scope a command writes in
     sessions_store              the database, sessions.db
+    sessions_upgrade_log        a store upgrade: refused under code changed on disk, else logged for rollback (j727)
     sessions_opened_store       opened sessions' rows: parent, opening -> running, merge, forget, stale (j404)
     sessions_coordinator_store  the coordinator's record: data, queue as queued jobs, triage stamps (j478; re-exported by store)
     sessions_external_store     outside work's rows: names, outside jobs, outbox replies (j478; re-exported by store)
@@ -181,6 +182,7 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_merge_proof        merge's proof: counts add up, no orphans; the board's orphan count (j219)
     sessions_merge_suggest      merge --suggest: candidates, pairs trading handovers and idle sessions; reads only (j235)
     sessions_board_outside      the board's Pi sessions block, piSessions[] and codexSessions[] items
+    sessions_chat_view          one read model of every chat's state: board chats[], here chat (j614 S6)
     sessions_progress           plan progress from project ledgers for the board and roadmap (j775)
     sessions_board_jobs         jobs and projects on the text and JSON boards
     sessions_board_activity     session activity, stuck work and close eligibility
@@ -472,7 +474,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
                          args.state_dir, args.style, args.own_board, staged=args.staged_roles,
                          resume_staged=args.resume_staged)
     if args.command == 'register':
-        return run_register(root, env, now, args.note, args.coordinator, role=args.role)
+        return run_register(root, env, now, args.note, args.coordinator, role=args.role, join=args.join)
     if args.command == 'ready':
         return run_ready(root, env, args.json)
     if args.command == 'decline':

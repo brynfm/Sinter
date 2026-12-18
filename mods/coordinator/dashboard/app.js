@@ -2224,16 +2224,22 @@ const coordinatorEntry = (board                          , query = '')          
       : coordinatorBusy(co) ? { text: 'busy', tone: 'on' } : { text: co.state === 'busy' ? 'idle' : co.state || 'idle', tone: '' }
   return { id: co.id, name, state }
 }
-const coordinatorRow = (board       , query        )                     => {
+// The coordinator's own row, alone (its group's or its role's).
+const coordinatorItem = (board       , query        )                     => {
   const co = coordinatorEntry(board, query)
   if (!co) return null
+  return h('li.row.coordinator', { id: `row-${co.id}` },
+    h('div.row-top.wraps', {}, sessionLink(co.id, co.name),
+      h(`span.state${co.state.tone ? `.${co.state.tone}` : ''}`, {}, co.state.text),
+      ...queueInfo(board.coordinator).map(text => h('span.counts', {}, text)),
+      fableMarkSpan(board.coordinator && board.coordinator.fableMark), termControl(board, co.id)))
+}
+const coordinatorRow = (board       , query        )                     => {
+  const item = coordinatorItem(board, query)
+  if (!item) return null
   return h('div.group.honorary', {},
     h('h3.group-title', { title: "Never counted toward the day's sessions at once" }, 'Coordinator'),
-    h('ul.group-rows', {}, h('li.row.coordinator', { id: `row-${co.id}` },
-      h('div.row-top.wraps', {}, sessionLink(co.id, co.name),
-        h(`span.state${co.state.tone ? `.${co.state.tone}` : ''}`, {}, co.state.text),
-        ...queueInfo(board.coordinator).map(text => h('span.counts', {}, text)),
-        fableMarkSpan(board.coordinator && board.coordinator.fableMark), termControl(board, co.id)))))
+    h('ul.group-rows', {}, item))
 }
 
 // ---- Antigravity chats, Pi sessions, Codex members (board --json `antigravity[]`, `piSessions[]`, `codexSessions[]`):
@@ -2270,21 +2276,25 @@ const agEntries = (board                          , query        )            =>
 // the state keeps none) and the no-extension mark (Pi spec D5), as the text board shows them.
 
 const NO_EXTENSION_TEXT = '(no extension: restart Pi)'
+const piEntry = (r            )          => ({ ...outsideEntry(r), model: r.model || '',
+  cost: Number.isFinite(r.costToday) ? `${(r.costToday          ).toFixed(2)} USD today` : '', noExtension: Boolean(r.noExtension) })
 const piEntries = (board                          , query        )            =>
-  outsideKept(board && board.piSessions, query).map(r => ({ ...outsideEntry(r), model: r.model || '',
-    cost: Number.isFinite(r.costToday) ? `${(r.costToday          ).toFixed(2)} USD today` : '', noExtension: Boolean(r.noExtension) }))
+  outsideKept(board && board.piSessions, query).map(piEntry)
 
-// A group of outside rows: names are plain text, no open, term or other control.
-const outsideGroup = (title        , kind        , rows                                                                        )                     => {
+// One outside row: its name is plain text, no open, term or other control.
+
+const outsideItem = (kind        , r              )              => h(`li.row.${kind}`, {},
+  h('div.row-top.wraps', {}, h('span.name', {}, r.name), h(`span.state${r.state.tone ? `.${r.state.tone}` : ''}`, { title: r.title }, r.state.text),
+    r.noExtension ? h('span.state.warn', {}, NO_EXTENSION_TEXT) : null,
+    r.open ? h('span.dim', {}, `${r.open} open`) : null, r.place ? h('span.dim', {}, r.place) : null,
+    r.model ? h('span.dim', {}, `model ${r.model}`) : null, r.cost ? h('span.dim', {}, r.cost) : null),
+  h('div.muted', {}, r.status))
+// A group of outside rows.
+const outsideGroup = (title        , kind        , rows                )                     => {
   if (!rows.length) return null
   return h('div.group', {},
     h('h3.group-title', {}, `${title} `, h('span.count', {}, String(rows.length))),
-    h('ul.group-rows', {}, rows.map(r => h(`li.row.${kind}`, {},
-      h('div.row-top.wraps', {}, h('span.name', {}, r.name), h(`span.state${r.state.tone ? `.${r.state.tone}` : ''}`, { title: r.title }, r.state.text),
-        r.noExtension ? h('span.state.warn', {}, NO_EXTENSION_TEXT) : null,
-        r.open ? h('span.dim', {}, `${r.open} open`) : null, r.place ? h('span.dim', {}, r.place) : null,
-        r.model ? h('span.dim', {}, `model ${r.model}`) : null, r.cost ? h('span.dim', {}, r.cost) : null),
-      h('div.muted', {}, r.status)))))
+    h('ul.group-rows', {}, rows.map(r => outsideItem(kind, r))))
 }
 // The Antigravity group; null when the board has none.
 const agBlock = (board                          , query        )                     => outsideGroup('Antigravity', 'antigravity', agEntries(board, query))
@@ -2493,6 +2503,7 @@ let activityFilter                 = 'all'
 const byActivity = (board       , pick                )        => {
   if (pick === 'all') return board
   const co = board.coordinator
+  const chats = (board                                   ).chats // Codex chats in no role have no codexSessions row
   const outside = (row            )          => Number.isFinite(ms(row.seenAt)) &&
     !Number.isFinite(row.quietSeconds) && Boolean(row.busy) === (pick === 'busy')
   return { ...board,
@@ -2501,6 +2512,8 @@ const byActivity = (board       , pick                )        => {
     antigravity: board.antigravity?.filter(outside),
     piSessions: board.piSessions?.filter(outside),
     codexSessions: board.codexSessions?.filter(outside),
+    ...(chats ? { chats: chats.filter(c => c.tool !== 'codex' || (c.open && Number.isFinite(ms(c.seenAt ?? null)) // FR4
+      && Boolean(c.busy) === (pick === 'busy'))) } : {}),
     notRunning: [] }
 }
 
@@ -2676,11 +2689,40 @@ const viewSwitch = (view        )              => h('div.view-switch', {}, 'Grou
       renderSide(data && data.board)
     } }, choice)))
 
-const renderSessions = (whole                          , changed             )       =>
+// The Sessions list, and the Roles block above it only while the list is not drawn by role (j614 S6 T3).
+let roleRowsDrawn = false
+const renderSessions = (whole                          , changed             )       => {
   keepFocus(document, () => byId('groups'), () => drawSessions(whole, changed))
+  const rolesBox = document.getElementById('roles') // absent in a page from before j529
+  if (rolesBox) renderRoles(rolesBox, roleRowsDrawn ? null : whole || null)
+}
+
+// Today's kind groups (Working, Granted, ...) over a board's sessions.
+const kindGroups = (board       , changed             , showSpace         , whole        )                => {
+  const list = sorted(board)
+  const listed = new Set(list.map(s => s.id))
+  const under = (s              )                => otherParent(s, board) ?? (whole ? parentName(s, whole, listed) : null)
+  const out                = []
+  for (const group of GROUPS) {
+    const members = groupNested(list, group.kind)
+    if (!members.length) continue
+    out.push(h('div.group', {},
+      h('h3.group-title', {}, group.title, ' ', h('span.count', {}, String(members.length))),
+      h('ul.group-rows', {}, members.map(r => sessionRow(r.item, board, changed, showSpace, r.depth, r.depth ? null : under(r.item))))))
+  }
+  return out
+}
+
+// No role (T3): the chats in no role, by tool: Claude's in today's kind groups, then Antigravity, Pi, Codex.
+const noRoleBlock = (rest       , changed             , showSpace         , query        , whole       )                => {
+  const parts = [...kindGroups(rest, changed, showSpace, whole), agBlock(rest, query), piBlock(rest, query), codexBlock(rest, query)]
+    .filter((part)                      => Boolean(part))
+  return parts.length ? [h('h3.group-title.no-role', {}, 'No role'), ...parts] : []
+}
 
 const drawSessions = (whole                          , changed             )       => {
   const groups = byId('groups')
+  roleRowsDrawn = false
   if (!whole) return fill(groups)
   openRows = readOpenRows()
   const matches = filterBoard(whole, filterText)
@@ -2701,15 +2743,17 @@ const drawSessions = (whole                          , changed             )    
   const empty = co || ag || pi || codex ? null : h('p.nothing', {}, none)
   if (view === 'space' && bySpace)
     return fill(groups, switcher, co, bySpace.length ? bySpace.map(g => spaceGroup(g, board, changed)) : empty, ag, pi, codex, quiet)
-  const list = sorted(board)
-  const out                = []
-  for (const group of GROUPS) {
-    const members = groupNested(list, group.kind)
-    if (!members.length) continue
-    out.push(h('div.group', {},
-      h('h3.group-title', {}, group.title, ' ', h('span.count', {}, String(members.length))),
-      h('ul.group-rows', {}, members.map(r => sessionRow(r.item, board, changed, Boolean(bySpace), r.depth, r.depth ? null : otherParent(r.item, board))))))
+  const byRole = roleBoard(board, filterText)
+  if (byRole) { // T3: the coordinator, the roles by state group, then No role; a narrowed list drops roles it emptied
+    roleRowsDrawn = true
+    const narrowed = activityFilter !== 'all' || Boolean(filterText.trim())
+    const rows = [byRole.coordinator, ...byRole.roles].filter((r)               => r !== null && (!narrowed || r.chats.length > 0))
+    const lead = byRole.coordinator ? null : co
+    const rest = noRoleBlock(byRole.noRole, changed, Boolean(bySpace), filterText, board)
+    return fill(groups, switcher, lead, rows.map(r => roleGroup(r, board, changed, Boolean(bySpace), filterText)),
+      lead || rows.length || rest.length ? rest : h('p.nothing', {}, none), quiet)
   }
+  const out = kindGroups(board, changed, Boolean(bySpace))
   fill(groups, switcher, co, out.length ? out : empty, ag, pi, codex, quiet)
 }
 
@@ -2838,6 +2882,147 @@ const renderRoles = (container             , board              )       => {
       .map(member => h('li', {}, roleMemberText(member))))))))
   container.hidden = false
 }
+
+// ---- Role rows (j614 S6 T3, n63): the Sessions list by role ------------------------------------------------------
+// The coordinator's role first; then one row per role by its holder's state group (GROUPS order), a vacant role by
+// its best member's; each with its chats' own rows (joined from sessions[], antigravity[], piSessions[],
+// codexSessions[] by `chats[].row`; a Codex chat through its member's `row`) and its other members as lines; then
+// No role: the chats in none, by tool. Null for older data (no chats[] or no roles): the page draws as before.
+
+const COORDINATOR_ROLE = 'coordinator'
+// A member state's GROUPS place: busy -> Working, idle -> No tasks, quiet -> Unknown; closed, then none, after all.
+const stateRank = (state                           )         =>
+  state === 'busy' ? 0 : state === 'idle' ? 3 : state === 'quiet' ? 4 : state === 'closed' ? GROUPS.length : GROUPS.length + 1
+const outsideRank = (r            )         =>
+  !Number.isFinite(ms(r.seenAt)) || Number.isFinite(r.quietSeconds) ? 4 : r.busy ? 0 : 3
+const groupRank = (kind      )         => GROUPS.findIndex(group => group.kind === kind)
+
+const chatsOf = (board       )                     => {
+  const chats = (board                               ).chats
+  if (!Array.isArray(chats)) return null
+  return (chats                        ).filter((chat)                    =>
+    Boolean(chat) && typeof chat.row === 'string' && typeof chat.tool === 'string')
+}
+
+// A Codex chat in no role has no codexSessions[] row: drawn from its chat alone, named by its row.
+const codexChatRow = (chat           )                => ({ name: chat.row, id: chat.row, status: null,
+  seenAt: chat.seenAt ?? null, busy: chat.busy, quietSeconds: null, open: 0, place: null, holder: false })
+
+const roleTitle = (role          , holder                      , held                            ,
+  current        , now        )         => {
+  if (role.state === 'reserved' || (role.holder && role.holder.legacy)) return roleLineText(role, now)
+  if (!role.holder || role.state === 'vacant') return `${role.role}: vacant, ${current} member${current === 1 ? '' : 's'}`
+  const tool = role.holder.harnessLabel ? shown(role.holder.harnessLabel, role.holder.harness || '') : ''
+  const name = holder ? holder.name : shown(role.holder.label, role.holder.member || role.role)
+  const state = held?.state || (role.state === 'holder-gone' ? 'closed' : 'unknown')
+  return `${role.role}: ${[tool, name, state].filter(Boolean).join(', ')}${role.state === 'holder-gone' ? ', holder gone' : ''}`
+}
+
+const roleRowOf = (role          , chats            , now        )          => {
+  const members = (role.members || []).filter(m => m && typeof m.member === 'string' && ROLE_ID.test(m.member))
+  const holderId = role.holder && !role.holder.legacy ? role.holder.member : null
+  const held = holderId ? members.find(m => m.member === holderId) : undefined
+  const holder = chats.find(c => c.chat.holder)
+  const current = members.filter(m => !m.leftAt)
+  const rank = holder ? holder.rank : held ? stateRank(held.state)
+    : Math.min(stateRank(null), ...chats.map(c => c.rank), ...current.map(m => stateRank(m.state)))
+  const rows = new Set(chats.map(c => c.chat.row)), joined = new Set(chats.map(c => c.chat.member).filter(Boolean))
+  return { role, title: roleTitle(role, holder, held, current.length, now), chats, rank,
+    members: members.filter(m => !joined.has(m.member) && !(typeof m.row === 'string' && rows.has(m.row))) }
+}
+
+const roleBoard = (board       , query = '')                   => {
+  const roles = rolesOf(board)
+  const chats = chatsOf(board)
+  if (!roles || !roles.length || !chats) return null
+  const named = new Set(roles.map(r => r.role))
+  const codexOf = new Map                ()
+  for (const role of roles) for (const m of (role.members || [])                    )
+    if (m && m.harness === 'codex' && typeof m.row === 'string') codexOf.set(m.row, m.member)
+  const outside                               = { antigravity: outsideKept(board.antigravity, query),
+    pi: outsideKept(board.piSessions, query), codex: outsideKept(board.codexSessions, query) }
+  const co = coordinatorEntry(board, query) && board.coordinator ? board.coordinator : null
+  const join = (chat           )                  => {
+    if (chat.tool === 'claude') {
+      const session = board.sessions.find(s => s.id === chat.row)
+      return session ? { chat, kind: 'session', session, name: nameOf(session), rank: groupRank(kindOf(session)) } : null
+    }
+    const id = chat.tool === 'codex' ? chat.member ?? codexOf.get(chat.row) ?? chat.row : chat.row
+    const row = (outside[chat.tool] || []).find(r => r.id === id)
+    if (!row) return null
+    // FR1: busy and open from the read model (chats[]), never the tool's own row alone: a gone chat is never busy
+    const shown = { ...row, busy: chat.open && chat.busy, seenAt: row.seenAt ?? chat.seenAt ?? null }
+    return { chat, kind: chat.tool                    , outside: shown, name: row.name,
+      rank: !chat.open ? GROUPS.length : chat.busy ? 0 : outsideRank(shown) }
+  }
+  // FR2: a chat's role from roles[] (a role write refreshes them alone): the member it is (`member`, or a member's
+  // `row`), the role whose seat it holds first, else its first role.
+  const placeOf = (chat           )                                                           => {
+    let found                                                           = null
+    for (const role of roles) for (const m of (role.members || [])                    ) {
+      if (!m || m.leftAt || !((chat.member && m.member === chat.member) || (typeof m.row === 'string' && m.row === chat.row))) continue
+      const holder = Boolean(role.holder && !role.holder.legacy && role.holder.member === m.member)
+      if (!found || (holder && !found.holder)) found = { role: role.role, holder, member: m.member }
+    }
+    return found
+  }
+  const drawn = new Map                    ()
+  for (const chat of chats) {
+    const place = placeOf(chat)
+    if (!place || (co && chat.row === co.id)) continue
+    const found = join({ ...chat, ...place })
+    if (found) drawn.set(place.role, [...(drawn.get(place.role) || []), found])
+  }
+  if (co && named.has(COORDINATOR_ROLE)) // the coordinator's row heads its role, running or not
+    drawn.set(COORDINATOR_ROLE, [{ chat: { row: co.id, tool: 'claude', role: COORDINATOR_ROLE, holder: true, open: co.running,
+      busy: coordinatorBusy(co), member: chats.find(c => c.row === co.id)?.member ?? null }, kind: 'coordinator',
+      name: co.name || 'coordinator', rank: 0 },
+    ...(drawn.get(COORDINATOR_ROLE) || []).map(c => ({ ...c, chat: { ...c.chat, holder: false } }))])
+  const now = Date.now()
+  const rows = roles.map(role => roleRowOf(role, [...(drawn.get(role.role) || [])]
+    .sort((a, b) => Number(b.chat.holder) - Number(a.chat.holder)), now))
+  const placed = [...drawn.values()].flat()
+  const taken = (kind                  )              =>
+    new Set(placed.filter(c => c.kind === kind).map(c => (c.kind === 'session' ? c.session?.id : c.outside?.id) || ''))
+  const members = new Set(roles.flatMap(role => (role.members || []).map(m => m && m.member)))
+  const codexLeft = (board.codexSessions || []).filter(r => !members.has(r.id))
+  const codexLoose = chats.filter(c => c.tool === 'codex' && !placeOf(c)
+    && !codexLeft.some(r => r.id === (c.member ?? codexOf.get(c.row) ?? c.row))).map(codexChatRow)
+  const sessions = taken('session'), ag = taken('antigravity'), pi = taken('pi')
+  return {
+    coordinator: rows.find(r => r.role.role === COORDINATOR_ROLE) || null,
+    roles: rows.filter(r => r.role.role !== COORDINATOR_ROLE).map((r, at) => ({ r, at }))
+      .sort((a, b) => a.r.rank - b.r.rank || a.at - b.at).map(x => x.r),
+    noRole: { ...board, coordinator: named.has(COORDINATOR_ROLE) ? null : board.coordinator,
+      sessions: board.sessions.filter(s => !sessions.has(s.id)),
+      antigravity: board.antigravity?.filter(r => !ag.has(r.id)),
+      piSessions: board.piSessions?.filter(r => !pi.has(r.id)),
+      codexSessions: [...codexLeft, ...codexLoose] },
+  }
+}
+
+// FR6: the `under <name>` mark for a session whose parent is drawn elsewhere (another role row, No role, closed);
+// null when its parent is in `near` (it nests there), missing (the coordinator) or itself.
+const parentName = (s              , board       , near             )                => {
+  if (!s.parent || s.parent === s.id || near.has(s.parent)) return null
+  const parent = [...board.sessions, ...(board.notRunning || [])].find(p => p.id === s.parent)
+  return parent ? nameOf(parent                ) : null
+}
+
+// A member drawn as a line: `<label> (<harness label>): <chat mode>, <state>`, `, left` once it left.
+const roleMemberLine = (member                )         => `${roleMemberText(member)}${member.state ? `, ${member.state}` : ''}`
+
+const roleChatItem = (c          , board       , changed             , showSpace         , query        )                     =>
+  c.kind === 'session' ? sessionRow(c.session                , board, changed, showSpace, 0,
+    parentName(c.session                , board, new Set()))
+    : c.kind === 'coordinator' ? coordinatorItem(board, query)
+      : outsideItem(c.kind, c.kind === 'pi' ? piEntry(c.outside              ) : outsideEntry(c.outside              ))
+
+const roleGroup = (r         , board       , changed             , showSpace         , query        )              =>
+  h(`div.group.role${r.role.role === COORDINATOR_ROLE ? '.honorary' : ''}`, {},
+    h('h3.group-title', {}, r.title),
+    r.chats.length ? h('ul.group-rows', {}, r.chats.map(c => roleChatItem(c, board, changed, showSpace, query))) : null,
+    r.members.length ? h('ul.relayed.muted', {}, r.members.map(m => h('li', {}, roleMemberLine(m)))) : null)
 
 // Board page part: not running, the live parts (clock, heartbeat, data age), rendering and new data.
 // Parts share one scope: the build joins them, in tsconfig.json `files` order, into app.js (one classic script).
@@ -2993,9 +3178,7 @@ const render = (fresh          )       => keepVisibleFocus(document, () => {
   keepFocus(document, () => byId('needs-rows'), () => renderNeeds(board, needs, arrived))
   keepFocus(document, () => byId('projects-rows'), () => renderProjects(board))
   keepFocus(document, () => byId('jobs-body'), () => renderJobs(board))
-  const rolesBox = document.getElementById('roles') // absent in a page from before j529
-  if (rolesBox) renderRoles(rolesBox, board)
-  renderSessions(board, changed)
+  renderSessions(board, changed) // the Roles block too: hidden while the list is drawn by role (j614 S6 T3)
   renderSide(board)
   renderNotice(board)
   live()
@@ -3061,7 +3244,7 @@ if (typeof module === 'object' && module.exports)
     jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
     projectTasks, projectsOf, keepFocus, keepVisibleFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens, renderPiSpend, piCapRefused, renderSinterUpdate, PI_CAP_USD_MOST,
     troubleLines, goneSummary, goneMark, goneRow, sessionRow, reopenTitle, nestRows, nestedClass, groupNested, spaceRows, otherParent, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle,
-    renderRoles, roleLineText, roleMemberText }
+    renderRoles, roleLineText, roleMemberText, roleBoard, roleMemberLine }
 
 // The page itself, drawn only with a DOM: a test load has none and stops at the exports above.
 const start = ()       => {

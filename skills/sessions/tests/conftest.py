@@ -35,6 +35,7 @@ import sessions_sender_check  # noqa: E402
 import sessions_setup  # noqa: E402
 import sessions_trust_change  # noqa: E402
 import sessions_trust_floor  # noqa: E402
+import sessions_upgrade_log  # noqa: E402
 import sessions_user_view  # noqa: E402
 from helpers import patch_all  # noqa: E402
 from helpers import project  # noqa: E402
@@ -237,6 +238,13 @@ def store_seams(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def upgrade_log_confined(tmp_path, monkeypatch):
+    """j727 D4: an upgrade's log line never reaches a real install's data folder: the skill's own folder is a temp
+    one with no install record above it (a test that wants the line makes one)."""
+    monkeypatch.setattr(sessions_upgrade_log, 'SKILL_DIR', tmp_path / 'no-install' / 'skills' / 'sessions')
+
+
+@pytest.fixture(autouse=True)
 def high_water_folder(tmp_path, monkeypatch):
     """j325 T14: no test reads or writes the machine's high-water records (R1): ROOT is a temp folder and both real
     path calls raise (a test that needs one sets its own)."""
@@ -391,6 +399,7 @@ def pid_namespace_not_nested(monkeypatch):
     """Tests model a host session: never the runner's own PID namespace (a sandboxed runner would read as nested).
     Sandbox tests set sessions_base.PID_NAMESPACE_NESTED to True."""
     monkeypatch.setattr(sessions_base, 'PID_NAMESPACE_NESTED', lambda: False)
+    monkeypatch.setattr(role_identity, 'BASH_SANDBOX', lambda: False)  # j729: its own seam (identity path)
     monkeypatch.setattr(sessions_base, 'PID_ONE_COMM', lambda: None, raising=False)  # never the runner's /proc/1
     monkeypatch.setattr(sessions_base, 'PID_ONE_ARGV', lambda: None, raising=False)
     monkeypatch.setattr(sessions_base, 'SANDBOX_RUNTIME_SET', lambda: False, raising=False)  # never the runner's env

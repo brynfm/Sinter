@@ -25,6 +25,20 @@ AHEAD['Board.piSessions'] = ('array', ('object', {
     **AHEAD['Board.antigravity'][1][1], 'model': (False, _TEXT_OR_NULL),
     'costToday': (False, ('union', [('ref', 'number'), ('ref', 'null')])),
     'noExtension': (False, ('ref', 'boolean')), 'role': (False, _TEXT_OR_NULL)}))  # Pi spec D5: refused for a missing extension mark since its start
+# j614 S6 T1: one read model of every chat (sessions_chat_view.as_json); the mod reads it from T3 on
+_CHAT = ('object', {
+    'row': (False, ('ref', 'string')), 'tool': (False, ('ref', 'string')), 'role': (False, _TEXT_OR_NULL),
+    'holder': (False, ('ref', 'boolean')), 'open': (False, ('ref', 'boolean')), 'busy': (False, ('ref', 'boolean')),
+    'since': (False, _TEXT_OR_NULL), 'seenAt': (False, _TEXT_OR_NULL),
+    'processes': (False, ('union', [('array', ('array', ('union', [('ref', 'number'), ('ref', 'null')]))),
+                                    ('ref', 'null')])),
+    'quality': (False, ('ref', 'string')), 'question': (False, _TEXT_OR_NULL), 'askedAt': (False, _TEXT_OR_NULL),
+    'member': (True, _TEXT_OR_NULL)})  # T3: the role member it joins (board chats[]; here's chat is one of them)
+AHEAD['Board.chats'] = ('array', _CHAT)
+AHEAD['Here.chat'] = ('union', [_CHAT, ('ref', 'null')])
+# j614 S6 T3: a role member's chat (sessions_role_lines.CHAT_STATES); `row` null for Claude (a conversation id)
+AHEAD['members.row'] = _TEXT_OR_NULL
+AHEAD['members.state'] = ('ref', 'string')
 _PARENTS = {'board': 'Board', 'session': 'sessions'}  # DashboardData.board, Here.session
 # j404 task 7: route D's sessions (sessions_nesting tab_data); the extension reads it, the mod not yet
 AHEAD.update({f'{parent}.terminalTab': ('ref', 'boolean') for parent in ('sessions', 'notRunning', 'closedBars')})

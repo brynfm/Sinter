@@ -289,7 +289,8 @@ def test_board_sessions_never_hold_pi_id(board, tmp_path):
                if path.is_file() and path.suffix in ('.ts', '.js', '.mjs', '.json') and 'node_modules' not in path.parts]
     assert {path.relative_to(MOD).parts[0] for path in scanned} >= {'dashboard', 'hooks'}
     reads = {path.name for path in scanned if 'piSessions' in path.read_text(encoding='utf-8', errors='replace')}
-    assert reads == {'board.ts', 'sessions.ts', 'app.js'}
+    # roles.ts (j614 S6 T3): joins the rows to their roles to draw them, and drops them from No role; no action
+    assert reads == {'board.ts', 'sessions.ts', 'roles.ts', 'app.js'}
 
 
 def test_mod_reads_codex_sessions_only_to_type_and_draw():
@@ -298,4 +299,5 @@ def test_mod_reads_codex_sessions_only_to_type_and_draw():
     scanned = [path for folder in MOD_SOURCE for path in (MOD / folder).rglob('*')
                if path.is_file() and path.suffix in ('.ts', '.js', '.mjs', '.json') and 'node_modules' not in path.parts]
     reads = {path.name for path in scanned if 'codexSessions' in path.read_text(encoding='utf-8', errors='replace')}
-    assert reads == {'board.ts', 'sessions.ts', 'app.js'}
+    # roles.ts (j614 S6 T3): joins the rows to their roles to draw them, and drops them from No role; no action
+    assert reads == {'board.ts', 'sessions.ts', 'roles.ts', 'app.js'}

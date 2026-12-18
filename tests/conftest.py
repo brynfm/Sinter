@@ -276,3 +276,11 @@ def fictional_high_water_profile(monkeypatch, tmp_path_factory):
         return tmp_path_factory.getbasetemp() / 'fictional-profile'
     monkeypatch.setattr(placeholders, 'PROFILE_DIR', profile)
     monkeypatch.setattr(placeholders, 'PASSWD_HOME', profile)
+
+
+@pytest.fixture(autouse=True)
+def no_real_project_store(monkeypatch, tmp_path_factory):
+    """j727: rollback and restore-stores look for the current folder's session store; in a test that folder is a temp
+    one, never the checkout's or a real project's."""
+    from sinterlib import store_scan
+    monkeypatch.setattr(store_scan, 'CWD', lambda: tmp_path_factory.getbasetemp() / 'no-project')

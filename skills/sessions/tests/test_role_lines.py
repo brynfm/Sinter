@@ -107,11 +107,18 @@ def test_own_legacy_holder_without_section_gets_setup_lines(tmp_path):
     assert not any('claim' in line for line in lines.text_lines(entry, own, SCRIPT, 'python'))
 
 
+def _bare(board):
+    """board_roles' data less each member's chat join (T3 `row`, `state`): the role lines `role show` prints."""
+    return {**board, 'roles': [{**entry, 'members': [{key: value for key, value in member.items()
+                                                      if key not in ('row', 'state')} for member in entry['members']]}
+                               for entry in board['roles']]}
+
+
 def test_board_roles_gives_roles_and_version(tmp_path):
     folder = build_store(tmp_path)
     env = me(tmp_path)
     caller = find_caller(tmp_path, env)
-    assert lines.board_roles(tmp_path, caller, None, NOW, alive, env) == {
+    assert _bare(lines.board_roles(tmp_path, caller, None, NOW, alive, env)) == {
         'roles': roles_of(tmp_path, folder), 'rolesVersion': lines.ROLE_LINES_VERSION}
 
 
@@ -156,8 +163,8 @@ def test_role_lines_from_a_worktree_equal_the_main_tree(tmp_path, privacy_git):
     assert caller.root != folder and sessions_role.main_tree(caller.root) is not None
     from_tree = roles_of(tmp_path, folder, env)
     assert from_tree == from_main
-    assert lines.board_roles(tmp_path, caller, None, NOW, alive, env) == board_main == {
-        'roles': from_main, 'rolesVersion': lines.ROLE_LINES_VERSION}
+    assert lines.board_roles(tmp_path, caller, None, NOW, alive, env) == board_main
+    assert _bare(board_main) == {'roles': from_main, 'rolesVersion': lines.ROLE_LINES_VERSION}
     assert member_of(from_tree, 'reviewer', next(
         m['member'] for m in by_role(from_tree)['reviewer']['members'] if m['continue'] == 'holds'))['chat'][
         'mode'] == 'running'
@@ -335,3 +342,4 @@ def test_enum_tuples_match_the_projection():
     projection = importlib.import_module('roles_board_viewer.projection')
     assert (projection.STATES, projection.HOWS, projection.CHAT_MODES) == (lines.STATES, lines.HOWS,
                                                                             lines.CHAT_MODES)
+    assert projection.CHAT_STATES == lines.CHAT_STATES  # j614 S6 T3

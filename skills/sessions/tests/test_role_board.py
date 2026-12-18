@@ -1,12 +1,17 @@
 """j529 spec D4, T8, T9, T6b: board data carries roles; a role write refreshes them in the published board-data.js.
 Every project, dashboard folder and worktree sits under tmp_path (`inside` asserts each patch target first)."""
+import importlib
+import importlib.util
 import json
 import re
 import sqlite3
+import sys
 import threading
+from datetime import timedelta
 
 import pytest
 
+import harness_table
 import role_identity as identity
 import sessions
 import sessions_coordination
@@ -16,14 +21,17 @@ import sessions_role as role
 import sessions_role_seat as seat_mod
 import sessions_role_lines as lines
 import sessions_role_store as roles
-from helpers import NOW, SID_A, SID_C, alive, coordinated, me, write_record
+from helpers import NOW, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, me, project, put_file, \
+    use_home, write_record
 from sessions_agreement import _script_path
 from sessions_base import DATABASE, process_state
 from sessions_directory import find_caller
 from test_role_claim import folder  # noqa: F401 - the claim fixture: walk, console and holder_gone confined
 from test_role_commands import CLAUDE_WALK, run, seat
-from test_role_lines import _linked_tree
-from write_roles_fixture import CLAIM_TIP, CLOSED, FENCE_HASH, JOINED, LOST, MEMBER_PID, build_store
+from test_outside_rows import bind, env_of, moment, PI_ROW, state_file
+from test_role_lines import _bare, _linked_tree, PROJECTION
+from write_roles_fixture import CLAIM_TIP, CLOSED, FENCE_HASH, JOINED, LOST, MEMBER_PID, _row, add, build_store
+from write_roles_fixture import seat as seat_role
 
 MOD_FIELDS = {'error': None, 'usage': {'fiveHour': {'percent': 40}, 'sevenDay': None, 'readAt': '2026-12-14T09:00'},
               'mod': {'writtenAt': '2026-12-14T09:00', 'nextTickAt': '2026-12-14T09:02', 'lastWake': 'x',
@@ -81,7 +89,7 @@ def test_board_json_roles_equal_role_show(tmp_path, capsys):
     assert role.run_role(tmp_path, args, me(tmp_path), NOW) == 0
     shown = json.loads(capsys.readouterr().out)
     assert board['rolesVersion'] == lines.ROLE_LINES_VERSION
-    assert board['roles'] == [{k: v for k, v in entry.items() if k != 'note'} for entry in shown['roles']]
+    assert _bare(board)['roles'] == [{k: v for k, v in entry.items() if k != 'note'} for entry in shown['roles']]
 
 
 def test_role_lines_failure_leaves_the_board_without_roles(tmp_path, capsys, monkeypatch):
@@ -337,3 +345,81 @@ def test_older_patch_after_a_newer_commit_loses_nothing(folder, tmp_path, monkey
     assert coordinator['state'] == 'vacant'  # A's roles were older than the claim
     entry = next(item for item in read_data(target)['board']['roles'] if item['role'] == 'coordinator')
     assert (entry['state'], entry['holder']['member']) == ('held', '1')
+
+
+# -- j614 S6 T3: role-first board ------------------------------------------------------------------------------------
+
+@pytest.fixture
+def acme(tmp_path, monkeypatch):
+    """test_outside_rows' board: guns, ships, terrain running in Acme (terrain the coordinator); home a temp one."""
+    use_home(monkeypatch, tmp_path / 'home')
+    crew(tmp_path)
+    folder = project(tmp_path)
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_C, 102, START + 102)
+    return folder
+
+
+def _board_of(tmp_path):
+    env = env_of(tmp_path)
+    caller = sessions.find_caller(tmp_path, env)
+    found = sessions.build_directory(tmp_path, env, NOW, alive, caller=caller)
+    return sessions.board_data(tmp_path, caller, found, sessions.load_session_files(caller.root), NOW, alive, env)
+
+
+def _projection():
+    """The terminal board's projection, loaded from the extension's folder as test_role_lines does."""
+    package = importlib.util.spec_from_file_location('roles_board_viewer', PROJECTION / '__init__.py',
+                                                     submodule_search_locations=[str(PROJECTION)])
+    sys.modules['roles_board_viewer'] = importlib.util.module_from_spec(package)
+    package.loader.exec_module(sys.modules['roles_board_viewer'])
+    return importlib.import_module('roles_board_viewer.projection')
+
+
+def _crew_rows(tmp_path, folder):
+    """guns and ships with session files, so the store has their rows (role member ids); a busy Pi chat seen 5 min ago."""
+    put_file(tmp_path, SID_A, 'Guns.', name='guns')
+    put_file(tmp_path, SID_B, 'Ships.', name='ships')
+    bind(tmp_path)
+    state_file(tmp_path, folder, seenAt=moment(NOW - timedelta(minutes=5)), busy=True)
+    return str(_row(folder, SID_A)), str(_row(folder, SID_B))
+
+
+def test_role_row_shows_holder_tool_and_members(acme, tmp_path):
+    """Review Focus 4: a Claude holder and a Pi member in one role -> one role entry: the holder with its tool label,
+    each member with its chat's state; the Pi member joins its chat by `row`, the Claude one by chats[] `member` (a
+    conversation id never enters roles[])."""
+    guns, _ = _crew_rows(tmp_path, acme)
+    seat_role(acme, 'reviewer', holder=guns)
+    add(acme, 'reviewer', guns, 'claude', int(guns), label='guns')
+    add(acme, 'reviewer', PI_ROW, 'pi', label='mapper')
+    got = _board_of(tmp_path)  # conftest checks it against board.ts and the AHEAD table
+    entry = next(item for item in got['roles'] if item['role'] == 'reviewer')
+    assert (entry['state'], entry['holder']['member']) == ('held', guns)
+    assert entry['holder']['harnessLabel'] == harness_table.get('claude').label
+    members = {member['member']: member for member in entry['members']}
+    assert (members[guns]['row'], members[guns]['state']) == (None, 'idle')
+    assert (members[PI_ROW]['row'], members[PI_ROW]['state'], members[PI_ROW]['tag']) == (PI_ROW, 'busy', 'pi')
+    assert members[PI_ROW]['chat']['label'] == harness_table.get('pi').label
+    chats = {chat['row']: chat for chat in got['chats']}
+    assert (chats[SID_A]['role'], chats[SID_A]['holder'], chats[SID_A]['member']) == ('reviewer', True, guns)
+    assert (chats[PI_ROW]['role'], chats[PI_ROW]['holder'], chats[PI_ROW]['member']) == ('reviewer', False, PI_ROW)
+    assert SID_A not in json.dumps(got['roles'])
+
+
+def test_vacant_role_orders_by_its_best_member(acme, tmp_path):
+    """Review Focus 4: a vacant role whose best member is busy (a Pi chat) comes before a role whose Claude holder is
+    idle; a role with no member (the legacy coordinator here) comes last. The terminal board's order, from the
+    board's own data."""
+    guns, ships = _crew_rows(tmp_path, acme)
+    seat_role(acme, 'reviewer', holder=guns)
+    add(acme, 'reviewer', guns, 'claude', int(guns))
+    seat_role(acme, 'planner')  # vacant
+    add(acme, 'planner', ships, 'claude', int(ships))
+    add(acme, 'planner', PI_ROW, 'pi')
+    got = _board_of(tmp_path)
+    planner = next(item for item in got['roles'] if item['role'] == 'planner')
+    assert planner['state'] == 'vacant' and {m['state'] for m in planner['members']} == {'idle', 'busy'}
+    ranked = [item['role'] for item in sorted(got['roles'], key=_projection()._role_rank)]
+    assert ranked.index('planner') < ranked.index('reviewer') < ranked.index('coordinator')
+

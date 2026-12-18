@@ -3757,3 +3757,78 @@ test('test_no_control_in_the_block', () => {
   assert.ok(nodes.length > 20)
   assert.deepEqual(nodes.filter(control), [])
 })
+
+// j614 S6 T3 (n63): the Sessions list by role. Chats join their board rows by `row`, their role members by `member`.
+const roleMember = (member, harness, over) => ({ member, harness, label: member, joinedAt: '2026-12-14T10:00:00Z',
+  leftAt: null, tag: harness === 'pi' ? 'pi' : null, chat: { harness, label: harness, mode: 'running' }, continue: null,
+  row: null, state: 'idle', ...over })
+const roleOf = (role, holder, members) => ({ role, revision: 1, since: null, reservedFor: null,
+  state: holder ? 'held' : 'vacant', members,
+  holder: holder ? { member: holder, harness: 'claude', harnessLabel: 'Claude Code', label: holder, legacy: false } : null })
+const chatOf = (row, tool, role, over) => ({ row, tool, role, holder: false, open: true, busy: false, member: null, ...over })
+const outsideRow = (id, over) => ({ name: id, id, status: null, seenAt: NOW_ISO(), busy: false, quietSeconds: null, open: 0,
+  place: null, ...over })
+const roleWorld = () => {
+  const b = board([session({ name: 'calm', id: 'calm-id' }), session({ name: 'forge', id: 'forge-id', isBusy: true }),
+    session({ name: 'free', id: 'free-id' })], coordinator())
+  b.piSessions = [outsideRow('pi-1', { busy: true, role: null }), outsideRow('pi-2', { role: null })]
+  b.antigravity = [outsideRow('ag-1')]
+  b.codexSessions = [outsideRow('codex-0a1b2c3d', { seenAt: null, holder: false })]
+  b.rolesVersion = 1
+  b.roles = [
+    roleOf('coordinator', '1', [roleMember('1', 'claude')]),
+    roleOf('planner', null, [roleMember('pi-1', 'pi', { row: 'pi-1', state: 'busy' }), roleMember('5', 'claude', { state: 'closed' })]),
+    roleOf('reviewer', '2', [roleMember('2', 'claude'), roleMember('3', 'claude', { state: 'closed' }),
+      roleMember('codex-0a1b2c3d', 'codex', { row: 'chat-9', state: 'quiet' })]),
+    roleOf('tester', null, []),
+    roleOf('writer', '4', [roleMember('4', 'claude', { state: 'busy' })]),
+  ]
+  b.chats = [chatOf('co', 'claude', 'coordinator', { holder: true, member: '1' }),
+    chatOf('calm-id', 'claude', 'reviewer', { holder: true, member: '2' }),
+    chatOf('forge-id', 'claude', 'writer', { holder: true, busy: true, member: '4' }),
+    chatOf('free-id', 'claude', null), chatOf('pi-1', 'pi', 'planner', { busy: true, member: 'pi-1' }),
+    chatOf('pi-2', 'pi', null), chatOf('ag-1', 'antigravity', null),
+    chatOf('chat-9', 'codex', 'reviewer', { member: 'codex-0a1b2c3d' }), chatOf('chat-7', 'codex', null)]
+  return b
+}
+
+test('rows are roles ordered by state group', () => {
+  const byRole = page.roleBoard(roleWorld())
+  assert.deepEqual(byRole.coordinator.chats.map(c => [c.kind, c.chat.row]), [['coordinator', 'co']])
+  assert.deepEqual(byRole.coordinator.members, []) // its holder is the coordinator's own row
+  // planner: vacant, its best member busy; writer: holder busy (a tie keeps the board's order); reviewer: holder idle
+  assert.deepEqual(byRole.roles.map(r => r.role.role), ['planner', 'writer', 'reviewer', 'tester'])
+  assert.deepEqual(byRole.roles.map(r => r.title), ['planner: vacant, 2 members', 'writer: Claude Code, forge, busy',
+    'reviewer: Claude Code, calm, idle', 'tester: vacant, 0 members'])
+  const reviewer = byRole.roles[2]
+  assert.deepEqual(reviewer.chats.map(c => [c.kind, c.chat.row]), [['session', 'calm-id'], ['codex', 'chat-9']])
+  assert.deepEqual(reviewer.members.map(m => page.roleMemberLine(m)), ['3 (claude): running, closed'])
+  assert.deepEqual(byRole.roles[0].chats.map(c => c.name), ['pi-1'])
+  assert.equal(page.roleBoard({ ...roleWorld(), chats: undefined }), null) // older data: drawn as before
+})
+
+test('chats with no role are listed under No role by tool', () => {
+  const b = roleWorld()
+  const byRole = page.roleBoard(b)
+  const rest = byRole.noRole
+  assert.equal(rest.coordinator, null) // drawn in its role
+  assert.deepEqual(rest.sessions.map(s => s.id), ['free-id'])
+  assert.deepEqual(rest.antigravity.map(r => r.id), ['ag-1'])
+  assert.deepEqual(rest.piSessions.map(r => r.id), ['pi-2'])
+  assert.deepEqual(rest.codexSessions.map(r => r.id), ['chat-7'])
+  // every chat once: in its role's rows or under No role
+  const inRoles = [byRole.coordinator, ...byRole.roles].flatMap(r => r.chats.map(c => c.chat.row))
+  const loose = [...rest.sessions, ...rest.antigravity, ...rest.piSessions, ...rest.codexSessions].map(r => r.id)
+  assert.deepEqual([...inRoles, ...loose].sort(), b.chats.map(c => c.row).sort())
+})
+
+test('a gone Pi chat is never under Working, whatever its own row says (FR1)', () => {
+  const b = roleWorld() // pi-1's piSessions row still says busy
+  b.chats = b.chats.map(c => c.row === 'pi-1' ? { ...c, open: false } : c)
+  b.roles[1].members[0].state = 'closed'
+  const byRole = page.roleBoard(b)
+  const planner = byRole.roles.find(r => r.role.role === 'planner')
+  assert.ok(planner.rank > 0)
+  assert.equal(planner.chats[0].outside.busy, false)
+  assert.deepEqual(byRole.roles.map(r => r.role.role), ['writer', 'reviewer', 'planner', 'tester'])
+})

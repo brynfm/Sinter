@@ -464,6 +464,41 @@ class RolesProjectionTests(unittest.TestCase):
         self.assertNotIn('rolesVersion', out)
         self.assertEqual(project(board() | {'rolesVersion': 1}), out)
 
+    def test_role_rows_first(self):
+        """j614 S6 T3: the coordinator, then each role's chats (holder first), roles by state group, a vacant role by
+        its best member's; then the chats in no role as before. Older data (no chats[]) keeps today's order."""
+        def member(token, harness, row, state):
+            return dict(member=token, harness=harness, label=token, joinedAt=AT, leftAt=None, tag=None, row=row,
+                        state=state, chat=dict(harness=harness, label=harness, mode='running'), **{'continue': None})
+
+        def role(name, holder, members):
+            return dict(role=name, revision=1, since=AT, reservedFor=None, state='held' if holder else 'vacant',
+                        holder=holder and dict(member=holder, harness='claude', harnessLabel='Claude Code',
+                                               label='Holder', legacy=False), members=members)
+
+        def chat(row, tool, name=None, holder=False):
+            return dict(row=row, tool=tool, role=name, holder=holder, open=True, busy=False)
+
+        co = dict(id='lead-1', name='Lead', running=True, isBusy=False, state='idle')
+        src = board() | dict(
+            coordinator=co, sessions=[worker('free-1', name='Loose'), worker('help-1', name='Helper'),
+                                      worker('held-1', name='Holder')],
+            piSessions=[dict(id='pi-1', name='Scout', status='Mapping', seenAt=AT, busy=True)],
+            rolesVersion=1, roles=[
+                role('reviewer', '7', [member('7', 'claude', 'held-1', 'idle'), member('8', 'claude', 'help-1', 'idle')]),
+                role('planner', None, [member('pi-1', 'pi', 'pi-1', 'busy'),
+                                       member('codex-0a1b2c3d', 'codex', 'chat-9', 'closed')])],
+            chats=[chat('lead-1', 'claude', 'coordinator', True), chat('free-1', 'claude'),
+                   chat('help-1', 'claude', 'reviewer'), chat('held-1', 'claude', 'reviewer', True),
+                   chat('pi-1', 'pi', 'planner')])
+        out = project(src)
+        self.assertEqual([row['title'] for row in out['sessions']], ['Coordinator · Lead', 'Scout', 'Holder', 'Helper',
+                                                                      'Loose'])
+        self.assertEqual([member.get('state') for member in out['roles'][1]['members']], ['busy', 'closed'])
+        del src['chats']
+        self.assertEqual([row['title'] for row in project(src)['sessions']],
+                         ['Coordinator · Lead', 'Loose', 'Helper', 'Holder', 'Scout'])
+
 
 class RoleStampTests(unittest.TestCase):
     STAMP = '2026-12-16T21:23:44+0000'  # sessions_role._stamp's form: an offset without a colon

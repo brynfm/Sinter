@@ -59,6 +59,18 @@ TABLE_UNREADABLE = ('The harness table {path} cannot be read ({reason}): refused
 BAD_ROLE = 'role names are 1 to 32 of a-z, 0-9 and -: {name}'
 NEW_ROLE = 'new role {name}'
 NO_SUCH_ROLE = 'no role {name} here yet: check the spelling, or pass --new to start it'
+NO_CHAT = 'no admitted Codex chat member {chat} here: `msg members` lists them'
+CHAT_NEEDS_CODEX = '--chat names a Codex chat member: pass it with --harness codex'
+CHAT_UNKNOWN = 'chat unknown'  # a Codex member joined before schema 25 (or without --chat)
+CHAT_RELINK = ('the owner rejoins the chat with --chat <its msg member id>, then drops this row: '
+               '`role leave {role} --member {member}`')
+REGISTER_NO_SUCH_ROLE = ('no role {name} here yet: check the spelling, or run `sessions.py role join {name} --new` to '
+                         'start it')  # register has no --new (review T2R3)
+REGISTER_POWER = ('register --join takes no power role ({role}): run `sessions.py role join {role}`, or register '
+                  '--coordinator')  # review T2R4
+NOT_MEMBER_ID = 'no live member {member} in {role}'
+HOLDER_DROPPED = '{member} holds {role}: the seat moves first (role release, or role claim --takeover)'
+ADOPT_NONE = 'no registered session name gives a role'
 
 
 def add_role_parser(commands: argparse._SubParsersAction) -> None:
@@ -73,6 +85,9 @@ def add_role_parser(commands: argparse._SubParsersAction) -> None:
     join.add_argument('--new', action='store_true')
     join.add_argument('--harness', choices=('codex',))
     join.add_argument('--label')
+    join.add_argument('--chat', help='a Codex join: the chat\'s `msg members` id (codex-...)')
+    verbs.add_parser('adopt-names', help='propose a role join line per registered session, from its name\'s last '
+                                         'word; writes nothing')
     claim = verbs.add_parser('claim')
     claim.add_argument('role')
     claim.add_argument('--because')
@@ -85,7 +100,9 @@ def add_role_parser(commands: argparse._SubParsersAction) -> None:
     texts.add_argument('--text-file')
     texts.add_argument('--text')
     release.add_argument('--fence')
-    verbs.add_parser('leave').add_argument('role')
+    leave = verbs.add_parser('leave')
+    leave.add_argument('role')
+    leave.add_argument('--member', help='owner only: drop that member (an unlinked Codex row), never the holder')
     check = verbs.add_parser('check')
     check.add_argument('power')
     check.add_argument('--fence')
@@ -273,6 +290,8 @@ def _show(root: Path, project: Path, role: str | None, as_json: bool, env: Mappi
         for member in view['members']:
             found = lined.get(member['member'])
             print(f"  member {clean(member['member'])} ({clean(member['harness'])}) {clean(member['label'])}"
+                  + (f", {CHAT_UNKNOWN}: " + CHAT_RELINK.format(role=clean(view['role']), member=clean(member['member']))
+                     if member['harness'] == 'codex' and not member['chatMember'] and not member['leftAt'] else '')
                   + (f", left {clean(member['leftAt'])}" if member['leftAt'] else '')
                   + (f" -- {found['chat']['mode']}" if found else ''))
             if role and entry and found:  # lines only when one role is named: the bare `role show` every agent runs stays short
@@ -299,7 +318,7 @@ def _seat_view(conn: sqlite3.Connection | None, role: str) -> dict:
             'reservedFor': seat.reserved_for if seat else None,
             'holder': {'member': holder.member_id, 'harness': holder.harness, 'label': holder.label} if holder else None,
             'members': [{'member': m.member_id, 'harness': m.harness, 'label': m.label, 'joinedAt': m.joined_at,
-                         'leftAt': m.left_at} for m in members],
+                         'leftAt': m.left_at, 'chatMember': m.chat_member} for m in members],
             'note': {'revision': note.revision, 'writtenBy': note.written_by, 'at': note.at, 'facts': note.facts,
                      'text': note.text} if note else None}
 
@@ -344,55 +363,146 @@ def _join_refusal(caller: Caller, harness: str | None) -> str | None:
     return None
 
 
-def _join(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str, str], stamp: str) -> int:
-    bad = role_name_refusal(args.role)
+def _join(root: Path, project: Path, env: Mapping[str, str], stamp: str, role_name: str, *, new: bool = False,
+          codex: bool = False, label: str | None = None, chat: str | None = None, unseen: str = NO_SUCH_ROLE) -> int:
+    """`role join`: a Claude session joins itself; `codex`: the owner joins a Codex chat (`chat`: its msg member).
+    `unseen`: the refusal for a role with no seat and no member, without `new`."""
+    bad = role_name_refusal(role_name)
     if bad is not None:
         return _say(bad)
-    if args.harness == 'codex' and not args.label:
+    if codex and not label:
         raise Refusal('role join --harness codex needs --label "<chat>"')
-    harness = args.harness or 'claude'  # the name both add_member calls write
+    if chat and not codex:
+        raise Refusal(CHAT_NEEDS_CODEX)
+    harness = 'codex' if codex else 'claude'  # the name both add_member calls write
     _checked_harness(harness)  # before any write or owner prompt
     walk = identity.read_walk()
-    process = _own_process(root, env) if args.harness != 'codex' else (None, None)
+    process = _own_process(root, env) if not codex else (None, None)
     with _writing(project) as conn:
         caller = identity.resolve(env, project, walk, conn)  # type: ignore[arg-type]
-        refusal = _join_refusal(caller, args.harness)
+        refusal = _join_refusal(caller, 'codex' if codex else None)
         if refusal is not None:
-            _log(conn, stamp, args.role, None, 'join refused', {'refusal': refusal, 'how': caller.how,
+            _log(conn, stamp, role_name, None, 'join refused', {'refusal': refusal, 'how': caller.how,
                                                                 'harness': caller.harness})
             return _say(refusal)
-        new = (args.role not in ROLE_POWERS and roles.binding(conn, args.role) is None  # type: ignore[arg-type]
-               and not roles.members(conn, args.role))  # type: ignore[arg-type]  # no seat, no member: typo guard
-        if new and not args.new:
-            refusal = NO_SUCH_ROLE.format(name=args.role)
-            _log(conn, stamp, args.role, None, 'join refused', {'refusal': refusal, 'how': caller.how,
+        unseen_role = (role_name not in ROLE_POWERS and roles.binding(conn, role_name) is None  # type: ignore[arg-type]
+                       and not roles.members(conn, role_name))  # type: ignore[arg-type]  # no seat, no member: typo guard
+        refusal = unseen.format(name=role_name) if unseen_role and not new else _chat_refusal(conn, chat)
+        if refusal is not None:
+            _log(conn, stamp, role_name, None, 'join refused', {'refusal': refusal, 'how': caller.how,
                                                                 'harness': caller.harness})
             return _say(refusal)
-        if args.harness != 'codex':
+        if not codex:
             row = caller.session_rows[-1]
             name = conn.execute('SELECT name FROM sessions WHERE id = ?', (row,)).fetchone()
-            roles.add_member(conn, roles.Member(args.role, str(row), row, harness, *process,
+            roles.add_member(conn, roles.Member(role_name, str(row), row, harness, *process,
                                                 str(name[0]) if name and name[0] else str(row), stamp, 'session', None))
             _refresh(conn, process, caller)
-            _log(conn, stamp, args.role, str(row), 'join', {'harness': harness, 'how': caller.how})
-    if args.harness != 'codex':
-        if new:
-            print(NEW_ROLE.format(name=args.role))
-        print(f'joined {args.role} as member {row}')
+            _log(conn, stamp, role_name, str(row), 'join', {'harness': harness, 'how': caller.how})
+    if not codex:
+        if unseen_role:
+            print(NEW_ROLE.format(name=role_name))
+        print(f'joined {role_name} as member {row}')
         return 0
-    proven = identity.owner_at_console(env, walk, identity.open_console(), f'join a Codex chat to {args.role}')
+    proven = identity.owner_at_console(env, walk, identity.open_console(), f'join a Codex chat to {role_name}')
     with _writing(project) as conn:
-        member_id = msg_store.mint_codex_id(conn)  # S2 D1: free in chat_members and role_members alike
+        refusal = _chat_refusal(conn, chat)  # again in the write: the chat row may have gone meanwhile
+        if refusal is not None:
+            return _say(refusal)
+        linked = next((member.member_id for member in roles.members(conn, role_name)  # type: ignore[arg-type]
+                       if chat and member.chat_member == chat), None)  # a rejoin keeps its member id
+        member_id = linked or msg_store.mint_codex_id(conn)  # S2 D1: free in chat_members and role_members alike
         if proven:
-            roles.add_member(conn, roles.Member(args.role, member_id, None, harness, None, None, args.label, stamp,
-                                                'owner', None))
-        _log(conn, stamp, args.role, member_id if proven else None, 'join' if proven else 'join refused',
+            roles.add_member(conn, roles.Member(role_name, member_id, None, harness, None, None, str(label), stamp,
+                                                'owner', None, chat or None))
+        _log(conn, stamp, role_name, member_id if proven else None, 'join' if proven else 'join refused',
              {'harness': harness} if proven else {'refusal': 'owner proof', 'harness': harness})
     if not proven:
         return _say(OWNER_ONLY)
-    if new:
-        print(NEW_ROLE.format(name=args.role))
+    if unseen_role:
+        print(NEW_ROLE.format(name=role_name))
     print(member_id)
+    return 0
+
+
+def _chat_refusal(conn: sqlite3.Connection, chat: str | None) -> str | None:
+    """j614 S6 P8: `--chat` must name an admitted (state member) Codex chat_members row, never a pending, left or
+    revoked one (review T2R5); None when no --chat or it does."""
+    if not chat:
+        return None
+    found = msg_store.chat_member(conn, chat)  # type: ignore[arg-type]
+    admitted = found is not None and found.harness == 'codex' and found.state == 'member'
+    return None if admitted else NO_CHAT.format(chat=note_text.one_line(chat))
+
+
+def join_self(root: Path, env: Mapping[str, str], now: datetime, role_name: str) -> int:
+    """`register --join ROLE` (j614 S6 P2): the caller's own `role join ROLE`, lines as the verb prints them. Never a
+    ROLE_POWERS role; an unseen role names `role join --new`. Every refusal one line."""
+    if role_name in ROLE_POWERS:
+        return _say(REGISTER_POWER.format(role=role_name))
+    try:
+        project = main_tree(find_caller(root, env, need_records=False).root)
+        if project is None:
+            return _say(NO_PROJECT)
+        if not (project / DATABASE).is_file():
+            return _say(NO_STORE)
+        return _changing(root, project, env, now, lambda: _join(root, project, env, _stamp(now), role_name,
+                                                                 unseen=REGISTER_NO_SUCH_ROLE))
+    except (Refusal, store.StoreError) as refused:
+        return _say(note_text.one_line(str(refused)))
+
+
+def _member_drop_refusal(conn: sqlite3.Connection, role: str, member_id: str) -> str | None:
+    found = roles.member(conn, role, member_id)  # type: ignore[arg-type]
+    if found is None or found.left_at:
+        return NOT_MEMBER_ID.format(member=note_text.one_line(member_id), role=role)
+    seat = roles.binding(conn, role)  # type: ignore[arg-type]
+    return HOLDER_DROPPED.format(member=member_id, role=role) if seat is not None and seat.holder == member_id else None
+
+
+def _drop_member(project: Path, role: str, member_id: str, env: Mapping[str, str], stamp: str) -> int:
+    """`role leave ROLE --member ID` (review T2R2): the owner drops another member (an unlinked Codex row); owner proof
+    as owner-join; never the holder. Checked before the prompt and again in the write."""
+    walk = identity.read_walk()
+    with _writing(project) as conn:
+        refusal = _member_drop_refusal(conn, role, member_id)
+        if refusal is not None:
+            _log(conn, stamp, role, None, 'leave refused', {'refusal': refusal, 'member': member_id})
+            return _say(refusal)
+    proven = identity.owner_at_console(env, walk, identity.open_console(), f'drop member {member_id} from {role}')
+    with _writing(project) as conn:
+        refusal = _member_drop_refusal(conn, role, member_id) if proven else OWNER_ONLY
+        if refusal is not None:
+            _log(conn, stamp, role, None, 'leave refused', {'refusal': refusal, 'member': member_id})
+            return _say(refusal)
+        roles.set_left(conn, role, member_id, stamp)  # type: ignore[arg-type]
+        _log(conn, stamp, role, member_id, 'leave', {'by': 'owner'})
+    print(f'dropped {member_id} from {role}')
+    return 0
+
+
+def _adopt_names(project: Path) -> int:
+    """j614 S6 P2: one proposed join line per registered Claude session (a note, no Pi or AG row id), its role its
+    name's last word. Never a ROLE_POWERS name, a name role_name_refusal refuses, a one-word name, nor a role the
+    session is a live member of already. An unseen role: the line carries --new (join's typo guard). Read only."""
+    from sessions_outside_rows import is_outside  # a Pi or AG row: never a Claude session
+    lines: list[str] = []
+    with _reading(project) as conn:
+        found = conn.execute("SELECT id, conversation_id, name FROM sessions WHERE has_file = 1 AND name IS NOT NULL "
+                             "AND COALESCE(note, '') != '' ORDER BY name, id").fetchall() if conn else []
+        known = {name for (name,) in conn.execute(
+            'SELECT role FROM role_bindings UNION SELECT role FROM role_members')} if conn else set()
+        for row, conversation, name in found:
+            words = str(name).split()
+            proposed = words[-1] if len(words) > 1 else ''
+            if (is_outside(str(conversation)) or not proposed or proposed in ROLE_POWERS
+                    or role_name_refusal(proposed) is not None
+                    or (joined := roles.member(conn, proposed, str(row))) is not None  # type: ignore[arg-type]
+                    and joined.left_at is None):
+                continue
+            line = f'{note_text.one_line(" ".join(words))}: sessions.py role join {proposed}'  # role_name_refusal passed
+            lines.append(line if proposed in known else line + ' --new')
+    print('\n'.join(lines) if lines else ADOPT_NONE)
     return 0
 
 
@@ -471,25 +581,34 @@ def run_role(root: Path, args: argparse.Namespace, env: Mapping[str, str], now: 
     project = main_tree(folder)
     if project is None:
         return _say(NO_PROJECT)
-    if verb != 'show' and not (project / DATABASE).is_file():  # F-M7: a refused verb never makes a db
+    if verb not in ('show', 'adopt-names') and not (project / DATABASE).is_file():  # F-M7: a refused verb never makes a db
         return _say(NO_STORE)
+    if verb == 'adopt-names':
+        return _adopt_names(project)
     if verb == 'show':
         records = list(caller.records) if caller is not None and caller.records_read else None
         return _show(root, project, args.role, args.json, env, now, records)
     if verb == 'hook':
         return _hook(root, project, env, _stamp(now))
-    before = _seat_facts(project, foreign=True)  # committed state, read apart from the command's write scope
+    stamp = _stamp(now)
     if verb == 'join':
-        code = _join(root, project, args, env, _stamp(now))
-    elif verb in ('claim', 'release'):
+        return _changing(root, project, env, now, lambda: _join(
+            root, project, env, stamp, args.role, new=args.new, codex=args.harness == 'codex', label=args.label,
+            chat=args.chat))
+    if verb in ('claim', 'release'):
         import sessions_role_seat as seat  # it imports this module
-        if verb == 'release':
-            code = seat.release(root, project, args, env, _stamp(now))
-        else:
-            code = (seat.takeover if args.takeover else seat.claim)(root, project, args, env, _stamp(now))
-    else:
-        code = _leave(root, project, args.role, env, _stamp(now))
-    if code == 0 and _seat_facts(_scope_spelling(project)) != before:  # a seat or member changed: the published board follows
+        verb_call = seat.release if verb == 'release' else seat.takeover if args.takeover else seat.claim
+        return _changing(root, project, env, now, lambda: verb_call(root, project, args, env, stamp))
+    if args.member:
+        return _changing(root, project, env, now, lambda: _drop_member(project, args.role, args.member, env, stamp))
+    return _changing(root, project, env, now, lambda: _leave(root, project, args.role, env, stamp))
+
+
+def _changing(root: Path, project: Path, env: Mapping[str, str], now: datetime, change: Callable[[], int]) -> int:
+    """A seat or member verb: when it changed a seat or member, the published board follows (j529 D4)."""
+    before = _seat_facts(project, foreign=True)  # committed state, read apart from the command's write scope
+    code = change()
+    if code == 0 and _seat_facts(_scope_spelling(project)) != before:
         _register_patch(root, project, env, now)
     return code
 

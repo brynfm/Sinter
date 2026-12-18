@@ -68,6 +68,7 @@ import sessions_tokens  # the token view's summary (j743): read from its store, 
 from sessions_nesting import nested_lines, read_openings, unstarted_data  # j404: opened sessions under their parent
 from sessions_pi_board import PiSnapshot, pi_snapshot
 from sessions_outside_rows import AG_HEADING, ag_cells, ag_item
+from sessions_chat_view import as_json as chat_as_json, chat_views
 from sessions_board_outside import codex_items, codex_members, pi_block, pi_items, pi_roles, pi_tip_lines
 from sessions_day import (outside_places, _clearance_of, past_share, _place, _place_name, _releases, _spoken,
                           _started_today, weighted_used, _working)
@@ -494,7 +495,10 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     data['pi'] = pi.summary(now)  # None without models.json
     data['tests'] = _tests_status(root, caller.root)
     data['roadmapAt'] = _roadmap_at(caller.root)
-    data.update(sessions_role_lines.board_roles(root, caller, directory, now, state_of, os.environ if env is None else env))
+    chats = chat_views(root, os.environ if env is None else env, now, state_of, directory)  # j614 S6 T1: every chat
+    joins: dict[str, str] = {}  # T3: chat row -> its role member id; members carry their chat's state
+    data.update(sessions_role_lines.board_roles(root, caller, directory, now, state_of, os.environ if env is None else env,
+                                                chats, joins))
     # j276 D8: tracked and prompted accounts; j497 D5: the switch advice, on seven days with no budget as the side bar
     registry = load_accounts(accounts_path(env))
     week_days = _budget(coordinator.data.get('budget')).week_days if coordinator is not None else 7
@@ -588,6 +592,10 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
         # Pi spec D1 [m5]: AG keys + model, costToday + the role held (null: a Pi seat)
         data['piSessions'] = pi_items(directory.pi_sessions, held, pi_roles(conn))
         data['codexSessions'] = codex_items(*codex_members(conn))
+    gone = {view.row for view in chats if not view.open}  # j614 S6 FR1: a chat whose process is gone never shows busy
+    for item in (*data['antigravity'], *data['piSessions']):
+        if item['id'] in gone:
+            item['busy'] = False
     for row in directory.running:
         if holder is not None and row.session_id == holder.session_id:
             continue
@@ -682,6 +690,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                                    **openings.tab_data(entry.session_id),  # j404
                                    **({'coordinator': True} if entry.coordinator else {}),
                                    **({'transcriptGone': True} if entry.transcript_gone else {})})  # j167: drawn lost
+    data['chats'] = [{**chat_as_json(view), 'member': joins.get(view.row)} for view in chats]  # S6 T1, T3
     return data
 
 

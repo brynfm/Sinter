@@ -2,7 +2,7 @@
 harness marker on any row (UNPROVEN counts: fail closed; never `nearest_harness`, which reads None for an unproven
 nearest row since j670). A walk whose nearest marked row is not Claude Code (Codex, Pi, Antigravity, UNPROVEN) is a
 non-Claude harness: on the board neither the user nor a session, whatever its env says (a Codex chat can set
-CLAUDE_CODE_SESSION_ID itself)."""
+CLAUDE_CODE_SESSION_ID itself). Never in a Bash sandbox: its walk is cut at the sandbox's pid 1 (j729)."""
 from __future__ import annotations
 
 import os
@@ -26,7 +26,8 @@ def is_user_view(session_id: str | None, walk: list[Proc] | None, env: Mapping[s
     thread id in `env` (default this process's): a cut-walk Codex chat (ruling d410) is never the user."""
     if role_identity._has_key(os.environ if env is None else env, CODEX_THREAD_ENV):
         return False
-    return not session_id and walk is not None and all(role_identity.marker(proc) is None for proc in walk)
+    return (not session_id and walk is not None and all(role_identity.marker(proc) is None for proc in walk)
+            and not role_identity.in_bash_sandbox())
 
 
 def non_claude_walk(walk: list[Proc] | None) -> bool:

@@ -10,6 +10,8 @@ from sinterlib import migrate_end
 from sinterlib import plan as planning
 from sinterlib import proven
 from sinterlib import settings as owned_settings
+from sinterlib import store_restore
+from sinterlib import store_scan
 from sinterlib.config import Refusal, posix
 from sinterlib.old_names import OLD_MACHINE_ID, OLD_RECORD_ID
 
@@ -248,9 +250,49 @@ def _changed(step: Step) -> dict:
     return {'id': item['id'], 'kind': FILE, 'action': action, 'old_sha': step.live, 'new_sha': step.goal}
 
 
+def _left(claude: Path, writes: list, item_id: str) -> tuple:
+    """(bytes of `item_id` once this rollback is done or None, where they come from): goal bytes when it writes the
+    item, else the installed file."""
+    for step in writes:
+        if step.item['id'] == item_id and step.item['kind'] == FILE:
+            return step.goal_bytes, f'{item_id} as this rollback leaves it'
+    try:
+        return (claude / item_id).read_bytes(), f'the installed {posix(claude / item_id)}'
+    except OSError:
+        return None, ''
+
+
+def _stores(claude: Path, data: Path, writes: list, undo: bool) -> dict:
+    """j727 D1, D5: the stores newer than the code this run leaves, and the lines every plan and apply print."""
+    code, label = _left(claude, writes, store_scan.STORE_ITEM)
+    target = store_scan.schema_in(code)
+    found = store_scan.survey(data, target) if target is not None else []
+    lines = ([f'Cannot read the store schema of {label}: session stores not checked.'] if code and target is None
+             else store_restore.plan_lines(found, target, label))
+    if undo:
+        lines += store_scan.fence_warning(_left(claude, writes, store_scan.FENCE_ITEM)[0])
+    else:
+        redo = store_restore.redo_lines(data)
+        lines += ['Aside copies a rollback made of session stores: this redo puts the newer code back, and their '
+                  'writes stay out:'] + redo if redo else []
+    return {'target': target, 'found': found, 'lines': lines, 'unread': bool(code) and target is None}
+
+
+def _restored(part: dict, now, include_elsewhere: bool) -> list:
+    """--restore-stores after the files: D2 per listed store; the last line CHECK_FAIL unless each was restored."""
+    if part['unread']:
+        return part['lines'] + ['Check: FAIL']
+    if not part['found']:
+        return part['lines']
+    lines, every = store_restore.restore_all(part['found'], part['target'], now, include_elsewhere)
+    return [f'Session stores against schema {part["target"]}:'] + lines + ([] if every else [
+        'Not every store was restored; each is named above.', 'Check: FAIL'])
+
+
 def main(claude: Path, data: Path, sinter: Path, apply: bool, discard: list, now, canary: bool = False, *,
-         migration: Path, harness: str) -> list:
-    """`migration` = migrate's own root (config.config_dir), whatever harness `claude` writes for (review T10b I-1)."""
+         migration: Path, harness: str, restore_stores: bool = False, include_elsewhere: bool = False) -> list:
+    """`migration` = migrate's own root (config.config_dir), whatever harness `claude` writes for (review T10b I-1).
+    `restore_stores`: after the files, each store newer than the code left goes back to its backup (j727 D2)."""
     migrate_end.refuse_open_rollback(migration)  # M6, review T10a: before the record the resolver now reads
     folder, manifest, skipped = _target(data)
     migrate_end.refuse_migration_install(migration, data, manifest, harness)  # M6: the migration's own install
@@ -274,6 +316,7 @@ def main(claude: Path, data: Path, sinter: Path, apply: bool, discard: list, now
             if step.goal_bytes is None or planning.sha(step.goal_bytes) != step.goal:
                 raise Refusal(f'The backup holds no copy of {step.item["id"]} as it was: {posix(kept)}. Nothing was '
                               f'written.')
+    part = _stores(claude, data, writes, planned['undone'])
     head = [planned['title']] + ([f'Finishing the rollback stopped part way: {posix(folder)}'] if planned['finish']
                                  else [])
     head += [f'Skipped {posix(each)}: a change stopped before it wrote anything (no {applying.MANIFEST}); delete it by '
@@ -300,7 +343,12 @@ def main(claude: Path, data: Path, sinter: Path, apply: bool, discard: list, now
         if edited:
             lines.append('Edited since that change, so --apply refuses: ' + ', '.join(step.item['id'] for step in edited)
                          + '. To roll back anyway: --discard <id> for each (the edit is kept in the rollback\'s backup).')
-        return lines + tail + ['Roll it back: sinter.py rollback --apply']
+        if part['found'] and not restore_stores:
+            return lines + tail + part['lines'] + ['Roll it back, files only: sinter.py rollback --apply',
+                                                   'Roll it back and restore the stores: sinter.py rollback --apply '
+                                                   '--restore-stores']
+        return lines + tail + part['lines'] + ['Roll it back: sinter.py rollback --apply' + (
+            ' --restore-stores' if restore_stores else '') + (' --include-elsewhere' if include_elsewhere else '')]
     if blocked:
         raise Refusal('Edited since that change, so nothing was written: ' +
                       ', '.join(step.item['id'] for step in blocked) + '. To roll back anyway: sinter.py rollback '
@@ -315,7 +363,14 @@ def main(claude: Path, data: Path, sinter: Path, apply: bool, discard: list, now
     removed = sum(1 for step in writes if _verb(step) == 'remove')
     out.append(f'Written: {len(writes) - removed} put back, {removed} removed, and the record.' if writes else
                'Written: the record; each item was already back.')
-    return out + tail + causes + ['Check: FAIL' if causes else 'Check: pass']
+    out += tail + causes + ['Check: FAIL' if causes else 'Check: pass']
+    if causes:
+        return out  # the files are not as written: no store step until a rerun finishes them
+    if restore_stores:
+        return out + _restored(part, now, include_elsewhere)
+    if part['found']:
+        return out + part['lines'] + [f'Stores left newer than this code: restore them: {store_restore.COMMAND}']
+    return out + part['lines']
 
 
 def _new_folder(claude, data, folder, manifest, planned, writes, now) -> Path:

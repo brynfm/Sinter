@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 # j676 T1 M5: the console lives in role_console (stdlib leaf); its names stay importable from here
+import pid_namespace  # the Bash sandbox rule, stdlib only
 from role_console import (  # noqa: F401 -- re-exported for callers and tests
     CODE_LETTERS, code_typed_back, Console, open_console, OWNER_PROMPT, ROLE_CONFIRM_SECONDS, _TtyConsole,
     _WindowsConsole)
@@ -748,11 +749,50 @@ def _pi_env(env: Mapping[str, str]) -> bool:
     return any(key.upper() == 'AI_AGENT' and value.strip().lower() == 'pi' for key, value in env.items())
 
 
+def _proc_text(*parts: str) -> str:
+    return PROC_ROOT.joinpath(*parts).read_text(encoding='utf-8', errors='replace')
+
+
+def _pid_one_comm() -> str | None:
+    try:
+        return _proc_text('1', 'comm').strip()
+    except OSError:
+        return None
+
+
+def _pid_one_argv() -> list[str] | None:
+    try:
+        return _proc_text('1', 'cmdline').rstrip('\0').split('\0')
+    except OSError:
+        return None
+
+
+def _bash_sandbox_once() -> bool:
+    if not _sandbox_seen:  # a process keeps its PID namespace
+        _sandbox_seen.append(pid_namespace.live_nested(sys.platform, _ns_levels, os.readlink, _pid_one_comm,
+                                                       _pid_one_argv, lambda: os.environ.get('SANDBOX_RUNTIME') == '1'))
+    return _sandbox_seen[0]
+
+
+_sandbox_seen: list[bool] = []
+BASH_SANDBOX: Callable[[], bool] = _bash_sandbox_once  # test seam (conftest: False), as sessions_base's NESTED
+
+
+def in_bash_sandbox() -> bool:
+    """j729: this process runs in a Linux Bash sandbox (pid_namespace.live_nested, the rule sessions_base's
+    PID_NAMESPACE_NESTED reads). Its walk is readable but cut at that pid 1 (bubblewrap's own /proc: NSpid one level,
+    so _linux_walk's T2-M1 test misses it): no marker in it proves no harness above. The walk stays readable for
+    codex_how's ENV_ONLY (ruling d410: a cut-walk Codex chat) and caller_proof's sandbox rule. Limit (review M2):
+    the owner in a terminal that is itself a bwrap PID namespace (Flatpak) reads as sandboxed: refused, fail closed."""
+    return BASH_SANDBOX()
+
+
 def owner_at_console(env: Mapping[str, str], walk: list[Proc] | None, console: Console | None, action: str) -> bool:
     """The owner's proof (spec D2): walk readable with no harness marker, no harness env marks, AND 4 random letters
     typed back at this process's console within ROLE_CONFIRM_SECONDS. A detached or new-window start passes the walk
-    but cannot type the code."""
-    if walk is None or any(marker(proc) is not None for proc in walk) or _harness_env(env) or console is None:
+    but cannot type the code. Never in a Bash sandbox (j729: its walk is cut, a harness above unseen)."""
+    if (walk is None or any(marker(proc) is not None for proc in walk) or _harness_env(env) or console is None
+            or in_bash_sandbox()):
         return False
     return code_typed_back(console, action)
 

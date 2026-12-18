@@ -70,6 +70,8 @@ def build_parser() -> argparse.ArgumentParser:
                           help="take this project's coordinator role (when the user asks)")
     register.add_argument('--role', choices=CORE_ROLES,
                           help='its core role, kept until another --role; coordinator also takes the role')
+    register.add_argument('--join', metavar='ROLE',
+                          help='then join this project role (role join ROLE); a refused join leaves the registration')
     ready = commands.add_parser('ready', help='is the setup in place: coordinator, core roles, board page; '
                                               'exit 1 with the fixes when not')
     ready.add_argument('--json', action='store_true', help='coordinator, page, roles, fixes as JSON')

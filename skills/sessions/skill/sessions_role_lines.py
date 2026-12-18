@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
@@ -15,13 +15,16 @@ import sessions_harness
 import sessions_role
 import sessions_role_seat as seat
 import sessions_role_store as roles
+import sessions_store as store
 from role_fence import ROLE_POWERS
 from role_identity import start_value
-from sessions_base import State
+from sessions_base import _parse_moment, State
+from sessions_chat_view import chat_views, ChatView, CLAUDE
 from sessions_coordination import holder_record
 from sessions_directory import build_directory, Directory, find_caller
 from sessions_files import _reading, load_session_files
 from sessions_harness import BOTH, Item, render
+from sessions_outside_rows import AG_BUSY_STALE_S, BUSY_STALE_S
 
 ROLE_LINES_VERSION = 1
 # The readers' caps (projection.py, workspaceRoles.ts: equal values): past one they drop every role, so board data
@@ -31,6 +34,8 @@ ROLE_MEMBERS_MAX = 128
 STATES = ('held', 'holder-gone', 'vacant', 'reserved')
 HOWS = ('holds', 'claim', 'owner-takeover', 'setup', 'none')
 CHAT_MODES = ('running', 'resume', 'recover', 'picker', 'none', 'unknown')
+CHAT_STATES = ('busy', 'idle', 'quiet', 'closed')  # j614 S6 T3: a board member's chat, from its ChatView
+CLOSED = 'closed'
 UNKNOWN = 'unknown'
 LEGACY_LABEL = 'coordinator (before roles)'  # a legacy holder with no session name: never its id
 ID_FORM = re.compile(sessions_harness.ID_PATTERN)
@@ -50,16 +55,20 @@ class _Context(NamedTuple):
     files: Mapping
     records: list | None
     state_of: Callable[[int, int | None], State]
+    chats: Mapping[str, ChatView] | None = None  # board only: member key -> its chat; None = no row/state keys
+    now: datetime | None = None
+    joins: dict[str, str] | None = None  # filled: chat row -> the member id it joins (board chats[] `member`)
 
 
 def role_lines(root: Path, env: Mapping[str, str], now: datetime, conn, records: list | None,
                state_of: Callable[[int, int | None], State], directory: Directory | None = None,
-               project: Path | None = None) -> list[dict]:
+               project: Path | None = None, chats: Collection[ChatView] | None = None,
+               joins: dict[str, str] | None = None) -> list[dict]:
     """One D2 entry per role (ROLE_POWERS names + any in the tables, sorted). `conn`: the main tree's store; `records`
     None = unreadable (holders not gone); `directory`: one built for the main tree, else built here once; `project`:
-    the store's folder (the main tree), else resolved here. Main tree unknown (git cannot say) -> no directory (modes
-    unknown), agreement read as without the coordinator section; never the caller's own root. Raises only on a store
-    error (the caller's error scope)."""
+    the store's folder (the main tree), else resolved here; `chats` (board only): each member gains `row` and `state`
+    from its chat (T3), `joins` gets each joined chat's member id. Main tree unknown (git cannot say) -> no directory (modes unknown), agreement read as without
+    the coordinator section; never the caller's own root. Raises only on a store error (the caller's error scope)."""
     names = sorted({*ROLE_POWERS, *(name for (name,) in conn.execute(
         'SELECT role FROM role_bindings UNION SELECT role FROM role_members'))})
     main = directory.root if directory is not None else project or _main(root, env)
@@ -69,8 +78,42 @@ def role_lines(root: Path, env: Mapping[str, str], now: datetime, conn, records:
         files = load_session_files(main) if directory is not None and main is not None else {}
     except Exception:
         directory, files = None, {}
-    context = _Context(root, directory, files, records, state_of)
+    by_member = None if chats is None else _by_member(conn, chats)
+    if by_member is not None and joins is not None:  # FR2: every chat names its member key, a role member or not
+        joins.update({view.row: key for key, view in by_member.items()})
+    context = _Context(root, directory, files, records, state_of, by_member, now, joins)
     return [_entry(conn, name, main, context) for name in names]
+
+
+def _by_member(conn, views: Collection[ChatView]) -> dict[str, ChatView]:
+    """Member key -> chat: a Claude chat under its store key (role_members.member_id), any other under its row (a Pi or
+    AG member id; a Codex member's chat_member). A key the store cannot give: that chat matches no member."""
+    found: dict[str, ChatView] = {}
+    for view in views:
+        key: str | None = view.row
+        if view.tool == CLAUDE:
+            try:
+                row = store.key_of(conn, view.row)
+            except Exception:
+                row = None
+            key = None if row is None else str(row)
+        if key:
+            found.setdefault(key, view)
+    return found
+
+
+def chat_state(view: ChatView | None, now: datetime) -> str:
+    """T3: busy -> busy; open, not busy -> idle, or quiet once unseen past its tool's stale time (a Claude record
+    has none: never quiet); not open, or no chat -> closed."""
+    if view is None or not view.open:
+        return CLOSED
+    if view.busy:
+        return 'busy'
+    if view.tool == CLAUDE:
+        return 'idle'
+    seen = _parse_moment(view.since)
+    stale = BUSY_STALE_S.get(view.tool, AG_BUSY_STALE_S)
+    return 'quiet' if seen is None or (now - seen).total_seconds() >= stale else 'idle'
 
 
 def _main(root: Path, env: Mapping[str, str]) -> Path | None:
@@ -171,12 +214,20 @@ def _entry(conn, name: str, main: Path | None, context: _Context) -> dict:
 
 
 def _member(conn, member: roles.Member, seat_facts: tuple, context: _Context) -> dict:
-    return {'member': member.member_id, 'harness': member.harness, 'label': member.label,
-            'joinedAt': member.joined_at, 'leftAt': member.left_at,
-            'tag': PI_TAG if member.harness == PI_TAG else None,  # a Pi chat in a role's row
-            'chat': {'harness': member.harness, 'label': _table_label(member.harness),
-                     'mode': _mode(conn, member, context)},
-            'continue': _continue(conn, member, seat_facts)}
+    found = {'member': member.member_id, 'harness': member.harness, 'label': member.label,
+             'joinedAt': member.joined_at, 'leftAt': member.left_at,
+             'tag': PI_TAG if member.harness == PI_TAG else None,  # a Pi chat in a role's row
+             'chat': {'harness': member.harness, 'label': _table_label(member.harness),
+                      'mode': _mode(conn, member, context)},
+             'continue': _continue(conn, member, seat_facts)}
+    if context.chats is not None and context.now is not None:  # T3: the board joins its chats[] by `row`
+        view = context.chats.get(member.chat_member or member.member_id)
+        # A Claude row is its conversation id: never in roles[] (D2 codes only); its chat names the member instead.
+        found['row'] = view.row if view is not None and view.tool != CLAUDE else None
+        found['state'] = chat_state(view, context.now)
+        if view is not None and context.joins is not None:
+            context.joins[view.row] = member.member_id  # a Codex member's id, not its chat's
+    return found
 
 
 def _mode(conn, member: roles.Member, context: _Context) -> str:
@@ -263,19 +314,34 @@ def _within_cap(entry: dict) -> dict:
 
 
 def board_roles(root: Path, caller, directory: Directory | None, now: datetime,
-                state_of: Callable[[int, int | None], State], env: Mapping[str, str]) -> dict:
+                state_of: Callable[[int, int | None], State], env: Mapping[str, str],
+                views: Collection[ChatView] | None = None, joins: dict[str, str] | None = None) -> dict:
     """{'roles', 'rolesVersion'} for board data, or {} on any failure (own error scope). Main tree resolved here;
-    the board's `directory` used only when built for the main tree."""
+    the board's `directory` used only when built for the main tree. Members carry `row` and `state` from `views` (the
+    board's chats[]), else from chat views read here; unreadable -> every member closed. `joins`: filled with each
+    joined chat's row -> member id (chats[] `member`)."""
     try:
         main = sessions_role.main_tree(caller.root)
         if main is None:
             return {}
         usable = directory if directory is not None and directory.root == main else None
         records = list(caller.records) if caller.records_read else None
+        if views is None:  # a role refresh: the main tree's chats, whichever worktree asks
+            usable = usable or _main_directory(root, env, now, state_of, main)
+        chats = list(views) if views is not None else _views(root, env, now, state_of, usable)
         with _reading(main, foreign=main != caller.root) as conn:
             if conn is None:
                 return {}
-            lines = role_lines(root, env, now, conn, records, state_of, usable, main)
+            lines = role_lines(root, env, now, conn, records, state_of, usable, main, chats, joins)
         return {'roles': [_within_cap(entry) for entry in lines[:ROLES_MAX]], 'rolesVersion': ROLE_LINES_VERSION}
     except Exception:
         return {}
+
+
+def _views(root: Path, env: Mapping[str, str], now: datetime, state_of: Callable[[int, int | None], State],
+           directory: Directory | None) -> list[ChatView]:
+    """The chats a role refresh outside `board --json` reads (sessions_publish); none when they cannot be read."""
+    try:
+        return chat_views(root, env, now, state_of, directory)
+    except Exception:
+        return []

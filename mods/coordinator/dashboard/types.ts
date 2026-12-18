@@ -8,6 +8,8 @@ type Board = import('../hooks/board').Board
 type BoardSession = import('../hooks/board').BoardSession
 type BackgroundLine = import('../hooks/board').BackgroundLine
 type AgBoardRow = import('../hooks/board').AgBoardRow
+type PiBoardRow = import('../hooks/board').PiBoardRow
+type CodexBoardRow = import('../hooks/board').CodexBoardRow
 type BoardCoordinator = import('../hooks/board').BoardCoordinator
 type BoardGone = import('../hooks/board').BoardGone
 type BoardClosedBar = import('../hooks/board').BoardClosedBar
@@ -65,6 +67,16 @@ type NeedChoice = { open: boolean; now: string[] }
 type Asker = { id: string; state: string | null; stuck: string; stuckKind?: string; stuckAnswered?: boolean; age: number | null; asks?: BoardAsk[]; waitingFor?: string | null; unverified?: boolean }
 type Pace = { used: number; gone: number | null; by: number | null; over: boolean; days: number }
 type Tag = { text: string; warn?: boolean }
+// j614 S6 T3: board --json `chats[]` and a role member's `row`/`state`, read ahead of board.ts (board_contract AHEAD).
+type BoardChat = { row: string; tool: string; role: string | null; holder: boolean; open: boolean; busy: boolean; seenAt?: string | null
+  member?: string | null } // the role member it joins (a Claude member's `row` is null: no conversation id in roles[])
+type RoleMemberChat = RoleMember & { row?: string | null; state?: string }
+// One chat drawn in a role row: the board row it joins by `row`.
+type RoleChat = { chat: BoardChat; kind: 'session' | 'coordinator' | 'antigravity' | 'pi' | 'codex'; rank: number; name: string
+  session?: BoardSession; outside?: AgBoardRow | PiBoardRow | CodexBoardRow }
+type RoleRow = { role: RoleLine; title: string; chats: RoleChat[]; members: RoleMemberChat[]; rank: number }
+// The Sessions list by role: the coordinator's role, the others by state group, then the board left with no role.
+type RoleBoard = { coordinator: RoleRow | null; roles: RoleRow[]; noRole: Board }
 type SpaceGroup = { name: string; purpose: string; running: BoardSession[]; gone: BoardGone[]; needs: number }
 type Progress = { done: number; total: number }
 type StuckHolder = { stuck: string; stuckKind?: string; stuckOn?: string | null } | null | undefined

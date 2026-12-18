@@ -2,6 +2,7 @@
 the conftest's honest proof is put back to the real one; each test feeds its own walk."""
 import pytest
 
+import sessions_base
 import sessions_caller_proof as proof
 import sessions_check
 import sessions_directory
@@ -174,6 +175,26 @@ def test_in_the_sandbox_a_codex_chat_holding_a_claude_shells_env_is_refused(tmp_
     in_sandbox(tmp_path, monkeypatch, walk)
     found = sessions_directory.find_caller(tmp_path, {**me(tmp_path), 'CODEX_THREAD_ID': 't1'})
     assert found.session_id == ''
+
+
+def test_in_the_sandbox_an_unreadable_walk_still_takes_the_rule(tmp_path, walk, monkeypatch):
+    in_sandbox(tmp_path, monkeypatch, walk)  # a sandbox walk that cannot be read (a denied row)
+    walk(None)
+    found = caller(tmp_path)
+    assert (found.session_id, found.session_unproven) == (SID_A, False)
+    codex = {**me(tmp_path), 'CODEX_THREAD_ID': 't1'}
+    monkeypatch.setattr(proof, 'COMMAND', 'status')
+    with pytest.raises(sessions_directory.Refusal, match='needs a proven Claude Code session'):
+        sessions_directory.find_caller(tmp_path, codex)  # no rule under Codex: identity-free verbs only
+
+
+def test_in_the_sandbox_a_terminal_only_verb_is_refused_without_a_session_id(monkeypatch):
+    # j729 review I1: `env -u CLAUDE_CODE_SESSION_ID` there; the process list is cut at the sandbox's pid 1
+    monkeypatch.setattr(sessions_base, 'PID_NAMESPACE_NESTED', lambda: True)
+    with pytest.raises(sessions_directory.Refusal, match='own terminal'):
+        sessions_directory._terminal_only({}, processes=lambda: [])
+    monkeypatch.setattr(sessions_base, 'PID_NAMESPACE_NESTED', lambda: False)
+    sessions_directory._terminal_only({}, processes=lambda: [])  # the user's terminal
 
 
 def test_check_proves_one_identity_verb_dry(tmp_path, walk, monkeypatch, capsys):

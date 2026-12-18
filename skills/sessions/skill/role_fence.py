@@ -47,6 +47,14 @@ GRANT_BASIS_ID = re.compile(r'on grant (g[0-9]+)')
 FULL_SHA = re.compile(r'[0-9a-f]{40}')
 ZERO_SHA = '0' * 40  # a pre-push line's sha for a deleted (local) or new (remote) ref
 ANCESTRY_SECONDS = 10  # git merge-base waited for, per pushed ref
+# j727 D5b: a store newer than this code (a rollback left it) may hold rows this code would ignore, so powers fail
+# closed. The known schema = sessions_store.SCHEMA_VERSION, read from the sibling file's bytes (no sessions import).
+STORE_SOURCE = 'sessions_store.py'
+SCHEMA_LINE = re.compile(rb'^SCHEMA_VERSION = ([0-9]+)', re.M)
+STORE_NEWER = ('Refused: this project\'s session store is newer than this Sinter (schema {found}, it knows {known}); '
+               'a rollback left it so. Install Sinter again, or restore the store: python sinter.py restore-stores.')
+SCHEMA_UNKNOWN = ('Refused: cannot read the store schema this Sinter knows ({source} beside role_fence.py). '
+                  'Install Sinter again.')
 
 Walk = list[identity.Proc] | None
 Read = TypeVar('Read')
@@ -120,6 +128,24 @@ def unbound_basis(role: str) -> str:
     return f'{role} seat vacant (role show {role}): role check off'
 
 
+def known_schema() -> int | None:
+    """SCHEMA_VERSION of the sessions_store.py beside this file; None when missing or unreadable."""
+    try:
+        found = SCHEMA_LINE.search(Path(__file__).with_name(STORE_SOURCE).read_bytes())
+    except OSError:
+        return None
+    return int(found.group(1)) if found else None
+
+
+def store_newer(conn: sqlite3.Connection) -> str | None:
+    """The refusal when the store's user_version is above the schema this code knows (or that is unreadable)."""
+    known = known_schema()
+    if known is None:
+        return SCHEMA_UNKNOWN.format(source=STORE_SOURCE)
+    found = conn.execute('PRAGMA user_version').fetchone()[0]
+    return STORE_NEWER.format(found=found, known=known) if found > known else None
+
+
 def fence_rule(power: str, caller: identity.Caller, fence: str | None, conn: sqlite3.Connection,
                owner: Callable[[], bool], push: Push | None = None,
                basis: list[str] | None = None) -> str | None:
@@ -129,6 +155,12 @@ def fence_rule(power: str, caller: identity.Caller, fence: str | None, conn: sql
     apply), before owner proof and the nested line. `basis`: gets the allowed basis appended (push-main prints it)."""
     said = basis if basis is not None else []
     role = role_of(power)
+    newer = store_newer(conn)
+    if newer is not None:
+        if owner():
+            said.append(OWNER_BASIS)
+            return None
+        return newer
     seat = conn.execute('SELECT holder, since, fence_hash FROM role_bindings WHERE role = ?', (role,)).fetchone()
     if seat is None:
         said.append(unbound_basis(role))
@@ -382,7 +414,11 @@ def _refusal(cwd: Path, env: Mapping[str, str], walk_of: Callable[[], Walk],
         return fence_rule(PUSH, identity.resolve(env, identity.project_main(db), walk, conn), fence, conn, deferred,
                           push)
     try:
-        if not _read(db, lambda conn: _bound(conn, role)):
+        newer, bound = _read(db, lambda conn: (store_newer(conn), _bound(conn, role)))
+        if newer is not None:  # j727 D5b: bound or not, a store newer than this code refuses (owner proof only)
+            walk = walk_of()
+            return None if identity.owner_at_console(env, walk, _LazyConsole(console), f'use {PUSH}') else newer
+        if not bound:
             return None
         walk = walk_of()
         push = push_reader()
@@ -398,7 +434,8 @@ def push_refusal(cwd: Path, env: Mapping[str, str], walk: Walk,
                  console: Callable[[], identity.Console | None], push: Push | None = None) -> str | None:
     """The push power for the caller `env` and `walk` describe, in `cwd`'s main tree db. None = allowed: db absent,
     role tables absent, no binding, the holder, the current token (FENCE_ENV) or the owner's proof; a vacant seat is
-    refused; else POWER_REFUSED; HOT_JOURNAL_LINE when a killed writer's journal blocks the read; UNREADABLE_LINE
+    refused; else POWER_REFUSED; STORE_NEWER when the store's schema is above the one this code knows, SCHEMA_UNKNOWN
+    when that schema cannot be read; HOT_JOURNAL_LINE when a killed writer's journal blocks the read; UNREADABLE_LINE
     when git cannot name the project, plus the error's class (`unreadable`) when sqlite cannot read the db. `console`:
     a factory, called only to ask the owner's code. `push`: what is pushed, for a grant (None: grants never apply)."""
     return _refusal(cwd, env, lambda: walk, console, lambda: push)

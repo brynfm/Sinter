@@ -24,7 +24,7 @@ import sessions_next as next_lines
 import sessions_calls
 
 DB_NAME = 'sessions.db'
-SCHEMA_VERSION = 24
+SCHEMA_VERSION = 25
 BUSY_SECONDS = 5  # how long a statement waits on another process's write before it gives up (spec J8)
 BACKUPS_KEPT = 7
 CONVERSATION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')  # a queue key the coordinator could have written
@@ -410,6 +410,13 @@ def _pi_roles(conn: Connection) -> None:
     sessions_pi_roles_migrate.migrate(conn)
 
 
+def _role_chat_member(conn: Connection) -> None:
+    """Schema 25 (j614 S6 P8): role_members.chat_member, nullable, old rows NULL; in sessions_role_store. Also first in
+    23 -> 24: its Pi migration writes members in schema 25's shape. Idempotent."""
+    import sessions_role_store  # lazy: it imports this module
+    sessions_role_store.add_chat_member(conn)
+
+
 # Steps taking version N to N + 1, in order: SQL text, or a callable taking the connection.
 UPGRADES: dict[int, tuple[str | Callable[[Connection], None], ...]] = {
     1: (_USAGE,), 2: (*_JOB_STAGES, *_JOB_STAGES_FILL), 3: (_rebuild_jobs, _list_status_lines), 4: _PROJECTS,
@@ -420,7 +427,7 @@ UPGRADES: dict[int, tuple[str | Callable[[Connection], None], ...]] = {
     # 22 -> 23 adds jobs columns: _remake_jobs (16 -> 17) carries them for a test's set-back store
     # (sessions_msg_store.carry_job_columns); a later step adding jobs columns needs the same carry (review T2-M1)
     19: (_opened_columns, *_RELAYED_ANSWERS), 20: (_notes_tables,), 21: (_role_tables,), 22: (_msg_tables,),
-    23: (_pi_roles,)}
+    23: (_role_chat_member, _pi_roles), 24: (_role_chat_member,)}
 
 
 class StoreError(Exception):
@@ -596,6 +603,7 @@ def create(conn: Connection) -> None:
         _opened_columns(conn)
         _notes_tables(conn)
         _role_tables(conn)
+        _role_chat_member(conn)
         _msg_tables(conn)  # its jobs ALTERs after _rebuild_jobs_v17 (spec D1)
         conn.execute(f'PRAGMA user_version = {SCHEMA_VERSION}')
 

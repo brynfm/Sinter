@@ -18,6 +18,7 @@ from sessions_board_activity import _asks_of, _day_done_and_running, _file_statu
 from sessions_board_views import _here_data
 from sessions_board_text import _coordinator_here_line, _here_line
 from sessions_board import board_data
+from sessions_chat_view import caller_row
 
 
 def _caller_grant(coordinator: Coordinator, caller: Caller, mine: SessionFile | None) -> Grant | None:
@@ -66,7 +67,9 @@ def here_json(root: Path, env: Mapping[str, str], now: datetime,
     files = load_session_files(caller.root)
     line = _here_text(root, env, now, state_of, caller, files)
     directory = build_directory(root, env, now, state_of, caller=caller)
-    return _here_data(board_data(root, caller, directory, files, now, state_of, env), line)
+    board = board_data(root, caller, directory, files, now, state_of, env)
+    row = caller_row(env, caller.session_id)  # j614 S6 T1: the caller's own chat, placed by today's resolvers
+    return {**_here_data(board, line), 'chat': next((chat for chat in board['chats'] if chat['row'] == row), None)}
 
 
 def _here_text(root: Path, env: Mapping[str, str], now: datetime, state_of: Callable[[int, int | None], State],

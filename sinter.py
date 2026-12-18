@@ -15,6 +15,8 @@
     python sinter.py keep-local PATH            this machine's own: status stops listing it
     python sinter.py uninstall [--apply]        remove what Sinter installed, put back what it replaced; plan first
     python sinter.py rollback [--apply]         undo the last install (twice: redo it); plan first
+                                              (--restore-stores: also put back session stores too new for it)
+    python sinter.py restore-stores [--apply]   put back session stores newer than the installed code; plan first
     python sinter.py copy-plugins               refresh third-party/ from the installed marketplace plugins
     python sinter.py packs                      is each third-party/ copy still its source's current text?
     python sinter.py pack [--out DIR]           a zip of Sinter for a colleague (no docs, no tests), with VERSION
@@ -60,7 +62,7 @@ os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')
 HERE = Path(__file__).resolve().parent
 # j462: commands that read or write the Claude config folder refuse a relative CLAUDE_CONFIG_DIR; packaging ones never
 CONFIG_COMMANDS = ('install', 'status', 'adopt', 'clear-allow', 'keep-local', 'uninstall', 'rollback', 'copy-plugins',
-                   'packs')
+                   'packs', 'restore-stores')
 sys.path.insert(0, str(HERE))
 
 from sinterlib import account_window  # noqa: E402
@@ -93,6 +95,7 @@ from sinterlib import proven  # noqa: E402
 from sinterlib import publish as publishing  # noqa: E402
 from sinterlib import publish_repo  # noqa: E402
 from sinterlib import rollback as rolling  # noqa: E402
+from sinterlib import store_restore  # noqa: E402
 from sinterlib import status as statusing  # noqa: E402
 from sinterlib import uninstall as uninstalling  # noqa: E402
 from sinterlib import update as updating  # noqa: E402
@@ -211,6 +214,16 @@ def build_parser(sinter_dir=HERE) -> argparse.ArgumentParser:
     rollback.add_argument('--apply', action='store_true', help='do it, after a backup of what it changes')
     rollback.add_argument('--discard', action='append', default=[], metavar='ID',
                           help='with --apply: roll back this item although it was edited since (the edit is kept)')
+    rollback.add_argument('--restore-stores', action='store_true',
+                          help='after the files: put each session store newer than the code rolled back to back to '
+                               'its pre-upgrade backup (its newer copy kept aside)')
+    restore = sub.add_parser('restore-stores', help='put back session stores newer than the installed code to their '
+                             'pre-upgrade backups (after a files-only rollback); plan first')
+    restore.add_argument('--apply', action='store_true', help='do it; each store copied aside first')
+    for storing in (rollback, restore):
+        storing.add_argument('--include-elsewhere', action='store_true',
+                             help='also restore a store with no upgrade record here (another machine may have '
+                                  'upgraded it; its writes since are lost from the store)')
     sub.add_parser('copy-plugins', help='refresh third-party/ from the installed marketplace plugins')
     sub.add_parser('packs', help="is each third-party/ copy still its source's current text?")
     sub.add_parser('admin-kit', help="a zip an organization's admin reads to approve Sinter's mods").add_argument(
@@ -400,10 +413,12 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
             if args.apply:
                 raise config.Refusal(config.ONLY_ANTIGRAVITY_APPLY)
             choice = dataclasses.replace(choice, note='\n'.join(filter(None, (config.ONLY_ANTIGRAVITY, choice.note))))
-        if args.command in ('clear-allow', 'copy-plugins', 'packs', 'uninstall', 'rollback') and choice.name == config.ANTIGRAVITY:
+        if args.command in ('clear-allow', 'copy-plugins', 'packs', 'uninstall', 'rollback', 'restore-stores') and \
+                choice.name == config.ANTIGRAVITY:
             raise config.Refusal(config.CLAUDE_ONLY.format(what=args.command))
         # final M5: rollback reads the record as bytes alone: a damaged one is what it may put back
-        record = None if args.command == 'rollback' else planning.load_record(config.harness_dirs(env, choice.name)[1])
+        record = None if args.command in ('rollback', 'restore-stores') else planning.load_record(
+            config.harness_dirs(env, choice.name)[1])
         if args.command == 'install':
             if args.discard and not args.apply:
                 raise config.Refusal('--discard goes with --apply.')
@@ -552,10 +567,16 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
         elif args.command == 'rollback':  # D5: the newest backup's manifest alone; the list may be gone
             if args.discard and not args.apply:
                 raise config.Refusal('--discard goes with --apply.')
+            if args.include_elsewhere and not args.restore_stores:
+                raise config.Refusal('--include-elsewhere goes with --restore-stores.')
             claude_dir, data = config.harness_dirs(env, choice.name)
             lines = rolling.main(claude_dir, data, sinter_dir, args.apply, args.discard, now,
-                                 _canary(sinter_dir, env, choice), migration=config.config_dir(env), harness=choice.name)
+                                 _canary(sinter_dir, env, choice), migration=config.config_dir(env), harness=choice.name,
+                                 restore_stores=args.restore_stores, include_elsewhere=args.include_elsewhere)
             failed = args.apply and lines[-1] == statusing.CHECK_FAIL
+        elif args.command == 'restore-stores':  # j727 D5: stores only, against the installed code
+            claude_dir, data = config.harness_dirs(env, choice.name)
+            lines, failed = store_restore.main(claude_dir, data, args.apply, args.include_elsewhere, now)
         elif args.command == 'copy-plugins':
             lines = plugin_copies.copy_all(config.config_dir(env), sinter_dir / 'third-party', now.date().isoformat())
         elif args.command == 'pack':

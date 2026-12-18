@@ -108,7 +108,7 @@ def role_line(cwd: str, session: str, env) -> str:
 
 
 def role_lines(cwd: str, session: str, env) -> str:
-    """This conversation's role lines for the project at `cwd` ('' = none). Loads role_identity (+ role_console) and role_note_text
+    """This conversation's role lines for the project at `cwd` ('' = none). Loads role_identity (+ role_console, pid_namespace) and role_note_text
     (stdlib only) from the installed sessions skill; db read-only, never made. Any failure -> '' (fail open: no repo,
     no db, no skill, git error, corrupt db): a start never breaks on roles."""
     try:

@@ -38,11 +38,13 @@ from sessions_state_dir import (
 
 
 def run_register(root: Path, env: Mapping[str, str], now: datetime, note_text: str, coordinator: bool = False,
-                 state_of: Callable[[int, int | None], State] = process_state, role: str | None = None) -> int:
+                 state_of: Callable[[int, int | None], State] = process_state, role: str | None = None,
+                 join: str | None = None) -> int:
     """`register`: set this session's note, then print its row as the listing now shows it. `role`: its core role
     (j387 R12), kept until another --role; coordinator also takes the coordinator role, as --coordinator. Another
     core role is refused to the coordinator's own session and with --coordinator: the role is a session of its own
-    (final review I1: a coordinator running ready's role fix retagged itself, and ready passed)."""
+    (final review I1: a coordinator running ready's role fix retagged itself, and ready passed). `join`: then its own
+    role join (j614 S6 P2)."""
     coordinator = coordinator or role == 'coordinator'
     if not SESSION_ID.fullmatch(env.get('CLAUDE_CODE_SESSION_ID', '')):
         print('register must run inside a Claude Code session: CLAUDE_CODE_SESSION_ID is missing or malformed.')
@@ -110,6 +112,9 @@ def run_register(root: Path, env: Mapping[str, str], now: datetime, note_text: s
               f'No space lists "{" ".join(name.split())}".\nWith the user\'s OK: sessions.py space move '
               f'{command_word(name, "<its name>")} <space>' if name else
               'No space: this session has no name yet; ask the user to /rename it.')
+    if join:
+        import sessions_role  # lazy: identity and the role store; a refused join is one line, the registration stands
+        sessions_role.join_self(root, env, now, join)
     return 0
 
 

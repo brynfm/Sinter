@@ -486,7 +486,8 @@ def test_a_scanner_path_with_shell_characters_runs(repo, tmp_path):
     scanner = odd / auto.SCANNER_PATH.name
     skill = auto.SCANNER_PATH.parent
     for module in [*skill.glob('privacy_*.py'), *skill.glob('outside_hook_*.py'), skill / 'prepush_scan.py',
-                   skill / 'role_fence.py', skill / 'role_identity.py', skill / 'role_console.py']:  # j508: the role fence
+                   skill / 'role_fence.py', skill / 'role_identity.py', skill / 'role_console.py',
+                   skill / 'pid_namespace.py']:  # j508: the role fence
         (odd / module.name).write_bytes(module.read_bytes())  # j277: the hooks script and its imports
     auto.install_hook(folder, scanner=scanner)
     assert "'\\''" in (folder / '.git' / 'hooks' / 'pre-push').read_text(encoding='utf-8')

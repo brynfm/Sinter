@@ -41,16 +41,22 @@ const coordinatorEntry = (board: Board | null | undefined, query = ''): { id: st
       : coordinatorBusy(co) ? { text: 'busy', tone: 'on' } : { text: co.state === 'busy' ? 'idle' : co.state || 'idle', tone: '' }
   return { id: co.id, name, state }
 }
-const coordinatorRow = (board: Board, query: string): HTMLElement | null => {
+// The coordinator's own row, alone (its group's or its role's).
+const coordinatorItem = (board: Board, query: string): HTMLElement | null => {
   const co = coordinatorEntry(board, query)
   if (!co) return null
+  return h('li.row.coordinator', { id: `row-${co.id}` },
+    h('div.row-top.wraps', {}, sessionLink(co.id, co.name),
+      h(`span.state${co.state.tone ? `.${co.state.tone}` : ''}`, {}, co.state.text),
+      ...queueInfo(board.coordinator).map(text => h('span.counts', {}, text)),
+      fableMarkSpan(board.coordinator && board.coordinator.fableMark), termControl(board, co.id)))
+}
+const coordinatorRow = (board: Board, query: string): HTMLElement | null => {
+  const item = coordinatorItem(board, query)
+  if (!item) return null
   return h('div.group.honorary', {},
     h('h3.group-title', { title: "Never counted toward the day's sessions at once" }, 'Coordinator'),
-    h('ul.group-rows', {}, h('li.row.coordinator', { id: `row-${co.id}` },
-      h('div.row-top.wraps', {}, sessionLink(co.id, co.name),
-        h(`span.state${co.state.tone ? `.${co.state.tone}` : ''}`, {}, co.state.text),
-        ...queueInfo(board.coordinator).map(text => h('span.counts', {}, text)),
-        fableMarkSpan(board.coordinator && board.coordinator.fableMark), termControl(board, co.id)))))
+    h('ul.group-rows', {}, item))
 }
 
 // ---- Antigravity chats, Pi sessions, Codex members (board --json `antigravity[]`, `piSessions[]`, `codexSessions[]`):
@@ -87,21 +93,25 @@ const agEntries = (board: Board | null | undefined, query: string): AgEntry[] =>
 // the state keeps none) and the no-extension mark (Pi spec D5), as the text board shows them.
 type PiEntry = AgEntry & { model: string; cost: string; noExtension: boolean }
 const NO_EXTENSION_TEXT = '(no extension: restart Pi)'
+const piEntry = (r: PiBoardRow): PiEntry => ({ ...outsideEntry(r), model: r.model || '',
+  cost: Number.isFinite(r.costToday) ? `${(r.costToday as number).toFixed(2)} USD today` : '', noExtension: Boolean(r.noExtension) })
 const piEntries = (board: Board | null | undefined, query: string): PiEntry[] =>
-  outsideKept(board && board.piSessions, query).map(r => ({ ...outsideEntry(r), model: r.model || '',
-    cost: Number.isFinite(r.costToday) ? `${(r.costToday as number).toFixed(2)} USD today` : '', noExtension: Boolean(r.noExtension) }))
+  outsideKept(board && board.piSessions, query).map(piEntry)
 
-// A group of outside rows: names are plain text, no open, term or other control.
-const outsideGroup = (title: string, kind: string, rows: (AgEntry & { model?: string; cost?: string; noExtension?: boolean })[]): HTMLElement | null => {
+// One outside row: its name is plain text, no open, term or other control.
+type OutsideShown = AgEntry & { model?: string; cost?: string; noExtension?: boolean }
+const outsideItem = (kind: string, r: OutsideShown): HTMLElement => h(`li.row.${kind}`, {},
+  h('div.row-top.wraps', {}, h('span.name', {}, r.name), h(`span.state${r.state.tone ? `.${r.state.tone}` : ''}`, { title: r.title }, r.state.text),
+    r.noExtension ? h('span.state.warn', {}, NO_EXTENSION_TEXT) : null,
+    r.open ? h('span.dim', {}, `${r.open} open`) : null, r.place ? h('span.dim', {}, r.place) : null,
+    r.model ? h('span.dim', {}, `model ${r.model}`) : null, r.cost ? h('span.dim', {}, r.cost) : null),
+  h('div.muted', {}, r.status))
+// A group of outside rows.
+const outsideGroup = (title: string, kind: string, rows: OutsideShown[]): HTMLElement | null => {
   if (!rows.length) return null
   return h('div.group', {},
     h('h3.group-title', {}, `${title} `, h('span.count', {}, String(rows.length))),
-    h('ul.group-rows', {}, rows.map(r => h(`li.row.${kind}`, {},
-      h('div.row-top.wraps', {}, h('span.name', {}, r.name), h(`span.state${r.state.tone ? `.${r.state.tone}` : ''}`, { title: r.title }, r.state.text),
-        r.noExtension ? h('span.state.warn', {}, NO_EXTENSION_TEXT) : null,
-        r.open ? h('span.dim', {}, `${r.open} open`) : null, r.place ? h('span.dim', {}, r.place) : null,
-        r.model ? h('span.dim', {}, `model ${r.model}`) : null, r.cost ? h('span.dim', {}, r.cost) : null),
-      h('div.muted', {}, r.status)))))
+    h('ul.group-rows', {}, rows.map(r => outsideItem(kind, r))))
 }
 // The Antigravity group; null when the board has none.
 const agBlock = (board: Board | null | undefined, query: string): HTMLElement | null => outsideGroup('Antigravity', 'antigravity', agEntries(board, query))
@@ -310,6 +320,7 @@ let activityFilter: ActivityFilter = 'all'
 const byActivity = (board: Board, pick: ActivityFilter): Board => {
   if (pick === 'all') return board
   const co = board.coordinator
+  const chats = (board as Board & { chats?: BoardChat[] }).chats // Codex chats in no role have no codexSessions row
   const outside = (row: AgBoardRow): boolean => Number.isFinite(ms(row.seenAt)) &&
     !Number.isFinite(row.quietSeconds) && Boolean(row.busy) === (pick === 'busy')
   return { ...board,
@@ -318,7 +329,9 @@ const byActivity = (board: Board, pick: ActivityFilter): Board => {
     antigravity: board.antigravity?.filter(outside),
     piSessions: board.piSessions?.filter(outside),
     codexSessions: board.codexSessions?.filter(outside),
-    notRunning: [] }
+    ...(chats ? { chats: chats.filter(c => c.tool !== 'codex' || (c.open && Number.isFinite(ms(c.seenAt ?? null)) // FR4
+      && Boolean(c.busy) === (pick === 'busy'))) } : {}),
+    notRunning: [] } as Board
 }
 
 // Sessions under their spaces, in the agreement's order, then those in none (a session whose space is not listed
@@ -493,11 +506,40 @@ const viewSwitch = (view: string): HTMLElement => h('div.view-switch', {}, 'Grou
       renderSide(data && data.board)
     } }, choice)))
 
-const renderSessions = (whole: Board | null | undefined, changed: Set<string>): void =>
+// The Sessions list, and the Roles block above it only while the list is not drawn by role (j614 S6 T3).
+let roleRowsDrawn = false
+const renderSessions = (whole: Board | null | undefined, changed: Set<string>): void => {
   keepFocus(document, () => byId('groups'), () => drawSessions(whole, changed))
+  const rolesBox = document.getElementById('roles') // absent in a page from before j529
+  if (rolesBox) renderRoles(rolesBox, roleRowsDrawn ? null : whole || null)
+}
+
+// Today's kind groups (Working, Granted, ...) over a board's sessions.
+const kindGroups = (board: Board, changed: Set<string>, showSpace: boolean, whole?: Board): HTMLElement[] => {
+  const list = sorted(board)
+  const listed = new Set(list.map(s => s.id))
+  const under = (s: BoardSession): string | null => otherParent(s, board) ?? (whole ? parentName(s, whole, listed) : null)
+  const out: HTMLElement[] = []
+  for (const group of GROUPS) {
+    const members = groupNested(list, group.kind)
+    if (!members.length) continue
+    out.push(h('div.group', {},
+      h('h3.group-title', {}, group.title, ' ', h('span.count', {}, String(members.length))),
+      h('ul.group-rows', {}, members.map(r => sessionRow(r.item, board, changed, showSpace, r.depth, r.depth ? null : under(r.item))))))
+  }
+  return out
+}
+
+// No role (T3): the chats in no role, by tool: Claude's in today's kind groups, then Antigravity, Pi, Codex.
+const noRoleBlock = (rest: Board, changed: Set<string>, showSpace: boolean, query: string, whole: Board): HTMLElement[] => {
+  const parts = [...kindGroups(rest, changed, showSpace, whole), agBlock(rest, query), piBlock(rest, query), codexBlock(rest, query)]
+    .filter((part): part is HTMLElement => Boolean(part))
+  return parts.length ? [h('h3.group-title.no-role', {}, 'No role'), ...parts] : []
+}
 
 const drawSessions = (whole: Board | null | undefined, changed: Set<string>): void => {
   const groups = byId('groups')
+  roleRowsDrawn = false
   if (!whole) return fill(groups)
   openRows = readOpenRows()
   const matches = filterBoard(whole, filterText)
@@ -518,15 +560,17 @@ const drawSessions = (whole: Board | null | undefined, changed: Set<string>): vo
   const empty = co || ag || pi || codex ? null : h('p.nothing', {}, none)
   if (view === 'space' && bySpace)
     return fill(groups, switcher, co, bySpace.length ? bySpace.map(g => spaceGroup(g, board, changed)) : empty, ag, pi, codex, quiet)
-  const list = sorted(board)
-  const out: HTMLElement[] = []
-  for (const group of GROUPS) {
-    const members = groupNested(list, group.kind)
-    if (!members.length) continue
-    out.push(h('div.group', {},
-      h('h3.group-title', {}, group.title, ' ', h('span.count', {}, String(members.length))),
-      h('ul.group-rows', {}, members.map(r => sessionRow(r.item, board, changed, Boolean(bySpace), r.depth, r.depth ? null : otherParent(r.item, board))))))
+  const byRole = roleBoard(board, filterText)
+  if (byRole) { // T3: the coordinator, the roles by state group, then No role; a narrowed list drops roles it emptied
+    roleRowsDrawn = true
+    const narrowed = activityFilter !== 'all' || Boolean(filterText.trim())
+    const rows = [byRole.coordinator, ...byRole.roles].filter((r): r is RoleRow => r !== null && (!narrowed || r.chats.length > 0))
+    const lead = byRole.coordinator ? null : co
+    const rest = noRoleBlock(byRole.noRole, changed, Boolean(bySpace), filterText, board)
+    return fill(groups, switcher, lead, rows.map(r => roleGroup(r, board, changed, Boolean(bySpace), filterText)),
+      lead || rows.length || rest.length ? rest : h('p.nothing', {}, none), quiet)
   }
+  const out = kindGroups(board, changed, Boolean(bySpace))
   fill(groups, switcher, co, out.length ? out : empty, ag, pi, codex, quiet)
 }
 

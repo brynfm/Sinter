@@ -105,6 +105,12 @@ def test_unreadable_walk_is_not_user_view(room, capsys, monkeypatch):
     assert shown_at(room) == [None]
 
 
+def test_a_clean_walk_in_a_bash_sandbox_is_not_user_view(monkeypatch):
+    # j729: a Claude command there with no session id would read as the user: its walk is cut at the sandbox's pid 1
+    monkeypatch.setattr(role_identity, 'BASH_SANDBOX', lambda: True)
+    assert not user_view.is_user_view('', TERMINAL) and not user_view.is_user_view(None, TERMINAL)
+
+
 def test_terminal_walk_without_harness_is_user_view(room, capsys, monkeypatch):
     assert user_view.is_user_view('', TERMINAL) and user_view.is_user_view(None, TERMINAL)
     assert not user_view.is_user_view(SID_C, TERMINAL) and not user_view.non_claude_walk(TERMINAL)

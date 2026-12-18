@@ -77,7 +77,7 @@ def test_bound_pi_helper_becomes_member_and_holder_all_else_kept(conn, tmp_path)
     bind_pi(conn)
     before = tables(conn)  # branch pi/helper and worktree pi-helper: files the migration never opens (no I/O)
     store.upgrade(conn, 23)
-    assert store.version(conn) == store.SCHEMA_VERSION == 24
+    assert store.version(conn) == store.SCHEMA_VERSION >= 24  # 25 (j614 S6) adds role_members.chat_member
     assert tables(conn) == before  # job, outbox item, grant, Pi row name, externals row: as they were
     seat = roles.binding(conn, 'helper')
     assert seat.holder == PI_ROW and seat.revision == 1
@@ -95,8 +95,9 @@ def test_unbound_external_becomes_a_vacant_role(conn):
 
 
 def test_live_other_tool_holder_kept_pi_added_as_member(conn, tmp_path):
-    conn.execute("INSERT INTO role_members VALUES ('helper', '1', 1, 'claude', 4100, 'x', 'Builder', ?, 'session', "
-                 'NULL)', (STAMP,))
+    conn.execute('INSERT INTO role_members (role, member_id, session_row, harness, pid, proc_start, label, joined_at, '
+                 "joined_how, left_at) VALUES ('helper', '1', 1, 'claude', 4100, 'x', 'Builder', ?, 'session', NULL)",
+                 (STAMP,))
     roles.move_seat(conn, 'helper', None, holder='1', reserved_for=None, fence_hash=None, claim_tip=None, since=STAMP)
     bind_pi(conn)
     state = core.state_file(core.pi_state_dir(os.environ), PI_ROW)
@@ -119,8 +120,9 @@ def test_live_other_tool_holder_kept_pi_added_as_member(conn, tmp_path):
 def test_upgrade_rolled_back_keeps_bound_and_off_shape_row_skipped(conn, tmp_path):
     """Review M8: a rollback undoes the unbind and leaves `bound`. M6: a `PI-...` id (off core.ROW_ID) is no Pi row:
     the upgrade neither raises on it nor unbinds it."""
-    conn.execute("INSERT INTO role_members VALUES ('helper', '1', 1, 'claude', 4100, 'x', 'Builder', ?, 'session', "
-                 'NULL)', (STAMP,))
+    conn.execute('INSERT INTO role_members (role, member_id, session_row, harness, pid, proc_start, label, joined_at, '
+                 "joined_how, left_at) VALUES ('helper', '1', 1, 'claude', 4100, 'x', 'Builder', ?, 'session', NULL)",
+                 (STAMP,))
     roles.move_seat(conn, 'helper', None, holder='1', reserved_for=None, fence_hash=None, claim_tip=None, since=STAMP)
     bind_pi(conn)
     conn.execute("INSERT INTO sessions (id, conversation_id, name, has_file) VALUES (3, 'PI-x y', 'pi:helper', 1)")

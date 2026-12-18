@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
 
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
+import sessions_upgrade_log as upgrade_log
 from outside_hook_core import ROW_ID as OUTSIDE_ROW_ID
 from sessions_base import (
     AGREEMENT, COORDINATOR_FILE, CORE_ROLES, DATABASE, decode_text, FILES_DIR, FORMER_IDS_MAX, _home, IMPORTED_PREFIX,
@@ -715,13 +716,11 @@ def _open_write(project: Path) -> tuple[store.Connection, list[Path]]:
         found = store.version(conn)  # read again inside: another process may have upgraded meanwhile
         imported: list[Path] = []
         if found == 0:
+            upgrade_log.refuse_changed_code(conn)  # j727 D3: code rolled back under this process: no make
             store.create(conn)
             imported = _import_json(conn, project)
-        elif found < store.SCHEMA_VERSION:
-            # Reserve the writer through copy and upgrade. R43: backup() on the writer itself would hang.
-            with contextlib.closing(store.connect(conn.path, read_only=True)) as reader:
-                store.backup_before_upgrade(reader, conn.path.parent, datetime.now().astimezone().date().isoformat())
-            store.upgrade(conn, found)
+        elif found < store.SCHEMA_VERSION:  # its pre-upgrade copy (R43), j727 D3 check and D4 log: upgrade_log
+            upgrade_log.upgrade(conn, found)
         return conn, imported
     except BaseException:
         with contextlib.suppress(store.StoreError):

@@ -20,6 +20,9 @@ ROLES_MAX = 64
 ROLE_MEMBERS_MAX = 128
 ROLE_LABEL_MAX = 200  # raw label length; over it -> blanked to its fallback, never drops roles
 _ROLE_ID = re.compile(r'[0-9A-Za-z][0-9A-Za-z-]*')
+# j614 S6 T3: a member's chat state (sessions_role_lines.CHAT_STATES), in board order; the board's tool -> row source.
+CHAT_STATES = ('busy', 'idle', 'quiet', 'closed')
+_SOURCES = {'claude': 'Claude Code', 'antigravity': 'Antigravity', 'pi': 'Pi', 'codex': 'Codex'}
 
 
 def _check(ok):
@@ -312,6 +315,7 @@ def project(board: dict, *, links=False) -> dict:
     if co is not None:
         running = _flag(_object(co), 'running', None)
         add(co, 'Claude Code', _state(co, co) if running else 'Not running', asks=running, coordinator=True)
+    lead = _key('Claude Code', co) if co is not None else None
     for row in _rows(board.get('sessions')):
         status = {} if row.get('status') is None else _object(row['status'])
         add(row, 'Claude Code', _state(row, status), _doing(status, visible), asks=True)
@@ -339,7 +343,7 @@ def project(board: dict, *, links=False) -> dict:
         key = session_keys.get(token)
         if key is not None:
             owners[job['ref']] = key
-    data = dict(version=1, name=name, at=at, open=count, sessions=list(sessions.values()),
+    data = dict(version=1, name=name, at=at, open=count, sessions=_roles_first(board, list(sessions.values()), lead),
                 needs=needs, jobs=jobs)
     if links:
         data['jobOwners'] = owners
@@ -390,7 +394,8 @@ def _role_member(member):
     return dict(member=token, harness=_code(member.get('harness')), label=_role_label(member.get('label'), token),
                 joinedAt=_timestamp(member.get('joinedAt')), leftAt=_optional(member.get('leftAt'), _timestamp),
                 chat=dict(harness=harness, label=_role_label(chat.get('label'), harness), mode=chat['mode']),
-                tag=_optional(member.get('tag'), _code), **{'continue': member.get('continue')})  # tag: 'pi' or None
+                tag=_optional(member.get('tag'), _code), **{'continue': member.get('continue')},  # tag: 'pi' or None
+                **({'state': member['state']} if member.get('state') in CHAT_STATES else {}))  # T3; older data: none
 
 
 def _role(row):
@@ -430,3 +435,51 @@ def _roles(board):
         return roles
     except Exception:  # untrusted board data: any failure here leaves the rest of the board intact
         return None
+
+
+def _role_rank(role):
+    """A role's state group (T3): its holder's chat state; vacant or legacy -> its best current member's; none last."""
+    members = _rows(role.get('members', []))
+    states = {member.get('member'): member.get('state') for member in members}
+    holder = role.get('holder')
+    held = holder.get('member') if type(holder) is dict else None
+    if held is not None and held in states:
+        found = [states[held]]
+    else:
+        found = [states[member.get('member')] for member in members if member.get('leftAt') is None]
+    ranks = [CHAT_STATES.index(state) for state in found if state in CHAT_STATES]
+    return min(ranks, default=len(CHAT_STATES))
+
+
+def _roles_first(board, rows, lead):
+    """T3 (j614 S6): the coordinator's row, then each role's chats (holder first), roles by state group (busy, idle,
+    quiet, closed), a vacant role by its best member's; then every other row (no role) in the board's order. A chat
+    joins its row by `chats[].row` (a Codex chat through its role member: `chats[].member`, else the member's `row`).
+    Own scope: older data or any fault keeps
+    the rows as given; never drops or repeats a row."""
+    try:
+        if 'chats' not in board or 'roles' not in board:
+            return rows
+        roles = [role for role in _rows(board['roles']) if _role_id(role.get('role'))]
+        codex = {member['row']: member.get('member') for role in roles for member in _rows(role.get('members', []))
+                 if member.get('harness') == 'codex' and type(member.get('row')) is str}
+        by_key = {row['key']: row for row in rows}
+        placed = {}
+        for chat in _rows(board['chats']):
+            role, tool, row = chat.get('role'), chat.get('tool'), chat.get('row')
+            if not _role_id(role) or tool not in _SOURCES or type(row) is not str:
+                continue
+            token = (chat.get('member') or codex.get(row, row)) if tool == 'codex' else row
+            if type(token) is not str or not re.fullmatch(r'[A-Za-z0-9._:-]{1,128}', token):
+                continue
+            key = _key(_SOURCES[tool], {'id': token})
+            if key in by_key and key != lead:
+                placed.setdefault(role, []).append((chat.get('holder') is not True, key))
+        out = [by_key[lead]] if lead in by_key else []
+        for role in sorted(roles, key=_role_rank):
+            out += [by_key[key] for _, key in sorted(placed.get(role['role'], []), key=lambda pair: pair[0])]
+        taken = {row['key'] for row in out}
+        _check(len(taken) == len(out))
+        return out + [row for row in rows if row['key'] not in taken]
+    except Exception:  # untrusted board data: the order falls back, the rows stand
+        return rows

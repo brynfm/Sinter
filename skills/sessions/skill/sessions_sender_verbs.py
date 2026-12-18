@@ -95,7 +95,7 @@ _PROPOSE_LOCAL: dict[str, Validator] = {  # pi propose's local-entry verbs and t
     'job': JOB}
 TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('setup',): {'user': FREE, 'project_part': FREE, 'style': CHOICE, 'state_dir': FREE},
-    ('register',): {'note': FREE, 'role': CHOICE}, ('decline',): {'role': HANDLE},
+    ('register',): {'note': FREE, 'role': CHOICE, 'join': HANDLE}, ('decline',): {'role': HANDLE},
     ('backlog', 'add'): {'sender': HANDLE, 'job': FREE, 'text': FREE, 'text_file': FREE, 'project': HANDLE,
                          'phase': PHASE},
     ('backlog', 'done'): {'number': JOB, 'note_file': FREE, 'handed_to': JOB},
@@ -199,10 +199,11 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('rename-names',): {'from_prefix': FREE, 'to_prefix': FREE, 'projects_folder': FREE, 'project': FREE},
     ('tokens',): {'project': FREE}, ('export',): {'project': FREE, 'since': STAMP}, ('snapshot',): {'folder': FREE},
     ('calls',): {'day': STAMP, 'by': CHOICE},
-    ('role', 'show'): {'role': HANDLE}, ('role', 'join'): {'role': HANDLE, 'label': FREE, 'harness': CHOICE},
+    ('role', 'show'): {'role': HANDLE},
+    ('role', 'join'): {'role': HANDLE, 'label': FREE, 'harness': CHOICE, 'chat': HANDLE},
     ('role', 'claim'): {'role': HANDLE, 'because': FREE, 'to': HANDLE},
     ('role', 'release'): {'role': HANDLE, 'to': HANDLE, 'text': FREE, 'text_file': FREE, 'fence': HANDLE},
-    ('role', 'leave'): {'role': HANDLE}, ('role', 'check'): {'power': HANDLE, 'fence': HANDLE, 'project': FREE},
+    ('role', 'leave'): {'role': HANDLE, 'member': HANDLE}, ('role', 'check'): {'power': HANDLE, 'fence': HANDLE, 'project': FREE},
     ('msg', 'join'): {'label': FREE}, ('msg', 'admit'): {'code': _admit_code}, ('msg', 'revoke'): {'member': _member_id},
     ('msg', 'trust'): {'state': CHOICE},
 }

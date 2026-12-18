@@ -243,7 +243,7 @@ def test_role_table_and_refusal_text_live_in_role_fence():
     assert role.FENCE_ENV is role_fence.FENCE_ENV
     assert identity.PROJECT_DB == DATABASE  # the role db's place, as the hook and sessions.py name it
     for line in (role_fence.HOT_JOURNAL_LINE, role_fence.UNREADABLE_LINE, role_fence.POWER_REFUSED,
-                 role_fence.NESTED_REFUSED):
+                 role_fence.NESTED_REFUSED, role_fence.STORE_NEWER, role_fence.SCHEMA_UNKNOWN):
         assert not any(word in line for word in ('--no-verify', 'SINTER_ROLE_FENCE', 'terminal')), line
 
 
@@ -642,3 +642,21 @@ def test_hook_git_asks_drop_command_line_config(monkeypatch):
     cleaned = role_fence.file_config_env()
     assert not {'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'} & set(cleaned)
     assert cleaned.get('GIT_DIR_KEEP_ME') == 'y'
+
+
+def test_prepush_store_newer_than_this_code_refuses_bound_or_not(pushed, monkeypatch):
+    """j727 D5b: a rollback left the store above the schema this code knows: rows it would ignore may restrict
+    powers, so the fence fails closed (no binding too); the owner's console proof still passes; an unreadable known
+    schema refuses."""
+    known = role_fence.known_schema()
+    assert known == store.SCHEMA_VERSION  # read from the sibling file's bytes: one source
+    assert push_as(pushed, {}, CODEX_WALK) is None  # at the known schema: unbound allows, as before
+    with closing(sqlite3.connect(pushed / DATABASE)) as conn:
+        conn.execute(f'PRAGMA user_version = {known + 1}')
+        conn.commit()
+    newer = role_fence.STORE_NEWER.format(found=known + 1, known=known)
+    assert push_as(pushed, {}, CODEX_WALK) == newer
+    assert push_as(pushed, CLAUDE_A, CLAUDE_WALK) == newer
+    assert push_as(pushed, {}, SHELL_WALK, Console) is None  # owner at the console
+    monkeypatch.setattr(role_fence, 'STORE_SOURCE', 'no_such_store.py')
+    assert push_as(pushed, {}, CODEX_WALK) == role_fence.SCHEMA_UNKNOWN.format(source='no_such_store.py')

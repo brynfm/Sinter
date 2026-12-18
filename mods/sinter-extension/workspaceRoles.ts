@@ -13,11 +13,13 @@ const STATES = ['held', 'holder-gone', 'vacant', 'reserved'] as const
 const HOWS = ['holds', 'claim', 'owner-takeover', 'setup', 'none'] as const
 const ACTIONS = ['command', 'prompt'] as const
 const CHAT_MODES = ['running', 'resume', 'recover', 'picker', 'none', 'unknown'] as const
+const CHAT_STATES = ['busy', 'idle', 'quiet', 'closed'] as const // j614 S6 T3: a member's chat, in board order
 const ROLES_VERSION = 1, ROLES_MAX = 64, ROLE_MEMBERS_MAX = 128, ROLE_LABEL_MAX = 200
 type How = typeof HOWS[number]
 type Member = {
   member: string; harness: string; label: string; joinedAt: string; leftAt: string | null
   chat: { harness: string; label: string; mode: typeof CHAT_MODES[number] }; tag: string | null; continue: How | null
+  state?: typeof CHAT_STATES[number] // T3; absent in older data or when off the list (never drops a role)
 }
 type Holder = { member: string | null; harness: string | null; harnessLabel: string | null; label: string; legacy: boolean }
 type RoleLine = {
@@ -72,7 +74,7 @@ function member(v: unknown): Member {
   const harness = code(chat.harness)
   return { member: v.member, harness: code(v.harness), label: label(v.label, v.member), joinedAt: time(v.joinedAt),
     leftAt: optional(v.leftAt, time), chat: { harness, label: label(chat.label, harness), mode: chat.mode },
-    tag: optional(v.tag, code), continue: how }
+    tag: optional(v.tag, code), continue: how, ...(among(CHAT_STATES, v.state) ? { state: v.state } : {}) }
 }
 
 function role(v: unknown): RoleLine {
@@ -146,17 +148,27 @@ function summary(r: RoleLine): string {
   if (r.state === 'vacant') return 'vacant'
   if (r.state === 'reserved') return r.reservedFor
     ? 'reserved for ' + (r.members.find(m => m.member === r.reservedFor)?.label || r.reservedFor) : 'reserved'
-  const h = r.holder, mode = h?.member ? r.members.find(m => m.member === h.member)?.chat.mode : undefined
-  return [h && h.label + (h.harnessLabel ? ' (' + h.harnessLabel + ')' : ''), mode && 'chat ' + mode,
-    r.since && 'since ' + when(r.since), r.state].filter(Boolean).join(', ')
+  const h = r.holder, held = h?.member ? r.members.find(m => m.member === h.member) : undefined
+  return [h && h.label + (h.harnessLabel ? ' (' + h.harnessLabel + ')' : ''), held && 'chat ' + held.chat.mode,
+    held?.state, r.since && 'since ' + when(r.since), r.state].filter(Boolean).join(', ')
 }
+
+// A role's state group (T3, as projection.py `_role_rank`): its holder's chat state; vacant -> its best current
+// member's; none known -> last. Sorting by it keeps the board's order among equals.
+function roleRank(r: RoleLine): number {
+  const held = r.holder?.member ? r.members.find(m => m.member === r.holder?.member) : undefined
+  const states = held ? [held.state] : r.members.filter(m => !m.leftAt).map(m => m.state)
+  return Math.min(CHAT_STATES.length, ...states.map(s => s ? CHAT_STATES.indexOf(s) : CHAT_STATES.length))
+}
+const byRank = (roles: RoleLine[]): RoleLine[] => roles.map((r, at) => ({ r, at, rank: roleRank(r) }))
+  .sort((a, b) => a.rank - b.rank || a.at - b.at).map(x => x.r)
 
 // Per member: the command entry (disabled by `reason`; a `none` member's says it cannot hold, no copy) and, when the
 // role's note builds a prompt, the prompt entry.
 function roleTree(roles: RoleLine[] | undefined, prompts: string[], reason = blocked()): TreeNode[] {
   if (!roles) return [{ id: 'roles', label: NO_ROLES, icon: 'info' }]
   return [{ id: 'roles', label: 'Roles', icon: 'organization', expanded: true, description: String(roles.length),
-    children: roles.map(r => ({ id: 'role-' + r.role, label: r.role, description: display(summary(r)), icon: 'person',
+    children: byRank(roles).map(r => ({ id: 'role-' + r.role, label: r.role, description: display(summary(r)), icon: 'person',
       children: r.members.filter(m => m.continue).flatMap(m => {
         const at = 'role-' + r.role + ':' + m.member, chat = m.label + ' (' + m.chat.label + ')'
         const command: TreeNode = m.continue === 'none' ? { id: at, label: display(chat), icon: 'circle-slash', description: CANNOT }

@@ -18,6 +18,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pid_namespace  # the Bash sandbox rule, stdlib only (shared with role_identity)
+from pid_namespace import INITIAL_PID_NAMESPACE, RUNTIME_FD_EXEC, RUNTIME_SHELLS, SANDBOX_PID_ONE  # noqa: F401
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_command_words import command_word, COMMAND_WORD  # noqa: F401 -- leaf; re-exported for the printing sites
 from outside_hook_process import (  # noqa: F401 -- the hook's stdlib copy; names re-exported unchanged
@@ -483,12 +485,6 @@ def load_records(root: Path, stamp: str) -> tuple[list[Record], int]:
     return records, unreadable
 
 
-INITIAL_PID_NAMESPACE = 'pid:[4026531836]'  # PROC_PID_INIT_INO: the kernel's first PID namespace, fixed since 3.8
-
-
-SANDBOX_PID_ONE = 'bwrap'  # Claude Code's Linux Bash sandbox: bubblewrap runs as pid 1 of the namespace it makes
-
-
 def _pid_one_comm(read: Callable[[str], str] = _read_proc) -> str | None:
     """The name of pid 1 in this process's PID namespace (/proc/1/comm); None when unreadable."""
     try:
@@ -500,10 +496,6 @@ def _pid_one_comm(read: Callable[[str], str] = _read_proc) -> str | None:
 PID_ONE_COMM: Callable[[], str | None] = _pid_one_comm  # test seam: read as sessions_base.PID_ONE_COMM
 
 
-# Claude Code's sandbox runtime (managed sandbox) starts each command as `/proc/self/fd/<n> <shell> -c <command>`:
-# pid 1 of its namespace is that fd exec (comm = the fd number), and it sets SANDBOX_RUNTIME=1.
-RUNTIME_FD_EXEC = re.compile(r'/proc/self/fd/[0-9]+')  # ASCII digits: \d takes any Unicode digit
-RUNTIME_SHELLS = frozenset({'bash', 'sh', 'zsh', 'dash'})
 
 
 def _pid_one_argv(read: Callable[[str], str] = _read_proc) -> list[str] | None:
@@ -533,26 +525,8 @@ def pid_one_shown() -> str:
 
 
 def _runtime_pid_one() -> bool:
-    """pid 1 is the sandbox runtime's fd exec running a shell's -c command, and the runtime's flag is set. The flag
-    alone is env, forgeable by anyone: it only narrows the argv match, never stands for it."""
-    argv = PID_ONE_ARGV()
-    return (SANDBOX_RUNTIME_SET() and argv is not None and len(argv) >= 3
-            and RUNTIME_FD_EXEC.fullmatch(argv[0]) is not None
-            and argv[1].rsplit('/', 1)[-1] in RUNTIME_SHELLS and argv[2] == '-c')
-
-
-def _below_first_namespace(levels: Callable[[], int] | None, readlink: Callable[[str], str]) -> bool:
-    """NSpid depth over 1, or, as bubblewrap mounts its own /proc (NSpid then shows one level), a pid namespace link
-    other than the kernel's first one's. Unreadable -> False."""
-    if levels is None:
-        import sessions_process_chain  # at call time: it imports this module
-        levels = sessions_process_chain._ns_levels
-    with contextlib.suppress(OSError, ValueError):
-        if levels() > 1:
-            return True
-    with contextlib.suppress(OSError):
-        return readlink('/proc/self/ns/pid') != INITIAL_PID_NAMESPACE
-    return False
+    """pid_namespace.runtime_pid_one by this module's seams."""
+    return pid_namespace.runtime_pid_one(PID_ONE_ARGV(), SANDBOX_RUNTIME_SET())
 
 
 def _live_nested(platform: str = sys.platform, levels: Callable[[], int] | None = None,
@@ -562,10 +536,12 @@ def _live_nested(platform: str = sys.platform, levels: Callable[[], int] | None 
     below the kernel's first namespace AND that namespace's pid 1 is bubblewrap or the sandbox runtime's fd exec
     (_runtime_pid_one). A container, devcontainer or WSL2 session (pid 1 init, systemd, docker-init, a shell) is not
     nested: its own records are in view, so an out-of-view one there is crafted. Not Linux, or unreadable -> False.
-    `levels` None = sessions_process_chain._ns_levels; `pid_one` None = PID_ONE_COMM."""
-    if not platform.startswith('linux') or not _below_first_namespace(levels, readlink):
-        return False
-    return (pid_one or PID_ONE_COMM)() == SANDBOX_PID_ONE or _runtime_pid_one()
+    `levels` None = sessions_process_chain._ns_levels; `pid_one` None = PID_ONE_COMM. The rule: pid_namespace."""
+    if levels is None:
+        import sessions_process_chain  # at call time: it imports this module
+        levels = sessions_process_chain._ns_levels
+    return pid_namespace.live_nested(platform, levels, readlink, pid_one or PID_ONE_COMM, PID_ONE_ARGV,
+                                     SANDBOX_RUNTIME_SET)
 
 
 _nested_seen: list[bool] = []  # _live_nested once per run: a process keeps its PID namespace
