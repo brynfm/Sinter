@@ -34,6 +34,7 @@ export const worktreeLine = async ($: EngineInterface, root: string): Promise<st
   if (!(await $.fs.exists(`${root}/.claude/worktrees`)) && !(await isWorkspaceRoot($, root))) return ''
   const ran = await $.process.run([await python($), await sessionsScript($), 'worktrees', '--brief'], {
     cwd: root,
+    env: { SINTER_CALLER: 'mod' },
     timeoutMs: 60_000,
   })
   return ran.exitCode === 0 ? ran.stdout.trim() : ''

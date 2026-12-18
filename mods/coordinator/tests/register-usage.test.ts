@@ -366,7 +366,7 @@ test('the coordinator reads the Fable week on its first tick, then not again wit
   await $.session.start(START)
   await w.clock.advance(10_000)
   expect(w.fableRuns().map(r => ({ argv: r.argv, env: r.env, cwd: r.cwd }))).toEqual([
-    { argv: ['python', SESSIONS_PY, 'usage', '--fable'], env: { CLAUDE_PID: '27664', CLAUDE_CODE_SESSION_ID: 'co-id' }, cwd: PROJECT },
+    { argv: ['python', SESSIONS_PY, 'usage', '--fable'], env: { CLAUDE_PID: '27664', CLAUDE_CODE_SESSION_ID: 'co-id', SINTER_CALLER: 'mod' }, cwd: PROJECT },
   ])
   await w.clock.advance(28 * MIN)
   expect(w.fableRuns().length).toBe(1)

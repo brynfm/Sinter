@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,7 @@ import sessions
 import sessions_day
 import sessions_role as role
 import sessions_role_store as roles
+import sessions_store as store
 import sessions_work
 import test_role_commands as commands
 from helpers import NOW, SID_A, SID_B, SID_C, alive, me, project
@@ -226,8 +228,8 @@ def pushed(tmp_path, monkeypatch):
     return found
 
 
-def push_as(folder, env, walk, console=never_opened):
-    return role_fence.push_refusal(folder, env, walk, console)
+def push_as(folder, env, walk, console=never_opened, push=None):
+    return role_fence.push_refusal(folder, env, walk, console, push)
 
 
 def held_by(holder, since=SEATED, harness='claude'):
@@ -425,7 +427,7 @@ def test_fence_reads_db_under_path_with_space_and_hash(tmp_path, privacy_git):
 
 def gate_spy(monkeypatch, answer):
     calls = []
-    monkeypatch.setattr(role_fence, 'push_gate', lambda root, env: calls.append(root) or answer)
+    monkeypatch.setattr(role_fence, 'push_gate', lambda root, env, lines=None, remote=None, url=None: calls.append(root) or answer)
     return calls
 
 
@@ -507,3 +509,136 @@ def test_push_gate_refuses_any_error_and_names_its_class(pushed, monkeypatch, ca
     assert role_fence.push_gate(pushed, CLAUDE_A) == 1
     said = capsys.readouterr().err
     assert said.strip() == f'{role_fence.UNREADABLE_LINE}\nCause: TypeError.' and SID_A not in said
+
+
+# -- push rights beyond the seat (j719 spec Tests 1, 2, 5, 6, 7) ----------------------------------------------------
+
+GRANTED = 'a' * 40
+ELSEWHERE = 'b' * 40
+ORIGIN_AT = 'c' * 40  # origin main's sha before the push
+ZERO = role_fence.ZERO_SHA
+MAIN_REF = role_fence.GRANT_REF
+CODEX_DEV = {role_fence.FENCE_ENV: 'tok-dev'}  # the Codex holder of the dev seat, by its token
+
+
+def seat_role(folder, name, holder, fence=None):
+    with _writing(folder) as conn:
+        roles.move_seat(conn, name, None, holder=holder, reserved_for=None,
+                        fence_hash=role.fence_hash(fence) if fence else None, claim_tip=None, since=SEATED)
+
+
+def set_rights(folder, listed=(), grants=()):
+    with _writing(folder) as conn:
+        store.set_setting(conn, role_fence.PUSH_ROLES_KEY, list(listed))
+        store.set_setting(conn, role_fence.PUSH_GRANTS_KEY, list(grants))
+
+
+def grant_row(to, kind='session', sha=GRANTED, minutes=30, used=None):
+    now = datetime.now(timezone.utc)
+    return {'id': 'g1', 'to_kind': kind, 'to': to, 'sha': sha, 'ref': MAIN_REF, 'at': role_fence.utc_stamp(now),
+            'expires': role_fence.utc_stamp(now + timedelta(minutes=minutes)), 'used': used}
+
+
+def pushing(*shas, ref=MAIN_REF, remote='origin'):
+    """What push-main hands the fence: each sha onto `ref`, a fast-forward from ORIGIN_AT."""
+    return role_fence.Push(remote, tuple(role_fence.PushUpdate(sha, ref, ORIGIN_AT) for sha in shas), lambda update: True)
+
+
+def line(local=GRANTED, ref=MAIN_REF, remote_sha=ZERO):
+    return f'refs/heads/main {local} {ref} {remote_sha}'
+
+
+def test_a_push_roles_holder_pushes_any_harness_and_a_role_switched_off_does_not(pushed):
+    seat(pushed)  # the coordinator seat: row 1
+    seat_role(pushed, 'qa', '2')  # a Claude holder: row 2
+    seat_role(pushed, 'dev', 'codex-x1', fence='tok-dev')
+    set_rights(pushed, listed=['qa', 'dev'])
+    assert push_as(pushed, CLAUDE_B, CLAUDE_WALK) is None
+    assert push_as(pushed, CODEX_DEV, CODEX_WALK) is None
+    assert push_as(pushed, {role_fence.FENCE_ENV: 'tok-old'}, CODEX_WALK) == held_by('1')  # holds no seat
+    set_rights(pushed, listed=['dev'])  # qa off
+    assert push_as(pushed, CLAUDE_B, CLAUDE_WALK) == held_by('1')
+    set_rights(pushed)  # dev off too
+    assert push_as(pushed, CODEX_DEV, CODEX_WALK) == held_by('1')
+
+
+def test_a_push_roles_holder_gets_no_other_power(pushed):
+    """Test 6: push roles widen `push` only: the qa holder is refused grant, publish and queue."""
+    seat(pushed)
+    seat_role(pushed, 'qa', '2')
+    set_rights(pushed, listed=['qa'], grants=[grant_row('2')])
+    caller = identity.Caller(harness='claude', how='env', session_rows=(2,), walk_readable=True)
+    with _writing(pushed) as conn:
+        assert role_fence.fence_rule('push', caller, None, conn, lambda: False) is None
+        for power in ('grant', 'publish', 'queue'):
+            assert role_fence.fence_rule(power, caller, None, conn, lambda: False, pushing(GRANTED)) is not None, power
+
+
+def test_a_grant_lets_its_session_or_role_holder_push_its_one_sha_while_live_and_unused(pushed):
+    seat(pushed)
+    seat_role(pushed, 'dev', 'codex-x1', fence='tok-dev')
+    set_rights(pushed, grants=[grant_row('2')])
+    assert push_as(pushed, CLAUDE_B, CLAUDE_WALK, push=pushing(GRANTED)) is None
+    for push in (pushing(ELSEWHERE), pushing(GRANTED, ELSEWHERE), pushing(), None):  # other, one more, none, unknown
+        assert push_as(pushed, CLAUDE_B, CLAUDE_WALK, push=push) == held_by('1'), push
+    assert push_as(pushed, CODEX_DEV, CODEX_WALK, push=pushing(GRANTED)) == held_by('1')  # not the grantee
+    for spent in (grant_row('2', minutes=-1), grant_row('2', used=role_fence.utc_stamp(datetime.now(timezone.utc)))):
+        set_rights(pushed, grants=[spent])  # expired; used (push-main's mark or a revoke)
+        assert push_as(pushed, CLAUDE_B, CLAUDE_WALK, push=pushing(GRANTED)) == held_by('1'), spent
+    set_rights(pushed, grants=[grant_row('dev', kind='role')])
+    assert push_as(pushed, CODEX_DEV, CODEX_WALK, push=pushing(GRANTED)) is None
+    assert push_as(pushed, CLAUDE_B, CLAUDE_WALK, push=pushing(GRANTED)) == held_by('1')
+
+
+ORIGIN_URL = 'https://example.invalid/acme.git'  # origin_push_url faked: no git here
+HOOK_LINES = {'delete only': ('origin', ORIGIN_URL, [line(ZERO, remote_sha=GRANTED)]),
+              'update and delete': ('origin', ORIGIN_URL, [line(), line(ZERO, ref='refs/heads/old', remote_sha=GRANTED)]),
+              'other ref': ('origin', ORIGIN_URL, [line(ref='refs/heads/side')]),
+              'other remote': ('mirror', ORIGIN_URL, [line()]),
+              'origin by name, another url': ('origin', 'https://example.invalid/other.git', [line()]),
+              'not a fast-forward': ('origin', ORIGIN_URL, [line(remote_sha=ORIGIN_AT)]),
+              'no lines': ('origin', ORIGIN_URL, []),
+              'malformed': ('origin', ORIGIN_URL, ['refs/heads/main ' + GRANTED])}
+
+
+@pytest.mark.parametrize('case', list(HOOK_LINES))
+def test_the_hook_applies_a_grant_only_to_its_sha_fast_forward_onto_origin_main(pushed, monkeypatch, case):
+    """Test 5: the hook's own lines; ancestry asked of a fake (no git here): ORIGIN_AT is no ancestor."""
+    seat(pushed)
+    seat_role(pushed, 'dev', 'codex-x1', fence='tok-dev')
+    set_rights(pushed, grants=[grant_row('dev', kind='role')])
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: CODEX_WALK)
+    asked = []
+    monkeypatch.setattr(role_fence, 'is_ancestor', lambda root, older, newer: asked.append(older) or older != ORIGIN_AT)
+    monkeypatch.setattr(role_fence, 'origin_push_url', lambda root: ORIGIN_URL)
+    assert role_fence.push_gate(pushed, CODEX_DEV, [line()], 'origin', ORIGIN_URL) == 0  # a new ref
+    assert role_fence.push_gate(pushed, CODEX_DEV, [line(remote_sha=ELSEWHERE)], 'origin', ORIGIN_URL) == 0  # ff
+    assert asked == [ELSEWHERE]
+    remote, url, lines = HOOK_LINES[case]
+    assert role_fence.push_gate(pushed, CODEX_DEV, lines, remote, url) == 1
+    assert role_fence.push_gate(pushed, CODEX_DEV, [line()]) == 1  # no remote named: grants never apply
+    asked.clear()
+    assert role_fence.push_gate(pushed, CODEX_DEV, [line(ELSEWHERE, remote_sha=ORIGIN_AT)], 'origin', ORIGIN_URL) == 1
+    assert asked == []  # TR-F2: git asked only for an update that could match a grant
+
+
+def test_bad_json_in_either_key_ignores_grants_and_keeps_the_coordinator(pushed):
+    """Test 7: the coordinator seat check never reads these keys; a grant fails closed."""
+    seat(pushed)
+    set_rights(pushed, listed=['qa'], grants=[grant_row('2')])
+    with _writing(pushed) as conn:
+        conn.execute('UPDATE settings SET value = ? WHERE key IN (?, ?)',
+                     ('{not json', role_fence.PUSH_GRANTS_KEY, role_fence.PUSH_ROLES_KEY))
+    assert push_as(pushed, CLAUDE_A, CLAUDE_WALK, push=pushing(GRANTED)) is None
+    assert push_as(pushed, CLAUDE_B, CLAUDE_WALK, push=pushing(GRANTED)) == held_by('1')
+
+
+def test_hook_git_asks_drop_command_line_config(monkeypatch):
+    """RR-F1: `git -c remote.origin.pushurl=X push` reaches the hook as GIT_CONFIG_* env; the URL and ancestry asks
+    read config files only, so a -c URL never agrees with itself."""
+    for key in ('GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'):
+        monkeypatch.setenv(key, 'x')
+    monkeypatch.setenv('GIT_DIR_KEEP_ME', 'y')
+    cleaned = role_fence.file_config_env()
+    assert not {'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'} & set(cleaned)
+    assert cleaned.get('GIT_DIR_KEEP_ME') == 'y'

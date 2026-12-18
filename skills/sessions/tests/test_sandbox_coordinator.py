@@ -17,14 +17,12 @@ import sessions_process_chain
 import sessions_work
 import test_relay_proven as relay_proven
 import test_relayed as relayed_tests
-from helpers import (NOW, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, jobs_of, me,
-                     project, put_file, write_record)
+from helpers import (HOST, NOW, SANDBOX, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew,
+                     jobs_of, me, project, put_file, viewed_from, write_record)
 from sessions_base import INITIAL_PID_NAMESPACE, Record, Refusal, State
 from sessions_coordination import BY_PROCESS, Coordinator, UNAVAILABLE_LINE, own_process
 from sessions_directory import Caller
 
-HOST = 'linux:0f1e2d3c:pid:[4026531836]'  # the host's namespace, where Claude Code wrote every record
-SANDBOX = 'linux:0f1e2d3c:pid:[4026532494]'  # this command's own namespace, same machine id
 OTHER_MACHINE = 'linux:9a8b7c6d:pid:[4026531836]'  # another machine id: foreign, never out of view
 COORDINATORS_ONLY = ("day and grant are the coordinator's, and terrain is the coordinator, not this session. "
                      + BY_PROCESS)
@@ -48,19 +46,6 @@ def setting(root):
     crew(root)
     coordinated(root)
     coordinator_file(root, SID_C, 102, START + 102)
-
-
-def viewed_from(root, monkeypatch, stamp, nested, domains=None):
-    """Every record carries the host's namespace (`domains`: pid -> another); this command reads `stamp` as its own,
-    and the kernel says `nested`. The chain walk never finds a host pid (False, as the real walk gives inside the
-    sandbox's own /proc, and on a host for a pid outside the caller's chain)."""
-    for path in (root / 'sessions').glob('*.json'):
-        data = json.loads(path.read_text(encoding='utf-8'))
-        domain = (domains or {}).get(data['pid'], HOST)
-        path.write_text(json.dumps({**data, 'pidDomain': domain}), encoding='utf-8')
-    monkeypatch.setattr(sessions_base, 'machine_stamp', lambda platform, hostname: stamp)
-    monkeypatch.setattr(sessions_base, 'PID_NAMESPACE_NESTED', lambda: nested)
-    monkeypatch.setattr(sessions_coordination, 'CHAIN', lambda pid, caller: False)
 
 
 def sandboxed(root, monkeypatch, domains=None):

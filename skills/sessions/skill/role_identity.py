@@ -121,8 +121,8 @@ class ProjectUnknown(Exception):
 def walk_from(start: int, hop: Callable[[int], Proc | None]) -> list[Proc]:
     """`start` and its ancestors, nearest first. `hop` -> None = that pid is gone; raises (WalkUnreadable) = it cannot
     be read here, and so does the walk (T2-I1; j718: a hop may end it at a denied row named no harness). Ends at a
-    gone parent, a parent created after
-    its child (a reused pid), a loop, pid <= 0, or CHAIN_HOPS_MAX rows. `start` gone -> []."""
+    gone parent, a parent created after its child (a reused pid), a loop, pid <= 0, or CHAIN_HOPS_MAX rows. `start`
+    gone -> []."""
     walk: list[Proc] = []
     current = hop(start)
     while current is not None and len(walk) < CHAIN_HOPS_MAX:
@@ -309,8 +309,30 @@ def _named_no_harness(name: str) -> bool:
     return marker(Proc(0, 0, name, 0, '')) is None  # node without argv -> UNPROVEN: stays unreadable
 
 
+def _harness_named_above(table: Mapping[int, tuple[int, str]], pid: int, younger_than: int) -> bool:
+    """j720 (review j718-M3): a harness name (or node) on the snapshot's parent links from `pid` up. `younger_than`: the
+    creation time of the denied row's readable child. A readable row created after it is a reused pid (wininit.exe's
+    parent smss.exe exits at boot: its pid is free for reuse), not an ancestor: the look ends there (review j720-I1).
+    A harness-named row not readable: True, the walk stays unreadable (fail closed)."""
+    seen: set[int] = set()
+    bound = younger_than
+    while pid > 0 and pid in table and pid not in seen and len(seen) < CHAIN_HOPS_MAX:
+        seen.add(pid)
+        parent, name = table[pid]
+        read = _windows_process(pid, False)
+        if read is not None:
+            if read[0] > bound:
+                return False  # newer than its child: a reused pid, the true chain ended before it
+            bound = read[0]
+        if not _named_no_harness(name):
+            return True
+        pid = parent
+    return False
+
+
 def _windows_hop() -> Callable[[int], Proc | None]:
     table = _windows_table()
+    last_created = [0]  # the creation time of the row the hop returned last: the next row's child
 
     def hop(pid: int) -> Proc | None:
         if pid not in table:
@@ -319,9 +341,10 @@ def _windows_hop() -> Callable[[int], Proc | None]:
         node = _short_name(name) == 'node'
         read = _windows_process(pid, node)
         if read is None:  # listed but denied (another account, a service)
-            if _named_no_harness(name):
+            if _named_no_harness(name) and not _harness_named_above(table, parent, last_created[0]):
                 return None  # j718: its name marks no harness (svchost.exe): the walk ends here, as at a gone parent
             raise WalkUnreadable(f'{name} ({pid}) listed, not readable')  # T2-I1: could be a harness, never dropped
+        last_created[0] = read[0]
         return Proc(pid, parent, name, read[0], read[1], _windows_arguments(read[1]) if node else None)
     return hop
 

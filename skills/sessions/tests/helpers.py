@@ -18,6 +18,8 @@ import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'skill'))
 
 import sessions  # noqa: E402
+import sessions_base  # noqa: E402
+import sessions_coordination  # noqa: E402
 import sessions_store as store  # noqa: E402
 from sessions import State  # noqa: E402
 
@@ -447,3 +449,22 @@ def decision_note(folder, name='2026-11-20-logo-fox', title='Logo uses the blue 
             '---']
     path.write_text('\n'.join(head) + f'\n# {title}\n## Decision\nx\n## Why\ny\n', encoding='utf-8')
     return f'docs/knowledge/decisions/{name}.md'
+
+
+# -- the Linux Bash sandbox ----------------------------------------------------------------------------
+
+HOST = 'linux:0f1e2d3c:pid:[4026531836]'  # the host's namespace, where Claude Code wrote every record
+SANDBOX = 'linux:0f1e2d3c:pid:[4026532494]'  # this command's own namespace, same machine id
+
+
+def viewed_from(root, monkeypatch, stamp, nested, domains=None):
+    """Every record carries the host's namespace (`domains`: pid -> another); this command reads `stamp` as its own,
+    and the kernel says `nested`. The chain walk never finds a host pid (False, as the real walk gives inside the
+    sandbox's own /proc, and on a host for a pid outside the caller's chain)."""
+    for path in (root / 'sessions').glob('*.json'):
+        data = json.loads(path.read_text(encoding='utf-8'))
+        domain = (domains or {}).get(data['pid'], HOST)
+        path.write_text(json.dumps({**data, 'pidDomain': domain}), encoding='utf-8')
+    monkeypatch.setattr(sessions_base, 'machine_stamp', lambda platform, hostname: stamp)
+    monkeypatch.setattr(sessions_base, 'PID_NAMESPACE_NESTED', lambda: nested)
+    monkeypatch.setattr(sessions_coordination, 'CHAIN', lambda pid, caller: False)

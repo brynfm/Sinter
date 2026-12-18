@@ -50,9 +50,10 @@ export async function sessionsScript($: EngineInterface) {
 }
 
 // sessions.py run as this session: its id and Claude Code's process id say who asks (the coordinator's commands
-// refuse anyone else).
-export async function runSessions($: EngineInterface, args: string[], timeoutMs = 60_000, stdin?: string) {
-  const env: Record<string, string> = { CLAUDE_CODE_SESSION_ID: await $.session.id() }
+// refuse anyone else). `caller`: the call log's SINTER_CALLER (sessions_calls.py); tool = the model's own call.
+export async function runSessions($: EngineInterface, args: string[], timeoutMs = 60_000, stdin?: string,
+  caller: 'tool' | 'mod' = 'mod') {
+  const env: Record<string, string> = { CLAUDE_CODE_SESSION_ID: await $.session.id(), SINTER_CALLER: caller }
   if (live.pid) env.CLAUDE_PID = live.pid
   return $.process.run([python(), await sessionsScript($), ...args], {
     cwd: await projectRoot($),

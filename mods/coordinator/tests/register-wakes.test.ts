@@ -9,7 +9,7 @@ test('in the coordinator session: reads the board as itself, writes the page and
   await $.session.start(START)
   await w.clock.advance(10_000)
   expect(w.boards()).toEqual([
-    { argv: ['python', SESSIONS_PY, 'board', '--json'], env: { CLAUDE_PID: '27664', CLAUDE_CODE_SESSION_ID: 'co-id' }, cwd: PROJECT },
+    { argv: ['python', SESSIONS_PY, 'board', '--json'], env: { CLAUDE_PID: '27664', CLAUDE_CODE_SESSION_ID: 'co-id', SINTER_CALLER: 'mod' }, cwd: PROJECT },
   ])
   expect(w.writes.get(DATA)?.startsWith('window.__BOARD__ = {')).toBe(true)
   expect(w.writes.get(DATA)).toContain('"projectName":"Acme"')

@@ -176,6 +176,8 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('land',): {'plan': FREE, 'item': HANDLE, 'pairs': FREE, 'given_up': HANDLE, 'branch': FREE, 'commit': SHA,
                 'ok': _shape(r'd[0-9]{1,9}'), 'tests': CHOICE},
     ('push-main',): {'protected_ok': _shape(r'd[0-9]{1,9}'), 'unproven_tests': _shape(r'd[0-9]{1,9}')},  # decided ids
+    ('push-rights',): {'role': HANDLE, 'grant': HANDLE, 'revoke': _shape(r'g[0-9]{1,9}'),  # j719: grant = to + sha
+                       'protected_ok': _shape(r'd[0-9]{1,9}'), 'unproven_tests': _shape(r'd[0-9]{1,9}')},
     ('project',): {'words': FREE, 'name': FREE, 'due': STAMP, 'why': FREE, 'start': STAMP, 'lead': HANDLE,
                    'docs': FREE, 'note': FREE, 'rank': NUMBER},
     ('jobs',): {'since': STAMP}, ('gates',): {'patterns': FREE},
@@ -196,6 +198,7 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('rename-project',): {'old': FREE, 'new': FREE},
     ('rename-names',): {'from_prefix': FREE, 'to_prefix': FREE, 'projects_folder': FREE, 'project': FREE},
     ('tokens',): {'project': FREE}, ('export',): {'project': FREE, 'since': STAMP}, ('snapshot',): {'folder': FREE},
+    ('calls',): {'day': STAMP, 'by': CHOICE},
     ('role', 'show'): {'role': HANDLE}, ('role', 'join'): {'role': HANDLE, 'label': FREE, 'harness': CHOICE},
     ('role', 'claim'): {'role': HANDLE, 'because': FREE, 'to': HANDLE},
     ('role', 'release'): {'role': HANDLE, 'to': HANDLE, 'text': FREE, 'text_file': FREE, 'fence': HANDLE},

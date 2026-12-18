@@ -151,7 +151,7 @@ abstract class Reopener {
       }
       const { python, script } = sessionsScript(process.env, process.platform, os.homedir())
       const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
-      const options = { cwd: projectFolder(folder, roots), timeout: STATE_TIMEOUT_MS, windowsHide: true }
+      const options = { cwd: projectFolder(folder, roots), timeout: STATE_TIMEOUT_MS, windowsHide: true, env: { ...process.env, SINTER_CALLER: 'mod' } }
       const previous = this.automaticChecks.get(id)
       if (previous) this.endStart(id, previous)
       const start = token && this.beginStart(id, folder, token, claim)

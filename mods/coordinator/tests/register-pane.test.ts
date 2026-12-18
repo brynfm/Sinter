@@ -28,7 +28,7 @@ test("a call runs sessions.py as the session, the words whole, a handover's text
   const result = await $.tool.call({ tool: TOOL, args: ['backlog', 'add', '--from', 'ab12cd34', '--job', `Robin's "gun"`], text: 'All of it.' } as never)
   expect(toolRunsOf(w)).toEqual([{
     argv: ['python', SESSIONS_PY, 'backlog', 'add', '--from', 'ab12cd34', '--job', `Robin's "gun"`, '--text-file', '-'],
-    env: { CLAUDE_PID: '27664', CLAUDE_CODE_SESSION_ID: 'co-id' }, cwd: PROJECT, stdin: 'All of it.',
+    env: { CLAUDE_PID: '27664', CLAUDE_CODE_SESSION_ID: 'co-id', SINTER_CALLER: 'tool' }, cwd: PROJECT, stdin: 'All of it.',
   }])
   // The engine holds a registered tool's answer to its output schema: `result` a string, never an object.
   expect(result).toEqual({ result: 'Recorded as j9.' })

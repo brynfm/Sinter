@@ -2,19 +2,24 @@
 its recorded `push-ok <sha>`. Same tmp repo as test_land_branch, plus a bare origin under tmp_path: never the real
 repo or remote."""
 import subprocess
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
 
+import role_fence
+import role_identity as identity
 import sessions
 import sessions_digest
 import sessions_land_worktree as worktree
 import sessions_push_main as push_main
 import sessions_role
+import sessions_role_store as roles
 import sessions_store as store
 from helpers import NOW
 from land_helpers import commit, edit, git_ok
 from test_land_branch import DB_STAMP, head_of, host_view, main_commit, repo, stays_in_tmp  # noqa: F401
+from test_role_commands import CLAUDE_WALK
 
 COORDINATOR = '11111111-1111-1111-1111-111111111111'
 OTHER = '22222222-2222-2222-2222-222222222222'
@@ -65,6 +70,7 @@ def test_a_fast_forward_without_protected_paths_pushes_the_sha_with_no_ok(repo, 
     assert origin_main(origin) == sha
     assert 'main moved' in out and f'Pushed {sha[:12]} to origin/main.' in out
     assert 'covered by' not in out and 'PROTECTED' not in out
+    assert 'Push right: coordinator seat vacant (role show coordinator): role check off.' in out  # j719: no seat
 
 
 def test_nothing_ahead_is_nothing_to_push(repo, origin, capsys):
@@ -185,7 +191,8 @@ def test_a_dry_run_pushes_nothing(repo, origin, capsys):
 
 def test_power_refused_pushes_nothing(repo, origin, capsys, monkeypatch):
     main_commit(repo)
-    monkeypatch.setattr(sessions_role, 'power_refusal', lambda main, power, env: f'REFUSED: no {power} power here.')
+    monkeypatch.setattr(sessions_role, 'power_refusal', lambda main, power, env, **checks: f'REFUSED: no {power} power '
+                                                                                             'here.')
     before = origin_main(origin)
     code, out = push(repo, capsys)
     assert code == 1 and 'REFUSED: no push power here.' in out
@@ -198,6 +205,7 @@ def test_a_linked_worktree_is_refused(repo, origin, capsys, monkeypatch):
     before = origin_main(origin)
     code, out = push(repo, capsys)
     assert code == 2 and 'Run push-main from the main tree' in out and 'not a linked worktree' in out
+    assert push_main.AFTER_LANDING in out  # j719: a grantee in a worktree lands first
     assert origin_main(origin) == before
 
 
@@ -237,6 +245,114 @@ def test_the_coordinators_process_logs_a_push_ok_under_the_holder_id_and_push_ma
     assert code == 0, out
     assert origin_main(origin) == sha
 
+
+
+# -- push rights (j719 spec Tests 3, 4) ----------------------------------------------------------------------------
+
+@pytest.fixture
+def seated(repo, monkeypatch):
+    """The coordinator seat bound to COORDINATOR's row; OTHER a Claude session (name acme-other). Walk, console and
+    own process faked: no process list read."""
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: CLAUDE_WALK)
+    monkeypatch.setattr(identity, 'open_console', lambda: None)
+    monkeypatch.setattr(sessions_role, '_own_process', lambda root, env: (None, None))
+    with sessions._writing(repo.main) as conn:
+        rows = {sid: conn.execute('INSERT INTO sessions (conversation_id, name) VALUES (?, ?)', (sid, name)).lastrowid
+                for sid, name in ((COORDINATOR, 'acme-coordinator'), (OTHER, 'acme-other'))}
+        roles.move_seat(conn, roles.COORDINATOR, None, holder=str(rows[COORDINATOR]), reserved_for=None,
+                        fence_hash=None, claim_tip=None, since=DB_STAMP)
+    return rows
+
+
+def rights(repo, *words, caller=COORDINATOR):
+    return sessions.main(['push-rights', *words], {**repo.env, 'CLAUDE_CODE_SESSION_ID': caller},
+                         datetime.now(timezone.utc))
+
+
+def grants(repo):
+    with sessions._reading(repo.main) as conn:
+        return role_fence.push_grants(conn)
+
+
+def test_a_grant_pushes_its_sha_once_and_a_tip_moved_past_it_is_refused(repo, origin, capsys, seated):
+    sha = main_commit(repo)
+    assert rights(repo, '--grant', 'coordinator', sha) != 0  # a bare role name: role:coordinator follows the seat
+    assert 'use role:coordinator' in capsys.readouterr().out and grants(repo) == []
+    assert rights(repo, '--grant', 'acme-other', sha) == 0
+    (grant,) = grants(repo)
+    assert (grant.to, grant.sha, grant.used) == (str(seated[OTHER]), sha, None)
+    code, out = push(repo, capsys, caller=OTHER)
+    assert code == 0, out
+    assert f'Push right: on grant {grant.id}.' in out and origin_main(origin) == sha
+    assert grants(repo)[0].used is not None  # used once
+    later = main_commit(repo, path='tools/later.py', message='later')
+    assert rights(repo, '--grant', 'acme-other', later) == 0
+    latest = main_commit(repo, path='tools/latest.py', message='latest')  # the tip moves past the grant
+    capsys.readouterr()
+    code, out = push(repo, capsys, caller=OTHER)
+    assert code == 1 and f'Main is at {latest[:12]}: ask the coordinator for a grant' in out, out
+    assert origin_main(origin) == sha
+
+
+GRANT_REFUSALS = {'not the tip': 'is not it', 'protected paths, no OK': 'REFUSED: protected paths',
+                  'no passed run': 'REFUSED: no passed full run'}
+
+
+@pytest.mark.parametrize('case', list(GRANT_REFUSALS))
+def test_a_grant_runs_push_mains_checks_first_and_writes_nothing_on_a_refusal(repo, origin, capsys, monkeypatch,
+                                                                             seated, case):
+    """TR-F1: a grant only for a sha push-main would push: main's tip, protected paths OKed, tests passed."""
+    if case == 'protected paths, no OK':
+        edit(repo.main, 'hooks/x', 'changed\n')
+        sha = commit(repo.main, 'protected work')
+    else:
+        older = main_commit(repo)
+        sha = main_commit(repo, path='tools/later.py', message='later')
+    if case == 'not the tip':
+        sha = older
+    if case == 'no passed run':
+        monkeypatch.setattr(push_main, '_full_runs', lambda main, env, sha: {})
+        monkeypatch.setattr(push_main, '_range_covered', lambda main, env, base, sha: False)
+        monkeypatch.setattr(push_main, '_main_passed', lambda main, env, base, sha: False)
+    assert rights(repo, '--grant', 'acme-other', sha) != 0
+    assert GRANT_REFUSALS[case] in capsys.readouterr().out
+    assert grants(repo) == []
+    with sessions._reading(repo.main) as conn:
+        assert not store.decisions_since(conn, '')
+
+
+def test_a_revoked_grant_pushes_nothing(repo, origin, capsys, seated):
+    sha = main_commit(repo)
+    before = origin_main(origin)
+    assert rights(repo, '--grant', 'acme-other', sha) == 0
+    (grant,) = grants(repo)
+    assert rights(repo, '--revoke', grant.id) == 0
+    assert grants(repo)[0].used is not None
+    capsys.readouterr()
+    code, out = push(repo, capsys, caller=OTHER)
+    assert code == 1 and 'ask the coordinator for a grant' in out, out
+    assert origin_main(origin) == before
+    with sessions._reading(repo.main) as conn:
+        assert sorted(row['text'].split(':')[0] for row in store.decisions_since(conn, '')) == [
+            f'push-rights grant {grant.id}', f'push-rights revoke {grant.id}']
+
+
+def test_push_rights_writes_refused_for_a_non_coordinator_nothing_written(repo, capsys, monkeypatch):
+    monkeypatch.setattr(worktree, 'coordinator_here', lambda held: False)  # no seat, not the coordinator's process
+    assert rights(repo, '--grant', 'role:dev', 'a' * 40, caller=OTHER) != 0
+    assert 'Nothing written' in capsys.readouterr().out
+    assert rights(repo, '--role', 'dev', 'on', caller=OTHER) != 0
+    with sessions._reading(repo.main) as conn:
+        assert role_fence.push_grants(conn) == [] and role_fence.push_roles(conn) == []
+        assert not store.decisions_since(conn, '')
+
+
+def test_push_rights_writes_refused_for_a_session_not_holding_the_bound_seat(repo, capsys, seated):
+    assert rights(repo, '--grant', 'acme-other', 'a' * 40, caller=OTHER) != 0
+    assert 'Nothing written' in capsys.readouterr().out
+    assert grants(repo) == []
+    with sessions._reading(repo.main) as conn:
+        assert not store.decisions_since(conn, '')
 
 
 def index_commit(repo, path, mode='100644', data=b'changed\n', message='index work'):

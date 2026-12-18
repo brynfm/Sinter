@@ -283,7 +283,7 @@ class BoardView extends Reopener                                   {
       this.showWaiting({ ...waiting, ready })
     }
     try {
-      childProcess.execFile(python, [script, 'ready', '--json'], { cwd: project, timeout: READY_TIMEOUT_MS, windowsHide: true },
+      childProcess.execFile(python, [script, 'ready', '--json'], { cwd: project, timeout: READY_TIMEOUT_MS, windowsHide: true, env: { ...process.env, SINTER_CALLER: 'mod' } },
         (error, stdout) => answer(!error || (error                      ).code === 1 ? parseReady(stdout) : null))
     } catch {
       answer(null) // could not start: today's note
@@ -486,7 +486,8 @@ class BoardView extends Reopener                                   {
   askBoard(folder        , done                                 )       {
     const { python, script } = sessionsScript(process.env, process.platform, os.homedir())
     const roots = (vscode.workspace.workspaceFolders || []).map(f => f.uri.fsPath)
-    const options = { cwd: projectFolder(folder, roots), timeout: CLOSE_CHECK_TIMEOUT_MS, windowsHide: true, maxBuffer: BOARD_JSON_MAX }
+    const options = { cwd: projectFolder(folder, roots), timeout: CLOSE_CHECK_TIMEOUT_MS, windowsHide: true, maxBuffer: BOARD_JSON_MAX,
+      env: { ...process.env, SINTER_CALLER: 'mod' } }
     childProcess.execFile(python, [script, 'board', '--json'], options, (error, stdout) => done(error ? null : String(stdout || '')))
   }
 
@@ -715,7 +716,7 @@ function followClaudeCode(context                     , route           )       
   void context.globalState.update(ROUTES_SEEN, version)
   const { python, script } = sessionsScript(process.env, process.platform, os.homedir())
   try {
-    childProcess.execFile(python, [script, 'routes'], { timeout: STATE_TIMEOUT_MS, windowsHide: true }, () => {})
+    childProcess.execFile(python, [script, 'routes'], { timeout: STATE_TIMEOUT_MS, windowsHide: true, env: { ...process.env, SINTER_CALLER: 'mod' } }, () => {})
   } catch {
     // Could not start: restore checks again itself when it runs.
   }

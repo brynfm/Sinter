@@ -243,7 +243,7 @@ def test_coordinator_note_reminder_pins_the_calling_project_and_session():
     assert '`sessions.py here --json`' in mods and 'unread note count' in mods
     register = (ROOT / 'mods/coordinator/hooks/register.ts').read_text(encoding='utf-8')
     call = ("$.process.run([python(), await sessionsScript($), 'here', '--json'], { "
-            "cwd: root, env: { CLAUDE_CODE_SESSION_ID: id, CLAUDE_PID: live.pid }, timeoutMs: 3_000, })")
+            "cwd: root, env: { CLAUDE_CODE_SESSION_ID: id, CLAUDE_PID: live.pid, SINTER_CALLER: 'mod' }, timeoutMs: 3_000, })")
     assert ' '.join(register.split()).count(call) == 1
 
 

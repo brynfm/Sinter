@@ -290,7 +290,7 @@ def main(argv: list[str]) -> int:
         if (read_config(root) or {}).get('mode', False) is not False:  # on, or not a bool: privacy_hooks decides
             import privacy_hooks  # only then: a copy of this file with its scan siblings alone runs mode off
             return privacy_hooks.pre_push(root, remote, url, lines)  # the role fence runs there
-        refused = role_fence.push_gate(root, os.environ)
+        refused = role_fence.push_gate(root, os.environ, lines, remote, url)
         if refused:
             return refused
     except Exception as error:  # any failure refuses the push

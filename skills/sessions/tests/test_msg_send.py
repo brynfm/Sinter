@@ -580,6 +580,25 @@ def test_pi_recipient_stored_under_its_row_id(world):
     assert [row.to_member for row in world.rows()] == [PI_ID, PI_ID]
 
 
+def test_a_message_for_a_pi_chat_or_the_role_it_holds_wakes_that_chat(world, monkeypatch):
+    """j724 (found in j715): a Pi chat is woken (its wake file, after the commit) by a message to its row or to a role
+    whose seat it holds; a Pi member not holding the seat, a quiet send and a Claude recipient wake nothing."""
+    import sessions_wake_file
+    woken = []
+    monkeypatch.setattr(sessions_wake_file, 'wake_later', lambda env, row, now: woken.append(row))
+    with _writing(world.folder) as conn:
+        roles.add_member(conn, roles.Member('builder', PI_ID, world.p, 'pi', None, None, 'pi:builder', STAMP, 'extension',
+                                            None))
+    world.seat('builder', None)
+    assert world.send(world.a, 'role:builder', 'Role, no holder yet.') == 0 and woken == []
+    world.seat('builder', PI_ID, revision=1)
+    assert world.send(world.a, 'role:builder', 'Role, Pi holds it.') == 0 and woken == [PI_ID]
+    assert world.send(world.a, world.p, 'For the Pi row.') == 0 and woken == [PI_ID, PI_ID]
+    assert msg.run_send(world.root, world.env(world.a), NOW, 'role:builder', 'note', None, 'Quiet one.', None,
+                        quiet=True) == 0 and woken == [PI_ID, PI_ID]
+    assert world.send(X, world.a, 'For Claude.') == 0 and woken == [PI_ID, PI_ID]
+
+
 # -- final fix pass (feature review j678): F-M2, T4-M3, M5, M6, M7, M8, M9, M10 ------------------------------------------
 
 def test_role_held_by_an_s1_codex_member_refused(world):

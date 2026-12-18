@@ -42,6 +42,7 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py land --open <plan.md> <n> | land --agents <plan.md> <n> <task id>=<agent id> ...  a batch's lanes (j208)
     sessions.py land <plan.md> <task id> [--tests on|off]  one lane on main: rebase, tests only when --tests on, merge
     sessions.py push-main [--protected-ok d<N>] [--unproven-tests d<N>] [--dry-run]  the coordinator: main to origin, on passed job runs or a full pass (j554)
+    sessions.py push-rights [--role R on|off | --grant <session|role:R> <sha> | --revoke g<N>]  who may push besides the coordinator (j719)
     sessions.py merge --suggest                       merge candidates for the coordinator: busy pairs, idle sessions
     sessions.py land (--accept | --snapshot | --close [--given-up <task id>]...) <plan.md> <n> | land --status
     sessions.py roadmap                               the project's roadmap page, a static file; prints its path
@@ -84,6 +85,7 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py tokens --jobs [--weeks N] [--json]   tokens per finished job of this project, by kind and week
     sessions.py tokens --update [--detach] [--if-older MINUTES] [--quiet]   token store: read what transcripts gained
     sessions.py speed [--weeks N] [--jobs] [--json]   delivery time per finished job of this project, by week
+    sessions.py calls [--day YYYY-MM-DD] [--by verb|caller|session]   this machine's sessions.py calls on one day
 
 Run it from the Bash tool, as `python` on Windows and `python3` elsewhere.
 
@@ -219,6 +221,7 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_tokens_jobs        tokens --jobs: tokens per finished job, its kind, look: flags (j71)
     sessions_tokens_cache       tokens: the summary cached until the store or its reader changes (j540)
     sessions_speed              speed: delivery time per finished job, where it went, weekly trend (j616)
+    sessions_calls              call log: one line per command-line run; calls: the day's table
     sessions_usage_probe        usage --fable: the Fable weekly window, asked of a headless claude (j74)
     sessions_key                key: the key sessions of an autonomous project, their flag (j108)
     sessions_fable              fable: the Fable spend guard's verdict, its hook, the board's fableGuard (j116)
@@ -277,6 +280,7 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_land_branch        land --branch: a Pi session's commit landed on main from a temp tree, per-role record (j353)
     sessions_land_worktree      land --branch for a worktree branch: names, no merge commits, the recorded OK (j562)
     sessions_push_main          push-main: main to origin, fast-forward, protected paths on the push-ok OK (j554)
+    sessions_push_rights        push-rights: push roles and one-sha push grants the role fence reads; writer gate (j719)
     sessions_pi_tree            a Pi session branch beyond the target: tree holds landed commits, branch tip, rebase line
     sessions_pi_board           Pi runs on the board and in agent counts: the pi line, the board key, live runs per dispatcher (j240)
     sessions_pi                 pi: the parser; run, status, stop, report, the wait (j240)
@@ -306,6 +310,8 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
 
 from __future__ import annotations
 
+import time
+_STARTED = time.perf_counter()  # first: the call log (sessions_calls) times the whole run, imports included
 import argparse
 import contextlib
 import functools
@@ -342,10 +348,12 @@ import sessions_gh_closed
 import sessions_export
 import sessions_pi_identity
 import sessions_push_main
+import sessions_push_rights
 import sessions_pi
 import sessions_gpu
 import sessions_privacy
 import sessions_trust_cli
+import sessions_calls
 from sessions_parser import build_parser
 from sessions_role import run_role
 from sessions_msg import run_msg
@@ -637,6 +645,9 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_land(Path.cwd(), args, env, now)
     if args.command == 'push-main':
         return sessions_push_main.run_push_main(Path.cwd(), env, args.protected_ok, args.dry_run, args.unproven_tests)
+    if args.command == 'push-rights':
+        return sessions_push_rights.run_push_rights(Path.cwd(), env, now, args.role, args.grant, args.revoke,
+                                                    args.protected_ok, args.unproven_tests)
     if args.command == 'project':
         return run_project(root, env, now, args.words, args.name, args.due, args.why, args.start, args.lead,
                            args.anyway, docs=args.docs, note=args.note, as_json=args.json, rank=args.rank)
@@ -698,6 +709,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return code
     if args.command == 'speed':
         return run_speed(root, env, now, args)
+    if args.command == 'calls':
+        return sessions_calls.run_calls(env, now, args.day, args.by)
     if args.command == 'export':
         return sessions_export.run_export(root, env, now, args.json, args.project, args.since, args.with_text)
     if args.command == 'snapshot':
@@ -780,4 +793,6 @@ def __getattr__(name: str) -> object:
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    with sessions_calls.recording(sys.argv[1:], os.environ, _STARTED) as call:
+        call.exit = main()
+    sys.exit(call.exit)

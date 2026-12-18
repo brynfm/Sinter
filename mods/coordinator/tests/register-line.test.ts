@@ -11,7 +11,7 @@ test('every session of a set-up project shows its own line above the chat box, f
   await $.session.start(START)
   await w.clock.advance(1_000)
   expect(w.heres()).toEqual([
-    { argv: ['python', SESSIONS_PY, 'here'], env: { CLAUDE_PID: '27664', CLAUDE_CODE_SESSION_ID: 'co-id' }, cwd: PROJECT },
+    { argv: ['python', SESSIONS_PY, 'here'], env: { CLAUDE_PID: '27664', CLAUDE_CODE_SESSION_ID: 'co-id', SINTER_CALLER: 'mod' }, cwd: PROJECT },
   ])
   expect(w.statuses).toEqual(['j51 build 3/7 · next j54'])
 })

@@ -640,7 +640,7 @@ export const published = (w: { writes: Map<string, string> }) => {
   return JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1))
 }
 
-export const AS_COORDINATOR = { CLAUDE_PID: '27664', CLAUDE_CODE_SESSION_ID: 'co-id' }
+export const AS_COORDINATOR = { CLAUDE_PID: '27664', CLAUDE_CODE_SESSION_ID: 'co-id', SINTER_CALLER: 'mod' }
 
 export const logged = (w: ReturnType<typeof engine>, text: string) => published(w).mod.log.some((line: string) => line.includes(text))
 
@@ -655,7 +655,8 @@ export const coordinatorUp = async ($: Kit, on: On, world: World = {}) => {
   return w
 }
 
-export const AS_CO = { CLAUDE_PID: '27664', CLAUDE_CODE_SESSION_ID: 'co-id' }
+export const AS_CO = { CLAUDE_PID: '27664', CLAUDE_CODE_SESSION_ID: 'co-id', SINTER_CALLER: 'mod' }
+export const AS_CO_TOOL = { ...AS_CO, SINTER_CALLER: 'tool' } // the model's own call (sessions_calls.py)
 
 // -- the session pane beside the chat (j116) ----------------------------------------------------------------------
 

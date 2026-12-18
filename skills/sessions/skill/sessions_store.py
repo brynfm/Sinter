@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 import sessions_next as next_lines
+import sessions_calls
 
 DB_NAME = 'sessions.db'
 SCHEMA_VERSION = 24
@@ -535,7 +536,7 @@ def connect(path: Path, read_only: bool = False) -> Connection:
 
 def begin_write(conn: Connection) -> None:
     """Take the write lock now (BEGIN IMMEDIATE), waiting up to BUSY_SECONDS for another write to end."""
-    with classified(conn.path):
+    with sessions_calls.lock_timer(), classified(conn.path):  # the call log's lock wait
         conn.execute('BEGIN IMMEDIATE')
 
 

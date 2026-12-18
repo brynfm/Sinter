@@ -14,7 +14,9 @@ import sessions_land
 import sessions_pi
 import sessions_gpu
 import sessions_privacy
+import sessions_push_rights
 import sessions_trust_cli
+import sessions_calls
 from sessions_role import add_role_parser
 from sessions_msg import add_msg_parser
 from sessions_harness_verb import add_harnesses_parser
@@ -390,6 +392,7 @@ def build_parser() -> argparse.ArgumentParser:
                          help='no full pass needed, on the owner\'s yes: the decided id of '
                               '"push-ok <full sha> unproven-tests"')
     pushing.add_argument('--dry-run', action='store_true', dest='dry_run', help='check and report, push nothing')
+    sessions_push_rights.add_parser(commands)
     projecting = commands.add_parser('project', help='a delivery date and its tasks: new "<name>", or p<id> to show, '
                                                      'change, close or reopen it')
     projecting.add_argument('words', nargs='*', help='new "<name>" | p<id> [done | drop | reopen]')
@@ -627,6 +630,11 @@ def build_parser() -> argparse.ArgumentParser:
     speed.add_argument('--weeks', type=int, metavar='N', help='weeks shown, this one first (default 4)')
     speed.add_argument('--jobs', action='store_true', help='one row per job, parts in minutes')
     speed.add_argument('--json', action='store_true', help='weeks and jobs as JSON; unknown = null')
+    logged = commands.add_parser('calls', help="this machine's sessions.py calls on one day: count, failed, output "
+                                              'characters, time, store lock wait; read-only. Callers: tool, mod, '
+                                              'hook, else shell (Pi and Antigravity too)')
+    logged.add_argument('--day', metavar='YYYY-MM-DD', help='the local day (default today)')
+    logged.add_argument('--by', choices=sessions_calls.CALLS_GROUPS, default='verb', help='one row per (default verb)')
     exporting = commands.add_parser('export', help='projects and jobs as one versioned JSON object for outside '
                                                    'readers (export.md); read-only, with or without a session')
     exporting.add_argument('--json', action='store_true', help='required: the output is data, one line')
@@ -641,4 +649,5 @@ def build_parser() -> argparse.ArgumentParser:
     placing.add_argument('--folder', metavar='PATH', help='set the folder (absolute, or relative to the project; '
                                                          'must exist), then write; none: the default')
     placing.add_argument('--where', action='store_true', help="print the file's path and write nothing")
+    sessions_calls.known_verbs(commands.choices)  # the call log names only these verbs
     return parser

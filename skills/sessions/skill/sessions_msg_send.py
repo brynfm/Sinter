@@ -23,6 +23,7 @@ import sessions_role_store as roles
 import sessions_sender_verbs as sender_verbs
 import sessions_store as store
 import sessions_user_view as user_view  # T4-M2: the one walk seam (role_identity's per-process cache)
+import sessions_wake_file as wake_file  # wake_later read at call time: the seam tests replace it
 from sessions_base import _one_line, _stamp, AGREEMENT, config_root, DATABASE, Refusal
 from sessions_agreement import _coordinator_part
 from sessions_coordination import _coordinator_from
@@ -208,6 +209,7 @@ def run_send(root: Path, env: Mapping[str, str], now: datetime, to: str, kind: s
     kind = msg_task.STORED_KIND if is_task else kind
     stamp = _stamp(now)
     chat: msg_store.ChatMember | None = None  # the Codex chat to ring (j686)
+    pi_row: str | None = None  # the Pi chat to wake (j724)
     was_quiet = False  # a resend found its stored row quiet
     with _writing(project) as conn:  # the checks again where they count: a state may have moved since the read
         who = members.speaker(env, project, conn, walk, now=now)
@@ -232,19 +234,45 @@ def run_send(root: Path, env: Mapping[str, str], now: datetime, to: str, kind: s
                 msg_task.mark(conn, stamp, who.member_id, found)
             if quiet:
                 msg_unread.mark_quiet(conn, stamp, who.member_id, found)
-            elif target.to_member is not None and target.codex_or_role:
-                chat = msg_store.chat_member(conn, target.to_member)
-                count = msg_store.count_uncollected(conn, to_member=target.to_member)
-                held_back = msg_ring.claim(conn, target.to_member, found, now)
+            else:
+                pi_row = _pi_reader(conn, target)
+                pi_row = None if pi_row == who.member_id else pi_row  # review j724-M1: a Pi chat never wakes itself
+                ring_to = _codex_reader(conn, target)
+                if ring_to is not None and ring_to != who.member_id:
+                    chat = msg_store.chat_member(conn, ring_to)
+                    count = msg_store.count_uncollected(conn, to_member=ring_to) + (
+                        msg_store.count_uncollected(conn, to_role=target.to_role) if target.to_role else 0)
+                    held_back = msg_ring.claim(conn, ring_to, found, now)
         else:
             stored = False
             was_quiet = msg_unread.quiet_id(conn, who.member_id, found)  # the stored row says what it is
     print((STORED.format(id=found, recipient=target.shown) + (STORED_QUIET if quiet else '')) if stored
           else ALREADY.format(id=found) + (ALREADY_QUIET if was_quiet else ''))
+    if pi_row is not None:  # j724: a Pi chat's wake file after the commit, as `send --to external:`
+        wake_file.wake_later(env, pi_row, now)
     if chat is not None:  # after the write: the message is kept whatever the ring does
         print(msg_ring.NOT_RUNG.format(why=held_back) if held_back is not None else
               msg_ring.ring(env, project, chat, found, count, now, is_task))
     return 0
+
+
+def _codex_reader(conn: Connection, target: Target) -> str | None:
+    """The Codex chat to ring for `target`: a Codex member itself (j686), or (j725) the admitted Codex chat holding a
+    role's seat; None: no Codex chat reads it."""
+    if target.to_member is not None:
+        return target.to_member if target.codex_or_role else None
+    seat = roles.binding(conn, target.to_role) if target.to_role is not None else None
+    chat = msg_store.chat_member(conn, seat.holder) if seat is not None and seat.holder else None
+    return chat.member_id if chat is not None and chat.state == 'member' else None
+
+
+def _pi_reader(conn: Connection, target: Target) -> str | None:
+    """j724: the Pi row that collects a message for `target`: a Pi member itself, or a role's seat holder when it is a
+    Pi row (role_bindings.holder); None: no Pi chat reads it (a Claude, a Codex chat, a vacant or non-Pi seat)."""
+    if target.to_member is not None:
+        return target.to_member if harness_of(target.to_member) == PI else None
+    seat = roles.binding(conn, target.to_role) if target.to_role is not None else None
+    return seat.holder if seat is not None and seat.holder and harness_of(seat.holder) == PI else None
 
 
 def run_inbox(root: Path, env: Mapping[str, str], now: datetime, peek: bool, after: str | None) -> int:

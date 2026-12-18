@@ -605,11 +605,14 @@ def test_outside_paths_function():
     assert sessions_batch.outside_paths(tasks[0], ['tools/alpha.py', 'docs/a/b.md', 'z.py', 'a.py']) == ['a.py', 'z.py']
 
 
-def test_lane_paths_command_line_and_writes_nothing(tmp_path, repo, lane):
+def test_lane_paths_command_line_and_writes_nothing(tmp_path, tmp_path_factory, repo, lane):
     edit(repo, 'tools/beta.py')
     commit(repo)
     before = sorted(path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob('*') if '.git' not in path.parts)
-    env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(tmp_path / 'config')}
+    # The call log (sessions_calls.py: one line per call, beside the accounts file) goes to its own temp folder,
+    # so the listing below still proves the command itself writes nothing.
+    env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(tmp_path / 'config'),
+           'SINTER_ACCOUNTS': str(tmp_path_factory.mktemp('call-log') / 'accounts.json')}
     ran = subprocess.run([sys.executable, str(Path(sessions.__file__)), 'batch', '--lane-paths', 'plan.md', '1',
                           lane + '..HEAD'], cwd=repo, capture_output=True, text=True, env=env, timeout=120)
     assert ran.returncode == 1

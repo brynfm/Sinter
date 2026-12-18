@@ -7,7 +7,7 @@ description: Find and message the project's registered sessions by role. Use bef
 
 Several sessions can back a project role, one active at a time; one holds it (`sessions.py role show|join|claim|release`). Check registration first. §8: suggest sessions to start.
 
-- Run it with the `sessions` tool (`args`: words after `sessions.py`) or Bash: `python "${CLAUDE_SKILL_DIR}/sessions.py"` (`python3` off Windows). Below, `sessions.py` means either.
+- Run it with the `sessions` tool (`args`: words after `sessions.py`) or Bash: `python "${CLAUDE_SKILL_DIR}/sessions.py"` (`python3` off Windows). Below, `sessions.py` means either. Calls needing no other's answer: one message, together.
 - Pi sessions: `${CLAUDE_SKILL_DIR}/pi-sessions.md`.
 - Projects (delivery date, cross-session tasks, a handover's `Project:` line): `${CLAUDE_SKILL_DIR}/projects.md`.
 - Project guide defaults to CLAUDE.md. Shared guides: suggest.md.
@@ -49,7 +49,7 @@ Each row: name, address, status, id (first eight chars), tags, note. Match the w
   3. Tell the user in one line; end your turn: the hand-back wakes you. Meanwhile only small work on the same job.
 - **When the answer comes:** `sessions.py wait --done`, then carry on from your `--then`.
 - **Idle notice:** hand-back received, ignore. If they hold your request (`(N open)`), wait while they await another session, else remind them once. Request missing: resend once. Still missing next notice: tell the user and stop.
-- `SESSION`: a name from the listing, or its id's first eight characters; never an address.
+- `SESSION`: a name from the listing, or its id (first eight chars); never an address.
 - Never ask another session to do what your own was refused.
 
 ## 3. Receiving
@@ -60,7 +60,7 @@ Each row: name, address, status, id (first eight chars), tags, note. Match the w
 - **Queued work `from <name>`:** already recorded. Hand back per §4.
 - **Record** every handover (even starting now) and any hand-back you cannot act on at once:
   1. `sessions.py backlog add --from <id> --job "<one line>"` with `--work`, `--note` or `--into j<N>` (§2). Pass the message as tool `text` or scratchpad file (Write tool) via `--text-file <file>` (deleted after). Use the eight-character id from `Question from` or `Reply to:`. For a hand-back: `--job "follow up: <job>" --work`; for work on a job named `j<id>`: `--job j<id>` (your own job, linked; theirs stays theirs).
-  2. If the script says **Do this now** (the cycle rule: you wait, directly or through others, on the session asking you), do it now; with a coordinator, after `go --entry j<id>`, which says go.
+  2. If the script says **Do this now** (the cycle rule: you wait, directly or through others, on the session asking you), do it now; with a coordinator, after `go --entry j<id>`.
 - **Free** at turn end: the user's latest request is answered or awaits them on an unrelated question, and you await no session. Run `sessions.py backlog`. Take the oldest entry, then the next. With a coordinator take the oldest `go --entry j<id>` clears. Stop if none clears.
 - **The user comes first.** They write mid-entry: attend to them; it stays open.
 - **When an entry is done:** hand it back (§4; queued work: Done to the coordinator), then at once `sessions.py backlog done j<id>`.
@@ -72,7 +72,7 @@ Each row: name, address, status, id (first eight chars), tags, note. Match the w
 
 ## 4. Messages
 
-The preview shows only line one. Include context, your name and first eight id characters. One-page handovers, details in files. Live hand-backs start with `Done for`. Cold retries (§2): `Work: Question from …`, `Work: Handover from …`. For Done use `Work:` if action remains, else `Note:` or `Into j<N>:`.
+The preview shows only line one. Include context, your name and first eight id chars. One-page handovers, details in files. Live hand-backs start with `Done for`. Cold retries (§2): `Work: Question from …`, `Work: Handover from …`. For Done use `Work:` if action remains, else `Note:` or `Into j<N>:`.
 
 **Ask:**
 
@@ -133,7 +133,7 @@ When the agreement has "With a coordinator", one session paces the others for th
 - **Told to idle until X:** `sessions.py park --reason "<why>" [--until WHEN]` on yourself; `park --off` on resuming.
 - **Ask the coordinator** the questions the agreement hands it. Its answer stands for the user.
 - **What only the user may do or decide** (a refused push, open or merge an MR, apply; a choice): `sessions.py ask --run "<command>" --why "<line>"`, `--why` alone for a question; tell the user in one line and stop. Work goes on without it: add `--later` (never pushed to the phone). In Needs you till `sessions.py ask --done <id>`; a command's task stays current till then. Never leave a decision only in a Done line or a notes file.
-- Even without a board, give the decision and options or exact command once. For updates, check `sessions.py ask`. Verify job, detail and PC-only status separately. Never infer scope from wording. Reference only your single unchanged, unanswered ask on this job. State what is pending with its real ID, e.g. `Draft approval is pending (ask a12).` Never repeat or reword the question or command. Keep urgency, `--later` and PC-only limits. New scope, options or decisions need a distinct `--why`.
+- Even without a board, give the decision and options or exact command once. For updates, check `sessions.py ask`. Verify job, detail and PC-only status separately. Never infer scope from wording. Reference only your single unchanged, unanswered ask on this job. State what is pending with its real ID (`ask a12`). Never repeat or reword the question or command. Keep urgency, `--later` and PC-only limits. New scope, options or decisions need a distinct `--why`.
 - **When work it gave you ends:** your status line, then one line to it, `Done for <coordinator>: <tasks>. Next: <task, or nothing>.`, or `Stuck for <coordinator>: <task>: <why>.`, then stop. A question only the user can answer ends it too: ask it (above), then send Stuck. Answered: `ask --done`, finish the task, send Done.
 - **Spaces** group sessions on the board (the agreement's `## Spaces`). `sessions.py space` lists them; only on the user's word: `space add|change|move|remove ... --dry-run`, show the user, then without it. `survey` maps the repositories. `trust`, `store setup`, `privacy rules|mark|unmark`.
 - **Coordinator setup** (user asks): `${CLAUDE_SKILL_DIR}/onboarding.md`.

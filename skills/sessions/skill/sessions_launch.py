@@ -36,7 +36,7 @@ from sessions_fable import is_fable
 from sessions_files import _reading, project_root
 
 OPEN_DROPPED_ENV = ('CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_PID',
-                    'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN')  # the opener's markers
+                    'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'SINTER_CALLER')  # the opener's markers
 MAIN_MODEL_ENV = 'ANTHROPIC_MODEL'  # dropped whatever it holds: --model names the child's model
 _ALIAS_MODEL_ENV = re.compile(r'ANTHROPIC_DEFAULT_\w+_MODEL', re.IGNORECASE)  # dropped when it names Fable
 SUBAGENT_MODEL_ENV = 'CLAUDE_CODE_SUBAGENT_MODEL'  # dropped when it names Fable (guard G8's list; review I2)

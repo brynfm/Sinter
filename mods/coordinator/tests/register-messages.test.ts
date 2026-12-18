@@ -1,5 +1,5 @@
 import { expect } from 'claude-code/testing'
-import { test, MIN, PROJECT, DATA, SESSIONS_PY, session, board, stalled, SHIPS, COLD, engine, START, AS_CO } from './world.ts'
+import { test, MIN, PROJECT, DATA, SESSIONS_PY, session, board, stalled, SHIPS, COLD, engine, START, AS_CO_TOOL } from './world.ts'
 
 // -- the mod's own Carry on to a stalled session (j100, Robin 2026-10-15) --------------------------------------------
 
@@ -65,9 +65,9 @@ test('a model\'s message to a cold session is filed in its queue with the whole 
   const w = engine(on, { reach: COLD })
   expect(await $.session.send(toShips())).toEqual({ isDelivered: false, reason: REFUSAL })
   expect(w.sends).toEqual([])
-  expect(w.reaches()).toEqual([{ argv: ['python', SESSIONS_PY, 'reach', `--to=${TO_SHIPS}`, '--json'], env: AS_CO, cwd: PROJECT }])
+  expect(w.reaches()).toEqual([{ argv: ['python', SESSIONS_PY, 'reach', `--to=${TO_SHIPS}`, '--json'], env: AS_CO_TOOL, cwd: PROJECT }])
   expect(w.queues()).toEqual([
-    { argv: ['python', SESSIONS_PY, 'queue', SHIPS, '--job=Fit the guns', '--text-file', '-'], env: AS_CO, cwd: PROJECT, stdin: WHOLE },
+    { argv: ['python', SESSIONS_PY, 'queue', SHIPS, '--job=Fit the guns', '--text-file', '-'], env: AS_CO_TOOL, cwd: PROJECT, stdin: WHOLE },
   ])
 })
 
@@ -177,7 +177,7 @@ test('in a project not set up for /sessions nothing is asked and the message goe
 test("a subagent's message is judged as the session's own: filed as the session", async ($, on) => {
   const w = engine(on, { reach: COLD })
   expect(await $.session.send(toShips({ agentId: 'a1' }))).toEqual({ isDelivered: false, reason: REFUSAL })
-  expect(w.queues().map(r => r.env)).toEqual([AS_CO])
+  expect(w.queues().map(r => r.env)).toEqual([AS_CO_TOOL])
 })
 
 test('with no process id for this session nothing is asked: the coordinator could not be told from a peer, so the message goes', async ($, on) => {

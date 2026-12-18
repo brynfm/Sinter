@@ -70,7 +70,7 @@ const script = (config = path.join(home, '.claude')) => path.join(config, 'skill
 test('the copies hold the Python values (sources: sessions_open.py, sessions_launch.py)', () => {
   assert.equal(OPEN_WAIT_SECONDS, 30)
   assert.deepEqual([...OPEN_DROPPED_ENV], ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_PID',
-    'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN'])
+    'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'SINTER_CALLER'])
 })
 
 test('ignores a request outside its workspace', () => {

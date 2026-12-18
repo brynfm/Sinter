@@ -24,7 +24,8 @@ OK_ID = re.compile(r'd([0-9]{1,9})')
 OK_WORD = 'land-ok '  # `decided` writes a line starting so only for the coordinator's own process
 OK_TEXT = OK_WORD + '{branch} {commit}'  # the whole line, so a refusal or a remark never reads as an OK
 PUSH_OK_WORD = 'push-ok '  # push-main's OK (j554): `push-ok <full sha>`, the coordinator's own line too
-OK_WORDS = (OK_WORD, PUSH_OK_WORD)  # every line `decided` logs only for the coordinator's own process
+PUSH_RIGHTS_WORD = 'push-rights '  # push-rights' log lines (j719 D4): only its writer gate or the coordinator
+OK_WORDS = (OK_WORD, PUSH_OK_WORD, PUSH_RIGHTS_WORD)  # every line `decided` logs only for the coordinator's own process
 
 MERGES = ('{branch}: {base}..{commit} holds merge commits, and a rebase would drop what was fixed in one: rebase '
           '{branch} onto {target} in its own tree and land again.')

@@ -363,11 +363,13 @@ def test_read_walk_unreadable_is_none(monkeypatch):
 CODEX_UNDER_CLAUDE = {10: (11, 'python.exe'), 11: (12, 'codex.exe'), 12: (13, 'bash.exe'), 13: (0, 'claude.exe')}
 
 
-def _windows(monkeypatch, table, unopenable=()):
-    """A Toolhelp snapshot `table` (pid -> (parent, exe)); pids in `unopenable` refuse OpenProcess."""
+def _windows(monkeypatch, table, unopenable=(), created=None):
+    """A Toolhelp snapshot `table` (pid -> (parent, exe)); pids in `unopenable` refuse OpenProcess; `created`: a pid's
+    creation time (else 1000 - pid: a parent older than its child)."""
+    created = created or {}
     monkeypatch.setattr(identity, '_windows_table', lambda: dict(table))
     monkeypatch.setattr(identity, '_windows_process',
-                        lambda pid, need_command: None if pid in unopenable else (1000 - pid, ''))
+                        lambda pid, need_command: None if pid in unopenable else (created.get(pid, 1000 - pid), ''))
 
 
 def test_windows_listed_parent_unopenable_makes_walk_unreadable(monkeypatch):
@@ -391,6 +393,54 @@ def test_windows_denied_ancestor_named_no_harness_ends_walk(monkeypatch, tmp_pat
     assert [row.name for row in walk] == ['python.exe', 'powershell.exe', 'codex.exe', 'ChatGPT.exe', 'sihost.exe']
     caller = identity.resolve({}, tmp_path, walk, None)
     assert (caller.harness, caller.how) == ('codex', 'anonymous')
+    import sessions_msg_members as members  # the reported symptom's seam: msg membership proves the chat again
+    assert members.codex_how({'CODEX_THREAD_ID': 'thread-1'}, walk, caller) == members.WALK
+
+
+# the boot shape above a service: svchost -> services -> wininit, whose parent (smss.exe) exited at boot
+BOOT_ABOVE_SIHOST = {10: (11, 'python.exe'), 11: (12, 'sihost.exe'), 12: (13, 'svchost.exe'), 13: (14, 'services.exe'),
+                     14: (15, 'wininit.exe')}
+BOOT_DENIED = {12, 13, 14}
+
+
+@pytest.mark.parametrize('reused', [None, 'node.exe', 'codex.exe'])
+def test_windows_boot_chain_above_a_denied_svchost_ends_the_walk(monkeypatch, reused):
+    """j720-I1: wininit.exe's parent pid is free (smss.exe exited) or reused by a newer process, harness-named too:
+    a readable row newer than the denied row's child is no ancestor; the walk ends below svchost."""
+    table = {**BOOT_ABOVE_SIHOST, **({15: (0, reused)} if reused else {})}
+    _windows(monkeypatch, table, unopenable=BOOT_DENIED, created={15: 5000})
+    assert [row.name for row in identity.walk_from(10, identity._windows_hop())] == ['python.exe', 'sihost.exe']
+
+
+def test_windows_unreadable_harness_name_above_the_boot_chain_stays_unreadable(monkeypatch):
+    """j720-I1: the same reused pid not readable: its age is unknown, so the harness name counts (fail closed)."""
+    _windows(monkeypatch, {**BOOT_ABOVE_SIHOST, 15: (0, 'node.exe')}, unopenable=BOOT_DENIED | {15})
+    with pytest.raises(identity.WalkUnreadable):
+        identity.walk_from(10, identity._windows_hop())
+
+
+def test_windows_loop_above_a_denied_row_ends(monkeypatch):
+    """j720-M1: parent links that loop above the denied row end the look (no hang), the walk cut below."""
+    _windows(monkeypatch, {10: (11, 'python.exe'), 11: (12, 'svchost.exe'), 12: (13, 'services.exe'),
+                           13: (12, 'wininit.exe')}, unopenable={11, 12, 13})
+    assert [row.name for row in identity.walk_from(10, identity._windows_hop())] == ['python.exe']
+
+
+def test_windows_harness_beyond_an_exited_row_above_a_denied_row_is_unseen(monkeypatch):
+    """j720-M2 (j718-M4a): accepted residual, pinned: a harness whose child exited, above a denied svchost.exe, is not
+    linked in the snapshot: the walk ends below svchost.exe as at a gone parent."""
+    _windows(monkeypatch, {10: (11, 'python.exe'), 11: (12, 'svchost.exe'), 13: (0, 'claude.exe')}, unopenable={11})
+    assert [row.name for row in identity.walk_from(10, identity._windows_hop())] == ['python.exe']
+
+
+@pytest.mark.parametrize('above', ['claude.exe', 'node.exe', 'codex.exe'])
+def test_windows_denied_row_with_a_harness_named_above_stays_unreadable(monkeypatch, above):
+    """j720 (review j718-M3): above a denied svchost.exe the snapshot's names are looked at too; a harness name there
+    keeps the walk unreadable rather than cut below it."""
+    _windows(monkeypatch, {10: (11, 'python.exe'), 11: (12, 'svchost.exe'), 12: (13, 'services.exe'), 13: (0, above)},
+             unopenable={11, 12, 13})
+    with pytest.raises(identity.WalkUnreadable):
+        identity.walk_from(10, identity._windows_hop())
 
 
 @pytest.mark.parametrize('name', ['claude.exe', 'pi.exe', 'agy.exe', 'codex-command-runner.exe', 'node.exe'])

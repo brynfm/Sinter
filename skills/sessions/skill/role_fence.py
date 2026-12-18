@@ -1,15 +1,21 @@
 """Push fence (j508 spec D7): the push power's check the git pre-push hook runs before any scan, read-only. Home of
 the role table, the power refusal text, the token's env name and the power rule fence_rule (sessions_role imports
-them; its role_check runs fence_rule: one source). Stdlib plus role_identity only, no sessions import: the hook loads
-it through privacy_hooks.py or prepush_scan.py."""
+them; its role_check runs fence_rule: one source), and the push rights beyond the seat (j719: push roles, grants)
+with their settings readers. Stdlib plus role_identity only, no sessions import: the hook loads it through
+privacy_hooks.py or prepush_scan.py."""
 from __future__ import annotations
 
 import hashlib
+import json
 import os
+import re
 import secrets
 import sqlite3
+import subprocess
 import sys
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TypeVar
 
@@ -27,9 +33,54 @@ HOT_JOURNAL_LINE = 'The role store has an unfinished write: run any sessions.py 
 UNREADABLE_LINE = 'Push refused: cannot read role holder.'
 UNREADABLE_CAUSE = 'Cause: {kind}.'  # the error's class only: its message may hold a path or identity value (D20)
 PUSH = 'push'
+# Push rights beyond the coordinator seat (j719 D1, D2): settings rows the hook reads by plain SQL; bad value = none.
+PUSH_ROLES_KEY = 'push_roles'  # JSON list of role names whose seat holder may push
+PUSH_GRANTS_KEY = 'push_grants'  # JSON list of grant rows (Grant's fields)
+PUSH_GRANT_MINUTES = 60  # a grant's life from its making
+ROLE_PREFIX = 'role:'  # a grant to a seat's holder at push time
+GRANT_REF = 'refs/heads/main'  # the one ref a grant lets through
+GRANT_REMOTE = 'origin'  # the one remote a grant lets through
+GRANT_BASIS = 'on grant {id}'
+OWNER_BASIS = "on the owner's proof"
+GRANT_ID = re.compile(r'g[0-9]+')
+GRANT_BASIS_ID = re.compile(r'on grant (g[0-9]+)')
+FULL_SHA = re.compile(r'[0-9a-f]{40}')
+ZERO_SHA = '0' * 40  # a pre-push line's sha for a deleted (local) or new (remote) ref
+ANCESTRY_SECONDS = 10  # git merge-base waited for, per pushed ref
 
 Walk = list[identity.Proc] | None
 Read = TypeVar('Read')
+
+
+@dataclass(frozen=True)
+class Grant:
+    """One push grant (j719 D2): `to_kind` 'session' (`to` = a sessions.id row) or 'role' (`to` = a role name)."""
+    id: str
+    to_kind: str
+    to: str
+    sha: str
+    ref: str
+    at: str
+    expires: str
+    used: str | None
+
+
+@dataclass(frozen=True)
+class PushUpdate:
+    """One ref a push updates: the sha sent, the remote ref, its sha there now (ZERO_SHA: new)."""
+    local_sha: str
+    remote_ref: str
+    remote_sha: str
+
+
+@dataclass(frozen=True)
+class Push:
+    """What a push sends (j719 D2), for a grant: the remote's name, every ref update (no deletes) and `verified`,
+    asked only of an update whose sha, ref and remote already match a grant (TR-F2): the target URL is origin's and
+    the update a fast-forward."""
+    remote: str
+    updates: tuple[PushUpdate, ...]
+    verified: Callable[[PushUpdate], bool]
 
 
 def fence_hash(token: str) -> str:
@@ -64,27 +115,207 @@ def holder_proof(caller: identity.Caller, fence: str | None, holder: str | None,
     return bool(fence and stored and secrets.compare_digest(fence_hash(fence), stored))
 
 
+def unbound_basis(role: str) -> str:
+    """The allowed basis when `role` has no seat yet: no check runs (j719 D2, coordinator's wording)."""
+    return f'{role} seat vacant (role show {role}): role check off'
+
+
 def fence_rule(power: str, caller: identity.Caller, fence: str | None, conn: sqlite3.Connection,
-               owner: Callable[[], bool]) -> str | None:
+               owner: Callable[[], bool], push: Push | None = None,
+               basis: list[str] | None = None) -> str | None:
     """The power rule (spec D7), every power: None = allowed, else the refusal line. Plain sqlite3 errors (the
     pre-push hook reads them; sessions_role.role_check wraps it for the store's). Owner proof asked last (it waits on
-    the console)."""
+    the console). Push only (j719): a push role's holder, then a live grant matching `push` (None: grants never
+    apply), before owner proof and the nested line. `basis`: gets the allowed basis appended (push-main prints it)."""
+    said = basis if basis is not None else []
     role = role_of(power)
     seat = conn.execute('SELECT holder, since, fence_hash FROM role_bindings WHERE role = ?', (role,)).fetchone()
     if seat is None:
+        said.append(unbound_basis(role))
         return None
     holder, since, stored = seat
     if holder_proof(caller, fence, holder, stored):
+        said.append(f'as {role} holder')
+        return None
+    extra = push_basis(caller, fence, conn, push) if power == PUSH else None
+    if extra is not None:
+        said.append(extra)
         return None
     rows = _session_rows(caller)
     if power == 'land' and rows and not any(_harness(conn, role, row) is not None for row in rows):
+        said.append(f'not a {role} member')
         return None
     if owner():
+        said.append(OWNER_BASIS)
         return None
     if identity.nested_claude(caller):
         return NESTED_REFUSED
     harness = _harness(conn, role, holder) if holder else None
     return POWER_REFUSED.format(role=role, member=holder or 'nobody', harness=harness or 'vacant', time=since)
+
+
+def utc_stamp(moment: datetime) -> str:
+    """A grant's `at` / `expires` / `used` as stored: ISO, UTC, seconds (j719 D2)."""
+    return moment.astimezone(timezone.utc).isoformat(timespec='seconds')
+
+
+def moment_of(text: object) -> datetime | None:
+    """A stored stamp with its offset as an aware datetime; anything else None."""
+    try:
+        found = datetime.fromisoformat(text) if isinstance(text, str) else None
+    except ValueError:
+        return None
+    return found if found is not None and found.tzinfo is not None else None
+
+
+def grant_live(grant: Grant, now: datetime | None = None) -> bool:
+    """The one expiry compare hook, push-main and push-rights share: unused, and `now` (UTC clock) before its expiry.
+    An expiry that will not parse is never live."""
+    expires = moment_of(grant.expires)
+    moment = now if now is not None else datetime.now(timezone.utc)
+    return grant.used is None and expires is not None and moment < expires
+
+
+def setting_value(conn: sqlite3.Connection, key: str) -> object:
+    """settings[key] parsed from JSON; no table, no row or bad JSON -> None. Plain SQL: the hook's read-only
+    connection and the store's alike."""
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'").fetchone() is None:
+        return None
+    row = conn.execute('SELECT value FROM settings WHERE key = ?', (key,)).fetchone()
+    try:
+        return json.loads(row[0]) if row is not None else None
+    except (TypeError, ValueError, RecursionError):
+        return None
+
+
+def push_roles(conn: sqlite3.Connection) -> list[str]:
+    """The roles listed as push roles (j719 D1), in order, each once; a malformed value lists none."""
+    value = setting_value(conn, PUSH_ROLES_KEY)
+    found: list[str] = []
+    for item in value if isinstance(value, list) else []:
+        if isinstance(item, str) and item and item not in found:
+            found.append(item)
+    return found
+
+
+def push_grants(conn: sqlite3.Connection) -> list[Grant]:
+    """Every well-formed grant row (j719 D2), in stored order; a malformed row or value is skipped (grants nothing)."""
+    value = setting_value(conn, PUSH_GRANTS_KEY)
+    found = []
+    for row in value if isinstance(value, list) else []:
+        if not isinstance(row, dict):
+            continue
+        texts = [row.get(name) for name in ('id', 'to_kind', 'to', 'sha', 'ref', 'at', 'expires')]
+        used = row.get('used')
+        if not all(isinstance(item, str) for item in texts) or not (used is None or isinstance(used, str)):
+            continue
+        grant_id, to_kind, to, sha, ref, at, expires = (str(item) for item in texts)
+        grant = Grant(grant_id, to_kind, to, sha, ref, at, expires, used)
+        if (GRANT_ID.fullmatch(grant.id) and grant.to_kind in ('session', 'role') and FULL_SHA.fullmatch(grant.sha)
+                and grant.ref == GRANT_REF and moment_of(grant.expires) is not None):
+            found.append(grant)
+    return found
+
+
+def file_config_env() -> dict[str, str]:
+    """This process's env without command-line git config (RR-F1): `git -c remote.origin.pushurl=X push` hands the
+    hook GIT_CONFIG_PARAMETERS / GIT_CONFIG_COUNT, which would make the asked URL agree with git's. Files only."""
+    return {key: value for key, value in os.environ.items()
+            if not key.upper().startswith(('GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_',
+                                           'GIT_CONFIG_VALUE_'))}
+
+
+def is_ancestor(root: Path, older: str, newer: str) -> bool:
+    """`older` is an ancestor of `newer` in `root`'s repository (read-only `git merge-base --is-ancestor`); any error
+    or a hang past ANCESTRY_SECONDS -> False (no grant)."""
+    try:
+        ran = subprocess.run(['git', 'merge-base', '--is-ancestor', older, newer], cwd=root, capture_output=True,
+                             stdin=subprocess.DEVNULL, timeout=ANCESTRY_SECONDS, env=file_config_env())
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return ran.returncode == 0
+
+
+def origin_push_url(root: Path) -> str | None:
+    """`git remote get-url --push origin` in `root` (read-only); any error or hang -> None."""
+    try:
+        ran = subprocess.run(['git', 'remote', 'get-url', '--push', GRANT_REMOTE], cwd=root, capture_output=True,
+                             stdin=subprocess.DEVNULL, timeout=ANCESTRY_SECONDS, env=file_config_env())
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return ran.stdout.decode('utf-8', 'surrogateescape').strip() or None if ran.returncode == 0 else None
+
+
+def _hook_verified(root: Path, url: str | None) -> Callable[[PushUpdate], bool]:
+    """The hook's Push.verified: git's URL is origin's push URL (asked once), the update a fast-forward."""
+    known: list[bool] = []
+
+    def verified(update: PushUpdate) -> bool:
+        if not known:
+            known.append(url is not None and url == origin_push_url(root))
+        return known[0] and (update.remote_sha == ZERO_SHA or is_ancestor(root, update.remote_sha, update.local_sha))
+    return verified
+
+
+def push_of(lines: list[str] | None, remote: str | None, root: Path, url: str | None = None) -> Push | None:
+    """git's pre-push input (`<local ref> <local sha> <remote ref> <remote sha>` lines) as a Push, git asked only
+    later (Push.verified); None (grants never apply) when no lines or remote were passed, none is left, one is
+    malformed, or any line deletes a ref."""
+    if lines is None or remote is None:
+        return None
+    updates = []
+    for line in lines:
+        if not line.strip():
+            continue
+        parts = line.split()
+        if len(parts) != 4:
+            return None
+        local, remote_ref, remote_sha = parts[1].lower(), parts[2], parts[3].lower()
+        if not (FULL_SHA.fullmatch(local) and FULL_SHA.fullmatch(remote_sha)) or local == ZERO_SHA:
+            return None
+        updates.append(PushUpdate(local, remote_ref, remote_sha))
+    return Push(remote, tuple(updates), _hook_verified(root, url)) if updates else None
+
+
+def _seat_proven(caller: identity.Caller, fence: str | None, conn: sqlite3.Connection, role: str) -> bool:
+    seat = conn.execute('SELECT holder, fence_hash FROM role_bindings WHERE role = ?', (role,)).fetchone()
+    return seat is not None and holder_proof(caller, fence, seat[0], seat[1])
+
+
+def _matches(grant: Grant, push: Push) -> bool:
+    """j719 D2's apply rule: origin, at least one update, each the grant's sha onto the grant's ref; then (git asked
+    only now) origin's URL and a fast-forward."""
+    return (push.remote == GRANT_REMOTE and bool(push.updates)
+            and all(update.local_sha == grant.sha and update.remote_ref == grant.ref for update in push.updates)
+            and all(push.verified(update) for update in push.updates))
+
+
+def proven_grant(caller: identity.Caller, fence: str | None, conn: sqlite3.Connection, push: Push | None,
+                 now: datetime | None = None) -> Grant | None:
+    """The first live grant the caller proves its `to` for (its own session row, or holder_proof on the `role:`
+    seat) that matches `push`; None when `push` is unknown or nothing matches."""
+    if push is None or identity.nested_claude(caller):
+        return None
+    rows = _session_rows(caller)
+    for grant in push_grants(conn):
+        if not grant_live(grant, now) or not _matches(grant, push):
+            continue
+        if grant.to_kind == 'session' and grant.to in rows or (
+                grant.to_kind == 'role' and _seat_proven(caller, fence, conn, grant.to)):
+            return grant
+    return None
+
+
+def push_basis(caller: identity.Caller, fence: str | None, conn: sqlite3.Connection,
+               push: Push | None) -> str | None:
+    """Push power beyond the coordinator seat (j719 D1, D2): 'as <role> holder' for a push role's seat holder,
+    GRANT_BASIS for a proven live grant matching `push`; None: neither."""
+    coordinator = role_of(PUSH)
+    for role in push_roles(conn):
+        if role != coordinator and _seat_proven(caller, fence, conn, role):
+            return f'as {role} holder'
+    grant = proven_grant(caller, fence, conn, push)
+    return GRANT_BASIS.format(id=grant.id) if grant is not None else None
 
 
 class _LazyConsole:
@@ -127,9 +358,11 @@ def _bound(conn: sqlite3.Connection, role: str) -> bool:
 
 
 def _refusal(cwd: Path, env: Mapping[str, str], walk_of: Callable[[], Walk],
-             console: Callable[[], identity.Console | None]) -> str | None:
-    """push_refusal with the walk read only once the db holds a binding: a project not adopted never reads the
-    process chain. Each read holds the db's shared lock only for itself (never across the walk or the console)."""
+             console: Callable[[], identity.Console | None],
+             push_reader: Callable[[], Push | None] = lambda: None) -> str | None:
+    """push_refusal with the walk and the push (git's ancestry asks) read only once the db holds a binding: a project
+    not adopted never reads the process chain. Each read holds the db's shared lock only for itself (never across the
+    walk, git or the console)."""
     try:
         db = identity.project_db(cwd)
     except identity.ProjectUnknown:
@@ -146,11 +379,13 @@ def _refusal(cwd: Path, env: Mapping[str, str], walk_of: Callable[[], Walk],
     def ruled(conn: sqlite3.Connection) -> str | None:
         if not _bound(conn, role):  # first read takes the shared lock: resolve's reads never wait alone
             return None
-        return fence_rule(PUSH, identity.resolve(env, identity.project_main(db), walk, conn), fence, conn, deferred)
+        return fence_rule(PUSH, identity.resolve(env, identity.project_main(db), walk, conn), fence, conn, deferred,
+                          push)
     try:
         if not _read(db, lambda conn: _bound(conn, role)):
             return None
         walk = walk_of()
+        push = push_reader()
         refusal = _read(db, ruled)
     except sqlite3.Error as error:
         return HOT_JOURNAL_LINE if _hot_journal(error, db) else unreadable(error)
@@ -160,20 +395,23 @@ def _refusal(cwd: Path, env: Mapping[str, str], walk_of: Callable[[], Walk],
 
 
 def push_refusal(cwd: Path, env: Mapping[str, str], walk: Walk,
-                 console: Callable[[], identity.Console | None]) -> str | None:
+                 console: Callable[[], identity.Console | None], push: Push | None = None) -> str | None:
     """The push power for the caller `env` and `walk` describe, in `cwd`'s main tree db. None = allowed: db absent,
     role tables absent, no binding, the holder, the current token (FENCE_ENV) or the owner's proof; a vacant seat is
     refused; else POWER_REFUSED; HOT_JOURNAL_LINE when a killed writer's journal blocks the read; UNREADABLE_LINE
     when git cannot name the project, plus the error's class (`unreadable`) when sqlite cannot read the db. `console`:
-    a factory, called only to ask the owner's code."""
-    return _refusal(cwd, env, lambda: walk, console)
+    a factory, called only to ask the owner's code. `push`: what is pushed, for a grant (None: grants never apply)."""
+    return _refusal(cwd, env, lambda: walk, console, lambda: push)
 
 
-def push_gate(root: Path, env: Mapping[str, str]) -> int:
+def push_gate(root: Path, env: Mapping[str, str], lines: list[str] | None = None, remote: str | None = None,
+              url: str | None = None) -> int:
     """The one entry both pre-push routes call, once per push: refused -> the line on stderr, 1; else 0. Any failure
-    refuses (a gate never lets an error through), naming the error's class."""
+    refuses (a gate never lets an error through), naming the error's class. `lines`, `remote`: git's pre-push input
+    remote name and URL, which a grant must match (j719 D2, push_of); read-only: a grant is never marked used here."""
     try:
-        refusal = _refusal(root, env, lambda: identity.read_walk(), lambda: identity.open_console())
+        refusal = _refusal(root, env, lambda: identity.read_walk(), lambda: identity.open_console(),
+                           lambda: push_of(lines, remote, root, url))
     except Exception as error:
         refusal = unreadable(error)
     if refusal is None:

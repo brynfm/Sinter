@@ -8,6 +8,7 @@ import json
 import subprocess
 import sys
 from collections.abc import Iterable, Mapping
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +29,7 @@ PROTECTED_PUSH = (*PROTECTED_BRANCH, 'mods/guard/', 'mods/coordinator/hooks/', '
 # The code that enforces the list, the OK and the powers, and the installer: exact paths from the top (ruling d259).
 PROTECTED_FILES = tuple(f'skills/sessions/skill/{name}' for name in (
     'sessions_push_main.py', 'sessions_pi_land.py', 'sessions_land_worktree.py', 'sessions_digest.py',
-    'sessions_coordination.py', 'sessions_role.py', 'role_fence.py')) + ('sinter.py',)
+    'sessions_coordination.py', 'sessions_role.py', 'role_fence.py', 'sessions_push_rights.py')) + ('sinter.py',)
 # Owner-only (decision 2026-12-14): marked in the listing; the coordinator asks the owner before logging its OK.
 # Shipped rules/ and AGENTS.md: the coordinator approves them (decision 2026-12-18 coordinator-approves-shipped-rules).
 OWNER_FOLDERS = ('settings',)
@@ -49,6 +50,10 @@ NO_UNPROVEN_OK = '--unproven-tests {ok}: {why}. Nothing pushed.'
 UNPROVEN_TEXT = worktree.PUSH_OK_WORD + '{sha} unproven-tests'  # a push-ok line: only the coordinator logs it
 UNPROVEN = "tests: unproven (owner's yes)"
 STATUS_TIMEOUT_SECONDS = 60  # status --json reads the record only: seconds
+ASK_GRANT = 'Main is at {tip}: ask the coordinator for a grant on it (push-rights --grant). Nothing pushed.'
+AFTER_LANDING = 'push-main runs from the main tree after landing.'  # a worktree's grantee lands first (j719 D2)
+BASIS = 'Push right: {basis}.'
+GRANT_NOT_MARKED = 'Warning: pushed, but grant {id} could not be marked used ({kind}); it expires by itself.'
 PASSED_EXITS = (0, 2)  # P5's rule; a passed full line records exit 0 today (the runner's exit is never recorded)
 
 
@@ -58,11 +63,12 @@ def run_push_main(folder: Path, env: Mapping[str, str], ok: str | None, dry_run:
     2 protected paths with no OK or not the main tree."""
     try:
         main = _main(folder)
-        _power(main, env)
-        sha, base = _checked_range(main)
+        sha, base = _checked_range(main)  # its fetch writes only refs/remotes/origin/main
+        basis = _power(main, env, sha, base)  # the sha checked is the one pushed and the one a grant must name
         if sha == base:
             print('Nothing to push.')
             return 0
+        print(BASIS.format(basis=basis))
         print(NL.join(_shown(line) for line in _text(_git(main, 'log', '--oneline', f'{base}..{sha}').stdout)
                       .split('\n')))
         covered = _covered(main, env, ok, base, sha)
@@ -80,6 +86,7 @@ def run_push_main(folder: Path, env: Mapping[str, str], ok: str | None, dry_run:
             raise LandError(1, f'git push failed: {_shown(_text(pushed.stderr) or _text(pushed.stdout))}. '
                                'Nothing pushed.')
         print(f'Pushed {done}')
+        _mark_grant(main, basis)
         return 0
     except LandError as error:
         print(str(error))
@@ -91,15 +98,37 @@ def _main(folder: Path) -> Path:
     try:
         return main_tree(folder)
     except LandError as error:
-        raise LandError(error.code, str(error).replace('Run land from', 'Run push-main from', 1)) from None
+        raise LandError(error.code, str(error).replace('Run land from', 'Run push-main from', 1) + ' '
+                        + AFTER_LANDING) from None
 
 
-def _power(main: Path, env: Mapping[str, str]) -> None:
-    """The push power for this caller (ROLE_POWERS['coordinator']). Call-time import: role code loads only here."""
+def _power(main: Path, env: Mapping[str, str], sha: str, base: str) -> str:
+    """The push power for this caller pushing `sha` onto origin's main at `base` (role_fence.fence_rule: the
+    coordinator seat, a push role's seat, a grant on `sha`; `base` an ancestor, _checked_range proved it), its basis as
+    push-main prints it. Call-time import: role code loads only here."""
+    import role_fence
     import sessions_role
-    refusal = sessions_role.power_refusal(main, 'push', env)
+    basis: list[str] = []
+    push = role_fence.Push(REMOTE, (role_fence.PushUpdate(sha, LOCAL_REF, base),), lambda update: True)  # range proven
+    refusal = sessions_role.power_refusal(main, role_fence.PUSH, env, push=push, basis=basis)
     if refusal is not None:
-        raise LandError(1, refusal)
+        held = role_fence.POWER_REFUSED.split('{member}')[0].format(role=role_fence.role_of(role_fence.PUSH))
+        hint = f'\n{ASK_GRANT.format(tip=sha[:SHORT])}' if refusal.startswith(held) else ''  # a grant could help
+        raise LandError(1, refusal + hint)
+    return basis[-1] if basis else role_fence.unbound_basis(role_fence.role_of(role_fence.PUSH))
+
+
+def _mark_grant(main: Path, basis: str) -> None:
+    """A push on a grant marks it used (j719 D2); a failure is a warning: the push stands."""
+    import role_fence
+    import sessions_push_rights
+    found = role_fence.GRANT_BASIS_ID.fullmatch(basis)
+    if found is None:
+        return
+    try:
+        sessions_push_rights.mark_used(main, found.group(1), datetime.now(timezone.utc))
+    except Exception as error:  # noqa: BLE001 - pushed already: never turned into a failure
+        print(GRANT_NOT_MARKED.format(id=found.group(1), kind=type(error).__name__))
 
 
 def _run(main: Path, *args: str, mutating: bool = False) -> subprocess.CompletedProcess[bytes]:
@@ -126,19 +155,20 @@ def _checked_range(main: Path) -> tuple[str, str]:
     fetched = _run(main, 'fetch', '-q', REMOTE, f'+{LOCAL_REF}:{REMOTE_REF}', mutating=True)
     if fetched.returncode != 0:
         raise LandError(1, f'git fetch origin failed: {_shown(_text(fetched.stderr)) or "no answer"}. Nothing pushed.')
-    found = {}
-    for ref, name in ((LOCAL_REF, 'main'), (REMOTE_REF, 'origin/main')):
-        ran = _run(main, 'rev-parse', '--verify', '-q', f'{ref}^{{commit}}')
-        if ran.returncode != 0 or not _text(ran.stdout):
-            raise LandError(1, f'No {name} here. Nothing pushed.')
-        found[name] = _text(ran.stdout)
-    sha, base = found['main'], found['origin/main']
+    sha, base = _ref_sha(main, LOCAL_REF, 'main'), _ref_sha(main, REMOTE_REF, 'origin/main')
     ancestor = _run(main, 'merge-base', '--is-ancestor', base, sha)
     if ancestor.returncode == 1:
         raise LandError(1, NOT_FAST_FORWARD)
     if ancestor.returncode != 0:
         raise LandError(1, f'git merge-base failed: {_shown(_text(ancestor.stderr))}. Nothing pushed.')
     return sha, base
+
+
+def _ref_sha(main: Path, ref: str, name: str) -> str:
+    ran = _run(main, 'rev-parse', '--verify', '-q', f'{ref}^{{commit}}')
+    if ran.returncode != 0 or not _text(ran.stdout):
+        raise LandError(1, f'No {name} here. Nothing pushed.')
+    return _text(ran.stdout)
 
 
 def _key(path: str) -> list[str]:

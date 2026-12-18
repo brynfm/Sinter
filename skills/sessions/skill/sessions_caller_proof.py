@@ -2,14 +2,19 @@
 docs/security/2026-12-17-j676-env-session-proof-design.md, review D1 rulings). Bound = role_identity.harness_row
 (nearest marked row: claude, or an unknown node row) has a Claude Code record with a matching start, and the env id is
 that record's session or one its process held before (/clear). Readable walk, not bound -> reads as no id. Unreadable walk or
-records -> id kept, but only for UNPROVEN_ALLOWED verbs (every-surface; residual: `unshare -Urpf` forces it)."""
+records -> id kept, but only for UNPROVEN_ALLOWED verbs (every-surface; residual: `unshare -Urpf` forces it).
+j726 Linux Bash sandbox: the walk ends at the namespace's own pid 1, no host row above. There (no other harness, no
+Pi marks, no Claude row in the walk) the env id counts when
+CLAUDE_PID's record holds it and sessions_base.process_out_of_view(record) (the rule `check` and the coordinator verbs
+use: the kernel's nested word, pid 1 bwrap or the runtime's fd exec, plus this machine's record from another
+namespace); an id no such record holds stays refused."""
 from __future__ import annotations
 
 import dataclasses
 from collections.abc import Callable, Collection, Mapping
 
 import role_identity
-from sessions_base import _int_or_none, Record, Refusal, SESSION_ID
+from sessions_base import _int_or_none, process_out_of_view, Record, Refusal, SESSION_ID
 
 Walk = list[role_identity.Proc] | None
 
@@ -24,7 +29,7 @@ LISTING = '(listing)'  # COMMAND for the bare `sessions.py` listing (no verb)
 # a verb not named here (a new one too) refuses.
 UNPROVEN_ALLOWED = frozenset({
     LISTING, 'all', 'board', 'busy', 'check', 'closed', 'grants', 'here', 'jobs', 'projects', 'raised', 'routes',
-    'speed', 'state', 'tokens', 'updates'})
+    'speed', 'state', 'tokens', 'updates', 'calls'})
 
 COMMAND: str | None = None  # the running verb, set by sessions._dispatch; None (no command) = nothing allowed
 
@@ -60,6 +65,24 @@ def _linked(session_id: str, record: Record, records: Collection[Record],
             and not any(other.session_id == session_id for other in records))
 
 
+def _sandbox_walk(env: Mapping[str, str], walk: Walk) -> bool:
+    """j726 review C1: the sandbox rule's walk: no Pi env marks, no other harness (a Codex chat in its own bwrap that
+    inherited a Claude shell's env: Codex thread id, or its marker in the walk) and no Claude row to bind by."""
+    if role_identity._pi_env(env) or role_identity.under_other_harness(env, walk or []):
+        return False
+    return walk is None or role_identity.harness_row(walk) is None
+
+
+def _sandbox_own(env: Mapping[str, str], session_id: str, records: Collection[Record],
+                 linked_ids: Callable[[Record], Collection[str]]) -> Record | None:
+    """j726: the caller's own record (CLAUDE_PID) when this command runs in the Bash sandbox and that record is this
+    machine's from the host namespace, holding the env id (or held it before /clear). Else None."""
+    own = _env_own(env, records)
+    if own is None or not process_out_of_view(own):
+        return None
+    return own if session_id == own.session_id or _linked(session_id, own, records, linked_ids) else None
+
+
 def prove(env: Mapping[str, str], records: Collection[Record], records_read: bool,
           linked_ids: Callable[[Record], Collection[str]], walk_reader: Callable[[], Walk] | None = None) -> Proof:
     """Who the env says, checked against the process walk (rule above). `linked_ids(record)`: ids the record's process
@@ -68,6 +91,10 @@ def prove(env: Mapping[str, str], records: Collection[Record], records_read: boo
     if not SESSION_ID.fullmatch(session_id):
         return Proof('', False, _env_own(env, records))  # no session, as before: no walk read
     walk = (walk_reader or caller_walk)()
+    if records_read and _sandbox_walk(env, walk):
+        sandboxed = _sandbox_own(env, session_id, records, linked_ids)
+        if sandboxed is not None:  # j726: no host process to walk to from inside the sandbox
+            return Proof(session_id, False, sandboxed)
     if walk is None or not records_read:
         allowed_unproven(COMMAND)
         return Proof(session_id, True, _env_own(env, records))

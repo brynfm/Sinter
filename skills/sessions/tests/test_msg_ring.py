@@ -128,3 +128,19 @@ def test_a_late_failure_never_frees_a_newer_ring(world, rung):
         assert ring.claim(conn, CHAT, 2, NOW) is None
         msg_store.log(conn, STAMP, CHAT, 'ring failed', {'id': 1, 'why': 'codex did not start'})
         assert 'it has not looked yet' in ring.claim(conn, CHAT, 3, NOW)
+
+
+def test_a_role_message_rings_the_codex_chat_holding_its_seat(world, rung, capsys):
+    """j725: `role:<name>` whose seat an admitted Codex chat holds rings that chat, as a message to it does; a role
+    held by no chat, or a quiet send, rings nobody."""
+    world.seat('review', None)
+    world.send(world.a, 'role:review', 'Vacant seat.')
+    assert rung == []
+    world.seat('review', CHAT, revision=1)
+    world.send(world.a, 'role:review', 'For whoever reviews.')
+    [(argv, _)] = rung
+    assert argv[:4] == ['codex', 'queue', '--thread', THREAD] and ring.RUNG in capsys.readouterr().out
+    world.inbox(CHAT)
+    import sessions_msg_send as send
+    assert send.run_send(world.root, world.env(world.a), NOW, 'role:review', 'note', None, 'Quiet.', None,
+                         quiet=True) == 0 and len(rung) == 1

@@ -78,7 +78,7 @@ const noteReminder = async ($: EngineInterface, caller: Awaited<ReturnType<typeo
   await readPid($)
   if (!live.pid) return null
   const ran = await $.process.run([python(), await sessionsScript($), 'here', '--json'], {
-    cwd: root, env: { CLAUDE_CODE_SESSION_ID: id, CLAUDE_PID: live.pid }, timeoutMs: 3_000,
+    cwd: root, env: { CLAUDE_CODE_SESSION_ID: id, CLAUDE_PID: live.pid, SINTER_CALLER: 'mod' }, timeoutMs: 3_000,
   })
   if (ran.exitCode !== 0 || ran.isStdoutTruncated) return null
   const here = parseHere(ran.stdout)
@@ -338,7 +338,7 @@ const SEND_TIMEOUT_MS = 5_000
 
 const sendRun = async ($: EngineInterface, args: string[], stdin?: string) => {
   try {
-    return await runSessions($, args, SEND_TIMEOUT_MS, stdin)
+    return await runSessions($, args, SEND_TIMEOUT_MS, stdin, 'tool')
   } catch (error) {
     return { exitCode: -1, stdout: '', stderr: String(error) }
   }
@@ -424,7 +424,7 @@ export const register: Register = (on, options) => {
     // The engine holds the answer to a registered tool's output schema: `result` is the text, never an object.
     if ('refuse' in call) return { isError: true as const, result: call.refuse, text: call.refuse }
     await readPid($)
-    const ran = await runSessions($, call.args, 60_000, call.stdin)
+    const ran = await runSessions($, call.args, 60_000, call.stdin, 'tool')
     if (e.agentId === undefined) refreshStatusLine($)
     const said = sessionsText(ran)
     return ran.exitCode === 0 ? { result: said } : { isError: true as const, result: said, text: said }

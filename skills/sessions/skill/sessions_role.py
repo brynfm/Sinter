@@ -103,12 +103,14 @@ def role_of(power: str) -> str:
 
 
 def role_check(power: str, caller: Caller, fence: str | None, conn: Connection,
-               owner: Callable[[], bool]) -> str | None:
+               owner: Callable[[], bool], push: role_fence.Push | None = None,
+               basis: list[str] | None = None) -> str | None:
     """Spec D7: None = allowed, else the refusal line. One rule for every power: role_fence.fence_rule (the push
-    fence's own), its sqlite errors as the store's. Owner proof asked last (it waits on the console)."""
+    fence's own), its sqlite errors as the store's. Owner proof asked last (it waits on the console). `push`, `basis`:
+    fence_rule's (j719)."""
     role_of(power)  # an unknown power refused before any read
     with classified(conn.path):
-        return role_fence.fence_rule(power, caller, fence, conn, owner)
+        return role_fence.fence_rule(power, caller, fence, conn, owner, push, basis)
 
 
 def _member_of(conn: sqlite3.Connection, role: str, caller: Caller, joined: bool = False) -> str | None:
@@ -136,14 +138,17 @@ def linked_worktree(folder: Path) -> bool:
 
 
 def power_refusal(project: Path, power: str, env: Mapping[str, str], fence: str | None = None,
-                  entry: bool = False) -> str | None:
+                  entry: bool = False, push: role_fence.Push | None = None,
+                  basis: list[str] | None = None) -> str | None:
     """`role_check` for this process's caller in `project`'s main tree; when bound logs 'power allowed' / 'power
     refused' and refreshes a Claude member's process (spec D1). git cannot name the main tree -> refused; an `entry`
     fence (grant, queue, day) reads `project`'s own db instead: no binding there -> no-op (T4-I1). Never in a linked
     worktree (R1-M1): its own db never holds the main tree's binding, so git silent there, or saying 'no repo', is
-    refused."""
+    refused. `push`: what is pushed, for a push grant; `basis`: gets the allowed basis (none appended: no seat, no
+    check), logged with the role log's detail."""
     role = role_of(power)
     fence = fence if fence is not None else (env.get(FENCE_ENV) or None)
+    said = basis if basis is not None else []
     main = main_tree(project)
     if main is None and not entry or main in (None, project) and linked_worktree(project):
         return NO_PROJECT
@@ -164,18 +169,20 @@ def power_refusal(project: Path, power: str, env: Mapping[str, str], fence: str 
         if conn is None:
             return None
         caller = identity.resolve(env, project, walk, conn)  # type: ignore[arg-type]
-        refusal = role_check(power, caller, fence, conn, deferred)  # type: ignore[arg-type]
+        refusal = role_check(power, caller, fence, conn, deferred, push, said)  # type: ignore[arg-type]
         seat = roles.binding(conn, role)
     if seat is None:
         return None
     if refusal is not None and asked and not entry and identity.owner_at_console(env, walk, identity.open_console(),
                                                                                  f'use {power}'):  # T4-I2: never at entry
         refusal = None
+        said.append(role_fence.OWNER_BASIS)
     process = _own_process(config_root(env), env)
     with _writing(project) as conn:
         _refresh(conn, process, caller)
         roles.log(conn, _stamp(), role, seat.revision, _member_of(conn, role, caller), 'power allowed' if refusal is None
-                  else 'power refused', {'power': power, 'how': caller.how, 'harness': caller.harness})
+                  else 'power refused', {'power': power, 'how': caller.how, 'harness': caller.harness,
+                                         'basis': said[-1] if said and refusal is None else None})
     return refusal
 
 

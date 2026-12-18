@@ -73,7 +73,7 @@ def pre_push(root: Path, remote: str, url: str, stdin_lines: list[str]) -> int:
     """Checks row 7: each commit the remote lacks (lines, message, paths, author + committer), tags, blobs and
     trees pushed, ref names. Mode off: prepush_scan's path, lists when present (P15). The role fence first: refused
     -> its exit, nothing scanned."""
-    refused = role_fence.push_gate(root, os.environ)
+    refused = role_fence.push_gate(root, os.environ, stdin_lines, remote, url)
     if refused:
         return refused
     scope = None

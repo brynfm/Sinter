@@ -112,7 +112,7 @@ export async function tidy($: EngineInterface, _tick: Tick): Promise<number | un
   try {
     const argv = [python(), await sessionsScript($), 'tidy', '--subagent-days', String(subagentDays),
       '--conversation-days', String(conversationDays)]
-    const ran = await $.process.run(argv, { cwd: await projectRoot($), timeoutMs: 120_000 })
+    const ran = await $.process.run(argv, { cwd: await projectRoot($), env: { SINTER_CALLER: 'mod' }, timeoutMs: 120_000 })
     const said = ran.stdout.trim().split('\n').join(' ').slice(0, 200)
     await note($, ran.exitCode === 0 ? `tidy: ${said}` : `tidy failed (exit ${ran.exitCode}): ${said}`)
   } catch (error) {

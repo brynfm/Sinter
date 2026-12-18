@@ -21,7 +21,7 @@ const { sessionsScript, tmuxName, terminalAsk }           = require('./board.js'
 const OPEN_WAIT_SECONDS = 30
 // Copy; source skills/sessions/skill/sessions_launch.py (a Python test pins it): the opener's markers, dropped (null).
 const OPEN_DROPPED_ENV = ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_PID',
-  'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN']
+  'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN', 'SINTER_CALLER']
 const KEPT_ENV = 'CLAUDE_CONFIG_DIR' // the opener's account: its own value or ~/.claude-<name> only
 const CONFIG_NAME = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/ // the <name> of ~/.claude-<name>
 const SKEW_MS = 5_000 // a request this far in the future is still taken (clocks)

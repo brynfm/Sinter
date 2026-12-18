@@ -3,9 +3,10 @@ the conftest's honest proof is put back to the real one; each test feeds its own
 import pytest
 
 import sessions_caller_proof as proof
+import sessions_check
 import sessions_directory
 import sessions_work
-from helpers import SID_A, SID_B, SID_D, START, cli, crew, me, put_file
+from helpers import SANDBOX, SID_A, SID_B, SID_D, START, cli, crew, me, put_file, viewed_from
 from role_identity import Proc
 
 
@@ -130,3 +131,55 @@ def test_the_bare_listing_runs_with_an_unreadable_walk(tmp_path, walk, capsys):
     code = cli(tmp_path, CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100')
     captured = capsys.readouterr()
     assert code == 0, captured.out + captured.err
+
+
+# -- j726: the Linux Bash sandbox (bubblewrap): the walk is readable but ends at the namespace's own pid 1 ----------
+
+SANDBOX_PID_ONE = Proc(1, 0, '3', START, '/proc/self/fd/3 /bin/bash -c')  # the runtime's fd exec: no host row above
+
+
+def in_sandbox(root, monkeypatch, walk, nested=True, above=()):
+    """crew's records carry the host's namespace; this command reads another one of the same machine."""
+    crew(root)
+    viewed_from(root, monkeypatch, SANDBOX, nested)
+    walk([row(5, 'python'), row(4, 'bash'), *above, SANDBOX_PID_ONE])
+
+
+def test_an_id_whose_own_record_is_out_of_view_in_the_sandbox_is_trusted(tmp_path, walk, monkeypatch, capsys):
+    in_sandbox(tmp_path, monkeypatch, walk)
+    found = caller(tmp_path)
+    assert (found.session_id, found.session_unproven, found.own.pid) == (SID_A, False, 100)
+    code = cli(tmp_path, 'status', '--doing', 'sandboxed', CLAUDE_CODE_SESSION_ID=SID_A, CLAUDE_PID='100')
+    captured = capsys.readouterr()
+    assert code == 0, captured.out + captured.err
+
+
+def test_in_the_sandbox_an_id_its_own_record_does_not_hold_is_refused(tmp_path, walk, monkeypatch, capsys):
+    in_sandbox(tmp_path, monkeypatch, walk)
+    assert caller(tmp_path, sid=SID_D).session_id == ''  # forged: no record holds it
+    assert caller(tmp_path, sid=SID_B).session_id == ''  # ships' id under guns' pid
+    code = cli(tmp_path, 'status', '--doing', 'forged', CLAUDE_CODE_SESSION_ID=SID_D, CLAUDE_PID='100')
+    captured = capsys.readouterr()
+    assert code != 0 and 'no Claude Code session runs above this process' in captured.out + captured.err
+
+
+def test_an_out_of_view_record_without_the_kernels_nested_word_proves_nothing(tmp_path, walk, monkeypatch):
+    in_sandbox(tmp_path, monkeypatch, walk, nested=False)  # pidDomain is writable by any same-user process
+    assert caller(tmp_path).session_id == ''
+
+
+def test_in_the_sandbox_a_codex_chat_holding_a_claude_shells_env_is_refused(tmp_path, walk, monkeypatch):
+    in_sandbox(tmp_path, monkeypatch, walk, above=[row(3, 'codex')])  # review C1: Codex in its own bwrap
+    assert caller(tmp_path).session_id == ''
+    in_sandbox(tmp_path, monkeypatch, walk)
+    found = sessions_directory.find_caller(tmp_path, {**me(tmp_path), 'CODEX_THREAD_ID': 't1'})
+    assert found.session_id == ''
+
+
+def test_check_proves_one_identity_verb_dry(tmp_path, walk, monkeypatch, capsys):
+    in_sandbox(tmp_path, monkeypatch, walk)
+    sessions_check.run_check(tmp_path, me(tmp_path))
+    assert "ok    identity verbs (job, status, go) take this session's id" in capsys.readouterr().out
+    sessions_check.run_check(tmp_path, me(tmp_path, sid=SID_D))
+    assert 'FAIL  identity verbs (job, status, go) refuse this session' in capsys.readouterr().out
+    assert proof.COMMAND is None  # the dry run puts the running verb back

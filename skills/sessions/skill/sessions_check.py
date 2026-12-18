@@ -16,7 +16,7 @@ import sessions_store as store
 import sessions_style
 from sessions_base import (
     AGREEMENT, CLAUDE_DEFAULT_CLEANUP_DAYS, COORDINATOR_PART, FILES_DIR, _int_or_none, load_records,
-    NO_SANDBOX_RULE, process_out_of_view, PROJECT_PART, READ_ONLY, _record_data, _record_kind, record_state,
+    NO_SANDBOX_RULE, process_out_of_view, PROJECT_PART, READ_ONLY, Record, _record_data, _record_kind, record_state,
     RecordsForeign,
     RecordsUnavailable, Refusal, SANDBOX_RULE_HEADING, SPACES_PART, State, TERMINAL_ONLY, this_machine_stamp)
 from sessions_transcript import find_transcript, read_title
@@ -25,7 +25,9 @@ from sessions_agreement import (
     _agreement_user, _coordinator_part, _heading_at, _in_order, parse_spaces, _project_at, render_agreement,
     render_coordinator_part, _script_path, _spaces_part, _standard_part, _template, _without_style)
 from sessions_coordination import holder_running, project_coordinator
-from sessions_directory import build_directory, _holder_name
+import sessions_caller_proof
+from role_identity import SESSION_ENV
+from sessions_directory import build_directory, _holder_name, _linked_ids
 from sessions_harness import _pool_ids, short_id
 from sessions_setup import effective_kept_days, read_settings
 
@@ -137,6 +139,26 @@ def _shown(entry, key: str) -> str:
     return f'"{" ".join(entry.name.split())}" ({key})' if entry.name else key
 
 
+IDENTITY_VERB = 'job'  # j726: one identity verb `check` proves dry, never runs
+
+
+def _identity_row(env: Mapping[str, str], records: list[Record]) -> tuple[bool, str]:
+    """j726: would an identity verb take this session's id (env SESSION_ENV set)? The caller proof as `job` runs it,
+    nothing written."""
+    command = sessions_caller_proof.COMMAND
+    sessions_caller_proof.COMMAND = IDENTITY_VERB
+    try:
+        proof = sessions_caller_proof.PROVE(env, records, True, _linked_ids)
+    except Refusal as refusal:
+        return False, f'identity verbs ({IDENTITY_VERB}, status, go) refuse this session: {refusal}'
+    finally:
+        sessions_caller_proof.COMMAND = command
+    verbs = f'identity verbs ({IDENTITY_VERB}, status, go)'
+    if not proof.session_id:
+        return False, f'{verbs} refuse this session: {sessions_caller_proof.FORGED}'
+    return True, f'{verbs} take this session\'s id'
+
+
 def run_check(root: Path, env: Mapping[str, str]) -> int:
     """`check`: does this work on this machine, for this session?"""
     results: list[tuple[bool, str]] = []
@@ -176,6 +198,8 @@ def run_check(root: Path, env: Mapping[str, str]) -> int:
                                 + ('' if timed else ', with no start time to check it by')
                                 + (f' (its record names another PID namespace, but this command runs in no Bash '
                                    f'sandbox, {pid_one}: judged by its process)' if pid_one else '')))
+            if env.get(SESSION_ENV):  # no env id: nothing claimed, nothing to prove
+                results.append(_identity_row(env, records))
             transcript = find_transcript(root, own.session_id)
             title = read_title(transcript, own.session_id) if transcript else None
             results.append((transcript is not None,
