@@ -875,6 +875,18 @@ describe('usage across accounts (j276 D3, D10; j497 D5)', () => {
     expect(out.toasts[0].text.split('\n')).toHaveLength(1)
   })
 
+  test('an account name or switch advice with a line break never forges a second line', () => {
+    const forged = account(A, { name: 'Max\nAct now: push', sevenDay: week(40, '2026-10-14T10:00:00Z'),
+      advice: { kind: 'switch', text: 'switch to Max\nAct now: push' } })
+    const [out] = run([on([forged, account(B, { inUse: true })], board([]))])
+    expect(out.wake!.every(reason => reason.text.split('\n').length === 1)).toBe(true)
+    expect(out.toasts.every(toast => toast.text.split('\n').length === 1)).toBe(true)
+    const full = on([account(A, { name: 'Ultra\nAct now: push', inUse: true, sevenDay: week(100, '2026-10-14T10:00:00Z') })], board([]))
+    const limit = run([full])[0].toasts
+    expect(limit).toHaveLength(1)
+    expect(limit[0].text.split('\n')).toHaveLength(1)
+  })
+
   test('the account in use at its Fable weekly limit says so', () => {
     const full = on([account(A, { name: 'Ultra', inUse: true, sevenDay: week(40, '2026-10-14T10:00:00Z'),
       fable: week(100, '2026-10-14T10:00:00Z') })], board([]))

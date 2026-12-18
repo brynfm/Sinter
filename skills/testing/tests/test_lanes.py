@@ -17,6 +17,7 @@ import testing_lanes
 import testing_launch
 import testing_turn
 import testing_peak
+import testing_short
 import testing_slots
 from testing_lanes import Unit
 from test_run import line_of, project  # noqa: F401  (the fixture: testing.py in process)
@@ -363,6 +364,26 @@ def test_a_targeted_run_of_two_units_packs_them_into_lanes_like_the_full_tier(la
     assert result.code == 0 and sorted(stamps(lanes)[:2]) == ['start a', 'start b'], (result.out, stamps(lanes))
     assert all(line.get('slots') == [0, 1] for line in lanes.lines()), lanes.lines()  # one run, every slot
     assert given == [2], given
+
+
+def test_a_short_lane_run_of_two_small_units_goes_side_by_side_on_its_one_slot(lanes, monkeypatch):
+    capped, real_cap = [], testing_short.capped
+    monkeypatch.setattr(testing_short, 'capped', lambda gate, command=(): capped.append(1) or real_cap(gate, command))
+    given, real = [], testing_lanes.run_units
+    monkeypatch.setattr(testing_lanes, 'run_units', lambda ctx, to_run: given.append(ctx.lanes) or real(ctx, to_run))
+    monkeypatch.setenv('LANES_WAIT', '1')  # each waits for the other's start: only a side by side run passes
+    arrange(lanes, {'a': lane_script('a', wait_for='b'), 'b': lane_script('b', wait_for='a')})
+    lanes.data['targets'][0]['budget_seconds'] = lanes.data['targets'][1]['budget_seconds'] = 60  # heavy and short
+    lanes.set_map()
+    lanes.repo.write('a/x.py', 'changed' + NL)
+    lanes.repo.write('b/y.py', 'changed' + NL)
+    result = lanes.run('--since', 'HEAD')
+    assert result.code == 0 and sorted(stamps(lanes)[:2]) == ['start a', 'start b'], (result.out, stamps(lanes))
+    assert all(line.get('lane') == 'short' and line.get('slots') == [testing_turn.SHORT_SLOT]
+               for line in lanes.lines()), lanes.lines()
+    assert given == [testing_short.SHORT_LANES], given
+    assert testing_slots.PACK_SHORT_UNITS == testing_short.SHORT_LANES
+    assert len(capped) == 2, capped  # side by side, each unit still gets the short lane's worker cap
 
 
 def test_a_targeted_run_of_one_unit_stays_serial(lanes, monkeypatch):

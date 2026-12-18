@@ -791,3 +791,16 @@ def test_a_heavy_unit_that_cannot_start_leaves_the_place_for_a_later_pause(proje
     monkeypatch.setattr(testing, 'start_command', start_command)
     result = project.run('--target', 'a', 'b')
     assert result.code == 75 and testing_turn.reserved_note() in result.out, result.out
+
+
+def test_others_reserves_lists_one_reserve_per_other_holder(tmp_path, two_slots):
+    where = tmp_path / 'queue'
+    held = [hold_raw(where, 1, holder_info([1], reserve_bytes=5 * GIB))]
+    turn = Turn()
+    assert testing_turn.take_for(turn, tmp_path, 60.0, lambda text: None, need=Need(1)) is None
+    try:
+        assert turn.others_reserves() == [5 * GIB]
+    finally:
+        let_go(held[0])
+        turn.release()
+    assert Turn().others_reserves() == []  # no slots held: no holders to name

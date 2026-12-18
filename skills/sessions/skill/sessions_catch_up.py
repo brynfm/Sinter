@@ -26,11 +26,12 @@ from sessions_work import owned_open, run_job
 DECISIONS_SEARCHED = 10  # find_decisions' limit: the date filter runs after it (design C9)
 DECISIONS_MOST = 3
 RELATED_MOST = 5
-RELATED_WORDS = 2  # title words a closed done job shares with this one to count as related
+RELATED_WORDS = 3  # title words a closed done job shares with this one to count as related (2 matched noise: j714)
 CLOSED_READ = 2000  # closed jobs read for related ones: newest first, so a long-lived job's earliest closes too
 TITLE_STOP_WORDS = frozenset(
     'a an the and or of for to in on at by with from is are be this that it as not no all any each next then than so '
-    'into its one new add fix make change update use run check job task work plan build test tests'.split())
+    'into its one new add fix make change update use run check job task work plan build test tests '
+    'spec design review reviews decision decided rev docs per sinter claude'.split())  # every job title says these
 DECIDED = re.compile(r' -- decided (\d{4}-\d{2}-\d{2})')
 NOT_YOURS = ("j{number} is {owner}'s: its owner drops it; the coordinator can flag it "
              '(`job j{number} --to-triage --why "<line>"`).')
@@ -53,7 +54,9 @@ def _owner(root: Path, env: Mapping[str, str], now: datetime, caller: Caller, ro
 
 
 def _words(title: str) -> set[str]:
-    return {word for word in re.findall(r'[a-z0-9]+', title.lower()) if len(word) > 2 and word not in TITLE_STOP_WORDS}
+    """Title words that say what a job is about: no stop word, and none with a digit (job ids, dates, task numbers)."""
+    return {word for word in re.findall(r'[a-z0-9]+', title.lower())
+            if len(word) > 2 and word not in TITLE_STOP_WORDS and not any(char.isdigit() for char in word)}
 
 
 def _related(conn: store.Connection, row: Any) -> list[dict[str, Any]]:

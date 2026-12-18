@@ -377,6 +377,30 @@ def test_windows_listed_parent_unopenable_makes_walk_unreadable(monkeypatch):
         identity.walk_from(10, identity._windows_hop())
 
 
+# j718: the Codex desktop app started by sihost.exe under a SYSTEM svchost (OpenProcess denied) since 26.1215
+CODEX_DESKTOP_UNDER_SERVICE = {10: (11, 'python.exe'), 11: (12, 'powershell.exe'), 12: (13, 'codex.exe'),
+                               13: (14, 'ChatGPT.exe'), 14: (15, 'sihost.exe'), 15: (16, 'svchost.exe'),
+                               16: (0, 'services.exe')}
+
+
+def test_windows_denied_ancestor_named_no_harness_ends_walk(monkeypatch, tmp_path):
+    """j718: a listed, unopenable row whose name marks no harness (svchost.exe, another account's service) ends the
+    walk as a gone parent does: the Codex chat below it is still proven by its own codex.exe row."""
+    _windows(monkeypatch, CODEX_DESKTOP_UNDER_SERVICE, unopenable={15, 16})
+    walk = identity.walk_from(10, identity._windows_hop())
+    assert [row.name for row in walk] == ['python.exe', 'powershell.exe', 'codex.exe', 'ChatGPT.exe', 'sihost.exe']
+    caller = identity.resolve({}, tmp_path, walk, None)
+    assert (caller.harness, caller.how) == ('codex', 'anonymous')
+
+
+@pytest.mark.parametrize('name', ['claude.exe', 'pi.exe', 'agy.exe', 'codex-command-runner.exe', 'node.exe'])
+def test_windows_denied_ancestor_named_a_harness_stays_unreadable(monkeypatch, name):
+    """T2-I1 kept: a denied row whose name could be a harness (or node: its script unread) never ends the walk."""
+    _windows(monkeypatch, {10: (11, 'python.exe'), 11: (12, 'sihost.exe'), 12: (0, name)}, unopenable={12})
+    with pytest.raises(identity.WalkUnreadable):
+        identity.walk_from(10, identity._windows_hop())
+
+
 def test_windows_parent_gone_from_snapshot_ends_walk(monkeypatch):
     _windows(monkeypatch, {10: (11, 'python.exe'), 12: (0, 'claude.exe')})  # 11 exited: a detached start
     assert [row.name for row in identity.walk_from(10, identity._windows_hop())] == ['python.exe']

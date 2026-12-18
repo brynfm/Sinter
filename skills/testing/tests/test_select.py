@@ -174,3 +174,16 @@ def test_run_main_takes_the_targets_marked_main_and_never_counts_as_a_job_run(re
     assert repo.cli('run', '--main', '--job', 'j1').code == 2  # --job is refused with --main, never ignored
     assert repo.cli('run', '--main').code == 0
     assert repo.cli('run', '--main', '--fresh').code == 0  # a main run is not a job's one run
+
+
+def test_repeated_target_flags_add_up_and_never_drop_the_first(repo, monkeypatch):
+    monkeypatch.delenv('SINTER_JOB', raising=False)
+    project(repo)
+    repo.write_map({**MAP, 'targets': [*MAP['targets'], {'name': 'u', 'paths': ['pkg/**'], 'command': COMMAND}]})
+    repo.commit()
+    plan = json.loads(repo.cli('run', '--plan', '--json', '--target', 't', '--target', 'u').out)
+    assert sorted(plan['selected']) == ['t', 'u']
+    plan = json.loads(repo.cli('run', '--plan', '--json', '--target', 't', 'u').out)
+    assert sorted(plan['selected']) == ['t', 'u']  # the one-flag list form still works
+    plan = json.loads(repo.cli('run', '--plan', '--json', '--target', 't', '--target', 't').out)
+    assert plan['selected'] == ['t']  # a name given twice runs once

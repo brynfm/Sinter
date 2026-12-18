@@ -92,6 +92,17 @@ def test_run_need_full_is_all_slots_and_names_its_units():
     assert testing_slots.run_need([], [], {}, False, 'folder') == testing_slots.Need(1, GIB, 'folder', ())
 
 
+def test_a_packing_run_takes_the_slots_its_units_need_together_not_every_slot():
+    small = [('a', PYTEST), ('b', PYTEST)]
+    assert testing_slots.run_need(small, [], {}, False, 'f', pack=True).slots == 2  # two one-slot units: two slots
+    assert testing_slots.run_need(small, [], {}, True, 'f', pack=True).slots is None  # the full tier: every slot
+    assert testing_slots.run_need([('a', PYTEST_4)], [], {}, False, 'f', pack=True).slots == 1
+    many = [('a', PYTEST), ('b', PYTEST), ('c', PYTEST)]
+    assert testing_slots.run_need(many, [], {}, False, 'f', pack=True).slots == 3  # more than the slots: the turn caps it
+    two = testing_slots.run_need(small, [], {}, False, 'f', pack=True)
+    assert two.reserve_bytes == 2 * GIB  # two units go at once: their reserves add (one worker's share each)
+    assert testing_slots.run_need(small, [], {}, False, 'f').reserve_bytes == GIB  # not packing: the largest
+
 def test_memory_short_uses_the_busy_gates_room(monkeypatch):
     reading = lambda: Memory(20.0, 9.0)  # noqa: E731 - room 9 / 1.5 - 2 = 4 GiB
     assert testing_slots.memory_short(3 * GIB, [3 * GIB], reading) == 'memory 4.0 GiB room < 6.0 GiB needed'

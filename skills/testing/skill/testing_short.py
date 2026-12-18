@@ -1,7 +1,8 @@
 """Short lane: a targeted run expected to end soon (every unit's seconds known, sum <= SHORT_SECONDS, recorded peak
 memory <= SHORT_PEAK_GIB where known) takes one extra slot (testing_turn.SHORT_SLOT) without the queue, so a few
 minutes of tests never wait behind a long run. Busy gate and memory check still apply; pytest -n capped at
-SHORT_WORKERS. The full tier, nested runs and behind passes never use it."""
+SHORT_WORKERS; a run of two or more units goes up to SHORT_LANES of them side by side when the map opts
+in. The full tier, nested runs and behind passes never use it."""
 from __future__ import annotations
 
 import dataclasses
@@ -22,6 +23,7 @@ from testing_waits import record_wait
 SHORT_SECONDS = 180     # a run expected to take at most this long may use the short lane
 SHORT_PEAK_GIB = 2      # ... when no unit's recorded peak memory is above this
 SHORT_WORKERS = 2       # pytest workers in the lane: it runs beside full runs
+SHORT_LANES = 2         # units a packing run goes side by side in the lane (SHORT_LANES x SHORT_WORKERS = one slot's workers)
 
 
 def short_seconds(config: Any, records: Sequence[Mapping[str, Any]], plan: Any, units: Sequence[str], hooks: Any,

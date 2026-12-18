@@ -148,6 +148,26 @@ def test_a_landed_planned_through_job_leans_done_even_with_a_newer_uncited_decis
     assert (found['lean'], found['because']) == ('done?', 'landed')
 
 
+REMOTE = ('One remote switch: Sinter remote follows Claude Code Remote Control (decision 2026-12-10); spec first: '
+          'what the mod can read, typed-prompt rule')
+NOISE = [  # closed done after it, sharing only ids, dates and generic words (the j420 case, j714)
+    'j614 S2 build (Pi part): T0 probes, T6-T10 Pi chats join project roles + N10 pytest guard rule, per docs/2026-12-17 rev 2',
+    'push gate follows the 2026-12-18 delegation: shipped rules/ and AGENTS.md no longer owner-only; CLAUDE.md stays',
+    'suggest.md: reword as planned roles per decision 2026-12-16 standard set shrinks (raised by game coordinator)',
+    'j614 design section 11 revision: a coordinator in any harness sees all (decision 2026-12-17-every-harness); review',
+    'j614 S2 + S2b plan: Pi gets Sinter, Pi chats join project roles (design 2026-12-17-j614-agents-md), its review']
+
+
+def test_related_jobs_share_three_subject_words_never_only_ids_dates_or_generic_words(repo, tmp_path, capsys):
+    assert run(tmp_path, 'job', 'new', REMOTE, when=T0, **ME) == 0
+    made = T0 + timedelta(hours=1)
+    for title in [*NOISE, 'Remote switch follows Remote Control on the phone']:
+        assert run(tmp_path, 'job', 'new', title, when=made, **ME) == 0
+    for number in range(3, 3 + len(NOISE) + 1):
+        assert run(tmp_path, 'job', f'j{number}', 'done', when=made + timedelta(hours=1), **ME) == 0
+    assert [item['job'] for item in evidence(tmp_path, capsys, number=2)['related']] == [3 + len(NOISE)]
+
+
 def test_a_branch_naming_the_job_shows_its_conflicting_files_or_merges_clean_with_its_behind_count(repo, tmp_path,
                                                                                                    capsys):
     agent(repo, 'agent-c1', 'j1 T1: change the line', 'src/catch.py', 'agent\n')

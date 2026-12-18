@@ -1136,7 +1136,7 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
         main_names = [t.name for t in config.targets if t.main]
         if getattr(args, 'main', False) and not main_names:
             error = 'the map has no main tier (set main: true on its top seam targets)'
-        names = main_names if getattr(args, 'main', False) else list(args.target)
+        names = main_names if getattr(args, 'main', False) else list(dict.fromkeys(args.target))
         flag = '--main' if getattr(args, 'main', False) else '--target'
         scope, source = f'target {", ".join(names)} ({flag})', flag
         not_running = {t.name: 'not named by --target' for t in config.targets if t.name not in names}
@@ -1301,7 +1301,8 @@ def build_parser() -> argparse.ArgumentParser:
     pick.add_argument('--since', metavar='REF', help='paths changed since REF, dirty and untracked included')
     pick.add_argument('--files', nargs='+', metavar='P', help='these changed paths')
     pick.add_argument('--full', action='store_true', help='the full tier')
-    pick.add_argument('--target', nargs='+', metavar='NAME', help='exactly these targets: no selection, no full-tier fallback')
+    pick.add_argument('--target', nargs='+', action='extend', metavar='NAME',
+                      help='exactly these targets (repeatable, each flag adds): no selection, no full-tier fallback')
     pick.add_argument('--main', action='store_true', help="the main tier: the map's targets with main: true (a push's top seams)")
     pick.add_argument('--one', nargs=2, metavar=('TARGET', 'TEST'),
                       help="one named test through the target's `one` command: never escalates, reuses and records nothing")
@@ -1464,7 +1465,7 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
         if args.json:
             print(json.dumps({'exit': 2, 'error': str(err)}))
         return 2
-    unknown = [name for name in (getattr(args, 'target', None) or []) if name not in {t.name for t in config.targets}]
+    unknown = [name for name in dict.fromkeys(getattr(args, 'target', None) or []) if name not in {t.name for t in config.targets}]
     problem = f'--target names no such target: {", ".join(unknown)}' if unknown else except_problem(config, args)
     if problem is None and args.main and args.job:
         problem = '--job does not apply to --main: a main run is a push check, never a job\'s one run'
@@ -1537,8 +1538,8 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
         if resolve_argv(argv, os.environ, Path('junit.xml') if junit else None, root, Path('basetemp')) is None:
             cannot[unit] = _cannot_start_reason(argv, os.environ)
     gates: dict[str, testing_budget.Gate] = {}  # unit -> the machine's answer, asked before it runs
-    lanes = testing_lanes.lane_count(testing_lanes.packs_lanes(config, plan.full, len(to_run)), len(turn.descriptors),
-                                     turn.slot_count)
+    startable = len([unit for unit in to_run if unit not in cannot])  # the count turn_or_holder packs by
+    lanes = testing_lanes.run_lanes(config, plan.full, startable, turn)
     ctx = testing_lanes.LaneContext(config, root, folder, folder, records, plan, turn, report, args, cannot, gates,
                                     not args.no_record, lanes, sys.modules[__name__])
     first = testing_lanes.first_unit(ctx, to_run)

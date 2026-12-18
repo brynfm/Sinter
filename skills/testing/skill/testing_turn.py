@@ -236,6 +236,19 @@ def _open(where: Path, slot: int = 0) -> int:
         return os.open(path, os.O_RDONLY | getattr(os, 'O_NOINHERIT', 0))
 
 
+def _holder_reserves(infos: Mapping[int, Mapping[str, Any]]) -> list[int]:
+    """One memory reserve per holder from their slot infos (a run of two slots writes its reserve in both); a holder
+    with no readable reserve counts one worker's share."""
+    reserves: dict[Any, int] = {}
+    for slot, info in infos.items():
+        token, reserve = info.get('token'), info.get('reserve_bytes')
+        plain = isinstance(reserve, int) and not isinstance(reserve, bool) and reserve >= 0
+        unknown = not plain or token == UNLISTED or not isinstance(token, str)
+        reserves[(slot,) if unknown else token] = \
+            int(testing_budget.workers_gib(1) * testing_budget.GIB) if unknown else reserve
+    return list(reserves.values())
+
+
 def _info(where: Path, slot: int = 0) -> dict[str, Any]:
     try:
         found = json.loads(info_path(where, slot).read_text(encoding='utf-8'))
@@ -486,14 +499,7 @@ class Turn:
             shared = sorted(set(need.units) & {unit for unit in units if isinstance(unit, str)})
             if shared and _same_folder(info.get('record_folder'), need.record_folder):
                 return f'{shared[0]} running in another run: {holder}'
-        reserves: dict[Any, int] = {}  # one per holder: a run of two slots writes its reserve in both
-        for slot, info in infos.items():
-            token, reserve = info.get('token'), info.get('reserve_bytes')
-            plain = isinstance(reserve, int) and not isinstance(reserve, bool) and reserve >= 0
-            unknown = not plain or token == UNLISTED or not isinstance(token, str)
-            reserves[(slot,) if unknown else token] = \
-                int(testing_budget.workers_gib(1) * testing_budget.GIB) if unknown else reserve
-        short = testing_slots.memory_short(need.reserve_bytes, reserves.values())
+        short = testing_slots.memory_short(need.reserve_bytes, _holder_reserves(infos))
         if short is None:
             return None
         self.memory_gated = True
@@ -531,6 +537,13 @@ class Turn:
         found = _still_held(self.where, [slot for slot in self._other_slots() if not _lock_free(self.where, slot)])
         self.overlap |= set(found) | set(self.taken_since(self.taken_ns))
         return found
+
+    def others_reserves(self) -> list[int]:
+        """Memory reserves of the other runs holding slots now, one per holder (a short-lane run included): what a
+        unit of this run must leave them beside its own."""
+        if self.where is None:
+            return []
+        return _holder_reserves({slot: _info(self.where, slot) for slot in self.others_held()})
 
     def _other_slots(self) -> list[int]:
         own = {slot for slot, _ in self.descriptors}

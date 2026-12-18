@@ -109,7 +109,7 @@ class Caller:
 
 class WalkUnreadable(Exception):
     """A row of the chain cannot be read here (denied, a listed parent unopenable, past the deadline): read_walk ->
-    None, never a shorter walk that drops a harness."""
+    None, never a shorter walk that drops a harness (Windows: a denied row named no harness ends the walk, j718)."""
 
 
 class ProjectUnknown(Exception):
@@ -120,7 +120,8 @@ class ProjectUnknown(Exception):
 
 def walk_from(start: int, hop: Callable[[int], Proc | None]) -> list[Proc]:
     """`start` and its ancestors, nearest first. `hop` -> None = that pid is gone; raises (WalkUnreadable) = it cannot
-    be read here, and so does the walk (T2-I1: never a shorter walk). Ends at a gone parent, a parent created after
+    be read here, and so does the walk (T2-I1; j718: a hop may end it at a denied row named no harness). Ends at a
+    gone parent, a parent created after
     its child (a reused pid), a loop, pid <= 0, or CHAIN_HOPS_MAX rows. `start` gone -> []."""
     walk: list[Proc] = []
     current = hop(start)
@@ -301,6 +302,13 @@ def _windows_arguments(command: str) -> tuple[str, ...] | None:
     return None if '\\"' in head or '""' in head else arguments
 
 
+def _named_no_harness(name: str) -> bool:
+    """A denied Windows row whose exe name can be no harness's: marker() by name alone is None (node: UNPROVEN).
+    j718: the Codex desktop app is started by sihost.exe under a SYSTEM svchost.exe; a denied row is another account's,
+    so a harness of ours above it is out of reach; residual as a gone parent's (ENV_ONLY, ruling d410)."""
+    return marker(Proc(0, 0, name, 0, '')) is None  # node without argv -> UNPROVEN: stays unreadable
+
+
 def _windows_hop() -> Callable[[int], Proc | None]:
     table = _windows_table()
 
@@ -310,8 +318,10 @@ def _windows_hop() -> Callable[[int], Proc | None]:
         parent, name = table[pid]
         node = _short_name(name) == 'node'
         read = _windows_process(pid, node)
-        if read is None:  # listed but denied (another account, a service): its marker unknown
-            raise WalkUnreadable(f'{name} ({pid}) listed, not readable')
+        if read is None:  # listed but denied (another account, a service)
+            if _named_no_harness(name):
+                return None  # j718: its name marks no harness (svchost.exe): the walk ends here, as at a gone parent
+            raise WalkUnreadable(f'{name} ({pid}) listed, not readable')  # T2-I1: could be a harness, never dropped
         return Proc(pid, parent, name, read[0], read[1], _windows_arguments(read[1]) if node else None)
     return hop
 

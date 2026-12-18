@@ -220,7 +220,10 @@ const limitResetOf = (account: BoardAccount, now: number): number | null => {
     .filter(reset => reset > now)
   return resets.length > 0 ? Math.max(...resets) : null
 }
-const accountName = (account: BoardAccount) => account.name ?? account.key
+// A hand-entered account name reaches wake and toast text: one capped line, as a session's name (headerName).
+const accountName = (account: BoardAccount) => headerName(account.name ?? '') || headerName(account.key)
+// Switch advice carries account names in its sentence: line breaks and bidi controls folded, length kept.
+const oneLine = (text: string): string => text.replace(/[\p{Cc}\p{Zl}\p{Zp}\u202A-\u202E\u2066-\u2069]+/gu, ' ')
 // Waiting on the user either way: a question, or a command it asked the user to run (`sessions.py ask`).
 const onUser = (s: BoardSession) => Boolean(question(s)) || openAsks(s).length > 0
 // j68 T5-M1, as sessions.py advance's `_ready`: autonomous (`perJob`), an ask (not a turn's) or stuck line tied to a
@@ -375,8 +378,9 @@ export const decide = (inputs: Inputs): Decision => {
       const reset = a.sevenDay?.resetsAt ? Date.parse(a.sevenDay.resetsAt) / 1000 : NaN
       const sig = Number.isFinite(reset) ? String(Math.round((reset - a.anchor) / WEEK_SECONDS)) : ''
       const key = `switch:${a.key}`
-      raised.push({ who: accountName(a), key, sig, toast: { title: 'Switch advised', text: a.advice.text } })
-      reasons.push({ key, text: `switch advised: ${a.advice.text}; tell the user once: the switch is their /login`, sig })
+      const advised = oneLine(a.advice.text)
+      raised.push({ who: accountName(a), key, sig, toast: { title: 'Switch advised', text: advised } })
+      reasons.push({ key, text: `switch advised: ${advised}; tell the user once: the switch is their /login`, sig })
     }
     // j74 C: free resets left are not readable without the user's login token; at a weekly limit, say one may be.
     if (a.inUse && a.state === 'tracked') {

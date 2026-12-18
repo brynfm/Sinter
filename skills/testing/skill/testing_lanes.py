@@ -42,6 +42,16 @@ def lane_count(side_by_side: bool, held: int, slot_count: int) -> int:
     return max(1, min(held, slot_count)) if side_by_side else 1
 
 
+def run_lanes(config: Any, full: bool, startable: int, turn: Any) -> int:
+    """Units a run has going at once: lane_count; a packing run in the short lane (one slot held) still goes up to
+    SHORT_LANES units side by side, each capped at the short lane's workers (testing_short.capped)."""
+    packs = packs_lanes(config, full, startable)
+    lanes = lane_count(packs, len(turn.descriptors), turn.slot_count)
+    if packs and getattr(turn, 'lane', '') == 'short':
+        lanes = max(lanes, min(startable, testing_short.SHORT_LANES))
+    return lanes
+
+
 def packs_lanes(config: Any, full: bool, unit_count: int) -> bool:
     """One queue that finishes each run fast: the full tier, and a targeted run of two or more units, go side by
     side when the map opts in (full.side_by_side). The run then holds every slot, units share them by memory."""
@@ -354,9 +364,9 @@ class _Lanes:
                 return
 
     def _fits(self, candidate: Unit) -> bool:
-        """Candidate and running reserves fit the room plus what the running units hold now (each up to its
-        reserve: free memory already leaves it out). Memory unreadable: said once, then one at a time."""
-        reserves = [entry.unit.reserve_bytes for entry in self.live.values()]
+        """Candidate, running and other runs' reserves fit the room plus what the running units hold now (each up to
+        its reserve: free memory already leaves it out). Memory unreadable: said once, then one at a time."""
+        reserves = [entry.unit.reserve_bytes for entry in self.live.values()] + self.ctx.turn.others_reserves()
         in_use = sum(min(testing_peak.rss_now(self.processes[name].proc), entry.unit.reserve_bytes)
                      for name, entry in self.live.items() if name in self.processes)
         short = testing_slots.memory_short(candidate.reserve_bytes, reserves, in_use=in_use)
@@ -381,6 +391,8 @@ class _Lanes:
                 return self._stop(f'PAUSED: the machine is busy ({gate.pause}): {unit} waits for a free machine'
                                   f'{self._place()}', unit, gate.pause)
         gate = gate or testing_budget.GO
+        if getattr(turn, 'lane', '') == 'short':
+            gate = testing_short.capped(gate, argv)  # side by side in the short lane: each unit keeps its worker cap
         timeout = hooks._timeout(ctx.config, unit) * gate.scale
         locked = ctx.work == ctx.folder  # no record folder, no machine-wide lock
         holder = hooks._take_lock(ctx.folder, unit, timeout) if locked else None

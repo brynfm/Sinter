@@ -16,6 +16,7 @@ MAX_DEFAULT_SLOTS = 2      # slots without ENV_SLOTS, however large the machine
 OVERLAP_FACTOR = 1.3       # a run that may overlap another is expected to take up to this much longer (waits, measure)
 RESERVE_FACTOR = 1.5       # memory reserve = the recorded peak times this
 PEAK_HISTORY = 10          # the reserve reads a unit's last this many eligible run lines
+PACK_SHORT_UNITS = 2       # units a packing run in the short lane runs at once (testing_short.SHORT_LANES)
 FLOORLESS_PEAKS = 5        # side by side, a reserve trusts its peaks without the per-worker floor from this many on
 ENV_WORKERS = 'SINTER_TEST_WORKERS'            # workers per slot
 ENV_RESERVE = 'SINTER_TEST_RESERVE_THREADS'    # threads kept for the rest of the machine; default half
@@ -129,14 +130,18 @@ def known_peak(records: Iterable[Mapping[str, Any]], unit: str) -> int | None:
 
 def run_need(units: Iterable[tuple[str, Sequence[str]]], records: Sequence[Mapping[str, Any]],
              env: Mapping[str, str], full: bool, record_folder: str = '', pack: bool = False) -> Need:
-    """A run's need from the units it will run: the full tier takes every slot, and so does a run that packs its
-    units into lanes (`pack`); else the largest unit's slots. The reserve is the largest unit's."""
+    """A run's need from the units it will run: the full tier takes every slot; a run that packs its units into
+    lanes (`pack`) takes the slots all its units need at once (their sum: a few small units leave slots to others);
+    else the largest unit's slots. The reserve is the largest unit's."""
     chosen = list(units)
     names = tuple(name for name, _ in chosen)
     if not chosen:
         return Need(1, int(testing_budget.workers_gib(1) * testing_budget.GIB), record_folder, ())
-    reserve = max(unit_reserve(records, name, command) for name, command in chosen)
-    slots = None if full or pack else max(unit_need(command, env) for _, command in chosen)
+    reserves = sorted((unit_reserve(records, name, command) for name, command in chosen), reverse=True)
+    needs = [unit_need(command, env) for _, command in chosen]
+    slots = None if full else sum(needs) if pack else max(needs)
+    at_once = max(min(sum(needs), slot_count(env, machine_threads())), PACK_SHORT_UNITS) if pack else 1
+    reserve = sum(reserves[:at_once])  # a packing run has up to `at_once` units going together: their reserves add
     return Need(slots, reserve, record_folder, names)
 
 
