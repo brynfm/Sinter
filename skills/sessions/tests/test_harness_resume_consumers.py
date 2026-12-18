@@ -87,10 +87,6 @@ def closed_fixture(claude, app, ids=(SID_A, SID_B, SID_C)):
     return sessions_closed.format_closed(app, found, running_known=False)
 
 
-def test_closed_text_is_golden(claude, app):
-    assert closed_fixture(claude, app) == GOLDEN_CLOSED
-
-
 def test_closed_line_is_built_from_the_table(claude, app, monkeypatch):
     calls = recording(monkeypatch)
     assert closed_fixture(claude, app) == GOLDEN_CLOSED
@@ -177,15 +173,6 @@ def restore(root, calls):
     return sessions.run_restore(root, {'CLAUDE_CONFIG_DIR': str(root)}, RESTORE_NOW, False, None,
                                 opener=calls.opener, sleeper=calls.sleeper, state_of=alive, at_logon=False,
                                 routes_of=link_gone(), resumer=calls.resumer)
-
-
-def test_restore_console_argv_is_golden(here, capsys):
-    root, folder = here
-    put_list(folder, LIST)
-    calls = Calls()
-    assert restore(root, calls) == 0
-    assert calls.seen == GOLDEN_RESTORE_SEEN
-    assert capsys.readouterr().out == GOLDEN_RESTORE_OUT
 
 
 def test_restore_console_argv_is_built_from_the_table(here, capsys, monkeypatch):

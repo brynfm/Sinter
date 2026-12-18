@@ -529,7 +529,7 @@ def _changed_since_scan(main: Path, into: str, tree: AgentWorktree) -> str:
     return '; '.join(found)
 
 
-def _clean(main: Path, into: str, trees: list[AgentWorktree], now: float) -> None:
+def clean_judged(main: Path, into: str, trees: list[AgentWorktree], now: float) -> None:
     """Removes each removable tree, then its own branch, and git's entry alone for an agent tree whose folder is gone
     (never `git worktree prune`: it drops the entries of the user's own worktrees on a drive not mounted now). A
     refusal from git keeps both and says why. A tree is judged again just before git removes it (a change since the
@@ -664,7 +664,7 @@ def _report(main: Path, into: str, trees: list[AgentWorktree], checked_out: set[
     """One repository's block: --clean's work, each tree with its verdict, agent branches with no worktree, then left
     Pi role trees (sessions_worktrees_pi; never cleaned here). `boards`: databases beside main's to read roles from."""
     if clean:
-        _clean(main, into, trees, stamp)
+        clean_judged(main, into, trees, stamp)
     if trees:
         print(f'Agent worktrees in {main.as_posix()} (work goes to {into}):')
         total = 0

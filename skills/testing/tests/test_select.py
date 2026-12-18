@@ -171,5 +171,6 @@ def test_run_main_takes_the_targets_marked_main_and_never_counts_as_a_job_run(re
     repo.commit()
     plan = json.loads(repo.cli('run', '--main', '--plan', '--json').out)
     assert plan['selected'] == ['t']
-    assert repo.cli('run', '--main', '--job', 'j1').code == 0
-    assert repo.cli('run', '--main', '--job', 'j1', '--fresh').code == 0  # a main run is not the job's one run
+    assert repo.cli('run', '--main', '--job', 'j1').code == 2  # --job is refused with --main, never ignored
+    assert repo.cli('run', '--main').code == 0
+    assert repo.cli('run', '--main', '--fresh').code == 0  # a main run is not a job's one run

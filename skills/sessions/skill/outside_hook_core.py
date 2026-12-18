@@ -50,6 +50,9 @@ KEY_NO_EXTENSION_AT = 'noExtensionAt'  # STAMP_FORMAT: sessions.py refused a cal
 KEY_PROCESSES = 'processes'
 KEY_BILLING = 'billing'  # provider -> [[stamp, kind], ...], @provider -> {pending id: stamp} while probing (D4)
 KEY_SELECTION_OWNER = 'selectionOwner'  # Pi start only. A heartbeat may repair extensionMark, never this generation.
+# {name, to?, gained}: an owner's seat move to or from this row (sessions_pi_seat); the hook's next start or turn shows
+# it once and drops it. Transient: not in STATE_KEYS (the full-file golden)
+KEY_SEAT_MOVED = 'seatMoved'
 STATE_KEYS = (KEY_PROJECT, KEY_SEEN_AT, KEY_BUSY, KEY_MODEL, KEY_COST, KEY_NOTIFIED, KEY_SUCCESSOR, KEY_ENDED_AT,
               KEY_BOUND, KEY_WAKES, KEY_EXTENSION_SEEN_AT, KEY_EXTENSION_MARK, KEY_NO_EXTENSION_AT, KEY_PROCESSES,
               KEY_BILLING, KEY_SELECTION_OWNER)
@@ -399,11 +402,13 @@ def kept_keys(keys: list[str], pending_keys: set[str]) -> list[str]:
 
 
 # -- the database read: once ag_hook's layer (ruling R1); ag_hook imports it since j361 ----------------------------
-SCHEMA_OLDEST, SCHEMA_EXPECTED = 21, 23  # 21 (no role tables) up to sessions_store.SCHEMA_VERSION; else none read
+SCHEMA_OLDEST, SCHEMA_EXPECTED = 21, 24  # 21 (no role tables) up to sessions_store.SCHEMA_VERSION; else none read
 DB_TIMEOUT_S = 0.3  # a writer holding the database past this: nothing read (the hook never waits on it)
 DATABASE = Path('.claude') / 'session-roles' / 'sessions.db'  # sessions_base.DATABASE
 AG_HARNESS = 'antigravity:'  # sessions_outside.AG.name_prefix: a bound Antigravity row's name starts so
 PI_HARNESS = 'pi:'  # sessions_outside_rows.PI_HARNESS
+PI_SEATS_FROM = 24  # sessions_store.SCHEMA_VERSION where role_bindings hold a Pi chat's role (j614 S2b)
+POWER_ROLES = ('coordinator',)  # role_fence.ROLE_POWERS's roles (parity tested): never offered to a Pi chat
 ROLE_PATTERN = re.compile(r'[a-z0-9-]{1,32}')  # sessions_pi_state.NAME (parity tested): a role's shape
 PI_BRANCH = 'pi/{role}'  # sessions_outside.PI_BRANCH (parity tested)
 PI_VERSION_ENV = 'SINTER_PI_VERSION'  # sinter-session index.ts sets it at load: Pi's own version
@@ -464,10 +469,20 @@ def binding(db: Path, row: str, harness: str, timeout_s: float = DB_TIMEOUT_S) -
 
 
 def binding_in(conn: sqlite3.Connection, row: str, harness: str) -> Binding | None:
+    """Pi at PI_SEATS_FROM or later: the seat this row holds (role_bindings, the truth) named `pi:<role>`. Else
+    (Antigravity, older schemas): the row's sessions name when it starts with `harness`."""
     found = conn.execute('SELECT id, name FROM sessions WHERE conversation_id = ?', (row,)).fetchone()
+    if found is not None and harness == PI_HARNESS and _seats_hold_pi(conn):
+        held = conn.execute('SELECT role FROM role_bindings WHERE holder = ? ORDER BY role', (row,)).fetchone()
+        role = held[0] if held is not None else None
+        return Binding(PI_HARNESS + role, found[0]) if isinstance(role, str) and ROLE_PATTERN.fullmatch(role) else None
     if found is None or not isinstance(found[1], str) or not found[1].startswith(harness):
         return None
     return Binding(found[1], found[0])
+
+
+def _seats_hold_pi(conn: sqlite3.Connection) -> bool:
+    return conn.execute('PRAGMA user_version').fetchone()[0] >= PI_SEATS_FROM
 
 
 def pi_start_jobs(extra: str | None, days: list[str]) -> list[int | None]:
@@ -555,11 +570,20 @@ def pending_in(conn: sqlite3.Connection, bound: Binding, row: str, now: datetime
 
 
 def free_roles_in(conn: sqlite3.Connection, harness: str) -> list[str]:
-    """Roles of the `externals` names starting `harness` that no sessions row holds, sorted (the roles a join can take)."""
+    """Roles a join can take, sorted. Antigravity, and Pi below PI_SEATS_FROM: the `externals` names starting `harness`
+    that no sessions row holds. Pi from PI_SEATS_FROM (j614 S2b T8): the project's roles (role_bindings, role_members,
+    `pi:` externals: sessions_pi_session.known_roles) whose seat is absent or vacant and unreserved, no sessions row named
+    so, POWER_ROLES left out. No process check (1 s budget): a seat whose holder is gone is the pick list's alone."""
     taken = {found[0] for found in conn.execute('SELECT name FROM sessions WHERE name IS NOT NULL')}
     named = (found[0] for found in conn.execute('SELECT name FROM externals ORDER BY name'))
-    return sorted({name[len(harness):] for name in named if isinstance(name, str) and name.startswith(harness)
-                   and name not in taken and ROLE_PATTERN.fullmatch(name[len(harness):])})
+    listed = {name[len(harness):] for name in named if isinstance(name, str) and name.startswith(harness)}
+    if harness != PI_HARNESS or not _seats_hold_pi(conn):
+        return sorted({role for role in listed if harness + role not in taken and ROLE_PATTERN.fullmatch(role)})
+    seats = {found[0]: found[1:] for found in conn.execute('SELECT role, holder, reserved_for FROM role_bindings')}
+    members = {found[0] for found in conn.execute('SELECT DISTINCT role FROM role_members')}
+    return sorted({role for role in listed | set(seats) | members
+                   if isinstance(role, str) and ROLE_PATTERN.fullmatch(role) and role not in POWER_ROLES
+                   and harness + role not in taken and seats.get(role, (None, None)) == (None, None)})
 
 
 def coordinator_data(conn: sqlite3.Connection) -> dict[str, Any]:

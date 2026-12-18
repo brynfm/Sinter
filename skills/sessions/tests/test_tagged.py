@@ -100,7 +100,7 @@ NOTES = {
     # UNFOLDED_FROM above: written twice (unfold, carry_folds)
     ('sessions_fold.py', 'why'): ('activity', (_sample(UNFOLDED_APART, new=9), _sample(UNFOLDED_LEFT, new=9))),
     ('sessions_handover.py', "'done'"): ('activity', ('done',)),
-    ('sessions_outside.py', "'done'"): ('activity', ('done',)),
+    ('sessions_outside_verbs.py', "'done'"): ('activity', ('done',)),
     ('sessions_jobs.py', "'gate'"): ('activity', ('gate',)),
     ('sessions_jobs.py', 'name'): ('activity', ('brainstorming', 'writing-plans', 'subagent-driven-development')),
     ('sessions_jobs.py', "f'{invocation.script} {task}'"): ('activity', ('task-done 3', 'task-brief 4')),

@@ -34,6 +34,12 @@ const RUN_SHAPED = /^j[0-9]+-[0-9]+$/;
 const NONCE_BYTES = 32;
 const NOT_JOINED = "Not joined.";
 const ADD_NEEDS_TERMINAL = "Adding a role needs the Pi terminal; in Zed/RPC the coordinator adds it.";
+// j614 S2b T8: `/sinter-join` with no role. `pi session roles` (sessions_pi_pick) reads only: this is the backstop
+export const ROLES_TIMEOUT_MS = 60_000;
+const RETAKE_REASONS = ["new", "resume", "fork"]; // Pi's session_start reasons that carry previousSessionFile
+export const NO_ROLE = "None: join no role"; // the pick list's first option: a stray Enter joins nothing
+const PICK_TITLE = "Join the board as which role?";
+const ROLES_UNREAD = "Sinter: the project's roles could not be read: try /sinter-join <role>.";
 
 // What a command handler's ctx holds (Pi's ExtensionCommandContext), read defensively
 type CommandContext = {
@@ -268,16 +274,107 @@ async function offerAdd(config: Config, ctx: CommandContext, link: BoardLink, ro
   return spawnSessions(config, ctx, ["pi", "session", "join", "--role", role, "--add"], JOIN_TIMEOUT_MS, nonce);
 }
 
+type RolesAnswer = { retake: string | null; free: string[]; held: string[] };
+
+// Exit 0 and one JSON line (the last non-empty) {retake, free, held}, every role of ROLE_SHAPE; else no answer
+export function parseRoles(result: SpawnResult): RolesAnswer | undefined {
+  if (result.status !== 0 || result.error !== undefined) return undefined;
+  const text = linesOf(result.stdout).pop();
+  if (text === undefined) return undefined;
+  const roles = (list: unknown): string[] | undefined =>
+    Array.isArray(list) && list.every((one) => typeof one === "string" && ROLE_SHAPE.test(one)) ? (list as string[]) : undefined;
+  try {
+    const value: unknown = JSON.parse(text);
+    if (typeof value !== "object" || value === null) return undefined;
+    const answer = value as Record<string, unknown>;
+    const free = roles(answer.free);
+    const held = roles(answer.held);
+    const retake = answer.retake;
+    if (free === undefined || held === undefined) return undefined;
+    if (retake !== null && (typeof retake !== "string" || !ROLE_SHAPE.test(retake))) return undefined;
+    return { retake, free, held };
+  } catch {
+    return undefined;
+  }
+}
+
+// The one line when no list is shown: the free roles (print mode), else the held ones (none free)
+function rolesLine(answer: RolesAnswer): string {
+  if (answer.free.length > 0) return `Sinter: free roles: ${answer.free.join(", ")}. To join one, type /sinter-join <role> in the Pi terminal.`;
+  const held = answer.held.length > 0 ? `held: ${answer.held.join(", ")}` : "no role yet";
+  return `Sinter: no free role (${held}). To join by name, type /sinter-join <role>.`;
+}
+
+// Pi's session_start after /new, fork or resume (Pi 1.7 docs): the session file this window left. The runtime reloads
+// then, so this load's own start event names it; any other start: none.
+function previousOf(event: unknown): string | undefined {
+  try {
+    const start = event as { reason?: unknown; previousSessionFile?: unknown } | undefined;
+    const file = start?.previousSessionFile;
+    const reason = start?.reason;
+    return typeof reason === "string" && RETAKE_REASONS.includes(reason) && typeof file === "string" && file !== "" ? file : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// `/sinter-join` with no role: the role this window held before (/new, fork, resume: the old row's successor mark,
+// checked by Python), else a pick list of the free roles. A select, "None" first: never a silent join. No UI (print
+// mode): never a join, one line on stderr. undefined = told here, nothing to join.
+async function pickRole(config: Config, ctx: CommandContext, previous: string | undefined): Promise<string | undefined> {
+  const args = ["pi", "session", "roles", ...(previous === undefined ? [] : [`--previous=${previous}`])];
+  const result = await spawnSessions(config, ctx, args, ROLES_TIMEOUT_MS);
+  const answer = parseRoles(result);
+  const ui = ctx.hasUI === true;
+  const say = (line: string, level?: "error"): void => {
+    if (ui) notify(ctx, line, level);
+    else process.stderr.write(`${line}\n`);
+  };
+  if (answer === undefined) {
+    say(result.status === 0 && result.error === undefined ? ROLES_UNREAD : failureNotice(result, "roles"), "error");
+    return undefined;
+  }
+  if (!ui || (answer.retake === null && answer.free.length === 0)) {
+    say(rolesLine(answer));
+    return undefined;
+  }
+  if (answer.retake !== null) {
+    notify(ctx, `Sinter: this window held pi:${answer.retake}: joining it again.`);
+    return answer.retake;
+  }
+  const options = [NO_ROLE, ...answer.free.map((role) => `pi:${role}`)];
+  let picked: unknown;
+  try {
+    if (typeof ctx.ui?.select === "function") picked = await ctx.ui.select(PICK_TITLE, options, { blockedKind: "permission" });
+  } catch {
+    picked = undefined;
+  }
+  const index = typeof picked === "string" ? options.indexOf(picked) : -1;
+  if (index < 1) {
+    notify(ctx, NOT_JOINED);
+    return undefined;
+  }
+  return answer.free[index - 1];
+}
+
 // D2: `/sinter-join <role>`, typed by the person (Pi runs extension commands from typed input, RPC prompt and print
 // mode's message only; no tool registered). The Python verb decides everything; this carries its briefing back.
-// j403: a plain join first; an unlisted role (exit 4) may then be added through offerAdd.
+// j403: a plain join first; an unlisted role (exit 4) may then be added through offerAdd. A seat held or reserved
+// (j614 S2b T7): exit 2, its one line naming the owner's `role claim --takeover`; never a confirm here (decision
+// 2026-12-13: no new handover authority). No role (T8): pickRole.
 function registerJoin(pi: ExtensionAPI, config: Config | undefined, link: BoardLink): void {
+  let previous: string | undefined; // this load's session_start: the session file /new, fork or resume left
+  pi.on("session_start", (event) => {
+    previous = previousOf(event);
+  });
   pi.registerCommand("sinter-join", {
-    description: "Join the Sinter board as a role: /sinter-join <role> (in the Pi terminal it can add an unlisted role after a confirm)",
+    description: "Join the Sinter board as a role: /sinter-join <role> (in the Pi terminal it can add an unlisted role after a confirm); no role: the one this window held, else a pick list",
     handler: async (args: string, rawContext: unknown) => {
       const ctx = rawContext as CommandContext;
-      // print mode (`pi -p`) has no UI: refused. RPC mode has one and a model's bash can start it too: no boundary
-      if (ctx.hasUI !== true) return;
+      let role = String(args ?? "").trim();
+      // print mode (`pi -p`) has no UI: refused; a bare /sinter-join there prints the free roles only (pickRole). RPC
+      // mode has one and a model's bash can start it too: no boundary
+      if (ctx.hasUI !== true && role !== "") return;
       if (config === undefined || config.sessions === null) {
         notify(ctx, NOT_SET_UP, "error");
         return;
@@ -286,7 +383,15 @@ function registerJoin(pi: ExtensionAPI, config: Config | undefined, link: BoardL
         notify(ctx, NO_SESSION, "error");
         return;
       }
-      const role = String(args ?? "").trim();
+      if (role === "") {
+        try {
+          const picked = await pickRole(config, ctx, previous);
+          if (picked === undefined) return;
+          role = picked;
+        } catch {
+          return;
+        }
+      }
       notify(ctx, `Joining pi:${role}...`); // the tree make can take minutes
       try {
         let result: SpawnResult | undefined = await spawnSessions(config, ctx, ["pi", "session", "join", "--role", role], JOIN_TIMEOUT_MS);

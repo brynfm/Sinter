@@ -14,7 +14,9 @@ import outside_hook_process
 import sessions
 import sessions_ag_rows
 import sessions_board
+import sessions_role_store as roles
 import sessions_outside_rows as outside
+from sessions_files import _writing
 from helpers import (NOW, SID_A, SID_C, START, alive, coordinated, coordinator_file, crew, me, project, put_file,
                      use_home)
 
@@ -218,11 +220,11 @@ def test_board_json_pi_sessions_keys(board, tmp_path):
     found = sessions.build_directory(tmp_path, env, NOW, alive, caller=caller)
     data = sessions.board_data(tmp_path, caller, found, sessions.load_session_files(caller.root), NOW, alive, env)
     [item] = data['piSessions']
-    assert set(item) == AG_KEYS | {'model', 'costToday', 'noExtension'}
+    assert set(item) == AG_KEYS | {'model', 'costToday', 'noExtension', 'role'}
     assert item == {'name': NAME, 'id': PI_ROW, 'status': '(outside, unverified) "Fitting the guns"',
                     'seenAt': '2026-10-06T19:55:00Z', 'busy': True, 'quietSeconds': None, 'open': 0, 'place': 'busy',
                     'model': f'(outside, unverified) "{MODEL}"', 'costToday': 1.5,
-                    'noExtension': False}  # busy holds a place (D7, T2b)
+                    'noExtension': False, 'role': None}  # busy holds a place (D7, T2b); no seat held
     assert data['antigravity'] == [] and data['pi'] is None  # the workers' key unchanged: None without models.json
     assert PI_ROW not in json.dumps(data['sessions'])
 
@@ -241,7 +243,7 @@ def test_no_extension_marked_until_a_newer_start(board, tmp_path, capsys):
     assert 'idle, seen 2026-10-06T19:55:00Z (no extension: restart Pi)' in listing
     capsys.readouterr()
     assert sessions_board.run_board(tmp_path, env, NOW, state_of=alive) == 0
-    assert outside.NO_EXTENSION_SHOWN in block(capsys.readouterr().out)[1][0]
+    assert outside.NO_EXTENSION_SHOWN in block(capsys.readouterr().out, 'Pi chats (')[1][0]
     caller = sessions.find_caller(tmp_path, env)
     found = sessions.build_directory(tmp_path, env, NOW, alive, caller=caller)
     data = sessions.board_data(tmp_path, caller, found, sessions.load_session_files(caller.root), NOW, alive, env)
@@ -272,14 +274,54 @@ def test_board_text_pi_block(board, tmp_path, capsys):
     capsys.readouterr()
     assert sessions_board.run_board(tmp_path, env_of(tmp_path), NOW, state_of=alive) == 0
     out = capsys.readouterr().out
-    heading, rows = block(out)
-    assert heading.startswith('Pi sessions (1, outside Claude Code') and len(rows) == 1
+    heading, rows = block(out, 'Pi chats (')
+    assert heading.startswith('Pi chats (1, outside Claude Code') and len(rows) == 1
     for part in (NAME, 'busy, seen 2026-10-06T19:55:00Z', PI_ROW[:11], f'model (outside, unverified) "{MODEL}"'):
         assert part in rows[0], part  # the board cuts a long line: the status shows in the listing's row
     assert 'Antigravity (' not in out
     listing = block(sessions.format_directory(built(tmp_path)))[1][0]  # the listing names it the same way
     assert NAME in listing and (f'model (outside, unverified) "{MODEL}", 0.50 USD today; (outside, unverified) '
                                 '"Fitting the guns"') in listing
+
+
+def test_board_json_pi_holder_in_role_row_and_in_pi_sessions(board, tmp_path, capsys):
+    """Review I1: `role` (json) and `role <name>` (text) name only the seat a Pi chat holds; a member holding no seat,
+    and the old holder after the owner's takeover to a Claude member, show `Pi seat` / role null. `tag` pi either way."""
+    bind(tmp_path)
+    state_file(tmp_path, board, seenAt=moment(NOW - timedelta(minutes=5)))
+    env = env_of(tmp_path)
+
+    def data():
+        caller = sessions.find_caller(tmp_path, env)
+        found = sessions.build_directory(tmp_path, env, NOW, alive, caller=caller)
+        return sessions.board_data(tmp_path, caller, found, sessions.load_session_files(caller.root), NOW, alive, env)
+
+    def shown() -> tuple[list, str, list]:
+        got = data()
+        capsys.readouterr()
+        assert sessions_board.run_board(tmp_path, env, NOW, state_of=alive) == 0
+        [row] = block(capsys.readouterr().out, 'Pi chats (')[1]
+        members = [(m['member'], m['tag']) for entry in got['roles'] if entry['role'] == 'builder' for m in entry['members']]
+        return [(item['id'], item['role']) for item in got['piSessions']], row, members
+
+    items, row, _ = shown()
+    assert items == [(PI_ROW, None)] and 'Pi seat;' in row
+    with _writing(board) as conn:
+        roles.add_member(conn, roles.Member('builder', PI_ROW, None, 'pi', None, None, NAME, '2026-12-16T10:00',
+                                            'extension', None))
+    items, row, members = shown()
+    assert items == [(PI_ROW, None)] and 'Pi seat;' in row and 'role builder' not in row  # member, no seat
+    assert members == [(PI_ROW, 'pi')]
+    with _writing(board) as conn:
+        roles.move_seat(conn, 'builder', None, holder=PI_ROW, reserved_for=None, fence_hash=None, claim_tip=None,
+                        since='2026-12-16T10:01')
+    items, row, members = shown()
+    assert items == [(PI_ROW, 'builder')] and 'role builder;' in row and members == [(PI_ROW, 'pi')]
+    with _writing(board) as conn:  # the owner's takeover to a Claude member: the Pi chat stays a member, seatless
+        roles.move_seat(conn, 'builder', 1, holder=SID_A, reserved_for=None, fence_hash=None, claim_tip=None,
+                        since='2026-12-16T10:02')
+    items, row, _ = shown()
+    assert items == [(PI_ROW, None)] and 'Pi seat;' in row and 'role builder' not in row
 
 
 def test_pi_model_capped_and_marked(board, tmp_path, capsys):
@@ -303,7 +345,7 @@ def test_pi_model_capped_and_marked(board, tmp_path, capsys):
 def test_no_pi_block_without_pi_rows(board, tmp_path, capsys):
     capsys.readouterr()
     assert sessions_board.run_board(tmp_path, env_of(tmp_path), NOW, state_of=alive) == 0
-    assert 'Pi sessions (' not in capsys.readouterr().out
+    assert 'Pi chats (' not in capsys.readouterr().out  # the board's heading (review M3)
     assert 'Pi sessions (' not in sessions.format_directory(built(tmp_path))
 
 

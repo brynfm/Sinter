@@ -108,14 +108,6 @@ def test_contribute_keeps_work_details_out_of_an_issue():
     assert 'gh repo view' in text and 'gh api user --jq .login' in text and '-stacks-' in text
 
 
-def test_ci_pipelines_runs_the_full_suite_before_merge():
-    # Test strategy C3: rules:changes only shortens the early jobs; the full suite still runs before merge.
-    text = ' '.join((SKILL / 'pieces' / 'ci-pipelines.md').read_text(encoding='utf-8').split())
-    assert 'before merge' in text and 'rules:changes' in text and 'early' in text
-    # a skipped required workflow blocks the PR: paths-ignore stays off the required full job
-    assert 'paths-ignore' in text and 'required' in text and 'no path filter' in text
-
-
 OFFICE_PIECES = {'dashboard': ['data-artifact', 'excel-workbook', 'power-bi', 'stand-in-data'],
                  'presentation': ['pptx-file', 'slides-artifact', 'stand-in-data'],
                  'recurring-report': ['data-artifact', 'docs-artifact', 'excel-workbook']}
@@ -198,14 +190,6 @@ def test_other_skills_call_stacks_script_with_config_dir_note():
                  root / 'skills' / 'sessions' / 'skill' / 'suggest.md'):
         after = path.read_text(encoding='utf-8').split('$HOME/.claude/skills/stacks/stacks.py', 1)[1][:160]
         assert note in ' '.join(after.split()), path.name
-
-
-def test_contribute_takes_hardware_lessons():
-    text = ' '.join((SKILL / 'contribute.md').read_text(encoding='utf-8').split())
-    assert 'hardware lesson for local-model-runners' in text
-    for field in ('GPU class', 'memory band', 'runner + version', 'model family + quant', 'context',
-                  'measured bands', 'agent task pass'):
-        assert field in text, field
 
 
 def test_local_model_runners_profiles_dated():

@@ -23,7 +23,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 import sessions_next as next_lines
 
 DB_NAME = 'sessions.db'
-SCHEMA_VERSION = 23
+SCHEMA_VERSION = 24
 BUSY_SECONDS = 5  # how long a statement waits on another process's write before it gives up (spec J8)
 BACKUPS_KEPT = 7
 CONVERSATION_ID = re.compile(r'[0-9A-Za-z-]{1,64}')  # a queue key the coordinator could have written
@@ -402,6 +402,13 @@ def _msg_tables(conn: Connection) -> None:
     sessions_msg_store.add_job_columns(conn)
 
 
+def _pi_roles(conn: Connection) -> None:
+    """Schema 24 (j614 S2b T6): each externals `pi:<role>` a project role, a bound Pi row its member; no table. In
+    sessions_pi_roles_migrate. A fresh store has no externals: create() needs no step."""
+    import sessions_pi_roles_migrate  # lazy: it imports this module
+    sessions_pi_roles_migrate.migrate(conn)
+
+
 # Steps taking version N to N + 1, in order: SQL text, or a callable taking the connection.
 UPGRADES: dict[int, tuple[str | Callable[[Connection], None], ...]] = {
     1: (_USAGE,), 2: (*_JOB_STAGES, *_JOB_STAGES_FILL), 3: (_rebuild_jobs, _list_status_lines), 4: _PROJECTS,
@@ -411,7 +418,8 @@ UPGRADES: dict[int, tuple[str | Callable[[Connection], None], ...]] = {
     # 19 -> 20 adds the opened columns again where missing: a database the j377 branch made at its own 19 lacks them
     # 22 -> 23 adds jobs columns: _remake_jobs (16 -> 17) carries them for a test's set-back store
     # (sessions_msg_store.carry_job_columns); a later step adding jobs columns needs the same carry (review T2-M1)
-    19: (_opened_columns, *_RELAYED_ANSWERS), 20: (_notes_tables,), 21: (_role_tables,), 22: (_msg_tables,)}
+    19: (_opened_columns, *_RELAYED_ANSWERS), 20: (_notes_tables,), 21: (_role_tables,), 22: (_msg_tables,),
+    23: (_pi_roles,)}
 
 
 class StoreError(Exception):
@@ -439,9 +447,10 @@ class StoreNewer(StoreError):
 
 
 class Connection(sqlite3.Connection):
-    """A connection that knows its file, for the errors' words."""
+    """A connection that knows its file, for the errors' words; `pending`: calls for after its commit (after_commit)."""
 
     path: Path
+    pending: list[Callable[[], None]]
 
 
 @contextlib.contextmanager
@@ -540,12 +549,22 @@ def commit(conn: Connection) -> None:
     with classified(conn.path):
         if conn.in_transaction:
             conn.execute('COMMIT')
+    for call in conn.__dict__.pop('pending', ()):
+        with contextlib.suppress(Exception):  # after the commit: its result stands
+            call()
 
 
 def rollback(conn: Connection) -> None:
+    conn.__dict__.pop('pending', None)
     with classified(conn.path):
         if conn.in_transaction:
             conn.execute('ROLLBACK')
+
+
+def after_commit(conn: Connection, call: Callable[[], None]) -> None:
+    """`call` once the open transaction commits (commit(); review M8: a file write an upgrade must not make before
+    its rows are saved); a rollback drops it, as does a close with neither. Best effort: its error is dropped."""
+    conn.__dict__.setdefault('pending', []).append(call)
 
 
 def version(conn: Connection) -> int:

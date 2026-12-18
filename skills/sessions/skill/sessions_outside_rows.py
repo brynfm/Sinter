@@ -446,11 +446,12 @@ def ag_item(row: AgRow, place: str | None) -> dict:
             'place': place}
 
 
-def pi_cells(row: OutsideRow, place: str | None = None) -> tuple[str, ...]:
-    """ag_cells, its last column led by the model and today's cost when the state keeps them; its state cell marked
-    NO_EXTENSION_SHOWN while no_extension (D5)."""
+def pi_cells(row: OutsideRow, place: str | None = None, marker: str | None = None) -> tuple[str, ...]:
+    """ag_cells, its last column led by the model and today's cost when the state keeps them, then `marker` (the board's
+    role or Pi seat): the board cuts long lines, the model must show; its state cell marked NO_EXTENSION_SHOWN while
+    no_extension (D5)."""
     name, state, short, rest = ag_cells(row, place)
     state += f' {NO_EXTENSION_SHOWN}' if row.no_extension else ''
     extra = ([f'model {model_quoted(row)}'] if row.model else []) + (
         [f'{row.cost_today:.2f} USD today'] if row.cost_today is not None else [])
-    return name, state, short, (', '.join(extra) + '; ' if extra else '') + rest
+    return name, state, short, (', '.join(extra) + '; ' if extra else '') + (f'{marker}; ' if marker else '') + rest

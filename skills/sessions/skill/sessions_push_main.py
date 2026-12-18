@@ -30,8 +30,9 @@ PROTECTED_FILES = tuple(f'skills/sessions/skill/{name}' for name in (
     'sessions_push_main.py', 'sessions_pi_land.py', 'sessions_land_worktree.py', 'sessions_digest.py',
     'sessions_coordination.py', 'sessions_role.py', 'role_fence.py')) + ('sinter.py',)
 # Owner-only (decision 2026-12-14): marked in the listing; the coordinator asks the owner before logging its OK.
-OWNER_FOLDERS = ('settings', 'rules')
-OWNER_NAMES = ('claude.md', 'agents.md')
+# Shipped rules/ and AGENTS.md: the coordinator approves them (decision 2026-12-18 coordinator-approves-shipped-rules).
+OWNER_FOLDERS = ('settings',)
+OWNER_NAMES = ('claude.md',)
 
 NOT_FAST_FORWARD = 'REFUSED: not a fast-forward: origin/main holds commits main lacks. Nothing pushed.'
 NEEDS_OK = ('REFUSED: protected paths; the coordinator logs sessions.py decided "{text}" --where <file>, then '

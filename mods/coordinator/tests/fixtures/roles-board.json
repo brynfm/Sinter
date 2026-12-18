@@ -15,6 +15,7 @@
       "label": "x",
       "joinedAt": "2026-12-14T10:00:00+0000",
       "leftAt": null,
+      "tag": null,
       "chat": {
        "harness": "claude",
        "label": "Claude Code",
@@ -28,6 +29,7 @@
       "label": "x",
       "joinedAt": "2026-12-14T10:00:00+0000",
       "leftAt": null,
+      "tag": null,
       "chat": {
        "harness": "claude",
        "label": "Claude Code",
@@ -41,6 +43,7 @@
       "label": "x",
       "joinedAt": "2026-12-14T10:00:00+0000",
       "leftAt": null,
+      "tag": null,
       "chat": {
        "harness": "codex",
        "label": "Codex",
@@ -70,6 +73,7 @@
       "label": "x",
       "joinedAt": "2026-12-14T10:00:00+0000",
       "leftAt": null,
+      "tag": null,
       "chat": {
        "harness": "claude",
        "label": "Claude Code",
@@ -83,6 +87,7 @@
       "label": "weapons\n$(x)",
       "joinedAt": "2026-12-14T10:00:00+0000",
       "leftAt": null,
+      "tag": null,
       "chat": {
        "harness": "claude",
        "label": "Claude Code",
@@ -106,6 +111,7 @@
       "label": "x",
       "joinedAt": "2026-12-14T10:00:00+0000",
       "leftAt": null,
+      "tag": null,
       "chat": {
        "harness": "claude",
        "label": "Claude Code",
@@ -119,6 +125,7 @@
       "label": "x",
       "joinedAt": "2026-12-14T10:00:00+0000",
       "leftAt": null,
+      "tag": null,
       "chat": {
        "harness": "antigravity",
        "label": "Antigravity",
@@ -148,6 +155,7 @@
       "label": "x",
       "joinedAt": "2026-12-14T10:00:00+0000",
       "leftAt": null,
+      "tag": null,
       "chat": {
        "harness": "claude",
        "label": "Claude Code",
@@ -161,6 +169,7 @@
       "label": "C:/Users/someone/work",
       "joinedAt": "2026-12-14T10:00:00+0000",
       "leftAt": null,
+      "tag": null,
       "chat": {
        "harness": "claude",
        "label": "Claude Code",
@@ -174,6 +183,7 @@
       "label": "x",
       "joinedAt": "2026-12-14T10:00:00+0000",
       "leftAt": null,
+      "tag": null,
       "chat": {
        "harness": "codex",
        "label": "Codex",
@@ -187,12 +197,13 @@
       "label": "x",
       "joinedAt": "2026-12-14T10:00:00+0000",
       "leftAt": null,
+      "tag": "pi",
       "chat": {
        "harness": "pi",
        "label": "Pi",
        "mode": "picker"
       },
-      "continue": "none"
+      "continue": null
      }
     ]
    },
@@ -216,6 +227,7 @@
       "label": "x",
       "joinedAt": "2026-12-14T10:00:00+0000",
       "leftAt": "2026-12-14T12:00:00+0000",
+      "tag": null,
       "chat": {
        "harness": "claude",
        "label": "Claude Code",
@@ -229,6 +241,7 @@
       "label": "x",
       "joinedAt": "2026-12-14T10:00:00+0000",
       "leftAt": null,
+      "tag": null,
       "chat": {
        "harness": "claude",
        "label": "Claude Code",
@@ -242,6 +255,7 @@
       "label": "x",
       "joinedAt": "2026-12-14T10:00:00+0000",
       "leftAt": null,
+      "tag": null,
       "chat": {
        "harness": "claude",
        "label": "Claude Code",
@@ -322,9 +336,7 @@
    "# the owner runs, in the same folder:",
    "python \"C:/x/sessions.py\" role claim reviewer --takeover --to codex-0a1b2c3d"
   ],
-  "reviewer:pi-mapper": [
-   "# this harness cannot hold a role yet"
-  ],
+  "reviewer:pi-mapper": [],
   "tester:1": [],
   "tester:3": [
    "# in a terminal in this project's folder:",

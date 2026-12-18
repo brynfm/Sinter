@@ -312,9 +312,12 @@ def run_release(root: Path, env: Mapping[str, str], now: datetime, name: str, fo
             raise Refusal(RELEASE_RUNNING.format(name=wanted, id=started))
         taken = _take_back(coordinator, directory, Who(wanted, bound['sessionId']), now, pending=True)  # reads only
         import sessions_pi_session as trees  # call time: it sits above this module
+        from sessions_pi_roles_migrate import PI_NAME_PREFIX as PI_NAME
         with trees.bound_cleared(state_folder(PI, env), bound['sessionId'], project) \
                 if harness_of(bound['sessionId']) == PI else contextlib.nullcontext():  # R5, T2b-M3, T4b-M1
             store.write_session(conn, {**bound, 'name': None, 'updatedAt': stamp}, stamp)
+            if harness_of(bound['sessionId']) == PI:  # j614 S2b: the seat follows the name, same write
+                trees.release_seat(conn, wanted[len(PI_NAME):], bound['sessionId'], stamp, 'external release')
             data = {**coordinator.data, **(taken.changes if taken.grant is not None or taken.removed else {}),
                     **({'plan': taken.changes['plan']} if 'plan' in taken.changes else {})}  # re-review C3
             queue = _tidied_queue(data, files, now)

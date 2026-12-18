@@ -247,6 +247,22 @@ def test_non_string_command_blocked(tmp_path, command):
     assert result['block'] is True and result['reason'].startswith('Sinter command check')
 
 
+@needs_node
+def test_broad_pytest_sent_to_the_runner(tmp_path):
+    """j699 (design N10): a project whose test map runs pytest; a broad direct pytest is refused with the Claude
+    guard's own text (broadpytest.ts copy) naming `testing.py run`; the runner, a single named file and the user's own
+    `!` (review M2: Claude's hooks never see it) run."""
+    board = Board(tmp_path)
+    project = Path(board.pi.cwd)
+    (project / '.claude').mkdir(parents=True, exist_ok=True)
+    (project / '.claude' / 'tests.json').write_text('{"targets": [{"command": ["pytest", "tests"]}]}', encoding='utf-8')
+    results = board.run([start(), bash('python -m pytest -q'), bash('python skills/testing/testing.py run --since abc'),
+                         bash('pytest tests/test_a.py'), user_bash('python -m pytest -q', board.pi.cwd)])
+    assert blocked(results[1], 'guard: a broad pytest run goes through the test runner'), results[1]
+    assert 'testing.py" run --since' in results[1]['reason']
+    assert results[2:] == [None, None, None]
+
+
 # --- D2: crash policy (crash.ts counts, Pi wording) and a failed load ---
 
 THROWING = '''export * from './real.ts'

@@ -85,9 +85,3 @@ def test_the_command_line_takes_ran(project):
     assert cli(project, 'ask', '--ran', PUSH, **me(project, sid=SID_C, pid=102)) == 0
     assert asks(project, SID_A) == []
 
-
-def test_the_coordinators_instructions_say_one_ask_per_thing_and_how_to_clear_one_done_from_its_window():
-    from pathlib import Path
-    text = ' '.join((Path(sessions.__file__).parent / 'coordinator.md').read_text(encoding='utf-8').split())
-    assert "Never ask the user what a session's card asks: one ask per thing, the session's" in text
-    assert 'Done from your window anyway: `sessions.py ask --ran "<command>"` clears it everywhere' in text

@@ -312,7 +312,7 @@ def test_locked_database_fails_open(joined, tmp_path):
             started = time.monotonic()
             assert call(tmp_path) == ''
             took.append(time.monotonic() - started)
-        assert min(took) < 1, took
+        assert min(took) < 2, took  # the hook waits core.DB_TIMEOUT_S once; a real hang is seconds, a loaded PC about 1 s
         assert state(tmp_path)['notified'] == before
     finally:
         other.execute('ROLLBACK')

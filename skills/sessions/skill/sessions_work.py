@@ -388,6 +388,16 @@ def _own_open(conn: store.Connection, key: int | None, number: int):
     return found
 
 
+def owned_open(caller: Caller, number: int):
+    """Job `number` when open and the caller's own, else a Refusal; reads only, makes no row (j703 catch-up --drop
+    checks it before any git step)."""
+    mine, _ = _mine(caller, load_session_files(caller.root))
+    with _reading(caller.root) as conn:
+        if conn is None:  # no database: the caller owns no job
+            raise Refusal(f'j{number} is not an open job of yours (sessions.py jobs lists them).')
+        return _own_open(conn, _own_key(conn, caller, mine, make=False), number)
+
+
 def _agent_seen(root: Path, env: Mapping[str, str], now: datetime, seen: str) -> int:
     """The mod's report of an agent, on the session's current job. None current: nothing, no error."""
     caller = _session_caller(root, env, writes=True)

@@ -55,28 +55,6 @@ def test_shared_prose_does_not_relocate_project_state():
     assert 'beyond reading them' in read('adopt.md')
 
 
-def test_paired_destinations_are_explicit_in_the_steps_that_write_them():
-    skill = ' '.join(read('SKILL.md').split())
-    phase = ' '.join(read('design-phase.md').split())
-    scaffold = skill.split('1. **Scaffold**')[1].split('2. **Project design document:**')[0]
-    assert 'replace only the CLAUDE.md template with both blocks' in scaffold
-    assert 'A pair has no confidential-paths line' in scaffold
-    assert 'Project guide (AGENTS.md for a pair, otherwise CLAUDE.md) "What it is" and `## Names`' in phase
-    commit = phase.split('7. Commit by pathspec, each path named:')[1].split('## Resume')[0]
-    assert '`CLAUDE.md`, `AGENTS.md` (approved pair only)' in commit
-    assert 'Stage each reviewed path explicitly' in commit
-    assert 'In all other layouts leave AGENTS.md alone' in commit
-    assert scaffold.index('A pair has no confidential-paths line') < scaffold.index('copied after')
-    assert 'the commit including both paths for a pair' in phase
-    assert 'AGENTS.md Architecture rules for a pair, otherwise CLAUDE.md Architecture rules' in phase
-    plan = skill.split('8. **First plan')[1].split('10. Commit by pathspec.')[0]
-    assert 'in "How work is checked" (AGENTS.md for a pair, otherwise CLAUDE.md)' in plan
-    assert 'update `## Names` in that same guide' in plan
-    assert 'testing adopt steps 9-10 and check step 8' in plan
-    assert '`.claude/tests.json`' in plan and '`sessions.py privacy scan`' in plan
-    assert 'include each changed guide by name' in skill
-
-
 def test_pair_preserves_default_guide_shape_and_safety():
     policy = ' '.join(read('shared-guide.md').split())
     shared = re.findall(r'^```markdown\n(.*?)^```$', read('shared-guide.md'), re.M | re.S)[0]

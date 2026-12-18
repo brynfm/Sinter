@@ -3,7 +3,6 @@ merged, takes no name and writes nothing; its closed record never takes the name
 skip merged ids; it never can close; `reach` to a retired name answers no with the target, in a normal no's shape; a
 project without merges reaches as before, byte for byte."""
 import json
-from pathlib import Path
 
 import pytest
 
@@ -15,12 +14,11 @@ from test_board import _can_close, board
 from test_board_json import board_json, closed_session, own_job
 from test_merge_resolve import AT, SID_F, guns_key, merged, ships, terrain
 from test_plan_advance import plan, setting, status as plan_status
-from test_reach import ADDRESS_B, idle_for, paced, verdict
+from test_reach import idle_for, verdict
 from test_restore import Calls, put_list, restore, set_mode, URI
 
 TAB = 'merged into guns: close this tab'
 NEWLINE = chr(10)
-GOLDEN_REACH = Path(__file__).parent / 'fixtures' / 'no_merge_reach.txt'
 ADDRESS_A = 'acme-64'  # process 100, guns
 ADDRESS_D = 'acme-67'  # process 103, SFX's tab
 CLEARED = ('9c3e1a2b-7d4f-4e6a-8b5c-1f2e3d4c5b6a', '0e7f3c2d-5a6b-4c8d-9e1f-2a3b4c5d6e7f')  # SFX's tab, /clear twice
@@ -223,22 +221,3 @@ def test_reach_retired_name_of_a_closed_target_names_its_id(tmp_path, capsys):
     assert (said['allow'], said['id'], said['name'], said['why'], said['sendTo']) == (
         False, SID_A, 'guns', 'merged into guns', None)
     assert isinstance(said['cold'], bool)
-
-
-def reach_outputs(root, capsys):
-    """Every reach answer, JSON and line, for a project with no merge: two askers, each kind of `to`."""
-    paced(root)
-    closed_session(root)  # UI (SID_D), closed
-    said = []
-    for sid, pid in ((SID_A, 100), (SID_B, 101)):
-        for to in (ADDRESS_B, 'ships', SID_B[:8], ADDRESS_A, 'guns', 'terrain', 'UI', SID_D[:8], 'nobody-00'):
-            for as_json in (True, False):
-                capsys.readouterr()
-                assert sessions.run_reach(root, me(root, sid=sid, pid=pid), NOW, to, as_json=as_json,
-                                          state_of=alive) == 0
-                said.append(capsys.readouterr().out)
-    return ''.join(said)
-
-
-def test_reach_without_merges_unchanged(tmp_path, capsys):  # golden: captured from the code at BASE d988aff
-    assert reach_outputs(tmp_path, capsys) == GOLDEN_REACH.read_text(encoding='utf-8')

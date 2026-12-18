@@ -53,6 +53,7 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py grant SESSION --count N --tasks LINE  the coordinator clears a session for its next N tasks
     sessions.py plan [add SESSION --count N --tasks LINE | drop p<n>]  the coordinator's plan for the day
     sessions.py job j<id> drop --why LINE             drop a job, the reason kept in its history
+    sessions.py catch-up j<id> [--json] | --drop --why LINE   a job's evidence and lean; --drop: yours, leftovers too
     sessions.py triage [--hints]                      your own list to triage: tagged and flagged first (j478 T)
     sessions.py triage close j<N>,j<M> --why LINE [--done]  close exactly those own jobs; triage done stamps it
     sessions.py park [SESSION] [--reason LINE [--until WHEN] | --off]  park a session (never ready, nudged, granted)
@@ -101,6 +102,7 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_notes_store        schema 21's rows: notes, job links (folds, repeats), refused messages (j478)
     sessions_role_store         schema 22's rows: role members, seats, release notes, role log (j508)
     sessions_msg_store          schema 23's rows: chat members, messages, msg log, job harness columns (S2 D1)
+    sessions_pi_roles_migrate   schema 24: `pi:<role>` seats as project roles; a Pi chat's member row (j614 S2b)
     sessions_msg_members        msg join, admit, revoke, leave, members; speaker: who a msg caller is (S2 D2)
     sessions_msg_trust          msg trust: the user's one yes per project; who it lets in (S2, j686)
     sessions_msg_task           a coordinator's task to a Codex chat: who may send it, its header and limits (S2, j686)
@@ -109,6 +111,8 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_msg                msg: the parser and the sub-verb dispatch (S2)
     sessions_role               role: show, join, leave, check, hook; role_check, power_refusal, fence (j508)
     sessions_role_seat          role claim and owner takeover: seat moves, holder_gone (j508)
+    sessions_pi_seat            a Pi chat and a role's seat: join's refusals, owner moves to or from Pi (j614 S2b)
+    sessions_pi_pick            pi session roles: what /sinter-join with no role offers, the role to retake (j614 S2b)
     sessions_harness_verb       harnesses: the harness table (harnesses.json) printed, read-only (j530)
     sessions_msg_unread         messages waiting for a session: advance's need, the unread line, held roles (S2, j684)
     sessions_msg_send           msg send, inbox, read, sent; the message frame, caps, dedupe (S2 D3, D4)
@@ -128,6 +132,7 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_agreement          the agreement's parts and rendering
     sessions_coordination       the coordinator's file: day, grants, usage budget, queue
     sessions_accounts           Claude accounts by weekly reset: the machine-wide registry, in use, prompts, requests
+    sessions_other_usage        Codex and Antigravity usage beside the accounts, indication only; tools.json (j707)
     sessions_pace               the places at once the week's pace allows (day --pace on)
     sessions_spend              which tracked account to be on: spend order, switch advice
     sessions_outside_rows       AG, Pi rows: listing, verb refusal, grant line, Pi month cost, per-harness constants
@@ -205,6 +210,8 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_strays             strays: tool calls running long, anything holding many handles (CIDE #23)
     sessions_worktrees          worktrees: agent worktrees, cleaned once merged (CIDE #22)
     sessions_worktrees_pi       worktrees: left Pi role trees, cleaned once clean and landed (T4b-M8)
+    sessions_catch_up           catch-up: a job's evidence and lean; --drop: owner check, leftovers, the drop (j703)
+    sessions_catch_up_git       catch-up: own commits, paths, later commits, branches, merge-tree, job's trees (j703)
     sessions_rename             rename-project: Sinter's stores follow a project folder rename (j187)
     sessions_rename_names       rename-names: session names in each project's sessions.db take a new prefix (j285)
     sessions_tokens_read        tokens: transcript lines -> input token sums per category (j743)
@@ -217,7 +224,8 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_fable              fable: the Fable spend guard's verdict, its hook, the board's fableGuard (j116)
     sessions_process_chain      the process tree above this process: chain_state (j260 D1a), walk_chain, markers_here
     sessions_external           external, send, inbox: outside work in, replies out; text made safe to print (j58)
-    sessions_outside            outside harness verbs (Harness record, AG): caller check, row id, join..done (Pi I10)
+    sessions_outside            outside harness verbs (Harness record, AG): caller check, row id, join, leave (Pi I10)
+    sessions_outside_verbs      outside harness working verbs: status, inbox, go, done, send (split from sessions_outside)
     sessions_ag                 ag: an Antigravity chat's board row: caller check, row id, join..done (go_decision)
     sessions_ag_text            Antigravity text: the rewrite table, the leftover check, the size cap (install and bridge)
     sessions_codex_text         Codex text: Claude paths in Sinter's .md -> absolute paths (the Codex install)
@@ -351,6 +359,7 @@ from sessions_updates import run_updates
 from sessions_tokens import run_tokens
 from sessions_speed import run_speed
 from sessions_worktrees import run_worktrees
+from sessions_catch_up import run_catch_up
 from sessions_rename import run_rename_project
 from sessions_rename_names import run_rename_names
 from sessions_base import (
@@ -578,7 +587,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'requests':
         return run_requests(root, env, now)
     if args.command == 'account':
-        return run_account(root, env, now, args.words, args.plan, args.size, args.name, args.into)
+        return run_account(root, env, now, args.words, args.plan, args.size, args.name, args.into, args.off)
     if args.command == 'external':
         return run_external(root, env, now, args.action, args.name, force=args.force)
     if args.command == 'send':
@@ -608,6 +617,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
                        not_repeat=args.not_repeat, replaces=args.replaces, unfold=args.unfold,
                        keep_current=args.keep_current, for_owner=args.for_owner, because=args.because,
                        to_triage=args.to_triage, owner=args.owner, refold=args.refold, handed_to=args.handed_to)
+    if args.command == 'catch-up':
+        return run_catch_up(root, env, now, args.handle, args.json, args.drop, args.why)
     if args.command == 'triage':
         return run_triage(root, env, now, args.words, args.hints, args.why, args.done)
     if args.command == 'notes':

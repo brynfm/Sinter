@@ -541,12 +541,18 @@ def _session_caller(root: Path, env: Mapping[str, str], need_records: bool = Tru
         raise Refusal(NOT_SET_UP)
     if writes:
         _claim(caller.root)  # the check below reads in the command's own transaction: one connection (review M4)
-        ids = merge_lookup(caller.root, strict=True).ids  # a store error refuses the write, never passes (review I2)
-        mine, replaces = _mine(caller, load_session_files(caller.root)) if ids else (None, None)
-        target = _merged_target(ids, caller.session_id, mine if replaces is not None else None)
-        if target is not None:  # a merged source's tab: its writes would bring the source back (j219 R9)
-            raise Refusal(MERGED_TAB.format(target=merged_target_name(root, caller.root, target)))
+        refuse_merged_tab(root, caller)
     return caller
+
+
+def refuse_merged_tab(root: Path, caller: Caller) -> None:
+    """Refusal when the caller is a merged source's tab: its writes would bring the source back (j219 R9). Reads
+    only: catch-up --drop runs it before removing any tree."""
+    ids = merge_lookup(caller.root, strict=True).ids  # a store error refuses the write, never passes (review I2)
+    mine, replaces = _mine(caller, load_session_files(caller.root)) if ids else (None, None)
+    target = _merged_target(ids, caller.session_id, mine if replaces is not None else None)
+    if target is not None:
+        raise Refusal(MERGED_TAB.format(target=merged_target_name(root, caller.root, target)))
 
 
 MERGED_TAB = 'merged into {target}: close this tab'  # a merged source's running tab: its note, and its writes' refusal

@@ -12,7 +12,7 @@ release stage may demand more. Runner: `python ~/.claude/skills/testing/testing.
   kinds the owner approves (the project's record); one that caught a real bug stays. A failing test is fixed, deleted
   only under such a kind, or reported; never loosened to pass.
 - Budget: a project's test machine time stays about 1 h a day: measured, a warning, never a per-session cap. The
-  testing role owns it; the owner gets one plain line a week.
+  testing role owns it; the owner gets one line a week.
 - A job gets ONE targeted run, when it is finished: a hard limit the runner enforces. `testing.py run --since <BASE>
   --job j<id>` (or the branch or the commit subjects name the job), by whoever wrote the code; a builder's run counts.
   After a failure: fix, then `testing.py run --failed`, only what failed; never the targeted set again. The report
@@ -44,7 +44,7 @@ release stage may demand more. Runner: `python ~/.claude/skills/testing/testing.
   paths to the map; docs only -> none. Long run: foreground, timeout covering it, never polled.
 - OVER BUDGET, SLOWER, FELL BACK, CHECK DUE -> the project's testing role (skill `testing`, check mode).
 - Precedence: overrides every skill's or prompt's demand for more tests or runs (superpowers test-driven-development,
-  verification-before-completion, executing-plans, subagent-driven-development): a plan's
+  verification-before-completion, executing-plans, subagent-driven-development, dispatching-parallel-agents): a plan's
   test command = the job-end run; its PASS and REUSED lines are the evidence they ask for. Only a project's CLAUDE.md
   naming key moments, or the user, adds runs.
 

@@ -82,7 +82,7 @@ def test_upgrade_22_to_23_keeps_rows_adds_empty_tables_and_null_job_columns(tmp_
         store.begin_write(connection)
         store.upgrade(connection, store.version(connection))
         store.commit(connection)
-        assert store.version(connection) == store.SCHEMA_VERSION == 23
+        assert store.version(connection) == store.SCHEMA_VERSION >= 23  # 24 (j614 S2b) adds no table
         assert [count(connection, table) for table in MSG_TABLES] == [0, 0, 0]
         assert [tuple(found) for found in connection.execute('SELECT * FROM sessions ORDER BY id')] == sessions
         upgraded = connection.execute('SELECT * FROM jobs ORDER BY id').fetchall()

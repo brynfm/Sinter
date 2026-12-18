@@ -485,9 +485,12 @@ const renderGauges = (board                          )       => {
   const advised = accounts.some(a => a.advice?.kind === 'switch') // j497 D6: the Week line carries the hint
   const five = fiveHourShown(accounts, usage && usage.fiveHour)
   const items = usageItems(five, budget, weekPace, counted, advised)
-  if (items.length > 0)
+  const others = otherToolItems((board && board.otherTools) || [])
+  if (items.length > 0 || others.length > 0)
     rows.push(h('dd.usage', {}, items.map(i => h(`span.use${i.warn ? '.warn' : ''}`, { title: i.title }, h('span.use-name', {}, i.label),
       meter(i.fraction, i.warn, i.mark, true), `${i.value}%`)),
+    others.map(o => h(`span.use${o.warn ? '.warn' : ''}`, { title: o.title }, h('span.use-name', {}, o.label),
+      o.fraction === null ? null : meter(o.fraction, o.warn, null, true), o.text)),
     usage && (usage.fiveHour || usage.sevenDay) ? h('span.as-of', { title: usageAsOf(usage.readAt) }, Number.isFinite(ms(usage.readAt)) ? clockOf(ms(usage.readAt)) : '?') : null))
   const note = accountsNote(accounts)
   if (note) rows.push(h('dt', {}, 'Account'), h('dd.warn', {}, note))
@@ -622,6 +625,22 @@ const usageItems = (five                          , budget                      
       mark: week.gone === null ? null : week.gone / 100, title: `Week: ${paceText(week)}${weekSuffix(week, counted, advised)}` })
   return items
 }
+// j707: Codex and Antigravity after the Claude meters, indication only: `Codex 89% (resets Thu 14:12)`, the highest
+// window shown; `Antigravity pro: no reading`. Older data without `otherTools`: nothing.
+const otherToolItems = (tools                  )                                                                                           =>
+  tools.map(t => {
+    const label = t.tool === 'codex' ? 'Codex' : 'Antigravity'
+    const named = `${label}${t.name ? ` ${t.name}` : ''}${t.plan ? ` ${t.plan}` : ''}`
+    const top = t.windows.filter(w => w.percentUsed !== null).sort((a, b) => (b.percentUsed ?? 0) - (a.percentUsed ?? 0))[0]
+    const reset = ms((top ?? t.windows[0])?.resetsAt)
+    const when = Number.isFinite(reset) ? dayClockOf(reset) : null
+    if (top && top.percentUsed !== null)
+      return { label, fraction: top.percentUsed / 100, warn: t.near, text: `${Math.round(top.percentUsed)}%${when ? ` (resets ${when})` : ''}`,
+        title: `${named}: ${top.label} ${percent(top.percentUsed)}${when ? `, resets ${when}` : ''}; indication only` }
+    const text = t.state === 'reset' && when ? `reset ${when}, no reading since` : `${t.plan ? `${t.plan}: ` : ''}no reading`
+    return { label, fraction: null, warn: false, text,
+      title: `${named}: ${text}${t.tool === 'antigravity' ? ' (see its Settings > Models)' : ''}` }
+  })
 const DAY_MS = 24 * 60 * MIN
 const WEEK_MS = 7 * DAY_MS
 

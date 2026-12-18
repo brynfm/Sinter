@@ -8,7 +8,7 @@ in a listing; a named clean lists them, then they go with it. Part of sessions.p
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -157,6 +157,24 @@ def left_lines(main: Path, into: str, places: Sequence[Path]) -> list[str]:
     left = [_judge(main, into, tree) for tree in _trees(main) if PI_HARNESS + tree.role not in listed]
     return ([f'Pi role trees left (role off the externals list) in {main.as_posix()}:'] if left else []) + [
         f"  {tree.path.name}  {tree.branch or '-'}  left: {tree.verdict(named=False)}" for tree in left]
+
+
+def carrying_lines(main: Path, into: str, places: Sequence[Path], carries: Callable[[str], bool]) -> list[str]:
+    """catch-up's lines (j703): each Pi role tree whose branch `carries` the job, `pi-<role> <branch>: <verdict>`;
+    a left role's tree judged as left_lines does, a still-joined role's never judged for cleaning."""
+    listed = _listed(places)
+    lines = []
+    for tree in _trees(main):
+        if not tree.branch or not carries(tree.branch):
+            continue
+        if listed is None:
+            verdict = 'no board database: cannot tell whether its role left: not for cleaning'
+        elif PI_HARNESS + tree.role in listed:
+            verdict = 'role still joined: not for cleaning'
+        else:
+            verdict = 'left: ' + _judge(main, into, tree).verdict(named=False)
+        lines.append(f'{tree.path.name} {tree.branch}: {verdict}')
+    return lines
 
 
 def run_named(main: Path, into: str, names: Sequence[str], clean: bool, places: Sequence[Path]) -> None:

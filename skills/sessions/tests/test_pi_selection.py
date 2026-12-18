@@ -16,12 +16,14 @@ import outside_hook_cost as cost
 import outside_hook_plan as plans
 import outside_hook_process as process
 import sessions_outside as outside
+import sessions_outside_verbs as outside_verbs  # go and done read _claim, _writing there
 import sessions_pi_billing as billing
 import sessions_pi_spend as spend
 from helpers import NOW, sessions
 from outside_cases import pi_env
 from test_pi_session_extension import emit
-from test_pi_session_hook import CORE_FILE, COST_FILE, HOOK_FILE, PATHS_FILE, PLAN_FILE, PROCESS_FILE, hook
+from test_pi_session_hook import CORE_FILE, COST_FILE, HOOK_FILE, PATHS_FILE, PLAN_FILE, PROCESS_FILE, SNAPSHOT_FILE, \
+    hook
 from test_pi_spend_go import (CHAT_A, ROW, LOCAL, _probe, _row_jobs, caps, paid_board, pi_root,
                              plan_row, row_spend, run_selected, selected_env)
 
@@ -132,7 +134,7 @@ def test_changed_after_preflight(paid_board, monkeypatch, capsys, change):
                 row['bound']['name'] = 'pi:other'
             assert core.write_atomic(_path(), row)
 
-    monkeypatch.setattr(outside, '_claim', during)
+    monkeypatch.setattr(outside_verbs, '_claim', during)
     try:
         _hold(paid_board, env, capsys)
     finally:
@@ -374,7 +376,7 @@ def test_only_the_live_owner_can_grant(paid_board, hook, capsys, monkeypatch, fa
             claim(project)
             fail_liveness()
 
-        monkeypatch.setattr(outside, '_claim', during)
+        monkeypatch.setattr(outside_verbs, '_claim', during)
     elif fault == 'missing':
         env.pop(core.PI_PID_ENV, None)
     elif fault == 'different-pid':
@@ -408,7 +410,7 @@ def test_switch_during_final_process_check(paid_board, hook, monkeypatch, capsys
         claim(project)
         monkeypatch.setattr(process, 'process_creation_time', switch)
 
-    monkeypatch.setattr(outside, '_claim', during)
+    monkeypatch.setattr(outside_verbs, '_claim', during)
     _hold(paid_board, {**env, 'SINTER_PI_SELECTION': token}, capsys)
     assert seen == [os.getpid()]
 
@@ -447,7 +449,7 @@ def _live_board(paid_board, tmp_path, monkeypatch):
         pytest.skip('Node is unavailable')
     root = tmp_path / 'example'
     fake = driver.FakePi(root)
-    for source in (HOOK_FILE, CORE_FILE, PATHS_FILE, COST_FILE, PLAN_FILE, PROCESS_FILE):
+    for source in (HOOK_FILE, SNAPSHOT_FILE, CORE_FILE, PATHS_FILE, COST_FILE, PLAN_FILE, PROCESS_FILE):
         shutil.copyfile(source, fake.ext / source.name)
     # Use the hook's clock injection point. The child and fake board now agree without editing any receipt.
     child_hook = fake.ext / HOOK_FILE.name
@@ -544,7 +546,7 @@ def test_missing_receipt_gates_every_capped_provider(paid_board, capsys, monkeyp
         def during(project):
             claim(project)
             row_spend(95)
-        monkeypatch.setattr(outside, '_claim', during)
+        monkeypatch.setattr(outside_verbs, '_claim', during)
     env = selected_env('openai/gpt-x', NOW)
     env.pop('SINTER_PI_SELECTION')
     if case == 'ok':
@@ -577,7 +579,7 @@ def test_busy_row_lock_says_retry(paid_board, capsys, monkeypatch, stage):
         def during(project):
             claim(project)
             assert core.lock(lock, 0)
-        monkeypatch.setattr(outside, '_claim', during)
+        monkeypatch.setattr(outside_verbs, '_claim', during)
     try:
         assert _hold(paid_board, env, capsys).strip() == spend.ROW_BUSY
     finally:

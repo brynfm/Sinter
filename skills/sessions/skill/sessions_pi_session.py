@@ -24,6 +24,9 @@ import sessions_outside_rows as outside_rows
 import sessions_outside_takeover as takeover
 import sessions_pi_join_intent as join_intent
 import sessions_pi_spend
+import sessions_pi_roles_migrate as pi_roles
+import sessions_pi_seat as pi_seat
+import sessions_role_store as roles
 import sessions_room
 import sessions_store as store
 import sessions_wake_file as wake_file
@@ -53,6 +56,8 @@ JOIN_BUSY = 'Another join of {name} is under way ({holder}): join again when it 
 JOIN_NOT_LISTED_EXIT = 4  # role not on the externals list, no --add: the extension may offer the add (j403 spec D1)
 PROJECT_LINE = 'project: {project}'  # printed after the not-listed refusal: the extension's confirm names it (I5)
 ADD_REFUSED = 'This add needs /sinter-join typed in the Pi terminal.'
+SEAT_CHANGED = 'The seat of {role} moved while this join ran: nothing changed; join again.'
+JOINED_HOW = 'extension'  # role_members.joined_how of a Pi chat's own join
 ADD_TITLE = '{name} added through /sinter-join'
 ADD_NOTICE = ('{name} added through /sinter-join, confirmed in a Pi terminal, in {project}; external release {name}, '
               'then external remove {name}, undoes it.')  # remove alone is refused while bound (REMOVE_BOUND_PI)
@@ -88,20 +93,26 @@ def run_session(env: Mapping[str, str], now: datetime, args: argparse.Namespace)
 
 
 def _join_checks(row: str, name: str, kept: Collection[str], payloads: list[dict], harness: outside.Harness,
-                 folder: Path, project: Path) -> dict | None:
+                 folder: Path, project: Path, seen: pi_seat.Seen | None = None) -> dict | None:
     """run_join's refusals, in its order: no such role, another name held by this row, the name bound elsewhere,
     unless this row may take that one over (takeover.takeable: its state marks this one its successor, spec D3, or
     every Pi process it listed is gone, stage 2 D5): then its payload, for the takeover. None: the name free, or this
-    row's."""
+    row's. The role's seat is the truth (j614 S2b): pi_seat.refusal (a role power; reserved for another; held by a live
+    member of another tool: the owner's command named); held by another Pi row -> that row, as a bound name."""
     if name not in kept:
         raise NotListed(outside.UNKNOWN_ROLE.format(name=name))
     held = (outside._own_payload(payloads, row) or {}).get('name')
     if isinstance(held, str) and held and held != name:
         raise Refusal(harness.texts.other_name.format(held=outside._one_line(held), name=name))
-    holder = next((payload for payload in payloads if payload.get('name') == name and payload['sessionId'] != row),
-                  None)
+    role, prefix = name[len(harness.name_prefix):], outside._prefix(harness)
+    refused = pi_seat.refusal(role, row, seen, prefix)
+    if refused is not None:
+        raise Refusal(refused)
+    holder_id = seen.seat.holder if seen is not None and seen.seat is not None else None
+    holder = next((payload for payload in payloads if payload['sessionId'] != row
+                   and (payload['sessionId'] == holder_id or payload.get('name') == name)), None)
     if holder is not None and not takeover.takeable(folder, holder['sessionId'], row, project):
-        raise NameBound(harness.texts.bound.format(name=name))
+        raise NameBound(harness.texts.bound.format(name=name) + ' ' + pi_seat.owner_moves(prefix, role, row))
     return holder
 
 
@@ -113,7 +124,7 @@ def join_lock_file(state: Path, project: Path, role: str) -> Path:
 
 
 def join_own_tree(caller: outside.OutsideCaller, name: str, now: datetime, harness: outside.Harness,
-                  add: bool = False, nonce: str | None = None) -> int:
+                  add: bool = False, nonce: str | None = None, env: Mapping[str, str] | None = None) -> int:
     """Pi join (rulings T4b-b, T4b-d): the role's join lock held from the read checks to the commit or the drop (a
     second join meanwhile: refused, JOIN_BUSY, before any git); under it the checks on a read, the extension seen
     (R4), the tree (git under no DB write), then the row in its own write transaction, the checks again, `bound`
@@ -121,12 +132,14 @@ def join_own_tree(caller: outside.OutsideCaller, name: str, now: datetime, harne
     rewritten, no row write. The name bound to a row whose state names this one its successor, or whose listed Pi
     processes are all gone: taken over (sessions_outside_takeover), under this same lock. `add` (j403): an unlisted
     role added in the same write, with the one-shot intent the extension wrote for this row (_add_checks); without
-    `add`, an unlisted role an add could take -> its refusal, the project line, JOIN_NOT_LISTED_EXIT."""
+    `add`, an unlisted role an add could take -> its refusal, the project line, JOIN_NOT_LISTED_EXIT. `env`: whose
+    Claude records judge a holder of another tool gone (pi_seat.read); None -> this process's."""
     folder, role = outside._state_of(caller), name[len(harness.name_prefix):]
+    env = os.environ if env is None else env
     busy = JOIN_BUSY.replace('{name}', name)  # pid_lock fills {holder} and {path}
     try:
         with pid_lock(join_lock_file(folder, caller.project, role), now, JOIN_WAIT_SECONDS, busy):
-            tree, picked = _join_locked(caller, name, now, harness, folder, role, add, nonce)
+            tree, picked = _join_locked(caller, name, now, harness, folder, role, env, add, nonce)
     except NotListed as refusal:
         if add:
             raise  # listed at the read, gone by the write: refused as any other refusal
@@ -143,7 +156,8 @@ def join_own_tree(caller: outside.OutsideCaller, name: str, now: datetime, harne
 
 
 def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harness: outside.Harness, folder: Path,
-                 role: str, add: bool = False, nonce: str | None = None) -> tuple[Path, list[str]]:
+                 role: str, env: Mapping[str, str], add: bool = False,
+                 nonce: str | None = None) -> tuple[Path, list[str]]:
     """join_own_tree's work under its lock: the tree, and after a takeover its current job's pickup lines. A failure
     after the tree removes what this join made, unless another row won the name (its tree) or the row reads as
     committed (an error after the commit, T4b-M3). A takeover: the holder's `bound` put back too; after the commit its
@@ -151,16 +165,19 @@ def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harnes
     then the add's checks on the read (plan review I2), all before the tree."""
     taken = join_intent.take_intent(folder, caller.row_id, role, nonce, now) if add else False
     with _reading(caller.project) as conn:
-        kept, payloads = (store.externals(conn), store.read_sessions(conn)) if conn is not None else ([], [])
+        listed, payloads = (store.externals(conn), store.read_sessions(conn)) if conn is not None else ([], [])
+        kept = known_roles(conn, listed)
+        seen = pi_seat.read(conn, role, caller.row_id, env) if conn is not None else None
         present = add and conn is not None and _coordinator_from(store.read_coordinator(conn)) is not None
-    adding = add and name not in kept  # a listed role: a plain join, whatever the intent
+    adding = add and name not in kept  # a known role: a plain join, whatever the intent
     if adding:
-        _add_checks(taken, name, kept, present)
-    elif name not in kept:  # plain join, unlisted: exit 4 only when an add could pass on this read (final review M1)
-        _list_rules(name, kept)
-        _join_checks(caller.row_id, name, [*kept, name], payloads, harness, folder, caller.project)
+        _add_checks(taken, name, listed, present)
+    elif name not in kept:  # plain join, unknown: exit 4 only when an add could pass on this read (final review M1)
+        _list_rules(name, listed)
+        _join_checks(caller.row_id, name, [*kept, name], payloads, harness, folder, caller.project, seen)
         raise NotListed(outside.UNKNOWN_ROLE.format(name=name))
-    _join_checks(caller.row_id, name, [*kept, name] if adding else kept, payloads, harness, folder, caller.project)
+    _join_checks(caller.row_id, name, [*kept, name] if adding else kept, payloads, harness, folder, caller.project,
+                 seen)
     if outside_rows.row_state(folder, caller.row_id, caller.project).extension_seen is None:
         raise Refusal(outside.NO_EXTENSION)
     require_extension(caller.mark, folder, caller.row_id, now, joining=True)  # D5: and the mark of that start
@@ -171,15 +188,25 @@ def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harnes
     cleared: outside_rows.Bound | None = None  # the holder's `bound` the takeover removed
     picked: list[str] = []
     try:
-        if caller.name == name and not adding:
-            outside_rows.write_bound(folder, caller.row_id, caller.project, bound)
+        if caller.name == name and not adding and seen is not None and seen.seat is not None \
+                and seen.seat.holder == caller.row_id:
+            with _writing(caller.project) as conn:  # review I1: serialized with an owner's takeover of the seat
+                now_seat = roles.binding(conn, role)
+                if now_seat is None or (now_seat.holder, now_seat.revision) != (caller.row_id, seen.seat.revision):
+                    raise Refusal(SEAT_CHANGED.format(role=role))
+                listed = store.externals(conn)  # the externals row follows the binding; the holder never refused here
+                if name not in listed and len(listed) < NAMES_MAX:
+                    store.add_external(conn, name, _stamp(now))
+                outside_rows.write_bound(folder, caller.row_id, caller.project, bound)
+                written = True
         else:
             stamp = _stamp(now)
             with _writing(caller.project) as conn:
-                payloads, kept = store.read_sessions(conn), store.externals(conn)
-                coordinator = _add_external(conn, name, kept, stamp) if adding and name not in kept else None
+                payloads, listed = store.read_sessions(conn), store.externals(conn)
+                kept, seen = known_roles(conn, listed), pi_seat.read(conn, role, caller.row_id, env, judged=seen)
+                coordinator = _add_external(conn, name, listed, stamp) if adding and name not in kept else None
                 holder = _join_checks(caller.row_id, name, [*kept, name] if coordinator is not None else kept,
-                                      payloads, harness, folder, caller.project)
+                                      payloads, harness, folder, caller.project, seen)
                 own = outside._own_payload(payloads, caller.row_id) or _payload(None, caller.row_id)
                 if holder is None:
                     store.write_session(conn, {**own, 'name': name, 'pid': None, 'procStart': None,
@@ -190,6 +217,11 @@ def _join_locked(caller: outside.OutsideCaller, name: str, now: datetime, harnes
                     cleared = takeover.take_over(conn, folder, caller.project, holder, own, name, stamp,
                                                  harness.texts.bound.format(name=name))
                     picked = sessions_fold.pickup(conn, moving['id']) if moving is not None else []
+                if coordinator is None and name not in listed:  # the externals row follows the binding
+                    if len(listed) >= NAMES_MAX:  # external add's own cap (review M4)
+                        raise Refusal(NAMES_FULL.format(most=NAMES_MAX))
+                    store.add_external(conn, name, stamp)
+                take_seat(conn, role, name, caller.row_id, seen.seat, stamp)
                 if coordinator is not None:  # the last row write: the add, the row and the notice commit together
                     _queue_notice(conn, coordinator, payloads, caller, name, stamp)
                 outside_rows.write_bound(folder, caller.row_id, caller.project, bound)
@@ -228,6 +260,50 @@ def _list_rules(name: str, kept: Collection[str]) -> None:
         raise Refusal(PI_RUN_SHAPED.format(name=name))
     if len(kept) >= NAMES_MAX:
         raise Refusal(NAMES_FULL.format(most=NAMES_MAX))
+
+
+def known_roles(conn: store.Connection | None, listed: Collection[str]) -> list[str]:
+    """The `pi:<role>` names a Pi chat may join: the project's roles (role_bindings, role_members: the truth, j614 S2b)
+    and the externals list (a name `external add` kept before its first join). No database: none."""
+    if conn is None:
+        return []
+    with store.classified(conn.path):
+        found = {row[0] for row in conn.execute('SELECT role FROM role_bindings UNION SELECT role FROM role_members')}
+    named = {outside.PI.name_prefix + role for role in found if isinstance(role, str)
+             and pi_roles.ROLE_PATTERN.fullmatch(role)}
+    return sorted(named | {name for name in listed if name.startswith(outside.PI.name_prefix)})
+
+
+def take_seat(conn: store.Connection, role: str, name: str, row: str, seat: roles.Binding | None, stamp: str) -> None:
+    """In the join's write, after the row write (its sessions key exists): the Pi row a member of `role` and the seat
+    its own, compare-and-set on `seat` (read in this transaction: SeatChanged rolls the join back). A Pi holder before
+    it (a successor's takeover) marked left; another tool's (its process gone: pi_seat.read) stays a member, as after
+    role claim. Already the holder: the member row refreshed, no move, no log line."""
+    roles.add_member(conn, pi_roles.pi_member(role, row, store.key_of(conn, row), name, stamp, JOINED_HOW))
+    before = seat.holder if seat is not None else None
+    if before == row:
+        return
+    try:
+        revision = roles.move_seat(conn, role, seat.revision if seat is not None else None, holder=row,
+                                   reserved_for=None, fence_hash=None, claim_tip=None, since=stamp)
+    except roles.SeatChanged:
+        raise Refusal(SEAT_CHANGED.format(role=role)) from None
+    if pi_seat.is_pi(before):
+        roles.set_left(conn, role, before, stamp)
+    roles.log(conn, stamp, role, revision, row, 'takeover' if before is not None else 'claim',
+              {'from': before, 'to': row, 'how': 'pi session join',
+               **({'holderGone': True} if before is not None and not pi_seat.is_pi(before) else {})})
+
+
+def release_seat(conn: store.Connection, role: str, row: str, stamp: str, how: str = 'pi session leave') -> None:
+    """Leave (sessions_outside.run_leave) and `external release` (sessions_external.run_release), in their write: the seat vacant when this Pi row holds it, the member left."""
+    seat = roles.binding(conn, role)
+    if seat is not None and seat.holder == row:
+        revision = roles.move_seat(conn, role, seat.revision, holder=None, reserved_for=None, fence_hash=None,
+                                   claim_tip=None, since=stamp)
+        roles.log(conn, stamp, role, revision, row, 'release', {'from': row, 'to': None, 'how': how})
+    if roles.member(conn, role, row) is not None:
+        roles.set_left(conn, role, row, stamp)
 
 
 def _add_external(conn: store.Connection, name: str, kept: Collection[str], stamp: str) -> Coordinator:
@@ -280,6 +356,34 @@ def bound_cleared(folder: Path, row: str, project: Path) -> Iterator[None]:
             with contextlib.suppress(Refusal):
                 outside_rows.write_bound(folder, row, project, before)
         raise
+
+
+def drop_stale_bound(caller: outside.OutsideCaller, now: datetime) -> str | None:
+    """Review M7: a row unnamed in the database whose state still holds a complete `bound` for a seat it does not hold
+    (the 23 -> 24 upgrade's drop met a held state lock): `bound` dropped, under that role's join lock (a join under way
+    holds it and writes `bound` before its commit: skipped then) and the state lock. Leave and join call it for an
+    unnamed caller. The name dropped; None: nothing to heal, or skipped."""
+    if caller.name is not None:
+        return None
+    folder = outside._state_of(caller)
+    bound = outside_rows.row_state(folder, caller.row_id, caller.project).bound
+    if bound is None or not bound.tree or not bound.name.startswith(pi_roles.PI_NAME_PREFIX):
+        return None
+    role = bound.name[len(pi_roles.PI_NAME_PREFIX):]
+    try:
+        with pid_lock(join_lock_file(folder, caller.project, role), now, JOIN_WAIT_SECONDS, JOIN_BUSY):
+            with _reading(caller.project) as conn:
+                if conn is None:
+                    return None
+                own = outside._own_payload(store.read_sessions(conn), caller.row_id) or {}
+                seat = roles.binding(conn, role)
+            if own.get('name') is not None or (seat is not None and seat.holder == caller.row_id):
+                return None
+            dropped = outside_rows.write_bound(folder, caller.row_id, caller.project, None,
+                                               check=lambda state: state.bound == bound)
+    except Refusal:
+        return None  # a join under way, or the state lock held: left for the next leave or join
+    return bound.name if dropped else None
 
 
 # -- the row's own worktree ------------------------------------------------------------------------------------------
@@ -371,6 +475,9 @@ def add_session_parser(verbs: argparse._SubParsersAction) -> None:
     joining.add_argument('--add', action='store_true', help="Sinter's extension, after /sinter-join is confirmed in the "
                                                             'Pi terminal: add the role when unlisted (nonce on stdin)')
     words.add_parser('leave', help='give the name back; refused while the row owns open jobs')
+    listing = words.add_parser('roles', help="Sinter's extension, for /sinter-join with no role: one JSON line, the "
+                                             'role to retake, the free roles, the held ones')
+    listing.add_argument('--previous', help="Pi's previous session file after /new, fork or resume")
     status = words.add_parser('status', help='what this session is doing, or what it is stuck on')
     status.add_argument('--doing', help='what this session is doing, one line')
     status.add_argument('--stuck', help='what blocks it, or its question, one line')

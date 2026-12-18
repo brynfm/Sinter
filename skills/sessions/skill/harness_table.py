@@ -11,7 +11,8 @@ Value meanings:
   can refuse a tool call, cannot approve one; `none`.
 - status: `live-record` = the harness writes a per-process record Sinter reads; `state-file` = Sinter's own hook
   writes state; `process-only` = only a process walk shows it.
-- membership: how a chat becomes a role member; `later` = no route yet.
+- membership: how a chat becomes a role member; `extension-join` = the harness's own join verb (Pi: `pi session
+  join`, through its extension); `later` = no route yet.
 - process_names: executables' short names; display and pin data, not the detection rule (prefix and node-hosted forms
   stay in the process-walk code).
 - row_prefix: `""` = bare id in sessions.conversation_id; null = no session row.
@@ -32,7 +33,7 @@ SCHEMA_VERSION = 1
 WAKE_VALUES = ('send', 'file', 'next-turn', 'none')
 APPROVAL_VALUES = ('live-deny', 'guard-block', 'none')
 STATUS_VALUES = ('live-record', 'state-file', 'process-only')
-MEMBERSHIP_VALUES = ('session', 'owner-join', 'later')
+MEMBERSHIP_VALUES = ('session', 'owner-join', 'extension-join', 'later')
 HOOK_NAMES = ('session_start', 'session_end', 'turn_start', 'turn_end', 'tool_call', 'permission_request', 'compact')
 CAPABILITIES = ('wake', 'resume_by_id', 'stores_status', 'has_row')
 HOOK_CAPABILITY = 'has_hook:'

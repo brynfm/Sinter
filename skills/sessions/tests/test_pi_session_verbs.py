@@ -265,6 +265,33 @@ def test_leave_clears_bound(pi_board, tmp_path, capsys, monkeypatch):
     assert tree_of(pi_board).is_dir()  # leave keeps the tree and its work
 
 
+def test_release_frees_the_seat_for_another_join(pi_board, tmp_path):
+    """Review I1: `external release` vacates the role seat in its write; `role show` names no holder; another Pi
+    chat's join then takes it."""
+    import sessions_role_store as roles
+    assert pi(tmp_path, 'join', '--role', ROLE) == 0
+    env = {**me(tmp_path), 'CLAUDE_CODE_SESSION_ID': SID_C, 'CLAUDE_PID': '102'}
+    assert sessions_files._in_scope(lambda: external.run_release(
+        tmp_path, env, NOW, NAME, False, state_of=alive, in_chain=lambda pid: pid == 102)) == 0
+    with sessions_files._reading(pi_board) as conn:
+        assert roles.binding(conn, ROLE).holder is None
+    assert pi(tmp_path, 'join', '--role', ROLE, chat=CHAT_B) == 0
+    with sessions_files._reading(pi_board) as conn:
+        assert roles.binding(conn, ROLE).holder == core.row_id(CHAT_B, core.PI_PREFIX)
+
+
+def test_join_then_leave_moves_the_seat(pi_board, tmp_path):
+    """Review M5: join claims the seat (member, holder); leave vacates it and marks the member left."""
+    import sessions_role_store as roles
+    row = core.row_id(CHAT_A, core.PI_PREFIX)
+    assert pi(tmp_path, 'join', '--role', ROLE) == 0
+    with sessions_files._reading(pi_board) as conn:
+        assert roles.binding(conn, ROLE).holder == row and roles.member(conn, ROLE, row).harness == 'pi'
+    assert pi(tmp_path, 'leave') == 0
+    with sessions_files._reading(pi_board) as conn:
+        assert roles.binding(conn, ROLE).holder is None and roles.member(conn, ROLE, row).left_at is not None
+
+
 def test_release_clears_bound(pi_board, tmp_path, capsys):
     assert pi(tmp_path, 'join', '--role', ROLE) == 0
     env = {**me(tmp_path), 'CLAUDE_CODE_SESSION_ID': SID_C, 'CLAUDE_PID': '102'}

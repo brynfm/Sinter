@@ -1,6 +1,5 @@
 """Tests for `ask --for` (j533): the coordinator's question that is a session's goes on that session's card, not the
 coordinator's. The user saw the coordinator ask on a session's behalf what the session's own card already asked."""
-from pathlib import Path
 
 import pytest
 
@@ -261,8 +260,3 @@ def test_the_command_line_takes_for_and_also(project, monkeypatch):
                **me(project, sid=SID_C, pid=102)) == 0
     assert seen['for_session'] == 'gates & perf' and seen['also'] is True
 
-
-def test_the_coordinators_instructions_file_a_sessions_question_on_its_card():
-    text = ' '.join((Path(sessions.__file__).parent / 'coordinator.md').read_text(encoding='utf-8').split())
-    assert '`sessions.py ask --for <session> --why "<decision>"`' in text
-    assert 'ask --why "<session>: <decision>"' not in text

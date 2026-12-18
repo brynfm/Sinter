@@ -38,7 +38,7 @@ PI_HEADER_MAX = 65536  # bytes of the session file's first line read
 PI_GIT_SECONDS = 10  # a git read here (toplevel, worktree list); past it -> refused
 
 PI_ONLY = ('This runs in a Pi session: from here sessions.py runs only `pi session <verb>` (`pi session -h` lists '
-           'them) and `external` (the list). `pi run`, `pi verdict`, `pi land`, `pi models`, `pi install-session` '
+           'them), `msg` and `external` (the list). `pi run`, `pi verdict`, `pi land`, `pi models`, `pi install-session` '
            'and every other verb belong to a Claude Code session or the user.')
 PI_BOTH_MARKERS = ('This shell carries both Pi and Claude Code markers: start the editor or Pi from a plain terminal. '
                    'From here sessions.py runs only `external` (the list) and `busy`.')
@@ -112,12 +112,12 @@ def pi_context(env: Mapping[str, str], markers: Callable[[], Collection[str]]) -
 
 
 def pi_allowed(args: argparse.Namespace, context: PiContext) -> bool:
-    """The forms the context may run: a caller `pi session <verb>` and bare `external`; refused bare `external` and
-    `busy`; none everything (the other gates decide)."""
+    """The forms the context may run: a caller `pi session <verb>`, `msg` (its verbs resolve the Pi member: S2.2) and
+    bare `external`; refused bare `external` and `busy`; none everything (the other gates decide)."""
     command = getattr(args, 'command', None)
     bare_list = command == 'external' and getattr(args, 'action', None) is None
     if context.kind == 'caller':
-        return bare_list or (command == 'pi' and getattr(args, 'pi_verb', None) == 'session')
+        return bare_list or command == 'msg' or (command == 'pi' and getattr(args, 'pi_verb', None) == 'session')
     if context.kind == 'refused':
         return bare_list or command == 'busy'
     return True
@@ -156,8 +156,7 @@ def pi_project(env: Mapping[str, str], cwd: Path) -> Path:
     """A Pi caller's project: where Pi started (the session file's header `cwd`) mapped to the main tree, then its
     project root. The command's `cwd` maps the same way and must land in the same project; set up, coordinated.
     No session file -> refused (ephemeral)."""
-    session_file = _pi_value(env, PI_SESSION_FILE_ENV).strip()
-    project = _pi_main_project(_pi_started_in(session_file))
+    project = started_project(env)
     here = _pi_main_project(cwd)
     if os.path.normcase(project) != os.path.normcase(here):
         raise Refusal(PI_OTHER_PROJECT.format(project=project.as_posix(), here=here.as_posix()))
@@ -166,6 +165,17 @@ def pi_project(env: Mapping[str, str], cwd: Path) -> Path:
     if project_coordinator(project) is None:
         raise Refusal(PI_NO_COORDINATOR)
     return project
+
+
+def started_project(env: Mapping[str, str]) -> Path:
+    """Where the Pi caller's session started (its session file's header `cwd`), mapped to the main tree's project
+    root; the refusals of _pi_started_in. pi_project and the msg speaker compare it with their own project."""
+    return _pi_main_project(_pi_started_in(_pi_value(env, PI_SESSION_FILE_ENV).strip()))
+
+
+def session_value(env: Mapping[str, str]) -> str:
+    """PI_SESSION_ID, stripped; '' when absent (any case on Windows)."""
+    return _pi_value(env, PI_SESSION_ENV).strip()
 
 
 def _pi_started_in(session_file: str) -> Path:

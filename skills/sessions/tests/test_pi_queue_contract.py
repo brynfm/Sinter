@@ -11,6 +11,7 @@ import sessions_advance as advance
 import sessions_files as files
 import sessions_notes_store as notes
 import sessions_outside as outside
+import sessions_outside_verbs as outside_verbs  # go and done read _claim, _writing there
 import sessions_pi as dispatch
 import sessions_pi_models as models
 import sessions_pi_runner as runner
@@ -53,7 +54,7 @@ def test_receipt_change_holds_namesake_without_charging_resume(paid_board, capsy
             assert core.write_atomic(selection, record)
 
     with monkeypatch.context() as patch:
-        patch.setattr(outside, '_claim', changed)
+        patch.setattr(outside_verbs, '_claim', changed)
         code, text = run_selected(env, capsys, third)
     assert code == sessions.STOP and spend.SELECTION_CHANGED in text
     assert _row_jobs(paid_board) == before
@@ -81,7 +82,7 @@ def test_namesake_dropped_between_preflight_and_claim(paid_board, capsys, monkey
         return claim(project)
 
     with monkeypatch.context() as patch:
-        patch.setattr(outside, '_claim', dropped)
+        patch.setattr(outside_verbs, '_claim', dropped)
         code, text = run_selected(env, capsys, third)
     assert code != 0 and f'j{third}' in text
     assert _row_jobs(paid_board) == (starts, status, [job for job in jobs if job[0] != third])

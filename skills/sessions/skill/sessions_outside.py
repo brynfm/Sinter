@@ -328,29 +328,35 @@ def added_text(name: str, harness: Harness) -> str:
 
 
 def run_verb(env: Mapping[str, str], now: datetime, args: argparse.Namespace, harness: Harness) -> int:
-    """One verb (args.verb: join, leave, status, inbox, go, done, send) for the caller the env names. An own-tree
-    harness's bound row: the extension's mark first (Pi spec D5), every verb."""
-    defer = harness.own_tree and (args.verb == 'join' or (args.verb == 'go' and harness.paid_spend is not None))
+    """One verb (args.verb: join, leave, status, inbox, go, done, send; Pi's read-only roles) for the caller the env
+    names. An own-tree harness's bound row: the extension's mark first (Pi spec D5), every verb."""
+    paid_go = args.verb == 'go' and harness.paid_spend is not None
+    defer = harness.own_tree and (args.verb in ('join', 'roles') or paid_go)
     caller = outside_caller(env, harness, claim=not defer)
     if harness.own_tree:
         require_extension(caller.mark, _state_of(caller), caller.row_id, now, database_bound=caller.name is not None)
     if args.verb == 'join':
-        return run_join(caller, args.role, now, harness, getattr(args, 'add', False), getattr(args, 'nonce', None))
+        return run_join(caller, args.role, now, harness, getattr(args, 'add', False), getattr(args, 'nonce', None),
+                        env=env)
     if args.verb == 'leave':
         return run_leave(caller, now, harness)
+    if args.verb == 'roles':
+        import sessions_pi_pick as pick  # call time: it sits above this part
+        return pick.run_roles(caller, env, args.previous)
+    import sessions_outside_verbs as verbs  # call time: it imports this module
     if args.verb == 'status':
-        return run_status(caller, now, args.doing, args.stuck, args.on, harness)
+        return verbs.run_status(caller, now, args.doing, args.stuck, args.on, harness)
     if args.verb == 'inbox':
-        return run_inbox(caller, now, args.peek, harness)
+        return verbs.run_inbox(caller, now, args.peek, harness)
     if args.verb == 'go':
-        return run_go(caller, now, args.entry, harness, env)
+        return verbs.run_go(caller, now, args.entry, harness, env)
     if args.verb == 'send':
-        return run_send(caller, env, now, args.to, args.text_file, harness)
-    return run_done(caller, now, args.job, args.note_file, harness)
+        return verbs.run_send(caller, env, now, args.to, args.text_file, harness)
+    return verbs.run_done(caller, now, args.job, args.note_file, harness)
 
 
 def run_join(caller: OutsideCaller, role: str, now: datetime, harness: Harness, add: bool = False,
-             nonce: str | None = None) -> int:
+             nonce: str | None = None, env: Mapping[str, str] | None = None) -> int:
     """Bind this session's row to <name_prefix><role> (a name on the externals list) and print the briefing. Same
     session, same name: the briefing again, nothing written. Another name held here, or this name bound to another
     session: refused (AG: no takeover; Pi: a successor's takeover, sessions_pi_session). `add`, `nonce`: Pi's
@@ -360,7 +366,8 @@ def run_join(caller: OutsideCaller, role: str, now: datetime, harness: Harness, 
         raise Refusal(BAD_ROLE.format(role=_one_line(role)))
     if harness.own_tree:
         import sessions_pi_session as trees  # call time: it sits above this part
-        return trees.join_own_tree(caller, name, now, harness, add, nonce)
+        _healed(caller, now, harness)  # review M7: a stale `bound` never outlives a join, refused or not
+        return trees.join_own_tree(caller, name, now, harness, add, nonce, env)
     stamp = _stamp(now)
     with _writing(caller.project) as conn:
         if name not in store.externals(conn):
@@ -378,6 +385,14 @@ def run_join(caller: OutsideCaller, role: str, now: datetime, harness: Harness, 
                                    'updatedAt': stamp}, stamp)
     _print_briefing(name, caller.project, harness)
     return 0
+
+
+def _healed(caller: OutsideCaller, now: datetime, harness: Harness) -> str | None:
+    """An own-tree caller's stale `bound` dropped (sessions_pi_session.drop_stale_bound): the name; else None."""
+    if not harness.own_tree:
+        return None
+    import sessions_pi_session as trees  # call time: it sits above this part
+    return trees.drop_stale_bound(caller, now)
 
 
 def _state_of(caller: OutsideCaller) -> Path:
@@ -405,7 +420,12 @@ def run_leave(caller: OutsideCaller, now: datetime, harness: Harness) -> int:
     """Give the name back: refused while the row owns open jobs (named); else the name cleared, the row kept for its
     jobs' history."""
     if caller.name is None:
-        raise Refusal(harness.texts.not_joined)
+        healed = _healed(caller, now, harness)  # review M7: a stale `bound` the upgrade could not drop
+        if healed is None:
+            raise Refusal(harness.texts.not_joined)
+        wake_file.drop_later(_state_of(caller), caller.row_id)
+        print(harness.texts.left.format(name=healed))
+        return 0
     stamp = _stamp(now)
     with _writing(caller.project) as conn:
         key = store.key_of(conn, caller.row_id)
@@ -418,397 +438,17 @@ def run_leave(caller: OutsideCaller, now: datetime, harness: Harness) -> int:
         with trees.bound_cleared(_state_of(caller), caller.row_id, caller.project) if harness.own_tree \
                 else contextlib.nullcontext():  # R5, T2b-M3, T4b-M1: `bound` cleared before the write, back if it fails
             store.write_session(conn, {**own, 'name': None, 'updatedAt': stamp}, stamp)
+            if harness.own_tree:  # j614 S2b: the seat follows the name
+                trees.release_seat(conn, caller.name[len(harness.name_prefix):], caller.row_id, stamp)
     if harness.own_tree:  # Pi spec D1 [m13]: its wake goes with the name, after the commit
         wake_file.drop_later(_state_of(caller), caller.row_id)
     print(harness.texts.left.format(name=caller.name))
     return 0
 
 
-# -- the working verbs: each needs the name join gave; facts from the project database only (D9) ---------------------
-
-JOB_HANDLE = re.compile(r'j?([1-9][0-9]{0,8})')
-
-
-@dataclasses.dataclass(frozen=True)
-class _Pacing:
-    """What go's rules read once per command for this row, besides each job's own facts."""
-    project: Path
-    coordinator: Coordinator | None
-    file: SessionFile | None
-    grant: Grant | None
-    share_spent: int | None
-    park: Park | None
-
-    @property
-    def starts(self) -> tuple[Start, ...]:
-        return tuple(self.file.starts) if self.file is not None else ()
-
-
-def _pacing(caller: OutsideCaller, now: datetime) -> _Pacing:
-    coordinator = project_coordinator(caller.project)
-    file = load_session_files(caller.project).get(caller.row_id)
-    grant = grant_for(coordinator, caller.row_id, None) if coordinator is not None else None  # no record: by id only
-    return _Pacing(caller.project, coordinator, file, grant,
-                   past_share(caller.project, now) if grant is not None else None,
-                   park_of(coordinator, caller.row_id, file, now))
-
-
-def _facts(conn: Connection, pacing: _Pacing, number: int, key: int | None) -> sessions_go.GoFacts:
-    """go_facts with record facts at their defaults: no waiting sender, the coordinator taken as running."""
-    def name_of(conversation: str) -> str:
-        owner = store.key_of(conn, conversation)
-        return owner_name(conn, pacing.project, owner) if owner is not None else conversation[:8]
-
-    pi = pacing.file is not None and outside_rows.harness_of(pacing.file.session_id) == outside_rows.PI
-    return sessions_go.go_facts(conn, pacing.coordinator, pacing.starts, pacing.grant, number, key,
-                                pacing.share_spent, pacing.park, name_of, pi=pi)
-
-
-def owner_name(conn: Connection, project: Path, owner_id: int) -> str:
-    """A sessions row's name as the outside session may see it (R32, _shown_outside): its id's first 8 characters
-    when blank or holding a private name. The database only: no directory."""
-    with store.classified(conn.path):
-        found = conn.execute('SELECT name, conversation_id FROM sessions WHERE id = ?', (owner_id,)).fetchone()
-    if found is None:
-        return f'#{owner_id}'
-    return _shown_outside(project, _one_line(found['name'] or ''), found['conversation_id'])
-
-
-def _joined(caller: OutsideCaller, harness: Harness) -> str:
-    if caller.name is None:
-        raise Refusal(harness.texts.not_joined)
-    return caller.name
-
-
-def _prefix(harness: Harness) -> str:
-    return command_prefix(harness.prefix_file) or BARE_PREFIX
-
-
-def _job_number(given: str, harness: Harness) -> int:
-    found = JOB_HANDLE.fullmatch(given.strip())
-    if found is None:
-        raise Refusal(harness.texts.bad_job.format(given=_one_line(given) or 'Nothing'))
-    return int(found.group(1))
-
-
-def _own_job(conn: Connection, key: int | None, number: int, name: str, harness: Harness) -> sqlite3.Row:
-    """Job `number`, open and this row's; else not_yours."""
-    found = store.job(conn, number) if key is not None else None
-    if found is None or found['closed_at'] is not None or found['owner'] != key:
-        raise Refusal(harness.texts.not_yours.format(id=number, name=name))
-    return found
-
-
-def run_status(caller: OutsideCaller, now: datetime, doing: str | None, stuck: str | None, on: str | None,
-               harness: Harness) -> int:
-    """`status`: this session's status line, each text cleaned to one line of at most LINE_MAX. --doing alone clears
-    the stuck line; --stuck alone keeps doing; --on (only with --stuck; default user): user, blocked, or one session
-    the database names."""
-    _joined(caller, harness)
-    if doing is None and stuck is None:
-        raise Refusal(STATUS_NEEDS)
-    if on is not None and stuck is None:
-        raise Refusal(harness.texts.on_needs_stuck)
-    doing_line = _status_line('--doing', doing) if doing is not None else None
-    stuck_line = _status_line('--stuck', stuck) if stuck is not None else None
-    stamp = _stamp(now)
-    with _writing(caller.project) as conn:
-        # Read whole in this write transaction: the own payload goes back whole with only its status changed, so
-        # nothing another writer set is lost; _stuck_on reads the other rows
-        payloads = store.read_sessions(conn)
-        own = _own_payload(payloads, caller.row_id) or _payload(None, caller.row_id)
-        status = own.get('status') or {'doing': '', 'next': [], 'stuck': '', 'at': ''}
-        if stuck_line is None:
-            status = _unstuck(status)
-        else:
-            status = {**{key: value for key, value in status.items() if key != 'stuckJob'}, 'stuck': stuck_line,
-                      'stuckOn': _stuck_on(payloads, caller.row_id, on, harness)}
-        if doing_line is not None:
-            status = {**status, 'doing': doing_line}
-        store.write_session(conn, {**own, 'status': {**status, 'at': stamp}, 'updatedAt': stamp}, stamp)
-    print(STATUS_SAVED)
-    return 0
-
-
-def _status_line(label: str, text: str) -> str:
-    line = _one_line(text)[:LINE_MAX].rstrip()
-    if not line:
-        raise Refusal(BLANK_LINE.format(label=label))
-    return line
-
-
-def _stuck_on(payloads: list[dict], own: str, on: str | None, harness: Harness) -> str:
-    """--on as the status keeps it: user or blocked, else the one other row of that name's conversation id."""
-    word = (on or 'user').strip()
-    if word.casefold() in STUCK_ON_WORDS:
-        return word.casefold()
-    found = [payload['sessionId'] for payload in payloads if payload['sessionId'] != own
-             and isinstance(payload.get('name'), str) and payload['name'].casefold() == word.casefold()]
-    if len(found) != 1:
-        raise Refusal(harness.texts.unknown_on.format(on=_one_line(word) or 'Nothing'))
-    return found[0]
-
-
-def run_inbox(caller: OutsideCaller, now: datetime, peek: bool, harness: Harness) -> int:
-    """`inbox`: replies sent to this session's name (read once; --peek leaves them unread), then its open jobs, each
-    with go's answer on it (cleared: its go line) and its title and text framed under its sender (else the
-    coordinator)."""
-    name = _joined(caller, harness)
-    prefix, pacing = _prefix(harness), _pacing(caller, now)
-    lines: list[str] = []
-    with (_reading(caller.project) if peek else _writing(caller.project)) as conn:
-        if conn is None:
-            raise Refusal(harness.texts.not_joined)
-        messages = store.unread_outbox(conn, name)
-        lines += [frame_outbox(message['from_name'], message['text']) for message in messages]
-        key = store.key_of(conn, caller.row_id)
-        boss = store.key_of(conn, pacing.coordinator.holder) if pacing.coordinator is not None else None
-        for job in store.open_jobs(conn, key) if key is not None else []:
-            line = job['title'] or f"j{job['id']}"
-            decision = sessions_go.go_decision(_facts(conn, pacing, job['id'], key), line, now)
-            sender = job['origin_from'] if job['origin_from'] is not None else boss
-            lines += [f"j{job['id']}: {_job_state(decision, job['id'], prefix, harness)}",
-                      frame_outbox(owner_name(conn, pacing.project, sender) if sender is not None
-                                   else 'the coordinator', line + (f"\n{job['text']}" if job['text'] else ''))]
-        if not peek:  # last: a refusal above marks nothing read
-            store.mark_read(conn, [message['id'] for message in messages], _stamp(now))
-    print('\n'.join(lines) if lines else NO_NEWS.format(name=name))
-    return 0
-
-
-def _job_state(decision: sessions_go.GoDecision, number: int, prefix: str, harness: Harness) -> str:
-    if decision.kind == 'started':
-        return 'started today: carry on'
-    if decision.code == 0:
-        return f'cleared: {prefix} {harness.verb} go --entry j{number}'
-    return harness.texts.not_now.format(prefix=prefix, id=number) if decision.kind in ('dropped', 'held') else WAITS
-
-
-def run_go(caller: OutsideCaller, now: datetime, entry: str, harness: Harness,
-           env: Mapping[str, str] | None = None) -> int:
-    """A Go makes the job current. Pi records its id alongside the title. A STOP spends no grant."""
-    name, number, prefix = _joined(caller, harness), _job_number(entry, harness), _prefix(harness)
-    stop, recheck = None, None
-    if harness.paid_spend is not None:
-        # A Pi billing check may wait on a subprocess. Validate first, then claim and recheck after it.
-        with _reading(caller.project) as conn:
-            if conn is None:
-                raise Refusal(harness.texts.not_joined)
-            _own_job(conn, store.key_of(conn, caller.row_id), number, name, harness)
-        stop, recheck = harness.paid_spend(caller, now, env)
-        _claim(caller.project)
-    pacing = _pacing(caller, now)
-    with _reading(caller.project) as conn:
-        if conn is None or (harness.paid_spend is not None and (pacing.file is None or pacing.file.name != name)):
-            raise Refusal(harness.texts.not_joined)
-        key = store.key_of(conn, caller.row_id)
-        line = _own_job(conn, key, number, name, harness)['title'] or f'j{number}'
-        facts = dataclasses.replace(_facts(conn, pacing, number, key), paid_spend=stop)
-    decision = sessions_go.go_decision(facts, line, now)
-    if decision.code != 0:
-        print(_stop_text(decision, facts, prefix, harness, now))
-        return decision.code
-    stamp = _stamp(now)
-    day = facts.coordinator.day if facts.coordinator is not None else None
-    picked: list[str] = []  # pickup (ledger M-T9-4): as a Claude row's go, a job made current lists its folds
-    with contextlib.ExitStack() as locks, _writing(caller.project) as conn:
-        own = _own_payload(store.read_sessions(conn), caller.row_id) or _payload(None, caller.row_id)
-        status = own.get('status') or {'doing': '', 'next': [], 'stuck': '', 'at': ''}
-        if recheck is not None and decision.kind != 'started' and (reason := recheck(locks)):
-            print(reason)
-            return sessions_go.STOP
-        if decision.kind == 'cleared' and facts.grant is not None and day is not None:
-            start = {'day': day.id, 'task': line, 'at': stamp, 'by': 'grant', 'grant': facts.grant.granted,
-                     **({'piJob': number} if harness.key == outside_rows.PI else {})}
-            starts = sessions_go.retained_starts(own.get('starts') or [], start)
-            store.write_session(conn, {**own, 'starts': starts, 'status': {**_unstuck(status), 'doing': line,
-                                                                          'at': stamp}, 'updatedAt': stamp}, stamp)
-        elif status.get('stuck'):  # resumed: no longer stuck
-            store.write_session(conn, {**own, 'status': {**_unstuck(status), 'at': stamp}, 'updatedAt': stamp}, stamp)
-        found = store.job(conn, number)
-        if found is not None and found['closed_at'] is None and found['owner'] == key:
-            store.make_current(conn, number, stamp)
-            picked = sessions_fold.pickup(conn, number)
-    print(_go_text(decision, _one_line(line), prefix, harness))
-    for each in picked:
-        print(each)
-    if harness.own_tree:
-        import sessions_pi_tree as pi_tree  # call time: it sits above this part
-        role = name[len(harness.name_prefix):]
-        tree = pi_tree.tree_of(caller.project, role)
-        rebase = pi_tree.rebase_line(caller.project, role, tree) if tree is not None else None
-        if rebase is not None:
-            print(rebase)
-    return 0
-
-
-def _go_text(decision: sessions_go.GoDecision, line: str, prefix: str, harness: Harness) -> str:
-    if decision.kind == 'cleared':
-        template = prefix.replace('{', '{{').replace('}', '}}')  # cleared_text formats its next line
-        return 'Go: ' + sessions_go.cleared_text(decision, f'{template} {harness.verb} go --entry j{{}}')
-    if decision.kind == 'started':
-        return f'Go (already started: {line}).'
-    return sessions_go.PLAIN.get(decision.kind, 'Go.')
-
-
-def _stop_text(decision: sessions_go.GoDecision, facts: sessions_go.GoFacts, prefix: str, harness: Harness,
-               now: datetime) -> str:
-    """A STOP in this harness's words: its own command lines, no Claude verb."""
-    kind, number, later, verb = decision.kind, facts.number, harness.texts.later, harness.verb
-    day = facts.coordinator.day if facts.coordinator is not None else None
-    if kind == 'dropped':
-        return (f'STOP: j{number} is in p{facts.project}, dropped. Ask the user what becomes of it ({prefix} {verb} '
-                'status --stuck T --on user); start nothing on it.')
-    if kind == 'held':
-        targets = ', '.join('unavailable job' if after is None else f'j{after} ({_one_line(owner)}, {stage})'
-                            for after, owner, stage in facts.holds)
-        return f'STOP: j{number} comes after {targets}, still open. Start another job; only the user can say otherwise.'
-    if kind == 'parked' and facts.park is not None:
-        park = facts.park
-        return (f'Not cleared: parked since {when_text(_stamp(park.since), now)} ({_one_line(park.reason)}), by {park.by}. '
-                f'{later}')
-    if kind == 'paused' and day is not None:
-        return f'{_pause_text(day, now)}: start nothing new. {later}'
-    if kind == 'share_spent':
-        return SHARE_SPENT.format(share=facts.share_spent)
-    if kind == 'paid_spend' and facts.paid_spend is not None:
-        return facts.paid_spend
-    if kind == 'other_job' and decision.named:
-        handles = ', '.join(f'j{job}' for job in decision.named)
-        return (f'Not cleared: your grant is for {handles}, not j{number}: {prefix} {verb} go --entry '
-                f'j{decision.named[0]}.')
-    if kind == 'used_up_current' and facts.current is not None:
-        started, title = facts.current
-        return (f'Batch used up. j{started} ({_one_line(title)}), your current job, started today and is still open: '
-                f'carry on with it ({prefix} {verb} go --entry j{started} spends nothing). Else {later[0].lower()}'
-                f'{later[1:]}')
-    if kind == 'used_up':
-        return f'Batch used up: the coordinator sees it on the board. {later}'
-    if kind == 'day_not_open':
-        return f'Not cleared: no day is open. {later}'
-    return harness.texts.not_cleared  # no_grant (coordinator_gone is a record-only rule: never here)
-
-
-def run_done(caller: OutsideCaller, now: datetime, job: str, note_file: str | None, harness: Harness) -> int:
-    """`done j<id> [--note-file F]`: close this session's own job once started (a start under its title or handle).
-    The note, checked before any write (cleaned, not blank, at most TEXT_MAX, no private name, the outside caps),
-    goes to the job's sender (else the coordinator) as outside work, uncleared. Clearance left: the next cleared
-    job's go line."""
-    name = _joined(caller, harness)
-    number, prefix, pacing = _job_number(job, harness), _prefix(harness), _pacing(caller, now)
-    note = _note_text(caller.project, note_file) if note_file is not None else None
-    stamp = _stamp(now)
-    role, tip, target = name[len(harness.name_prefix):], None, None
-    if harness.own_tree:  # git is read before the transaction (spec D7)
-        import sessions_pi_tree as pi_tree  # call time: it sits above this part
-        tip = pi_tree.branch_tip(caller.project, role)
-        target = pi_tree.target_of(caller.project) if tip is None else None
-    with _writing(caller.project) as conn:
-        key = store.key_of(conn, caller.row_id)
-        found = _own_job(conn, key, number, name, harness)
-        title = (found['title'] or '').strip()
-        if not found['current'] and found['set_aside'] is None and not sessions_go.outside_started(
-                conn, found['owner'], pacing.starts, number, title, harness.key == outside_rows.PI):
-            raise Refusal(harness.texts.not_started.format(id=number, prefix=prefix))  # go sets a job current or aside
-        lines = [CLOSED.format(id=number, title=_one_line(title) or f'j{number}')]
-        if note is not None:
-            owner = _note_owner(conn, pacing.coordinator, name, found['origin_from'])
-            shown = owner_name(conn, caller.project, owner)
-            note_title = sender_verbs.judge_named(store.conversation_of(conn, owner), now, note)  # j325 N3, I3
-            filed = store.file_external(conn, owner, name, note_title, note, stamp)
-            lines.append(NOTE_FILED.format(id=filed, owner=shown))
-        _clear_doing(conn, caller.row_id, title or f'j{number}', stamp)  # B3b-N2: go's doing line, a handle when blank
-        if harness.own_tree:
-            lines.append(_tip_line(conn, number, role, tip, target, stamp))
-        store.close_job(conn, number, 'done', stamp, 'session')
-        lines += sessions_fold.unfold_said(conn, number, 'outside done', stamp, key)  # spec S: no job done
-        ended = sessions_handover.end_waits_on(conn, caller.row_id, name, number, stamp)
-        if ended:
-            names = ', '.join(owner_name(conn, caller.project, waiter) for waiter in ended)
-            lines.append(sessions_handover.WAITS_ENDED.format(names=names))
-        following = _next_cleared(conn, pacing, key, now) if key is not None else None
-    if following is not None:
-        lines.append(harness.texts.next_cleared.format(left=following[0], prefix=prefix, id=following[1]))
-    print('\n'.join(lines))
-    return 0
-
-
-def _tip_line(conn: Connection, number: int, role: str, tip: str | None, target: str | None, stamp: str) -> str:
-    """Pi done: the branch tip (the sha the coordinator lands) as the job's `committed` fact unless it is already the
-    job's last one; nothing beyond the target -> say so (spec D7 G9)."""
-    import sessions_pi_tree as pi_tree  # call time: it sits above this part
-    if tip is None:
-        return pi_tree.TIP_NONE.format(role=role, target=target or 'the target branch')
-    last = store.job_facts(conn, [number]).get(number, {}).get('committed', {}).get('last')
-    if tip == last:
-        return pi_tree.TIP_KNOWN.format(role=role, short=tip[:12], id=number)
-    store.add_job_fact(conn, number, 'committed', tip, stamp)
-    return pi_tree.TIP_RECORDED.format(role=role, short=tip[:12], id=number)
-
-
-def _clear_doing(conn: Connection, row: str, title: str, stamp: str) -> None:
-    """The doing line cleared when it names the job closing (before the close; the payload read back whole)."""
-    own = _own_payload(store.read_sessions(conn), row)
-    status = own.get('status') if own is not None else None
-    if own is None or not status or not title or (status.get('doing') or '').strip().casefold() != title.casefold():
-        return
-    store.write_session(conn, {**own, 'status': {**status, 'doing': '', 'at': stamp}, 'updatedAt': stamp}, stamp)
-
-
-def _note_text(project: Path, note_file: str) -> str:
-    note = sanitize(_input_text(note_file, 'note'))
-    sender_verbs.store_ready()  # j325 Q7: the store view before done's write transaction
-    if not note.strip():
-        raise Refusal(BLANK)
-    if len(note) > TEXT_MAX:
-        raise Refusal(TOO_LONG.format(length=len(note), most=TEXT_MAX))
-    if _holds_private(project, note):
-        raise Refusal(PRIVATE)
-    return note
-
-
-def _note_owner(conn: Connection, coordinator: Coordinator | None, name: str, sender: int | None) -> int:
-    """Who the note is filed for: the job's sender, else the coordinator; refused (before any write) past send's
-    caps, or once the name is off the outside list."""
-    if name not in store.externals(conn):
-        raise Refusal(UNREGISTERED.format(name=name))
-    if store.open_external_count(conn, name) >= OPEN_PER_NAME:
-        raise Refusal(NAME_FULL.format(name=name, most=OPEN_PER_NAME))
-    if store.open_external_count(conn, None) >= OPEN_PER_DB:
-        raise Refusal(PROJECT_FULL.format(most=OPEN_PER_DB))
-    if sender is not None:
-        return sender
-    if coordinator is None:
-        raise Refusal(NO_COORDINATOR)
-    return store.party(conn, coordinator.holder, None)
-
-
-def _next_cleared(conn: Connection, pacing: _Pacing, key: int, now: datetime) -> tuple[int, int] | None:
-    """After a done: the clearance left and the first job go would clear now, this row's and open, in the grant's
-    order (else the row's open jobs'); None when none."""
-    named = sessions_go._granted_jobs(pacing.grant) if pacing.grant is not None else []
-    jobs = [store.job(conn, number) for number in named] if named else list(store.open_jobs(conn, key))
-    for found in jobs:
-        if found is None or found['closed_at'] is not None or found['owner'] != key:
-            continue
-        decision = sessions_go.go_decision(_facts(conn, pacing, found['id'], key), found['title'] or f"j{found['id']}",
-                                           now)
-        if decision.kind == 'cleared':
-            return decision.left, found['id']
-    return None
-
-
-def run_send(caller: OutsideCaller, env: Mapping[str, str], now: datetime, to: str, text_file: str, harness: Harness,
-             state_of: Callable[[int, int | None], State] = process_state) -> int:
-    """`send --to <target> --text-file F` (Pi spec D3 [I7]): j58's send under this row's name (file_sent): a job for a
-    running or parked Claude session or a bound outside row, uncleared until the coordinator clears it, under the
-    caps; the coordinator refused. Claude's records read from the env's config folder, the project the caller's."""
-    name = _joined(caller, harness)
-    outside_env = {key: value for key, value in env.items() if key != 'CLAUDE_PID'}  # no record of its own
-    found = sessions_directory.find_caller(config_root(outside_env), outside_env)
-    claude = dataclasses.replace(found, folder=caller.project, root=caller.project)
-    coordinator = project_coordinator(caller.project)
-    if coordinator is None:
-        raise Refusal(NO_COORDINATOR)
-    return file_sent(config_root(outside_env), outside_env, now, claude, coordinator, name, to, None, text_file,
-                     state_of)
+def __getattr__(name: str):
+    """The working verbs moved to sessions_outside_verbs (file size): `outside.run_status` and the rest still resolve."""
+    import sessions_outside_verbs as verbs  # call time: it imports this module
+    if name in verbs.MOVED:
+        return getattr(verbs, name)
+    raise AttributeError(f'module {__name__!r} has no attribute {name!r}')

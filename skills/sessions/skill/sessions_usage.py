@@ -25,6 +25,7 @@ from sessions_coordination import (
     AccountDay, Budget, _budget, _budget_data, Day, _day_data, holder_record, project_coordinator, _same_window,
     _save_coordinator, _spent_text, _window_ended)
 from sessions_directory import _session_caller
+from sessions_other_usage import account_lines, apply_tool_body, tool_body  # j707: Codex, Antigravity; indication only
 from sessions_day import _coordinating, _day_text, _local_date, _new_day, _owner, _week_days, WEEK_USED, weighted_used
 
 PI_CAP_REFUSED = ('refused: the side bar no longer applies a cap; reload the window (Set cap types the command for you) '
@@ -312,6 +313,8 @@ def _apply_request(body: dict, moment: datetime, now: datetime, day: Day | None,
         return False, 'refused: its time is in the future', day, ledger
     if 'account' in body:
         return (*_apply_account_request(body, now, accounts), day, ledger)
+    if 'tool' in body:  # j707: tools.json, never the accounts registry
+        return (*apply_tool_body(body, env), day, ledger)
     if 'kind' in body:
         return (*_apply_kind_request(body), day, ledger)
     if 'atOnce' in body and not _whole(body['atOnce'], 1, AT_ONCE_MAX):
@@ -384,7 +387,7 @@ def run_requests(root: Path, env: Mapping[str, str], now: datetime,
                 continue
             replies.append({'id': path.stem, 'ok': ok, 'said': said})
             answered.append(path)
-            changed = changed or (ok and not {'account', 'kind'} & body.keys())  # those leave the record alone
+            changed = changed or (ok and not {'account', 'kind', 'tool'} & body.keys())  # those leave the record alone
         if changed:
             data = dict(coordinator.data)
             if ledger != _budget(coordinator.data.get('budget')):
@@ -422,12 +425,27 @@ def _account_named(accounts: Iterable[Account], which: str) -> Account:
     return found[0]
 
 
+def _write_request(root: Path, env: Mapping[str, str], now: datetime, field: str, body: dict,
+                   state_of: Callable[[int, int | None], State]) -> str:
+    """One request file for the coordinator mod; when it applies, as said to the user."""
+    caller = _session_caller(root, env, writes=False)
+    moment = int(now.timestamp() * 1000)
+    folder = caller.root / FILES_DIR / 'dashboard' / 'requests'
+    write_atomic(folder / f'{moment}-{secrets.token_hex(2)}.json', json.dumps({'at': moment, field: body}))
+    coordinator = project_coordinator(caller.root)
+    running = coordinator is not None and holder_record(coordinator, caller.records, state_of) is not None
+    minutes = int(REQUEST_MAX_AGE.total_seconds() // 60)
+    return ('the coordinator mod applies it within a minute' if running else 'no coordinator runs in this project '
+            f'now: one that starts within {minutes} minutes applies it, else it lapses')
+
+
 def run_account(root: Path, env: Mapping[str, str], now: datetime, words: list[str], plan: str | None = None,
-                size: float | None = None, name: str | None = None, into: str | None = None,
+                size: float | None = None, name: str | None = None, into: str | None = None, off: bool = False,
                 state_of: Callable[[int, int | None], State] = process_state) -> int:
-    """`account` (D3): no words or `list` prints the accounts the registry holds; `track|set|moved|not-now|never|
-    reset|retire <which>` writes an account request into the project's requests folder, which the coordinator mod
-    applies (`requests`): the registry is the mod's to write, never the model's Bash (CIDE #6). With no coordinator
+    """`account` (D3): no words or `list` prints the accounts the registry holds, then Codex and Antigravity (j707);
+    `track|set|moved|not-now|never|reset|retire <which>` writes an account request into the project's requests
+    folder, which the coordinator mod applies (`requests`): the registry is the mod's to write, never the model's Bash
+    (CIDE #6); `tool <tool> --plan P [--name N]` or `--off` the same for a tool's hand entry. With no coordinator
     running it says the request waits, and lapses after REQUEST_MAX_AGE."""
     registry = load_accounts(accounts_path(env))
     if not words or words == ['list']:
@@ -436,10 +454,21 @@ def run_account(root: Path, env: Mapping[str, str], now: datetime, words: list[s
             print(_account_line(account, using))
         if not registry.accounts:
             print('No account known yet: each session that reports its usage adds the account it is on.')
+        for line in account_lines(env, now):
+            print(line)
         return 0
     word = words[0]
+    if word == 'tool':
+        if size is not None or into is not None:
+            raise Refusal('account tool takes --plan, --name or --off.')
+        body = tool_body(words, plan, name, off)
+        when = _write_request(root, env, now, 'tool', body, state_of)
+        print(f'Requested: tool {body["tool"]}' + (' off' if body['off'] else f' plan {body["plan"]}') + f'; {when}.')
+        return 0
+    if off:
+        raise Refusal('--off goes with account tool.')
     if word not in ACCOUNT_WORDS:
-        raise Refusal(f'account: {word} is not one of list, {", ".join(ACCOUNT_WORDS)}.')
+        raise Refusal(f'account: {word} is not one of list, tool, {", ".join(ACCOUNT_WORDS)}.')
     if len(words) != 2:
         raise Refusal(f'account {word} needs which account: its key, name or anchor number (`sessions.py account`).')
     account = _account_named(registry.accounts, words[1])
@@ -451,14 +480,6 @@ def run_account(root: Path, env: Mapping[str, str], now: datetime, words: list[s
     _, refusal = _checked(body)
     if refusal:
         raise Refusal(refusal)
-    caller = _session_caller(root, env, writes=False)
-    moment = int(now.timestamp() * 1000)
-    folder = caller.root / FILES_DIR / 'dashboard' / 'requests'
-    write_atomic(folder / f'{moment}-{secrets.token_hex(2)}.json', json.dumps({'at': moment, 'account': body}))
-    coordinator = project_coordinator(caller.root)
-    running = coordinator is not None and holder_record(coordinator, caller.records, state_of) is not None
-    minutes = int(REQUEST_MAX_AGE.total_seconds() // 60)
-    when = ('the coordinator mod applies it within a minute' if running else 'no coordinator runs in this project '
-            f'now: one that starts within {minutes} minutes applies it, else it lapses')
+    when = _write_request(root, env, now, 'account', body, state_of)
     print(f'Requested: {word} {account_key(account.anchor)} ({account_label(account)}); {when}.')
     return 0

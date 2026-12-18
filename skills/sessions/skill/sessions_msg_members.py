@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import secrets
 from collections.abc import Mapping
@@ -13,7 +14,9 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import outside_hook_core as core
 import role_identity as identity
+import sessions_pi_caller as pi_caller
 import sessions_msg_store as msg_store
 import sessions_msg_trust as msg_trust
 import sessions_user_view as user_view  # process_walk read through the module: tests set the walk there
@@ -23,7 +26,7 @@ from sessions_base import _one_line, DATABASE, Refusal, STAMP_FORMAT, _stamp
 from sessions_directory import find_caller
 from sessions_external import _holds_private, _shown_outside
 from sessions_files import _reading, _writing
-from sessions_store import classified, Connection, sanitize
+from sessions_store import classified, Connection, key_of, sanitize
 
 ADMIT_CODE_MINUTES = 10  # a code's life; also the window wrong codes are counted in
 ADMIT_TRIES_MAX = 3  # wrong codes one admitting caller may type within ADMIT_CODE_MINUTES
@@ -184,6 +187,8 @@ def speaker(env: Mapping[str, str], project: Path, conn: Connection, walk: list[
         with classified(conn.path):
             found = conn.execute('SELECT name FROM sessions WHERE id = ?', (row,)).fetchone()
         return Speaker(str(row), 'claude', str(found[0]) if found is not None and found[0] else str(row), row)
+    if msg_store.membership(caller.harness) == msg_store.EXTENSION_JOIN and caller.how != 'worker':
+        return _pi_speaker(env, project, conn, now or datetime.now(timezone.utc))
     thread_hash, proof = _thread_hash(env, walk, caller)
     chat = msg_store.chat_member_by_thread(conn, thread_hash)
     if chat is None:
@@ -192,6 +197,26 @@ def speaker(env: Mapping[str, str], project: Path, conn: Connection, walk: list[
         expired = now is not None and _expired(chat, _stamp(now))
         raise Refusal((WAIT_EXPIRED if expired else WAITING).format(time=_clean(chat.code_expires)))
     return Speaker(chat.member_id, chat.harness, _clean(chat.label), None, proof)
+
+
+def _pi_speaker(env: Mapping[str, str], project: Path, conn: Connection, now: datetime) -> Speaker:
+    """S2.2 (j614 S2b T6): a Pi caller -> its role member (member id = its Pi row id), through the Pi caller rules: a
+    session id, the project Pi started in = this store's (else PI_OTHER_PROJECT), the extension's mark (spec D5). Not
+    a member of a role here (never joined, or left): NOT_MEMBER."""
+    session = pi_caller.session_value(env)
+    if not session:
+        raise Refusal(pi_caller.PI_NO_SESSION_ID)
+    started = pi_caller.started_project(env)
+    if os.path.normcase(started) != os.path.normcase(os.path.realpath(project)):
+        raise Refusal(pi_caller.PI_OTHER_PROJECT.format(project=started.as_posix(), here=project.as_posix()))
+    row = core.row_id(session, core.PI_PREFIX)
+    pi_caller.require_extension(pi_caller.pi_mark(env), core.pi_state_dir(env), row, now, database_bound=True)
+    with classified(conn.path):
+        found = conn.execute('SELECT label FROM role_members WHERE member_id = ? AND left_at IS NULL '
+                             'ORDER BY joined_at LIMIT 1', (row,)).fetchone()
+    if found is None:
+        raise Refusal(NOT_MEMBER)
+    return Speaker(row, 'pi', _clean(found[0]), key_of(conn, row), 'extension')
 
 
 def _expired(chat: msg_store.ChatMember, stamp: str) -> bool:

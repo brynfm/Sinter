@@ -72,7 +72,8 @@ function member(v         )         {
   check(among(CHAT_MODES, chat.mode) && (how === null || among(HOWS, how)))
   const harness = code(chat.harness)
   return { member: v.member, harness: code(v.harness), label: label(v.label, v.member), joinedAt: time(v.joinedAt),
-    leftAt: optional(v.leftAt, time), chat: { harness, label: label(chat.label, harness), mode: chat.mode }, continue: how }
+    leftAt: optional(v.leftAt, time), chat: { harness, label: label(chat.label, harness), mode: chat.mode },
+    tag: optional(v.tag, code), continue: how }
 }
 
 function role(v         )           {

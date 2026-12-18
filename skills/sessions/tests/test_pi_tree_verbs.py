@@ -14,6 +14,7 @@ import sessions
 import sessions_land_branch as land_branch
 import sessions_land_state as land_state
 import sessions_outside
+import sessions_outside_verbs  # go and done read _claim, _writing there
 import sessions_pi_session
 import sessions_pi_tree as pi_tree
 from helpers import NOW, SID_C, START, coordinated, coordinator_file, crew, project, store, use_home
@@ -268,7 +269,7 @@ def test_done_reads_the_target_before_its_write_transaction(board, tmp_path, cap
 
     seen = []
     real_target = pi_tree.target_of
-    monkeypatch.setattr(sessions_outside, '_writing', tracked)
+    monkeypatch.setattr(sessions_outside_verbs, '_writing', tracked)
     monkeypatch.setattr(pi_tree, 'target_of', lambda project: seen.append(bool(inside)) or real_target(project))
     started(tmp_path, capsys)
     code, out = done(tmp_path, capsys)

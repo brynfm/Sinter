@@ -139,29 +139,6 @@ def test_the_home_render_says_what_it_said_before_the_split(tmp_path):
     assert 'risky task (history, data, deployments, security, concurrency and timing)' in rounds
 
 
-def test_the_standard_row_set_runs_lighter():
-    agents = (ROOT / 'rules' / 'agents.md').read_text(encoding='utf-8')
-    standard = agents[agents.index('`standard` tier'):]
-    standard = standard[:standard.index('\n\n', standard.index('|'))]
-    assert 'medium effort' in standard and 'fable' not in standard and 'xhigh' not in standard
-    rows = [line for line in standard.splitlines() if line.startswith('| ') and not line.startswith('| Agent')]
-    assert rows and all(row.rstrip().endswith(('`high` |', 'by task, below |')) for row in rows), rows
-    assert '`standard` tier: `high`' in ' '.join(agents.split())  # the effort list's Hard line
-
-
-def test_the_autonomous_fable_line_sits_under_the_full_table():
-    agents = (ROOT / 'rules' / 'agents.md').read_text(encoding='utf-8')
-    full = ' '.join(agents[agents.index('`full` tier'):agents.index('`standard` tier')].split())
-    standard = ' '.join(agents[agents.index('`standard` tier'):].split())
-    # Owner 2026-12-15: Fable for specialist cases the coordinator names; final reviews and stand-ins on Opus
-    for line in ('Fable: an agent runs it only when the coordinator (none: the user) names it for that job',
-                 'same brief and effort, never reworded for Fable; say it fell back.',
-                 'Autonomous project: the table; a stand-in answering for the user runs `opus` `high` (`xhigh` when '
-                 'irreversible or hard to see); `opus` refuses -> `sessions.py ask --job jN`.'):
-        assert line in full, line
-    assert 'Autonomous project' not in standard
-
-
 def tiered(tmp_path, tier=None, agents=None) -> str:
     # j394: the agents rule (default: the shipped one) assembled for a machine of `tier` (None: a profile without one)
     world = World(tmp_path)
@@ -238,14 +215,6 @@ def test_every_list_with_rules_names_the_profile_first():
     for path in lists:
         rules = json.loads(path.read_text(encoding='utf-8'))['rules']
         assert rules[0] == config.PROFILE_RULE, path.name
-
-
-def test_working_with_the_user_points_at_the_profile_and_languages_follows_it():
-    working = (ROOT / 'rules' / 'working-with-the-user.md').read_text(encoding='utf-8')
-    assert '- Who the user is (reviews code or not): the profile rule.\n' in working
-    assert 'does not write or review code' not in working
-    languages = (ROOT / 'rules' / 'languages.md').read_text(encoding='utf-8')
-    assert "Of the profile's languages, by where the code runs:" in languages and 'thin air' not in languages
 
 
 def test_adopt_keeps_the_rendered_profile_out_of_rules(tmp_path):

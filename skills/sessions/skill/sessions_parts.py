@@ -118,6 +118,8 @@ import sessions_pi_billing
 import sessions_privacy
 import sessions_trust_cli
 import sessions_worktrees_pi  # noqa: F401  (a part: its tuple below)
+import sessions_catch_up_git
+import sessions_catch_up
 
 # Lowest first: a part imports (top level) only from those before it; the first part holding a name answers it.
 PARTS = (outside_hook_process, sessions_base, sessions_transcript, sessions_process_arguments, sessions_process_chain,
@@ -140,4 +142,4 @@ PARTS = (outside_hook_process, sessions_base, sessions_transcript, sessions_proc
          sessions_pi_models, sessions_pi_job, sessions_pi_runner, sessions_pi_clone, sessions_room,
          sessions_outside_takeover, sessions_pi_session, sessions_pi_land, sessions_land_branch, sessions_push_main,
          sessions_pi_tree, sessions_pi_board, sessions_pi, sessions_worktrees_pi, sessions_pi_server_stop,
-         sessions_pi_lease, sessions_pi_billing)
+         sessions_pi_lease, sessions_pi_billing, sessions_catch_up_git, sessions_catch_up)

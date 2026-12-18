@@ -167,10 +167,10 @@ A files-only list (`cloud`) writes `CLAUDE.md`, skills, agents and `sinter/insta
 | List | Sinter skills | Third-party packs | Rules | Settings on top of `settings/shared.json` |
 |---|---|---|---|---|
 | `cloud` | 18 | mattpocock, superpowers, frontend-design, cloudflare, humanizer | 13 | none (files only) |
-| `linux-sandbox` | 19 | mattpocock, superpowers, frontend-design, cloudflare, humanizer | 14 | `enabledPlugins`, `permissions.additionalDirectories`, `permissions.deny` |
-| `linux` | 18 | mattpocock, superpowers, frontend-design, cloudflare, humanizer | 13 | `enabledPlugins`, `permissions.additionalDirectories`, `permissions.deny`, `hooks.WorktreeCreate`, `hooks.WorktreeRemove` |
-| `macos` | 19 | mattpocock, cloudflare, humanizer | 13 | `permissions.deny`, `enabledPlugins`, `hooks.WorktreeCreate`, `hooks.WorktreeRemove` |
-| `windows` | 19 | mattpocock, cloudflare, humanizer | 13 | `permissions.deny`, `enabledPlugins`, `hooks.WorktreeCreate`, `hooks.WorktreeRemove` |
+| `linux-sandbox` | 20 | mattpocock, superpowers, frontend-design, cloudflare, humanizer | 14 | `enabledPlugins`, `permissions.additionalDirectories`, `permissions.deny` |
+| `linux` | 19 | mattpocock, superpowers, frontend-design, cloudflare, humanizer | 13 | `enabledPlugins`, `permissions.additionalDirectories`, `permissions.deny`, `hooks.WorktreeCreate`, `hooks.WorktreeRemove` |
+| `macos` | 20 | mattpocock, cloudflare, humanizer | 13 | `permissions.deny`, `enabledPlugins`, `hooks.WorktreeCreate`, `hooks.WorktreeRemove` |
+| `windows` | 20 | mattpocock, cloudflare, humanizer | 13 | `permissions.deny`, `enabledPlugins`, `hooks.WorktreeCreate`, `hooks.WorktreeRemove` |
 
 ### Settings
 

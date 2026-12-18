@@ -332,7 +332,7 @@ def test_printed_paths_and_log_lines_are_sanitised(repo, origin, capsys):
 
 def test_owner_only_paths_are_marked(repo, origin, capsys):
     for path in ('settings/shared.json', 'tools/CLAUDE.md', '.claude/rules/a.md', '.claude/settings.json',
-                 'hooks/x', '.claude/tests.json'):
+                 'hooks/x', '.claude/tests.json', 'rules/testing.md', 'AGENTS.md'):  # last two: coordinator's (12-18)
         edit(repo.main, path, 'changed\n')
     commit(repo.main, 'mixed work')
     code, out = push(repo, capsys)

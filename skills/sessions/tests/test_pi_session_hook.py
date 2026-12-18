@@ -53,6 +53,7 @@ PLAN_FILE = SKILL / 'outside_hook_plan.py'
 PROCESS_FILE = SKILL / 'outside_hook_process.py'
 GUARD_FILE = SKILL / 'pi' / 'guard_pi.py'
 HOOK_FILE = SKILL / 'pi' / 'pi_session_hook.py'
+SNAPSHOT_FILE = SKILL / 'pi' / 'pi_session_snapshot.py'  # the hook's database read, always beside it
 BACKSLASH = chr(92)  # built, never typed: the write layer can halve typed backslashes
 VERBATIM = BACKSLASH * 2 + '?' + BACKSLASH
 WINDOWS = os.name == 'nt'
@@ -521,7 +522,7 @@ def test_pi_hook_imports_core_under_isolated_mode(tmp_path):
     extension = tmp_path / 'agent' / 'extensions' / 'sinter-session'
     extension.mkdir(parents=True)
     shared = (CORE_FILE, PATHS_FILE, COST_FILE, PLAN_FILE, PROCESS_FILE)
-    for source in (HOOK_FILE, *shared):
+    for source in (HOOK_FILE, SNAPSHOT_FILE, *shared):
         shutil.copy2(source, extension / source.name)
     script = 'import runpy, sys; runpy.run_path(sys.argv[1]); ' + '; '.join(
         f"print(sys.modules['{source.stem}'].__file__)" for source in shared)

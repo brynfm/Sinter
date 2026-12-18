@@ -35,6 +35,7 @@ def test_shipped_table_validates():
     assert harness_table.names() == NAMES
     assert harness_table.get('pi').label == 'Pi'
     assert harness_table.get('claude').resume.by_id is True
+    assert harness_table.get('pi').membership == 'extension-join'  # j614 S2b: Pi joins through `pi session join`
 
 
 def _extra_key(data):
@@ -77,13 +78,19 @@ def _duplicate_row_prefix(data):
     return 'antigravity', 'row_prefix'
 
 
+def _unknown_membership(data):
+    data['harnesses']['pi']['membership'] = 'by-wish'
+    return 'pi', 'membership'
+
+
 def _empty_process_names(data):
     data['harnesses']['pi']['process_names'] = []
     return 'pi', 'process_names'
 
 
 @pytest.mark.parametrize('defect', [_extra_key, _missing_key, _unknown_wake, _unknown_hook, _id_twice,
-                                    _unanchored_pattern, _duplicate_process_name, _duplicate_row_prefix],
+                                    _unanchored_pattern, _duplicate_process_name, _duplicate_row_prefix,
+                                    _unknown_membership],
                          ids=lambda defect: defect.__name__.strip('_'))
 def test_each_rule_rejects_its_fixture(monkeypatch, tmp_path, defect):
     data = shipped()

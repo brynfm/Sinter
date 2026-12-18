@@ -41,7 +41,7 @@ class SeatChanged(Exception):
 @dataclass(frozen=True)
 class Member:
     role: str
-    member_id: str  # str(session_row) for Claude; minted `codex-<8 hex>` for Codex
+    member_id: str  # str(session_row) for Claude; minted `codex-<8 hex>` for Codex; the Pi row id as is (`pi-...`)
     session_row: int | None
     harness: str
     pid: int | None

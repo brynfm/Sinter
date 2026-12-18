@@ -228,7 +228,10 @@ def _claim_refusal(conn: store.Connection, name: str, mine: str | None, seen: ro
 
 def takeover(root: Path, project: Path, args: argparse.Namespace, env: Mapping[str, str], stamp: str) -> int:
     """Owner command (spec D3): the seat to --to in any state. A Codex member gets a new token: printed once for a
-    role with powers (it pushes with it); else only its hash is kept, never shown (no leak path)."""
+    role with powers (it pushes with it); else only its hash is kept, never shown (no leak path). A Pi member on either
+    side (j614 S2b T7): its row's name, state `bound` and wake file follow in this write (sessions_pi_seat); the seat
+    only, never jobs, grant or starts."""
+    import sessions_pi_seat as pi_seat  # call time: it reaches the Pi rows' plumbing
     name = args.role
     bad = role.role_name_refusal(name)
     if bad is not None:
@@ -243,16 +246,21 @@ def takeover(root: Path, project: Path, args: argparse.Namespace, env: Mapping[s
             role._log(conn, stamp, name, None, 'takeover refused', {'refusal': 'owner proof', 'to': args.to})
         return role._say(role.OWNER_ONLY)
     tip = _main_tip(project)
-    with _writing(project) as conn:
+    with _writing(project) as conn, pi_seat.following(project, env) as follow:
         target = roles.member(conn, name, args.to)
         if target is None or target.left_at is not None:
             role._log(conn, stamp, name, None, 'takeover refused', {'refusal': 'not a member', 'to': args.to})
             return role._say(NOT_TARGET.format(member=args.to, role=name))
         role._checked_harness(target.harness)  # spec D5: a name out of the table is no target; nothing written
+        refused = pi_seat.target_refusal(conn, name, target)
+        if refused is not None:
+            role._log(conn, stamp, name, None, 'takeover refused', {'refusal': refused, 'to': args.to})
+            return role._say(refused)
         now = roles.binding(conn, name)
         token = secrets.token_hex(24) if target.harness == 'codex' else None
         revision = roles.move_seat(conn, name, now.revision if now else None, holder=args.to, reserved_for=None,
                                    fence_hash=role.fence_hash(token) if token else None, claim_tip=tip, since=stamp)
+        follow(conn, name, now.holder if now else None, args.to, target.label, stamp)
         _mirror(conn, name, stamp)
         roles.log(conn, stamp, name, revision, args.to, 'takeover',
                   {'from': now.holder if now else None, 'to': args.to})

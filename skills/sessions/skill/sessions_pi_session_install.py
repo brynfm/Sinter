@@ -23,20 +23,21 @@ EXTENSION = 'sinter-session'
 COMMAND_FILE = 'session-command.json'  # pi/sinter-session/config.ts CONFIG; pi_session_hook.PREFIX_FILES[0]
 PREFIX_COPY = 'pi-command.json'  # beside sessions.py: sinter.py install writes it (plan R6); sessions_outside reads it
 GUARD_FOLDER = 'guard'  # index.ts GUARD: the copies pi_guard_copies.copy_list() names (a sessions test checks they agree)
-GUARD = ('ansic.ts', 'brackets.ts', 'claudefiles.ts', 'command.ts', 'crash.ts', 'drivesearch.ts', 'folders.ts', 'heredocs.ts',
-         'rules.ts', 'shell.ts')
+GUARD = ('ansic.ts', 'brackets.ts', 'broadpytest.ts', 'claudefiles.ts', 'command.ts', 'crash.ts', 'drivesearch.ts',
+         'folders.ts', 'heredocs.ts', 'rules.ts', 'shell.ts')
 JOINS = 'joins.ts'  # index.ts imports it with the guard copies: what joins a shell line's commands
 EXTENSION_PARTS = ('config.ts', 'board.ts', 'woken.ts')  # index.ts imports each: config, board events, woken check
 SOURCES = {'outside_hook_core.py': 'outside_hook_core.py', 'outside_hook_paths.py': 'outside_hook_paths.py',
            'outside_hook_cost.py': 'outside_hook_cost.py', 'outside_hook_plan.py': 'outside_hook_plan.py',
            'outside_hook_process.py': 'outside_hook_process.py',
+           'pi_session_snapshot.py': 'pi/pi_session_snapshot.py',
            'pi_session_hook.py': 'pi/pi_session_hook.py', 'index.ts': 'pi/sinter-session/index.ts',
            JOINS: f'pi/sinter-session/{JOINS}',
            **{name: f'pi/sinter-session/{name}' for name in EXTENSION_PARTS},
            **{f'{GUARD_FOLDER}/{name}': f'pi/sinter-session/{GUARD_FOLDER}/{name}' for name in GUARD}}  # below the skill
 # write order: what index.ts runs before index.ts itself (Pi loads it: it goes live last); uninstall takes it first
 INSTALLED = ('outside_hook_core.py', 'outside_hook_paths.py', 'outside_hook_cost.py', 'outside_hook_plan.py',
-             'outside_hook_process.py',
+             'outside_hook_process.py', 'pi_session_snapshot.py',
              'pi_session_hook.py',
              *(f'{GUARD_FOLDER}/{name}' for name in GUARD), JOINS, *EXTENSION_PARTS, COMMAND_FILE, 'index.ts')
 # guard copies the guard cut retired: an older install's, removed by install and uninstall (index.ts imports none)

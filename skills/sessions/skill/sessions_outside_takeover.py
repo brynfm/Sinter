@@ -5,7 +5,7 @@ successor's `pi session join --role R` then takes the role over in one join, und
 row is unbound (`bound` removed under the core lock) and its wake file deleted. Stage 2 spec D5: any session's join
 takes a role over the same way once every Pi process its row listed is gone (a crash, a closed terminal), unless a
 mark leaves it to another row. Store calls through sessions_store's own functions, but _repoint_waits's two UPDATEs
-(here, its only caller: j380 M2). Part of sessions.py, one module per area."""
+(here, its only caller: j380 M2) and _repoint_messages's one (S2.2: uncollected messages follow the role). Part of sessions.py, one module per area."""
 
 from __future__ import annotations
 
@@ -113,6 +113,7 @@ def take_over(conn: Connection, folder: Path, project: Path, holder: dict, own: 
     if data is not None:
         _write_coordinator(conn, data, old_row, new_row, name, stamp)
     _repoint_waits(conn, old_row, new_row)  # a Claude session's status --on / wait on the role (Outside scope 1)
+    _repoint_messages(conn, old_row, new_row)
     old_key, new_key = store.key_of(conn, old_row), store.key_of(conn, new_row)
     if old_key is not None and new_key is not None:
         current = store.current_job(conn, old_key)
@@ -146,6 +147,13 @@ def _repoint_waits(conn: Connection, old_id: str, new_id: str) -> None:
         conn.execute('UPDATE statuses SET stuck_on = ? WHERE stuck_on = ?', (new_id, old_id))
         conn.execute('UPDATE waits SET on_id = ?, on_session = COALESCE(?, on_session) WHERE on_id = ?',
                      (new_id, into, old_id))
+
+
+def _repoint_messages(conn: Connection, old_row: str, new_row: str) -> None:
+    """S2 spec D3 Pi: the holder's uncollected messages (to_member = its Pi row id, its member id) wait for the
+    successor; collected ones keep their reader."""
+    with store.classified(conn.path):
+        conn.execute('UPDATE messages SET to_member = ? WHERE to_member = ? AND collected_at IS NULL', (new_row, old_row))
 
 
 def _write_coordinator(conn: Connection, data: dict, old_row: str, new_row: str, name: str, stamp: str) -> None:

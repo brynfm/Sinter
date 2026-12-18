@@ -244,7 +244,7 @@ def test_claude_to_claude_refused_pointer(world):
 
 def test_send_refusals_self_unknown_pending_left_revoked_unknown_role(world):
     assert refused(world.send, X, X) == msg.SELF
-    assert refused(world.send, world.p, str(world.p)) == msg.PI_LATER
+    assert refused(world.send, world.p, str(world.p)) == msg.SELF
     assert refused(world.send, world.a, 'codex-ffffffff') == msg.UNKNOWN.format(to='codex-ffffffff')
     assert refused(world.send, world.a, 'Nobody') == msg.UNKNOWN.format(to='Nobody')
     assert refused(world.send, X, '999') == msg.UNKNOWN.format(to='999')
@@ -568,12 +568,16 @@ def test_handler_refusals_exit_1(world, capsys):
     assert capsys.readouterr().out.strip() == msg.PAIR_FULL.format(to=X, most=msg.UNCOLLECTED_PER_PAIR)
 
 
-def test_pi_recipient_waits_for_s2_2(world):
-    """Review T4-M11: no Pi reader collects before S2.2, so nothing is stored for one."""
-    for sender in (X, world.a):
-        assert refused(world.send, sender, world.p, 'For Pi.') == msg.PI_LATER
-        assert refused(world.send, sender, 'pi:builder', 'For Pi.') == msg.PI_LATER
-    assert world.rows() == []
+def test_pi_recipient_stored_under_its_row_id(world):
+    """S2.2 (j614 S2b T6): a message for a Pi chat waits under its Pi row id, the id its member reads by."""
+    assert refused(world.send, X, world.p, 'For Pi.') == msg.NOT_TAKING.format(to=str(world.p),
+                                                                           state='not a role member')  # review M3
+    with _writing(world.folder) as conn:
+        roles.add_member(conn, roles.Member('builder', PI_ID, world.p, 'pi', None, None, 'pi:builder', STAMP, 'extension',
+                                            None))
+    assert world.send(X, world.p, 'For Pi.') == 0
+    assert world.send(world.a, 'pi:builder', 'For Pi too.') == 0
+    assert [row.to_member for row in world.rows()] == [PI_ID, PI_ID]
 
 
 # -- final fix pass (feature review j678): F-M2, T4-M3, M5, M6, M7, M8, M9, M10 ------------------------------------------

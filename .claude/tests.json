@@ -332,7 +332,7 @@
                  "skills/sessions/tests/outside_cases.py", "skills/sessions/tests/test_ag_verbs.py",
                  "skills/sessions/tests/test_board.py", "skills/sessions/tests/test_board_json.py",
                  "skills/sessions/tests/test_budget.py", "skills/sessions/tests/test_merge_plan.py",
-                 "skills/sessions/tests/test_trust_cli.py", "skills/sessions/tests/test_trust_floor.py",
+                 "skills/sessions/tests/test_role_commands.py", "skills/sessions/tests/test_trust_cli.py", "skills/sessions/tests/test_trust_floor.py",
                  "skills/sessions/tests/test_trust_store.py"],
       "keys": ["skills/sessions/**", "skills/testing/skill/**", "mods/coordinator/hooks/board.ts",
                "mods/coordinator/hooks/jobs.ts", "mods/coordinator/roadmap/**", "mods/coordinator/hooks/**",

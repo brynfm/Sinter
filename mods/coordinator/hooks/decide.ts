@@ -7,6 +7,7 @@
 
 import type { Board, BoardAccount, BoardAsk, BoardQueued, BoardSession, StuckKind, Usage } from './board.ts'
 import { isFreeNeed, type Advance } from './advance.ts'
+import { otherNear } from './other-near.ts'
 
 // Every notification goes away by itself, into the system's list (user 2026-10-13: no Dismiss to click).
 export type Toast = { title: string; text: string }
@@ -399,6 +400,11 @@ export const decide = (inputs: Inputs): Decision => {
         `or sessions.py account not-now|never ${a.key}`,
       sig: a.promptSince ?? '',
     })
+  }
+  // j707: a Codex account near its limit, once per account and window (other-near.ts). Indication only: no hold.
+  for (const n of otherNear(board.otherTools ?? [], dayClock, headerName)) {
+    raised.push({ who: n.who, key: n.key, sig: n.sig, toast: { title: n.title, text: n.text } })
+    reasons.push({ key: n.key, text: n.text, sig: n.sig })
   }
 
   // Needs you: every question for the user, once each (a prompt once it has waited); a stuck session holding clearance,

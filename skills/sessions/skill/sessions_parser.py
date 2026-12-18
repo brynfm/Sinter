@@ -195,12 +195,14 @@ def build_parser() -> argparse.ArgumentParser:
                                                    "or answer a prompt (it applies the request within a minute)")
     tracking.add_argument('words', nargs='*', help='nothing or list; or track | set | moved | not-now | never | '
                                                     'reset | retire, then the account: its key (thu-1000), name '
-                                                    'or anchor number')
+                                                    'or anchor number; or tool codex | antigravity (with --plan, '
+                                                    'or --off)')
     tracking.add_argument('--plan', help='pro, max, ultra, teams-standard or teams-premium (old max5x, max20x read '
-                          'as max, ultra)')
+                          "as max, ultra); after tool: that tool's plan (a wrong one is refused with the list)")
     tracking.add_argument('--size', type=float, help="the account's weekly allowance, relative (default: its plan's)")
     tracking.add_argument('--name', help='what to call it')
     tracking.add_argument('--into', help='moved: the tracked account whose weekly reset moved to this one')
+    tracking.add_argument('--off', action='store_true', help="tool: remove that tool's hand entry")
     grant = commands.add_parser('grant', help='the coordinator clears a session for its next tasks')
     grant.add_argument('session', help='the session: its name, or the start of its id')
     grant.add_argument('--count', type=int, required=True,
@@ -580,6 +582,15 @@ def build_parser() -> argparse.ArgumentParser:
     migrate = commands.add_parser('migrate', help="move this project's JSON records into its database now")
     migrate.add_argument('--dry-run', action='store_true', help='say what it would import and write nothing')
     commands.add_parser('backup', help="copy this project's database to session-roles/backup/ (the mod, daily)")
+    catch_up = commands.add_parser('catch-up', help="a job's evidence and a lean for the catch-up skill; read-only "
+                                                    'unless --drop (j703)')
+    catch_up.add_argument('handle', metavar='j<id>')
+    catch_up.add_argument('--json', action='store_true', help='the same fields as JSON')
+    catch_up.add_argument('--drop', action='store_true', help='drop your own open job: its merged idle agent '
+                                                              'worktrees go, the rest is listed (needs --why). Only '
+                                                              'branches landed by rebase or cherry-pick are judged; '
+                                                              'fast-forwarded ones: sessions.py worktrees')
+    catch_up.add_argument('--why', help='the reason for --drop, one line')
     worktrees = commands.add_parser('worktrees', help='agent worktrees (.claude/worktrees/agent-*) and whether each '
                                                       'can go (CIDE #22)')
     worktrees.add_argument('names', nargs='*', metavar='NAME',

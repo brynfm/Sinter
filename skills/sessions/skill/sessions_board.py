@@ -55,6 +55,7 @@ from sessions_setup import read_settings
 from sessions_mode import ATTENDED, read_day_start, read_mode
 from sessions_claude_md import mode_label
 from sessions_accounts import accounts_path, board_entries, load as load_accounts
+from sessions_other_usage import board_other_tools
 from sessions_state import env_value, state_dir
 from sessions_fable import board_guard, board_marks
 from sessions_pace import places_now
@@ -67,7 +68,7 @@ import sessions_tokens  # the token view's summary (j743): read from its store, 
 from sessions_nesting import nested_lines, read_openings, unstarted_data  # j404: opened sessions under their parent
 from sessions_pi_board import PiSnapshot, pi_snapshot
 from sessions_outside_rows import AG_HEADING, ag_cells, ag_item
-from sessions_board_outside import codex_items, codex_members, pi_block, pi_items, pi_tip_lines
+from sessions_board_outside import codex_items, codex_members, pi_block, pi_items, pi_roles, pi_tip_lines
 from sessions_day import (outside_places, _clearance_of, past_share, _place, _place_name, _releases, _spoken,
                           _started_today, weighted_used, _working)
 from sessions_reopen import _dashboard_json, reopen_failed, reopen_pending, reopen_reasons
@@ -229,8 +230,10 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
         held = outside_places(coordinator, directory, now)
         lines.append(AG_HEADING.format(count=len(directory.antigravity)))
         lines += _columns([ag_cells(row, held.get(row.session_id)) for row in directory.antigravity])
-    if directory.pi_sessions:  # Pi spec D1: under the Antigravity rows
-        lines += pi_block(directory.pi_sessions, outside_places(coordinator, directory, now))
+    if directory.pi_sessions:  # Pi spec D1: under the Antigravity rows; every Pi chat, its role or `Pi seat` after its model
+        with _reading(caller.root) as role_conn:
+            role_of = pi_roles(role_conn)
+        lines += pi_block(directory.pi_sessions, outside_places(coordinator, directory, now), role_of)
         lines += pi_commits
     if unseen:  # j209 U4: one line under the sessions
         lines.append(f'{len(unseen)} finished, not seen: ' + ', '.join(row.name or row.short_id for row in unseen))
@@ -497,6 +500,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     week_days = _budget(coordinator.data.get('budget')).week_days if coordinator is not None else 7
     data['accounts'] = board_entries(registry, now, {anchor: dataclasses.asdict(item) for anchor, item in
                                                      spend_advice(registry, now, week_days).items()})
+    data['otherTools'] = board_other_tools(os.environ if env is None else env, now)  # j707: indication only, never holds
     data['fableGuard'] = board_guard(os.environ if env is None else env, now)  # j116 D8: the attended verdict
     data['sinter_update'] = update_notice(os.environ if env is None else env)  # the dashboard's line and button
     # j108 D3: the marker of each key session (autonomous project); {} otherwise
@@ -580,8 +584,9 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                           'usedToday': used if ledger.date == data['today']['date'] else 0.0}
     held = outside_places(coordinator, directory, now)  # spec D2 [I1]: beside sessions[], never in it
     data['antigravity'] = [ag_item(row, held.get(row.session_id)) for row in directory.antigravity]
-    data['piSessions'] = pi_items(directory.pi_sessions, held)  # Pi spec D1 [m5]: AG keys + model, costToday
     with _reading(caller.root) as conn:  # j636 S1d: Codex role members, shown only
+        # Pi spec D1 [m5]: AG keys + model, costToday + the role held (null: a Pi seat)
+        data['piSessions'] = pi_items(directory.pi_sessions, held, pi_roles(conn))
         data['codexSessions'] = codex_items(*codex_members(conn))
     for row in directory.running:
         if holder is not None and row.session_id == holder.session_id:

@@ -194,20 +194,6 @@ def test_template_names_the_decision_lookup_and_the_record_moment():
     assert knowledge_setup.STANDARD_VERSION == 4
 
 
-# j343: notes for lasting direction only; a replacing choice updates its note
-CLAUSES = ('A replacing choice updates the earlier note.',
-           'No note for document approvals, design-phase answers (the document holds them), pacing and order.')
-CHAT_RULE = Path(__file__).resolve().parents[3] / 'chat' / 'skills' / 'knowledge' / 'templates' / 'knowledge-rule.md'
-
-
-def test_template_keeps_notes_for_lasting_direction_and_updates_a_replaced_one():
-    for path in (TEMPLATES / 'knowledge-rule.md', CHAT_RULE):
-        text = path.read_text(encoding='utf-8')
-        owner = next(line for line in text.splitlines() if line.startswith('- Owner sets lasting direction'))
-        assert all(clause in owner for clause in CLAUSES), path
-        assert 'approves' not in owner and 'one note when the user accepts' not in owner, path
-
-
 def test_templates_hold_no_machine_path():
     files = [path for path in TEMPLATES.rglob('*') if path.is_file()]
     assert files

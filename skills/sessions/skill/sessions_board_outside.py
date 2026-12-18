@@ -13,6 +13,7 @@ import sessions_store as store
 from sessions_listing import _columns
 from sessions_external import valid_name
 from sessions_outside_rows import ag_item, harness_of, model_quoted, OutsideRow, PI, PI_HARNESS, PI_HEADING, pi_cells
+from outside_hook_core import PI_PREFIX
 
 
 PI_TIPS_SHOWN = 3  # The coordinator reads the brief every wake. Full hashes stay in board --json.
@@ -41,21 +42,43 @@ def pi_tip_lines(conn: store.Connection, sessions: list[OutsideRow], jobs: Seque
     return lines
 
 
-def pi_block(rows: list[OutsideRow], held: Mapping[str, str | None]) -> list[str]:
-    """The board's Pi sessions block: heading, one row each; `held`: why a row holds a place, by row id."""
-    return [PI_HEADING.format(count=len(rows))] + _columns([pi_cells(row, held.get(row.session_id)) for row in rows])
+PI_CHATS_HEADING = PI_HEADING.replace('Pi sessions', 'Pi chats', 1)  # the board's block: every Pi chat
+PI_SEAT = 'Pi seat'  # a Pi chat holding no role
 
 
-def pi_item(row: OutsideRow, place: str | None) -> dict:
+def pi_roles(conn: store.Connection | None) -> dict[str, str]:
+    """Pi row id -> the role whose seat it holds (role_bindings.holder); a member holding no seat is absent (Pi seat).
+    One seat per Pi row (sessions_pi_seat); first role by name if ever more."""
+    if conn is None:
+        return {}
+    with store.classified(conn.path):
+        found = conn.execute('SELECT holder, role FROM role_bindings WHERE substr(holder, 1, ?) = ? '
+                             'ORDER BY role DESC', (len(PI_PREFIX), PI_PREFIX))
+        return {holder: role for holder, role in found}
+
+
+def pi_block(rows: list[OutsideRow], held: Mapping[str, str | None], role_of: Mapping[str, str] | None = None) -> list[str]:
+    """The board's Pi chats block: heading, one row each, `role <name>` or `Pi seat` after its model and cost (pi_cells);
+    `held`: why a row holds a place, by row id."""
+    role_of = role_of or {}
+    cells: list[tuple[str, ...]] = []
+    for row in rows:
+        role = role_of.get(row.session_id)
+        cells.append(pi_cells(row, held.get(row.session_id), f'role {role}' if role else PI_SEAT))
+    return [PI_CHATS_HEADING.format(count=len(rows))] + _columns(cells)
+
+
+def pi_item(row: OutsideRow, place: str | None, role: str | None = None) -> dict:
     """board --json `piSessions[]` (spec D1 [m5]): an `antigravity[]` item's keys + `model`, `costToday` (USD today;
     the month's cost counts toward the provider's cap, in the `pi` line), `noExtension` (Pi spec D5: refused for a
     missing extension mark since its last start); `model` marked as outside text, as `status` is (B-M1)."""
     return {**ag_item(row, place), 'model': model_quoted(row), 'costToday': row.cost_today,
-            'noExtension': row.no_extension}
+            'noExtension': row.no_extension, 'role': role}
 
 
-def pi_items(rows: list[OutsideRow], held: Mapping[str, str | None]) -> list[dict]:
-    return [pi_item(row, held.get(row.session_id)) for row in rows]
+def pi_items(rows: list[OutsideRow], held: Mapping[str, str | None], role_of: Mapping[str, str] | None = None) -> list[dict]:
+    role_of = role_of or {}
+    return [pi_item(row, held.get(row.session_id), role_of.get(row.session_id)) for row in rows]
 
 
 def codex_items(members: Sequence[roles.Member], holders: Mapping[str, str | None]) -> list[dict]:

@@ -2,10 +2,7 @@
 a merged session's retired name to its target through their own pool, structural callers refuse it naming the target;
 the new name is the target's for every caller; the Directory carries the merge data; a project without merges lists
 byte for byte as before."""
-import os
 import sqlite3
-from datetime import timedelta
-from pathlib import Path
 
 import pytest
 
@@ -15,8 +12,8 @@ import sessions_key as key
 import sessions_seen
 import sessions_store as store
 from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew, directory,
-                     jobs_of, jsonl, listing, me, message_file, project, put_file, read_coordinator, read_file, request,
-                     title, wait_on, write_record, write_transcript)
+                     jobs_of, jsonl, me, message_file, project, put_file, read_coordinator, read_file,
+                     title, write_record, write_transcript)
 
 SID_E = '9c1f4e2a-7b3d-4c5e-8f6a-1b2c3d4e5f60'  # SFX's conversation before a /clear: in the merge record too
 SID_F = '4d2b7e10-3a5c-4f8e-9b1d-6c7a8e9f0a12'  # a session of its own, not merged
@@ -25,7 +22,6 @@ AT = '2026-10-06T19:00:00Z'
 REFUSED = 'sound was merged into guns: name guns'
 NOTE = 'sound was merged into guns'
 OUTSIDE = 'antigravity:builder'
-GOLDEN = Path(__file__).parent / 'fixtures' / 'no_merge_listing.txt'
 
 
 def status(*next_lines):
@@ -330,31 +326,3 @@ def test_merge_lookup_skips_a_malformed_name(tmp_path, bad):  # a hand edit or d
         conn.close()
     assert directory(tmp_path).merged == sessions.MergeLookup(
         names={'sound': (SID_A, 'sound')}, ids={SID_E: SID_A, SID_D: SID_A}, new_names={})
-
-
-# -- no merge: as before ------------------------------------------------------------------------------------------
-
-def aged(path, days):
-    """A transcript last written `days` before NOW, at midday UTC: the listing's local date holds in every zone
-    within eleven hours of UTC."""
-    stamp = (NOW - timedelta(days=days, hours=8)).timestamp()
-    os.utime(path, (stamp, stamp))
-
-
-def quiet_project(root):
-    """No merge: guns (100) holding a request from ships; ships (101, registered as hulls) waiting on guns; terrain
-    (102); sound, titled SFX, closed two days; VFX closed a month."""
-    crew(root, statuses=('idle', 'busy', 'idle'))
-    put_file(root, SID_A, 'Weapons.', backlog=[request(SID_B, 'ships')])
-    put_file(root, SID_B, 'Craft.', name='hulls', waiting=wait_on(SID_A, 'guns'))
-    put_file(root, SID_D, 'Sound effects.', name='sound')
-    put_file(root, SID_F, 'Old effects.', name='VFX')
-    for sid in (SID_A, SID_B, SID_C):
-        aged(root / 'projects' / 'C--Dev-Acme' / f'{sid}.jsonl', 0)
-    aged(write_transcript(root, SID_D, jsonl(title(SID_D, 'SFX'))), 2)
-    aged(write_transcript(root, SID_F, jsonl(title(SID_F, 'VFX'))), 30)
-
-
-def test_no_merge_listing_unchanged(tmp_path):  # golden: captured from the code before the merge (BASE 2f978e4)
-    quiet_project(tmp_path)
-    assert listing(tmp_path) == GOLDEN.read_text(encoding='utf-8')

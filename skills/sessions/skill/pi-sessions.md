@@ -9,7 +9,13 @@ Row = outside row like an Antigravity chat (`ag`): one implementation, `sessions
 - `pi status` = workers' runs list, not session status.
 - Prefix `<prefix>` for a Pi session: source `pi-command.json` beside `sessions.py` (`sinter.py install` writes it); the extension's `session-command.json` = its copy. The join briefing prints it.
 
-## Add a role (the user's /sinter-join in a Pi terminal; else the coordinator, on the user's word)
+## Role = project role; Pi seat = Pi chat with no role
+- "Role" = a project role (`role_bindings` holds who holds it; `role_members`, harness `pi`, member id = the Pi row id; schema 24). Never the externals list's name alone.
+- Pi chat holding a role: in that role's row too, tag `pi` (board --json `roles[].members[].tag`). Every Pi chat stays in `piSessions[]` (state, model, cost, place) with `role` (null = none); the text block "Pi chats" shows `role <name>` or `Pi seat` (a Pi chat with no role) after its model and cost.
+- `/sinter-join` with no name: retakes this window's role after `/new`; none held -> pick list of free roles (never `coordinator`).
+- A held seat moves only by the owner's `sessions.py role claim <role> --takeover --to <member>`; join never takes it.
+
+## Add a role (the user's /sinter-join in a Pi terminal; else the coordinator, on the user's word; a project role, `role_members`/`role_bindings`)
 - `/sinter-join <role>` for an unlisted role in the Pi terminal adds it (section below). Zed/RPC: the coordinator adds it.
 - `external add pi:<role>` -> role on the externals list. Row name = `pi:<role>`. Role shaped like a worker run id (`j<digits>-<digits>`) refused.
 - Needs Sinter's extension installed first: `sinter.py install` copies it when the Pi agent dir exists; `python sessions.py pi install-session [--plan] [--uninstall]` does the same by hand. Pi agent dir = one per OS user; last install wins the command prefix; uninstall from any account removes it.

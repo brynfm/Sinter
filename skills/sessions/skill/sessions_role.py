@@ -35,7 +35,9 @@ AGENTS_LINE = ('Before acting for a project role run `python "$HOME/.claude/skil
 OWNER_ONLY = 'Only the user runs this; it asks them to type a code. Tell the user.'
 S1_LIMIT = 'grant, queue, day, Pi/AG board work and the external inbox need a Claude holder in S1-min'
 WORKER_REFUSED = 'workers carry no role; report to the holder'
-PI_AG_JOIN = 'Pi/Antigravity membership is a later job'
+LATER_JOIN = 'membership for this harness is a later job'  # harnesses.json membership `later` (Antigravity)
+EXTENSION_JOIN_ONLY = ('a Pi chat joins a role only through `pi session join --role <role>` (the person types '
+                       '/sinter-join <role> in Pi)')  # membership `extension-join`: never `role join`
 NOT_SESSION = 'Only a Claude session registered in this project joins itself; the user joins a Codex chat.'
 NOT_MEMBER = 'not a member of {role}'
 HOLDER_LEAVES = 'you hold {role}: release it first (role release {role})'
@@ -325,8 +327,11 @@ def _join_refusal(caller: Caller, harness: str | None) -> str | None:
         return role_fence.NESTED_REFUSED
     if caller.how == 'worker':
         return WORKER_REFUSED
-    if caller.harness in ('pi', 'antigravity'):
-        return PI_AG_JOIN
+    membership = msg_store.membership(caller.harness)  # the table's word, never a harness name (j676)
+    if membership == msg_store.EXTENSION_JOIN:
+        return EXTENSION_JOIN_ONLY
+    if membership == msg_store.LATER:
+        return LATER_JOIN
     if harness != 'codex' and (caller.how not in ('env', 'bridge') or not caller.session_rows):
         return NOT_SESSION
     return None

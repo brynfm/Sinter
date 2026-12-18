@@ -57,6 +57,7 @@ export type PiBoardRow = {
   name: string; id: string; status: string | null; seenAt: string | null; busy: boolean; quietSeconds: number | null
   open: number; place: string | null
   model: string | null; costToday: number | null; noExtension: boolean
+  role: string | null // the role whose seat it holds; null = a Pi seat (a member holding no seat too)
 }
 
 // A Codex role member's row (`sessions.py board --json` `codexSessions[]`, j636 S1d): an `antigravity[]` row's keys +
@@ -298,10 +299,12 @@ export type BoardStuck = {
 }
 
 // A role's seat and members as codes (sessions_role_lines, `role show --json`): no command text, path or id of a
-// conversation. `continue`: how a member takes the role up; null for a left member or an id a pasted line cannot carry.
+// conversation. `continue`: how a member takes the role up; null for a left member, an id a pasted line cannot carry,
+// or a Pi member holding no seat (it joins by its extension's /sinter-join, no pasted line).
+// `tag`: 'pi' for every Pi member row (holder or not); piSessions[] `role` names only the seat a Pi chat holds.
 export type RoleHolder = { member: string | null; harness: string | null; harnessLabel: string | null; label: string; legacy: boolean }
 export type RoleMember = {
-  member: string; harness: string; label: string; joinedAt: string; leftAt: string | null
+  member: string; harness: string; label: string; joinedAt: string; leftAt: string | null; tag: 'pi' | null
   chat: { harness: string; label: string; mode: 'running' | 'resume' | 'recover' | 'picker' | 'none' | 'unknown' }
   continue: 'holds' | 'claim' | 'owner-takeover' | 'setup' | 'none' | null
 }
@@ -341,6 +344,7 @@ export type Board = {
   usage?: { at: string; fiveHour: Usage | null; sevenDay: Usage | null } | null // newest any session saved (sessions.py usage)
   // The accounts the board tracks, then those it asks about (j276 D8); [] with none, absent in older data.
   accounts?: BoardAccount[]
+  otherTools?: BoardOtherTool[] // j707: Codex and Antigravity beside the accounts, indication only; absent in older data
   fableGuard?: BoardFableGuard | null // j116 D8: the attended Fable verdict; null with no registry, absent in older data
   sinter_update?: BoardSinterUpdate | null // Sinter update waiting for the installed clone; null: none; absent in older data
   gates?: string[] // the project's gate patterns (sessions.py gates): a command matching one moves its
@@ -575,6 +579,20 @@ export type BoardAccount = {
   advice: AccountAdvice | null
   prompt: boolean
   promptSince: string | null
+}
+
+// j707: a Codex account (`key` codex- + its weekly reset as thu-1000) or a tool entered by hand. `state`: `read`;
+// `reset` (every reset passed, no reading since: percentUsed null); `none` (by hand, no reading). `near`: a window at
+// sessions_base.py OTHER_TOOL_NEAR_PERCENT, its reset ahead. Never read by holds, pace or switch advice.
+export type BoardOtherTool = {
+  tool: 'codex' | 'antigravity'
+  key: string
+  name: string | null
+  plan: string | null
+  windows: { label: string; percentUsed: number | null; resetsAt: string | null }[]
+  at: string | null
+  state: 'read' | 'reset' | 'none'
+  near: boolean
 }
 
 // One side-bar request as `sessions.py requests` answered it, with when the mod ran it.

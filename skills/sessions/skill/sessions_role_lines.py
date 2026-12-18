@@ -39,6 +39,7 @@ IN_PROJECT = "# in a terminal in this project's folder:"
 THEN_SAY = '# then say in that chat:'
 OWNER_RUNS = '# the owner runs, in the same folder:'
 SETUP_HEAD = "# in a terminal in this project's folder, set the coordinator up first:"
+PI_TAG = 'pi'
 CANNOT_HOLD = '# this harness cannot hold a role yet'
 NO_LINES = '# no lines: the sessions script path holds characters a pasted command cannot carry'
 
@@ -172,6 +173,7 @@ def _entry(conn, name: str, main: Path | None, context: _Context) -> dict:
 def _member(conn, member: roles.Member, seat_facts: tuple, context: _Context) -> dict:
     return {'member': member.member_id, 'harness': member.harness, 'label': member.label,
             'joinedAt': member.joined_at, 'leftAt': member.left_at,
+            'tag': PI_TAG if member.harness == PI_TAG else None,  # a Pi chat in a role's row
             'chat': {'harness': member.harness, 'label': _table_label(member.harness),
                      'mode': _mode(conn, member, context)},
             'continue': _continue(conn, member, seat_facts)}
@@ -216,7 +218,7 @@ def _continue(conn, member: roles.Member, seat_facts: tuple) -> str | None:
     if membership == 'session':
         mine = binding is not None and binding.reserved_for == member.member_id
         return 'claim' if state in ('vacant', 'holder-gone') or (state == 'reserved' and mine) else 'owner-takeover'
-    return None
+    return None  # extension-join (a Pi non-holder): joins by its extension's /sinter-join, no pasted line
 
 
 def text_lines(entry: dict, member: dict, script: Path, python_name: str) -> list[str]:

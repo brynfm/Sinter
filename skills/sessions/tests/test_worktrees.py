@@ -653,13 +653,13 @@ def test_a_commit_on_a_detached_head_after_the_scan_keeps_the_tree(repo, capsys,
         git(path, 'add', '.')
         git(path, 'commit', '-q', '-m', 'late work')
 
-    original_clean = sessions_worktrees._clean
+    original_clean = sessions_worktrees.clean_judged
 
     def clean_with_change(main, into, trees, now):
         detach_and_commit()  # after the scan, before the clean's turn for the tree
         return original_clean(main, into, trees, now)
 
-    monkeypatch.setattr(sessions_worktrees, '_clean', clean_with_change)
+    monkeypatch.setattr(sessions_worktrees, 'clean_judged', clean_with_change)
     assert run(repo, clean=True, names=['agent-m1']) == 0
     out = capsys.readouterr().out
     assert path.exists() and 'worktree-agent-m1' in branches(repo)
@@ -671,14 +671,14 @@ def test_an_ignored_file_written_after_the_scan_keeps_the_tree(repo, capsys, mon
     path = agent(repo, 'agent-m2', 'done\n')
     git(repo, 'cherry-pick', '-x', 'worktree-agent-m2')
     (path / 'target').mkdir()
-    original_clean = sessions_worktrees._clean
+    original_clean = sessions_worktrees.clean_judged
 
     def clean_with_change(main, into, trees, now):
         (path / 'notes').mkdir()
         (path / 'notes' / 'late.md').write_text('late\n', encoding='utf-8')
         return original_clean(main, into, trees, now)
 
-    monkeypatch.setattr(sessions_worktrees, '_clean', clean_with_change)
+    monkeypatch.setattr(sessions_worktrees, 'clean_judged', clean_with_change)
     assert run(repo, clean=True, names=['agent-m2']) == 0
     assert (path / 'notes' / 'late.md').exists() and 'kept: changed since the scan' in capsys.readouterr().out
 

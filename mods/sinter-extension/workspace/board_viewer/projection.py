@@ -390,7 +390,7 @@ def _role_member(member):
     return dict(member=token, harness=_code(member.get('harness')), label=_role_label(member.get('label'), token),
                 joinedAt=_timestamp(member.get('joinedAt')), leftAt=_optional(member.get('leftAt'), _timestamp),
                 chat=dict(harness=harness, label=_role_label(chat.get('label'), harness), mode=chat['mode']),
-                **{'continue': member.get('continue')})
+                tag=_optional(member.get('tag'), _code), **{'continue': member.get('continue')})  # tag: 'pi' or None
 
 
 def _role(row):

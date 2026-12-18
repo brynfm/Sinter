@@ -1,4 +1,4 @@
-"""Read the local schema-20, 21, 22 or 23 queue. Never combine it with published board rows.
+"""Read the local schema-20 to 24 queue. Never combine it with published board rows.
 
 The caller must keep an independently approved binding outside the checkout.
 Neither schema has authenticated project identity. A cwd is only a consistency
@@ -159,7 +159,7 @@ def _select(db, root, version):
     return sorted(needed + kept, key=lambda row: row[0])
 
 
-SCHEMAS = (20, 21, 22, 23)  # store versions read; board_schema_test.py holds it to the skill's
+SCHEMAS = (20, 21, 22, 23, 24)  # store versions read; board_schema_test.py holds it to the skill's
 
 
 def _schema(db):

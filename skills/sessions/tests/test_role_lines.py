@@ -69,7 +69,8 @@ def test_holder_without_member_row(board):
     ('reviewer', 'codex-0a1b2c3d', 'owner-takeover'),  # Codex, not holder
     ('tester', '1', None),  # member left
     ('coordinator', '3', 'setup'),  # agreement without the coordinator section
-    ('reviewer', 'pi-mapper', 'none'), ('planner', 'ag-builder', 'none')])  # Pi, Antigravity written straight in
+    ('reviewer', 'pi-mapper', None),  # Pi written straight in: joins by its extension (`extension-join`), no line
+    ('planner', 'ag-builder', 'none')])  # Antigravity written straight in: no route yet
 def test_continue_matches_the_table(board, role, member, how):
     assert member_of(board, role, member)['continue'] == how
 
@@ -268,7 +269,7 @@ def test_exact_key_sets(board):
         assert entry['holder'] is None or list(entry['holder']) == ['member', 'harness', 'harnessLabel', 'label',
                                                                      'legacy']
         for member in entry['members']:
-            assert list(member) == ['member', 'harness', 'label', 'joinedAt', 'leftAt', 'chat', 'continue']
+            assert list(member) == ['member', 'harness', 'label', 'joinedAt', 'leftAt', 'tag', 'chat', 'continue']
             assert list(member['chat']) == ['harness', 'label', 'mode']
             assert member['chat']['mode'] in lines.CHAT_MODES and member['continue'] in (*lines.HOWS, None)
         assert entry['state'] in lines.STATES

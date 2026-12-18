@@ -1169,10 +1169,10 @@ test('the Roles group lists every role, vacant and holderless ones too, with dis
   assert.deepEqual(by('tester').children.map(e=>e.copy),[command('3'),prompt('3'),command('4'),prompt('4')])
   const others=group.children.filter(r=>r.label!=='tester').flatMap(r=>r.children), cannot='this harness cannot hold a role yet'
   assert(others.filter(e=>e.copy).every(e=>e.copy.action==='command'))
-  assert.deepEqual(others.filter(e=>!e.copy).map(e=>[e.label,e.description]),[['x (Antigravity)',cannot],['x (Pi)',cannot]])
+  assert.deepEqual(others.filter(e=>!e.copy).map(e=>[e.label,e.description]),[['x (Antigravity)',cannot]]) // Pi: continue null, joins by its own /sinter-join
   const [blocked]=roleTree(roles,['tester'],NO_LINES) // a path a command cannot carry leaves the chat prompt usable
   assert.deepEqual(blocked.children.flatMap(r=>r.children).filter(e=>!e.copy).map(e=>e.description)
-    .filter(d=>d!==NO_LINES),[cannot,cannot])
+    .filter(d=>d!==NO_LINES),[cannot])
   assert.deepEqual(blocked.children.flatMap(r=>r.children).filter(e=>e.copy).map(e=>e.copy),[prompt('3'),prompt('4')])
   assert.deepEqual(roleTree(undefined,[],'').map(n=>n.label),['No roles to show. Publish the board to list them (sessions.py board --publish).'])
 })

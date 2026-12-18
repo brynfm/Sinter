@@ -729,6 +729,31 @@ def test_free_roles_in_lists_unbound_externals_of_one_harness():
     assert core.free_roles_in(conn, core.PI_HARNESS) == []
 
 
+def test_antigravity_hint_and_binding_unchanged_at_schema_24():
+    """j614 S2b T8: from PI_SEATS_FROM Pi reads role_bindings (a vacant seat offered, the binding the seat it holds,
+    role powers never); Antigravity still reads the externals list and sessions names alone."""
+    import sqlite3
+    import role_fence
+    import sessions_role_store as roles
+    assert set(core.POWER_ROLES) == set(role_fence.ROLE_POWERS)
+    conn = sqlite3.connect(':memory:')
+    conn.execute('CREATE TABLE externals (name TEXT PRIMARY KEY, added_at TEXT NOT NULL)')
+    conn.execute('CREATE TABLE sessions (id INTEGER PRIMARY KEY, conversation_id TEXT, name TEXT)')
+    roles.create_tables(conn)
+    conn.execute(f'PRAGMA user_version = {core.PI_SEATS_FROM}')
+    conn.executemany('INSERT INTO externals VALUES (?, ?)',
+                     [(name, 'x') for name in ('antigravity:y', 'antigravity:z', 'pi:p')])
+    conn.executemany('INSERT INTO sessions (id, conversation_id, name) VALUES (?, ?, ?)',
+                     [(1, 'ag-1', 'antigravity:y'), (2, 'pi-2', 'pi:p')])
+    conn.executemany("INSERT INTO role_bindings (role, holder, since, revision) VALUES (?, ?, 'x', 1)",
+                     [('vacant', None), ('z', 'pi-2'), ('coordinator', None)])
+    assert core.free_roles_in(conn, core.AG_HARNESS) == ['z']
+    assert core.binding_in(conn, 'ag-1', core.AG_HARNESS) == core.Binding('antigravity:y', 1)
+    assert core.binding_in(conn, 'ag-1', core.PI_HARNESS) is None
+    assert core.free_roles_in(conn, core.PI_HARNESS) == ['vacant']
+    assert core.binding_in(conn, 'pi-2', core.PI_HARNESS) == core.Binding('pi:z', 2)
+
+
 def test_pi_tested_range_is_one_ascending_pair():
     assert core.PI_VERSION_ENV == 'SINTER_PI_VERSION'
     assert core.PI_TESTED_FROM < core.PI_TESTED_BELOW

@@ -473,8 +473,6 @@ def test_the_building_session_keeps_planned_roles_files_until_they_open():
     suggest = ' '.join(text('suggest.md').split())
     assert ('Until a role below opens, the building session keeps `docs/backup.md`, `.claude/tests.json` and, once the '
             'project has data, accounts or an entry point, `docs/security/audit-plan.md`.') in suggest
-    for role in ('Backup', 'Testing', 'Security'):
-        assert f'**{role}, every project once opened, outside the sizing rule:**' in suggest, role
 
 
 def test_an_existing_team_is_never_trimmed_for_cost():

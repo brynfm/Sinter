@@ -13,7 +13,7 @@
     "resume": {"by_id": true, "argv": ["pi", "--session", "{id}"], "picker": ["pi", "--resume"],
                "id_pattern": "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$"},
     "hooks": ["session_start", "session_end", "turn_start", "turn_end", "tool_call", "compact"],
-    "approvals": "guard-block", "status": "state-file", "membership": "later"},
+    "approvals": "guard-block", "status": "state-file", "membership": "extension-join"},
   "antigravity": {
     "label": "Antigravity", "row_prefix": "ag-", "process_names": ["agy"],
     "wake": "next-turn",

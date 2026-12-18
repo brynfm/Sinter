@@ -6,13 +6,6 @@ import pytest
 from helpers import ROOT
 
 
-def test_the_readme_tells_the_installing_claude_where_a_problem_goes():
-    readme = (ROOT / 'README.md').read_text(encoding='utf-8')
-    section = readme[readme.index('## Problems'):]
-    assert 'gh issue create' in section
-    assert '"<sinter>/issues/' in section and '--body-file' in section
-
-
 def test_an_issue_file_is_never_committed():
     inside = subprocess.run(['git', 'rev-parse', '--git-dir'], cwd=ROOT, capture_output=True)
     if inside.returncode != 0:

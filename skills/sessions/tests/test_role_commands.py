@@ -257,8 +257,8 @@ def test_join_codex_needs_owner_proof(folder, tmp_path, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize('walk, said', [(UNDER_CLAUDE, role.WORKER_REFUSED),
-                                         ([identity.Proc(10, 1, 'agy.exe', 5, '')], role.PI_AG_JOIN),
-                                         ([identity.Proc(10, 1, 'pi.exe', 5, '')], role.PI_AG_JOIN)])
+                                         ([identity.Proc(10, 1, 'agy.exe', 5, '')], role.LATER_JOIN),
+                                         ([identity.Proc(10, 1, 'pi.exe', 5, '')], role.EXTENSION_JOIN_ONLY)])
 def test_join_worker_and_pi_ag_refused(folder, tmp_path, monkeypatch, capsys, walk, said):
     monkeypatch.setattr(identity, 'read_walk', lambda pid=None: walk)
     assert run(tmp_path, 'join', 'coordinator') == 1 and capsys.readouterr().out.strip() == said
@@ -380,7 +380,7 @@ def test_show_json_keys(folder, tmp_path, capsys):
                               'label': 'x', 'legacy': False}
     assert [member['member'] for member in view['members']] == ['1', '2']
     for member in view['members']:
-        assert list(member) == ['member', 'harness', 'label', 'joinedAt', 'leftAt', 'chat', 'continue']
+        assert list(member) == ['member', 'harness', 'label', 'joinedAt', 'leftAt', 'tag', 'chat', 'continue']
         assert list(member['chat']) == ['harness', 'label', 'mode']
     for local in ('python', 'resume', SID_A, json.dumps(str(tmp_path))[1:-1], tmp_path.as_posix()):
         assert local not in out, local  # facts and codes only: no command text, conversation id or folder
@@ -468,7 +468,8 @@ def test_role_show_passes_pi_and_ag_gates(folder, tmp_path, monkeypatch, capsys)
         assert sessions.main(['role', 'show'], said, NOW) == 0, extra or markers
         assert 'coordinator: vacant' in capsys.readouterr().out
         assert sessions.main(['role', 'join', 'coordinator'], said, NOW) == 2
-        assert role.PI_AG_JOIN not in capsys.readouterr().out
+        out = capsys.readouterr().out
+        assert role.LATER_JOIN not in out and role.EXTENSION_JOIN_ONLY not in out
     worker = {'CLAUDE_CONFIG_DIR': str(tmp_path), 'SINTER_PI_RUN': '1', **PI_ENV}
     assert sessions.main(['role', 'show'], worker, NOW) == 2
     assert capsys.readouterr().out.strip() == PI_WORKER_ONLY

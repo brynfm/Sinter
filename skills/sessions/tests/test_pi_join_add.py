@@ -430,14 +430,15 @@ def test_add_listed_at_read_removed_at_write_refused(pi_board, tmp_path, capsys,
 
 def test_add_for_own_bound_name_unlisted_takes_the_write(pi_board, tmp_path, monkeypatch):
     """I2: this row bound to the name, the name off the list (external remove refuses that; pinned anyway): `--add`
-    with the intent writes the name back and queues the notice, never the bound-only branch."""
+    with the intent writes the name back. j614 S2b: the role is known by its binding (role_bindings, the truth), so
+    nothing is added and no notice queued; the externals row follows the binding, also on the holder's own rejoin."""
     assert pi(tmp_path, 'join', '--role', ROLE) == 0
     with sessions._writing(pi_board) as conn:
         store.remove_external(conn, NAME)
     write_intent(role=ROLE)
     assert add(tmp_path, monkeypatch, role=ROLE) == 0
     assert kept(pi_board) == [NAME] and named(pi_board) == NAME
-    assert [item['sender']['name'] for item in notices(pi_board)] == [NAME]
+    assert notices(pi_board) == []
 
 
 def test_not_listed_exit_4(pi_board, tmp_path, capsys):

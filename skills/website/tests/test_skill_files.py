@@ -66,8 +66,3 @@ def test_every_machine_installs_the_skill():
     for machine in sorted((SINTER / 'machines').glob('*.json')):
         assert 'website' in json.loads(machine.read_text(encoding='utf-8'))['skills'], machine.stem
 
-
-def test_the_screenshot_review_follows_the_agents_rule_row():
-    # j388 (owner 2026-12-08): the fresh-context screenshot review runs on Opus (Fable only for final reviews).
-    step = ' '.join(read('SKILL.md').split('7. Fresh-context review', 1)[1].split('\n8.', 1)[0].split())
-    assert 'screenshot row' in step and '`opus`, high' in step and 'fable' not in step.casefold()

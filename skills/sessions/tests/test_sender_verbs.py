@@ -19,6 +19,7 @@ import sessions_directory
 import sessions_external as external
 import sessions_high_water as high_water
 import sessions_outside as outside
+import sessions_outside_verbs as outside_verbs  # go and done read _claim, _writing there
 import sessions_pi_billing
 import sessions_pi_state as pi_state
 import sessions_pi_tree as pi_tree
@@ -169,6 +170,18 @@ def test_every_text_argument_classified():
         seen.add((path, dest))
     assert seen == {(path, dest) for path, table in verbs.TEXT_ARGUMENTS.items() for dest in table}
     assert set(verbs.RECIPIENTS) | set(verbs.AT_DELIVERY) <= set(verbs.TEXT_ARGUMENTS)
+
+
+def test_pi_roles_previous_file_is_no_free_text(monkeypatch):
+    """Review M1: a leveled Pi chat's bare /sinter-join passes Pi's previous session file (read, never delivered);
+    an absolute `.jsonl` path is no free text, any other value still is."""
+    tainted(monkeypatch)
+    opens(monkeypatch, lambda: pytest.fail('store opened'))
+    for path in ('/home/u/.pi/agent/sessions/a/2026-12-17_x.jsonl', 'C:/u/.pi/agent/sessions/a/2026-12-17_x.jsonl'):
+        gate('pi', 'session', 'roles', '--previous', path)
+    use_store(monkeypatch, 'open')
+    for text in ('payroll notes.jsonl', '/a/b.txt', '/a/b' + chr(10) + 'c.jsonl'):
+        refused('pi', 'session', 'roles', '--previous', text)
 
 
 def test_new_modules_import_first():
@@ -741,7 +754,7 @@ def test_done_note_opens_the_store_before_the_write(rig, no_walk, tmp_path, monk
                 yield conn
         finally:
             writing.pop()
-    monkeypatch.setattr(outside, '_writing', spied)
+    monkeypatch.setattr(outside_verbs, '_writing', spied)
     opens(monkeypatch, lambda: opened.append(bool(writing)) or Store('open'))
     assert pi_as(monkeypatch, tmp_path, 'done', f'j{number}', '--note-file', str(message_file(tmp_path, SECRET))) == 0
     assert opened[:1] == [False] and reader.read_level(row(M_CHAT)) == 'personal'

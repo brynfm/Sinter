@@ -286,6 +286,7 @@ class FakePi:
         assert done.returncode == 0, done.stderr
         out = json.loads(done.stdout)
         assert not [result for result in out['results'] if 'threw' in (result.get('result') or {})], out
+        out['stderr'] = done.stderr  # print mode's lines (T8)
         return out
 
     def calls(self) -> list[list[str]]:
@@ -852,7 +853,7 @@ here = Path(__file__).resolve().parent
 env = {name: os.environ.get(name) for name in ('PI_CODING_AGENT', 'PI_SESSION_ID', 'PI_SESSION_FILE')}
 with open(here / 'join-calls.jsonl', 'a', encoding='utf-8') as log:
     print(json.dumps({'orig': sys.orig_argv, 'cwd': os.getcwd(), 'env': env}), file=log)
-key = 'add' if '--add' in sys.argv else 'plain'
+key = 'add' if '--add' in sys.argv else 'roles' if sys.argv[1:4] == ['pi', 'session', 'roles'] else 'plain'
 stdin = sys.stdin.buffer.read().decode('utf-8', 'replace') if sys.stdin is not None else None
 with open(here / 'join-inputs.jsonl', 'a', encoding='utf-8') as log:
     print(json.dumps({'key': key, 'stdin': stdin, 'environ': dict(os.environ)}), file=log)
@@ -871,15 +872,16 @@ def command(args: str, name: str = 'sinter-join', **extra) -> dict:
 
 class JoinPi(FakePi):
     """A FakePi whose config names a stub sessions.py (logs its own argv, cwd and env, its stdin and whole env apart;
-    answers as scripted: `answer` for a plain join, `add` for one with --add)."""
+    answers as scripted: `answer` for a plain join, `add` for one with --add, `roles` for `pi session roles`)."""
 
     STUB = STUB_SESSIONS
 
-    def __init__(self, root: Path, answer: dict | None = None, add: dict | None = None, **options) -> None:
+    def __init__(self, root: Path, answer: dict | None = None, add: dict | None = None, roles: dict | None = None,
+                 **options) -> None:
         self.stub = root / 'skill' / 'sessions.py'
         self.stub.parent.mkdir(parents=True)
         self.stub.write_text(self.STUB, encoding='utf-8')
-        answers = {'plain': answer or {}, 'add': add or {}}
+        answers = {'plain': answer or {}, 'add': add or {}, 'roles': roles or {}}
         (self.stub.parent / 'join-answer.json').write_text(json.dumps(answers), encoding='utf-8')
         config = {'python': sys.executable, 'prefix': PREFIX, 'sessions': str(self.stub)}
         super().__init__(root, config=config, **options)
@@ -1719,6 +1721,93 @@ def test_join_add_refused_shows_its_line(tmp_path):
     out = run_confirmed_add(pi)
     assert add_flags(pi) == [False, True] and len(out['selects']) == 1
     assert out['notices'][1:] == [{'message': 'This add needs /sinter-join typed in the Pi terminal.', 'level': 'error'}]
+
+
+@needs_node
+def test_join_held_seat_shows_the_owner_command_and_never_confirms(tmp_path):
+    """j614 S2b T7: a seat held by a live member (exit 2, one line naming the owner's role claim --takeover): that line
+    as the error notice; no select, no confirm, no --add run, no intent, no message (decision 2026-12-13: no
+    extension-confirm route for a held seat)."""
+    from sessions_pi_seat import SEAT_HELD, owner_moves
+    held = SEAT_HELD.format(role='r', label='builder', harness='claude', member='1') + owner_moves('PFX', 'r', ROW)
+    pi = JoinPi(tmp_path, {'stdout': held + NEWLINE, 'exit': 2})
+    out = pi.run([start(), command('r', ctx=tui())], {'*': pi.reply()}, tty=(True, True))
+    assert add_flags(pi) == [False] and out['selects'] == [] and out['confirms'] == []
+    assert not (pi.root / 'state' / 'join-intents').exists()
+    assert out['notices'][1:] == [{'message': held, 'level': 'error'}] and out['sent'] == []
+
+
+# -- j614 S2b T8: /sinter-join with no role --------------------------------------------------------------------------
+
+def roles_answer(retake: str | None = None, free: tuple[str, ...] = (), held: tuple[str, ...] = ()) -> dict:
+    """`pi session roles`' one JSON line (sessions_pi_pick)."""
+    return {'stdout': json.dumps({'retake': retake, 'free': list(free), 'held': list(held)}) + NEWLINE}
+
+
+def new_start(previous: str) -> dict:
+    """The new runtime's start after /new (Pi 1.7 docs): its reason and the session file the window left."""
+    return emit('session_start', {'type': 'session_start', 'reason': 'new', 'previousSessionFile': previous})
+
+
+def verbs(pi: JoinPi) -> list[list[str]]:
+    """Each stub run's arguments after sessions.py."""
+    return [one['orig'][3:] for one in pi.spawned()]
+
+
+@needs_node
+def test_bare_join_after_new_retakes_the_role_the_window_held(tmp_path):
+    """After /new, a bare /sinter-join asks `pi session roles` with Pi's previousSessionFile; its retake is joined at
+    once, told first, no list and no confirm; a startup start passes no previous file."""
+    previous = str(tmp_path / 'old session.jsonl')
+    pi = JoinPi(tmp_path / 'new', {'stdout': 'B'}, roles=roles_answer('r', free=('a',)))
+    out = pi.run([new_start(previous), command('', ctx=tui())], {'*': pi.reply()}, tty=(True, True))
+    assert verbs(pi) == [['pi', 'session', 'roles', f'--previous={previous}'], ['pi', 'session', 'join', '--role', 'r']]
+    assert out['selects'] == [] and out['confirms'] == []
+    assert 'pi:r' in out['notices'][0]['message'] and out['notices'][-1] == {'message': 'Joined pi:r', 'level': None}
+    assert any(one['message']['content'] == 'B' for one in out['sent'])
+    fresh = JoinPi(tmp_path / 'fresh', {'stdout': 'B'}, roles=roles_answer(free=('a',)))
+    fresh.run([start(), command('', ctx=tui(select=0))], {'*': fresh.reply()}, tty=(True, True))
+    assert verbs(fresh) == [['pi', 'session', 'roles']]
+
+
+@needs_node
+@pytest.mark.parametrize('select, joined', [(0, None), ('cancel', None), ('throw', None), ('pi:c', None), (2, 'b')],
+                         ids=['none first', 'cancelled', 'select fails', 'not offered', 'picked'])
+def test_bare_join_in_a_fresh_window_offers_a_pick_list(tmp_path, select, joined):
+    """Review focus 5: a fresh window -> a select of the free roles as Python listed them, a no-join option first (a
+    stray Enter joins nothing), blockedKind permission, never confirm; only an offered role picked is joined."""
+    pi = JoinPi(tmp_path, {'stdout': 'B'}, roles=roles_answer(free=('a', 'b'), held=('c',)))
+    out = pi.run([start(), command('', ctx=tui(select=select))], {'*': pi.reply()}, tty=(True, True))
+    [(_, options, opts)] = out['selects']
+    assert options[1:] == ['pi:a', 'pi:b'] and not options[0].startswith('pi:') and opts == {'blockedKind': 'permission'}
+    assert out['confirms'] == [] and verbs(pi)[0] == ['pi', 'session', 'roles']
+    if joined is None:
+        assert len(verbs(pi)) == 1 and out['notices'] == [{'message': 'Not joined.', 'level': None}]
+        assert out['sent'] == []
+    else:
+        assert verbs(pi)[1:] == [['pi', 'session', 'join', '--role', joined]]
+
+
+@needs_node
+def test_bare_join_none_free_names_the_held_roles(tmp_path):
+    """No free role: one line naming the held ones and /sinter-join <role>; no list, no join."""
+    pi = JoinPi(tmp_path, {'stdout': 'B'}, roles=roles_answer(held=('c', 'd')))
+    out = pi.run([start(), command('', ctx=tui())], {'*': pi.reply()}, tty=(True, True))
+    assert len(verbs(pi)) == 1 and out['selects'] == [] and out['sent'] == []
+    [notice] = out['notices']
+    assert 'c, d' in notice['message'] and '/sinter-join <role>' in notice['message']
+
+
+@needs_node
+def test_bare_join_without_ui_prints_the_free_roles_and_never_joins(tmp_path):
+    """Print mode (no UI): one line on stderr naming the free roles and /sinter-join <role>; no list, no join, even
+    with a retake; a named join there stays silent."""
+    pi = JoinPi(tmp_path, {'stdout': 'B'}, roles=roles_answer('r', free=('a', 'b')))
+    out = pi.run([new_start(str(tmp_path / 'old.jsonl')), command(''), command('r')], {'*': pi.reply()}, has_ui=False)
+    assert [one[:3] for one in verbs(pi)] == [['pi', 'session', 'roles']]
+    assert out['selects'] == [] and out['notices'] == [] and out['sent'] == []
+    [line] = [one for one in out['stderr'].splitlines() if one.startswith('Sinter:')]
+    assert 'a, b' in line and '/sinter-join <role>' in line
 
 
 @needs_node

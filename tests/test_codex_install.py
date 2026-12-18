@@ -350,7 +350,7 @@ def test_testing_not_shipped(name, system, python):
     assert 'testing' not in listed['skills'] and 'testing' not in listed['rules']
     assert listed['rules'] == [rule for rule in ag['rules'] if rule != 'testing']
     assert (listed['harness'], listed['system'], listed['python'], listed['skills']) == ('codex', system, python,
-                                                                                         ['knowledge'])
+                                                                                         ['knowledge', 'catch-up'])
     assert 'third_party' not in listed
 
 

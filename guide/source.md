@@ -34,6 +34,7 @@ Each machine gets these, except where a note says otherwise. A skill is a writte
 
 <!-- generated: skills -->
 - `backup`: finds what a project could lose, plans its backup and proves a restore works.
+- `catch-up`: says whether a job is still worth doing, where it stands and its next step, or drops stale work.
 - `design-systems`: gives a project a shared look: colours, type, spacing and tone.
 - `knowledge`: records what was learned and decided, so later sessions can find it.
 - `new-project`: plans the project, its first checks and when to bring in each role.

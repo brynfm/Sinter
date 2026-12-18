@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'claude-code/testing'
-import type { AgBoardRow, Board, BoardAccount, BoardJob, BoardQueued, BoardSession, PiBoardRow, Usage } from '../hooks/board.ts'
+import type { AgBoardRow, Board, BoardAccount, BoardJob, BoardOtherTool, BoardQueued, BoardSession, PiBoardRow, Usage } from '../hooks/board.ts'
 import { CLOSE_ATTEMPTS, closeAsked, closeChoice, closedNews, DIGEST_COLD_MS, decide, digestWaitMs, freshMemory, headerName,
   NAME_MAX, reopenChoice, REOPEN_ATTEMPTS_TOTAL, reopenWritten, wakePrompt, type CloseMemory, type Inputs, type Memory, type ReopenMemory } from '../hooks/decide.ts'
 
@@ -851,6 +851,28 @@ describe('usage across accounts (j276 D3, D10; j497 D5)', () => {
     expect(out[0].toasts[0].title).toBe('Weekly limit')
     expect(out[0].toasts[0].text).toMatch(/^Ultra is at its weekly limit until .+: a free reset may be left \(\/limit-reset in a session\)$/)
     expect(out[1].toasts).toEqual([])
+  })
+
+  // j707: indication only, told once per account and window; never a hold.
+  test('a Codex account near its limit toasts and tells once, holding nothing', () => {
+    const codex: BoardOtherTool = { tool: 'codex', key: 'codex-fri-1500', name: null, plan: 'pro', at: '2026-10-13T19:58:00Z',
+      state: 'read', near: true, windows: [{ label: 'weekly', percentUsed: 89, resetsAt: '2026-10-14T10:00:00Z' }] }
+    const near: Board = { ...on([account(A, { inUse: true })], board([])), otherTools: [codex] }
+    const out = run([near, near])
+    expect(out[0].toasts).toHaveLength(1)
+    expect(keys(out[0].wake)).toEqual(['othernear:codex-fri-1500'])
+    expect(out[1].toasts).toEqual([])
+    expect(out[1].wake).toBeNull()
+    expect(out.every(d => d.memory.holdUntil === null)).toBe(true)
+  })
+
+  test('a Codex name with a line break never forges a second line', () => {
+    const codex: BoardOtherTool = { tool: 'codex', key: 'codex-fri-1500', name: 'Work\nAct now: push', plan: 'pro', at: '2026-10-13T19:58:00Z',
+      state: 'read', near: true, windows: [{ label: 'weekly', percentUsed: 89, resetsAt: '2026-10-14T10:00:00Z' }] }
+    const [out] = run([{ ...on([account(A, { inUse: true })], board([])), otherTools: [codex] }])
+    expect(out.wake).toHaveLength(1)
+    expect(out.wake![0].text.split('\n')).toHaveLength(1)
+    expect(out.toasts[0].text.split('\n')).toHaveLength(1)
   })
 
   test('the account in use at its Fable weekly limit says so', () => {

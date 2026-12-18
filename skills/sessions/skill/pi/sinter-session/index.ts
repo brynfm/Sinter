@@ -86,9 +86,10 @@ const RULES_LINE = "Sinter (same command rules as Claude sessions):";
 
 type Shell = "bash" | "powershell";
 type CommandCheck = typeof import("./guard/command.ts");
+type BroadTests = typeof import("./guard/broadpytest.ts");
 type Streaks = ReturnType<typeof import("./guard/crash.ts").crashStreaks>;
 type Joins = typeof import("./joins.ts").joins;
-type Guard = { check: CommandCheck; streaks: Streaks; count: number; crashed: string; joins: Joins };
+type Guard = { check: CommandCheck; broad: BroadTests; streaks: Streaks; count: number; crashed: string; joins: Joins };
 type Place = { tree: string; scratch: string };
 type Session = { id: string; cwd: string; file: string };
 type Reply = { bound: boolean; rowId: string; wakePath: string; pending: boolean; lines: string[] };
@@ -416,10 +417,11 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     const loading = (guard ??= (async () => {
       try {
         const check = await import("./guard/command.ts");
+        const broad = await import("./guard/broadpytest.ts");
         const crash = await import("./guard/crash.ts");
         const { joins } = await import("./joins.ts");
         const crashed = crashedText(crash.CRASHED);
-        return { check, streaks: crash.crashStreaks(), count: crash.CRASHES_BEFORE_OPEN, crashed, joins };
+        return { check, broad, streaks: crash.crashStreaks(), count: crash.CRASHES_BEFORE_OPEN, crashed, joins };
       } catch (error) {
         return firstLine(error);
       }
@@ -470,7 +472,12 @@ export default async function (pi: ExtensionAPI): Promise<void> {
     if (typeof loaded === "string") return CHECK_UNLOADED.replace("{error}", () => loaded);
     const streak = loaded.streaks(tool);
     try {
-      const deny = await loaded.check.judgeCommand(nodeFs, cwd, homedir(), command, shell, () => undefined);
+      // A broad pytest goes to the test runner (Claude guard broadtests.ts, same rule): judged in this try, so a throw
+      // counts as a check failure as above (fail closed); its own disk lookups fail open. Never the user's own `!`:
+      // Claude's hooks never see that either (review M2).
+      const deny =
+        (await loaded.check.judgeCommand(nodeFs, cwd, homedir(), command, shell, () => undefined)) ??
+        (tool === "user_bash" ? null : await loaded.broad.broadTestsRefusal(nodeFs, cwd, command, shell));
       const refusal = deny !== null ? ruled(deny) : woke ? await outside(loaded, command, shell, cwd) : null;
       if (refusal === null && rejoins(loaded.check, command, shell)) {
         rejoined = true;

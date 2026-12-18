@@ -62,7 +62,8 @@ _MEMBER = ('member_id, harness, label, thread_hash, state, code_hash, code_expir
 _MESSAGE = ('id, from_member, from_harness, to_member, to_role, kind, reply_to, body, body_hash, created_at, '
             'collected_at, collected_by, body_cleared_at')
 _MESSAGE_INSERT = _MESSAGE.removeprefix('id, ')
-# Every key naming a Claude or Pi sessions row as str(id), repointed by a merge. Text keys: not in
+# Every key naming a Claude sessions row as str(id), repointed by a merge (a Pi chat's keys are its row id, `pi-...`:
+# no Pi merge exists; a takeover repoints them, sessions_outside_takeover). Text keys: not in
 # sessions_merge_proof._REFERENCES (spec D1).
 _MEMBER_KEYS = ('UPDATE messages SET from_member = ? WHERE from_member = ?',
                 'UPDATE messages SET to_member = ? WHERE to_member = ?',
@@ -163,6 +164,7 @@ def carry_job_columns(conn: sqlite3.Connection, table: str) -> None:
 
 
 SESSION, OWNER_JOIN = 'session', 'owner-join'  # harnesses.json `membership`: Claude by session, Codex by owner code
+EXTENSION_JOIN, LATER = 'extension-join', 'later'  # Pi by its own `pi session join` (j614 S2b); no route yet
 
 
 def membership(harness: str | None) -> str | None:

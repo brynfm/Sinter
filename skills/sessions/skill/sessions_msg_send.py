@@ -71,10 +71,13 @@ NONE_SENT = 'No messages sent.'
 MORE = '{count} more: {command}'
 RESUME = 'resume: msg inbox --after m{id}'  # re-lists this batch: a cut tool output loses nothing
 CLEARED = '(body cleared after {days} days)'
-PI_LATER = 'Pi sessions join messages in a later stage: use queue --note'
 RECIPIENT_MOVED = 'the recipient changed while the message was checked: nothing stored, send again'
 PRIVATE_IN_MESSAGE = ("the message holds a name this project keeps private (private-names.local.txt): a message to "
                       "another harness's chat or a role carries none")
+NO_RECIPIENT = '--to names no recipient'
+STDIN_ONE = 'standard input is read once: --text-file - takes one recipient'
+STORED_QUIET = ' Quiet: not rung.'
+ALREADY_QUIET = ' (quiet: it was not rung, and this send rings nothing either)'
 TEXT_FILE_PLACE = ("a --text-file for another harness's chat or a role is read from inside the project or the temp "
                    "folder, never from the Claude config folder")
 
@@ -109,7 +112,10 @@ class SenderFacts:
 
 def add_parsers(subparsers: argparse._SubParsersAction) -> None:
     send = subparsers.add_parser('send', help='store a message for a member, a Claude session or role:<role>')
-    send.add_argument('--to', required=True, help='a member id, a Claude session, or role:<role>')
+    send.add_argument('--to', required=True, action='append',
+                      help='a member id, a Claude session, or role:<role>; several: a comma list or repeated')
+    send.add_argument('--quiet', action='store_true',
+                      help='file the message without ringing (no Codex notice, no Claude wake): read at msg inbox')
     send.add_argument('--kind', choices=(*msg_store.KINDS, msg_task.TASK), default='note',
                       help="a label only (default note); task: the coordinator's ordinary work for one Codex chat")
     send.add_argument('--reply-to', dest='reply_to', help='m<N>: the message this answers')
@@ -128,8 +134,30 @@ def add_parsers(subparsers: argparse._SubParsersAction) -> None:
 Handler = Callable[[Path, argparse.Namespace, Mapping[str, str], datetime], int]  # Task 3's order
 
 
+def recipients(to: str | Sequence[str]) -> list[str]:
+    """`--to` words: each repeat or comma part one recipient, in order, without repeats."""
+    parts = [to] if isinstance(to, str) else list(to)
+    names = [name.strip() for part in parts for name in part.split(',') if name.strip()]
+    return list(dict.fromkeys(names))
+
+
 def _send(root: Path, args: argparse.Namespace, env: Mapping[str, str], now: datetime) -> int:
-    return run_send(root, env, now, args.to, args.kind, args.reply_to, args.text, args.text_file)
+    names = recipients(args.to)
+    quiet = bool(getattr(args, 'quiet', False))
+    if not names:
+        raise Refusal(NO_RECIPIENT)
+    if len(names) > 1 and args.text_file == STDIN_TEXT:
+        raise Refusal(STDIN_ONE)
+    if len(names) == 1:
+        return run_send(root, env, now, names[0], args.kind, args.reply_to, args.text, args.text_file, quiet)
+    failed = False
+    for name in names:  # one row each; a refusal for one recipient stops none of the others
+        try:
+            run_send(root, env, now, name, args.kind, args.reply_to, args.text, args.text_file, quiet)
+        except (Refusal, store.StoreError) as refusal:  # a store error on one recipient reports and carries on
+            print(f'{_one_line(name)}: {refusal}')
+            failed = True
+    return 1 if failed else 0
 
 
 def _inbox(root: Path, args: argparse.Namespace, env: Mapping[str, str], now: datetime) -> int:
@@ -150,8 +178,9 @@ HANDLERS: dict[str, Handler] = {'send': _send, 'inbox': _inbox, 'read': _read, '
 # -- the verbs --------------------------------------------------------------------------------------------------------
 
 def run_send(root: Path, env: Mapping[str, str], now: datetime, to: str, kind: str, reply_to: str | None,
-             text: str | None, text_file: str | None) -> int:
-    """Spec D3: resolve the caller and `to` (refused: unknown, not admitted, self, Claude to Claude, an unreadable
+             text: str | None, text_file: str | None, quiet: bool = False) -> int:
+    """`quiet`: marked in the log, never rung: a Codex chat gets no notice, a Claude session no wake or unread count.
+    Spec D3: resolve the caller and `to` (refused: unknown, not admitted, self, Claude to Claude, an unreadable
     reply-to), clean and check the text, then in one write: the same key within MSG_DEDUPE_SECONDS -> the stored id,
     no row; the caps; the row."""
     walk = user_view.process_walk()
@@ -179,6 +208,7 @@ def run_send(root: Path, env: Mapping[str, str], now: datetime, to: str, kind: s
     kind = msg_task.STORED_KIND if is_task else kind
     stamp = _stamp(now)
     chat: msg_store.ChatMember | None = None  # the Codex chat to ring (j686)
+    was_quiet = False  # a resend found its stored row quiet
     with _writing(project) as conn:  # the checks again where they count: a state may have moved since the read
         who = members.speaker(env, project, conn, walk, now=now)
         if _target(conn, project, who, to) != target:  # review T4-M3: the reader the checks judged, or none
@@ -200,13 +230,17 @@ def run_send(root: Path, env: Mapping[str, str], now: datetime, to: str, kind: s
             stored = True
             if is_task:
                 msg_task.mark(conn, stamp, who.member_id, found)
-            if target.to_member is not None and target.codex_or_role:
+            if quiet:
+                msg_unread.mark_quiet(conn, stamp, who.member_id, found)
+            elif target.to_member is not None and target.codex_or_role:
                 chat = msg_store.chat_member(conn, target.to_member)
                 count = msg_store.count_uncollected(conn, to_member=target.to_member)
                 held_back = msg_ring.claim(conn, target.to_member, found, now)
         else:
             stored = False
-    print(STORED.format(id=found, recipient=target.shown) if stored else ALREADY.format(id=found))
+            was_quiet = msg_unread.quiet_id(conn, who.member_id, found)  # the stored row says what it is
+    print((STORED.format(id=found, recipient=target.shown) + (STORED_QUIET if quiet else '')) if stored
+          else ALREADY.format(id=found) + (ALREADY_QUIET if was_quiet else ''))
     if chat is not None:  # after the write: the message is kept whatever the ring does
         print(msg_ring.NOT_RUNG.format(why=held_back) if held_back is not None else
               msg_ring.ring(env, project, chat, found, count, now, is_task))
@@ -366,7 +400,9 @@ def _sender_facts(conn: Connection, message: msg_store.Message) -> SenderFacts:
         return SenderFacts(chat.label, None, {'member': 'now', 'left': 'left'}.get(chat.state, 'revoked'))
     with classified(conn.path):
         row = conn.execute('SELECT conversation_id, name, has_file FROM sessions WHERE id = ?',
-                           (int(message.from_member),)).fetchone() if message.from_member.isdigit() else None
+                           (int(message.from_member),)).fetchone() if message.from_member.isdigit() else \
+            conn.execute('SELECT conversation_id, name, has_file FROM sessions WHERE conversation_id = ?',
+                         (message.from_member,)).fetchone() if harness_of(message.from_member) == PI else None
     if row is None:
         return SenderFacts('', None, 'left')
     return SenderFacts(row['name'] or '', row['conversation_id'], 'now' if row['has_file'] else 'left',  # T4-M9
@@ -445,10 +481,14 @@ def _target(conn: Connection, project: Path, who: members.Speaker, to: str) -> T
         target = Target(text, None, chat.harness, f'{_one_line(sanitize(chat.label))} ({text})', None)
     else:
         number, conversation, name = _session_row(conn, text, msg_store.membership(who.harness) != msg_store.SESSION, project)
-        if harness_of(conversation) == PI:  # review T4-M11: no Pi reader collects before S2.2; none piles up
-            raise Refusal(PI_LATER)
+        pi = harness_of(conversation) == PI  # S2.2: a Pi chat's member id is its row id (its conversation id)
+        if number == who.session_row:
+            raise Refusal(SELF)
+        if pi and conn.execute('SELECT 1 FROM role_members WHERE member_id = ? AND left_at IS NULL',
+                               (conversation,)).fetchone() is None:  # review M3: none piles up for a non-member
+            raise Refusal(NOT_TAKING.format(to=_one_line(text), state='not a role member'))
         shown = name if msg_store.membership(who.harness) == msg_store.SESSION else _shown_outside(project, name, conversation)
-        target = Target(str(number), None, PI if harness_of(conversation) == PI else 'claude',
+        target = Target(conversation if pi else str(number), None, PI if pi else 'claude',
                         _one_line(sanitize(shown)) or str(number), conversation)
     if target.to_member == who.member_id:
         raise Refusal(SELF)

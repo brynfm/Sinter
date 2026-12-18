@@ -175,6 +175,12 @@ PLAN_SIZES = {'pro': 1, 'max': 5, 'ultra': 20, 'teams-standard': 1.25, 'teams-pr
 # j74: Anthropic renamed Max 5x -> Max, Max 20x -> Ultra; an old key, stored or typed, reads as its new one.
 OLD_PLANS = {'max5x': 'max', 'max20x': 'ultra'}
 FIVE_HOUR_PLANS = tuple(plan for plan in PLAN_SIZES if plan != 'ultra')  # Ultra: weekly limits only, no five-hour
+# j707: plans `account tool <tool> --plan` takes; checked 2026-12-18 against the vendors' plan pages (prolite: seen in
+# Codex's own data). A read plan outside the list is shown as read; only a typed plan is checked. No size: no pace.
+TOOL_PLANS = {'codex': ('free', 'go', 'plus', 'prolite', 'pro', 'business', 'enterprise', 'edu'),
+              'antigravity': ('free', 'plus', 'pro', 'ultra')}
+OTHER_TOOL_NEAR_PERCENT = 85  # a Codex window this full: a near notice, indication only (own value: never a hold)
+OTHER_TOOL_FILES = 20  # the newest Codex chat files read for usage per board build
 AT_ONCE_MAX = 20  # the side bar's limit on what a click may ask for; the total: 1 or more, as `day set --total` (j159)
 REQUEST_MAX_AGE = timedelta(minutes=10)  # a side-bar request older than this is deleted unapplied: never late
 REQUEST_SKEW = timedelta(minutes=1)  # one stamped further ahead than this is refused: it would never expire

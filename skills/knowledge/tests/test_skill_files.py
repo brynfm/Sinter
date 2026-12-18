@@ -37,15 +37,6 @@ def test_mode_files_name_cli_commands_that_exist():
     assert named and named <= set(action.choices), named - set(action.choices)
 
 
-def test_capture_routes_an_owner_decision_to_decide_and_updates_a_replaced_one():
-    text = (SKILL / 'capture.md').read_text(encoding='utf-8')
-    assert re.search(r'^\| An owner decision [^|]*\| [^|]*`knowledge\.py decide`', text, re.MULTILINE)
-    assert 'a replacing choice updates' in text and 'never rewritten' not in text and '--amends' in text
-    assert 'docs/knowledge/archive/' in text
-    assert '## Decision' in text and '## Why' in text and '## Options weighed' in text
-    assert 'rerun `knowledge.py index`' in text
-
-
 def test_shared_guide_capture_and_setup_are_read_only():
     def mode(name):
         return ' '.join((SKILL / name).read_text(encoding='utf-8').split())

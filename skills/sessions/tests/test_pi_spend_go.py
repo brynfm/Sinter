@@ -12,6 +12,7 @@ import outside_hook_core as core
 import outside_hook_cost as cost
 import outside_hook_plan as plans
 import sessions_outside
+import sessions_outside_verbs  # go and done read _claim, _writing there
 import sessions_pi_billing as billing
 import sessions_pi_session
 import sessions_pi_spend as pi_spend
@@ -290,7 +291,7 @@ def test_go_plan_late_mark_spends_nothing(paid_board, tmp_path, capsys, monkeypa
     plan_row('plan')
     assert go_out(tmp_path, capsys, 1)[0] == 0
     before = _row_jobs(paid_board)
-    owner, name = {'refresh': (pi_spend, 'refresh_levels'), 'claim': (sessions_outside, '_claim'),
+    owner, name = {'refresh': (pi_spend, 'refresh_levels'), 'claim': (sessions_outside_verbs, '_claim'),
                    'decision': (sessions_outside.sessions_go, 'go_decision')}[stage]
     original = getattr(owner, name)
 
@@ -405,7 +406,7 @@ def test_go_plan_claim_changes_billing(paid_board, tmp_path, capsys, monkeypatch
             if change == 'plan':
                 assert plans.mark_plan_out(pi_root(), 'openai', None, later)
 
-    monkeypatch.setattr(sessions_outside, '_claim', claimed)
+    monkeypatch.setattr(sessions_outside_verbs, '_claim', claimed)
     code, line = go_out(tmp_path, capsys, 1)
     if change == 'control':
         assert code == 0 and len(_row_jobs(paid_board)[0]) == 1
@@ -458,7 +459,7 @@ def test_pi_dollars_after_claim(paid_board, tmp_path, capsys, monkeypatch, cap, 
         caps(openai=float(cap))
         row_spend(spend, model='openai/gpt-x', provider_name='openai')
 
-    monkeypatch.setattr(sessions_outside, '_claim', claimed)
+    monkeypatch.setattr(sessions_outside_verbs, '_claim', claimed)
     code, line = go_out(tmp_path, capsys, 1)
     assert code == expected
     if expected:
@@ -486,7 +487,7 @@ def test_pi_dollars_recount_local_only(paid_board, tmp_path, capsys, monkeypatch
         else:
             row_spend(190.0, model='openai/gpt-x', provider_name='unknown')
 
-    monkeypatch.setattr(sessions_outside, '_claim', claimed)
+    monkeypatch.setattr(sessions_outside_verbs, '_claim', claimed)
     code, _ = go_out(tmp_path, capsys, 1)
     assert code == (0 if source == 'below' else sessions.STOP)
     if code:
@@ -506,7 +507,7 @@ def test_go_plan_elapsed_during_claim(paid_board, tmp_path, capsys, monkeypatch,
         original(project)
         clock[0] += delay
 
-    monkeypatch.setattr(sessions_outside, '_claim', claimed)
+    monkeypatch.setattr(sessions_outside_verbs, '_claim', claimed)
     before = _row_jobs(paid_board)
     assert go_out(tmp_path, capsys, 1)[0] == expected
     if expected:

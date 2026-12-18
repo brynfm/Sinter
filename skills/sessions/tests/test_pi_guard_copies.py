@@ -10,9 +10,10 @@ def test_the_copies_are_the_mod_sources_byte_for_byte():
 
 
 def test_the_copy_list_is_command_ts_crash_ts_and_their_imports():
-    """crash.ts joins as a second root (j363 D2: the Pi side counts check failures as the guard does)."""
-    assert copies.ROOTS == ('command.ts', 'crash.ts')
-    assert copies.copy_list() == ['ansic.ts', 'brackets.ts', 'claudefiles.ts', 'command.ts', 'crash.ts', 'drivesearch.ts',
+    """crash.ts joins as a root (j363 D2: the Pi side counts check failures as the guard does); broadpytest.ts too
+    (j699: a broad pytest sent to the runner, one rule for both)."""
+    assert copies.ROOTS == ('broadpytest.ts', 'command.ts', 'crash.ts')
+    assert copies.copy_list() == ['ansic.ts', 'brackets.ts', 'broadpytest.ts', 'claudefiles.ts', 'command.ts', 'crash.ts', 'drivesearch.ts',
                                   'folders.ts', 'heredocs.ts', 'rules.ts', 'shell.ts']
 
 
@@ -29,6 +30,7 @@ def test_an_import_from_outside_is_refused(tmp_path, monkeypatch):
     (tmp_path / 'command.ts').write_text("import { x } from './a.ts'\n", encoding='utf-8')
     (tmp_path / 'a.ts').write_text("import type { On } from 'claude-code'\n", encoding='utf-8')
     (tmp_path / 'crash.ts').write_text('export const CRASHES_BEFORE_OPEN = 3\n', encoding='utf-8')
+    (tmp_path / 'broadpytest.ts').write_text('export const BROAD = 1\n', encoding='utf-8')  # every root present
     monkeypatch.setattr(copies, 'SOURCE', tmp_path)
     with pytest.raises(ValueError, match="a.ts imports claude-code"):
         copies.copy_list()

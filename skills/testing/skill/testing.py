@@ -1466,6 +1466,8 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
         return 2
     unknown = [name for name in (getattr(args, 'target', None) or []) if name not in {t.name for t in config.targets}]
     problem = f'--target names no such target: {", ".join(unknown)}' if unknown else except_problem(config, args)
+    if problem is None and args.main and args.job:
+        problem = '--job does not apply to --main: a main run is a push check, never a job\'s one run'
     if problem is not None:
         print(problem, file=sys.stderr)
         if args.json:
@@ -1499,7 +1501,7 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
                 report.say(f'  {name}  {why}')
         return report.finish(0)
     job = None
-    if not (args.full or args.main or args.no_record or args.plan or turn.nested):  # one targeted run per job; a main run is a push check
+    if not (args.full or args.main or args.no_record or args.plan or turn.nested):  # one targeted run per job
         job = testing_once.job_id(root, args.job, args.since, os.environ)
         done = None if job is None else testing_once.last_run(records, job)
         if done is not None and any(unit not in plan.reused for unit in plan.units):

@@ -56,20 +56,20 @@ does not confirm a pair. If unclear, pause guide edits. Changes to either guide 
    inside each repository; the machine record stays per machine. Per project: one per project, as below.
    Until a role below opens, the building session keeps `docs/backup.md`, `.claude/tests.json` and, once the
    project has data, accounts or an entry point, `docs/security/audit-plan.md`.
-   **Backup, every project once opened, outside the sizing rule:** a `backup` session in the space holding the project's
-   workflow and tools (else its own), owning `docs/backup.md`, the backup command and the machine record; it never
+   **Backup, a planned role (opens when work needs protecting), outside the sizing rule:** once open, a `backup`
+   session in the space holding the project's workflow and tools (else its own), owning `docs/backup.md`, the backup command and the machine record; it never
    edits `.gitignore` or another session's files, and hands what it finds to their owners. Starter prompt: the
    backup skill's modes in order (machine if `backup.py where` has no record, project, plan). Backup declined
    (`sessions.py decline backup`) and no `docs/backup.md`: the building session runs the backup skill itself.
-   **Testing, every project once opened, outside the sizing rule:** a `tests` session in the space holding the project's
-   workflow and tools (else its own), owning `.claude/tests.json`, the test budget, slow and flaky tests, the test
+   **Testing, a planned role (opens at the first checkable result), outside the sizing rule:** once open, a `tests`
+   session in the space holding the project's workflow and tools (else its own), owning `.claude/tests.json`, the test budget, slow and flaky tests, the test
    rules in the project guide and the CI test rules (Sinter rule `testing`). It never changes what another
    session's feature tests mean; it hands findings to their owners. Starter prompt: the `testing` skill's modes in
    order (adopt if `.claude/tests.json` is missing, then check). A gates-and-perf session already holding this work
    is the role (a `gates & perf` session). Tests declined (`sessions.py decline tests`) and no `.claude/tests.json`:
    the building session runs the `testing` skill itself.
-   **Security, every project once opened, outside the sizing rule:** a `security` session in the space holding security (else
-   its own), keeping `docs/security/audit-plan.md`: the project cut into audit units, each one trust boundary (a
+   **Security, a planned role (opens before sensitive data, external access or risky work), outside the sizing
+   rule:** once open, a `security` session in the space holding security (else its own), keeping `docs/security/audit-plan.md`: the project cut into audit units, each one trust boundary (a
    network entry point, sign-in, input a user controls, a deployment, a secret), with its scope paths, its profile
    (quick, standard or deep), when it was last audited, and what calls for a re-audit (a change under its paths, a
    new entry point). Each unit is sized so one standard run of the security-audit skill finishes without compacting;

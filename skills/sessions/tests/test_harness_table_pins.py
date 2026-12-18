@@ -255,7 +255,8 @@ def join_accepts(harness: str) -> bool:
 
 def check_role_write() -> None:
     """Role member writes (spec D3, D5): each table name passes _checked_harness, an unknown one gets its refusal;
-    membership `owner-join` = `role join --harness` choices; `later` = refused as PI_AG_JOIN by _join_refusal."""
+    membership `owner-join` = `role join --harness` choices; `extension-join` = refused as EXTENSION_JOIN_ONLY and
+    `later` as LATER_JOIN by _join_refusal."""
     table = harnesses()
     for name in table:
         try:
@@ -273,8 +274,11 @@ def check_role_write() -> None:
         assert join_accepts(name) == (harness.membership == 'owner-join'), \
             disagree(name, 'membership', 'sessions_role.py:add_role_parser join --harness')
         caller = role_identity.Caller(name, 'env', (1,), True)
-        later = sessions_role._join_refusal(caller, None) == sessions_role.PI_AG_JOIN
-        assert later == (harness.membership == 'later'), disagree(name, 'membership', 'sessions_role.py:_join_refusal')
+        refusal = sessions_role._join_refusal(caller, None)
+        assert (refusal == sessions_role.LATER_JOIN) == (harness.membership == 'later'), \
+            disagree(name, 'membership', 'sessions_role.py:_join_refusal')
+        assert (refusal == sessions_role.EXTENSION_JOIN_ONLY) == (harness.membership == 'extension-join'), \
+            disagree(name, 'membership', 'sessions_role.py:_join_refusal')
 
 
 # -- by parsing source -------------------------------------------------------------------------------------------------

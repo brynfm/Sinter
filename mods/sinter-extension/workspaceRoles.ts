@@ -17,7 +17,7 @@ const ROLES_VERSION = 1, ROLES_MAX = 64, ROLE_MEMBERS_MAX = 128, ROLE_LABEL_MAX 
 type How = typeof HOWS[number]
 type Member = {
   member: string; harness: string; label: string; joinedAt: string; leftAt: string | null
-  chat: { harness: string; label: string; mode: typeof CHAT_MODES[number] }; continue: How | null
+  chat: { harness: string; label: string; mode: typeof CHAT_MODES[number] }; tag: string | null; continue: How | null
 }
 type Holder = { member: string | null; harness: string | null; harnessLabel: string | null; label: string; legacy: boolean }
 type RoleLine = {
@@ -71,7 +71,8 @@ function member(v: unknown): Member {
   check(among(CHAT_MODES, chat.mode) && (how === null || among(HOWS, how)))
   const harness = code(chat.harness)
   return { member: v.member, harness: code(v.harness), label: label(v.label, v.member), joinedAt: time(v.joinedAt),
-    leftAt: optional(v.leftAt, time), chat: { harness, label: label(chat.label, harness), mode: chat.mode }, continue: how }
+    leftAt: optional(v.leftAt, time), chat: { harness, label: label(chat.label, harness), mode: chat.mode },
+    tag: optional(v.tag, code), continue: how }
 }
 
 function role(v: unknown): RoleLine {

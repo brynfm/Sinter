@@ -15,6 +15,7 @@ import sessions_files
 import sessions_msg
 import sessions_msg_members as members
 import sessions_msg_store as msg_store
+import sessions_pi_caller as pi_caller
 import sessions_role_store as roles
 import sessions_store as store
 import sessions_user_view
@@ -463,7 +464,7 @@ def test_codex_env_id_under_claude_walk_ignored(rig):
     rig.member()
     assert rig.refusal(CLAUDE, THREAD) == members.WORKER_NO_MEMBERSHIP
     assert rig.speaker(TERMINAL, THREAD).proof == members.ENV_ONLY  # d410: a cut walk + thread id is the chat
-    assert rig.refusal(PI, THREAD) == members.NOT_MEMBER
+    assert rig.refusal(PI, THREAD) == pi_caller.PI_NO_SESSION_ID  # j699: a Pi walk takes the Pi caller rules
     assert rig.join('Twice', None, walk=CLAUDE, CLAUDE_CODE_SESSION_ID=SID_A) == (1, members.CODEX_ONLY + chr(10))
     assert rig.leave(None, walk=CLAUDE, CLAUDE_CODE_SESSION_ID=SID_A) == (1, members.CODEX_ONLY + chr(10))
     assert len(rig.rows()) == 1 and rig.chat().state == 'member'
@@ -682,7 +683,7 @@ def test_cut_walk_with_harness_above_or_harness_env_not_a_chat(rig):
     """Ruling d410 negatives: a claude or pi row on the walk, or a Claude or Pi key in the env: never env-only."""
     rig.member()
     assert rig.refusal(walk_of('python.exe', 'pwsh.exe', 'claude.exe'), THREAD) == members.WORKER_NO_MEMBERSHIP  # j682
-    assert rig.refusal(walk_of('python.exe', 'pwsh.exe', 'pi.exe'), THREAD) == members.NOT_MEMBER
+    assert rig.refusal(walk_of('python.exe', 'pwsh.exe', 'pi.exe'), THREAD) == pi_caller.PI_NO_SESSION_ID  # j699
     for key, value in (('CLAUDE_CODE_SESSION_ID', SID_A), ('CLAUDE_PID', '4242'), ('PI_SESSION_ID', 'p1')):
         assert rig.refusal(CUT_WALK, THREAD, **{key: value}) == members.NOT_MEMBER, key
     assert rig.join('Fork', OTHER, walk=CUT_WALK, CLAUDE_PID='4242') == (1, members.NOT_MEMBER + chr(10))

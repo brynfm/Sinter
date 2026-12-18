@@ -75,6 +75,17 @@ def _member_id(value: str) -> bool:
     return member_id_shape(value)
 
 
+PATH_MAX_CHARS = 4096
+
+
+def _session_file(value: str) -> bool:
+    """`pi session roles --previous` (review M1): Pi's previous session file, read for its header id only, never printed
+    or delivered: an absolute path (`/` or a drive) ending `.jsonl`, no control character, at most PATH_MAX_CHARS."""
+    drive = len(value) > 2 and value[0].isalpha() and value[1] == ':'
+    return (len(value) <= PATH_MAX_CHARS and value.endswith('.jsonl') and value.isprintable()
+            and (value.startswith('/') or drive))
+
+
 _RUN: dict[str, Validator] = {'run': HANDLE}
 _SESSION: dict[str, Validator] = {'session': HANDLE}
 _OUTSIDE_STATUS: dict[str, Validator] = {'doing': FREE, 'stuck': FREE, 'on': HANDLE}
@@ -143,6 +154,7 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
                                          'runner_artefact': HANDLE, 'model_artefact': HANDLE, 'context': NUMBER,
                                          'memory_gb': GIB},
     ('pi', 'session', 'join'): {'role': HANDLE}, ('pi', 'session', 'status'): _OUTSIDE_STATUS,
+    ('pi', 'session', 'roles'): {'previous': _session_file},  # Pi's previous session file: a path
     ('pi', 'session', 'go'): {'entry': JOB}, ('pi', 'session', 'done'): {'job': JOB, 'note_file': FREE},
     ('pi', 'session', 'send'): {'to': HANDLE, 'text_file': FREE}, ('pi', 'session', 'lease'): {'provider': HANDLE},
     ('pi', 'session', 'billing'): {'provider': lambda value: PROVIDER.fullmatch(value) is not None},
@@ -180,6 +192,7 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('space', 'move'): {'session': HANDLE, 'target': FREE}, ('space', 'remove'): {'name': FREE},
     ('raise',): {'title': FREE, 'text_file': FREE}, ('raised',): {'post': FREE},
     ('worktrees',): {'names': FREE, 'into': FREE},
+    ('catch-up',): {'handle': JOB, 'why': FREE},
     ('rename-project',): {'old': FREE, 'new': FREE},
     ('rename-names',): {'from_prefix': FREE, 'to_prefix': FREE, 'projects_folder': FREE, 'project': FREE},
     ('tokens',): {'project': FREE}, ('export',): {'project': FREE, 'since': STAMP}, ('snapshot',): {'folder': FREE},
