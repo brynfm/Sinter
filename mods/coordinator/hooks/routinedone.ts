@@ -118,7 +118,8 @@ export async function holdRoutineDone(
     await note($, DONE_CUT_SHORT)
     return null
   }
-  if (advance === null || leaksPlace(advance, sender)) return null
+  // j765 D4: the user's halt: advance sent no next work, so the Done is delivered, never held.
+  if (advance === null || advance.halt !== undefined || leaksPlace(advance, sender)) return null
   // By address: the name an advance answer gave either of them (this one's included), else the first address.
   const name = 'addresses' in sender
     ? (sender.addresses.map(a => live.addressNames.get(addressKey(a))).find(n => n !== undefined) ?? sender.addresses[0])

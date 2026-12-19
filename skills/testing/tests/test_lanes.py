@@ -612,9 +612,9 @@ def test_slot_info_expects_the_lanes_packed_time(lanes, monkeypatch, side_by_sid
     said = []
     real = testing_turn.take_for
 
-    def take_for(turn, root, seconds, note, key='', need=testing_slots.ALL):
+    def take_for(turn, root, seconds, note, key='', need=testing_slots.ALL, urgent=False):
         said.append(seconds)
-        return real(turn, root, seconds, note, key, need)
+        return real(turn, root, seconds, note, key, need, urgent)
 
     monkeypatch.setattr(testing_turn, 'take_for', take_for)
     assert lanes.run('--full').code == 0

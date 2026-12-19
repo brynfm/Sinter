@@ -1,6 +1,8 @@
 """`push-main` (j554, design docs/2026-12-15-j554-push-main-design.md): the coordinator pushes the main tree's `main`
 to origin: a fast-forward only, exactly the sha checked onto exactly the base checked, protected paths only on its
-recorded `push-ok <sha>`. Part of sessions.py, one module per area (j203)."""
+recorded `push-ok <sha>`. Then the good step (j741 D2, sessions_push_good): origin/good moves to the canary's newest
+proof once it soaked proven.SOAK_SECONDS; other machines install origin/good. `--no-good` shares nothing (a version
+caught in soak stays local), `--good-only` skips main. Part of sessions.py, one module per area (j203)."""
 
 from __future__ import annotations
 
@@ -28,8 +30,9 @@ PROTECTED_PUSH = (*PROTECTED_BRANCH, 'mods/guard/', 'mods/coordinator/hooks/', '
                   'CLAUDE.local.md', 'GEMINI.md')
 # The code that enforces the list, the OK and the powers, and the installer: exact paths from the top (ruling d259).
 PROTECTED_FILES = tuple(f'skills/sessions/skill/{name}' for name in (
-    'sessions_push_main.py', 'sessions_pi_land.py', 'sessions_land_worktree.py', 'sessions_digest.py',
-    'sessions_coordination.py', 'sessions_role.py', 'role_fence.py', 'sessions_push_rights.py')) + ('sinter.py',)
+    'sessions_push_main.py', 'sessions_push_good.py', 'sessions_pi_land.py', 'sessions_land_worktree.py',
+    'sessions_digest.py', 'sessions_coordination.py', 'sessions_role.py', 'role_fence.py', 'sessions_push_rights.py'
+)) + ('sinter.py',)
 # Owner-only (decision 2026-12-14): marked in the listing; the coordinator asks the owner before logging its OK.
 # Shipped rules/ and AGENTS.md: the coordinator approves them (decision 2026-12-18 coordinator-approves-shipped-rules).
 OWNER_FOLDERS = ('settings',)
@@ -58,16 +61,39 @@ PASSED_EXITS = (0, 2)  # P5's rule; a passed full line records exit 0 today (the
 
 
 def run_push_main(folder: Path, env: Mapping[str, str], ok: str | None, dry_run: bool,
-                  unproven: str | None = None) -> int:
+                  unproven: str | None = None, now: datetime | None = None, no_good: bool = False,
+                  good_only: bool = False, good_now: str | None = None, check_good: str | None = None) -> int:
     """`push-main`: prints each step's result and one refusal at most; exit 0 pushed or nothing to push, 1 refused,
-    2 protected paths with no OK or not the main tree."""
+    2 protected paths with no OK or not the main tree. The good step follows main's (sessions_push_good): its refusal
+    after main is a Warning, exit 0."""
+    import sessions_push_good as push_good
+    moment = now or datetime.now(timezone.utc)
+    if check_good is not None:
+        return push_good.check_good_now(folder, env, good_now, check_good)
+    if no_good and good_now is not None:
+        print(push_good.BOTH)
+        return 1
+    if good_only:
+        return push_good.run_good_only(folder, env, moment, good_now, dry_run)
     try:
         main = _main(folder)
+        chosen = (push_good.good_now_sha(main, env, good_now), good_now) if good_now is not None else None
         sha, base = _checked_range(main)  # its fetch writes only refs/remotes/origin/main
         basis = _power(main, env, sha, base)  # the sha checked is the one pushed and the one a grant must name
+    except LandError as error:
+        print(str(error))
+        return error.code
+
+    def good_step() -> int:
+        if no_good:
+            print(push_good.NO_GOOD)
+            return 0
+        return push_good.share_good(main, env, moment, sha, dry_run=dry_run, good_now=chosen, basis=basis,
+                                    required=False)
+    try:
         if sha == base:
             print('Nothing to push.')
-            return 0
+            return good_step()
         print(BASIS.format(basis=basis))
         print(NL.join(_shown(line) for line in _text(_git(main, 'log', '--oneline', f'{base}..{sha}').stdout)
                       .split('\n')))
@@ -77,7 +103,7 @@ def run_push_main(folder: Path, env: Mapping[str, str], ok: str | None, dry_run:
                 + (f'; {UNPROVEN}' if unproven_ok else '') + '.')
         if dry_run:
             print(f'Dry run: would push {done}')
-            return 0
+            return good_step()
         # Exactly the checked sha onto exactly the checked base: the lease refuses a push URL elsewhere or origin moved
         # since the fetch; a commit main gains meanwhile is not pushed; no --no-verify, the pre-push scan runs.
         pushed = _run(main, 'push', '-q', f'--force-with-lease={LOCAL_REF}:{base}', REMOTE, f'{sha}:{LOCAL_REF}',
@@ -87,10 +113,10 @@ def run_push_main(folder: Path, env: Mapping[str, str], ok: str | None, dry_run:
                                'Nothing pushed.')
         print(f'Pushed {done}')
         _mark_grant(main, basis)
-        return 0
     except LandError as error:
         print(str(error))
         return error.code
+    return good_step()  # main is out: a good refusal from here is a Warning
 
 
 def _main(folder: Path) -> Path:

@@ -22,7 +22,7 @@ import pytest
 
 CONFINED_PREFIXES = ('test_migrate', 'test_rename_map', 'test_old_names', 'test_stub', 'test_window_',
                      'test_rehearsal_seam', 'test_publish_scanner', 'test_publish_repo', 'test_publish_metadata',
-                     'test_update')
+                     'test_update', 'test_profile_tier')
 NO_PROCESS_LIST_PREFIXES = ('test_publish_repo', 'test_publish_metadata')  # --config-changed's terminal gate (P5)
 SESSIONS_SKILL = Path(__file__).resolve().parent.parent / 'skills' / 'sessions' / 'skill'
 ROOT_VARIABLES = ('CLAUDE_CONFIG_DIR', 'USERPROFILE', 'HOME', 'LOCALAPPDATA', 'APPDATA')
@@ -241,6 +241,14 @@ def confine_roots(request, monkeypatch, tmp_path_factory, font_registry):
 
 
 @pytest.fixture(autouse=True)
+def no_harness_session_ids(monkeypatch):
+    """The chat running the tests: its harness id never reaches any test (a test that needs one sets it)."""
+    for key in ('CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'PI_SESSION_ID',
+                'ANTIGRAVITY_CONVERSATION_ID'):
+        monkeypatch.delenv(key, raising=False)
+
+
+@pytest.fixture(autouse=True)
 def test_turn_folder(monkeypatch, tmp_path_factory):
     """A runner started by a test never takes, or inherits, the machine's test turn."""
     monkeypatch.setenv('SINTER_TEST_QUEUE_DIR', str(tmp_path_factory.getbasetemp() / 'test-queue'))
@@ -276,6 +284,13 @@ def fictional_high_water_profile(monkeypatch, tmp_path_factory):
         return tmp_path_factory.getbasetemp() / 'fictional-profile'
     monkeypatch.setattr(placeholders, 'PROFILE_DIR', profile)
     monkeypatch.setattr(placeholders, 'PASSWD_HOME', profile)
+
+
+@pytest.fixture(autouse=True)
+def no_defender_probe(monkeypatch):
+    """j548: an install plan never starts PowerShell in a test; a test passes its own runner (devmachine seams)."""
+    from sinterlib import devmachine
+    monkeypatch.setattr(devmachine, 'run_powershell', lambda args: None)
 
 
 @pytest.fixture(autouse=True)

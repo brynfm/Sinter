@@ -1,5 +1,5 @@
-"""harness/codex/guard_git.py (j637 T3a, W1, W2, lead rulings d348): rules.ts G2-G4 ported for Codex, C-PUSH, the
-git worktree reader. Repos and worktrees under tmp only (real git init / worktree add); HOME, USERPROFILE = tmp home.
+"""harness/antigravity/guard_git.py (j637 T3a, W1, W2, lead rulings d348): rules.ts G2-G4 ported for Codex, C-PUSH,
+the git worktree reader; shared with the Antigravity guard (j784): the mod parity cases judged through AG's judge too. Repos and worktrees under tmp only (real git init / worktree add); HOME, USERPROFILE = tmp home.
 Every refusal is checked in Bash and PowerShell spelling (L5)."""
 import dataclasses
 import importlib.util
@@ -21,14 +21,25 @@ def _load(name, path):
     return module
 
 
-sys.modules['guard_git_tree'] = _load('guard_git_tree', ROOT / 'harness' / 'codex' / 'guard_git_tree.py')
-guard_git = _load('codex_guard_git', ROOT / 'harness' / 'codex' / 'guard_git.py')
-guard = _load('codex_guard_git_ag_parser', ROOT / 'harness' / 'antigravity' / 'guard.py')  # the line parser T3 uses
+# the line parser T3 uses and AG's judge; guard.py loads the git half as its parts (j784): the copies it judges with
+guard = _load('codex_guard_git_ag_parser', ROOT / 'harness' / 'antigravity' / 'guard.py')
+guard_git, refs = sys.modules['guard_git'], sys.modules['guard_git_refs']
 
 RULES_TEST = ROOT / 'mods' / 'guard' / 'tests' / 'rules.test.ts'
 PARITY_DESCRIBES = ('G2 sweeping add', 'G3 commit without paths', 'G4 destroying others work',
-                    'more git forms that sweep or discard')
-RULES_TS_CASE_FLOOR = 195  # cases parsed from rules.test.ts at build (j637 T3a); fewer = its format changed
+                    'more git forms that sweep or discard', 'G4 shared branch')
+RULES_TS_CASE_FLOOR = 271  # cases parsed from rules.test.ts at build (j637 T3a, j761); fewer = its format changed
+G4SWITCH_TEST = ROOT / 'mods' / 'guard' / 'tests' / 'g4switch.test.ts'
+G4SWITCH_CASE_FLOOR = 54  # j296 D3 cases parsed from g4switch.test.ts at build (j761)
+RULES_TS = ROOT / 'mods' / 'guard' / 'hooks' / 'rules.ts'
+REFS_TS = ROOT / 'mods' / 'guard' / 'hooks' / 'refs.ts'
+# rules.test.ts `Where` names (and g4switch extras) -> the tree the Python side builds: main = a main checkout whose
+# HEAD cannot be read; shared/detached = HEAD on main / a commit; worktree = a linked worktree of a main checkout on
+# main (the chat's own); off = a scratch repo below the temp folder (the mod's "no /sessions tree": rules off).
+PLACES = {'{}': 'main', "{ shell: 'powershell' }": 'main', '{ kinds }': 'main', 'SHARED': 'shared',
+          'WORKTREE': 'worktree', 'UNREAD': 'main', 'DETACHED': 'detached', 'OFF': 'off'}
+G4SWITCH_PLACES = {'': 'shared', 'MAIN': 'shared', 'MAIN, false': 'worktree', 'unknown': 'main',
+                   'detached': 'detached', '{}': 'off'}
 PUSH_TEXT = 'guard C-PUSH:'
 
 
@@ -109,6 +120,12 @@ def judge_line(text, windows, cwd, home=None):
             return said
         before.append(argv)
     return None
+
+
+def ag_line(text, windows, cwd, home=None):
+    """The Antigravity guard's whole judge (AG profile, every pass) on one payload whose Cwd is cwd (j784)."""
+    payload = {'toolCall': {'name': 'run_command', 'args': {'command': text, 'Cwd': str(cwd)}}}
+    return guard.judge(payload, home or posix(AG_HOME), 'win32' if windows else 'linux', guard.AG)
 
 
 def stop_parsing(text):
@@ -206,22 +223,113 @@ def parity_calls():
                 rule, args = _unquote(args[0]), args[1:]
             texts = _string_list(args[0])
             opts = re.sub(r'\s+', ' ', args[1]) if len(args) > 1 else '{}'
-            if texts is None or opts not in ('{}', "{ shell: 'powershell' }", '{ kinds }'):
+            if texts is None or opts not in PLACES:
                 skipped += len(STRING.findall(args[0])) or 1
                 continue
-            calls.append((rule, texts, opts, kinds if opts == '{ kinds }' else None))
+            why = _string_value(args[2], source) if len(args) > 2 else None
+            calls.append((rule, texts, opts, kinds if opts == '{ kinds }' else None, why))
     return calls, skipped
 
 
-def test_parity_with_rules_ts(tmp_path):
-    calls, skipped = parity_calls()
+def _string_value(arg, source):
+    """A string literal, or the name of a `const NAME = '...'` in source, as its text."""
+    if STRING.fullmatch(arg):
+        return _unquote(arg)
+    return _unquote(re.search(rf'^const {arg} = ({STRING.pattern})$', source, re.MULTILINE).group(1))
+
+
+def g4switch_calls():
+    """[(rule 'G4' or None, [texts], place)] from g4switch.test.ts's refused/allowed calls (a named list resolved);
+    skipped count (the owner's typed commands: D1, not ported to Codex)."""
+    source = G4SWITCH_TEST.read_text(encoding='utf-8')
+    calls, skipped = [], 0
+    for found in re.finditer(r'\b(refused|allowed)\(', source):
+        args = _top_level_args(_call_text(source, found.end() - 1))
+        texts = _string_list(args[0])
+        if texts is None and re.fullmatch(r'\w+', args[0]):
+            named = re.search(rf'const {args[0]} = \[', source[:found.start()])
+            texts = _string_list(f'[{_call_text(source, named.end() - 1)}]') if named else None
+        extra = args[1:3] if len(args) > 2 and args[2] == 'false' else args[1:2]
+        place = G4SWITCH_PLACES.get(re.sub(r'\s+', ' ', ', '.join(extra)))
+        if texts is None or place is None:
+            skipped += 1
+            continue
+        why = _string_value(args[3], source) if len(args) > 3 else None
+        calls.append(('G4' if found.group(1) == 'refused' else None, texts, place, why))
+    return calls, skipped
+
+
+def _agree(folder):
+    """The /sessions agreement: the mod's shared-tree test, which AG follows (Codex ignores it)."""
+    (folder / '.claude' / 'rules').mkdir(parents=True)
+    (folder / '.claude' / 'rules' / 'sessions.md').write_text('agreement', encoding='utf-8')
+
+
+def _place(base, place):
+    """The project folder for a parity case: Dev/Acme below base, as PLACES says; set up for /sessions but 'off'."""
+    dev = base / 'Dev'
+    project = dev / 'Acme'
+    if place == 'worktree':
+        common = dev / 'Main' / '.git'
+        entry = common / 'worktrees' / 'acme'
+        entry.mkdir(parents=True)
+        (common / 'HEAD').write_text('ref: refs/heads/main\n', encoding='utf-8')
+        (entry / 'HEAD').write_text('ref: refs/heads/agent\n', encoding='utf-8')
+        (entry / 'commondir').write_text('../..\n', encoding='utf-8')
+        (entry / 'gitdir').write_text(f'{posix(project / ".git")}\n', encoding='utf-8')
+        project.mkdir(parents=True)
+        (project / '.git').write_text(f'gitdir: {posix(entry)}\n', encoding='utf-8')
+        _agree(dev / 'Main')
+        return dev, project
+    (project / '.git').mkdir(parents=True)  # a main checkout standing in for the tests' C:/Dev/Acme
+    head = {'shared': 'ref: refs/heads/main', 'off': 'ref: refs/heads/main', 'detached': 'a' * 40}.get(place)
+    if head:
+        (project / '.git' / 'HEAD').write_text(head + '\n', encoding='utf-8')
+    if place != 'off':
+        _agree(project)
+    return dev, project
+
+
+def _wrong(rule, text, windows, dev, project, why=None, judge=judge_line):
+    """Codex (or judge: AG's) differs from the mod's verdict; with why (j761 F8), its text must end as rules.ts
+    g4Plumbing's, less the owner line: the reason right after the command, then the agreement line."""
+    line = text.replace('/c/Dev', posix(dev)).replace('C:/Dev', posix(dev))
+    said = judge(line, windows, posix(project))
+    if rule is None:
+        return said is not None
+    told = (said or '').startswith(f'guard {rule}:')
+    return not told or why is not None and not said.endswith(f'` {why}. {refs.OWNER_SWITCH_LINE}')
+
+
+ENTRIES = {'codex': judge_line, 'ag': ag_line}  # j784: one implementation, judged from both guards
+AG_HOME = ROOT / 'tests' / 'no-such-home'  # AG's judge wants a home; never read: no case names ~ or a home path
+
+
+@pytest.mark.parametrize('entry', ENTRIES)
+def test_parity_with_g4switch_ts(tmp_path, temp_elsewhere, entry):
+    """j296 D3 (j761 port): update-ref, symbolic-ref, read-tree as the mod judges them, per shared HEAD and tree."""
+    calls, skipped = g4switch_calls()
     count = sum(len(texts) for _, texts, _, _ in calls)
-    assert count >= RULES_TS_CASE_FLOOR, f'parsed {count} cases (skipped {skipped}): rules.test.ts format changed?'
+    assert count >= G4SWITCH_CASE_FLOOR, f'parsed {count} cases (skipped {skipped}): g4switch.test.ts format changed?'
+    assert all(why for rule, _, _, why in calls if rule), 'every refused call names its reason'
     wrong = []
-    for number, (rule, texts, opts, kinds) in enumerate(calls):
-        dev = tmp_path / f'case{number}' / 'Dev'
-        project = dev / 'Acme'
-        (project / '.git').mkdir(parents=True)  # a main checkout standing in for rules.test.ts's C:/Dev/Acme
+    for number, (rule, texts, place, why) in enumerate(calls):
+        dev, project = _place((temp_elsewhere if place == 'off' else tmp_path) / f'{entry}-switch{number}', place)
+        wrong += [(rule, text, place) for text in texts
+                  if _wrong(rule, text, False, dev, project, why, ENTRIES[entry])]
+    assert wrong == []
+
+
+@pytest.mark.parametrize('entry', ENTRIES)
+def test_parity_with_rules_ts(tmp_path, temp_elsewhere, entry):
+    calls, skipped = parity_calls()
+    count = sum(len(texts) for _, texts, _, _, _ in calls)
+    assert count >= RULES_TS_CASE_FLOOR, f'parsed {count} cases (skipped {skipped}): rules.test.ts format changed?'
+    assert all(why for rule, _, opts, _, why in calls if rule and opts in ('SHARED', 'WORKTREE', 'UNREAD', 'DETACHED'))
+    wrong = []
+    for number, (rule, texts, opts, kinds, why) in enumerate(calls):
+        place = PLACES[opts]
+        dev, project = _place((temp_elsewhere if place == 'off' else tmp_path) / f'{entry}-case{number}', place)
         for path, kind in (kinds or {}).items():
             assert path.startswith('C:/Dev/Acme/'), path
             target = project / path[len('C:/Dev/Acme/'):]
@@ -231,12 +339,62 @@ def test_parity_with_rules_ts(tmp_path):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text('', encoding='utf-8')
         windows = opts == "{ shell: 'powershell' }"
-        for text in texts:
-            line = text.replace('/c/Dev', posix(dev)).replace('C:/Dev', posix(dev))
-            said = judge_line(line, windows, posix(project))
-            if rule is None and said is not None or rule is not None and not (said or '').startswith(f'guard {rule}:'):
-                wrong.append((rule, text, opts, said))
+        wrong += [(rule, text, opts) for text in texts
+                  if _wrong(rule, text, windows, dev, project, why, ENTRIES[entry])]
     assert wrong == []
+
+
+def _ts_concat(source, name):
+    """A TS constant written as '...' and `...` pieces joined by +, as one string (templates left as written)."""
+    at = source.index(f'const {name} =') + len(f'const {name} =')
+    parts = []
+    while True:
+        while source[at] in ' \r\n+':
+            at += 1
+        if source[at] == "'":
+            quoted = STRING.match(source, at)
+            parts.append(_unquote(quoted.group()))
+            at = quoted.end()
+        elif source[at] == '`':
+            end = source.index('`', at + 1)
+            parts.append(source[at + 1:end])
+            at = end + 1
+        else:
+            return ''.join(parts)
+
+
+def test_ref_texts_verbatim():
+    """j296 D2/D3, j761: the route, the agreement line and every reason as the mod words them; no D1 owner line."""
+    rules_ts = RULES_TS.read_text(encoding='utf-8')
+    line = re.search(r"export const OWNER_SWITCH_LINE = ('.*')", rules_ts).group(1)
+    assert refs.OWNER_SWITCH_LINE == _unquote(line)
+    route = _ts_concat(rules_ts, 'SWITCH_ROUTE').replace('${OWNER_SWITCH_LINE}', refs.OWNER_SWITCH_LINE)
+    assert refs.SWITCH_ROUTE == route
+    # F8: g4Plumbing's whole format, less the owner line Codex has no use for (D1)
+    assert '`${g4Head(sub, args)} ${why}. ${OWNER_SWITCH_LINE} ${OWNER_TYPES}`' in rules_ts
+    assert "`guard G4: \\`git ${[sub, ...args].join(' ').slice(0, 60)}\\``" in rules_ts
+    assert refs.g4_plumbing('x', ['y'], 'W') == f'guard G4: `git x y` W. {refs.OWNER_SWITCH_LINE}'
+    head = 'refs/heads/main'
+    reasons = [refs.ref_rule('update-ref', ['--stdin'], head), refs.ref_rule('update-ref', ['-d', 'main'], head),
+               refs.ref_rule('update-ref', ['main', 'abc'], head), refs.ref_rule('symbolic-ref', ['-d', 'HEAD'], head),
+               refs.ref_rule('symbolic-ref', ['HEAD', 'x'], head), refs.ref_rule('branch', ['-m', 'main', 'x'], head),
+               refs.read_tree_rule(['-u', 'x'], False), refs.read_tree_rule(['x'], False)]
+    refs_ts = REFS_TS.read_text(encoding='utf-8')
+    literals = re.findall(r"(?:return |const RENAMES = |\? )('(?:[^'\\\n]|\\.)*')", refs_ts)
+    assert len(literals) >= 8
+    for literal in literals:
+        assert any(_unquote(literal) in reason for reason in reasons), literal
+
+
+def test_switch_names_the_coordinated_route(tmp_path):
+    """j296 D2: checkout or switch of a branch names the route; a file restore does not. Codex has no typed lift."""
+    (tmp_path / '.git').mkdir()
+    for text in ('git checkout main', 'git checkout --orphan main', 'git switch main', 'git switch -c x'):
+        for windows in (False, True):
+            said = judge_line(text, windows, posix(tmp_path))
+            assert said.startswith('guard G4:') and said.endswith(refs.SWITCH_ROUTE), (text, said)
+            assert 'terminal CLI' not in said
+    assert 'update-ref' not in judge_line('git checkout -- a.ts', False, posix(tmp_path))
 
 
 def test_parity_texts_verbatim(tmp_path):

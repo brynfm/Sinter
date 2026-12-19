@@ -22,7 +22,8 @@ from sessions_base import FILES_DIR, MERGE_NOTE_PATTERN, NOT_SET_UP, Refusal, _s
 from sessions_board import _repeats_wait  # the board's rule: a stuck line `wait` wrote is that wait (D11)
 from sessions_coordination import _today_start
 from sessions_directory import find_caller
-from sessions_files import _reading, _session_file, _writing, ask_stands_for, SessionFile, stuck_on_user
+from sessions_files import _reading, _session_file, _writing, SessionFile
+from sessions_ask_items import ask_stands_for, stuck_on_user
 from sessions_project_commands import PROJECT_HANDLE, _project_row, _project_view
 from sessions_sender_verbs import sender_line  # j325 I1: a sender title hides its body (R20)
 

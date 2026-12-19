@@ -203,7 +203,7 @@ def turn_or_holder(turn: Any, config: Any, root: Path, records: Sequence[Mapping
         return testing_short.take(turn, hooks.main_root(root), short, report.note, need)
     slots = testing_slots.slot_count(os.environ, testing_slots.machine_threads())
     expected = packed_seconds(units, lane_count(packs, slots, slots))
-    return testing_turn.take_for(turn, hooks.main_root(root), expected, report.note, turn.key, need)
+    return testing_turn.take_for(turn, hooks.main_root(root), expected, report.note, turn.key, need, plan.asked_full)
 
 
 def run_units(ctx: LaneContext, to_run: list[str]) -> Ran:

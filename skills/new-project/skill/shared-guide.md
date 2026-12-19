@@ -52,6 +52,7 @@ Before acting for a project role run `python "$HOME/.claude/skills/sessions/sess
 | Build | `<build command>` | <expected output> |
 | Targeted tests | `<targeted command>` | <affected checks pass> |
 | Full tests | `<full command>` | <minimum count and budget> |
+| Rule budget | `python "<knowledge.py>" budget` | rule files fit their budgets |
 | Run | `<smoke command>` | <first usable path> |
 
 Use temporary test data. Before the first run, including a failing test, set a suite-wide guard against
@@ -62,6 +63,9 @@ and a summary naming the log. Report missing or unavailable checks as unverified
 
 Run targeted tests once, when the job is finished. Run the main checks at publish, at the key moments this project
 names and on request.
+Saving into `.claude/rules/`: price the proposed text first, `python "<knowledge.py>" fits --text-file <file>
+<proposed>` (one call naming every file of a split or move); exit 1 -> do not save: make room in the same file or
+report the finding to the user; exit 2 -> not priced: follow its line, never treat it as fits.
 Give evidence, update affected docs and knowledge, and commit only authorized paths by pathspec.
 
 ## Architecture rules

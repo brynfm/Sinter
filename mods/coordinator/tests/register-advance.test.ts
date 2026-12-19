@@ -158,6 +158,16 @@ test("the sender's grant used up with jobs open after advance: its place would l
   expect(await deliver(w, $, wrapped(DONE))).toEqual({ consumed: HOLD })
 })
 
+test("j765: advance answers the user's halt: nothing granted or sent, the Done is delivered", async ($, on) => {
+  const w = engine(on, { board: working })
+  await started(w, $)
+  const halt = { state: 'wrap-up', since: '2026-10-13T19:50:00Z', by: 'coordinator', relayed: true, line: 'held: wrap-up' }
+  w.world.advance = [EMPTY, { ...EMPTY, halt }]
+  expect(await deliver(w, $, wrapped(DONE))).toEqual({ text: wrapped(DONE) })
+  expect(w.sends).toEqual([])
+  expect(held(w)).toEqual([])
+})
+
 // Two running sessions share its derived address: advance gives it as `uds:<pipe>` (sessions_directory.py
 // send_address), the wrapper's from-name stays the derived one and its `from` is the pipe.
 test("a sender advance names by its pipe is matched by the wrapper's from: named, and its leak read", async ($, on) => {

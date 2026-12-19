@@ -42,6 +42,7 @@ These roles build on the project’s core team. Reuse a role that already covers
 - hardware (tried): owns the protocol, firmware and setup for a device or sensor. Opens: first device work beyond a stub.
 - model (tried): owns datasets, training, evaluation and inference. Core handles integration. Opens: the app trains its own model.
 - site (tried): owns the website and store pages. Opens: the app ships to others.
+- platform (suggested): owns the site's hosting: server or host account, domain, DNS, deploy jobs; runs the hosting-checklist piece; site keeps the pages. Opens: first server, domain or deploy job for the site.
 
 ## Tools
 

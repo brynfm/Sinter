@@ -1,5 +1,6 @@
 """harness/antigravity/guard.py: G1 (python with no program) + G5 (whole-drive or home search), POSIX only (j56 T3).
 Case lists ported from mods/guard/tests/rules.test.ts (G1) and drivesearch.test.ts (G5), bash/Linux cases only."""
+import dataclasses
 import importlib.util
 import json
 import os
@@ -1695,6 +1696,15 @@ def test_j590_rr_c1_passes_1_and_2a_judge_a_repeated_program_once_each(home, mon
     monkeypatch.setattr(guard, '_runner_program_refusal', counted)
     command = 'cd a; bash -c "echo x"; cd b; bash -c "echo x"; cat <<<x; python'
     assert 'guard G1' in (j524(command, home) or '')
+    # the shipped AG profile, exactly: its G2-G4 context rule reads a runner's surroundings, so each of the 2 runners
+    # is judged where it stands (FR-M2, as Codex): 2 in pass 1, 4 in pass 2a (its bash readings); no extras pass.
+    # More = a runner judged more often than this per line: the growth this pin guards.
+    assert calls == [('plain', False)] * 2 + [('reader', False)] * 4
+    # a profile with no context rule keeps the memo: once per pass
+    calls.clear()
+    no_context = dataclasses.replace(guard.AG, context_segment_rules=())
+    args = {'command': command, 'Cwd': home.as_posix() + '/proj'}
+    assert 'guard G1' in (guard.judge({'toolCall': {'args': args}}, home.as_posix(), 'linux', no_context) or '')
     assert calls == [('plain', False), ('reader', False)]
 
 

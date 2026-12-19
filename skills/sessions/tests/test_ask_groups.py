@@ -8,7 +8,7 @@ import pytest
 import sessions
 import sessions_remote
 from helpers import NOW, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew, me, project, put_file
-from sessions_files import Ask, ask_key, group_asks, key_of
+from sessions_ask_items import Ask, ask_key, group_asks, key_of
 
 SIGHT = 'Which sight first?'
 SIGHT_AGAIN = '  which   SIGHT first? '  # the same question, spaced and cased otherwise

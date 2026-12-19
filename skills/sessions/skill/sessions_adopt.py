@@ -15,8 +15,8 @@ from sessions_base import (
 from sessions_transcript import find_transcript, read_title
 from sessions_agreement import _script_path
 from sessions_outside_rows import is_outside
-from sessions_files import (
-    ASK_NAME, ask_data, ask_stands_for, forget_session_file, last_ask_id, load_session_files, _payload, SessionFile)
+from sessions_files import forget_session_file, last_ask_id, load_session_files, _payload, SessionFile
+from sessions_ask_items import ASK_NAME, ask_data, ask_stands_for
 from sessions_coordination import project_coordinator, _queued_of
 from sessions_directory import build_directory, Directory, find_caller, _identity, _mine, _session_caller
 from sessions_resolve import resolve_session, UnknownSession

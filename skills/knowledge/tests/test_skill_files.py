@@ -37,6 +37,19 @@ def test_mode_files_name_cli_commands_that_exist():
     assert named and named <= set(action.choices), named - set(action.choices)
 
 
+def test_other_skills_name_knowledge_commands_that_exist():
+    """j550 C4: the testing gate texts and the shared guide's gate row call knowledge.py budget."""
+    import knowledge
+    action = next(a for a in knowledge.build_parser()._actions if isinstance(a, argparse._SubParsersAction))
+    skills = SKILL.parents[1]
+    texts = [skills / 'testing' / 'skill' / 'adopt.md', skills / 'testing' / 'skill' / 'check.md',
+             skills / 'new-project' / 'skill' / 'shared-guide.md']
+    named = set()
+    for path in texts:
+        named |= set(re.findall(r'`(?:python "<)?knowledge\.py(?:>")? (\w+)', path.read_text(encoding='utf-8')))
+    assert 'budget' in named and named <= set(action.choices), named - set(action.choices)
+
+
 def test_shared_guide_capture_and_setup_are_read_only():
     def mode(name):
         return ' '.join((SKILL / name).read_text(encoding='utf-8').split())
@@ -46,3 +59,9 @@ def test_shared_guide_capture_and_setup_are_read_only():
     assert 'Propose guide changes to the owner' in mode('setup.md')
     assert 'suggest wording only' in mode('capture.md')
     assert 'default budget reads CLAUDE.md literally' in mode('check.md')
+
+
+def test_capture_runs_fits_and_names_the_refusal_outcome():
+    capture = (SKILL / 'capture.md').read_text(encoding='utf-8')
+    assert 'knowledge.py fits' in capture and '--text-file' in capture
+    assert 'refused: make room in the same file' in capture.replace('\n   ', ' ')

@@ -1,7 +1,10 @@
 """j205 D2/D3 (spec docs/2026-11-27-two-repos-spec.md): `sinter.py publish`. One snapshot commit of the canary-proven
 `good` minus the publish-ignore paths, built by plumbing in the home repo; every check (sinterlib/publish_checks.py); a
 plan; `--apply` pushes it by URL to the shared repo. Shared history is fast-forward only, so a leak is permanent:
-nothing is pushed unless every check passed. Home index and work tree untouched; no force, no `+` refspec."""
+nothing is pushed unless every check passed. Home index and work tree untouched; no force, no `+` refspec.
+j741 D2 (O8): Sinter's own publish takes proven.soaked_good (proof older than proven.SOAK_SECONDS), only when it is a
+strict descendant of the published tip's Published-from source; local good decides only N2. `--good-now d<N>`: local
+good unsoaked on the coordinator's recorded `push-ok <sha> good-now`."""
 from __future__ import annotations
 
 import os
@@ -11,10 +14,10 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sinterlib import pack, process, publish_repo
+from sinterlib import pack, process, proven, publish_repo
 from sinterlib import publish_checks as checks
-from sinterlib.config import Refusal
-from sinterlib.old_names import OLD_SHARED_REF, OLD_SHARED_URL_KEY
+from sinterlib.config import Refusal, config_dir
+from sinterlib.old_names import NEW_STATE, OLD_SHARED_REF, OLD_SHARED_URL_KEY
 from sinterlib.proven import PROVEN_REFLOG, is_proven_line
 
 SHARED_REF = 'refs/sinter/shared/main'  # the home repo's copy of shared main; moved only by fetch or a done push
@@ -23,7 +26,20 @@ GOOD_REF = 'refs/heads/good'
 LS_REMOTE_SECONDS = 60
 FETCH_SECONDS = 300
 PUSH_SECONDS = 600
-ROLE_CHECK_SECONDS = 60
+# The role check may wait on the owner's code: its window is role_console.ROLE_CONFIRM_SECONDS
+# (skills/sessions/skill/role_console.py; publish imports no sessions code, so mirrored here and pinned equal by
+# tests/test_publish.py). The bound = that window plus a margin for the walk, db reads and Python's start.
+OWNER_CODE_SECONDS = 60  # = role_console.ROLE_CONFIRM_SECONDS
+ROLE_CHECK_MARGIN_SECONDS = 30
+ROLE_CHECK_SECONDS = OWNER_CODE_SECONDS + ROLE_CHECK_MARGIN_SECONDS
+ROLE_LOG_PREFIX = 'publish-role-check-'  # j741 D1: a crashed role check's stderr, local only
+OK_ID = re.compile(r'd[0-9]+')
+NOTHING_SOAKED = 'Publish: nothing soaked yet{due}'
+NOT_CANARY = 'C4 machine: not the canary (its machine list sets no "canary": true)'
+NOT_NEWER = 'Publish: nothing to publish: {label} {good} is not newer than the published {source}'
+TRACEBACK = 'Traceback (most recent call last):'
+EXCEPTION_CLASS = re.compile(r'([A-Za-z_][\w.]*)(?=: |$)')  # the line after a traceback: `module.Class: message`
+COLOUR = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')  # 3.13 colours a traceback under FORCE_COLOR / PYTHON_COLORS
 PUBLIC_REPO, SHARED_REPO = 'public repo', 'shared repo'  # j214 D8: what Sinter's path says; `--repo` keeps its words
 GOOD_LEFT = 'Refused: the public repo has a good branch; it holds main only: delete it there. Nothing pushed.'
 DEFAULT_BRANCH = "Set the default branch to main in the repository's settings."
@@ -41,7 +57,8 @@ def _recreated(ref: str, target: str) -> str:
 NO_URL = no_url(PUBLIC_REPO)
 RECREATED = _recreated(SHARED_REF, PUBLIC_REPO)
 # The code that decides the push (N2): must equal good's copy, never a half-edited work tree's.
-CHECK_FILES = ('sinterlib/publish.py', 'sinterlib/publish_checks.py', 'sinterlib/publish_repo.py',
+CHECK_FILES = ('sinterlib/publish.py', 'sinterlib/publish_checks.py', 'sinterlib/publish_media.py',
+               'sinterlib/publish_repo.py',
                'sinterlib/pack.py', 'skills/sessions/skill/prepush_scan.py', 'skills/sessions/skill/privacy_scan.py',
                'skills/sessions/skill/privacy_readings.py', 'skills/sessions/skill/privacy_terms.py',
                'skills/sessions/skill/privacy_text.py', 'skills/sessions/skill/outside_hook_privacy.py',
@@ -52,14 +69,17 @@ CHECK_FILES = ('sinterlib/publish.py', 'sinterlib/publish_checks.py', 'sinterlib
                'skills/sessions/skill/privacy_metadata_fields.py', 'skills/sessions/skill/privacy_metadata_image.py',
                'skills/sessions/skill/privacy_metadata_pdf.py', 'skills/sessions/skill/role_fence.py',
                'skills/sessions/skill/role_identity.py', 'skills/sessions/skill/role_console.py',
-               'skills/sessions/skill/pid_namespace.py')
+               'skills/sessions/skill/pid_namespace.py',
+               # j741 D2: what picks the published hash (soak) and checks --good-now's OK
+               'sinterlib/proven.py', 'skills/sessions/skill/sessions_push_good.py',
+               'skills/sessions/skill/sessions_push_main.py', 'skills/sessions/skill/sessions_land_worktree.py')
 CAUSE_PREFIXES = ('!', 'error:', 'fatal:', 'remote:')
 PLAIN_ARGUMENT = re.compile(r'[A-Za-z0-9_./:@%+=,-]+')
 
 
 def run(sinter: Path, env: Mapping[str, str], *, apply: bool, audit: bool, canary: bool, allow_binary: list[str],
         new_top: list[str], now: datetime, repo: Path | None = None,
-        config_changed: bool = False) -> tuple[int, list[str]]:
+        config_changed: bool = False, good_now: str | None = None) -> tuple[int, list[str]]:
     """The one entry sinter.py calls: (exit code, lines). `repo`: a shared project's folder (spec D15), else Sinter's
     own publish."""
     target = PUBLIC_REPO if repo is None else SHARED_REPO
@@ -69,15 +89,17 @@ def run(sinter: Path, env: Mapping[str, str], *, apply: bool, audit: bool, canar
         return 1, [publish_repo.NEEDS_REPO]
     if audit and apply:
         return 1, [f'Refused: --audit only reads the {target}; it takes no --apply.']
+    if good_now is not None and (repo is not None or audit or not OK_ID.fullmatch(good_now)):
+        return 1, ["Refused: --good-now takes d<N> (the coordinator's decided id) and Sinter's own publish only."]
     if audit:
         return audit_shared(sinter, env)
     return publish(sinter, env, apply=apply, canary=canary, allow_binary=allow_binary, new_top=new_top, now=now,
-                   repo=repo, config_changed=config_changed, target=target)
+                   repo=repo, config_changed=config_changed, target=target, good_now=good_now)
 
 
 def publish(sinter: Path, env: Mapping[str, str], *, apply: bool, canary: bool, allow_binary: list[str],
             new_top: list[str], now: datetime, repo: Path | None = None,
-            config_changed: bool = False, target: str) -> tuple[int, list[str]]:
+            config_changed: bool = False, target: str, good_now: str | None = None) -> tuple[int, list[str]]:
     names: list[str] = []
     terms: list[tuple[str, str]] = []
     counts: list[str] = []  # `--repo`: the lists' entry counts, first on every line set after they load
@@ -100,7 +122,8 @@ def publish(sinter: Path, env: Mapping[str, str], *, apply: bool, canary: bool, 
         if config_changed:
             checks._terminal_gate()(env)  # P5: before any network step
         code, lines = _flow(root, url, names, terms, apply=apply, canary=canary, allow_binary=allow_binary,
-                            new_top=new_top, now=now, project=project, target=target, checkout=sinter)
+                            new_top=new_top, now=now, project=project, target=target, checkout=sinter,
+                            good_now=good_now)
         return code, [*counts, *lines]
     except Refusal as refusal:
         return 1, [*counts, *checks.mask_reasons([str(refusal)], names, terms)]
@@ -208,14 +231,29 @@ def _rebuilt_shape_ok(raw: str) -> bool:
 def _flow(sinter: Path, url: str, names: list[str], terms: list[tuple[str, str]], *, apply: bool, canary: bool,
           allow_binary: list[str], new_top: list[str], now: datetime,
           project: publish_repo.Project | None = None, target: str = PUBLIC_REPO,
-          checkout: Path) -> tuple[int, list[str]]:
+          checkout: Path, good_now: str | None = None) -> tuple[int, list[str]]:
     """Spec D3 1-8 after the URL checks, in `sinter` (the repo published). `project` (`--repo`, spec D15): its
     source hash for good, no C4 or N2 (the project's code decides nothing), its identity, its config gate, the email
     check, `main` alone pushed. `checkout`: the Sinter checkout whose role check (`publish` power) runs before the
-    push."""
+    push. Sinter's own (j741 D2): `good` = the soaked good (or local good under `good_now`), read once; every later step
+    takes it."""
+    label, source_line = 'good', ''
     if project is None:
-        good, provenance_reasons = provenance(sinter, canary)  # good read once: every later step takes this hash
-        _refuse_checks_differ(sinter, good)
+        local = _local_good(sinter)
+        _refuse_checks_differ(sinter, local)  # N2: the deciding code is the proven code that runs here
+        if good_now is None:
+            soaked = proven.soaked_good(sinter, now)
+            if soaked is None:
+                machine = [] if canary else _check_lines('C4', [NOT_CANARY])  # a non-canary says why
+                return 0, [NOTHING_SOAKED.format(due=proven.due_text(proven.next_due(sinter, now))), *machine]
+            good, provenance_reasons = soaked, _placement_reasons(sinter, soaked, canary)
+            label, source_line = 'soaked good', f'Source: soaked good {soaked}'
+        else:
+            refusal = good_now_refusal(checkout, good_now, local)
+            if refusal is not None:
+                raise Refusal(refusal)
+            good, provenance_reasons = provenance(sinter, canary, local)
+            source_line = f'Source: good {local}, unsoaked ({good_now})'
         c4 = checks.mask_reasons(provenance_reasons, names, terms)
     else:
         good, c4 = project.source, []
@@ -230,6 +268,9 @@ def _flow(sinter: Path, url: str, names: list[str], terms: list[tuple[str, str]]
     c7 = checks.tip_is_publish(sinter, tip, names=names, terms=terms, identity=identity, sinter_path=project is None)
     if c7:
         return 1, [*_check_lines('C7', c7), _recreated(shared_ref(sinter), target), NOTHING_PUSHED]
+    stale = _not_newer(sinter, good, tip, label) if project is None and tip is not None else None
+    if stale is not None:
+        return (1, [stale, *_check_lines('C4', c4)]) if c4 else (0, [stale])
     tree, ignored = checks.build_tree(sinter, good, owner_only=None if project is None else project.owner_only)
     if tip is not None and tree == _resolve(sinter, f'{tip}^{{tree}}', 'tree'):
         lines = [f'Publish: nothing new ({target} at {tip})']
@@ -254,11 +295,14 @@ def _flow(sinter: Path, url: str, names: list[str], terms: list[tuple[str, str]]
     if reasons:
         return 1, [*lines, NOTHING_PUSHED]
     if not apply:
-        return 0, [*lines, _apply_line(sinter, allow_binary, new_top, project)]
+        planned = [f'{source_line} as of now (apply picks again)' if good_now is None else source_line]
+        return 0, [*lines, *(planned if source_line else []),
+                   _apply_line(sinter, allow_binary, new_top, project, good_now)]
     refusal = publish_role_refusal(checkout, sinter)
     if refusal is not None:
         raise Refusal(refusal)
     _push_if_clean(reasons, url, new, repo=sinter, target=target)
+    lines += [source_line] if source_line else []
     added, changed, removed = totals  # pushed: permanent; from here a failure still names the publish (I2)
     done = (f'Publish: {new} from {"good" if project is None else project.source_ref} {good[:7]} ({added} added, '
             f'{changed} changed, {removed} removed). Check: pass')
@@ -277,21 +321,82 @@ def _flow(sinter: Path, url: str, names: list[str], terms: list[tuple[str, str]]
     return 0, lines
 
 
-def provenance(sinter: Path, canary: bool) -> tuple[str, list[str]]:
-    """C4 (spec D3 1): good's full hash, read once, and the reasons it may not publish: newest reflog entry not the
-    canary's proof at that hash, good not an ancestor of main, not the canary machine. No good -> Refusal."""
+def provenance(sinter: Path, canary: bool, good: str | None = None) -> tuple[str, list[str]]:
+    """C4 (spec D3 1) for local good (`--good-now`): its full hash, read once (or `good`, read by the caller), and the
+    reasons it may not publish: newest reflog entry not the canary's proof at that hash, good not an ancestor of main,
+    not the canary machine. No good -> Refusal."""
+    good = good or _local_good(sinter)
+    newest = checks.run_git(sinter, 'reflog', 'show', '-n', '1', '--format=%H%x00%gs', GOOD_REF, '--')
+    entry, _, subject = newest.decode('utf-8', 'replace').strip().partition('\0')
+    proof = [] if entry == good and is_proven_line(subject) else [
+        f'C4 good {good}: newest reflog entry is not "{PROVEN_REFLOG}" at that hash']
+    return good, _placement_reasons(sinter, good, canary, proof)
+
+
+def _local_good(sinter: Path) -> str:
     good = _resolve(sinter, GOOD_REF)
     if good is None:
         raise Refusal(f'Refused: no {GOOD_REF} here: a clean install on the canary sets it (sinter.py install --apply).')
-    reasons = [] if canary else ['C4 machine: not the canary (its machine list sets no "canary": true)']
-    newest = checks.run_git(sinter, 'reflog', 'show', '-n', '1', '--format=%H%x00%gs', GOOD_REF, '--')
-    entry, _, subject = newest.decode('utf-8', 'replace').strip().partition('\0')
-    if entry != good or not is_proven_line(subject):
-        reasons.append(f'C4 good {good}: newest reflog entry is not "{PROVEN_REFLOG}" at that hash')
+    return good
+
+
+def _placement_reasons(sinter: Path, good: str, canary: bool, proof: list[str] | None = None) -> list[str]:
+    """C4 for the hash published: the canary machine, `proof`'s reasons, an ancestor of main. A soaked good has its
+    proven entry by choice (proven.soaked_good)."""
+    reasons = [] if canary else [NOT_CANARY]
+    reasons += proof or []
     bases = checks.run_git(sinter, 'merge-base', '--all', good, MAIN_REF, ok=(0, 1)).decode().split()
     if bases != [good]:
         reasons.append(f'C4 good {good}: not an ancestor of {MAIN_REF}')
-    return good, reasons
+    return reasons
+
+
+def _not_newer(sinter: Path, good: str, tip: str, label: str) -> str | None:
+    """j741 D2: `good` must be a strict descendant of the published tip's Published-from source, so an older soaked good
+    never rolls the public repo back. Equal or older -> the nothing-to-publish line; diverged, an unknown source or the
+    rebuilt tip (no source of its own) -> Refusal."""
+    if tip == checks.REBUILT_TIP:
+        raise Refusal(f'Refused: the published tip {tip} is the rebuilt tip (publish_checks.REBUILT_TIP): it names no '
+                      'source to compare with. Nothing pushed.')
+    message = checks._raw_commit(sinter, tip).decode('utf-8', 'surrogateescape').partition('\n\n')[2]
+    sources = set(re.findall(rf'^{re.escape(checks.PUBLISHED_FROM)}([0-9a-f]{{40}})$', message, re.MULTILINE))
+    if len(sources) != 1:
+        raise Refusal(f'Refused: the published tip {tip} names no single {checks.PUBLISHED_FROM.strip()} source. '
+                      'Nothing pushed.')
+    source = sources.pop()
+    try:
+        older = _is_ancestor(sinter, good, source)
+        newer = not older and _is_ancestor(sinter, source, good)
+    except Refusal as refusal:
+        raise Refusal(f'Refused: the published source {source} is unknown here ({refusal}). Nothing pushed.') from None
+    if older:
+        return NOT_NEWER.format(label=label, good=good, source=source)
+    if not newer:
+        raise Refusal(f'Refused: {label} {good} and the published source {source} have diverged (a public rollback is '
+                      'never published). Nothing pushed.')
+    return None
+
+
+def _is_ancestor(sinter: Path, older: str, newer: str) -> bool:
+    """`older` is `newer` or its ancestor; a missing object -> Refusal (run_git)."""
+    return checks.run_git(sinter, 'merge-base', '--all', older, newer, ok=(0, 1)).decode().split() == [older]
+
+
+def good_now_refusal(checkout: Path, ok: str, good: str) -> str | None:
+    """`--good-now d<N>` (j741 D2): `sessions.py push-main --good-now d<N> --check-good <good>` from the Sinter checkout
+    (ok_refusal: the coordinator's `push-ok <good> good-now`), as publish_role_refusal runs. Exit 0 -> None; exit 1 ->
+    its line; anything else -> could-not-run (no traceback text: it may hold a path)."""
+    script = checkout / 'skills' / 'sessions' / 'skill' / 'sessions.py'
+    ran = process.run_bounded([sys.executable, str(script), 'push-main', '--good-now', ok, '--check-good', good],
+                              timeout=ROLE_CHECK_SECONDS, cwd=checkout)
+    if ran is None:
+        return f'Publish refused: the --good-now check could not run within {ROLE_CHECK_SECONDS} s'
+    if ran.code == 0:
+        return None
+    said = [line.strip() for line in ran.out.splitlines() if line.strip()]
+    if ran.code == 1 and said:
+        return f'Publish refused: {said[0]}'
+    return f'Publish refused: the --good-now check could not run: exit {ran.code}'
 
 
 def publish_role_refusal(sinter: Path, published: Path) -> str | None:
@@ -305,11 +410,41 @@ def publish_role_refusal(sinter: Path, published: Path) -> str | None:
         return f'Publish refused: role check could not run: did not run or did not finish within {ROLE_CHECK_SECONDS} s'
     if ran.code == 0:
         return None
+    if TRACEBACK in COLOUR.sub('', ran.err):  # first: a crash after a printed line still keeps its cause
+        return f'Publish refused: role check could not run: {_crash_cause(ran.err)}'
     said = [line.strip() for line in ran.out.splitlines() if line.strip()]
     if ran.code == 1 and said:
         return said[0]
     shown = [line.strip() for line in (ran.err + '\n' + ran.out).splitlines() if line.strip()]
     return f'Publish refused: role check could not run: {shown[0] if shown else f"exit {ran.code}"}'
+
+
+def _crash_cause(err: str) -> str:
+    """j741 D1: a role check that crashed -> its exception class only (role_fence D20: the message may hold a path or
+    a name) + where the whole stderr was saved (Claude config's sinter/logs, exclusive create; local only)."""
+    lines = COLOUR.sub('', err).splitlines()
+    last = max((index for index, line in enumerate(lines) if line.strip() == TRACEBACK), default=None)
+    # None: the header only inside a line (an exception group's `+ Exception Group Traceback`): unknown, log kept
+    after = '' if last is None else next(
+        (line.rstrip() for line in lines[last + 1:] if line.strip() and not line[0].isspace()), '')
+    found = EXCEPTION_CLASS.match(after)  # the exception line, never a later message, note or shutdown line
+    kind = found.group(1) if found else 'unknown error'
+    folder = config_dir(os.environ) / NEW_STATE / 'logs'
+    if not folder.is_absolute():  # a relative CLAUDE_CONFIG_DIR would put private paths in the checkout
+        return f'{kind} (traceback not saved)'
+    stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    for attempt in range(10):
+        name = f'{ROLE_LOG_PREFIX}{stamp}{f"-{attempt}" if attempt else ""}.log'
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            with open(folder / name, 'x', encoding='utf-8', newline='') as log:  # stderr keeps its own line ends
+                log.write(err)
+        except FileExistsError:
+            continue
+        except OSError:
+            break
+        return f'{kind} (traceback: sinter/logs/{name} in the Claude config folder)'
+    return f'{kind} (traceback not saved)'
 
 
 def push_args(url: str, new: str) -> list[str]:
@@ -514,7 +649,7 @@ def _check_lines(label: str, reasons: list[str]) -> list[str]:
 
 
 def _apply_line(sinter: Path, allow_binary: list[str], new_top: list[str],
-                project: publish_repo.Project | None = None) -> str:
+                project: publish_repo.Project | None = None, good_now: str | None = None) -> str:
     """`sinter`: the Sinter folder; `project`: `--repo` as shown (`~/...`), and `--config-changed` when given."""
     def quoted(value: str) -> str:
         return value if PLAIN_ARGUMENT.fullmatch(value) else f'"{value}"'
@@ -524,7 +659,7 @@ def _apply_line(sinter: Path, allow_binary: list[str], new_top: list[str],
     repo = [] if project is None else [f'--repo {project.shown if home else quoted(project.shown)}']
     gate = ['--config-changed'] if project is not None and project.config_changed else []
     return ' '.join([f'Apply: python "{(Path(sinter).resolve() / "sinter.py").as_posix()}" publish', *repo,
-                     '--apply', *flags, *gate])
+                     '--apply', *flags, *gate, *([f'--good-now {good_now}'] if good_now else [])])
 
 
 def _confirm_first(sinter: Path, url: str, new: str, target: str) -> list[str]:

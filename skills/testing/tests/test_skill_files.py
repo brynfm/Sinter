@@ -45,8 +45,9 @@ def test_each_mode_file_exists_and_skill_names_it():
         assert (SKILL / f'{mode}.md').is_file() and f'{mode}.md' in skill, mode
 
 
-# pytest, git ls-files, git add, cargo, a Rust test binary: not the runner's
-FOREIGN_FLAGS = {'--junitxml', '--basetemp', '--eol', '--renormalize', '--workspace', '--report-time'}
+# pytest, git ls-files, git add, cargo, a Rust test binary, knowledge.py budget: not the runner's
+FOREIGN_FLAGS = {'--junitxml', '--basetemp', '--eol', '--renormalize', '--workspace', '--report-time',
+                 '--warn-only'}
 
 
 def named_words(texts) -> tuple[set, set]:
@@ -75,6 +76,17 @@ def test_texts_name_commands_that_exist():
 def test_a_wrong_command_or_flag_is_caught_in_either_form():
     planted = ['`testing.py run --since REF`', 'python "${CLAUDE_SKILL_DIR}/testing.py" chek-map --trackd']
     assert unknown_words(planted) == ({'chek-map'}, {'--trackd'})
+
+
+def test_adopt_and_check_carry_the_rule_budget_target():
+    """j550 C4: adopt writes the target into new maps; check finds a map without it, adds it warn-only, then
+    drops the flag."""
+    adopt, check = (' '.join(read(name).split()) for name in ('adopt.md', 'check.md'))
+    assert '{"name": "knowledge-budget", "beside": true,' in adopt
+    assert '"command": ["{python}", "{knowledge}", "budget"]' in adopt
+    assert 'a map without the `knowledge-budget` target (adopt step 2) is a finding for this role' in check
+    assert 'command ending `budget --warn-only`' in check
+    assert 'prints `budget: within`: drop the flag' in check
 
 
 ROUTES = [('mods/sinter-extension/tsconfig.json', 'build'),  # build.test.mts copies it into its tree

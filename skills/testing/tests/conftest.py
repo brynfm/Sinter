@@ -29,7 +29,7 @@ def isolated(tmp_path, monkeypatch):
     # SINTER_PI_RUN: a Pi worker running these tests would add 'pi' to every record's who (j240 I7); SINTER_BEHIND,
     # a behind pass's run, 'behind' (and turn the short lane off).
     for name in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR', 'SINTER_NODE', 'SINTER_PI_RUN', 'SINTER_JOB',
-                 'SINTER_BEHIND'):
+                 'SINTER_BEHIND', 'SINTER_TESTS_REUSE_FROM'):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv('SINTER_TESTS_DIR', str(tmp_path / 'records'))
     monkeypatch.setenv('SINTER_TEST_QUEUE_DIR', str(tmp_path / 'queue'))  # never the machine's test turn
@@ -37,7 +37,10 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv('SINTER_TEST_SLOTS', '1')  # one heavy run at a time unless a test asks for more slots
     monkeypatch.setenv('SINTER_TEST_MEMORY_WAIT_SECONDS', '0')  # a memory pause never waits for real in a test
     monkeypatch.setenv('SINTER_TEST_HARD_CALL_LIMIT', '1')  # the call-limited wait; a test of the long default deletes it
-    for name in ('SINTER_TEST_WORKERS', 'SINTER_TEST_RESERVE_THREADS'):
+    for name in ('SINTER_TEST_WORKERS', 'SINTER_TEST_RESERVE_THREADS',
+                 # the chat running the tests: its harness id never reaches a test
+                 'CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'PI_SESSION_ID',
+                 'ANTIGRAVITY_CONVERSATION_ID'):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path / 'claude'))
     return tmp_path

@@ -389,6 +389,7 @@ def test_stop_not_ours_prints_wake_lines_and_fails(tmp_path, machine, capsys):
     server.acquire(ENV, p, lease(tmp_path), 'run', NOW, lambda root, job: True)
     assert not engine_take(tmp_path)[0]  # j9 waits for the GPU
     machine.argv_of[FIRST_SERVER_PID] = ['C:/Windows/notepad.exe', 'notes.txt']
+    machine.up = False  # the server went; its port is silent (j681 F2: an answering port keeps the hold)
     assert pi_local('stop', p.name) != 0
     out = capsys.readouterr().out
     assert 'not the server' in out and 'GPU free: ' in out and 'j9' in out

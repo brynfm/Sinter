@@ -8,6 +8,7 @@ import pytest
 
 import outside_hook_core as core
 import sessions_advance as advance
+import sessions_ask_items as ask_items
 import sessions_files as files
 import sessions_notes_store as notes
 import sessions_outside as outside
@@ -98,7 +99,7 @@ def test_reopen_question_excludes_folded_and_triage_jobs(paid_board):
     before = _row_jobs(paid_board)
     directory = SimpleNamespace(running=(), dormant=(SimpleNamespace(session_id=ROW),),
                                 old=(), aliases={}, files={})
-    question = files.Ask(1, '', 'Which deck?', STAMP)
+    question = ask_items.Ask(1, '', 'Which deck?', STAMP)
     file = replace(files.load_session_files(paid_board)[ROW], asks=(question,))
     owners = {ROW: file}
     works = workload.session_work(paid_board, directory, None, NOW, owners)

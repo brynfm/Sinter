@@ -1,6 +1,7 @@
 """j205 D4/D5 (spec docs/2026-11-27-two-repos-spec.md): the outgoing tree of a publish and the checks before its push
 (sinterlib/publish_checks.py). Temp repos under tmp_path only; home and git config redirected; the private-names list
 is a temp file of invented words. Fake keys are built from parts at run time: no key-shaped literal in this file."""
+import base64
 import fnmatch
 import gzip
 import io
@@ -9,8 +10,10 @@ import os
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import zipfile
+import zlib
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -611,9 +614,9 @@ def test_blob_findings_cache_scans_each_unique_blob_once(repo, monkeypatch):
     calls = []
     real = checks._text_findings
 
-    def spy(scanner, data, lists):
+    def spy(scanner, data, lists, *depth):
         calls.append(data)
-        return real(scanner, data, lists)
+        return real(scanner, data, lists, *depth)
     monkeypatch.setattr(checks, '_text_findings', spy)
     cache = {}
     outs = [outgoing(repo, good) for good in (first, second, third)]
@@ -911,3 +914,103 @@ def test_rebuilt_waivers_follow_the_path_not_the_identity(repo, monkeypatch):
     assert checks.tip_is_publish(repo, tip) == [f'C7 published tip {tip}: not a publish commit']  # default: no waiver
     assert reach(repo, tip, new) == []
     assert checks.tip_is_publish(repo, tip, sinter_path=True) == []
+
+
+# data: URIs and PNG text (publish_media): whole binary payloads masked, decoded bytes read
+
+SIGNATURE = b'\x89PNG\r\n\x1a\n'
+SHORT = 'qzxv'  # a listed 4-letter name in the tests below
+
+
+def png_file(*chunks, tail=b''):
+    """A PNG built here: IHDR, `chunks` (kind, body), IDAT, IEND, CRCs; `tail` after IEND."""
+    out = SIGNATURE
+    for kind, body in ((b'IHDR', struct.pack('>IIBBBBB', 1, 1, 8, 0, 0, 0, 0)), *chunks,
+                       (b'IDAT', zlib.compress(bytes(2))), (b'IEND', b'')):
+        out += struct.pack('>I', len(body)) + kind + body + struct.pack('>I', zlib.crc32(kind + body))
+    return out + tail
+
+
+def edge_png(*chunks, tail=b''):
+    """A PNG whose base64 holds `/qzxv+`: the name at word edges, by chance as far as the scanner knows."""
+    target = base64.b64decode('A/' + SHORT + '+A')
+    for shift in range(3):
+        data = png_file((b'prVt', bytes(shift) + target), *chunks, tail=tail)
+        if '/' + SHORT + '+' in b64(data):
+            return data
+    raise AssertionError('no alignment')
+
+
+def b64(data):
+    return base64.b64encode(data).decode()
+
+
+def findings(c2, path):
+    return [reason for reason in c2 if reason.startswith(f'C2 {path}') and 'other binary' not in reason]
+
+
+def test_data_uri_whole_png_masked(repo):
+    """The loosen: a whole PNG's base64 is masked; the same PNG with bytes after IEND (I1b) is not."""
+    whole = edge_png()
+    trailing = edge_png(tail=bytes(3))
+    assert '/' + SHORT + '+' in b64(trailing)
+    files = {'whole.html': f'<img src="data:image/png;base64,{b64(whole)}">\n',
+             'tail.html': f'<img src="data:image/png;base64,{b64(trailing)}">\n'}
+    c2, _ = content_of(repo, files, names=[SHORT])
+    assert findings(c2, 'whole.html') == []
+    assert findings(c2, 'tail.html') == ['C2 tail.html:1: private name']
+
+
+def test_data_uri_text_or_invalid_payload_kept(repo):
+    note = b64(b'note by ' + SHORT.encode())
+    files = {'text.md': f'intro\ndata:text/plain;base64,{note}\n',
+             'bad.md': f'data:text/plain;base64,ab+{SHORT}+c*\n'}
+    c2, _ = content_of(repo, files, names=[SHORT])
+    assert findings(c2, 'text.md') == ['C2 text.md:2: private name (data: URI)']
+    assert findings(c2, 'bad.md') == ['C2 bad.md:1: private name']
+
+
+def test_png_text_read_inline_and_as_a_file(repo):
+    author = png_file((b'tEXt', b'Author' + bytes(1) + b'zebulon'))
+    packed = png_file((b'zTXt', b'Author' + bytes(2) + zlib.compress(b'zebulon')))
+    files = {'page.html': f'<p>x</p>\n<img src="data:image/png;base64,{b64(author)}">\n', 'img.png': packed}
+    c2, _ = content_of(repo, files)
+    assert 'C2 page.html:2: private name (data: URI)' in c2
+    assert 'C2 img.png (PNG text): private name' in c2
+
+
+def test_png_text_bombs_capped_and_unreadable(repo):
+    bomb = zlib.compress(bytes(2 * 1024 * 1024))
+    ztxt = png_file((b'zTXt', b'Comment' + bytes(2) + bomb))
+    files = {'z.png': ztxt, 'i.png': png_file((b'iTXt', b'Comment' + bytes(1) + bytes([1, 0]) + bytes(2) + bomb)),
+             'cut.png': SIGNATURE + struct.pack('>I', 999) + b'tEXtAuthor', 'inline.md': f'data:;base64,{b64(ztxt)}\n'}
+    c2, _ = content_of(repo, files)
+    for path in ('z.png', 'i.png', 'cut.png'):
+        assert f'C2 {path}: image not fully readable' in c2
+    assert 'C2 inline.md:1: image not fully readable (data: URI)' in c2
+
+
+def test_percent_encoded_svg_read(repo):
+    svg = f'data:image/svg+xml,%3Csvg%3E%3Ctext%3E{SHORT}%3C%2Ftext%3E%3C%2Fsvg%3E'
+    c2, _ = content_of(repo, {'raw.md': f'{svg}\n'}, names=[SHORT])
+    assert findings(c2, 'raw.md') == ['C2 raw.md:1: private name (data: URI)']  # raw: `3E` + name is no word edge
+
+
+def test_wrapped_payload_masked_line_numbers_hold(repo):
+    image = edge_png((b'fill', bytes(400)))
+    lines = base64.encodebytes(image).decode()
+    assert len(image) % 57 and '/' + SHORT + '+' in lines.splitlines()[0]
+    text = f'intro\nurl(data:image/png;base64,\n{lines}{SHORT} after\n'
+    c2, _ = content_of(repo, {'wrap.css': text}, names=[SHORT])
+    assert findings(c2, 'wrap.css') == [f'C2 wrap.css:{len(lines.splitlines()) + 3}: private name']
+
+
+def test_span_never_swallows_prose(repo):
+    """I1a: a payload ends at its first whitespace unless wrapped; the name on the next line is found."""
+    padded = b64(png_file((b'fill', bytes(1))))
+    assert padded.endswith('=')
+    files = {'loose.md': f'data:image/png;base64,{padded.rstrip("=")}\n{SHORT} wrote this\n',
+             'alone.md': f'data:image/png;base64,{b64(edge_png((b"fill", bytes(5))))}\n{SHORT}\n'}
+    c2, _ = content_of(repo, files, names=[SHORT])
+    assert findings(c2, 'loose.md') == ['C2 loose.md:2: private name']
+    assert findings(c2, 'alone.md') == ['C2 alone.md:2: private name']

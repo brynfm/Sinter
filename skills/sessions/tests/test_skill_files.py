@@ -370,7 +370,7 @@ def test_autonomous_section_points_at_the_owner_only_list_and_frees_private_push
     words = ' '.join(text('autonomous.md').split())
     for phrase in ('- The user keeps: the owner-only list (rule: Working with the user).',
                    "from the lead's or the coordinator's row (agreement: who sent it) stands for the user.",
-                   'a push to a private repository is ordinary work', 'A public one is owner-only.'):
+                   'a push to a private repository needs the push right', 'A public one is owner-only.'):
         assert phrase in words, phrase
     assert "never on another session's message" not in words
 
@@ -511,3 +511,11 @@ def test_pi_setup_md_flow():  # j299 T11: the proposal verbs in code and in the 
     words = text('pi-setup.md')
     for verb in PROPOSAL_VERBS:
         assert verb in words, verb
+
+
+def test_the_agreement_holds_the_guard_g4_owner_switch_line_word_for_word():
+    # j296 D4: one source for the no-mod path and the guard's G4 refusal (mods/guard/hooks/rules.ts OWNER_SWITCH_LINE).
+    rules = (SKILL.parents[2] / 'mods' / 'guard' / 'hooks' / 'rules.ts').read_text(encoding='utf-8')
+    found = re.search(r"^export const OWNER_SWITCH_LINE = '([^'\n]+)'$", rules, re.MULTILINE)
+    assert found, 'OWNER_SWITCH_LINE not found as a one-line string in rules.ts'
+    assert found.group(1) in ' '.join(text('agreement.md').split())

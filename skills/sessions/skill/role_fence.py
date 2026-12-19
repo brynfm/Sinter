@@ -37,6 +37,9 @@ PUSH = 'push'
 PUSH_ROLES_KEY = 'push_roles'  # JSON list of role names whose seat holder may push
 PUSH_GRANTS_KEY = 'push_grants'  # JSON list of grant rows (Grant's fields)
 PUSH_GRANT_MINUTES = 60  # a grant's life from its making
+# j728 W2: the owner's way back. JSON list of roles whose fence is off (`role fence <role> off`, console proof): each
+# reads as unbound (no check); row, revision and notes kept. Bad value = none off (fail closed).
+ROLE_FENCE_OFF_KEY = 'role_fence_off'
 ROLE_PREFIX = 'role:'  # a grant to a seat's holder at push time
 GRANT_REF = 'refs/heads/main'  # the one ref a grant lets through
 GRANT_REMOTE = 'origin'  # the one remote a grant lets through
@@ -55,6 +58,10 @@ STORE_NEWER = ('Refused: this project\'s session store is newer than this Sinter
                'a rollback left it so. Install Sinter again, or restore the store: python sinter.py restore-stores.')
 SCHEMA_UNKNOWN = ('Refused: cannot read the store schema this Sinter knows ({source} beside role_fence.py). '
                   'Install Sinter again.')
+
+# j728 D2: git under VS Code (Source Control) has no console for the owner's code: refused at once with this line.
+EDITOR_GIT_LINE = 'Push from a plain PowerShell window: it asks your 4-letter code.'
+EDITOR_EXES = ('code', 'code - insiders')  # VS Code's exe names, lower case, no .exe
 
 Walk = list[identity.Proc] | None
 Read = TypeVar('Read')
@@ -108,6 +115,12 @@ def _harness(conn: sqlite3.Connection, role: str, member: str) -> str | None:
     return found[0] if found is not None else None
 
 
+def _joined(conn: sqlite3.Connection, role: str, member: str) -> bool:
+    """`member` is in `role` and has not left (j728 D1: a member who left lands as a non-member)."""
+    return conn.execute('SELECT 1 FROM role_members WHERE role = ? AND member_id = ? AND left_at IS NULL',
+                        (role, member)).fetchone() is not None
+
+
 def _session_rows(caller: identity.Caller) -> set[str]:
     return {str(row) for row in caller.session_rows} if caller.how in ('env', 'bridge') else set()
 
@@ -126,6 +139,11 @@ def holder_proof(caller: identity.Caller, fence: str | None, holder: str | None,
 def unbound_basis(role: str) -> str:
     """The allowed basis when `role` has no seat yet: no check runs (j719 D2, coordinator's wording)."""
     return f'{role} seat vacant (role show {role}): role check off'
+
+
+def fence_off_basis(role: str) -> str:
+    """The allowed basis when the owner switched `role`'s fence off (j728 W2)."""
+    return f'{role} fence off by the owner (role show {role}): role check off'
 
 
 def known_schema() -> int | None:
@@ -165,6 +183,9 @@ def fence_rule(power: str, caller: identity.Caller, fence: str | None, conn: sql
     if seat is None:
         said.append(unbound_basis(role))
         return None
+    if role in fence_off(conn):  # j728 W2: below the store-newer refusal, which an off fence never lifts
+        said.append(fence_off_basis(role))
+        return None
     holder, since, stored = seat
     if holder_proof(caller, fence, holder, stored):
         said.append(f'as {role} holder')
@@ -174,7 +195,7 @@ def fence_rule(power: str, caller: identity.Caller, fence: str | None, conn: sql
         said.append(extra)
         return None
     rows = _session_rows(caller)
-    if power == 'land' and rows and not any(_harness(conn, role, row) is not None for row in rows):
+    if power == 'land' and rows and not any(_joined(conn, role, row) for row in rows):
         said.append(f'not a {role} member')
         return None
     if owner():
@@ -228,6 +249,15 @@ def push_roles(conn: sqlite3.Connection) -> list[str]:
         if isinstance(item, str) and item and item not in found:
             found.append(item)
     return found
+
+
+def fence_off(conn: sqlite3.Connection) -> list[str]:
+    """The roles whose fence the owner switched off (j728 W2), in order, each once; a malformed value (not a list,
+    or any item not a non-empty string) lists none: the fence stays on."""
+    value = setting_value(conn, ROLE_FENCE_OFF_KEY)
+    if not isinstance(value, list) or not all(isinstance(item, str) and item for item in value):
+        return []
+    return list(dict.fromkeys(value))
 
 
 def push_grants(conn: sqlite3.Connection) -> list[Grant]:
@@ -383,10 +413,28 @@ def _hot_journal(error: sqlite3.Error, db: Path) -> bool:
 
 
 def _bound(conn: sqlite3.Connection, role: str) -> bool:
-    """The role's binding row is there (role tables absent: an older schema, not adopted)."""
+    """The role's binding row is there and its fence is on (role tables absent: an older schema, not adopted; fence
+    off by the owner, j728 W2: read as unbound)."""
     if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'role_bindings'").fetchone() is None:
         return False
-    return conn.execute('SELECT 1 FROM role_bindings WHERE role = ?', (role,)).fetchone() is not None
+    if conn.execute('SELECT 1 FROM role_bindings WHERE role = ?', (role,)).fetchone() is None:
+        return False
+    return role not in fence_off(conn)
+
+
+def editor_git(env: Mapping[str, str], walk: Walk) -> bool:
+    """j728 D2: a person's git run by VS Code itself (Source Control): a git row whose parent row is VS Code's exe,
+    no harness marker in the walk and no harness env. Such a git has no console the owner can type into; that cannot
+    be told without opening one, so this keys on the parent's name (an integrated terminal's git has the shell as
+    parent: not matched). Read only to word a refusal and skip the wait; never allows anything."""
+    if walk is None or any(identity.marker(proc) is not None for proc in walk) or identity._harness_env(env):
+        return False
+    return any(identity._short_name(proc.name) == 'git' and identity._short_name(parent.name) in EDITOR_EXES
+               for proc, parent in zip(walk, walk[1:]))
+
+
+def _editor_refusal(refusal: str) -> str:
+    return f'{refusal}\n{EDITOR_GIT_LINE}'
 
 
 def _refusal(cwd: Path, env: Mapping[str, str], walk_of: Callable[[], Walk],
@@ -417,6 +465,8 @@ def _refusal(cwd: Path, env: Mapping[str, str], walk_of: Callable[[], Walk],
         newer, bound = _read(db, lambda conn: (store_newer(conn), _bound(conn, role)))
         if newer is not None:  # j727 D5b: bound or not, a store newer than this code refuses (owner proof only)
             walk = walk_of()
+            if editor_git(env, walk):  # j728 D2: no console to ask: refused at once, never opened
+                return _editor_refusal(newer)
             return None if identity.owner_at_console(env, walk, _LazyConsole(console), f'use {PUSH}') else newer
         if not bound:
             return None
@@ -425,8 +475,11 @@ def _refusal(cwd: Path, env: Mapping[str, str], walk_of: Callable[[], Walk],
         refusal = _read(db, ruled)
     except sqlite3.Error as error:
         return HOT_JOURNAL_LINE if _hot_journal(error, db) else unreadable(error)
-    if refusal is not None and asked and identity.owner_at_console(env, walk, _LazyConsole(console), f'use {PUSH}'):
-        return None
+    if refusal is not None and asked:
+        if editor_git(env, walk):  # j728 D2: the same walk; no console to ask: refused at once, never opened
+            return _editor_refusal(refusal)
+        if identity.owner_at_console(env, walk, _LazyConsole(console), f'use {PUSH}'):
+            return None
     return refusal
 
 
@@ -437,7 +490,9 @@ def push_refusal(cwd: Path, env: Mapping[str, str], walk: Walk,
     refused; else POWER_REFUSED; STORE_NEWER when the store's schema is above the one this code knows, SCHEMA_UNKNOWN
     when that schema cannot be read; HOT_JOURNAL_LINE when a killed writer's journal blocks the read; UNREADABLE_LINE
     when git cannot name the project, plus the error's class (`unreadable`) when sqlite cannot read the db. `console`:
-    a factory, called only to ask the owner's code. `push`: what is pushed, for a grant (None: grants never apply)."""
+    a factory, called only to ask the owner's code; never for git run by VS Code itself (editor_git: the refusal plus
+    EDITOR_GIT_LINE at once). A fence the owner switched off (fence_off) reads as no binding. `push`: what is pushed,
+    for a grant (None: grants never apply)."""
     return _refusal(cwd, env, lambda: walk, console, lambda: push)
 
 

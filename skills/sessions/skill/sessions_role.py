@@ -100,6 +100,9 @@ def add_role_parser(commands: argparse._SubParsersAction) -> None:
     texts.add_argument('--text-file')
     texts.add_argument('--text')
     release.add_argument('--fence')
+    switch = verbs.add_parser('fence', help='owner only, at the console: switch a role\'s fence off or on (j728 W2)')
+    switch.add_argument('role')
+    switch.add_argument('state', choices=('off', 'on'))
     leave = verbs.add_parser('leave')
     leave.add_argument('role')
     leave.add_argument('--member', help='owner only: drop that member (an unlinked Codex row), never the holder')
@@ -284,6 +287,8 @@ def _show(root: Path, project: Path, role: str | None, as_json: bool, env: Mappi
                                            f"{'reserved' if view['reservedFor'] else 'vacant'}, revision {view['revision']}"))
         if entry:
             print(f"  state: {entry['state']}")
+        if view['fenceOff']:  # j728 W2: from the setting itself (a raw write logs no row)
+            print('  fence: off')
         if view['reservedFor']:
             print(f"  reserved for {clean(view['reservedFor'])}")
         lined = {member['member']: member for member in entry['members']} if entry else {}
@@ -316,6 +321,7 @@ def _seat_view(conn: sqlite3.Connection | None, role: str) -> dict:
     note = roles.latest_note(conn, role) if conn else None  # type: ignore[arg-type]
     return {'role': role, 'revision': seat.revision if seat else 0, 'since': seat.since if seat else None,
             'reservedFor': seat.reserved_for if seat else None,
+            'fenceOff': role in role_fence.fence_off(conn) if conn else False,  # type: ignore[arg-type]
             'holder': {'member': holder.member_id, 'harness': holder.harness, 'label': holder.label} if holder else None,
             'members': [{'member': m.member_id, 'harness': m.harness, 'label': m.label, 'joinedAt': m.joined_at,
                          'leftAt': m.left_at, 'chatMember': m.chat_member} for m in members],
@@ -595,6 +601,9 @@ def run_role(root: Path, args: argparse.Namespace, env: Mapping[str, str], now: 
         return _changing(root, project, env, now, lambda: _join(
             root, project, env, stamp, args.role, new=args.new, codex=args.harness == 'codex', label=args.label,
             chat=args.chat))
+    if verb == 'fence':
+        import sessions_role_seat as seat  # it imports this module
+        return seat.fence_switch(project, args, env, stamp)
     if verb in ('claim', 'release'):
         import sessions_role_seat as seat  # it imports this module
         verb_call = seat.release if verb == 'release' else seat.takeover if args.takeover else seat.claim

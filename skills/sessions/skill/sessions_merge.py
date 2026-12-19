@@ -16,7 +16,8 @@ import sessions_store as store  # beside this script: the project's sessions dat
 from sessions_base import (
     config_root, NOTE_MAX, process_state, _real, Record, Refusal, Who)
 from sessions_transcript import find_transcript, read_title
-from sessions_files import asks_on_user, _reading, load_session_files, SessionFile
+from sessions_files import _reading, load_session_files, SessionFile
+from sessions_ask_items import asks_on_user
 from sessions_coordination import Coordinator, grant_for, holder_record, plan_items, project_coordinator
 from sessions_directory import build_directory, Caller, Directory, MERGED_TAB, _mine
 from sessions_resolve import resolve_session, _retired

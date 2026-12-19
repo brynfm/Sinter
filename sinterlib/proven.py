@@ -1,7 +1,11 @@
 """j172 D3/D4: the proven branch `good`. A canary's clean install moves local `good` to the commit it installed (fast-
 forward only); other machines install only what origin/good holds, else --unproven. Every git call for it lives here.
-Never fetches, never pushes: sharing is the maintainer's `python sinter.py publish`."""
+Never fetches, never pushes. j741 D2 (O8): a proof soaks SOAK_SECONDS (reflog time of the canary's proven entry, never
+commit time) before it is shared: `sessions.py push-main` moves origin/good, `sinter.py publish` the public repo, each to
+soaked_good. The installed skill cannot import this file: sessions_push_good.py holds twins (tests/test_proven.py)."""
+import re
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 
 from sinterlib.config import CLAUDE
@@ -20,11 +24,16 @@ KEPT = 'Proven: {short}; good stays at {good} (it moves only forward).'
 NOT_MOVED = 'Proven: {short}; good not moved: {reason}'
 UNPROVEN = ('Not yet installed cleanly on the canary machine: {head}. Proven: origin/good = {good}{behind}. Fetch it: '
             'git fetch origin good. Or wait for the canary install.')
+PROVE_HERE_FIRST = ('This machine proves commits itself: run the Claude Code install first (it proves this commit), '
+                    'then this install.')  # j778: the canary's other harness installs
 STALE_GOOD = ('origin/good is left from a replaced history (no commit in common with HEAD): git fetch --prune origin, '
               'then install again.')
 PROVEN_REFLOG = 'sinter install: proven on the canary'  # good's reflog line; publish's C4 reads it
 FORMER_PROVEN_REFLOG = OLD_PROVEN_REFLOG  # the line an old install wrote: still proof
 REFUSED = "{line} Install it anyway only on the user's yes: --apply --unproven. Nothing was written."
+SOAK_SECONDS = 24 * 3600  # O8 (d500): a proof this old is shared; docs name proven.SOAK_SECONDS
+REFLOG_TIME = re.compile(r'@\{([0-9]+)\}\Z')  # %gd under --date=unix: good@{<unix seconds>}
+FULL_SHA = re.compile(r'[0-9a-f]{40}')
 
 
 def is_proven_line(subject: str) -> bool:
@@ -138,8 +147,10 @@ def _proven_line(sinter: Path, commit: str) -> str:
 def gate(sinter: Path, canary: bool) -> tuple:
     """D4: (lines, proven). HEAD is proven when its tree is origin/good's or it is an ancestor of origin/good. A canary,
     a folder that is not its own repo and a clone without origin/good are never gated. A stale origin/good (j214 D5)
-    fails closed with its own line."""
-    if canary:
+    fails closed with its own line. j778: HEAD this clone's own canary install proved (local good, newest reflog line
+    the proven one) passes too: the canary's other harness installs (Antigravity) never wait for the soak."""
+    here = _proof_here(sinter)
+    if canary or _proven_here(sinter, here):
         return [], True
     found = own_commits(sinter, 'HEAD^{commit}', f'{ORIGIN_GOOD}^{{commit}}', 'HEAD^{tree}', f'{ORIGIN_GOOD}^{{tree}}')
     if found is None:
@@ -151,7 +162,75 @@ def gate(sinter: Path, canary: bool) -> tuple:
         return [STALE_GOOD], False
     count = _behind(sinter, good, head)
     behind = '' if count is None else f' ({count} commit{"" if count == 1 else "s"} behind HEAD)'
-    return [UNPROVEN.format(head=short(head), good=short(good), behind=behind)], False
+    lines = [UNPROVEN.format(head=short(head), good=short(good), behind=behind)]
+    return lines + ([PROVE_HERE_FIRST] if here else []), False
+
+
+def _proof_here(sinter: Path):
+    """Local good's commit when its newest reflog entry is the proven line and names good's tip (only prove() writes
+    it: a good branch made or moved by hand opens nothing); else None."""
+    tip = own_commits(sinter, f'{GOOD}^{{commit}}')
+    done = _git(sinter, 'reflog', 'show', '-1', '--format=%H%x00%gs', GOOD, '--')
+    if tip is None or done is None or done.returncode != 0:
+        return None
+    parts = done.stdout.decode(errors='replace').strip().split('\0')
+    return tip[0] if len(parts) == 2 and parts[0] == tip[0] and is_proven_line(parts[1]) else None
+
+
+def _proven_here(sinter: Path, good) -> bool:
+    """HEAD's tree is the proven local good's, or HEAD is its ancestor."""
+    if good is None:
+        return False
+    found = own_commits(sinter, 'HEAD^{commit}', 'HEAD^{tree}', f'{good}^{{tree}}')
+    return found is not None and (found[1] == found[2] or _is_ancestor(sinter, found[0], good) is True)
+
+
+def proofs(sinter: Path) -> list:
+    """good's proven reflog entries as (commit, first proof's unix time), newest entry first, each commit once at its
+    oldest proof (a re-install of a commit writes no entry; first proof counts). No reflog or a git error: []."""
+    done = _git(sinter, 'reflog', 'show', '--date=unix', '--format=%H%x00%gd%x00%gs', GOOD, '--')
+    if done is None or done.returncode != 0:
+        return []
+    order: list = []
+    first: dict = {}
+    for line in done.stdout.decode(errors='replace').splitlines():
+        parts = line.split('\0')
+        found = REFLOG_TIME.search(parts[1]) if len(parts) == 3 else None
+        if found is None or not FULL_SHA.fullmatch(parts[0]) or not is_proven_line(parts[2]):
+            continue
+        if parts[0] not in first:
+            order.append(parts[0])
+        first[parts[0]] = min(first.get(parts[0], int(found.group(1))), int(found.group(1)))
+    return [(commit, first[commit]) for commit in order]
+
+
+def _on_good(sinter: Path, commit: str) -> bool:
+    found = own_commits(sinter, f'{GOOD}^{{commit}}')
+    return found is not None and _is_ancestor(sinter, commit, found[0]) is True
+
+
+def soaked_good(sinter: Path, now: datetime):
+    """The newest proven commit whose first proof is at least SOAK_SECONDS old and still an ancestor of local good;
+    else None (no reflog: fail-safe). A proof dated after `now` is not soaked."""
+    moment = now.timestamp()
+    for commit, proved in proofs(sinter):
+        if proved <= moment and moment - proved >= SOAK_SECONDS and _on_good(sinter, commit):
+            return commit
+    return None
+
+
+def next_due(sinter: Path, now: datetime):
+    """When the next proven commit still on good soaks (UTC), the earliest such moment after `now`; None when none
+    waits."""
+    moment = now.timestamp()
+    waiting = [proved + SOAK_SECONDS for commit, proved in proofs(sinter)
+               if proved + SOAK_SECONDS > moment and _on_good(sinter, commit)]
+    return datetime.fromtimestamp(min(waiting), timezone.utc) if waiting else None
+
+
+def due_text(due) -> str:
+    """'; next due <UTC time>' for a waiting proof, '' for none: the tail push-main and publish print."""
+    return f'; next due {due:%Y-%m-%d %H:%M} UTC' if due is not None else ''
 
 
 def refusal(lines: list) -> str:

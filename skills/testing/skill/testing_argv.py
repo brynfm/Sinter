@@ -1,4 +1,5 @@
-"""Commands of a test map: placeholders ({python}, {node}, {junit}, {basetemp}) expanded and the program found.
+"""Commands of a test map: placeholders ({python}, {node}, {knowledge}, {junit}, {basetemp}) expanded and the program
+found.
 Split from testing.py (its size limit); testing.py re-exports every name."""
 from __future__ import annotations
 
@@ -9,6 +10,8 @@ from pathlib import Path
 from typing import Mapping, Sequence
 
 WINDOWS = os.name == 'nt'
+SKILL_DIR = Path(__file__).resolve().parent  # testing's own skill folder; tests patch it
+KNOWLEDGE_MISSING = 'knowledge.py not found beside the testing skill: install the knowledge skill'
 
 ENV_PREFIX = 'SINTER_'
 OLD_ENV_PREFIX = 'CIDE_'  # reader: a setting an old install's user set by hand keeps working
@@ -107,10 +110,21 @@ def _find_bash(env: Mapping[str, str]) -> str | None:
     return None
 
 
+def knowledge_script(skill_dir: Path | None = None) -> str | None:
+    """knowledge.py beside testing's own skill: installed `<skills>/knowledge/knowledge.py`, else the repo's
+    `<skills>/knowledge/skill/knowledge.py`; None when neither is a file."""
+    here = skill_dir if skill_dir is not None else SKILL_DIR
+    for candidate in (here.parent / 'knowledge' / 'knowledge.py',
+                      here.parent.parent / 'knowledge' / 'skill' / 'knowledge.py'):
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
 def resolve_argv(argv: Sequence[str], env: Mapping[str, str], junit: Path | None,
                  root: Path | None = None, basetemp: Path | None = None
                  ) -> tuple[list[str], dict[str, str]] | None:
-    """Placeholders expanded ({python}, {node}, {junit}, {basetemp}), argv[0] found with shutil.which (Windows CreateProcess
+    """Placeholders expanded ({python}, {node}, {knowledge}, {junit}, {basetemp}), argv[0] found with shutil.which (Windows CreateProcess
     finds only .exe: npm.cmd), plus the extra env the program needs. None = cannot start. An argv[0] with a folder
     (`scripts/x.sh`) is the repo's own program: taken from root, never the cwd (run from a subfolder)."""
     resolved: list[str] = []
@@ -119,6 +133,11 @@ def resolve_argv(argv: Sequence[str], env: Mapping[str, str], junit: Path | None
     for element in argv:
         if '{python}' in element:
             element = element.replace('{python}', sys.executable)
+        if '{knowledge}' in element:
+            knowledge = knowledge_script()
+            if knowledge is None:
+                return None
+            element = element.replace('{knowledge}', knowledge)
         if '{junit}' in element:
             if junit is None:
                 return None
@@ -154,6 +173,8 @@ def resolve_argv(argv: Sequence[str], env: Mapping[str, str], junit: Path | None
 
 
 def cannot_start_reason(argv: Sequence[str], env: Mapping[str, str]) -> str:
+    if any('{knowledge}' in element for element in argv) and knowledge_script() is None:
+        return KNOWLEDGE_MISSING
     if any('{node}' in element for element in argv) and _resolve_node(env) is None:
         return 'node not found: set SINTER_NODE or put node on PATH'
     if WINDOWS and argv[0].lower().endswith('.sh'):

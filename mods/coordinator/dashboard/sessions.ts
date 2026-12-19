@@ -62,12 +62,17 @@ const coordinatorRow = (board: Board, query: string): HTMLElement | null => {
 // ---- Antigravity chats, Pi sessions, Codex members (board --json `antigravity[]`, `piSessions[]`, `codexSessions[]`):
 // shown, never acted on; a place they hold comes from sessions.py (placeHolders), never counted here.
 
-// Who holds a place, one `name: why` line each: the sessions, then the Antigravity chats, then the Pi sessions (never a
-// clickable id).
+// Who holds a place, one `name: why` line each: the sessions, then the Antigravity chats, then the Pi sessions, then
+// the Codex chats with an open task (j774; never a clickable id).
+const codexPlaceText = (r: CodexPlace): string => {
+  const since = ms(r.since)
+  return `${r.label} (Codex): task ${r.task}${Number.isFinite(since) ? ` since ${clockOf(since)}` : ''}${r.more > 0 ? ` +${r.more} more` : ''}`
+}
 const placeHolders = (board: Board): string => [
   ...board.sessions.filter(s => s.place).map(s => `${nameOf(s)}: ${placeWhy(s).replace(/^holds a place: /, '')}`),
   ...(board.antigravity || []).filter(r => r.place).map(r => `${r.name} (Antigravity): ${r.place}`),
   ...(board.piSessions || []).filter(r => r.place).map(r => `${r.name} (Pi): ${r.place}`),
+  ...(board.codexPlaces || []).map(codexPlaceText),
 ].join('\n')
 
 // One row per chat the filter keeps. state: quiet <age> (set by quietSeconds) over never seen over busy or idle; the

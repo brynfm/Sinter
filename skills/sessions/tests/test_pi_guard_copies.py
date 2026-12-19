@@ -14,7 +14,7 @@ def test_the_copy_list_is_command_ts_crash_ts_and_their_imports():
     (j699: a broad pytest sent to the runner, one rule for both)."""
     assert copies.ROOTS == ('broadpytest.ts', 'command.ts', 'crash.ts')
     assert copies.copy_list() == ['ansic.ts', 'brackets.ts', 'broadpytest.ts', 'claudefiles.ts', 'command.ts', 'crash.ts', 'drivesearch.ts',
-                                  'folders.ts', 'heredocs.ts', 'rules.ts', 'shell.ts']
+                                  'folders.ts', 'heredocs.ts', 'refs.ts', 'rules.ts', 'shell.ts', 'typed.ts']
 
 
 def test_pi_install_ships_exactly_the_copy_list():

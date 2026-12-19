@@ -10,6 +10,7 @@ type BackgroundLine = import('../hooks/board').BackgroundLine
 type AgBoardRow = import('../hooks/board').AgBoardRow
 type PiBoardRow = import('../hooks/board').PiBoardRow
 type CodexBoardRow = import('../hooks/board').CodexBoardRow
+type CodexPlace = import('../hooks/board').CodexPlace
 type BoardCoordinator = import('../hooks/board').BoardCoordinator
 type BoardGone = import('../hooks/board').BoardGone
 type BoardClosedBar = import('../hooks/board').BoardClosedBar

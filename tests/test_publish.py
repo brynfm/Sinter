@@ -25,6 +25,7 @@ from sinterlib.config import Refusal
 ROOT = Path(__file__).resolve().parent.parent
 NOW = datetime(2026, 11, 27, 9, 30, 15, tzinfo=timezone.utc)
 EARLIER = datetime(2026, 11, 20, 8, 0, 0, tzinfo=timezone.utc)
+PROVEN_AT = NOW - timedelta(days=2)  # j741 D2: every good move dated here (git's committer date), so a proof soaked
 ENV = {'USERNAME': 'plinthwick', 'COMPUTERNAME': 'grassmoor-box'}  # run-time terms: invented
 HOST = 'fernwhistle-box'  # socket.gethostname() in every test: invented
 NAMES_FILE = 'frobmorten\n~quaxley = a stand-in\n'
@@ -49,6 +50,10 @@ def git(repo, *args, env=None, stdin=None):
     return done.stdout.decode('utf-8').strip()
 
 
+def stamp(when):
+    return f'{int(when.timestamp())} +0000'
+
+
 def isolate(patch, root):
     patch.setattr(socket, 'gethostname', lambda: HOST)
     root.mkdir(parents=True, exist_ok=True)
@@ -58,7 +63,7 @@ def isolate(patch, root):
     home = root / 'userhome'
     home.mkdir(exist_ok=True)
     for name, value in {'HOME': str(home), 'USERPROFILE': str(home), 'GIT_CONFIG_GLOBAL': str(config_file),
-                        'GIT_CONFIG_NOSYSTEM': '1'}.items():
+                        'GIT_CONFIG_NOSYSTEM': '1', 'GIT_COMMITTER_DATE': stamp(PROVEN_AT)}.items():
         patch.setenv(name, value)
     for name in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE'):
         patch.delenv(name, raising=False)
@@ -164,9 +169,9 @@ def world(templates, tmp_path):
     return copy_world(templates.published, tmp_path)
 
 
-def run(w, *, apply=False, canary=True, allow_binary=(), new_top=(), now=NOW, audit=False):
+def run(w, *, apply=False, canary=True, allow_binary=(), new_top=(), now=NOW, audit=False, good_now=None):
     return publish.run(w.home, ENV, apply=apply, audit=audit, canary=canary, allow_binary=list(allow_binary),
-                       new_top=list(new_top), now=now)
+                       new_top=list(new_top), now=now, good_now=good_now)
 
 
 def heads(w):
@@ -248,7 +253,8 @@ def test_plan_default_pushes_nothing(world, monkeypatch):
 def test_nothing_new(world):
     shared_tip = tip(world)
     before = state(world)
-    assert run(world, apply=True) == (0, [f'Publish: nothing new (public repo at {shared_tip})'])
+    good = git(world.home, 'rev-parse', 'refs/heads/good')  # the published source: not newer
+    assert run(world, apply=True) == (0, [publish.NOT_NEWER.format(label='soaked good', good=good, source=good)])
     advance(world, {'docs/plan.md': 'a changed owner plan\n'})  # publish-ignored: still nothing new
     assert run(world, apply=True) == (0, [f'Publish: nothing new (public repo at {shared_tip})'])
     assert state(world) == before
@@ -363,12 +369,13 @@ def test_ls_remote_failure_refused(world, monkeypatch, tmp_path, case):
     assert state(world) == before
 
 
-def test_c4_reflog_not_proven(world):
+def test_c4_reflog_not_proven(world, monkeypatch):
     advance(world, BENIGN)
     moved = commit(world.home, {'skills/x/skill/two.md': 'two\n'})
     git(world.home, 'update-ref', '-m', 'moved by hand', 'refs/heads/good', moved)
+    fake_good_now_check(monkeypatch, process.Ran(0, 'OK\n', ''))  # local good itself: C4 reads its reflog
     before = state(world)
-    code, lines = run(world, apply=True)
+    code, lines = run(world, apply=True, good_now='d7')
     assert code == 1 and fail_lines(lines, 'C4'), lines
     assert state(world) == before
 
@@ -443,6 +450,7 @@ def test_odd_paths_publish_exactly(world):
 
 
 def test_good_read_once(world, monkeypatch):
+    fake_good_now_check(monkeypatch, process.Ran(0, 'OK\n', ''))  # local good is the hash published
     first = advance(world, {'skills/x/skill/first.md': 'first\n'})
     later = commit(world.home, {'skills/x/skill/later.md': 'later\n'})  # main only: good stays at first
     calls, moved = [], []
@@ -460,7 +468,7 @@ def test_good_read_once(world, monkeypatch):
         return out
     monkeypatch.setattr(checks, 'run_git', spy)
     before = state(world)
-    code, lines = run(world, apply=True)
+    code, lines = run(world, apply=True, good_now='d7')
     assert len(resolves()) == 1, resolves()
     assert code == 1 and fail_lines(lines, 'C4'), lines  # the move is seen: newest reflog entry is not the hash read
     assert '  added skills/x/skill/first.md' in lines and not [line for line in lines if 'later.md' in line], lines
@@ -712,21 +720,15 @@ def test_audit_rebuilt_commit_with_another_identity_or_header_fails_c5(fresh, mo
     assert (code, audit) == (1, [f'Audit {first}: pass', f'Audit {second}: {failed}', f'Audit {third}: {failed}']), lines
 
 
-def test_apply_onto_rebuilt_chain_adds_one_publish_commit(fresh, monkeypatch):
-    """j214 D2-D4 end to end: the public repo holds the rebuilt history (tip B = REBUILT_TIP, no publish commit);
-    --apply adds one `Publish <stamp>` commit on B made by IDENTITY; the public repo holds main alone."""
+def test_apply_onto_rebuilt_chain_is_refused(fresh, monkeypatch):
+    """j741 D2: the rebuilt tip (REBUILT_TIP) names no Published-from source, so no soaked good can be shown newer
+    than what it holds: refused, nothing pushed (was j214 D2-D4: one publish commit on it)."""
     chain = rebuilt_chain(fresh, [good_tree(fresh)] * 2)
     pin_rebuilt(monkeypatch, chain)
     advance(fresh, BENIGN)
     code, lines = run(fresh, apply=True)
-    assert code == 0 and lines[0] == f'Publish plan: 1 added, 0 changed, 0 removed vs published {chain[-1]}', lines
-    found = heads(fresh)
-    new = found['refs/heads/main']
-    assert set(found) == {'HEAD', 'refs/heads/main'}, found
-    assert git(fresh.shared, 'rev-list', '--parents', '-n', '1', new) == f'{new} {chain[-1]}'
-    shown = git(fresh.shared, 'show', '-s', '--format=%an <%ae>%n%cn <%ce>%n%s', new).splitlines()
-    assert shown == [checks.IDENTITY, checks.IDENTITY, 'Publish 2026-11-27 09:30Z'], shown
-    assert git(fresh.home, 'rev-parse', publish.SHARED_REF) == new
+    assert code == 1 and len(lines) == 1 and 'is the rebuilt tip' in lines[0], lines
+    assert heads(fresh)['refs/heads/main'] == chain[-1]
 
 
 SHARED_WORDS = ('shared repo', 'shared tip')
@@ -951,6 +953,7 @@ def test_shared_main_moved_between_list_and_fetch_refused(world, monkeypatch):
 
 def test_nothing_new_with_a_c4_reason_exits_1(world):
     shared_tip = tip(world)
+    advance(world, {'docs/plan.md': 'a changed owner plan\n'})  # publish-ignored: newer source, same tree
     before = state(world)
     code, lines = run(world, apply=True, canary=False)
     assert code == 1 and lines[0] == f'Publish: nothing new (public repo at {shared_tip})' and fail_lines(lines, 'C4'), lines
@@ -1088,6 +1091,36 @@ def test_apply_role_check_cannot_run_pushes_nothing(world, monkeypatch, result, 
     assert pushes(calls) == [] and state(world) == before
 
 
+CHAINED = ('Traceback (most recent call last):\n  File "a.py", line 1\nValueError: first\n\nDuring handling of the '
+           'above exception, another exception occurred:\n\nTraceback (most recent call last):\n  File "b.py", line 2\n'
+           '\x1b[1;35msqlite3.OperationalError\x1b[0m: \x1b[35mdatabase is locked\nName: Someone\nException ignored in: x\n')
+
+
+GROUP = ('  + Exception Group Traceback (most recent call last):\n  |   File "c.py", line 3\n'
+         '  | ExceptionGroup: Someone (1 sub-exception)\n  +-+---------------- 1 ----------------\n'
+         '    | ValueError: C:/Users/Someone/db\n    +------------------------------------\n')
+
+
+@pytest.mark.parametrize('crash, kind', [('Traceback (most recent call last):\n  File "x.py", line 1\n'
+                                          'sqlite3.OperationalError: C:/Users/Someone/db\n', 'sqlite3.OperationalError'),
+                                         (CHAINED, 'sqlite3.OperationalError'),
+                                         (GROUP, 'unknown error')])  # j741 I1: header only inside a line
+def test_apply_role_check_crash_names_class_and_saves_traceback(world, monkeypatch, tmp_path, crash, kind):
+    """j741 D1: a crashed role check shows its exception class, never the message (it may hold a path or a name),
+    even when a chained, coloured or multi-line message or a shutdown line follows; the whole stderr goes to the
+    Claude config's sinter/logs."""
+    config = tmp_path / 'config'
+    monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(config))
+    fake_role_check(monkeypatch, process.Ran(1, 'a printed line\n', crash))
+    calls = network_calls(monkeypatch)
+    advance(world, BENIGN)
+    code, lines = run(world, apply=True)
+    [log] = (config / 'sinter' / 'logs').glob(publish.ROLE_LOG_PREFIX + '*.log')
+    assert (code, lines) == (1, [f'Publish refused: role check could not run: {kind} (traceback: '
+                                 f'sinter/logs/{log.name} in the Claude config folder)'])
+    assert log.read_bytes() == crash.encode('utf-8') and pushes(calls) == []
+
+
 def test_plan_mode_skips_role_check(world, role_allowed):
     advance(world, BENIGN)
     code, lines = run(world)
@@ -1103,3 +1136,96 @@ def test_apply_role_check_allowed_pushes(world, monkeypatch, role_allowed):
     assert len(role_allowed) == 1 and len(pushes(calls)) == 1
     order = [index for index, call in enumerate(calls) if is_role_check(call) or 'push' in call]
     assert is_role_check(calls[order[0]]) and 'push' in calls[order[1]]
+
+
+def test_role_check_bound_covers_the_owner_code_window():
+    """j728 D1: publish's role-check bound = the owner's code window (role_console.ROLE_CONFIRM_SECONDS, mirrored:
+    publish imports no sessions code) plus a margin; the mirror equals the source."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('role_console_for_publish',
+                                                  ROOT / 'skills' / 'sessions' / 'skill' / 'role_console.py')
+    console = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(console)
+    assert publish.OWNER_CODE_SECONDS == console.ROLE_CONFIRM_SECONDS
+    assert publish.ROLE_CHECK_SECONDS == console.ROLE_CONFIRM_SECONDS + publish.ROLE_CHECK_MARGIN_SECONDS
+    assert publish.ROLE_CHECK_MARGIN_SECONDS > 0
+
+
+# -- j741 D2: publish takes the soaked good ------------------------------------------------------------------------
+
+def good_by_hand(w, sha, when, line=proven.PROVEN_REFLOG):
+    """good -> `sha`, its reflog entry dated `when`."""
+    git(w.home, 'update-ref', '-m', line, 'refs/heads/good', sha, env={**os.environ, 'GIT_COMMITTER_DATE': stamp(when)})
+
+
+def fake_good_now_check(monkeypatch, result):
+    """`sessions.py push-main --good-now ... --check-good ...` answered by `result`; other programs as before."""
+    calls = []
+    real = process.run_bounded
+
+    def runner(args, **kwargs):
+        if list(args[2:4]) == ['push-main', '--good-now']:
+            calls.append(list(args))
+            return result
+        return real(args, **kwargs)
+    monkeypatch.setattr(process, 'run_bounded', runner)
+    return calls
+
+
+def test_publish_takes_the_soaked_good_never_a_newer_local_good(world):
+    soaked = advance(world, {'skills/x/skill/first.md': 'first\n'})
+    later = commit(world.home, {'skills/x/skill/later.md': 'later\n'})
+    good_by_hand(world, later, NOW - timedelta(hours=1))  # proven an hour ago: still soaking
+    code, lines = run(world)
+    assert code == 0 and lines[-2] == f'Source: soaked good {soaked} as of now (apply picks again)', lines
+    code, lines = run(world, apply=True)
+    assert code == 0 and f'Source: soaked good {soaked}' in lines, lines
+    assert lines[-1].startswith(f'Publish: {tip(world)} from good {soaked[:7]} '), lines
+    published = git(world.shared, 'ls-tree', '-r', '--name-only', 'refs/heads/main').splitlines()
+    assert 'skills/x/skill/first.md' in published and 'skills/x/skill/later.md' not in published
+
+
+def test_nothing_soaked_publishes_nothing_and_says_when(fresh, monkeypatch):
+    git(fresh.home, 'reflog', 'expire', '--expire=all', '--all')
+    good_by_hand(fresh, commit(fresh.home, BENIGN), NOW - timedelta(hours=1))
+    calls = network_calls(monkeypatch)
+    assert run(fresh, apply=True) == (0, ['Publish: nothing soaked yet; next due 2026-11-28 08:30 UTC'])
+    assert run(fresh, apply=True, canary=False) == (0, ['Publish: nothing soaked yet; next due 2026-11-28 08:30 UTC',
+                                                        f'C4 FAIL {publish.NOT_CANARY[3:]}'])  # j741 M3
+    assert calls == [] and heads(fresh) == {}
+
+
+@pytest.mark.parametrize('case', ['older', 'diverged'])
+def test_a_soaked_good_not_newer_than_the_published_source_never_publishes(world, case):
+    """A rollback of the public repo: the tip was published from a newer (or another) source than the soaked good."""
+    soaked = advance(world, BENIGN)
+    if case == 'older':
+        source = commit(world.home, {'skills/x/skill/newer.md': 'newer\n'})
+    else:
+        source = git(world.home, 'commit-tree', f'{soaked}^{{tree}}', '-p', f'{soaked}^', '-m', 'side')
+    good_by_hand(world, source, PROVEN_AT, line='by hand')
+    newer = publish_commit_by_hand(world, NOW, parent=tip(world))
+    git(world.home, 'push', '-q', str(world.shared), f'{newer}:refs/heads/main')
+    good_by_hand(world, soaked if case == 'diverged' else source, PROVEN_AT, line='by hand')
+    before = heads(world)  # the home copy of the public main follows the fetch
+    code, lines = run(world, apply=True)
+    if case == 'older':
+        assert (code, lines) == (0, [publish.NOT_NEWER.format(label='soaked good', good=soaked, source=source)])
+    else:
+        assert code == 1 and len(lines) == 1 and 'have diverged' in lines[0] and source in lines[0], lines
+    assert heads(world) == before
+
+
+def test_good_now_publishes_local_good_unsoaked_only_on_the_coordinators_ok(world, monkeypatch):
+    local = commit(world.home, BENIGN)
+    good_by_hand(world, local, NOW - timedelta(hours=1))
+    refused = f'--good-now d7: its text is not "push-ok {local} good-now".'
+    checks_run = fake_good_now_check(monkeypatch, process.Ran(1, refused + '\n', ''))
+    before = state(world)
+    assert run(world, apply=True, good_now='d7') == (1, [f'Publish refused: {refused}'])
+    assert checks_run[0][2:] == ['push-main', '--good-now', 'd7', '--check-good', local] and state(world) == before
+    assert run(world, apply=True, good_now='seven')[0] == 1 and len(checks_run) == 1
+    fake_good_now_check(monkeypatch, process.Ran(0, 'OK\n', ''))
+    code, lines = run(world, apply=True, good_now='d7')
+    assert code == 0 and f'Source: good {local}, unsoaked (d7)' in lines, lines
+    assert lines[-1].startswith(f'Publish: {tip(world)} from good {local[:7]} '), lines

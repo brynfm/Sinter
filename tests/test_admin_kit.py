@@ -24,7 +24,7 @@ pytestmark = pytest.mark.skipif(shutil.which('git') is None, reason='git is not 
 NOW = datetime(2026, 11, 2, 9, 0, 0)
 PLUGINS = ('guard', 'coordinator')
 # What MODS.md lists. A new process call or a network call changes what the admin approves: update MODS.md, then this.
-PROCESS_CALLS = {'guard': 1, 'coordinator': 7}
+PROCESS_CALLS = {'guard': 2, 'coordinator': 7}
 # plugins/mods/admin, 2026-11-02: a user's mod never runs on these where the built-in guard loads.
 GUARDED = ('classic.', 'prompt.compose', 'prompt.section', 'prompt.context', 'prompt.attachment', 'skill.prompt',
            'attribution.text', 'session.compact', 'settings.read', 'session.append')

@@ -272,7 +272,7 @@ def test_script_path_outside_the_rule_builds_no_lines(path):
 
 def test_exact_key_sets(board):
     for entry in board:
-        assert list(entry) == ['role', 'revision', 'since', 'reservedFor', 'state', 'holder', 'members']
+        assert list(entry) == ['role', 'revision', 'since', 'reservedFor', 'state', 'fenceOff', 'holder', 'members']
         assert entry['holder'] is None or list(entry['holder']) == ['member', 'harness', 'harnessLabel', 'label',
                                                                      'legacy']
         for member in entry['members']:

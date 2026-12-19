@@ -224,6 +224,7 @@ Board commands (T = one line of text, quoted; F = a file):
 - a job finished, report in F (scratch folder):
   {prefix} pi session done j<id> --note-file F
 - work for another session, in F (the coordinator clears it): {prefix} pi session send --to <name> --text-file F
+- a reply or note for the coordinator: {prefix} msg send --to role:coordinator --text T
 - this session stops working here: {prefix} pi session leave""",
         added=("Added {name}: a Pi session with Sinter's Pi extension joins the board as it (pi session join); you "
                "clear each report it files."),

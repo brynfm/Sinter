@@ -118,3 +118,27 @@ def test_the_index_budget_warns_through_check_and_leaves_the_exit_code(write, pr
     write('CLAUDE.md', index_text(10))
     assert knowledge.main(['check']) == 0
     assert 'budget:' not in capsys.readouterr().out
+
+
+def test_report_lines_are_unchanged_on_a_project_with_every_line_kind(write, project):
+    # Pin (j550): check's narrow set and wording; the widened set items() prices (imports, AGENTS.md) never reaches
+    # report(). Same lines as before report() was rebuilt on Item.
+    write('CLAUDE.md', '# P\n' + ''.join(f'- `.claude/rules/areas/t{n}.md`: x\n' for n in range(30)) + '@x.md\n')
+    write('x.md', BIG)
+    write('AGENTS.md', BIG)
+    rule(write, 'areas/t0.md', ['src/**'])
+    rule(write, 'sessions.md', None)
+    for number in range(7):
+        write(f'src/f{number}.py', 'x\n')
+    lines = budget.report(project, rule_tokens=500, read_tokens=500, always_tokens=800)
+    assert lines == [
+        '.claude/rules/areas/t0.md: ~575 tokens, over the 500 one rule file may hold: rules only '
+        '(history to docs/evidence/), split by subsystem',
+        '.claude/rules/sessions.md: ~575 tokens, over the 500 one rule file may hold: rules only '
+        '(history to docs/evidence/), split by subsystem'] + [
+        f'src/f{number}.py: reading it loads 1 rule files (.claude/rules/areas/t0.md), ~575 tokens, over 500: '
+        'narrow their paths: or split them' for number in range(budget.WORST_READS)] + [
+        f'and {7 - budget.WORST_READS} more files whose read loads over 500 tokens',
+        'always loaded: CLAUDE.md + 1 rule file without paths:, ~866 tokens, over 800',
+        f'CLAUDE.md: 30 index lines pointing into rule files, over CLAUDE_INDEX_LINES ({budget.CLAUDE_INDEX_LINES}): '
+        'one line per topic folder of .claude/rules/areas/, never one per area file or section']

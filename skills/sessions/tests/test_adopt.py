@@ -245,7 +245,7 @@ def test_adopted_scope_pc_only_survives_but_turn_and_dialog_end(tmp_path):
 
 @pytest.mark.parametrize('case', ['pending', 'answered', 'collect', 'exact', 'bare', 'blocked', 'own'])
 def test_adopted_scope_only_copied_user_reference_follows_the_question(tmp_path, case):
-    from sessions_files import stuck_holds
+    from sessions_ask_items import stuck_holds
 
     line = 'Paper a3 pending (ask a3)' if case != 'bare' else 'Paper a3 pending'
     status = {**STATUS, 'next': [], 'stuck': line, 'stuckOn': 'blocked' if case == 'blocked' else 'user'}
@@ -279,7 +279,7 @@ def test_adopted_scope_only_copied_user_reference_follows_the_question(tmp_path,
 
 
 def test_adopted_scope_legacy_duplicate_answer_cannot_free_a_copied_hold(tmp_path):
-    from sessions_files import stuck_holds
+    from sessions_ask_items import stuck_holds
 
     # Before project-wide numbering, two different owners could both have a3.
     mine = {**ASK, 'id': 3, 'run': '', 'why': 'Which colour?'}

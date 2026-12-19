@@ -14,9 +14,10 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent  # not `helpers`: other suites ship a module of that name
 
+KNOWLEDGE_PLACE = ROOT / 'skills' / 'knowledge' / 'skill' / 'knowledge_budget_place.py'  # the budget cache's folder
 SCRIPTS = (ROOT / 'skills' / 'testing' / 'skill' / 'testing.py',
            ROOT / 'skills' / 'backup' / 'skill' / 'backup.py',
-           ROOT / 'skills' / 'sessions' / 'skill' / 'sessions_accounts.py')
+           ROOT / 'skills' / 'sessions' / 'skill' / 'sessions_accounts.py', KNOWLEDGE_PLACE)
 
 # The state folder resolver and the env reader are copied into every script that runs alone; the copies stay equal.
 SESSIONS_STATE = ROOT / 'skills' / 'sessions' / 'skill' / 'sessions_state.py'
@@ -26,11 +27,18 @@ STATE_COPIES = (SCRIPTS[0], SCRIPTS[1], SCRIPTS[2], SESSIONS_STATE,
                 ROOT / 'skills' / 'token-audit' / 'skill' / 'audit.py',
                 ROOT / 'skills' / 'design-systems' / 'skill' / 'design_system_core.py',
                 ROOT / 'skills' / 'stacks' / 'skill' / 'stacks.py',
-                ROOT / 'harness' / 'antigravity' / 'guard.py', OUTSIDE_HOOK_CORE)  # ag_hook imports the core's (j361)
+                ROOT / 'harness' / 'antigravity' / 'guard.py', OUTSIDE_HOOK_CORE,  # ag_hook imports the core's (j361)
+                KNOWLEDGE_PLACE)
 ENV_COPIES = (ROOT / 'skills' / 'testing' / 'skill' / 'testing_argv.py', SCRIPTS[1], SCRIPTS[2], SESSIONS_STATE,
               OUTSIDE_HOOK_CORE)
 STATE_PIECES = ('STATE_NAME', 'OLD_STATE_NAME', 'MIGRATED_MARK', 'state_dir')
 ENV_PIECES = ('ENV_PREFIX', 'OLD_ENV_PREFIX', '_NOTED_OLD_ENV', 'env_value')
+# knowledge_budget_place reads CLAUDE_CONFIG_DIR as testing does (config_root's raw `_env_get`, not env_value): its own
+# copy set, pinned against its sources.
+GET_PIECES = ('WINDOWS', '_env_get')
+TESTING_PIECES = ('record_key', 'config_root')
+NOTICE_PIECES = ('PROJECT_MARKER', 'OLD_PROJECT_MARKER', 'WALK_LEVELS', 'markers')
+SINTER_NOTICE = ROOT / 'hooks' / 'sinter-notice.py'
 
 
 def helper_source(path: Path) -> str:
@@ -124,6 +132,16 @@ def test_copies_equal():
     first_env = pieces(ENV_COPIES[0], ENV_PIECES)
     for path in ENV_COPIES[1:]:
         assert pieces(path, ENV_PIECES) == first_env, path.name
+    assert pieces(KNOWLEDGE_PLACE, GET_PIECES) == pieces(ENV_COPIES[0], GET_PIECES)
+    assert pieces(KNOWLEDGE_PLACE, TESTING_PIECES) == pieces(SCRIPTS[0], TESTING_PIECES)
+
+
+def test_the_budget_place_markers_and_walk_equal_sinter_notices():
+    """The session-start line finds the same marked top sinter-notice nudges about."""
+    assert pieces(KNOWLEDGE_PLACE, NOTICE_PIECES) == pieces(SINTER_NOTICE, NOTICE_PIECES)
+    place = helper_namespace(KNOWLEDGE_PLACE, NOTICE_PIECES)
+    notice = helper_namespace(SINTER_NOTICE, NOTICE_PIECES)
+    assert place['markers']() == notice['markers']() and place['WALK_LEVELS'] == notice['WALK_LEVELS']
 
 
 @pytest.mark.parametrize('path', STATE_COPIES, ids=ids(STATE_COPIES))

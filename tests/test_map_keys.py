@@ -10,6 +10,7 @@ import pytest
 from helpers import ROOT
 
 RUNNER = 'skills/testing/skill/testing.py'
+CONFIG = 'skills/testing/skill/testing_config.py'  # holds the key sets since j550; older publishes: RUNNER
 KEY_SETS = ('TOP_KEYS', 'FULL_KEYS', 'TARGET_KEYS')
 
 
@@ -18,11 +19,17 @@ def _git(*args):
 
 
 def _published_runner():
-    """The runner's source at the newest `Publish <date>` commit; None when this clone has no such commit."""
+    """The key sets' source at the newest `Publish <date>` commit: testing_config.py when that commit has it, else
+    testing.py; None when this clone has no such commit."""
     found = _git('log', '--all', '--format=%H', '--grep=^Publish 20', '-1')
     commit = found.stdout.strip() if found.returncode == 0 else ''
-    shown = _git('show', f'{commit}:{RUNNER}') if commit else None
-    return shown.stdout if shown is not None and shown.returncode == 0 else None
+    if not commit:
+        return None
+    for source in (CONFIG, RUNNER):
+        shown = _git('show', f'{commit}:{source}')
+        if shown.returncode == 0:
+            return shown.stdout
+    return None
 
 
 def _key_sets(source):

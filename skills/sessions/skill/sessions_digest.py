@@ -14,7 +14,8 @@ from sessions_accounts import _resets, accounts_path, in_use, load as load_accou
 from sessions_base import (
     AGREEMENT, FILES_DIR, LINE_MAX, NOT_SET_UP, _one_line, _parse_stamp, process_state, RecordsUnavailable, Refusal,
     _stamp, State)
-from sessions_files import group_rows, key_of, _reading, _writing
+from sessions_files import _reading, _writing
+from sessions_ask_items import group_rows, key_of
 from sessions_directory import build_directory, Directory, find_caller, _owner_name, _session_caller
 from sessions_handover import _tied_job
 from sessions_claude_md import mode_label

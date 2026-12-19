@@ -310,9 +310,12 @@ def kill_tree(pid: int, start: int | None, grace_seconds: float) -> None:
     """Ends a server and its children, only while `pid` still has start `start`. Windows: an open handle pins the pid
     and its creation time is re-checked on it; taskkill /T asked, /F after grace_seconds (at once when the ask could
     not be delivered). POSIX: SIGTERM to its process group, SIGKILL after grace_seconds. Returns once it exited or
-    KILL_WAIT_SECONDS after the forced kill (the caller re-checks)."""
+    KILL_WAIT_SECONDS after the forced kill (the caller re-checks). No start: nothing killed (F1, j681: existence
+    alone never proves the pid is the server)."""
     if pid <= 0:
         raise ValueError(f'not a pid: {pid}')
+    if start is None:
+        return
     if sys.platform == 'win32':
         _windows_kill(pid, start, grace_seconds)
     else:

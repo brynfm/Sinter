@@ -16,13 +16,14 @@ HANDOFF_RULE = 'handoff_rule'
 HIGH_WATER_RULE = 'high_water_rule'
 HIGH_WATER_EDIT = 'Edit({high_water_rule}/**)'
 GUARD_PATHS_EDIT = 'Edit({claude_rule}/sinter/guard-paths.json)'  # the guard paths list, out of the file tools' reach
+PROPOSALS_EDIT = 'Edit({claude_rule}/sinter/pi-proposals/**)'  # j299 T7b (R23): Pi proposals, written by code only
 # `//**/` = anywhere on disk; bare `**/` matches below the session's folder only (review 12-14 F1); the bare pair
 # stays until a live check proves `//**/` (review M1). Windows only (R18): sandbox-on machines merge Edit denies into
 # the sandbox write deny, which stops sandboxed privacy verbs.
 WINDOWS_DENIES = ('Read({high_water_rule}/**)', GUARD_PATHS_EDIT, 'Edit(//**/.claude/privacy.json)',
-                  'Edit(//**/.sinter-project)', 'Edit(**/.claude/privacy.json)', 'Edit(**/.sinter-project)')
+                  'Edit(//**/.sinter-project)', 'Edit(**/.claude/privacy.json)', 'Edit(**/.sinter-project)', PROPOSALS_EDIT)
 RULE_LINES = (RUN_FOLDER_DENY, 'Read({claude_rule}/.credentials.json)', 'Read({claude_rule}/history*)',
-              'Read({handoff_rule}/**)', HIGH_WATER_EDIT, GUARD_PATHS_EDIT, WINDOWS_DENIES[0])
+              'Read({handoff_rule}/**)', HIGH_WATER_EDIT, GUARD_PATHS_EDIT, WINDOWS_DENIES[0], PROPOSALS_EDIT)
 
 
 def _profile_dir() -> Path:

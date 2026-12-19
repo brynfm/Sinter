@@ -30,8 +30,9 @@ from sessions_base import (
     _stuck_kind, STUCK_ON_WORDS, _trim_job, UNBUILT, _unstuck, Who, WriteFailed)
 from sessions_process_arguments import process_arguments, started_to_print
 from sessions_files import (
-    ASK_NAME, Entry, _folded, _input_text, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile,
-    _still_in, _unlink_text_file_once_saved, write_session_file, _writing)
+    Entry, _input_text, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile, _still_in,
+    _unlink_text_file_once_saved, write_session_file, _writing)
+from sessions_ask_items import ASK_NAME, _folded
 from sessions_coordination import coordinator_process, grant_for, _my_queued, OwnJob, project_coordinator
 from sessions_external import frame_external, post_reverse, reverse_note
 from sessions_sender_verbs import sender_line  # j325: a sender title hides its body (R20)

@@ -27,6 +27,7 @@ const codeExe = () => [process.env.SINTER_SMOKE_CODE,
   path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Microsoft VS Code', 'Code.exe'),
   path.join(process.env.ProgramFiles || '', 'Microsoft VS Code', 'Code.exe')].find(p => p && fs.existsSync(p))
 
+const UPDATE_PENDING = /checkInnoSetupMutex: vscode-updating still held/
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 async function until(what, probe, ended) {
@@ -148,7 +149,12 @@ test('the packed extension starts in VS Code and draws the board', { timeout: 2 
     '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--remote-debugging-port=0'], { env })
   let output = ''
   for (const stream of [child.stdout, child.stderr]) stream.on('data', d => { output = (output + d).slice(-20_000) })
-  exited = new Promise(resolve => child.on('exit', c => { code = c ?? -1; resolve() }))
+  exited = new Promise(resolve => child.on('exit', c => {
+    code = c ?? -1
+    // A staged VS Code update holds its mutex until the user restarts VS Code: this machine cannot run the smoke now.
+    if (UPDATE_PENDING.test(output)) console.log('SINTER-TESTS CANNOT RUN: VS Code update pending: restart VS Code')
+    resolve()
+  }))
   const ended = () => code !== null
   const failed = () => fs.existsSync(path.join(flags, 'failed')) && fs.readFileSync(path.join(flags, 'failed'), 'utf8')
 

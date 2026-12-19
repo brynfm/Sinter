@@ -11,6 +11,10 @@ SHA = 'a' * 40
 OTHER = 'b' * 40
 FORWARD = 'Sinter update available: 3 new (python sinter.py update)'
 REPLACED = 'Sinter update available: a new history (python sinter.py update keeps your old line)'
+DETAIL = ('Reinstalls Sinter where this clone installed it. Open sessions keep the old files until you reload. '
+          'Undo: python sinter.py rollback --apply.')
+NOTICE = {'class': 'forward', 'incoming': 3, 'target': OTHER, 'line': FORWARD,
+          'title': 'Update Sinter: 3 new changes from its source.', 'detail': DETAIL}
 
 
 def fake_clone(folder, head=SHA, packed=False):
@@ -45,12 +49,13 @@ def test_no_cache_shows_nothing(tmp_path):
 
 
 def test_forward_with_matching_head_gives_the_count_line(tmp_path):
-    assert update.update_notice(setup(tmp_path)) == {'class': 'forward', 'incoming': 3, 'line': FORWARD}
+    assert update.update_notice(setup(tmp_path)) == NOTICE
 
 
 def test_replaced_gives_the_new_history_line(tmp_path):
     assert update.update_notice(setup(tmp_path, kind='replaced', incoming=None)) == {
-        'class': 'replaced', 'incoming': None, 'line': REPLACED}
+        'class': 'replaced', 'incoming': None, 'target': OTHER, 'line': REPLACED,
+        'title': 'Update Sinter: its source has a new history; your old one is kept.', 'detail': DETAIL}
 
 
 def test_head_moved_since_the_check_hides_it(tmp_path):
@@ -132,8 +137,7 @@ def test_text_board_starts_with_the_line(tmp_path, capsys, brief):
 
 def test_board_json_carries_the_notice(tmp_path, capsys):
     config = board_with_cache(tmp_path)
-    assert sessions_board.board_json(config, me(config), NOW, state_of=alive)['sinter_update'] == {
-        'class': 'forward', 'incoming': 3, 'line': FORWARD}
+    assert sessions_board.board_json(config, me(config), NOW, state_of=alive)['sinter_update'] == NOTICE
 
 
 def test_board_without_cache_has_null_and_no_line(tmp_path, capsys):

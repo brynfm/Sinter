@@ -1,24 +1,27 @@
 """The doorbell (S2, j686): a message stored for a Codex chat makes that chat take a turn and look, through `codex
 queue`. Its text reaches the chat as if the user typed it: fixed words and a count, never a body, sender or label. Each
-ring costs the user's Codex allowance: one until the chat has looked, RINGS_PER_HOUR at most. Part of sessions.py, one
-module per area."""
+ring costs the user's Codex allowance: one until the chat has looked, RINGS_PER_HOUR dues at most. j772 (d545, d547): with
+a ticker (the mod's tick, ring-ticker mark) a ring waits SETTLE_SECONDS so messages ride one ring; a capped one waits
+until the hour frees; sessions_msg_ring_due fires them. Part of sessions.py, one module per area."""
 from __future__ import annotations
 
+import dataclasses
 import shutil
 import subprocess
 import sys
 from collections.abc import Mapping
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import sessions_codex_chats as codex_chats
 import sessions_msg_store as msg_store
-from sessions_base import NO_WINDOW, _stamp
+from sessions_base import NO_WINDOW, _parse_stamp, _stamp
 from sessions_files import _writing
 from sessions_store import classified, Connection
 
 WINDOWS = sys.platform == 'win32'
-RINGS_PER_HOUR = 4  # per chat: two chats answering each other stop starting turns here
+RINGS_PER_HOUR = 8  # ring dues per chat per hour (d545): two chats answering each other stop here; fired <= 9
+SETTLE_SECONDS = 60  # d547: with a ticker a ring waits this long, so a burst rides one ring (fires 1-3 min later)
 RING_SECONDS = 20  # `codex queue` hands over and returns
 NOTICE = ("Automatic notice from this project's message box, not typed by the user: {count} unread. "
           'Run: {python} "{script}" msg inbox')
@@ -27,25 +30,83 @@ TASK_NOTICE = ("Automatic notice from this project's message box, not typed by t
                'give you work, carry out that task within it; if not, show the task to the user.')  # security C-I1
 RUNG = 'Rung: that chat looks by itself.'
 NOT_RUNG = 'Not rung ({why}): the message is stored, the chat reads it when it next looks.'
+RING_DUE = 'Ring due {at} UTC: that chat looks then.'
+RING_DUE_NO_TICKER = 'Ring due {at} UTC: at the next sessions.py msg ring after then, that chat looks.'
+RIDES = 'Rides on the ring due {at} UTC.'
+EARLIEST = datetime.min.replace(tzinfo=timezone.utc)  # an unreadable stamp: outside every window
+LOOK_BACK = timedelta(hours=2)  # a due is at most an hour and a settle after its claim; past it: expired (T1 I1)
+RELEASED = ('ring failed', 'ring dropped')  # a ring that counts for nothing: claim given back (j772 S1 I3)
 DROPPED_ENV = ('CLAUDE', 'ANTHROPIC', 'PI_', 'SINTER_', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID')  # the caller's own marks
 
 
-def claim(conn: Connection, member_id: str, message_id: int, now: datetime) -> str | None:
-    """Inside the write that stored the message: take this chat's one ring (logged 'ring'), or why not. A ring that
-    failed counts for nothing; its own message id ties the failure to it, whatever was logged in between."""
+@dataclasses.dataclass(frozen=True)
+class Claimed:
+    """claim's answer: ring at once (after the write), or the line to print instead."""
+    ring_now: bool
+    line: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class RingRow:
+    action: str  # 'ring' (claimed; `due` set: pending), 'rung' (pending fired), RELEASED, or 'collect'
+    at: datetime
+    message_id: int | None
+    due: datetime | None
+
+
+def ring_rows(conn: Connection, member_id: str) -> list[RingRow]:
+    """The chat's ring and collect lines, oldest first."""
     with classified(conn.path):
-        found = conn.execute("SELECT action, at, json_extract(detail, '$.id') FROM msg_log WHERE member_id = ? AND "
-                             "action IN ('ring', 'ring failed', 'collect') ORDER BY rowid", (member_id,)).fetchall()
-    failed = {row[2] for row in found if row[0] == 'ring failed'}
-    good = [row for row in found if row[0] == 'collect' or (row[0] == 'ring' and row[2] not in failed)]
-    if good and good[-1][0] == 'ring':
-        return 'rung before, it has not looked yet'
-    since = _stamp(now - timedelta(hours=1))
-    rung = sum(row[0] == 'ring' and row[1] > since for row in good)
-    if rung >= RINGS_PER_HOUR:
-        return f'rung {rung} times this hour, the most'
-    msg_store.log(conn, _stamp(now), member_id, 'ring', {'id': message_id})
-    return None
+        found = conn.execute("SELECT action, at, json_extract(detail, '$.id'), json_extract(detail, '$.due') FROM "
+                             "msg_log WHERE member_id = ? AND action IN ('ring', 'rung', 'ring failed', 'ring dropped', "
+                             "'collect') ORDER BY rowid", (member_id,)).fetchall()
+    return [RingRow(action, _parse_stamp(at) or EARLIEST, number, _parse_stamp(due) if due else None)
+            for action, at, number, due in found]
+
+
+def pending_ids(rows: list[RingRow]) -> list[int]:
+    """Claimed rings with a due, neither fired nor released."""
+    closed = {row.message_id for row in rows if row.action in ('rung', *RELEASED)}
+    return [row.message_id for row in rows if row.action == 'ring' and row.due is not None and row.message_id is not None
+            and row.message_id not in closed]
+
+
+def claim(conn: Connection, member_id: str, message_id: int, now: datetime, ticker: bool = False) -> Claimed:
+    """Inside the write that stored the message: this chat's ring (logged 'ring'), at once or pending (`due`), or the
+    ring it rides on. A released ring (RELEASED, matched by its message id) counts for nothing."""
+    rows = ring_rows(conn, member_id)
+    pending = set(pending_ids(rows))
+    dead: list[tuple[RingRow, str]] = []
+    for index, row in enumerate(rows):  # a dead pending ring: this claim replaces it
+        if row.action != 'ring' or row.message_id not in pending:
+            continue
+        if row.at <= now - LOOK_BACK:  # T1 I1: no trigger fired it in time; fire_due no longer reads it
+            dead.append((row, 'expired'))
+        elif any(later.action == 'collect' for later in rows[index + 1:]):  # S1 I4: the chat looked past it
+            dead.append((row, 'looked'))
+    for row, why in dead:
+        msg_store.log(conn, _stamp(now), member_id, 'ring dropped', {'id': row.message_id, 'why': why})
+    rows += [RingRow('ring dropped', now, row.message_id, None) for row, _ in dead]
+    released = {row.message_id for row in rows if row.action in RELEASED}
+    good = [row for row in rows if row.action == 'collect' or (row.action == 'ring' and row.message_id not in released)]
+    if good and good[-1].action == 'ring':
+        last = good[-1]
+        rides_pending = last.message_id in pending_ids(rows)
+        return Claimed(False, RIDES.format(at=_clock(last.due)) if rides_pending and last.due is not None
+                       else NOT_RUNG.format(why='rung before, it has not looked yet'))
+    ref = now + timedelta(seconds=SETTLE_SECONDS) if ticker else now
+    times = sorted(row.due or row.at for row in good if row.action == 'ring')
+    window = [moment for moment in times if ref - timedelta(hours=1) < moment <= ref]
+    due = ref if len(window) < RINGS_PER_HOUR else window[len(window) - RINGS_PER_HOUR] + timedelta(hours=1)
+    if due <= now:
+        msg_store.log(conn, _stamp(now), member_id, 'ring', {'id': message_id})
+        return Claimed(True)
+    msg_store.log(conn, _stamp(now), member_id, 'ring', {'id': message_id, 'due': _stamp(due)})
+    return Claimed(False, (RING_DUE if ticker else RING_DUE_NO_TICKER).format(at=_clock(due)))
+
+
+def _clock(moment: datetime) -> str:
+    return moment.astimezone(timezone.utc).strftime('%H:%M')
 
 
 def ring(env: Mapping[str, str], project: Path, chat: msg_store.ChatMember, message_id: int, count: int, now: datetime,

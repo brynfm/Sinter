@@ -7,17 +7,30 @@
 
 import { cmdName, resolvePath, type Command, type Parsed, type Shell } from './shell.ts'
 import { driveSearch } from './drivesearch.ts'
+import { privateIndex, readTreeRule, REF_SUBS, refRule, type IndexLine, type SharedHead } from './refs.ts'
 
 export type SessionsAt = (dir: string) => boolean | undefined
 export type KindOf = (path: string) => 'file' | 'dir' | 'other' | undefined
+// j296 D1: git commands the owner typed in this window (gitKey), each lifts one G4 refusal; a match lands in `used`,
+// which the caller consumes only once the whole call is allowed (judge runs several times per call).
+export type OwnerTyped = { keys: ReadonlySet<string>; used: Set<string> }
+// sharedHead (D3): the shared tree's HEAD for a folder (refs.ts SharedHead); absent = the ref rules off.
+export type JudgeExtra = { sharedHead?: (dir: string) => SharedHead; owner?: OwnerTyped }
 
-export const judge = (parsed: Parsed, sessionsAt: SessionsAt, kindOf: KindOf = () => undefined): string | null => {
+export const judge = (
+  parsed: Parsed,
+  sessionsAt: SessionsAt,
+  kindOf: KindOf = () => undefined,
+  extra: JudgeExtra = {},
+): string | null => {
   // An uncertain parse is judged too: what was read is what the shell runs (shell.ts header).
   const lineEnv = new Map<string, string>() // G8: model variables set so far in this call, by name
+  const lineIndex: IndexLine = { set: false } // D3: GIT_INDEX_FILE exported so far in this call
   for (const cmd of parsed.commands) {
     const tooWide = driveSearch(cmd, parsed.home)
     if (tooWide) return tooWide
     const env = modelEnv(cmd, lineEnv)
+    const ownIndex = privateIndex(cmd, lineIndex)
     for (const name of commandNames(cmd.argv[0], cmd.shell)) {
       if (CLAUDE.test(name)) {
         const refused = headlessClaude(cmd, env)
@@ -34,9 +47,17 @@ export const judge = (parsed: Parsed, sessionsAt: SessionsAt, kindOf: KindOf = (
       // sweeps (`-A`, `.`, no paths, `--hard`) refuse there. j668: the reading before first, then its expansion readings.
       for (const git of gitReadings(cmd, parsed.home)) {
         const project = git.dir ?? parsed.fallbackDir
-        if (project === null || sessionsAt(project) !== true) continue
-        const refused = gitRule(git.sub, git.args, git.dir, kindOf)
+        if (project === null) continue
+        // D3: refs are shared by every worktree, so the ref rules ask the shared tree, not the caller's worktree
+        const refused = REF_SUBS.includes(git.sub)
+          ? plumbing(git, extra.sharedHead?.(project), sessionsAt(project) === true)
+          : sessionsAt(project) === true ? gitRule(git.sub, git.args, git.dir, kindOf, ownIndex) : null
         if (!refused) continue
+        const key = gitKey(git)
+        if (refused.startsWith('guard G4') && extra.owner?.keys.has(key)) {
+          extra.owner.used.add(key)
+          continue
+        }
         const hidden = git.dir === null ? " (Directory not readable from the command: judged as this session's project.)" : ''
         return `${refused}${hidden} Another repository? Put \`cd <dir> &&\` or \`git -C <dir>\` in the same command.`
       }
@@ -151,6 +172,28 @@ export const gitDirs = (parsed: Parsed): string[] => {
   }
   return dirs
 }
+
+// D3: the directories of the call's ref commands (refs.ts REF_SUBS), each once: where the shared HEAD is read.
+export const refDirs = (parsed: Parsed): string[] => {
+  const dirs: string[] = []
+  for (const cmd of parsed.commands) {
+    if (!commandNames(cmd.argv[0], cmd.shell).includes('git')) continue
+    for (const git of gitReadings(cmd, parsed.home)) {
+      const dir = git.dir ?? parsed.fallbackDir
+      if (REF_SUBS.includes(git.sub) && dir && !dirs.includes(dir)) dirs.push(dir)
+    }
+  }
+  return dirs
+}
+
+// D1: one git command as compared with what the owner typed: its folder resolved (`-C`, `cd`), subcommand, words.
+const gitKey = (git: Git) => JSON.stringify([git.dir, git.sub, git.args, git.configs])
+// The keys of a typed text's git commands, as read (no expansion readings). typed.ts picks which lines count.
+export const typedGitKeys = (parsed: Parsed): string[] =>
+  parsed.commands.flatMap(cmd => {
+    const git = cmdName(cmd.argv[0]) === 'git' ? splitGit(cmd, parsed.home) : null
+    return git === null ? [] : [gitKey(git)]
+  })
 
 // ---- G1: an interpreter with no program opens Python's interactive prompt, which a tool call cannot answer.
 
@@ -415,7 +458,7 @@ const kindAt = (kindOf: KindOf, dir: string | null, path: string) => {
   return to === null ? undefined : kindOf(to.replace(/\/$/, ''))
 }
 
-const gitRule = (sub: string, args: string[], dir: string | null, kindOf: KindOf): string | null => {
+const gitRule = (sub: string, args: string[], dir: string | null, kindOf: KindOf, ownIndex: boolean): string | null => {
   if (args.includes('-h') || args.includes('--help')) return null
   switch (sub) {
     case 'add':
@@ -424,7 +467,12 @@ const gitRule = (sub: string, args: string[], dir: string | null, kindOf: KindOf
       return commit(args, dir, kindOf)
     case 'checkout': {
       const rest = args.filter(x => !['-q', '--quiet', '--progress', '--no-progress'].includes(x))
-      return rest.length === 0 ? null : g4('checkout', args)
+      if (rest.length === 0) return null
+      return args.includes('--') ? g4('checkout', args) : g4('checkout', args) + SWITCH_ROUTE
+    }
+    case 'read-tree': {
+      const why = readTreeRule(args, ownIndex)
+      return why === null ? null : g4Plumbing(sub, args, why)
     }
     case 'restore': {
       const o = options(args, 's', ['--source', '--pathspec-from-file'])
@@ -442,6 +490,7 @@ const gitRule = (sub: string, args: string[], dir: string | null, kindOf: KindOf
     case 'merge':
       return merge(args)
     case 'switch':
+      return g4(sub, args) + SWITCH_ROUTE
     case 'rebase':
     case 'pull':
       return g4(sub, args)
@@ -512,12 +561,37 @@ const commit = (args: string[], dir: string | null, kindOf: KindOf): string | nu
 
 // ---- G4
 
+// D4: the no-mod path's line, in the sessions agreement (skills/sessions/skill/agreement.md) word for word: one
+// source, a sessions test compares them. One line, so the test can read it here.
+export const OWNER_SWITCH_LINE = 'Branch switch, `update-ref` without an old value, `symbolic-ref HEAD`, `read-tree` on the shared index: only the owner at the PC, after the coordinator has every session commit or park.'
+// D1: how the owner lifts a G4 refusal (register.ts, typed.ts).
+const OWNER_TYPES = 'If the owner wants this, they type the exact command at the prompt of this session in the terminal CLI (the VS Code panel does not count), or run it in their own terminal.'
+const g4Head = (sub: string, args: string[]) => `guard G4: \`git ${[sub, ...args].join(' ').slice(0, 60)}\``
+
 const g4 = (sub: string, args: string[]): string =>
-  `guard G4: \`git ${[sub, ...args].join(' ').slice(0, 60)}\` can overwrite or discard other sessions' uncommitted ` +
+  `${g4Head(sub, args)} can overwrite or discard other sessions' uncommitted ` +
   'work in the shared tree, or move the branch under them. To commit a file another session is also editing, follow ' +
   "this project's rule for shared files (the .claude/rules/sessions.md of this repository or a folder above it). " +
   'To undo your own edit, read `git diff -- <path>` and reverse only your lines with the Edit tool. To make a ' +
-  'build recompile a file, `touch` it. To unstage your own file, `git restore --staged <path>`.'
+  `build recompile a file, \`touch\` it. To unstage your own file, \`git restore --staged <path>\`. ${OWNER_TYPES}`
+
+// D2: a branch switch's coordinated route. The old-value form is allowed to sessions (refs.ts).
+const SWITCH_ROUTE =
+  ` ${OWNER_SWITCH_LINE} Coordinated route: (1) the coordinator has every session in this tree commit or park; ` +
+  '`git diff --cached --quiet` (nothing staged). (2) Same content, new history (orphan, re-root): check ' +
+  '`git rev-parse <old>^{tree}` equals `git rev-parse <new>^{tree}`, then `git update-ref refs/heads/<b> <new> <old>` ' +
+  'alone; index and files stay valid, no `read-tree`. (3) Different content: all other sessions idle; the owner runs ' +
+  '`git switch <b>`.'
+
+// D3: `update-ref`, `symbolic-ref`, `read-tree`; j761: `branch -m/-M` (refs.ts says why). callerShared: the caller's
+// own tree is the shared one.
+const g4Plumbing = (sub: string, args: string[], why: string): string =>
+  `${g4Head(sub, args)} ${why}. ${OWNER_SWITCH_LINE} ${OWNER_TYPES}`
+const plumbing = (git: Git, head: SharedHead, callerShared: boolean): string | null => {
+  if (git.args.includes('-h') || git.args.includes('--help')) return null
+  const why = refRule(git.sub, git.args, head, callerShared)
+  return why === null ? null : g4Plumbing(git.sub, git.args, why)
+}
 
 // j65: `--ff-only` of one branch only moves the branch forward; git refuses when a file it would change has
 // uncommitted edits, so no other session's work is lost. Any other flag (strategy, squash, autostash, abort) is G4.

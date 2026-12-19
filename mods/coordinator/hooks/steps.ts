@@ -414,6 +414,7 @@ export async function think($: EngineInterface, tick: Tick): Promise<number | un
     usage: tick.usage.fiveHour,
     usageSuspect: live.usageSuspect,
     wakeOk: live.wakeOk,
+    turnOk: live.turnOk,
     quiet: tick.heavy ?? false,
     coordinator: { busy, lastActiveMs: live.lastActiveMs },
     nudge: live.nudge,
@@ -424,6 +425,7 @@ export async function think($: EngineInterface, tick: Tick): Promise<number | un
   })
   live.usageSuspect = false
   live.wakeOk = false
+  live.turnOk = false
   live.nudgeRefused = []
   tick.memoryKey = key
   return undefined
@@ -442,8 +444,8 @@ export async function remember($: EngineInterface, tick: Tick): Promise<number |
 }
 
 // j161 Part 2 (reopen on grant): the coordinator's own tick, before its memory is kept. decide.ts's reopenChoice picks
-// the session; `sessions.py busy` exit 75 (a heavy program, a busy machine) holds the write to a later tick; the write
-// is reopen.json {id, at} beside the board's data, counted in memory `reopens`. Sessions whose last try today did not
+// the session; `sessions.py busy --json` exit 75 (a heavy program, a busy machine) holds the write to a later tick; the
+// write is reopen.json {id, at} beside the board's data, counted in memory `reopens`. Sessions whose last try today did not
 // start go to reopen-failed.json (written only when it changes), which sessions.py turns into a Needs-you line.
 async function reopen($: EngineInterface, tick: Tick) {
   const board = tick.board
@@ -468,7 +470,8 @@ async function reopen($: EngineInterface, tick: Tick) {
   }
   const heldByAdvance = `reopen of ${choice.target.name} held: an advance since the board read granted or failed`
   if (await placesMoved()) return note($, heldByAdvance)
-  const busy = await runSessions($, ['busy', '--ignore-disk'], 30_000) // a chat writes little
+  // a chat writes little; --json: the machine's verdict only, the coordinator's own processes never hold it (j497)
+  const busy = await runSessions($, ['busy', '--ignore-disk', '--json'], 30_000)
   if (busy.exitCode !== 0) { // m1: only a clean 0 lets it go; 75 busy, else the check itself failed
     await note($, `reopen of ${choice.target.name} held: ` + (busy.exitCode === 75
       ? 'sessions.py busy says the machine is busy' : `sessions.py busy failed (exit ${busy.exitCode})`))

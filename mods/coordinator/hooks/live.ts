@@ -36,11 +36,13 @@ export const live = {
   toolsInFlight: 0, // tool calls of any loop not yet answered: a long one is no idle time (j161 N1)
   usageSuspect: false,
   wakeOk: false, // F3: a turn after a wake ended without an API error: decide's back-off starts over
+  turnOk: false, // j762: any main turn answered since the last tick: an error's back-off hold ends
   lastWakeAt: null as number | null,
   lastWake: null as { at: string; reasons: string[] } | null,
   // A wake the engine refused: its reason keys, and what decide's memory held before it (F4): told again next tick.
   refusedWake: null as { keys: string[]; before: BeforeWake } | null,
   dashboard: null as string | null, // the project's dashboard folder, while this session is its coordinator
+  seatNotice: null as string | null, // j765 D5: the seat-gone line, waiting for the next prompt
   firstTickAt: null as number | null, // this load's first tick: live.json keeps missing rows LIVE_GRACE_MS after it
   roles: null as string | null, // the project's session files (`.claude/session-roles`), watched by the beat
   claudeSessions: null as string | null, // Claude Code's `<config>/sessions` folder, listed by the beat for busy/idle changes

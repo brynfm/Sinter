@@ -190,8 +190,8 @@ def _lease(env: Mapping[str, str], now: datetime, local: LocalProvider, wanted: 
         return 'starting'
     with server.server_lock(env, local.name, now, server._lock_wait(local)):
         record = _read_file(path, locked=True)
-        if not record or not server._record_up(env, local.name, record):
-            return 'not-up'
+        if not record or server.port_held(record) or not server._record_up(env, local.name, record):
+            return 'not-up'  # a hold marker (j681): no server of Sinter's to lease
         if server._starting(record):
             return 'starting'
         leases = [lease for lease in server._leases(record) if not _own(lease, wanted['job'])]

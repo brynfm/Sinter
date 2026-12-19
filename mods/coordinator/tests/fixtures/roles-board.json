@@ -7,6 +7,7 @@
     "since": "2026-12-14T11:00:00+0000",
     "reservedFor": "1",
     "state": "reserved",
+    "fenceOff": false,
     "holder": null,
     "members": [
      {
@@ -59,6 +60,7 @@
     "since": null,
     "reservedFor": null,
     "state": "held",
+    "fenceOff": false,
     "holder": {
      "member": null,
      "harness": "claude",
@@ -103,6 +105,7 @@
     "since": "2026-12-14T11:00:00+0000",
     "reservedFor": null,
     "state": "vacant",
+    "fenceOff": false,
     "holder": null,
     "members": [
      {
@@ -141,6 +144,7 @@
     "since": "2026-12-14T11:00:00+0000",
     "reservedFor": null,
     "state": "held",
+    "fenceOff": false,
     "holder": {
      "member": "1",
      "harness": "claude",
@@ -213,6 +217,7 @@
     "since": "2026-12-14T11:00:00+0000",
     "reservedFor": null,
     "state": "holder-gone",
+    "fenceOff": false,
     "holder": {
      "member": "3",
      "harness": "claude",
@@ -271,6 +276,7 @@
     "since": "2026-12-14T11:00:00+0000",
     "reservedFor": null,
     "state": "held",
+    "fenceOff": false,
     "holder": {
      "member": "ghost-1",
      "harness": null,

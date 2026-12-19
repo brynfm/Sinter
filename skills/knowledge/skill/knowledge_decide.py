@@ -41,6 +41,24 @@ class DecideFailed(Exception):
     """The notes are written but a later step failed (the index, or check on what was written): one line, no undo."""
 
 
+# Each decision note names the chat that wrote it, so a forged owner note can be traced to its session.
+# Read from the harness's own env: a trace, not proof (a command can set the variable). First found wins; Claude Code
+# last: a Codex, Pi or Antigravity worker a Claude chat started inherits the dispatcher's id beside its own.
+SESSION_ENVS = (('codex', 'CODEX_THREAD_ID'), ('pi', 'PI_SESSION_ID'), ('antigravity', 'ANTIGRAVITY_CONVERSATION_ID'),
+                ('claude', 'CLAUDE_CODE_SESSION_ID'))
+UNKNOWN_SESSION = 'unknown'
+SESSION_VALUE = re.compile(r'[A-Za-z0-9._-]{1,100}')
+
+
+def writing_session(env) -> str:
+    """`<harness>:<id>` of the first harness env id set and well formed, else UNKNOWN_SESSION."""
+    for harness, key in SESSION_ENVS:
+        value = env.get(key, '')
+        if SESSION_VALUE.fullmatch(value):
+            return f'{harness}:{value}'
+    return UNKNOWN_SESSION
+
+
 @dataclass
 class DecideRequest:
     title: str
@@ -55,6 +73,7 @@ class DecideRequest:
     reopen_when: str | None  # not None = deferred
     by: str = 'owner'
     date: str | None = None  # YYYY-MM-DD; None: `decide`'s `today`
+    session: str = UNKNOWN_SESSION  # `written_in`: writing_session(os.environ) from the CLI
 
 
 def slug_of(title: str) -> str:
@@ -324,6 +343,7 @@ def decide(root: Path, request: DecideRequest, today: date) -> Path:
         raise DecideRefusal(f'{relative} already exists: supersede or amend it, or pick another title')
     fields = [('description', quoted(description)), ('tags', _quoted_list(tags)), ('kind', quoted('decision')),
               ('decided', quoted(day)), ('decided_by', quoted(request.by)),
+              ('written_in', quoted(request.session)),
               ('status', quoted('current' if reopen_when is None else 'deferred'))]
     fields += [('reopen_when', quoted(reopen_when))] if reopen_when is not None else []
     old = _old_note(root, *pointers[0]) if pointers else None

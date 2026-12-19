@@ -13,8 +13,9 @@ import pytest
 from helpers import ROOT
 
 HARNESS = ROOT / 'harness' / 'antigravity'
-# j524: lexer, POSIX parse; j590: the parse's text pass
-PARTS = ('guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py', 'guard_reader.py', 'guard_shell.py')
+# j524: lexer, POSIX parse; j590: the parse's text pass; j784: the git half (G2-G4, shared with Codex)
+PARTS = ('guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py', 'guard_reader.py', 'guard_shell.py',
+         'guard_git_tree.py', 'guard_git_refs.py', 'guard_git.py')
 REINSTALL = 'python sinter.py install --harness antigravity --apply'
 
 
@@ -70,7 +71,8 @@ def test_a_part_that_raises_on_import_denies_every_call_naming_it(tmp_path, brok
 
 @pytest.mark.parametrize('part, name', [('guard_claudefiles.py', 'claude_words_refusal'),
                                         ('guard_requests.py', '_plain_read'), ('guard_lexer.py', 'LinearShellLexer'),
-                                        ('guard_reader.py', 'read_bash'), ('guard_shell.py', 'segments')])
+                                        ('guard_reader.py', 'read_bash'), ('guard_shell.py', 'segments'),
+                                        ('guard_git.py', 'git_rule'), ('guard_git_refs.py', 'private_index')])
 def test_a_part_lacking_a_re_exported_name_denies_every_call_naming_it(tmp_path, part, name):
     """M1 (j436 review): a part that loads but lacks a name guard.py re-exports (an older or renamed copy) is broken:
     deny JSON naming it, exit 0, never an ImportError's traceback and exit 1."""

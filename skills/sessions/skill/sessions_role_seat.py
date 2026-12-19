@@ -22,7 +22,7 @@ from role_fence import TOKEN_LINE  # the one token sentence; sessions_role never
 from sessions_agreement import _coordinator_part
 from sessions_base import AGREEMENT, process_state, Record, RecordsUnavailable, Refusal, State
 from sessions_coordination import Coordinator, holder_record
-from sessions_directory import find_caller
+from sessions_directory import _terminal_only, find_caller
 from sessions_files import _input_text, _reading, _writing
 
 CHANGED = 'changed since you started: run again'
@@ -39,6 +39,13 @@ TEXT_OVER = 'note text is {size} characters, over {limit}: refused, nothing writ
 TEXT_UNREADABLE = 'cannot read the note file {path} ({reason}): refused, nothing written'
 OWNER_COMPLETES = ('{member_id} has no session to claim with (a Codex chat): the user completes it with role claim '
                    '{role} --takeover --to {member_id}')
+# j728 D1: a vacant power seat refuses every caller but grants, push roles and the owner: never by a bare release
+RELEASE_TO = 'name the next holder with --to; or the owner switches the fence off first (role fence {role} off)'
+NO_FENCE = '{role} has no fence: only {roles} have one'
+FENCE_SAME = '{role} fence already {state}: nothing changed'
+FENCE_SET = '{role} fence {state}'
+FENCE_ON_VACANT = ('{role} seat vacant: every push refused until a member claims it (role claim {role}) or the owner '
+                   'moves it (role claim {role} --takeover --to <member>)')
 
 
 def holder_gone(conn: store.Connection, held: roles.Binding, records: list | None,
@@ -320,6 +327,8 @@ def release(root: Path, project: Path, args: argparse.Namespace, env: Mapping[st
     revision read again, else CHANGED; the note at revision + 1, the seat vacant (reserved for --to), mirrored, logged
     {"from": holder, "to": null}."""
     name = args.role
+    if name in role.ROLE_POWERS and not args.to and not _fence_off(project, name):
+        return role._say(RELEASE_TO.format(role=name))  # j728 D1: before any write, no row
     text, refusal = _note_text(args)
     if refusal is not None:
         return role._say(refusal)
@@ -349,6 +358,8 @@ def release(root: Path, project: Path, args: argparse.Namespace, env: Mapping[st
         if now is None or seen is None or (now.holder, now.revision) != (seen.holder, seen.revision):
             refusal = refusal or CHANGED
         refusal = refusal or _release_refusal(conn, name, now, caller, fence) or _target_refusal(conn, name, args.to)
+        if refusal is None and name in role.ROLE_POWERS and not args.to and name not in role_fence.fence_off(conn):
+            refusal = RELEASE_TO.format(role=name)  # the owner switched the fence on since the first read
         if refusal is not None or now is None or now.holder is None:
             refusal = refusal or CHANGED
             role._log(conn, stamp, name, role._member_of(conn, name, caller), 'release refused',
@@ -365,4 +376,41 @@ def release(root: Path, project: Path, args: argparse.Namespace, env: Mapping[st
     print(f'released {name} (revision {revision})' + (f', reserved for {args.to}' if args.to else ''))
     if target is not None and target.session_row is None:  # claim proves a member by its session row (spec D3)
         print(OWNER_COMPLETES.format(role=name, member_id=target.member_id))
+    return 0
+
+
+def _fence_off(project: Path, name: str) -> bool:
+    with _reading(project) as conn:
+        return conn is not None and name in role_fence.fence_off(conn)  # type: ignore[arg-type]
+
+
+def fence_switch(project: Path, args: argparse.Namespace, env: Mapping[str, str], stamp: str) -> int:
+    """Owner command (j728 W2): `role fence <role> off|on` lists or unlists the role in role_fence.ROLE_FENCE_OFF_KEY;
+    seat row, revision and notes untouched (on again = the same holder). The user's terminal only (_terminal_only:
+    a session, Pi or a Bash sandbox refused first), then the code typed at the console; one role_log row naming the
+    holder and revision at the time."""
+    name, state = args.role, args.state
+    if name not in role.ROLE_POWERS:
+        return role._say(NO_FENCE.format(role=name, roles=', '.join(sorted(role.ROLE_POWERS))))
+    _terminal_only(env)
+    walk = identity.read_walk()
+    if not identity.owner_at_console(env, walk, identity.open_console(), f'fence {name} {state}'):
+        with _writing(project) as conn:
+            role._log(conn, stamp, name, None, 'fence refused', {'refusal': 'owner proof', 'state': state})
+        return role._say(role.OWNER_ONLY)
+    off = state == 'off'
+    with _writing(project) as conn:
+        listed = role_fence.fence_off(conn)  # type: ignore[arg-type]
+        if (name in listed) == off:
+            said = FENCE_SAME.format(role=name, state=state)
+        else:
+            store.set_setting(conn, role_fence.ROLE_FENCE_OFF_KEY,
+                              [*listed, name] if off else [item for item in listed if item != name])
+            seat = roles.binding(conn, name)
+            holder, revision = (seat.holder, seat.revision) if seat else (None, 0)
+            roles.log(conn, stamp, name, revision, None, f'fence {state}', {'holder': holder, 'revision': revision})
+            said = FENCE_SET.format(role=name, state=state)
+            if not off and seat is not None and holder is None:  # j728 anti-goal: never a silent refuse-all
+                said += '\n' + FENCE_ON_VACANT.format(role=name)
+    print(said)
     return 0

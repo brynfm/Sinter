@@ -7,10 +7,25 @@ Then, after that line, one more when cwd is a git work tree without a Sinter mar
 folder with no git above it (project_nudge).
 Then, quietly, the marked-paths list (feeds trust setup) rewritten by the installed sessions.py (guard_paths, j325 R14).
 Then, only for a session that starts on Fable, one more when the Fable week is past its share (fable_line, j116 D7).
-Data only on cwd: stat and scandir, nothing in it is opened, read or run.
+Then, last, the rule-budget line (budget_line, j550 C3): stdin `source` startup and cwd in a git top (`.git` folder or
+file: linked worktrees included) holding a marker, stat only (budget_wanted), else no spawn. The installed knowledge.py
+(`-I -B`, never code from the project) is spawned before every other step and collected after fable_line; it prints
+the line or nothing.
+This hook's own access to cwd: stat and scandir, nothing in it is opened, read or run.
+Start child read set (spec C3; the child's, not this hook's):
+- stat/scandir: cwd and its parents up to the top walk's limits (`--cwd`); `<top>/.claude/rules/` tree; `<top>` and its
+  parent folders for CLAUDE.md and CLAUDE.local.md (parents: stat only).
+- opens: `*.md` under `<top>/.claude/rules/`; `<top>/CLAUDE.md`, `<top>/.claude/CLAUDE.md`, `<top>/CLAUDE.local.md`;
+  `<top>/AGENTS.md` only under the fallback; their in-root `@` imports to KB's import depth; each only when its realpath
+  is inside `<top>`'s realpath, a regular file, within KB's read cap. Outside the project, text only, regular files,
+  same cap: `<top>/.git` (file form), the git dir's `commondir` and `HEAD`, the HEAD ref file, `packed-refs`; the
+  tree's cache file (config dir).
+- runs: nothing (no git, no subprocess). writes: nothing.
 
-Never in a session's way: any failure, or a status slower than the budget, prints nothing (the entry's own
-timeout is 5 s; this keeps it to about 1)."""
+Never in a session's way: any failure, or a step slower than its own timeout, prints nothing for that step. Time rule
+(spec C3), clock from main()'s entry: existing steps' worst case BUDGET_SECONDS + GUARD_PATHS_SECONDS + FABLE_SECONDS,
+plus START_MARGIN_SECONDS, stays under EVENT_LIMIT_SECONDS (a test pins it); the budget child is collected by
+EVENT_LIMIT_SECONDS - START_MARGIN_SECONDS, then killed, nothing printed."""
 from __future__ import annotations
 
 import json
@@ -18,6 +33,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 BUDGET_SECONDS = 1.0
@@ -32,6 +48,10 @@ LIST_READ_BYTES = 64 * 1024
 FABLE_SECONDS = 2.0  # `sessions.py fable --json`: a Python start and a registry read; the entry's timeout is 5 s
 FABLE_ALIAS, FABLE_ID = 'fable', 'claude-fable'  # = sessions_fable.py is_fable (this hook imports nothing)
 GUARD_PATHS_SECONDS = 1.0  # `sessions.py privacy guard-paths` (j325 F17: at most 1 s)
+EVENT_LIMIT_SECONDS = 5.0  # = settings/shared.json SessionStart `startup` entry `timeout` (a test pins it)
+# Interpreter start before main()'s clock, and the emit after the collect: covers a loaded machine's Python start
+# (docs/evidence/j550/timings.md, contention.md); worst 0.9 + collect window stays under the 5 s entry (ruling).
+START_MARGIN_SECONDS = 0.9
 
 
 def markers() -> tuple[str, ...]:
@@ -44,24 +64,29 @@ def _real(path: Path) -> str:
     return os.path.normcase(os.path.realpath(path))
 
 
+def git_top(cwd: Path, home: Path) -> Path | None:
+    """Nearest .git (folder or file) at or above cwd; the walk stops at home (home's own .git never counts) or after
+    WALK_LEVELS parents. stat only. Real paths computed once, the walk is lexical."""
+    real_home = _real(home)
+    start = Path(os.path.realpath(cwd))
+    for level, folder in enumerate((start, *start.parents)):
+        if level > WALK_LEVELS or os.path.normcase(str(folder)) == real_home:
+            return None
+        if (folder / '.git').exists():
+            return folder
+    return None
+
+
 def project_nudge(cwd: Path, home: Path, root: Path | None) -> str | None:
     """NUDGE when cwd sits in a git work tree whose top has no Sinter marker, or cwd is an empty folder; NUDGE_NO_GIT
     when no git top is found and cwd is not empty; else None.
     Silent in home and in the projects root themselves, and where .git is a file (linked worktree, submodule: its
-    top is in a file never read here). Git top = nearest .git at or above cwd; the walk stops at home (home's own .git
-    never counts) or after WALK_LEVELS parents. stat and scandir only. Real paths computed once, the walk is lexical."""
+    top is in a file never read here). Git top: git_top. stat and scandir only."""
     try:
-        real_cwd, real_home = _real(cwd), _real(home)
-        if real_cwd == real_home or (root is not None and real_cwd == _real(root)):
+        real_cwd = _real(cwd)
+        if real_cwd == _real(home) or (root is not None and real_cwd == _real(root)):
             return None
-        start = Path(os.path.realpath(cwd))
-        top = None
-        for level, folder in enumerate((start, *start.parents)):
-            if level > WALK_LEVELS or os.path.normcase(str(folder)) == real_home:
-                break
-            if (folder / '.git').exists():
-                top = folder
-                break
+        top = git_top(cwd, home)
         if top is not None:
             if (top / '.git').is_file():
                 return None
@@ -142,6 +167,55 @@ def guard_paths(claude: Path) -> str | None:
     return None
 
 
+def budget_wanted(started: dict, cwd: Path, home: Path) -> bool:
+    """Spawn gate (spec C3): stdin `source` startup (not resume, compact, clear) and a git top (`.git` folder or file:
+    linked worktrees included) holding a marker. stat only; the child's own walk finds the top again."""
+    try:
+        if started.get('source') != 'startup':
+            return False
+        top = git_top(cwd, home)
+        return top is not None and any((top / marker).exists() for marker in markers())
+    except Exception:
+        return False
+
+
+def budget_spawn(claude: Path, cwd: Path, collect_at: float) -> subprocess.Popen | None:
+    """Starts `knowledge.py budget --start-line` from the Claude install's skills folder; absent or no time left: None.
+    Its deadline = collect deadline - now - START_MARGIN_SECONDS, so it falls back to cached items itself first."""
+    try:
+        script = claude / 'skills' / 'knowledge' / 'knowledge.py'
+        seconds = collect_at - time.monotonic() - START_MARGIN_SECONDS
+        if seconds <= 0 or not script.is_file():
+            return None
+        return subprocess.Popen([sys.executable, '-I', '-B', str(script), 'budget', '--start-line', '--json',
+                                 '--deadline-seconds', f'{seconds:.3f}', '--cwd', str(cwd)],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except Exception:
+        return None
+
+
+def budget_line(child: subprocess.Popen | None, collect_at: float) -> str | None:
+    """The child's `line` when non-empty and one line; past collect_at it is killed: None. Any failure: None."""
+    if child is None:
+        return None
+    try:
+        out, _ = child.communicate(timeout=max(0.0, collect_at - time.monotonic()))
+        if child.returncode != 0:
+            return None
+        answer = json.loads(out.decode('utf-8'))
+        line = answer.get('line') if isinstance(answer, dict) else None
+        if not isinstance(line, str) or '\n' in line.strip() or '\r' in line.strip():
+            return None
+        return line.strip() or None
+    except Exception:
+        try:
+            child.kill()
+        except Exception:
+            pass
+        return None
+
+
 def notice_seconds() -> float:
     """BUDGET_SECONDS; SINTER_NOTICE_SECONDS overrides it (tests: a loaded machine starts Python slower than 1 s)."""
     try:
@@ -156,6 +230,7 @@ def emit(line: str) -> None:
 
 
 def main() -> int:
+    collect_at = time.monotonic() + EVENT_LIMIT_SECONDS - START_MARGIN_SECONDS  # spec C3 time rule, from main()'s entry
     if os.environ.get('SINTER_USAGE_PROBE') == '1':  # a runner name (sessions_usage_probe sets it): no old-name fallback
         return 0  # j74: `sessions.py usage --fable`'s headless claude, no session of the user's: nothing to say
     started = {}
@@ -164,9 +239,15 @@ def main() -> int:
         started = loaded if isinstance(loaded, dict) else {}
     except Exception:
         pass
+    child = None
     try:
         record = None
         claude = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude')
+        try:  # its own try: a cwd or home read failing here never costs the notice line below
+            if budget_wanted(started, Path(os.getcwd()), Path.home()):  # spawned first: runs beside the steps below
+                child = budget_spawn(claude, Path(os.getcwd()), collect_at)
+        except Exception:
+            pass
         try:
             record = json.loads((claude / 'sinter' / 'installed.json').read_text(encoding='utf-8'))
             done = subprocess.run([sys.executable, '-I', str(claude / 'sinter' / 'notice' / 'sinterlib' / 'notice.py'),
@@ -186,6 +267,12 @@ def main() -> int:
         if line:
             emit(line)
         line = fable_line(claude, started.get('model'))
+        if line:
+            emit(line)
+    except Exception:
+        pass
+    try:
+        line = budget_line(child, collect_at)  # collected last, whatever the steps above did
         if line:
             emit(line)
     except Exception:

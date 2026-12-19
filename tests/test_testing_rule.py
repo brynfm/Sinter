@@ -51,9 +51,12 @@ def test_a_command_guard_review_brief_names_the_shell_quoting_forms():
     assert "a command-guard review's brief" in ' '.join(read('rules/agents.md').split())
 
 
-def test_only_a_small_low_risk_change_is_handed_over_before_its_review():
-    # Owner 2026-12-16: risky areas keep review first; the job stays open until the findings close.
-    rule = next(part for part in read('rules/agents.md').split('\n- ') if part.startswith('Small low-risk change'))
+def test_review_first_only_for_history_data_secrets_deployments():
+    # Owner 2026-12-18 (j723): every change lands first, its review behind, except these; the job stays open until
+    # the findings close. New work keeps its spec and review before the build.
+    rule = next(part for part in read('rules/agents.md').split('\n- ') if part.startswith('Land first, review behind'))
     text = ' '.join(rule.split())
-    assert 'Never for history, data, deployments, security, guard and hooks, concurrency' in text
-    assert 'stays open until its findings close' in text and 'Unsure -> review first' in text
+    assert 'Review first only for history rewrites, data migrations, keys and secrets, deployments' in text
+    assert 'stays open until its findings close' in text
+    design = ' '.join(read('rules/working-with-the-user.md').split())
+    assert 'Else a short spec and its review, then build' in design

@@ -367,7 +367,7 @@ def test_ask_id_allocation_and_insert_are_one_transaction(tmp_path, monkeypatch)
 
 
 def test_free_text_is_stripped_and_refuses_empty_long_and_control_characters():
-    from sessions_files import free_text
+    from sessions_ask_items import free_text
     assert free_text('detail', '  A: x\nB: y  ') == 'A: x\nB: y'
     for bad in ('', '   ', 'x' * (sessions.RUN_MAX + 1), 'a\tb', 'a\rb', 'a\x00b'):
         with pytest.raises(sessions.Refusal) as raised:

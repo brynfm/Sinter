@@ -48,6 +48,7 @@ These roles build on the project’s core team. Reuse a role that already covers
 - gates and perf (proven): covers the tests role with gate scripts, test harnesses and performance baselines. Builders own their feature tests. Opens: checks need their own upkeep.
 - persistence (suggested): owns saves, accounts and progression. Opens: information must survive a match.
 - VFX (suggested): owns visual effects and their performance budgets. Opens: effects outgrow the features that use them.
+- platform (suggested): owns dedicated-server hosting, domains, cloud and host provider accounts, deploy jobs and their runbooks; runs the hosting-checklist piece. Opens: first server, domain or deploy job outside the dev machine.
 
 ## Tools
 

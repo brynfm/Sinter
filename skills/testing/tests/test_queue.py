@@ -20,7 +20,7 @@ NOW = 1_800_000_000 * SECOND
 WINDOWS = sys.platform == 'win32'
 posix_only = pytest.mark.skipif(WINDOWS, reason='POSIX flock and inode semantics')
 windows_only = pytest.mark.skipif(not WINDOWS, reason='Windows byte-range lock')
-NO_NEED = {'slots': None, 'reserve_bytes': 0, 'record_folder': '', 'units': []}  # a ticket joined without a need
+NO_NEED = {'slots': None, 'reserve_bytes': 0, 'record_folder': '', 'units': [], 'urgent': False}  # joined with no need
 
 
 def queue(where: Path, at: int = NOW, naps: list | None = None) -> Queue:
@@ -122,6 +122,20 @@ def test_join_adopts_an_absent_ticket_of_the_key_keeping_created_ns(tmp_path):
     seen, _ = queue(tmp_path, NOW + 2 * SECOND).listing()
     assert queue(tmp_path).present(seen)
     close(again, other)
+
+
+def test_an_urgent_ticket_joins_before_the_waiting_ones_that_are_not_and_after_the_urgent(tmp_path):
+    first, second = reservation(tmp_path, 'plain-1', token='a1', created_ns=NOW - 50 * SECOND), \
+        reservation(tmp_path, 'plain-2', token='a2', created_ns=NOW - 40 * SECOND)
+    one = queue(tmp_path).join('push-1', 10.0, urgent=True)
+    two = queue(tmp_path).join('push-2', 10.0, urgent=True)
+    three = queue(tmp_path).join('push-3', 10.0, urgent=True)
+    plain = queue(tmp_path).join('later', 10.0)
+    try:
+        assert [t.key for t in queue(tmp_path).listing()] == ['push-1', 'push-2', 'push-3', 'plain-1', 'plain-2', 'later']
+        assert one.urgent and two.urgent and three.urgent and not plain.urgent and first.exists() and second.exists()
+    finally:
+        close(one, two, three, plain)
 
 
 def test_join_never_adopts_a_present_ticket(tmp_path):

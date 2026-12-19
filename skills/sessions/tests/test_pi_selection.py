@@ -22,8 +22,8 @@ import sessions_pi_spend as spend
 from helpers import NOW, sessions
 from outside_cases import pi_env
 from test_pi_session_extension import emit
-from test_pi_session_hook import CORE_FILE, COST_FILE, HOOK_FILE, PATHS_FILE, PLAN_FILE, PROCESS_FILE, SNAPSHOT_FILE, \
-    hook
+from test_pi_session_hook import BUDGET_FILE, CORE_FILE, COST_FILE, HOOK_FILE, PATHS_FILE, PLAN_FILE, PROCESS_FILE, \
+    SNAPSHOT_FILE, hook
 from test_pi_spend_go import (CHAT_A, ROW, LOCAL, _probe, _row_jobs, caps, paid_board, pi_root,
                              plan_row, row_spend, run_selected, selected_env)
 
@@ -449,7 +449,7 @@ def _live_board(paid_board, tmp_path, monkeypatch):
         pytest.skip('Node is unavailable')
     root = tmp_path / 'example'
     fake = driver.FakePi(root)
-    for source in (HOOK_FILE, SNAPSHOT_FILE, CORE_FILE, PATHS_FILE, COST_FILE, PLAN_FILE, PROCESS_FILE):
+    for source in (HOOK_FILE, SNAPSHOT_FILE, BUDGET_FILE, CORE_FILE, PATHS_FILE, COST_FILE, PLAN_FILE, PROCESS_FILE):
         shutil.copyfile(source, fake.ext / source.name)
     # Use the hook's clock injection point. The child and fake board now agree without editing any receipt.
     child_hook = fake.ext / HOOK_FILE.name

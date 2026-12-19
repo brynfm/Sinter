@@ -1,8 +1,9 @@
 """`sessions.py push-main` (j554): the coordinator pushes main to origin, a fast-forward only, protected paths only on
 its recorded `push-ok <sha>`. Same tmp repo as test_land_branch, plus a bare origin under tmp_path: never the real
 repo or remote."""
+import os
 import subprocess
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -12,7 +13,9 @@ import role_identity as identity
 import sessions
 import sessions_digest
 import sessions_land_worktree as worktree
+import sessions_push_good as push_good
 import sessions_push_main as push_main
+import sessions_push_rights as push_rights
 import sessions_role
 import sessions_role_store as roles
 import sessions_store as store
@@ -75,7 +78,7 @@ def test_a_fast_forward_without_protected_paths_pushes_the_sha_with_no_ok(repo, 
 
 def test_nothing_ahead_is_nothing_to_push(repo, origin, capsys):
     before = origin_main(origin)
-    assert push(repo, capsys) == (0, 'Nothing to push.\n')
+    assert push(repo, capsys) == (0, f'Nothing to push.\n{push_good.NOTHING_SOAKED.format(due="")}\n')
     assert origin_main(origin) == before
 
 
@@ -355,6 +358,22 @@ def test_push_rights_writes_refused_for_a_session_not_holding_the_bound_seat(rep
         assert not store.decisions_since(conn, '')
 
 
+def test_push_rights_writes_with_the_fence_off_take_the_unbound_check(repo, capsys, monkeypatch, seated):
+    """j728 W2 (review T1): an off fence reads the seat as unbound for the writer gate too: a session that is not the
+    coordinator's own process is refused, nothing written; the coordinator's process still writes."""
+    with sessions._writing(repo.main) as conn:
+        store.set_setting(conn, role_fence.ROLE_FENCE_OFF_KEY, [roles.COORDINATOR])
+    monkeypatch.setattr(worktree, 'coordinator_here', lambda held: False)
+    assert rights(repo, '--role', 'dev', 'on', caller=OTHER) != 0
+    assert push_rights.NOT_COORDINATOR in capsys.readouterr().out
+    with sessions._reading(repo.main) as conn:
+        assert role_fence.push_roles(conn) == [] and not store.decisions_since(conn, '')
+    monkeypatch.setattr(worktree, 'coordinator_here', lambda held: True)
+    assert rights(repo, '--role', 'dev', 'on') == 0
+    with sessions._reading(repo.main) as conn:
+        assert role_fence.push_roles(conn) == ['dev']
+
+
 def index_commit(repo, path, mode='100644', data=b'changed\n', message='index work'):
     """A commit holding `path` written through the index only: names a Windows checkout cannot hold, gitlinks."""
     if mode == '160000':
@@ -455,3 +474,105 @@ def test_owner_only_paths_are_marked(repo, origin, capsys):
     assert code == 2, out
     assert ("owner-only (the owner's typed yes before the OK): .claude/rules/a.md, .claude/settings.json, "
             'settings/shared.json, tools/CLAUDE.md\n') in out
+
+
+# -- the good step (j741 D2): origin/good gets the canary's proof once it soaked ----------------------------------------
+
+def prove_good(repo, sha, hours_ago):
+    """good -> `sha` with the canary's proven line, its reflog entry dated `hours_ago` before NOW."""
+    when = NOW - timedelta(hours=hours_ago)
+    env = {**os.environ, 'GIT_COMMITTER_DATE': f'{int(when.timestamp())} +0000'}
+    subprocess.run(['git', 'update-ref', '-m', push_good.PROVEN_LINES[0], 'refs/heads/good', sha], cwd=repo.main,
+                   check=True, capture_output=True, env=env)
+
+
+def origin_good(origin):
+    ran = subprocess.run(['git', 'rev-parse', '--verify', '-q', 'refs/heads/good'], cwd=origin, capture_output=True,
+                         text=True)
+    return ran.stdout.strip() or None
+
+
+def test_main_then_the_soaked_good_is_shared_and_an_equal_one_skipped(repo, origin, capsys):
+    first = head_of(repo.main)
+    prove_good(repo, first, 30)
+    sha = main_commit(repo)
+    prove_good(repo, sha, 1)  # still soaking: not shared
+    code, out = push(repo, capsys)
+    assert code == 0, out
+    assert origin_main(origin) == sha and origin_good(origin) == first
+    assert f'Pushed {first[:12]} to origin/good (soaked: proven 2026-10-05 14:00 UTC).' in out, out
+    code, out = push(repo, capsys)
+    assert code == 0 and f'Good: origin/good is at {first[:12]} already; next due 2026-10-07 19:00 UTC.' in out, out
+    assert origin_good(origin) == first
+
+
+def test_no_good_shares_nothing_and_nothing_soaked_says_when(repo, origin, capsys):
+    prove_good(repo, head_of(repo.main), 30)
+    code, out = push(repo, capsys, '--no-good')
+    assert code == 0 and push_good.NO_GOOD in out and origin_good(origin) is None, out
+    sha = main_commit(repo)
+    prove_good(repo, sha, 2)
+    code, out = push(repo, capsys, '--dry-run')
+    assert code == 0 and f'Dry run: would push {head_of(repo.main)[:12]} to origin/main.' in out, out
+    assert 'Dry run: would push' in out.split('origin/main.')[1] and origin_good(origin) is None, out
+
+
+def test_a_diverged_origin_good_is_a_warning_after_main_and_refused_with_good_only(repo, origin, capsys):
+    first = head_of(repo.main)
+    side = git_ok(repo.main, 'commit-tree', f'{first}^{{tree}}', '-p', first, '-m', 'side')
+    git_ok(repo.main, 'push', '-q', 'origin', f'{side}:refs/heads/good')
+    sha = main_commit(repo)
+    prove_good(repo, sha, 30)
+    code, out = push(repo, capsys)
+    assert code == 0 and origin_main(origin) == sha, out
+    assert f'Warning: good not shared: soaked good {sha[:12]} and origin/good {side[:12]} have diverged' in out, out
+    code, out = push(repo, capsys, '--good-only')
+    assert code == 1 and out.startswith('good not shared: ') and origin_good(origin) == side, out
+
+
+def test_a_soaked_good_not_in_main_on_origin_is_refused(repo, origin, capsys):
+    ahead = main_commit(repo)
+    prove_good(repo, ahead, 30)  # main holds it locally, origin/main does not: --good-only pushes no main
+    code, out = push(repo, capsys, '--good-only')
+    assert code == 1 and 'is not in origin/main' in out and origin_good(origin) is None, out
+
+
+def test_a_grantee_pushes_main_only(repo, origin, capsys, seated):
+    prove_good(repo, head_of(repo.main), 30)
+    sha = main_commit(repo)
+    assert rights(repo, '--grant', 'acme-other', sha) == 0
+    capsys.readouterr()
+    code, out = push(repo, capsys, caller=OTHER)
+    assert code == 0 and origin_main(origin) == sha, out
+    assert push_good.GRANT_ONLY in out and origin_good(origin) is None, out
+
+
+def test_good_now_shares_local_good_unsoaked_only_on_the_exact_decision(repo, origin, capsys):
+    sha = head_of(repo.main)
+    prove_good(repo, sha, 0)
+    wrong = decide(repo, f'push-ok {sha} unproven-tests')
+    code, out = push(repo, capsys, '--good-now', wrong, '--good-only')
+    assert code == 1 and f'--good-now {wrong}: its text is not "push-ok {sha} good-now". Nothing pushed.' in out, out
+    assert push(repo, capsys, '--good-now', wrong, '--check-good', sha)[0] == 1
+    ok = decide(repo, f'push-ok {sha} good-now')
+    assert push(repo, capsys, '--good-now', ok, '--check-good', sha) == (
+        0, f'OK: {ok} is the coordinator\'s "push-ok {sha} good-now".\n')
+    assert push(repo, capsys, '--good-now', ok, '--no-good') == (1, push_good.BOTH + '\n')
+    code, out = push(repo, capsys, '--good-now', ok)
+    assert code == 0 and f'Pushed {sha[:12]} to origin/good (unsoaked ({ok})).' in out, out
+    assert origin_good(origin) == sha
+
+
+def test_an_unexpected_error_in_the_good_step_is_a_warning_after_main(repo, origin, capsys, monkeypatch):
+    """j741 M1: main is out already: a crash in the good step names its class only, exit 0; --good-only exits 1."""
+    prove_good(repo, head_of(repo.main), 30)
+    sha = main_commit(repo)
+
+    def broken(main):
+        raise OSError('C:/Users/Someone/secret')
+    monkeypatch.setattr(push_good, '_remote_good', broken)
+    code, out = push(repo, capsys)
+    assert code == 0 and origin_main(origin) == sha, out
+    assert 'Warning: good not shared: the good step failed (OSError).' in out and 'Someone' not in out, out
+    code, out = push(repo, capsys, '--good-only')
+    assert code == 1 and out == 'good not shared: the good step failed (OSError).\n', out

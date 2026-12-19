@@ -23,8 +23,10 @@ REAL_FIND_INTERPRETER = antigravity.find_interpreter
 INBOX_SKILL = 'skills/sinter-inbox/SKILL.md'  # j58 T9: ships in every Antigravity install, from the harness folder
 CLAUDE_COPY = 'skills/sessions/ag-command.json'  # j215 T7: the Claude install writes and records it
 CORE_SOURCE = 'skills/sessions/skill/outside_hook_core.py'  # the board hook's core (j361)
+BUDGET_SOURCE = 'skills/sessions/skill/pi/pi_budget_start.py'  # j550 T11: the start line's spawn, beside the hook
 # G10, Codex's plain-read test, the lexer, the POSIX parse (j524): guard.py loads each from beside it
-GUARD_PARTS = ('guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py', 'guard_reader.py', 'guard_shell.py')
+GUARD_PARTS = ('guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py', 'guard_reader.py', 'guard_shell.py',
+               'guard_git_tree.py', 'guard_git_refs.py', 'guard_git.py')
 _hook_spec = importlib.util.spec_from_file_location('ag_hook', ROOT / 'harness' / 'antigravity' / 'ag_hook.py')
 ag_hook = importlib.util.module_from_spec(_hook_spec)
 _hook_spec.loader.exec_module(ag_hook)
@@ -43,7 +45,8 @@ def harness_files(world):
     plain_temp(world)
     for name in ('guard.py', 'guard_windows.py', *GUARD_PARTS, 'ag_hook.py', 'hooks.json', INBOX_SKILL):
         world.sinter_file(f'harness/antigravity/{name}', (ROOT / 'harness' / 'antigravity' / name).read_bytes())
-    world.sinter_file(CORE_SOURCE, (ROOT / CORE_SOURCE).read_bytes())
+    for source in (CORE_SOURCE, BUDGET_SOURCE):
+        world.sinter_file(source, (ROOT / source).read_bytes())
 
 
 def gemini(world):
@@ -297,8 +300,10 @@ def test_antigravity_plan_exact_file_set(tmp_path):
     assert set(wants) == {'skills/s/SKILL.md', 'skills/s/a.py', 'skills/t/SKILL.md', 'skills/t/b.txt',
                           'scripts/guard.py', 'scripts/guard_windows.py', 'scripts/guard_claudefiles.py',
                           'scripts/guard_requests.py', 'scripts/guard_lexer.py', 'scripts/guard_reader.py',
-                          'scripts/guard_shell.py',
-                          'scripts/ag_hook.py', 'scripts/outside_hook_core.py', 'scripts/ag-command.json', 'hooks.json',
+                          'scripts/guard_shell.py', 'scripts/guard_git_tree.py', 'scripts/guard_git_refs.py',
+                          'scripts/guard_git.py',
+                          'scripts/ag_hook.py', 'scripts/outside_hook_core.py', 'scripts/pi_budget_start.py',
+                          'scripts/ag-command.json', 'hooks.json',
                           'rules/AGENTS.md', 'plugin.json'}
     assert list(wants)[-1] == 'plugin.json'
     assert not any(rel.startswith(('sinter/', 'hooks/', 'agents/')) or rel == 'CLAUDE.md' for rel in wants)
@@ -1195,6 +1200,9 @@ def test_plugin_plans_hook_and_prefix(tmp_path):
     assert order.index('scripts/ag_hook.py') < order.index('hooks.json')  # the script lands before its hook
     assert order.index('scripts/outside_hook_core.py') < order.index('scripts/ag_hook.py')  # j361: core first
     assert wants['scripts/outside_hook_core.py'].data == (ROOT / CORE_SOURCE).read_bytes()
+    assert order.index('scripts/outside_hook_core.py') < order.index('scripts/pi_budget_start.py') \
+        < order.index('scripts/ag_hook.py')  # j550 T11: it imports the core; the hook imports it
+    assert wants['scripts/pi_budget_start.py'].data == (ROOT / BUDGET_SOURCE).read_bytes()
     assert order.index('scripts/ag-command.json') < order.index('hooks.json')
     assert wants['scripts/ag_hook.py'].data == (ROOT / 'harness' / 'antigravity' / 'ag_hook.py').read_bytes()
     assert wants['scripts/ag-command.json'].data == prefix_bytes(the_prefix(world))
@@ -1203,7 +1211,7 @@ def test_plugin_plans_hook_and_prefix(tmp_path):
     assert set(hooks['sinter-board']) == {'enabled', 'PreInvocation', 'Stop', 'PreToolUse'}  # no SessionStart
     code, out = plugin_install(world)
     assert code == 0 and 'add      scripts/ag_hook.py' in out and 'add      scripts/ag-command.json' in out, out
-    assert 'add      scripts/outside_hook_core.py' in out, out
+    assert 'add      scripts/outside_hook_core.py' in out and 'add      scripts/pi_budget_start.py' in out, out
     assert f' {CLAUDE_COPY}\n' not in out  # the plugin install writes only under its plugin (no plan line for it)
     assert plugin_install(world, '--apply')[0] == 0
     code, out = claude_install(world)  # the Claude install plans the Claude tree's copy (writer pick, T7 Step 1)

@@ -24,7 +24,7 @@ CODEX_RULE_DROP_ORDER = ('languages', 'budget', 'values', 'attribution', 'writin
 # ~/.codex/config.toml sets no project_doc_max_bytes
 DOC_CAP_DEFAULT_BYTES = 32768
 HARNESS_SOURCE = 'harness/codex'
-AG_SOURCE = 'harness/antigravity'  # guard.py and its three parts: one source with the Antigravity plugin
+AG_SOURCE = 'harness/antigravity'  # guard.py and its parts: one source with the Antigravity plugin
 AGENTS, HOOKS = '.codex/AGENTS.md', '.codex/hooks.json'
 GUARD_DIR = '.codex/sinter/guard/'
 ADAPTER = GUARD_DIR + 'codex_guard.py'
@@ -42,7 +42,7 @@ SESSIONS_COMMAND_UNSAFE = ('The sessions command for Codex ({command}) holds {ch
                            'Claude config path to them too. Nothing was written.')
 # Guard files from the Antigravity folder, in write order (guard.py loads its parts: they land first)
 AG_GUARD_FILES = ('guard_windows.py', 'guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py', 'guard_reader.py',
-                  'guard_shell.py', 'guard.py')
+                  'guard_shell.py', 'guard_git_tree.py', 'guard_git_refs.py', 'guard_git.py', 'guard.py')
 LEFT_OUT_LINE = ("Left out for Codex: the testing skill and rule. Their run record lives outside the project, where "
                  "Codex's sandbox cannot write; the session landing the work runs the tests.")
 HOOK_PATH_SPACED = ('The Codex hook command {command} holds a space. On Windows a hook line with quoted paths can break '

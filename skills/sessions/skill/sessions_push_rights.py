@@ -106,9 +106,12 @@ def run_push_rights(folder: Path, env: Mapping[str, str], now: datetime, role: l
 
 def _writer(project: Path, env: Mapping[str, str]) -> str:
     """Spec D4: the session id the write is logged under, or Refusal. A bound coordinator seat: the grant power
-    (seat holder, any harness, or the owner at the console). Not bound: the sessions coordinator's own process."""
+    (seat holder, any harness, or the owner at the console). Not bound, or its fence off by the owner (j728 W2: read
+    as unbound, so a write is never logged as the holder's): the sessions coordinator's own process."""
     with _reading(project) as conn:
         seat = roles.binding(conn, roles.COORDINATOR) if conn is not None else None
+        if seat is not None and roles.COORDINATOR in role_fence.fence_off(conn):  # type: ignore[arg-type]
+            seat = None
     coordinator = worktree.project_coordinator(project)
     if seat is not None:
         refusal = sessions_role.power_refusal(project, 'grant', env)

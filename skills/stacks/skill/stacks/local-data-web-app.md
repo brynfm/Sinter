@@ -47,6 +47,7 @@ These roles build on the project’s core team. Reuse a role that already covers
 - GUI (suggested): owns pages, callbacks, charts and design tokens. Opens: when pages grow beyond a handful.
 - data (suggested): handles intake, schemas, migrations and storage upkeep. Opens: first outside data feed.
 - services (suggested): handles Windows services, scheduled tasks, watchdogs and deployments. Opens: first worker that outlives the GUI.
+- platform (suggested): takes over hosting once the app leaves the own machine or LAN: server, domain, cloud or host account, deploy jobs; services keeps deployments on the own machine. Opens: first server, domain or deploy job beyond the own machine or LAN.
 
 ## Tools
 

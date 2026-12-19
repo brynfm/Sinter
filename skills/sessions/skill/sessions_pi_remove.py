@@ -37,8 +37,8 @@ from sessions_pi_manifest import (KIND_CLASH, artefact_folder, artefact_name_ref
 from sessions_pi_propose_rules import shown
 from sessions_pi_run_local import DOWN_SUFFIX
 from sessions_pi_server import MachineBusy, server_lock, stop_server
-from sessions_pi_server_stop import (HOST_VIEWS, MAY_RUN, STILL_ANSWERS, NotOurs, _read_file, _server_int, server_file,
-                                     woken_of)
+from sessions_pi_server_stop import (HOST_VIEWS, MAY_RUN, STILL_ANSWERS, NotOurs, _read_file, _server_int, port_held,
+                                     server_file, woken_of)
 from sessions_pi_state import _write_atomic, load_models, models_lock, pi_file_lock, save_models, state_dir
 from sessions_trust_change import Change
 
@@ -405,7 +405,7 @@ def _no_record(env: Mapping[str, str], name: str) -> Path | None:
         return None
     if record == {}:
         return path
-    if record is not None and _server_int(record.get('pid')) is not None:
+    if record is not None and (port_held(record) or _server_int(record.get('pid')) is not None):  # marker: PortHeld
         return None
     started = _read_file(pidfile)
     if started is None:

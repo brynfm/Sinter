@@ -514,6 +514,12 @@ def _rule_paths(lines: list[str]) -> tuple[list[str] | None, str | None]:
 def read_rule(root: Path, relative: str) -> RuleFile:
     """The rule file `relative` (POSIX, from `root`): its `paths:` and its sections."""
     text, problems = read_text(root / relative)
+    return rule_from_text(relative, text, problems)
+
+
+def rule_from_text(relative: str, text: str, problems: list[str] | None = None) -> RuleFile:
+    """A rule file from its normalised text (LF, no BOM); `problems` = read problems found before parsing."""
+    problems = list(problems or [])
     lines, body, issue = _split_frontmatter(text)
     paths = None
     if issue is None:

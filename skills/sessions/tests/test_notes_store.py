@@ -17,7 +17,7 @@ import sessions_store as store
 import sessions_notes_store as notes
 from helpers import SID_A, SID_B, SID_C, project, put_file
 from sessions_base import LINE_MAX, TEXT_MAX, _cut_text, _trim_job
-from sessions_files import Ask
+from sessions_ask_items import Ask
 
 STAMP = '2026-12-12T10:00:00Z'
 LATER = '2026-12-12T11:00:00Z'

@@ -115,9 +115,11 @@ def worktree_key(root: Path) -> str:
 
 
 def take_for(turn: Turn, root: Path, expected: float, note: Callable[[str], None], key: str = '',
-             need: Need = ALL) -> str | None:
-    """A run expected to take `expected` s takes the slots `need` asks for, in first-come order when keyed. None: go
-    ahead; else who holds them, the wait noted. A run of every slot runs alone: its estimate is not stretched."""
+             need: Need = ALL, urgent: bool = False) -> str | None:
+    """A run expected to take `expected` s takes the slots `need` asks for, in first-come order when keyed (`urgent`: a
+    run asked with --full goes before the waiting runs that are not). None: go ahead; else who holds them, the wait noted. A
+    run of every slot runs alone: its estimate is not stretched."""
+    turn.urgent = urgent
     slots = _slot_count(os.environ)
     may_overlap = need.slots is not None and min(need.slots, slots) < slots
     limit = wait_limit(expected, may_overlap)
@@ -386,6 +388,7 @@ class Turn:
         self.waited_s = 0.0
         self.records: Path | None = None  # the record folder: take() writes its wait there (testing_waits)
         self.lane = ''                      # 'short': holds the short lane's slot (try_short)
+        self.urgent = False                 # its ticket joins before the waiting tickets that are not (take_for)
 
     def child_env(self) -> dict[str, str]:
         return {ENV: self.token} if self.token and not self.nested else {}
@@ -685,7 +688,7 @@ class Turn:
             return None
 
     def _join(self, queue: Queue, key: str, expected: float, now_ns: int, need: Need = ALL) -> None:
-        self.ticket, self.queue = queue.join(key, expected, need), queue
+        self.ticket, self.queue = queue.join(key, expected, need, self.urgent), queue
         with suppress(OSError):  # best effort: an error here must not pass for a failed join
             queue.clean(now_ns)  # litter of runs long gone
 

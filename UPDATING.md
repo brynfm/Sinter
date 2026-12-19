@@ -8,6 +8,8 @@ the commit it moves to and why, the new commits, the git steps, and the installs
 Then run `python sinter.py update --apply`. It moves the clone onto origin's line and runs `sinter.py install --apply`
 for each install made from this folder, so the machine matches the updated folder.
 
+If your Claude plan changed, run `python sinter.py profile --tier full --apply` (or `standard`) after the update.
+
 The update refuses, and changes nothing, while the clone has uncommitted changes, commits of its own that origin does
 not have, or a merge or rebase under way. The refusal says what to do. If origin's history was replaced, `--apply`
 first keeps your old line as a branch named `sinter-before-update-<date>-<time>`.
@@ -55,8 +57,12 @@ An install made under Sinter's earlier name updates as [INSTALL.md](INSTALL.md#a
 
 Sinter's maintainer installs every change on one machine first: the machine marked with `"canary": true` in its
 `machine.local.json`. When that install ends with `Check: pass` on a commit that is on GitHub, the install marks the
-commit as proven on the branch `good`. Only then does `python sinter.py publish` (a plan first, then `--apply`) copy
-it to the public repository, as one new commit on `main`.
+commit as proven on the branch `good`. Other installs from the same folder on that machine, such as the
+Antigravity one, take the proven commit at once. The proven commit then soaks for the time `SOAK_SECONDS` sets in
+`sinterlib/proven.py`, counted from that install. Only after the soak does `sessions.py push-main` move `good` on
+GitHub to it, and `python sinter.py publish` (a plan first, then `--apply`) copy it to the public repository, as one
+new commit on `main`. A problem found during the soak stops it: the maintainer shares nothing more, and publish keeps
+to the older soaked commit. An urgent fix may skip the soak only on the maintainer's recorded yes (`--good-now`).
 
 Everything on the public repository's `main` has been proven this way. The public repository has no `good` branch,
 so a clone of it installs without this check.
@@ -66,7 +72,8 @@ from a replaced history. Run `python sinter.py update`, then `python sinter.py u
 the new history, keeps your old line as a branch, and installs again.
 
 The check applies to clones of a repository that has a `good` branch, such as a development repository with a canary
-machine of your own. There, the other machines install only what the canary installed cleanly. When a clone is ahead
-of that, the plan says so and `--apply` refuses. Once the canary has installed the same commit and its `good` branch
-is on the repository you cloned, `git fetch origin good` (or a plain `git pull`) lets the install go ahead.
+machine of your own. There, the other machines install only what the canary installed cleanly and what has soaked
+since. When a clone is ahead of that, the plan says so and `--apply` refuses. Once `good` on the repository you cloned
+holds the same commit (after the canary's install and the soak), `git fetch origin good` (or a plain `git pull`) lets
+the install go ahead.
 `--apply --unproven` installs it anyway, only when you mean to.

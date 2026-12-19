@@ -6,11 +6,13 @@
 
 import type { EngineInterface, Register } from 'claude-code'
 import { parse, SHELL_TOOLS, type Shell } from './shell.ts'
-import { absolute, judgeCommand, judgeWalk, type GuardFs, type Readings } from './command.ts'
+import { absolute, judgeCommand, judgeWalk, type GuardFs, type Owner, type Readings } from './command.ts'
+import { consume, ownerState, ownerTurnEnded, registerOwner, TYPED_TAKEN } from './owner.ts'
 import { registerCap } from './cap.ts'
 import { registerWorktrees } from './worktrees.ts'
 import { registerLeftovers } from './leftovers.ts'
 import { registerBroadTests } from './broadtests.ts'
+import { registerOwnLoad } from './ownload.ts'
 import { commandOf, crashStreaks, shellCatch } from './crash.ts'
 
 const LOG_LINES = 50
@@ -82,12 +84,13 @@ const verdict = async (
   command: string,
   shell: Shell,
   readings: Readings,
+  owner: Owner | undefined,
 ): Promise<string | null | typeof CRASH> => {
   try {
     const cwd = await sessionCwd($, command)
     const where = await rawHome($).catch(() => undefined)
     const fs = guardFs($, await tempFolder($, where))
-    return await judgeCommand(fs, cwd, where, command, shell, error => log($, command, error), undefined, readings)
+    return await judgeCommand(fs, cwd, where, command, shell, error => log($, command, error), undefined, readings, owner)
   } catch (error) {
     await log($, command, error)
     return CRASH
@@ -108,8 +111,10 @@ export const register: Register = (on, options) => {
   // a non-number, so the fallback only guards a host that passes no options (CIDE #2).
   registerCap(on, typeof options.agentContextCap === 'number' ? options.agentContextCap : 0)
   registerWorktrees(on)
-  registerLeftovers(on)
+  registerLeftovers(on, ownerTurnEnded)
   registerBroadTests(on)
+  registerOwnLoad(on)
+  registerOwner(on)
 
   on('tool.call', { tool: 'Glob' }, async ($, e, next) => {
     const deny = await walkVerdict($, 'Glob', e.path, e.pattern)
@@ -137,9 +142,14 @@ export const register: Register = (on, options) => {
       for (const readings of picked.length > 1 ? (['before', 'bash52'] as const) : []) {
         for (const shell of picked) if (readings === 'before' || shell === 'bash') passes.push([shell, readings])
       }
+      // j296 D1: the owner's typed commands lift G4 for the main loop's calls only; what this call matched is taken
+      // once the whole call is allowed, never per reading.
+      const typed = e.agentId === undefined ? ownerState.typed : null
+      const used = new Set<string>()
+      const owner = typed === null ? undefined : { text: typed.text, consumed: typed.consumed, used }
       // j112: one failed reading makes the whole dispatch a failure; only a dispatch judged whole ends the streak.
       for (const [shell, readings] of passes) {
-        const deny = await verdict($, command, shell, readings)
+        const deny = await verdict($, command, shell, readings, owner)
         if (deny === CRASH) {
           const refusal = streaks(tool).failed(command)
           return refusal ? { deny: refusal } : next(e)
@@ -150,6 +160,7 @@ export const register: Register = (on, options) => {
         }
       }
       streaks(tool).judged()
+      if (!consume(typed, used)) return { deny: TYPED_TAKEN }
       return next(e)
     }).catch(async ($, e, next) => {
       await log($, commandOf(e), next.error.message ?? next.error.kind)

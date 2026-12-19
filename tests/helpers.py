@@ -5,6 +5,8 @@ import io
 import functools
 import json
 import os
+import re
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -128,3 +130,89 @@ class World:
             code = sinter.main(list(argv), env=self.env, sinter_dir=self.sinter, now=now,
                              python_ok=lambda command: python_ok)
         return code, out.getvalue()
+
+
+# --- the Claude start hook (hooks/sinter-notice.py) and its rule-budget child: shared by test_notice_budget and
+# test_notice_order, so neither test module imports the other ---
+
+NOTICE_HOOK = ROOT / 'hooks' / 'sinter-notice.py'
+# Loaded machine: notice and fable get more room (they start Python); the time rule's constants stay as shipped.
+NOTICE_LOADER = ('import importlib.util, sys\n'
+                 'spec = importlib.util.spec_from_file_location("sinter_notice_hook", sys.argv[1])\n'
+                 'hook = importlib.util.module_from_spec(spec)\n'
+                 'spec.loader.exec_module(hook)\n'
+                 'hook.BUDGET_SECONDS = hook.FABLE_SECONDS = 3\n'
+                 'import time\n'
+                 'began = time.monotonic()\n'
+                 'code = hook.main()\n'
+                 'sys.stderr.write(f"IN_HOOK_SECONDS {time.monotonic() - began}\\n")\n'
+                 'sys.exit(code)\n')
+RECORD_CALL = ('import json, os, sys, time, pathlib\n'
+               'calls = pathlib.Path(os.environ["CLAUDE_CONFIG_DIR"]) / "budget-calls.jsonl"\n'
+               'with open(calls, "a", encoding="utf-8") as handle:\n'
+               '    print(json.dumps({"argv": sys.argv[1:], "isolated": sys.flags.isolated,\n'
+               '                      "no_bytecode": sys.flags.dont_write_bytecode}), file=handle)\n')
+SLOW = ('beat = calls.with_name("budget-beat")\n'
+        'for tick in range(300):\n'
+        '    beat.write_text(str(tick))\n'
+        '    time.sleep(0.1)\n')
+NOTICE_LINE = 'Sinter: 1 newer in Sinter. Run: sinter.py status'
+BUDGET_LINE = "Sinter: this project's rule files are over budget, 1 items; worst: x."
+SESSIONS = ('import json, sys, time\n'
+            'if sys.argv[1:2] == ["privacy"]:\n'
+            '    time.sleep(30)\n'
+            'if sys.argv[1:2] == ["fable"]:\n'
+            '    print(json.dumps({"verdict": "opus", "reason": "week at 90%"}))\n')
+
+
+def answer(line):
+    return f'print(json.dumps({{"line": {line!r}, "key": "k"}}))\n'
+
+
+def make_world(tmp_path, knowledge=None, others=False):
+    """Temp claude and home. knowledge: the stand-in's body after it records the call (None: no knowledge.py).
+    others: a notice copy printing NOTICE_LINE and a sessions.py whose guard refresh is slow and whose Fable verdict
+    is opus, so notice, guard and fable each print a line."""
+    claude, home = tmp_path / 'claude', tmp_path / 'home'
+    claude.mkdir()
+    home.mkdir()
+    if knowledge is not None:
+        script = claude / 'skills' / 'knowledge' / 'knowledge.py'
+        script.parent.mkdir(parents=True)
+        script.write_bytes((RECORD_CALL + knowledge).encode('utf-8'))
+    if others:
+        notice = claude / 'sinter' / 'notice' / 'sinterlib' / 'notice.py'
+        notice.parent.mkdir(parents=True)
+        notice.write_bytes(f'print({NOTICE_LINE!r})\n'.encode('utf-8'))
+        (claude / 'sinter' / 'installed.json').write_bytes(json.dumps({'sinter': str(tmp_path)}).encode('utf-8'))
+        sessions = claude / 'skills' / 'sessions' / 'sessions.py'
+        sessions.parent.mkdir(parents=True)
+        sessions.write_bytes(SESSIONS.encode('utf-8'))
+    env = {**os.environ, 'CLAUDE_CONFIG_DIR': str(claude), 'USERPROFILE': str(home),
+           'HOME': str(home)}
+    for name in ('SINTER_USAGE_PROBE', 'SINTER_NOTICE_SECONDS'):
+        env.pop(name, None)
+    return types.SimpleNamespace(claude=claude, home=home, env=env)
+
+
+def marked_project(world, linked=False):
+    """A git top with a `.sinter` marker under home; linked: `.git` is a file (a linked worktree)."""
+    top = world.home / 'proj'
+    top.mkdir()
+    if linked:
+        (top / '.git').write_bytes(b'gitdir: ../main/.git/worktrees/proj\n')
+    else:
+        (top / '.git').mkdir()
+    (top / '.sinter').mkdir()
+    return top
+
+
+def run_hook(world, cwd, source='startup', model='opus'):
+    """(the finished hook process, main()'s own seconds): the time rule's clock starts at main(), so interpreter start
+    on a loaded test machine never counts against the limit here."""
+    payload = {'source': source, 'model': model} if source is not None else {'model': model}
+    done = subprocess.run([sys.executable, '-I', '-c', NOTICE_LOADER, str(NOTICE_HOOK)],
+                          input=json.dumps(payload).encode('utf-8'), capture_output=True, env=world.env, cwd=cwd,
+                          timeout=60)
+    found = re.search(rb'IN_HOOK_SECONDS ([0-9.]+)', done.stderr)
+    return done, float(found.group(1)) if found else float('inf')

@@ -15,13 +15,13 @@ Keep fewer running at once: one session per outcome. Prioritise delivery and unb
   (`ask --for S --answer`, else `<user> says (relayed by <you>): "<words>"`). Else the user's: past the day's
   numbers; anything irreversible; owner-only items (never by relay).
 - **Never broadcast** except §7 Carry on.
-- **Pi workers:** capacity only, never assigned work. Provider near month cap: tell the user.
+- **Pi workers:** capacity only, never assigned work. Provider near month cap: tell user.
 - Delegate Pi commit verification and approved landing to Claude (`pi-sessions.md`).
-- Push main: `sessions.py push-main`, never raw `git push`; others: `push-rights --grant`.
+- Push main, soaked good: `sessions.py push-main`, never raw `git push`; others: `push-rights --grant`.
 
 ## 2. Staying cheap
 
-- Name: project first, then `coordinator` (tabs narrow; names resolve machine-wide); else ask the user to /rename.
+- Name: project first, then `coordinator`; else ask user to /rename.
 - Each turn: `board --brief` (no count line = none), decide, reply briefly. Calls needing no other's answer: one message, together.
 - Never read code. Board gaps: plan progress file or `git log --oneline`.
 - Notebook `.claude/session-roles/_coordinator.md`: standing (lasting direction: `knowledge.py decide
@@ -50,7 +50,7 @@ no `notify_when_idle`.
 ## 4. During the day
 
 - Queue immediately: `sessions.py queue SESSION --job "<task>"` `--work` (labels: `notes.md`; `--text-file F`
-  for handovers), never only in the notebook. Find it in the backlog as `j<id>`, and on the board.
+  for handovers), never only in the notebook.
   Message only for a hand grant, urgent action or missing information. Send a hand `grant` (or `queue`) and its
   handover together, in one message; the handover says run `go --entry j<id>`, never "cleared": `go` says go and prints
   its decision lines.
@@ -73,8 +73,7 @@ no `notify_when_idle`.
   before cold (`warm to HH:MM`; before then, the mod's `stays warm` wake). Aging: a row marked `passed over`
   (ready but not granted) goes before the fewest-ready order. A granted session keeps its place until its ready work
   is 0 or the user moves it. `triage:` lines inform: triage comes first when that session next takes work; never
-  wake or grant just to triage. A wake costs context (`Nk context`): give a big one several tasks per grant. Plugin
-  reloads, VS Code restarts keep caches.
+  wake or grant just to triage. A wake costs context (`Nk context`): give a big one several tasks per grant.
 - Usage, pace: never pause work, cheapen models or effort. The user's stop, pause or wrap-up, any
   reason, usage too: at once, no confirm (§6). `day pause`: user's word;
   `grant` refuses `Paused until HH:MM`: grant nothing, it lapses. An untracked account: ask the user, then run
@@ -114,6 +113,8 @@ no `notify_when_idle`.
 Plan's mode first. Tight day, little overlap: inline.
 
 ## 6. Winding down and stopping (on the user's word)
+
+First, `halt <stop|pause|wrap-up> --words "<user's words>" --relayed`. Their resume: `halt resume --words "<their words>" --relayed`; never on your own call.
 
 Note busy or ungranted sessions on `board` (no `cleared:` line, or `doing` outside its cleared tasks). Then `day close` (`day pause` for a
 pause; grants clear); message each noted session separately:

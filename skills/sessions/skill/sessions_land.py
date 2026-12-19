@@ -82,6 +82,8 @@ def run_land(folder: Path, args: argparse.Namespace, env: Mapping[str, str], now
             import sessions_land_branch as branch_land  # call time: it sits above this part
             print(NL.join(branch_land.land_branch(main, args.branch, args.commit, env, now, args.protected_ok,
                                                   ok=args.ok, tests=args.tests)))
+            for line in branch_land.worktree_lines(main, args.branch, args.commit, env):  # j548: the lock released
+                print(line)
             _behind_hint(main, env)
             return 0
         plan = Path(args.plan)

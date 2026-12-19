@@ -18,13 +18,17 @@ PLUGIN_DESCRIPTION = "Sinter's skills, rules and command guard for Antigravity."
 HARNESS_SOURCE = 'harness/antigravity'
 GUARD, HOOKS, RULES, PLUGIN = 'scripts/guard.py', 'hooks.json', 'rules/AGENTS.md', 'plugin.json'
 GUARD_WINDOWS = 'scripts/guard_windows.py'  # guard.py imports it: written before guard.py (final review F1)
-# G10, Codex's plain-read test, the lexer, the POSIX parse (j524): guard.py loads each by path and denies every call
-# without one: written before it, removed after
-GUARD_PARTS = ('guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py', 'guard_reader.py', 'guard_shell.py')
+# G10, Codex's plain-read test, the lexer, the POSIX parse (j524), the git half (G2-G4): guard.py loads each by
+# path and denies every call without one: written before it, removed after
+GUARD_PARTS = ('guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py', 'guard_reader.py', 'guard_shell.py',
+               'guard_git_tree.py', 'guard_git_refs.py', 'guard_git.py')
 BOARD_HOOK, PREFIX_FILE = 'scripts/ag_hook.py', 'scripts/ag-command.json'  # the hook reads only this copy, beside it
 BOARD_CORE = 'scripts/outside_hook_core.py'  # ag_hook imports it from beside itself (j361): written before the hook
+BOARD_BUDGET = 'scripts/pi_budget_start.py'  # j550 T11: the start line's spawn and parse, shared with the Pi hook
 # Plugin path -> repo source of the board hook's files, in write order (the core before the hook that imports it)
-BOARD_FILES = ((BOARD_CORE, 'skills/sessions/skill/outside_hook_core.py'), (BOARD_HOOK, f'{HARNESS_SOURCE}/ag_hook.py'))
+BOARD_FILES = ((BOARD_CORE, 'skills/sessions/skill/outside_hook_core.py'),
+               (BOARD_BUDGET, 'skills/sessions/skill/pi/pi_budget_start.py'),
+               (BOARD_HOOK, f'{HARNESS_SOURCE}/ag_hook.py'))
 INBOX_SKILL = 'skills/sinter-inbox/SKILL.md'  # same path under HARNESS_SOURCE and in the plugin
 SESSIONS_SCRIPT = 'skills/sessions/sessions.py'  # under the Claude config: every board command runs it
 SESSIONS_SKILL_FILE = 'skills/sessions/SKILL.md'  # Claude: the prefix copy lands before it (it goes live last)

@@ -117,27 +117,29 @@ h. Profile (the profile rule renders from it): ONE message, three questions, int
 
 ## 5. Write and plan
 
-Write `<sinter>/machine.local.json` (gitignored; the working folder is writable even when sandboxed):
+Write `<sinter>/machine.local.json` (gitignored; writable even when sandboxed):
 `base` (the template's kind), `system`, `python`, `remote` if true, `skills`, `third_party`, `vscode_extensions`,
 `rules`, `profile` (h), `settings`, `settings_remove` if any. Then run the plan (writes nothing):
 
 `<py> "<sinter>/sinter.py" install --harness claude --machine-file "<sinter>/machine.local.json" --root "<root>"`
 
-Show its `Machine "` line (machine, Sinter folder, projects folder; find it by that prefix, never by position: a sandbox
-or policy line may come first) and a count of adds. `extra` VS Code lines = their own extensions, left
+Show its `Machine "` line (machine, Sinter folder, projects folder; by that prefix, never position: a sandbox or policy
+line may come first) and a count of adds. `extra` VS Code lines = their own extensions, left
 alone; never offer `--remove-extension`. Any `remove` or `replace` line on a first install: Stop section.
 Plugins path: check the plan's `sinter-mods` marketplace path is `<sinter>/mods`.
 A `Contribute back to Sinter?` line: ask it as written, one message; never answer it; their answer ->
 `--contribute yes|no` on the apply.
+A `Windows Defender scans` line: relay it and the next once; a no -> `"defender_offer": false` in
+machine.local.json.
 
-Existing config: an `edited ... (no record)` line = theirs differs from Sinter's: read `existing-config.md` beside this
+An `edited ... (no record)` line = theirs differs from Sinter's: read `existing-config.md` beside this
 file, ask per item, re-plan.
 
 Run, once the plan shows no unanswered `edited` line:
 - Not sandboxed: on yes, step 5's plan command plus `--apply` and each `--discard <id>`.
 - Sandboxed (`~/.claude` is read-only to this Bash): give ONE command for their terminal:
   `<py> "<sinter>/sinter.py" install --harness claude --machine-file "<sinter>/machine.local.json" --root "<root>" --apply --discard <id>`.
-  Wait for them to say it ran; ask for its last lines.
+  Wait until it ran; ask for its last lines.
 
 ## 6. After
 

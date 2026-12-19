@@ -122,7 +122,9 @@ NO_SANDBOX_RULE = ("Sinter's sandbox rules are not in {path}: give the user, for
                    '--sandbox --apply` (Sinter rules/sandbox.md: how to run commands in this sandbox)')
 DANGLING = ('.claude/session-roles links to {target}, which is missing: restore it, or remove the link to start a new '
             'state folder.')
-NEWER = "This project's sessions database is newer than sessions.py: update Sinter (sinter.py install)."
+# A rollback leaves a newer store too: both ways out, as role_fence.STORE_NEWER names them.
+NEWER = ("This project's sessions database is newer than sessions.py: install Sinter again, or after a rollback: "
+         'python sinter.py restore-stores (writes since the upgrade go to an aside copy).')
 LOCK_WAIT_SECONDS = 2.0  # the agreement lock's
 LOCK_STALE_SECONDS = 30  # a lock this old was left by a write that died: no write holds it that long
 PROJECT_PART = '## This project'

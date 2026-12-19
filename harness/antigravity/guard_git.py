@@ -1,12 +1,16 @@
-"""Codex guard, git half (W1, W2, lead rulings d348). Stdlib only, Python 3.10+, no subprocess; loaded by
-path. Security area: when in doubt, the rules stay on.
+"""Guard git half, shared by the Codex and Antigravity guards (W1, W2, lead rulings d348). Stdlib only,
+Python 3.10+, no subprocess; guard.py loads it by path (a part: missing -> every call denied). When in doubt, on.
 
 - git_tree(cwd): the checkout a folder sits in, read from disk as `git rev-parse --show-toplevel --git-common-dir`.
 - git_rule: mods/guard/hooks/rules.ts gitRule (G2 whole-tree add, G3 commit without own paths, G4 discard or branch
   move) ported, texts and ids verbatim. On unless the tree the call ACTS ON (-C, --git-dir, --work-tree, a cd earlier
-  in the line) resolves to a linked worktree; unreadable target, no checkout, GIT_* env -> on.
+  in the line) resolves to a linked worktree; unreadable target, no checkout -> on. security=True (Codex, security
+  area) adds G-6, G-13, the hidden-folder refusal and GIT_* env keeping the rules on; False (Antigravity, guard cut
+  2026-12-17): the mod's accident rules only.
 - push_refusal: C-PUSH, any git push, main checkout and worktree alike.
 - git_tree, inside_project, own_codex_worktree: guard_git_tree.py (re-exported here).
+- refs (branch-switch spec D2/D3, branch rename): guard_git_refs.py; update-ref, symbolic-ref, branch rename
+  judged against the shared tree's HEAD from every tree but a scratch repo, the chat's own worktree included.
 """
 import ntpath
 import os
@@ -15,10 +19,12 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-tree = sys.modules['guard_git_tree']  # the checkout reader; the adapter loads it first (missing -> guard broken)
+tree = sys.modules['guard_git_tree']  # the checkout reader; guard.py loads it first (missing -> guard broken)
 GitTree, is_link, git_tree, inside_project = tree.GitTree, tree.is_link, tree.git_tree, tree.inside_project
 own_codex_worktree, PAYLOAD_CWD, _anchor = tree.own_codex_worktree, tree.PAYLOAD_CWD, tree._anchor
 _absolute, _norm, in_scratch_repo = tree._absolute, tree._norm, tree.in_scratch_repo
+in_sessions_tree, in_linked_worktree = tree.in_sessions_tree, tree.in_linked_worktree
+refs = sys.modules['guard_git_refs']  # the ref and index rules; guard.py loads it first and checks its names
 
 
 # ---- rules.ts folders.ts resolvePath, ported: an absolute `/`-joined path, or None when not known here
@@ -233,6 +239,8 @@ def _cd_args(words: list[str], windows: bool) -> list[str] | None:
         word = words[at]
         if windows and re.match(r'^-pas(s(t(h(r(u)?)?)?)?)?$', word, re.IGNORECASE):
             at += 1
+        elif windows and word.lower() == '/d' and at + 1 < len(words):  # cmd's `cd /d DIR`: a switch, not D:/
+            at += 1
         elif windows and word.startswith('-'):
             flag, _, value = word.partition(':')
             if not re.match(r'^-(p|l)', flag, re.IGNORECASE):  # -Path, -PSPath, -LiteralPath, -LP, prefixes
@@ -327,38 +335,64 @@ def _acts_on_linked(call: _Call, own_root: Path | None) -> bool:
 
 
 def git_rule(argv: list[str], windows: bool, cwd: str, before=(), home: str | None = None,
-             anchor=PAYLOAD_CWD) -> str | None:
+             anchor=PAYLOAD_CWD, security: bool = True) -> str | None:
     """G2-G4 for one command. before: the argvs that ran earlier in the same command line, in order (a runner's inner
     commands: the outer ones plus the runner's own argv, then the inner ones). cwd = where the line runs; anchor = the
     session's cwd (default: cwd). Off when the tree the call acts on is the anchor's own linked worktree or every
-    folder it names is a scratch repo below the temp folder (no GIT_* variable moving the tree)."""
+    folder it names is a scratch repo below the temp folder (security: no GIT_* variable moving the tree).
+    security False (AG, the mod's accident rules): no G-6, G-13, hidden-folder or inline-alias refusal, GIT_* words
+    not read (j761 F3, F5); any linked worktree off (ref rules kept); on only where a target lies in a /sessions tree
+    (in_sessions_tree) or is unreadable from a known folder (cwd None: an absolute -C or cd still judged)."""
     words = _git_words(argv)
     if words is None:
         return None
     at = _git_at(argv)
     prefix = argv[:at] if at is not None else argv[:1]
     here = _folder(cwd)
-    env_moved = any(GIT_ENV.search(word) for word in prefix)
+    base_known = here is not None
+    env_moved = security and any(GIT_ENV.search(word) for word in prefix)
     for earlier in before:
         here = _step(list(earlier), windows, here, home)
-        env_moved = env_moved or any(GIT_ENV.search(word) for word in earlier)
+        env_moved = env_moved or (security and any(GIT_ENV.search(word) for word in earlier))
     moved, here_moved = _chdir(prefix, here, home)  # G-12: `env -C DIR git ...`
     here = here_moved if moved else here
     call = _split_git(words, here, home)
-    if call.hidden:
+    if call.hidden and security:
         return _hidden_text(words)
     if call.sub is None:
         return None
-    shared = _shared_refusal(call)  # G-6: every tree
+    if security:
+        linked = not env_moved and _acts_on_linked(call, _own_root(_anchor(cwd, anchor)))
+    else:
+        linked = all(in_linked_worktree(target) for target in call.targets)
+    own_index = refs.private_index(prefix, before)
+    shared = _shared_refusal(call, linked, own_index) if security else None  # G-6: every tree
     if shared:
         return shared
-    if not env_moved and _acts_on_linked(call, _own_root(_anchor(cwd, anchor))):
-        return _linked_refusal(call)  # G-13
-    if not env_moved and all(in_scratch_repo(target, home) for target in call.targets):
+    if not linked and not env_moved and all(in_scratch_repo(target, home) for target in call.targets):
         return None  # a throwaway repo: no other session's work to lose
-    if any(re.match(r'^alias\.', config, re.IGNORECASE) for config in call.configs):
+    if not security and not any(in_sessions_tree(target) if target is not None else base_known
+                                for target in call.targets):
+        return None  # AG: no /sessions tree (the mod's sessionsProject), before the ref and tree rules alike
+    moved = _ref_refusal(call)  # D3, branch rename: refs are the whole repository's, judged from every worktree
+    if moved:
+        return moved
+    if linked:
+        return _linked_refusal(call) if security else None  # G-13
+    if security and any(re.match(r'^alias\.', config, re.IGNORECASE) for config in call.configs):
         return g4(call.sub, call.args)  # an alias set inline runs a command the rules cannot see
-    return _rule(call.sub, call.args, call.dir)
+    return _rule(call.sub, call.args, call.dir, own_index)
+
+
+def _ref_refusal(call: _Call) -> str | None:
+    """update-ref, symbolic-ref, branch rename against the shared tree's HEAD (the common dir's). A folder not read
+    (`-C $R`): HEAD unknown, the caller taken as the shared tree."""
+    if call.sub not in refs.REF_SUBS:
+        return None
+    checkout = git_tree(call.dir) if call.dir else None
+    caller_shared = checkout is None or not checkout.linked
+    why = refs.ref_rule(call.sub, call.args, refs.shared_head(checkout), caller_shared)
+    return None if why is None else refs.g4_plumbing(call.sub, call.args, why)
 
 
 # ---- G-6 (every tree) and G-13 (a linked worktree): what reaches past the tree the call runs in
@@ -408,9 +442,10 @@ def _alias_write(args: list[str]) -> bool:
     return not flags & CONFIG_READS and len(positional) != 1
 
 
-def _shared_refusal(call: _Call) -> str | None:
+def _shared_refusal(call: _Call, linked: bool = False, own_index: bool = False) -> str | None:
     """G-6, main checkout and worktree alike: a subcommand not known (alias), `worktree remove` (another chat's
-    files), `read-tree` with -u/--reset/-m (overwrites the tree or index), an alias written to config."""
+    files), `read-tree` with -u/--reset/-m (overwrites the tree or index; -n only tries), an alias written to config.
+    Outside the chat's own worktree a read-tree refusal gives the mod's reason (refs.read_tree_rule) when it has one."""
     sub, args = call.sub, call.args
     if sub not in GIT_COMMANDS:
         return _unknown_text(sub)
@@ -418,8 +453,10 @@ def _shared_refusal(call: _Call) -> str | None:
         return None
     if sub == 'worktree' and next((word for word in args if not word.startswith('-')), None) == 'remove':
         return g4(sub, args)
-    if sub == 'read-tree' and _has(_options(args, '', ['--index-output']), '-u', '--reset', '-m'):
-        return g4(sub, args)
+    read = refs.read_tree_options(args) if sub == 'read-tree' else None  # the one read-tree parser (refs.ts too)
+    if read is not None and (read.update or read.reset or read.merge) and not read.dry_run:
+        why = None if linked else refs.read_tree_rule(args, own_index)
+        return g4(sub, args) if why is None else refs.g4_plumbing(sub, args, why)
     if sub == 'config' and _alias_write(args):
         return g4(sub, args)
     return None
@@ -588,7 +625,7 @@ def _kind_at(dir_: str | None, path: str) -> str | None:
     return None if to is None else kind_of(re.sub(r'/$', '', to))
 
 
-def _rule(sub: str, args: list[str], dir_: str | None) -> str | None:
+def _rule(sub: str, args: list[str], dir_: str | None, own_index: bool = False) -> str | None:
     if '-h' in args or '--help' in args:
         return None
     if sub == 'add':
@@ -597,7 +634,12 @@ def _rule(sub: str, args: list[str], dir_: str | None) -> str | None:
         return _commit(args, dir_)
     if sub == 'checkout':
         rest = [word for word in args if word not in ('-q', '--quiet', '--progress', '--no-progress')]
-        return g4('checkout', args) if rest else None
+        if not rest:
+            return None
+        return g4('checkout', args) + ('' if '--' in args else refs.SWITCH_ROUTE)  # D2: a switch's route
+    if sub == 'read-tree':
+        why = refs.read_tree_rule(args, own_index)  # D3
+        return None if why is None else refs.g4_plumbing(sub, args, why)
     if sub == 'restore':
         opts = _options(args, 's', ['--source', '--pathspec-from-file'])
         # Unstaging your own files is fine; unstaging the whole tree drops other sessions' staged new files.
@@ -612,7 +654,9 @@ def _rule(sub: str, args: list[str], dir_: str | None) -> str | None:
         return g4('clean', args) if _has(opts, '-f', '--force') and not _has(opts, '-n', '--dry-run') else None
     if sub == 'merge':
         return _merge(args)
-    if sub in ('switch', 'rebase', 'pull'):
+    if sub == 'switch':
+        return g4(sub, args) + refs.SWITCH_ROUTE
+    if sub in ('rebase', 'pull'):
         return g4(sub, args)
     if sub == 'rm':
         # D-F7: deletes and stages; recursive or the whole tree takes other sessions' files.

@@ -4,6 +4,14 @@ unstarted jobs), "work cleared" (a grant's next job). Stop: heartbeat, busy fals
 PreToolUse (D7): a bound chat's file-write tool aimed at a protected name inside the project -> deny; writes nothing.
 Other events: nothing.
 
+Rule-budget start line (j550 spec C3, Antigravity row): once per chat, bound or not, sessions database or not. Before
+the database check and the chat lock, an unlocked read of the chat file: a `budget:` notify key there, or a read that
+fails (other than absent) -> no spawn; else the Claude install's knowledge.py child (pi_budget_start.start_budget,
+beside this file; no Claude install -> nothing) is spawned first and collected before the lock. The line goes last in
+the injected message; the chat file is marked `budget:<key>` (`budget:none` when the child gave nothing, timed out or
+failed) after core.kept_keys, so it never ages out. Lock busy: the line alone, unmarked (the next PreInvocation tries
+again).
+
 Reads the project's sessions database read-only (own `mode=ro` connection, one read transaction), its own
 `ag-command.json`; writes only `<ag state>/chats/<row id>.json` under its lock. Stdlib only, never imports sessions.py.
 The rules it shares with the Pi hook (row id, state folder, env reader, database read, lock, atomic write, notify keys)
@@ -21,9 +29,11 @@ import ntpath
 import os
 import posixpath
 import sqlite3
+import subprocess
 import sys
+import time
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
@@ -33,6 +43,7 @@ _FOLDERS = [_HERE]
 if (os.path.basename(_HERE), os.path.basename(os.path.dirname(_HERE))) == ('antigravity', 'harness'):
     # the repo's own copy only (an installed plugin never looks outside itself): harness/antigravity/ -> skills/sessions/skill/
     _FOLDERS.append(os.path.join(os.path.dirname(os.path.dirname(_HERE)), 'skills', 'sessions', 'skill'))
+    _FOLDERS.append(os.path.join(_FOLDERS[-1], 'pi'))  # pi_budget_start (j550 T11); a plugin has it beside
 for _folder in _FOLDERS:
     if _folder not in sys.path:
         sys.path.append(_folder)  # appended: after the standard library
@@ -42,6 +53,10 @@ except Exception:  # noqa: BLE001 -- half install (no core, a damaged one): as b
     if __name__ == '__main__':
         sys.exit(0)
     raise
+try:  # j550 T11: the start line's spawn and parse, shared with the Pi hook (the install ships it beside this file)
+    import pi_budget_start as budget_start
+except Exception:  # noqa: BLE001 -- missing or damaged: no start line; the board works as before
+    budget_start = None  # type: ignore[assignment]
 
 PREFIX_FILE = Path(__file__).with_name('ag-command.json')  # the plugin's own copy (D1); the Claude tree's never read
 PRE_INVOCATION, STOP, PRE_TOOL_USE = 'PreInvocation', 'Stop', 'PreToolUse'
@@ -51,6 +66,13 @@ WRITE_TOOLS = ('write_file', 'edit_file', 'write_to_file', 'replace_file_content
 # Path: write_file, edit_file (L1); TargetFile: write_to_file (probe) and the replace tools. Rename, delete go through
 # run_command (v1: unjudged).
 PATH_KEYS = ('Path', 'TargetFile')
+# j550 T11 rule-budget start line (spec C3 time rule; clock from main()'s entry)
+EVENT_LIMIT_SECONDS = 5.0  # = hooks.json sinter-board PreInvocation `timeout` (a test pins it): AG kills past it
+# Interpreter start and imports before the clock, plus what neither clock nor steps count (teardown, post-collect
+# reads and emit, lock poll overshoot): ruling 0.8 (docs/evidence/j550/timings.md)
+START_MARGIN_SECONDS = 0.8
+BUDGET_PREFIX = 'budget:'  # = pi_budget_start.KEY_PREFIX (a test pins it); any notify key so starting: chat done
+BUDGET_NONE = 'none'  # the mark's key when the child gave no line: no line, timeout, error
 
 # Copies of the sessions skill's rules the core does not hold (tests/test_antigravity_hook.py test_copies_equal)
 AGREEMENT = Path('.claude') / 'rules' / 'sessions.md'  # sessions_base.AGREEMENT
@@ -78,6 +100,16 @@ class _State(NamedTuple):  # a NamedTuple: loads by file path with no sys.module
 
 
 _FRESH = _State(False, ())
+
+
+class _Budget(NamedTuple):
+    """One PreInvocation's start line: `line` to show ('' none), `mark` to add (None: no child ran, nothing to mark)."""
+    line: str
+    mark: str | None
+    database: bool  # the project has a sessions database file
+
+
+_NO_BUDGET_LINE = ('', '')  # (line, key): no child
 
 
 def row_id(conversation: str) -> str:
@@ -137,7 +169,7 @@ def command_prefix(path: Path) -> str | None:
     return prefix.strip()
 
 
-def _message(fresh: list[tuple[str, str]], name: str, prefix: str) -> str:
+def _message(fresh: list[tuple[str, str]], name: str, prefix: str, budget_line: str = '') -> str:
     lines = [BRIEFING.format(name=name, prefix=prefix, main_thread=MAIN_THREAD_ONLY)] \
         if any(kind == 'briefing' for _, kind in fresh) else []
     count = sum(1 for _, kind in fresh if kind == 'new')
@@ -146,14 +178,19 @@ def _message(fresh: list[tuple[str, str]], name: str, prefix: str) -> str:
     work = next((key for key, kind in fresh if kind == 'work'), None)
     if work is not None:
         lines.append(WORK_LINE.format(prefix=prefix, job=work.rsplit(':j', 1)[1]))
+    if budget_line:
+        lines.append(budget_line)
     return json.dumps({'injectSteps': [{'systemMessage': {'systemMessage': '\n'.join(lines)}}]})
 
 
 def reply(event: str, payload: dict, env: Mapping[str, str], home: Path, now: datetime,
-          prefix_file: Path = PREFIX_FILE, *, emit=None) -> str:
+          prefix_file: Path = PREFIX_FILE, *, emit=None, started: float | None = None,
+          ticks: Callable[[], float] = time.monotonic) -> str:
     """The hook's stdout for one event ('' for none). `emit` (main's) writes and flushes it before the chat file
-    marks its keys; without it the text is only returned. Order: lock, read state, read database, emit, write
-    state, unlock; a failure anywhere before emit -> '' and nothing written."""
+    marks its keys; without it the text is only returned. Order: start line child spawned (PreInvocation), collected;
+    lock, read state, read database, emit, write state, unlock; a failure anywhere before emit -> '' and nothing
+    written. `started`: main()'s entry on `ticks` (None: this call's)."""
+    started = ticks() if started is None else started
     if event == PRE_TOOL_USE:
         text = _tool_reply(payload, env, home)
         if text and emit is not None:
@@ -163,43 +200,112 @@ def reply(event: str, payload: dict, env: Mapping[str, str], home: Path, now: da
         return ''
     conversation = payload.get('conversationId') or env.get('ANTIGRAVITY_CONVERSATION_ID')
     project = project_of(payload, home) if isinstance(conversation, str) and conversation else None
-    if project is None or not (project / core.DATABASE).is_file():
+    if project is None:
         return ''
     row = row_id(conversation)  # type: ignore[arg-type]
     chat = ag_state_dir(env, home) / 'chats' / f'{row}.json'
+    child = _budget_child(event, payload, env, home, project, chat, started, ticks)
+    database = (project / core.DATABASE).is_file()
+    if child is None and not database:
+        return ''
+    line, key = budget_start.collect(child[0], child[1], ticks) if child is not None else _NO_BUDGET_LINE
+    budget = _Budget(line, None if child is None else BUDGET_PREFIX + (key or BUDGET_NONE), database)
     lock = core.lock_file(chat)
     if not core.lock(lock):
-        return ''
+        return _budget_only(budget, emit)  # busy: the line unmarked, the next PreInvocation spawns again
     try:
-        return _locked_reply(event, payload, now, prefix_file, emit, project, row, chat)
+        return _locked_reply(event, payload, now, prefix_file, emit, project, row, chat, budget)
     finally:
         core.unlock(lock)
 
 
+def budget_steps_worst() -> float:
+    """PreInvocation's own waits after the collect, worst case (spec C3 AG list; a test pins it): the chat lock at
+    LOCK_WAIT_S, the database read at DB_TIMEOUT_S, REPLACE_TRIES x REPLACE_PAUSE_S for the one chat write."""
+    return core.LOCK_WAIT_S + core.DB_TIMEOUT_S + core.REPLACE_TRIES * core.REPLACE_PAUSE_S
+
+
+def _budget_child(event: str, payload: dict, env: Mapping[str, str], home: Path, project: Path, chat: Path,
+                  started: float, ticks: Callable[[], float]) -> tuple[subprocess.Popen, float] | None:
+    """PreInvocation only, before the database check and the chat lock: (child, collect deadline), or None when the
+    chat file (read unlocked) holds a `budget:` mark, cannot be read (absent reads fresh), no Claude install's
+    knowledge.py, no time left, or any error."""
+    if event != PRE_INVOCATION or budget_start is None:
+        return None
+    try:
+        state = _read_state(chat, project)
+        if state is None or any(key.startswith(BUDGET_PREFIX) for key in state.notified):
+            return None
+        deadline = started + EVENT_LIMIT_SECONDS - START_MARGIN_SECONDS - budget_steps_worst()
+        process = budget_start.start_budget(_budget_cwd(payload, project), deadline, ticks, env,
+                                            margin=START_MARGIN_SECONDS, home=home)
+        return None if process is None else (process, deadline)
+    except Exception:  # noqa: BLE001 -- the board's work goes on without a line
+        return None
+
+
+def _budget_cwd(payload: dict, project: Path) -> Path:
+    """The child's `--cwd`: the payload's absolute `cwd` when it is a folder inside the project (realpaths); else the
+    project: a cwd elsewhere would price another tree into this chat's mark."""
+    cwd = payload.get('cwd')
+    try:
+        if isinstance(cwd, str) and os.path.isabs(cwd) and os.path.isdir(cwd):
+            real_cwd = os.path.normcase(os.path.realpath(cwd))
+            real_project = os.path.normcase(os.path.realpath(project))
+            if os.path.commonpath([real_cwd, real_project]) == real_project:
+                return Path(cwd)
+    except (OSError, ValueError):  # ValueError: another drive
+        pass
+    return project
+
+
+def _budget_only(budget: _Budget, emit) -> str:
+    """The line alone, unmarked ('' when none)."""
+    if not budget.line:
+        return ''
+    text = _message([], '', '', budget.line)
+    if emit is not None:
+        emit(text)
+    return text
+
+
+def _kept_with_budget_mark(keys: list[str], pending: set[str], mark: str | None) -> list[str]:
+    """core.kept_keys over the board's keys, then the chat's newest `budget:` key (`mark` when given) appended after:
+    it never ages out, so the line stays once per chat."""
+    budget = [key for key in keys if key.startswith(BUDGET_PREFIX)] + ([mark] if mark is not None else [])
+    return core.kept_keys([key for key in keys if not key.startswith(BUDGET_PREFIX)], pending) + budget[-1:]
+
+
 def _locked_reply(event: str, payload: dict, now: datetime, prefix_file: Path, emit, project: Path, row: str,
-                  chat: Path) -> str:
+                  chat: Path, budget: _Budget) -> str:
     state = _read_state(chat, project)
     if state is None:
-        return ''
-    try:
-        with core.snapshot(project / core.DATABASE) as conn:
-            bound = core.binding_in(conn, row, core.AG_HARNESS)
-            keys = core.pending_in(conn, bound, row, now) if bound is not None and event == PRE_INVOCATION else []
-    except (sqlite3.Error, OSError, core.Unreadable):
-        return ''
-    if bound is None:
+        return _budget_only(budget, emit)
+    bound = None
+    keys: list[tuple[str, str]] = []
+    if budget.database:
+        try:
+            with core.snapshot(project / core.DATABASE) as conn:
+                bound = core.binding_in(conn, row, core.AG_HARNESS)
+                keys = core.pending_in(conn, bound, row, now) if bound is not None and event == PRE_INVOCATION \
+                    else []
+        except (sqlite3.Error, OSError, core.Unreadable):
+            if budget.mark is None:
+                return ''
+            bound, keys = None, []  # the start line goes on as for an unbound chat
+    if bound is None and budget.mark is None:
         return ''
     text, marked = '', list(state.notified)
     if event == PRE_INVOCATION:
-        prefix = command_prefix(prefix_file)
-        fresh = [(key, kind) for key, kind in keys if key not in state.notified]
-        if prefix is not None and fresh:
-            text = _message(fresh, bound.name, prefix)
+        prefix = command_prefix(prefix_file) if bound is not None else None
+        fresh = [(key, kind) for key, kind in keys if key not in state.notified] if prefix is not None else []
+        if fresh or budget.line:
+            text = _message(fresh, bound.name if bound is not None else '', prefix or '', budget.line)
             if emit is not None:
                 emit(text)  # raises: nothing marked, nothing written
             marked += [key for key, _ in fresh]
-        marked = core.kept_keys(marked, {key for key, _ in keys})
-        busy = True
+        marked = _kept_with_budget_mark(marked, {key for key, _ in keys}, budget.mark)
+        busy = True if bound is not None else state.busy  # an unbound chat (mark only): no heartbeat
     else:
         busy = False if payload.get('fullyIdle') is True else state.busy
     # False when every replace failed: the next call notifies again
@@ -304,6 +410,7 @@ def _payload(raw: str) -> dict:
 
 def main(argv=None, stdin=None, env=None, out=None, home=None, clock=None) -> int:
     """The hook: event from argv[1] (else the payload's hookEventName), payload on stdin. Always 0."""
+    started = time.monotonic()  # the start line's clock (spec C3)
     try:
         argv = sys.argv if argv is None else argv
         env = os.environ if env is None else env
@@ -319,7 +426,8 @@ def main(argv=None, stdin=None, env=None, out=None, home=None, clock=None) -> in
             out.write(text)
             out.flush()
 
-        reply(event, payload, env, Path.home() if home is None else home, now, PREFIX_FILE, emit=emit)
+        reply(event, payload, env, Path.home() if home is None else home, now, PREFIX_FILE, emit=emit,
+              started=started)
     except BaseException:  # noqa: BLE001 -- any failure: print nothing more, exit 0 (a failing hook blocks the tool)
         pass
     return 0

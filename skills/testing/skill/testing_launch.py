@@ -141,6 +141,20 @@ def junit_ran_nothing(path: Path) -> bool:
         return False
 
 
+CANNOT_RUN_LINE = re.compile(r'^SINTER-TESTS CANNOT RUN: (.+?)\s*$', re.MULTILINE)
+
+
+def cannot_run_reason(log: Path | None) -> str | None:
+    """The reason a test wrote as `SINTER-TESTS CANNOT RUN: <why>` into its output: the machine cannot run it (a
+    VS Code update pending), so a failing exit is unverified, not broken. None when the log has no such line."""
+    try:
+        text = log.read_text(encoding='utf-8', errors='replace')[-20000:] if log else ''
+    except OSError:
+        return None
+    found = CANNOT_RUN_LINE.findall(text)
+    return found[-1] if found else None
+
+
 def junit_all_skipped(path: Path) -> bool:
     """A readable JUnit report whose every testcase (one at least) was skipped: an optional tool was missing."""
     try:
@@ -190,6 +204,8 @@ class Running:
             word, reason = 'FAIL', 'timeout'
         else:
             word, reason = ('PASS' if code == 0 else 'PAUSED' if code == PAUSED_EXIT else 'FAIL'), None
+            if word == 'FAIL' and (said := cannot_run_reason(self._log_path)):
+                word, reason = 'CANNOT RUN', said
             if word == 'PASS' and junit_path is not None and junit_ran_nothing(junit_path):
                 word, reason = 'FAIL', 'no tests'  # exit 0 with nothing run proves nothing, and is never reused
             elif word == 'PASS' and junit_path is not None and junit_all_skipped(junit_path):

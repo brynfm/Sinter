@@ -32,6 +32,7 @@ from sessions_mode import SHARE_SPENT
 from sessions_here import _caller_grant
 from sessions_park import Park, park_of
 from sessions_when import when_text
+import sessions_halt  # beside this script: the user's stop, pause or wrap-up (j765)
 
 # j438 (the user, 2026-10-21): every session at least thinks about the skills it has, for repeatable work. Told at each
 # new start; the session alone decides which fit, none included (never the coordinator). A resumed task was told once.
@@ -65,9 +66,14 @@ def run_go(root: Path, env: Mapping[str, str], now: datetime, task: str | None =
     A start that goes is written into the session's own file; go run again for a task already started today spends
     nothing, whatever the status line says now (j150: a reload, a reworded line). A grant used up with the current job
     started today and open names it (j168). A start that goes keeps the session's jobs (spec stage 2, R23): a named job
-    becomes current; a task with no current job resumes a set-aside job of that title, else starts one at intake."""
+    becomes current; a task with no current job resumes a set-aside job of that title, else starts one at intake.
+    Before all of them: the user's halt (j765) stops every caller."""
     caller = _session_caller(root, env, unreadable="Could not read Claude Code's session records, so go cannot say "
                                                    'whether this task may start: tell the user in one line, and stop.')
+    halt = sessions_halt.current(caller.root)  # j765: the user's halt stops every caller first; nothing is written
+    if halt is not None:
+        print(sessions_halt.stop_line(halt))
+        return STOP
     mine, previous = _mine(caller, load_session_files(caller.root))
     sender, number = '', None
     if entry is not None:

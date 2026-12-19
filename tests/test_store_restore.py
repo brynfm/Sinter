@@ -134,8 +134,9 @@ def test_a_writer_holding_the_lock_is_waited_for_a_bounded_time_and_the_store_le
     finally:
         writer.execute('ROLLBACK')
         writer.close()
-    assert code == 1 and out.splitlines()[-4:] == [*store_restore.RETRY, 'Not every store was restored; each is named '
+    assert code == 1 and out.splitlines()[-3:] == [store_restore.RETRY, 'Not every store was restored; each is named '
                                                   'above.', 'Check: FAIL'], out
+    assert store_restore.STOP_FIRST not in out  # RR27-F1: the plan printed it
     assert any('left as it is: a writer held it' in line for line in out.splitlines()), out
     assert read(path) == (24, ['kept', 'since']) and not asides(path)
 
@@ -302,6 +303,36 @@ def test_a_restore_refused_before_its_copy_keeps_no_aside(tmp_path, monkeypatch)
     code, out = world.run('restore-stores', '--apply', now=LATEST)
     assert code == 1 and 'left as it is: a write came after its aside copy' in out, out
     assert read(path)[0] == 24 and not asides(path)
+
+
+class _PragmaFails:
+    """A store connection whose journal-mode switch raises an error no step expects."""
+    def __init__(self, conn):
+        self._conn = conn
+
+    def execute(self, sql, *args):
+        if sql == 'PRAGMA journal_mode = DELETE':
+            raise sqlite3.OperationalError('disk I/O error')
+        return self._conn.execute(sql, *args)
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+
+def test_an_unexpected_error_before_the_copy_reads_the_store_and_keeps_its_aside(tmp_path, monkeypatch):
+    """RR27-F2: only an explicit refusal drops the aside; any other error reads the store after (D2.5)."""
+    path = upgraded(World(tmp_path), store(tmp_path), logged=False)
+    found = store_scan.Store(path, 24, path.parent / 'backup' / 'pre-v24-2026-12-17.db', 22)
+    real = store_scan.read_only
+
+    def opened(target, *args, **kwargs):
+        conn = real(target, *args, **kwargs)
+        return _PragmaFails(conn) if target == path and kwargs.get('check_same_thread') is False else conn
+    monkeypatch.setattr(store_scan, 'read_only', opened)
+    outcome, lines = store_restore.restore_one(found, LATEST)
+    [aside] = asides(path)
+    assert outcome == store_restore.UNTOUCHED and 'disk I/O error' in lines[0] and aside.as_posix() in lines[0], lines
+    assert read(path) == (24, ['kept', 'since']) and read(aside) == (24, ['kept', 'since'])
 
 
 def test_a_store_gone_since_the_survey_is_not_made_again(tmp_path):

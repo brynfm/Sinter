@@ -41,7 +41,7 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py batch <plan.md>                       prove a plan's `Batch:` mark (tasks run at once), print the steps (j207)
     sessions.py land --open <plan.md> <n> | land --agents <plan.md> <n> <task id>=<agent id> ...  a batch's lanes (j208)
     sessions.py land <plan.md> <task id> [--tests on|off]  one lane on main: rebase, tests only when --tests on, merge
-    sessions.py push-main [--protected-ok d<N>] [--unproven-tests d<N>] [--dry-run]  the coordinator: main to origin, on passed job runs or a full pass (j554)
+    sessions.py push-main [--protected-ok d<N>] [--unproven-tests d<N>] [--no-good | --good-only] [--good-now d<N> [--check-good <sha>]] [--dry-run]  the coordinator: main to origin, on passed job runs or a full pass (j554), then good once soaked (j741)
     sessions.py push-rights [--role R on|off | --grant <session|role:R> <sha> | --revoke g<N>]  who may push besides the coordinator (j719)
     sessions.py merge --suggest                       merge candidates for the coordinator: busy pairs, idle sessions
     sessions.py land (--accept | --snapshot | --close [--given-up <task id>]...) <plan.md> <n> | land --status
@@ -58,6 +58,7 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py triage [--hints]                      your own list to triage: tagged and flagged first (j478 T)
     sessions.py triage close j<N>,j<M> --why LINE [--done]  close exactly those own jobs; triage done stamps it
     sessions.py park [SESSION] [--reason LINE [--until WHEN] | --off]  park a session (never ready, nudged, granted)
+    sessions.py halt [stop|pause|wrap-up|resume --words "USER'S WORDS" [--relayed]]  the user's halt: automatic sends hold
     sessions.py grants                                the standing grants, the parks and the recent take-backs
     sessions.py advance [--json]                      the coordinator: finished grants back, the plan's next out
     sessions.py go --task LINE | --entry j<id>        before other work: exit 0 to go, 3 to stop
@@ -67,7 +68,7 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py account [list]                        the Claude accounts the board tracks
     sessions.py account track|set|moved|not-now|never|reset|retire WHICH [--plan P] [--size N] [--name TEXT] [--into WHICH]
     sessions.py check                                 does it work on this machine?
-    sessions.py role show|join|claim|release|leave|check|hook|adopt-names [ROLE|POWER]   project roles (j508)
+    sessions.py role show|join|claim|release|fence|leave|check|hook|adopt-names [ROLE|POWER]   project roles (j508)
     sessions.py msg join --label L|admit CODE|revoke MEMBER|leave|trust [on|off]|members [--json]   chat members: Codex by code or trust (S2)
     sessions.py msg send --to WHO --text T|--text-file F|inbox [--peek] [--after mN]|read mN|sent [--all]   messages (S2)
     sessions.py worktrees [--clean] [NAME ...] [--brief] [--into BRANCH]   agent worktrees; --clean removes merged,
@@ -77,7 +78,8 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py rename-names --from-prefix P --to-prefix Q [--apply] [--json] [--projects-folder DIR | --project DIR]   session names, see -h
     sessions.py raise --title "<line>" --text-file F  Sinter work noticed here: a report in <sinter>/issues/
     sessions.py raised [--post FILE] [--refresh]      what was raised; --post makes a file a GitHub issue (the user runs it)
-    sessions.py busy [--json]                         free for costly work? exit 75 while a heavy program runs or load
+    sessions.py busy [--json] [--own]                 free for costly work? exit 75 while a heavy program runs or load;
+                                                      plain and --own: also while this session's own processes are over
     sessions.py fable [--unattended] [--json] [--refresh]   Fable or opus now (SINTER_FABLE_SHARE); --hook: PreModelSwitch
     sessions.py permission --hook                     PermissionRequest hook: autonomous project, a prompt is refused (j123)
     sessions.py key [<session> on|off]                the key sessions and why; on|off flags one (j108)
@@ -96,6 +98,7 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_transcript         a conversation's transcript: find it, its title, its last request; warmth
     sessions_process_arguments  a process's command line as started; a `claude -p` run
     sessions_command_words      a session as a printed command's word: bare name, else its id key (leaf module)
+    sessions_ask_items          asks and stuck lines: grouping, whose answer they wait on (split from sessions_files)
     sessions_files              project root, each session's own file, the database scope a command writes in
     sessions_store              the database, sessions.db
     sessions_upgrade_log        a store upgrade: refused under code changed on disk, else logged for rollback (j727)
@@ -108,12 +111,14 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_pi_roles_migrate   schema 24: `pi:<role>` seats as project roles; a Pi chat's member row (j614 S2b)
     sessions_msg_members        msg join, admit, revoke, leave, members; speaker: who a msg caller is (S2 D2)
     sessions_msg_trust          msg trust: the user's one yes per project; who it lets in (S2, j686)
-    sessions_msg_task           a coordinator's task to a Codex chat: who may send it, its header and limits (S2, j686)
+    sessions_msg_task           a coordinator's task to a Codex chat: who may send it, its header and limits, open ones (S2, j686)
+    sessions_codex_places       a Codex chat's open task holds a place: rows, text, codexPlaces[], release (j774)
     sessions_msg_ring           the doorbell: a stored message starts its Codex chat's turn (S2, j686)
+    sessions_msg_ring_due       pending rings: settle, the hour freeing, the detached msg ring child (j772)
     sessions_codex_chats        Codex's own chat files, read only: thread id, folder, who started it (S2, j686)
     sessions_msg                msg: the parser and the sub-verb dispatch (S2)
     sessions_role               role: show, join, leave, check, hook; role_check, power_refusal, fence (j508)
-    sessions_role_seat          role claim and owner takeover: seat moves, holder_gone (j508)
+    sessions_role_seat          role claim, owner takeover, release, owner fence switch: seat moves, holder_gone (j508)
     sessions_pi_seat            a Pi chat and a role's seat: join's refusals, owner moves to or from Pi (j614 S2b)
     sessions_pi_pick            pi session roles: what /sinter-join with no role offers, the role to retake (j614 S2b)
     sessions_harness_verb       harnesses: the harness table (harnesses.json) printed, read-only (j530)
@@ -148,6 +153,7 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_background         background --hook: a session idle on its own background run is working (j291)
     sessions_resolve            name -> session: the resolver, a merged session's retired names (j219)
     sessions_park               parks: the data a parked session is read from (j55)
+    sessions_halt               halt: the user's stop, pause or wrap-up; every automatic send holds till resume (j765)
     sessions_workload           each session's work and ready counts; open me (j161)
     sessions_placement          offline preview of job requirements against a local session binding and host capabilities
     sessions_reopen             reopen files read: an ask's held place, failed reopens, why one did not start (j427)
@@ -202,6 +208,7 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_decisions          the owner's decisions go, grant and queue print: knowledge.py's lookup (j194)
     sessions_advance            plan, advance
     sessions_spaces             space, survey
+    sessions_hosting            hosting signs, hosting.json cache, the brief's platform lines (j780)
     sessions_merge_files        merge's file planner: Spaces with former names, routing lines, mentions, prompts (j219)
     sessions_style              check: the work-style lines, split-board warnings (j226)
     sessions_check              check: run_check and its lines (records, agreement, retention, spaces, sandbox, lost transcripts)
@@ -210,10 +217,12 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_gh_closed          ask --check-closed; the board's clearing of asks for closed GitHub issues (j189)
     sessions_busy               busy
     sessions_busy_top           which programs use the CPU or memory: process table snapshots
+    sessions_own_load           busy's own-tree check: threads the calling session's child processes use (j497)
     sessions_updates            updates: Anthropic's changelog and model table against what Sinter relies on (j18)
     sessions_strays             strays: tool calls running long, anything holding many handles (CIDE #23)
     sessions_worktrees          worktrees: agent worktrees, cleaned once merged (CIDE #22)
     sessions_worktrees_pi       worktrees: left Pi role trees, cleaned once clean and landed (T4b-M8)
+    sessions_worktrees_landed   worktrees, land --branch: j<N> trees removed once landed, branch kept (j548)
     sessions_catch_up           catch-up: a job's evidence and lean; --drop: owner check, leftovers, the drop (j703)
     sessions_catch_up_git       catch-up: own commits, paths, later commits, branches, merge-tree, job's trees (j703)
     sessions_rename             rename-project: Sinter's stores follow a project folder rename (j187)
@@ -223,6 +232,7 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_tokens_jobs        tokens --jobs: tokens per finished job, its kind, look: flags (j71)
     sessions_tokens_cache       tokens: the summary cached until the store or its reader changes (j540)
     sessions_speed              speed: delivery time per finished job, where it went, weekly trend (j616)
+    sessions_machine            machine: chats working across projects vs the machine total (j497)
     sessions_calls              call log: one line per command-line run; calls: the day's table
     sessions_usage_probe        usage --fable: the Fable weekly window, asked of a headless claude (j74)
     sessions_key                key: the key sessions of an autonomous project, their flag (j108)
@@ -282,6 +292,7 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_land_branch        land --branch: a Pi session's commit landed on main from a temp tree, per-role record (j353)
     sessions_land_worktree      land --branch for a worktree branch: names, no merge commits, the recorded OK (j562)
     sessions_push_main          push-main: main to origin, fast-forward, protected paths on the push-ok OK (j554)
+    sessions_push_good          push-main's good step: origin/good to the canary's soaked proof, lease, holder only (j741)
     sessions_push_rights        push-rights: push roles and one-sha push grants the role fence reads; writer gate (j719)
     sessions_pi_tree            a Pi session branch beyond the target: tree holds landed commits, branch tip, rebase line
     sessions_pi_board           Pi runs on the board and in agent counts: the pi line, the board key, live runs per dispatcher (j240)
@@ -351,6 +362,7 @@ import sessions_export
 import sessions_pi_identity
 import sessions_push_main
 import sessions_push_rights
+import sessions_halt
 import sessions_pi
 import sessions_gpu
 import sessions_privacy
@@ -361,13 +373,15 @@ from sessions_role import run_role
 from sessions_msg import run_msg
 from sessions_harness_verb import run_harnesses
 from sessions_harness import run_resume
-from sessions_busy import run_busy
+from sessions_busy import run_busy, run_own
+import sessions_own_load
 from sessions_closed import run_closed
 from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
 from sessions_strays import run_strays
 from sessions_updates import run_updates
 from sessions_tokens import run_tokens
 from sessions_speed import run_speed
+import sessions_machine
 from sessions_worktrees import run_worktrees
 from sessions_catch_up import run_catch_up
 from sessions_rename import run_rename_project
@@ -565,6 +579,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_advance(root, env, now, as_json=args.json)
     if args.command == 'grant':
         return run_grant(root, env, now, args.session, args.count, args.tasks)
+    if args.command == 'halt':
+        return sessions_halt.run_halt(root, env, now, args.action, args.words, args.relayed, as_json=args.json)
     if args.command == 'park':
         return run_park(root, env, now, args.session, args.reason, args.until, args.off)
     if args.command == 'restore':
@@ -646,7 +662,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'land':
         return run_land(Path.cwd(), args, env, now)
     if args.command == 'push-main':
-        return sessions_push_main.run_push_main(Path.cwd(), env, args.protected_ok, args.dry_run, args.unproven_tests)
+        return sessions_push_main.run_push_main(Path.cwd(), env, args.protected_ok, args.dry_run, args.unproven_tests,
+                                                now, args.no_good, args.good_only, args.good_now, args.check_good)
     if args.command == 'push-rights':
         return sessions_push_rights.run_push_rights(Path.cwd(), env, now, args.role, args.grant, args.revoke,
                                                     args.protected_ok, args.unproven_tests)
@@ -678,7 +695,10 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'backup':
         return run_backup(root, env, now)
     if args.command == 'busy':
-        return run_busy(env, args.json, args.ignore_disk)
+        own = functools.partial(sessions_own_load.caller_load, root, env)
+        if args.own:
+            return run_own(env, args.json, own)
+        return run_busy(env, args.json, args.ignore_disk, own=None if args.json else own)  # --json: machine only
     if args.command == 'routes':
         return run_routes(env, Path.home(), now, args.fresh, args.json)
     if args.command == 'closed':
@@ -711,6 +731,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return code
     if args.command == 'speed':
         return run_speed(root, env, now, args)
+    if args.command == 'machine':
+        return sessions_machine.run_machine(env, now, args.places)
     if args.command == 'calls':
         return sessions_calls.run_calls(env, now, args.day, args.by)
     if args.command == 'export':

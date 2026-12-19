@@ -101,7 +101,7 @@ def test_env_mark_any_case_on_windows():
 
 
 def test_busy_allowed_for_worker(tmp_path, monkeypatch, capsys):
-    def busy(env, as_json=False, ignore_disk=False):
+    def busy(env, as_json=False, ignore_disk=False, own=None):
         print('Free: test')
         return 0
     patch_all(monkeypatch, 'run_busy', busy)

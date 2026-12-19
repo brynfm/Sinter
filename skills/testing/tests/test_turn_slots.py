@@ -433,7 +433,7 @@ def test_a_dash_n_8_target_needs_two_slots_and_a_dash_n_4_one(project, two_slots
     project.set_map(data)
     needs = []
 
-    def take_for(turn, root, expected, note, key='', need=ALL):
+    def take_for(turn, root, expected, note, key='', need=ALL, urgent=False):
         needs.append(need)
         return 'a holder'  # nothing launches
 
@@ -581,7 +581,7 @@ def test_a_busy_pause_before_the_first_heavy_unit_keeps_the_place(project, tmp_p
     joined = []
     real_join = Queue.join
 
-    def join(self, key, expected_s, need=None):
+    def join(self, key, expected_s, need=None, urgent=False):
         ticket = real_join(self, key, expected_s, need)
         joined.append((key, ticket.path.name))
         return ticket

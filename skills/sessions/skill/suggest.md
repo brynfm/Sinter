@@ -38,9 +38,9 @@ does not confirm a pair. If unclear, pause guide edits. Changes to either guide 
    by commits), sized by the content: an area with steady work of its own (about 10 commits or more in 90 days, an open plan, or a distinct
    system) gets one once it has its own outcome; quiet neighbours share one. Give each a reason; the user may decline any (`sessions.py
    decline <role>`). The coordinator comes first in every project and is never trimmed for size or cost.
-   Only the user can decline it. It writes the board. Regular setup gives a new repo the core set from the start plus the stack's roles with work now (the first build's areas count as work now), plus a building
-   role per feature area in the design document's
-   first build (`docs/design/design.md`: Features by area, Scope; a new repo has no commits to size them by); the
+   Only the user can decline it. It writes the board. Regular setup gives a new repo the core set from the start plus the stack's roles with work now, plus building
+   roles as in the standard set: the first build's areas (`docs/design/design.md`: Features by area, Scope) are
+   outcomes in order, one building session, a second only when a second outcome can run at the same time; the
    project manager's starter prompt names `docs/design/design.md` under Read first (and the companion
    `docs/design/companion.md`, when the document is theirs). Workspace style only: a project with little
    work has one building role in its space.
@@ -78,11 +78,11 @@ does not confirm a pair. If unclear, pause guide edits. Changes to either guide 
    Scanner runs (security-test skill): only when the owner asks, never by default, under that skill's gates; each
    run one line in `docs/security/scan-runs.md`. When due, write the audit plan and audit the riskiest real unit.
    **Platform, once a project is hosted, outside the sizing rule:** a `platform` session opens with the project's
-   first server, domain or CI job; one per hosting estate (projects sharing servers and accounts share one). It owns
-   the hosting repo or folders, the cloud, DNS and registrar accounts, and their runbooks. It fixes nothing in other
-   sessions' files: findings go to their owners. It closes when idle with nothing queued and reopens on its next job.
-   Starter prompt: list the estate (servers, domains, accounts, CI), then run the stacks piece `hosting-checklist`
-   over it, `do now` items first, riskiest gap first.
+   first server, domain or deploy job; one per hosting estate (projects sharing servers and accounts share one). It
+   owns the hosting repo or folders, the cloud, DNS and registrar accounts, and their runbooks. It fixes nothing in
+   other sessions' files: findings go to their owners. It closes when idle with nothing queued and reopens on its
+   next job. Starter prompt: do the First job in `${CLAUDE_SKILL_DIR}/platform.md` (trigger, seams, hand-off and
+   re-run are there too).
    **Architect, on a cross-cutting decision, outside the sizing rule:** an `architect` session opens when a stack is
    chosen or replaced, or an architecture change touches two or more sessions' parts. It leads that project
    (projects.md): `/project-analysis`, the user decides, `/project-design`, build pieces handed to their owners by

@@ -13,7 +13,9 @@ from pathlib import Path
 
 from sinterlib import config, plan, proven, update
 
-DEFAULT_MAX_AGE_HOURS = 6.0
+# Once a day (owner: check rarely). The extension's CHECK_MAX_AGE_HOURS (sinterUpdate.ts) equals it, pinned by
+# mods/sinter-extension/test/extension.test.js; under 24 so its daily tick never finds the last cache still fresh.
+DAILY_MAX_AGE_HOURS = 23
 STALE_LOCK_SECONDS = 600  # a lock this old was left by a check that died: taken over
 STALE_APPLY_SECONDS = 1800  # update --apply's lock: an apply and its install end well inside this
 
@@ -112,7 +114,7 @@ def _finding(clone: Path, env, now: datetime) -> dict:
             'incoming': situation.incoming_count}
 
 
-def check(clone: Path, env, now: datetime, max_age_hours: float = DEFAULT_MAX_AGE_HOURS) -> int:
+def check(clone: Path, env, now: datetime, max_age_hours: float = DAILY_MAX_AGE_HOURS) -> int:
     """Fresh cache -> 0 at once; not a clone's own top folder -> 0, no git network call, no cache (git would walk up
     into an enclosing repository); else, under the lock, classify and write the cache. 0 always."""
     now = now.astimezone(timezone.utc)  # a naive now is local time

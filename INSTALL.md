@@ -109,10 +109,10 @@ there says where they go. An install on the remote host alone installs no fonts.
 - After `Check: FAIL`, fix what it names and run `install`, then `--apply`, again. To undo the install, run
   `sinter.py rollback` and then add `--apply`. Rollback refuses an item you edited since, and names it.
 - On a machine other than the canary, `--apply` refuses a commit the canary has not installed cleanly, and the plan
-  says so (UPDATING.md, "Updates are proven on one machine first"). Once the canary has installed it and its `good`
-  branch is on the repository you cloned, `git fetch origin good` lets it through. `--unproven` installs it anyway;
-  use it only when you mean to. A clone of the public repository has no `good` branch, so this check does not apply
-  to it.
+  says so (UPDATING.md, "Updates are proven on one machine first"). Once the canary has installed it and the soak has
+  passed, `good` on the repository you cloned holds it, and `git fetch origin good` lets it through. `--unproven`
+  installs it anyway; use it only when you mean to. A clone of the public repository has no `good` branch, so this
+  check does not apply to it.
 - If the plan names a list Sinter has renamed, or a projects folder that would move, see "A machine with an older
   install".
 
@@ -188,7 +188,7 @@ A files-only list (`cloud`) writes `CLAUDE.md`, skills, agents and `sinter/insta
 | `outputStyle` | `"Concise"` | all but `cloud` | shorter answers, so fewer output tokens |
 | `permissions.additionalDirectories` | `["{claude}"]` | `linux-sandbox`, `linux` | sessions may edit the Claude config folder, where handoff notes and Sinter's state live |
 | `permissions.deny` | `["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)", "Read({pi_state_rule}/private/**)", "Read(~/.pi/agent/sessions/**)", "Read({handoff_rule}/**)", "Edit({high_water_rule}/**)"]` | `linux-sandbox`, `linux`, `macos` | protect login files, prompt history, Pi sessions, private runs, handoffs and high-water records. Windows also denies high-water reads and edits to privacy metadata and the guard's path list |
-| `permissions.deny` | `["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)", "Read({pi_state_rule}/private/**)", "Read(~/.pi/agent/sessions/**)", "Read({handoff_rule}/**)", "Edit({high_water_rule}/**)", "Read({high_water_rule}/**)", "Edit({claude_rule}/sinter/guard-paths.json)", "Edit(//**/.claude/privacy.json)", "Edit(//**/.sinter-project)", "Edit(**/.claude/privacy.json)", "Edit(**/.sinter-project)"]` | `windows` | protect login files, prompt history, Pi sessions, private runs, handoffs and high-water records. Windows also denies high-water reads and edits to privacy metadata and the guard's path list |
+| `permissions.deny` | `["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)", "Read({pi_state_rule}/private/**)", "Read(~/.pi/agent/sessions/**)", "Read({handoff_rule}/**)", "Edit({high_water_rule}/**)", "Read({high_water_rule}/**)", "Edit({claude_rule}/sinter/guard-paths.json)", "Edit(//**/.claude/privacy.json)", "Edit(//**/.sinter-project)", "Edit(**/.claude/privacy.json)", "Edit(**/.sinter-project)", "Edit({claude_rule}/sinter/pi-proposals/**)"]` | `windows` | protect login files, prompt history, Pi sessions, private runs, handoffs and high-water records. Windows also denies high-water reads and edits to privacy metadata and the guard's path list |
 
 ### Hooks
 
@@ -266,6 +266,7 @@ or `--machine-file` and that file. The file lies over that list: each key it nam
   into the kind list.
 - `"canary": true` marks the canary (UPDATING.md, "Updates are proven on one machine first"). Leave it out on every
   other machine.
+- `"defender_offer": false` hides the install plan's Windows Defender / Dev Drive offer once you have read it.
 
 An example, placeholders in angle brackets:
 
@@ -567,8 +568,8 @@ git clone <url> ~/sinter && git -C ~/sinter checkout <commit> && SINTER_URL=<url
 this repository's main history, never from a pull request. The pin is your own choice, so the workspace installs it
 even when the canary machine has not installed that commit yet.
 
-`SINTER_FOLLOW=main` instead takes, on every start, the newest commit the canary machine installed cleanly (the `good`
-branch), or the newest main when the repository has no `good` branch. Whatever reaches that branch then runs in every
+`SINTER_FOLLOW=main` instead takes, on every start, the newest commit the canary machine installed cleanly and shared
+after its soak (the `good` branch), or the newest main when the repository has no `good` branch. Whatever reaches that branch then runs in every
 workspace at its next start, with that workspace's access. Following main needs an https or ssh `SINTER_URL`.
 
 Two more settings: `SINTER_DIR`, an absolute path (default `~/sinter`), and `SINTER_MACHINE` (default `linux`).

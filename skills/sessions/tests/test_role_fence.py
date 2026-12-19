@@ -660,3 +660,67 @@ def test_prepush_store_newer_than_this_code_refuses_bound_or_not(pushed, monkeyp
     assert push_as(pushed, {}, SHELL_WALK, Console) is None  # owner at the console
     monkeypatch.setattr(role_fence, 'STORE_SOURCE', 'no_such_store.py')
     assert push_as(pushed, {}, CODEX_WALK) == role_fence.SCHEMA_UNKNOWN.format(source='no_such_store.py')
+
+
+# -- the owner's fence switch and git under VS Code (j728 W2, D2) ---------------------------------------------------------
+
+EDITOR_WALK = [identity.Proc(40, 30, 'python.exe', 8, ''), identity.Proc(30, 20, 'sh.exe', 7, ''),
+               identity.Proc(20, 11, 'git.exe', 6, ''), identity.Proc(11, 1, 'Code.exe', 4, '')]  # Source Control
+TERMINAL_GIT = [identity.Proc(40, 20, 'python.exe', 8, ''), identity.Proc(20, 12, 'git.exe', 6, ''),
+                identity.Proc(12, 11, 'pwsh.exe', 5, ''), identity.Proc(11, 1, 'Code.exe', 4, '')]  # its terminal
+
+
+def fence_value(folder, value=None, raw=None):
+    """role_fence_off set as JSON (`value`) or as raw text (`raw`: bad JSON)."""
+    with _writing(folder) as conn:
+        store.set_setting(conn, role_fence.ROLE_FENCE_OFF_KEY, value)
+        if raw is not None:
+            conn.execute('UPDATE settings SET value = ? WHERE key = ?', (raw, role_fence.ROLE_FENCE_OFF_KEY))
+
+
+def test_fence_off_allows_every_push_with_its_basis_and_a_bad_value_keeps_it_on(pushed):
+    """j728 W2: the owner's switch reads a claimed seat as unbound: the gate allows any caller without asking the code,
+    role_check names the basis. Bad JSON or a value of the wrong shape = fence on, refused as before."""
+    seat(pushed, member_rows=((1, 'claude'), (2, 'claude')))
+    fence_value(pushed, ['coordinator'])
+    assert push_as(pushed, CLAUDE_B, CLAUDE_WALK) is None
+    assert push_as(pushed, {}, CODEX_WALK) is None
+    said: list[str] = []
+    with _writing(pushed) as conn:
+        assert role.role_check('push', commands.OTHER, None, conn, lambda: False, None, said) is None
+    assert said == [role_fence.fence_off_basis('coordinator')]
+    for value, raw in ((None, '{not json'), ('coordinator', None), ({'coordinator': True}, None), ([], None),
+                       (['coordinator', 5], None), (['coordinator', ''], None)):
+        fence_value(pushed, value, raw)
+        assert push_as(pushed, CLAUDE_B, CLAUDE_WALK) == held_by('1'), (value, raw)
+        with _writing(pushed) as conn:
+            assert role_fence.fence_off(conn) == []
+
+
+def test_fence_off_never_lifts_the_store_newer_refusal(pushed):
+    """j728 W2: the store-newer refusal (j727 D5b) stays above the switch: a rollback's store refuses with it on."""
+    seat(pushed)
+    fence_value(pushed, ['coordinator'])
+    known = role_fence.known_schema()
+    with closing(sqlite3.connect(pushed / DATABASE)) as conn:
+        conn.execute(f'PRAGMA user_version = {known + 1}')
+        conn.commit()
+    newer = role_fence.STORE_NEWER.format(found=known + 1, known=known)
+    assert push_as(pushed, CLAUDE_B, CLAUDE_WALK) == newer
+    with closing(sqlite3.connect(pushed / DATABASE)) as conn:
+        assert role_fence.fence_rule('push', commands.OTHER, None, conn, lambda: False) == newer
+
+
+def test_git_under_vs_code_refused_at_once_with_the_powershell_line(pushed):
+    """j728 D2: git run by VS Code itself has no console for the code: refused at once (console factory never called)
+    with the refusal plus the PowerShell line; its integrated terminal's git still asks the code. Store newer: same."""
+    seat(pushed)
+    assert push_as(pushed, {}, EDITOR_WALK) == f"{held_by('1')}\n{role_fence.EDITOR_GIT_LINE}"
+    assert push_as(pushed, {}, TERMINAL_GIT, Console) is None  # the owner types the code
+    assert push_as(pushed, CLAUDE_B, CLAUDE_WALK + EDITOR_WALK[2:]) == held_by('1')  # a harness above: no such line
+    known = role_fence.known_schema()
+    with closing(sqlite3.connect(pushed / DATABASE)) as conn:
+        conn.execute(f'PRAGMA user_version = {known + 1}')
+        conn.commit()
+    newer = role_fence.STORE_NEWER.format(found=known + 1, known=known)
+    assert push_as(pushed, {}, EDITOR_WALK) == f'{newer}\n{role_fence.EDITOR_GIT_LINE}'

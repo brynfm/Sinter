@@ -46,6 +46,7 @@ class Machine:
         self.spawned, self.logs, self.calls, self.events = [], [], [], []
         self.argv_of = {}
         self.up, self.port = False, None  # port None: answers on every port (a foreign server)
+        self.server = None  # (pid, start) of the last spawned server: its port goes silent once it is gone (j681)
         self.alias, self.props_protected, self.models_protected = 'model-a', True, False
         self.loaded = None  # what /v1/models lists while up; None: the alias
         self.ps = None  # /api/ps answer: None -> 404, else the loaded list (Ollama)
@@ -65,6 +66,7 @@ class Machine:
             self.logs.append(log)
             self.argv_of[pid] = list(argv)
             self.running.add((pid, pid * 10))
+            self.server = (pid, pid * 10)
             port = argv[argv.index('--port') + 1] if '--port' in argv[:-1] else argv[-1]  # j359: flags may follow
             self.up, self.port = not self.never_ready, port
         with open(log, 'a', encoding='utf-8') as handle:
@@ -83,6 +85,8 @@ class Machine:
         self.calls.append((url, key))
         if not self.up or (self.port is not None and f':{self.port}/' not in url):
             raise OSError('connection refused')
+        if self.port is not None and self.server is not None and self.server not in self.running:
+            raise OSError('connection refused')  # its server process is gone
         if url.endswith('/api/ps'):
             return (404, b'') if self.ps is None else (200, json.dumps({'models': self.ps}).encode())
         if url.endswith('/v1/models'):
@@ -557,6 +561,7 @@ def test_stop_refuses_pid_with_other_argv(tmp_path, machine):
     start(p, lease(tmp_path))
     assert not engine_take(tmp_path)[0]
     machine.argv_of[FIRST_SERVER_PID] = ['C:/Windows/notepad.exe', 'notes.txt']
+    machine.up = False  # the server went; its port is silent (j681 F2: an answering port keeps the hold)
     with pytest.raises(Refusal, match='not the server') as caught:
         server.stop_server(ENV, p.name, NOW, lambda run: None)
     assert [each.job for each in server.woken_of(caught.value)] == ['j9']
@@ -570,6 +575,7 @@ def test_run_end_on_another_program_returns_the_waiters_it_freed(tmp_path, machi
     start(p, lease(tmp_path))
     assert not engine_take(tmp_path)[0]
     machine.argv_of[FIRST_SERVER_PID] = ['C:/Windows/notepad.exe', 'notes.txt']
+    machine.up = False  # the server went; its port is silent (j681 F2)
     woken = server.drop_lease(ENV, p.name, key_of(tmp_path), NOW, opened)
     assert [each.job for each in woken] == ['j9'] and 'not the server' in capsys.readouterr().err
     assert exits(machine) == [] and not is_up(p)
@@ -589,6 +595,79 @@ def test_leftover_start_naming_another_program_is_cleared_and_the_start_goes_on(
     start(p, lease(tmp_path))
     assert 'not the server' in capsys.readouterr().err and record(p)['pid'] == FIRST_SERVER_PID
     assert exits(machine) == []
+
+
+@pytest.mark.parametrize('dropped', ['start', 'checksum'])
+def test_record_without_start_or_checksum_is_never_killed(tmp_path, machine, dropped):
+    """j681 F1: a record is proof only with its integer start (the live process's) and the provider's checksum; a
+    record lacking either, its argv the provider's start, is never killed while its port answers."""
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    data = record(p)
+    del data[dropped]
+    server.server_json(ENV, p.name).write_text(json.dumps(data), encoding='utf-8')
+    with pytest.raises(Refusal, match='cannot check'):
+        server.stop_server(ENV, p.name, NOW, lambda run: None)
+    assert exits(machine) == [] and is_up(p)
+
+
+def test_kill_tree_without_a_start_kills_nothing(monkeypatch):
+    """j681 F1: the real kill_tree never ends a pid it cannot re-check by its start."""
+    monkeypatch.setattr(server_os, '_windows_kill', lambda *args: pytest.fail('killed without a start'))
+    monkeypatch.setattr(server_os, '_posix_kill', lambda *args: pytest.fail('killed without a start'))
+    server_os.kill_tree(4242, None, 0)
+
+
+@pytest.mark.parametrize('cause', ['server died', 'pid names another program'])
+def test_answering_port_keeps_the_hold_of_a_record_not_proven_ours(tmp_path, machine, capsys, cause):
+    """j681 F2: no process proven ours but the provider's port answers: the record becomes a hold marker, the GPU hold
+    and its waiters stay, one line says why; once the port is silent a later pi command frees them."""
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    assert not engine_take(tmp_path)[0]
+    if cause == 'server died':
+        machine.running.discard((FIRST_SERVER_PID, FIRST_SERVER_PID * 10))
+        machine.serve_foreign()  # another program took the port
+    else:
+        machine.argv_of[FIRST_SERVER_PID] = ['C:/Windows/notepad.exe', 'notes.txt']
+    machine.running.discard((200, 2000))  # its run ended: reconcile settles the record
+    assert server.reconcile_local(ENV, NOW, opened) == [] and 'Hold kept' in capsys.readouterr().err
+    assert exits(machine) == [] and gpu.freed_waiters(ENV) == [] and len(holders()) == 1
+    assert server.server_up(ENV, p.name) and 'pid' not in record(p)
+    with pytest.raises(Refusal, match='Hold kept'):
+        server.stop_server(ENV, p.name, NOW, lambda run: None)
+    machine.up = False
+    assert [each.job for each in server.reconcile_local(ENV, NOW, opened)] == ['j9']
+    assert not is_up(p) and holders() == [] and exits(machine) == []
+
+
+def test_clear_frees_only_its_own_providers_hold(tmp_path, machine):
+    """j681 F3: a record's holder naming another provider's server never frees that server's hold."""
+    first, second = provider(), provider(name='second', port=9932)
+    set_up(first, second)
+    start(second, None, 'hand')
+    held = holders()
+    assert [each['what'] for each in held] == ['server second']
+    path = server.server_json(ENV, first.name)
+    path.write_text(json.dumps({'provider': first.name, 'pid': 299, 'start': 1, 'view': pid_view(),
+                                'checksum': first.checksum, 'startedBy': 'run', 'leases': [],
+                                'holder': {'root': held[0]['root'], 'session': held[0]['session'],
+                                           'job': held[0]['job'], 'what': 'server second'}}), encoding='utf-8')
+    server.reconcile_local(ENV, NOW, opened)  # pid 299 is dead and port 9931 silent: the junk record goes
+    assert not is_up(first) and [each['what'] for each in holders()] == ['server second']
+
+
+def test_start_never_joins_a_live_record_not_proven_ours(tmp_path, machine):
+    """j681 F5: a record naming a live process that is not the server (a forged pid) is never joined, even while the
+    provider's real server answers on its port: the start is refused, no lease lands."""
+    p = set_up(provider())
+    start(p, None, 'hand')
+    data = {**record(p), 'pid': 250, 'start': 2500}
+    server.server_json(ENV, p.name).write_text(json.dumps(data), encoding='utf-8')
+    machine.argv_of[250] = ['C:/Windows/notepad.exe', 'notes.txt']
+    with pytest.raises(Refusal, match='Hold kept'):
+        start(p, lease(tmp_path))
+    assert record(p).get('leases') is None and exits(machine) == []
 
 
 def test_stop_ends_live_runs_first(tmp_path, machine):
@@ -941,8 +1020,26 @@ def test_unverifiable_server_kept_while_it_answers(tmp_path, machine, cause):
         server.stop_server(ENV, p.name, NOW, lambda run: None)
     assert is_up(p) and exits(machine) == [] and gpu.freed_waiters(ENV) == []
     machine.up = False  # its port answers no more: gone for Sinter's purposes
+    if cause == 'provider removed':  # j681 F4: no provider, no port to probe: never cleared from here
+        with pytest.raises(Refusal, match='cannot check'):
+            server.stop_server(ENV, p.name, NOW, lambda run: None)
+        assert is_up(p) and gpu.freed_waiters(ENV) == []
+        return
     woken = server.stop_server(ENV, p.name, NOW, lambda run: None)
     assert not is_up(p) and exits(machine) == [] and [each.job for each in woken] == ['j9']
+
+
+def test_removed_provider_never_probes_the_records_base_url(tmp_path, machine):
+    """j681 F4: probes use only the provider's configured base URL: a record's own baseUrl (a forged silent port)
+    never clears a record whose provider is gone; the stop refuses, the record stays."""
+    p = set_up(provider())
+    start(p, lease(tmp_path))
+    server.server_json(ENV, p.name).write_text(json.dumps({**record(p), 'baseUrl': 'http://127.0.0.1:9999/v1'}),
+                                               encoding='utf-8')
+    save_models(state_dir(ENV), Models({}, {}, {}))
+    with pytest.raises(Refusal, match='cannot check'):
+        server.stop_server(ENV, p.name, NOW, lambda run: None)
+    assert is_up(p) and exits(machine) == [] and not any(':9999/' in url for url, _ in machine.calls)
 
 
 def test_reconcile_of_a_record_from_another_view(tmp_path, machine):
@@ -968,6 +1065,44 @@ def test_a_sandbox_never_clears_a_record_of_another_view(tmp_path, machine, monk
     with pytest.raises(Refusal, match='cannot check'):
         server.stop_server(ENV, p.name, NOW, lambda run: None)
     assert is_up(p) and exits(machine) == [] and len(machine.calls) == calls
+
+
+def hold_marker(machine, tmp_path, p):
+    """A run-started server died and another program took its port: reconcile leaves a hold marker, j9 waiting."""
+    start(p, lease(tmp_path))
+    assert not engine_take(tmp_path)[0]
+    machine.running -= {(FIRST_SERVER_PID, FIRST_SERVER_PID * 10), (200, 2000)}
+    machine.serve_foreign()
+    server.reconcile_local(ENV, NOW, opened)
+    assert record(p).get('portHeld') is True and len(holders()) == 1
+
+
+def test_a_sandbox_never_clears_a_hold_marker(tmp_path, machine, monkeypatch):
+    """j681 P1: a hold marker (no pid) seen from a nested pid view is never probed there: a silent port from a sandbox
+    proves nothing about the host's, so the hold and its waiters stay."""
+    p = set_up(provider())
+    hold_marker(machine, tmp_path, p)
+    machine.up, calls = False, len(machine.calls)
+    seam(monkeypatch, 'pid_view', lambda: 'pid:[4026532999]')
+    assert server.reconcile_local(ENV, NOW, opened) == []
+    assert is_up(p) and len(holders()) == 1 and gpu.freed_waiters(ENV) == [] and len(machine.calls) == calls
+
+
+def test_spawn_without_a_start_time_fails_and_kills_nothing(tmp_path, machine, monkeypatch):
+    """j681 P6: a launcher that read no start time: the start fails and says so, its process (never provable ours)
+    is never killed, the record stays for a later check."""
+    p = set_up(provider())
+    spawn = machine.spawn
+
+    def no_start(argv, log, pidfile):
+        pid, _ = spawn(argv, log, pidfile)
+        pidfile.write_text(json.dumps({'pid': pid, 'start': None, 'view': pid_view()}), encoding='utf-8')
+        return pid, None
+
+    monkeypatch.setattr(server, 'SPAWN', no_start)
+    with pytest.raises(Refusal, match='(?s)did not start: no start time.*cannot check'):
+        start(p, lease(tmp_path))
+    assert exits(machine) == [] and is_up(p)
 
 
 def test_other_server_up_records_the_waiter_its_stop_wakes(tmp_path, machine):

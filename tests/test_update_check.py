@@ -64,7 +64,7 @@ def test_fresh_cache_calls_no_git(repos, monkeypatch):
 
 def test_stale_cache_rewritten_refs_outside_incoming_untouched(repos):
     clone = repos.clone()
-    write_cache(clone, NOW - timedelta(hours=7))
+    write_cache(clone, NOW - timedelta(hours=update_check.DAILY_MAX_AGE_HOURS + 1))
     before = outside_refs(clone)
     head = git(clone, 'rev-parse', 'HEAD')
     tip = repos.commit('second')
@@ -127,7 +127,7 @@ def test_replaced_history_caches_none_incoming(repos):
 def test_unreachable_origin_keeps_old_cache(repos):
     clone = repos.clone()
     git(clone, 'remote', 'set-url', 'origin', str(repos.root / 'gone.git'))
-    old = write_cache(clone, NOW - timedelta(hours=7))
+    old = write_cache(clone, NOW - timedelta(hours=update_check.DAILY_MAX_AGE_HOURS + 1))
     assert update_check.check(clone, environment(), NOW) == 0
     assert read_cache() == old
     assert not lock_file().exists()

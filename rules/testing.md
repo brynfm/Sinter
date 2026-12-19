@@ -11,8 +11,8 @@ release stage may demand more. Runner: `python ~/.claude/skills/testing/testing.
 - Delete tests that do not earn their keep (inside a working seam, wording pins, duplicates, chronic flakes), by
   kinds the owner approves (the project's record); one that caught a real bug stays. A failing test is fixed, deleted
   only under such a kind, or reported; never loosened to pass.
-- Budget: a project's test machine time stays about 1 h a day: measured, a warning, never a per-session cap. The
-  testing role owns it; the owner gets one line a week.
+- Budget: a project's test machine time has a figure per kind of day (map `day_budget`): measured, a warning, never a
+  per-session cap. The testing role owns it; the owner gets one line a week.
 - A job gets ONE targeted run, when it is finished: a hard limit the runner enforces. `testing.py run --since <BASE>
   --job j<id>` (or the branch or the commit subjects name the job), by whoever wrote the code; a builder's run counts.
   After a failure: fix, then `testing.py run --failed`, only what failed; never the targeted set again. The report

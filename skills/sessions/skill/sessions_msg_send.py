@@ -14,8 +14,10 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import sessions_codex_places as codex_places
 import sessions_msg_members as members
 import sessions_msg_ring as msg_ring
+import sessions_msg_ring_due as ring_due
 import sessions_msg_store as msg_store
 import sessions_msg_task as msg_task
 import sessions_msg_unread as msg_unread
@@ -29,7 +31,7 @@ from sessions_agreement import _coordinator_part
 from sessions_coordination import _coordinator_from
 from sessions_directory import find_caller
 from sessions_external import _holds_private, _shown_outside
-from sessions_files import _input_text, _reading, _writing, STDIN_TEXT
+from sessions_files import _input_text, once_saved, _reading, _writing, STDIN_TEXT
 from sessions_outside_rows import harness_of, PI
 from sessions_store import classified, Connection, sanitize
 
@@ -209,6 +211,7 @@ def run_send(root: Path, env: Mapping[str, str], now: datetime, to: str, kind: s
     kind = msg_task.STORED_KIND if is_task else kind
     stamp = _stamp(now)
     chat: msg_store.ChatMember | None = None  # the Codex chat to ring (j686)
+    claimed = msg_ring.Claimed(True)
     pi_row: str | None = None  # the Pi chat to wake (j724)
     was_quiet = False  # a resend found its stored row quiet
     with _writing(project) as conn:  # the checks again where they count: a state may have moved since the read
@@ -242,17 +245,19 @@ def run_send(root: Path, env: Mapping[str, str], now: datetime, to: str, kind: s
                     chat = msg_store.chat_member(conn, ring_to)
                     count = msg_store.count_uncollected(conn, to_member=ring_to) + (
                         msg_store.count_uncollected(conn, to_role=target.to_role) if target.to_role else 0)
-                    held_back = msg_ring.claim(conn, ring_to, found, now)
+                    claimed = msg_ring.claim(conn, ring_to, found, now, ring_due.ticker_present(project, now))
         else:
             stored = False
             was_quiet = msg_unread.quiet_id(conn, who.member_id, found)  # the stored row says what it is
     print((STORED.format(id=found, recipient=target.shown) + (STORED_QUIET if quiet else '')) if stored
           else ALREADY.format(id=found) + (ALREADY_QUIET if was_quiet else ''))
+    if stored and is_task and target.to_member is not None:  # j774 R9: a warning line, never a refusal
+        once_saved(lambda: codex_places.print_full(root, env, now, str(target.to_member)))
     if pi_row is not None:  # j724: a Pi chat's wake file after the commit, as `send --to external:`
         wake_file.wake_later(env, pi_row, now)
     if chat is not None:  # after the write: the message is kept whatever the ring does
-        print(msg_ring.NOT_RUNG.format(why=held_back) if held_back is not None else
-              msg_ring.ring(env, project, chat, found, count, now, is_task))
+        print(msg_ring.ring(env, project, chat, found, count, now, is_task) if claimed.ring_now else claimed.line)
+    ring_due.kick(folder, project, env, now)  # j772 S1 I2: a ring due anywhere goes out with any send
     return 0
 
 
@@ -280,7 +285,7 @@ def run_inbox(root: Path, env: Mapping[str, str], now: datetime, peek: bool, aft
     `after`: every one after m<after>, collected too), oldest first, framed; only the printed ones collected (none
     with `peek`). Capped at INBOX_SHOWN_MAX and INBOX_CHARS_MAX, the rest counted; a last line to re-list the batch."""
     walk = user_view.process_walk()
-    _, project = _store_project(root, env)
+    folder, project = _store_project(root, env)
     start = _number(after) if after is not None else None
     stamp = _stamp(now)
     with _writing(project) as conn:
@@ -299,6 +304,7 @@ def run_inbox(root: Path, env: Mapping[str, str], now: datetime, peek: bool, aft
         if not peek and collected:
             msg_store.collect(conn, collected, stamp, who.member_id)
             msg_store.log(conn, stamp, who.member_id, 'collect', {'ids': collected, 'proof': who.proof})
+    ring_due.kick(folder, project, env, now)
     if not shown:
         print(NO_MESSAGES if start is None else NONE_AFTER.format(id=start))
         return 0
@@ -317,7 +323,7 @@ def run_read(root: Path, env: Mapping[str, str], now: datetime, message_id: str)
     recipient. Anyone else: NO_MESSAGE, as for a missing one."""
     number = _number(message_id)
     walk = user_view.process_walk()
-    _, project = _store_project(root, env)
+    folder, project = _store_project(root, env)
     stamp = _stamp(now)
     with _writing(project) as conn:
         who = members.speaker(env, project, conn, walk, now=now)
@@ -331,6 +337,7 @@ def run_read(root: Path, env: Mapping[str, str], now: datetime, message_id: str)
         if _receives(who, held, message) and message.collected_at is None:
             msg_store.collect(conn, [number], stamp, who.member_id)
             msg_store.log(conn, stamp, who.member_id, 'collect', {'ids': [number], 'proof': who.proof})
+    ring_due.kick(folder, project, env, now)
     print('\n'.join(lines))
     print(closing)
     return 0
@@ -451,7 +458,7 @@ def frame(message: msg_store.Message, reader: members.Speaker, project: Path, se
     if sender.is_task:
         lines = [msg_task.HEADER.format(id=message.id, project=_one_line(project.name)),
                  f'  from {_one_line(sanitize(label)) or "-"} ({_one_line(sanitize(message.from_member))})',
-                 '  ' + msg_task.LIMITS]
+                 '  ' + msg_task.LIMITS, '  ' + msg_task.REPORT.format(id=message.id)]
     about = [f'kind {msg_task.TASK if sender.is_task else _one_line(sanitize(message.kind))}']  # review T4-M5: every stored field re-cleaned
     if message.reply_to is not None:
         about.append(f'reply to m{message.reply_to}')

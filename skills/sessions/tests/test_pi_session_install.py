@@ -25,11 +25,13 @@ COPIES = {'index.ts': SKILL / 'pi' / 'sinter-session' / 'index.ts',
           'woken.ts': SKILL / 'pi' / 'sinter-session' / 'woken.ts',
           'pi_session_hook.py': SKILL / 'pi' / 'pi_session_hook.py',
           'pi_session_snapshot.py': SKILL / 'pi' / 'pi_session_snapshot.py',
+          'pi_budget_start.py': SKILL / 'pi' / 'pi_budget_start.py',
           'outside_hook_core.py': SKILL / 'outside_hook_core.py',
           'outside_hook_paths.py': SKILL / 'outside_hook_paths.py',
           'outside_hook_cost.py': SKILL / 'outside_hook_cost.py',
           'outside_hook_plan.py': SKILL / 'outside_hook_plan.py',
           'outside_hook_process.py': SKILL / 'outside_hook_process.py',
+          'outside_hook_privacy.py': SKILL / 'outside_hook_privacy.py',
           **{f'guard/{name}': SKILL / 'pi' / 'sinter-session' / 'guard' / name for name in install.GUARD}}  # j363 D1
 
 

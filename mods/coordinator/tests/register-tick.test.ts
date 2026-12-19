@@ -3,6 +3,8 @@ import { test, MIN, PROJECT, DATA, SESSIONS_PY, board, OFF, paneJob, HERE, ran, 
   published, AS_COORDINATOR, held, HOLD, GUNS_ADDRESS, wrapped, peer, DONE, GRANT, EMPTY, working, started,
   logOf, projectMode, autonomousQuiet, ROLL, ROLLED, REOPEN, reopenBoard } from './world.ts'
 import type { World } from './world.ts'
+import { SEAT_GONE } from '../hooks/register.ts'
+import { stalled } from './world.ts'
 
 // -- j597: the cycle's sessions.py work in one start (`sessions.py tick --json`) ------------------------------------
 // The fake's tick (tickAnswer) answers each part from that command's handler, so `runs` still lists a board, advance,
@@ -343,4 +345,22 @@ test("j597: a line run under way as the tick ends: the tick's reading dropped, o
   expect(w.startsOf('here')).toBe(heres + 1)
   expect(w.statuses).not.toContain('the tick read this')
   expect(w.statuses.slice(-2)).toEqual(['the waiting run read this', 'the newest run read this'])
+})
+
+test('j765 D5: the seat gone: no grant or Carry on in its place; said once, on the next prompt; held: unchanged', async ($, on) => {
+  const world: World = { board: stalled, advance: [] }
+  const w = engine(on, world)
+  await $.session.start(START)
+  await w.clock.advance(10_000)
+  expect(w.sends.map(s => s.to)).toEqual(['guns-0000']) // seat held: the Carry on goes, as before
+  world.board = () => ({ ...stalled(), caller: { name: 'coordinator', id: 'co-id', isCoordinator: false } })
+  world.advance = [{ ...EMPTY, sends: [GRANT] }]
+  await w.clock.advance(2 * MIN)
+  await w.clock.advance(12 * MIN)
+  expect(w.sends.length).toBe(1)
+  const typed = { text: 'what next?', wait: false, origin: { kind: 'composer' } } as never
+  await $.prompt.submit(typed)
+  expect(w.contexts.at(-1)).toEqual([SEAT_GONE])
+  await $.prompt.submit(typed)
+  expect(w.contexts.at(-1)).toEqual([])
 })

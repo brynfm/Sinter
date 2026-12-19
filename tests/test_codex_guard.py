@@ -22,10 +22,10 @@ def _load(name, path):
     return module
 
 
-# the names the adapter registers: guard_codex takes guard and guard_git from sys.modules
+# the names the adapter registers: guard_codex takes guard and guard_git from sys.modules; guard.py loads the git
+# half as its parts (j784)
 guard = _load('guard', ROOT / 'harness' / 'antigravity' / 'guard.py')
-_load('guard_git_tree', ROOT / 'harness' / 'codex' / 'guard_git_tree.py')
-guard_git = _load('guard_git', ROOT / 'harness' / 'codex' / 'guard_git.py')
+guard_git = sys.modules['guard_git']
 _load('guard_codex_forms', ROOT / 'harness' / 'codex' / 'guard_codex_forms.py')
 guard_codex = _load('guard_codex', ROOT / 'harness' / 'codex' / 'guard_codex.py')
 CODEX = guard_codex.CODEX

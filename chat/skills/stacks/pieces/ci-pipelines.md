@@ -38,7 +38,9 @@ description: CI test jobs that save runs without skipping the gate: the full sui
 - GitHub: a required check whose workflow was skipped by `paths-ignore` reports nothing, stays pending, and blocks
   the pull request.
 - Merged-results pipelines and merge trains need a GitLab tier and runner setup that not every instance has.
-- The project's code globs and the CI path rules are two lists that drift; one owner keeps both.
+- The project's code globs and the CI path rules are two lists that drift; one owner keeps both. Deploy jobs,
+  environments, CI secrets and runners belong to whoever runs the hosting, who applies the required-check
+  setting that owner names.
 
 ## Lessons
 

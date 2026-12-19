@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { parse } from '../hooks/shell.ts'
-import { gitDirs, hookSkippingPushes, isFable, judge } from '../hooks/rules.ts'
+import { gitDirs, hookSkippingPushes, isFable, judge, OWNER_SWITCH_LINE, type JudgeExtra } from '../hooks/rules.ts'
 
 const CWD = 'C:/Dev/Acme'
 const HOME = 'C:/Users/Robin'
@@ -10,18 +10,21 @@ type Where = {
   sessions?: boolean | ((dir: string) => boolean | undefined)
   kinds?: Record<string, 'file' | 'dir'> // what is on disk, by absolute path; anything else is unknown
   linux?: boolean // run from /home/robin/proj, home /home/robin
+  extra?: JudgeExtra // j296: the shared HEAD, the owner's typed commands
 }
 
 const verdict = (text: string, where: Where = {}) => {
   const sessions = where.sessions ?? true
   const at = typeof sessions === 'function' ? sessions : () => sessions
   const place = where.linux ? { cwd: '/home/robin/proj', home: '/home/robin' } : { cwd: CWD, home: HOME }
-  return judge(parse(text, where.shell ?? 'bash', place), at, path => where.kinds?.[path])
+  return judge(parse(text, where.shell ?? 'bash', place), at, path => where.kinds?.[path], where.extra)
 }
-const blocked = (rule: string, texts: string[], where: Where = {}) => {
+// why (j761): the reason right after the refused command, then the agreement line (rules.ts g4Plumbing).
+const blocked = (rule: string, texts: string[], where: Where = {}, why?: string) => {
   for (const text of texts) {
     const got = verdict(text, where)
     if (got === null || !got.includes(`guard ${rule}`)) throw new Error(`expected ${rule} to block: ${text}\ngot: ${got}`)
+    if (why !== undefined && !got.includes(`\` ${why}. ${OWNER_SWITCH_LINE} `)) throw new Error(`expected: ${why}\ngot: ${got}`)
   }
 }
 const allowed = (texts: string[], where: Where = {}) => {
@@ -453,7 +456,7 @@ describe('more git forms that sweep or discard', () => {
 
 describe('the shared-file commit recipe', () => {
   test('both of its calls pass', () => {
-    allowed([
+    const calls = [
       [
         'cd /c/Dev/Acme',
         'p=docs/playtest-queue.md',
@@ -501,7 +504,96 @@ describe('the shared-file commit recipe', () => {
         'done',
         'git log --oneline -1',
       ].join('\n'),
-    ])
+    ]
+    allowed(calls)
+    // j296 D3: with the shared HEAD read, its `read-tree` under a private index and its old-value `update-ref` pass
+    allowed(calls, { extra: { sharedHead: () => 'refs/heads/main' } })
+  })
+})
+
+// j761: the shared tree's HEAD as command.ts reads it (refs.ts SharedHead). WORKTREE: an agent's linked worktree of
+// the same repository (its own tree not shared, the refs still are). Parity: tests/test_codex_guard_git.py, which
+// also compares each reason (the 4th argument of blocked) with Codex's.
+const SHARED: Where = { extra: { sharedHead: () => 'refs/heads/main' } }
+const WORKTREE: Where = { sessions: false, extra: { sharedHead: () => 'refs/heads/main' } }
+const UNREAD: Where = { extra: { sharedHead: () => null } }
+const DETACHED: Where = { extra: { sharedHead: () => 'a'.repeat(40) } }
+const OFF: Where = {} // no shared tree set up for /sessions (a scratch repo): the ref rules off
+const RENAMES = 'renames the shared branch; git points the shared HEAD at the new name, under every session in the shared tree'
+const WRITES_FILES = 'writes the files in the shared tree from another tree (`-u`)'
+const DELETES = 'deletes HEAD or the shared branch'
+const POINTS = 'points the shared HEAD at another branch'
+const DELETES_HEAD = 'deletes HEAD'
+
+describe('G4 shared branch', () => {
+  test('j761: renaming the shared branch or HEAD refused, from the shared tree and from a worktree', () => {
+    blocked('G4', [
+      'git branch -m main renamed', 'git branch -M main renamed', 'git branch --move main renamed',
+      'git branch --mo main renamed', 'git branch -f -m main renamed', 'git branch -fM main renamed',
+      'git branch -m Main renamed', 'git branch -m HEAD renamed', 'git branch -m "$B" renamed',
+      'git branch -m -- main renamed', 'git -C C:/Dev/Acme branch -M main renamed',
+    ], SHARED, RENAMES)
+    blocked('G4', ['git branch -m main renamed', 'git branch -M "$(git branch --show-current)" x'], WORKTREE, RENAMES)
+  })
+
+  test('j761: one word renames the current branch: refused in the shared tree, a worktree renames its own', () => {
+    blocked('G4', ['git branch -m renamed', 'git branch -M renamed', 'git branch --move renamed'], SHARED, RENAMES)
+    allowed(['git branch -m renamed', 'git branch -M renamed'], WORKTREE)
+  })
+
+  test('j761 review F2: the value of --sort and --format (or a unique prefix) is no branch name', () => {
+    blocked('G4', [
+      'git branch -m --sort refname main renamed', 'git branch -m --format x main renamed',
+      'git branch -m --so refname main renamed', 'git branch -m --form x main renamed',
+      'git branch -m --sort refname renamed',
+    ], SHARED, RENAMES)
+    blocked('G4', ['git branch -m --sort refname main renamed'], WORKTREE, RENAMES)
+    allowed(['git branch -m --sort refname other renamed', 'git branch -m --sort=refname other renamed',
+      'git branch -m --format=x other renamed'], SHARED)
+  })
+
+  test('j761: another branch, copies, and the forms git refuses itself stay allowed', () => {
+    allowed([
+      'git branch -m other renamed', 'git branch -M other renamed', 'git branch -f other HEAD~1',
+      'git branch -D other', 'git branch -c main copied', 'git branch -C main copied', 'git branch x',
+      'git branch', 'git branch --list', 'git branch -u origin/main', 'git branch -um', 'git branch -m',
+      'git branch -f main HEAD~1', 'git branch -D main', 'git branch -d main', 'git branch -M other main',
+      'git branch -h',
+    ], SHARED)
+    allowed(['git branch -m main renamed', 'git branch -m renamed'], OFF)
+  })
+
+  test('j761: HEAD unreadable: any branch may be it; detached: only HEAD itself', () => {
+    blocked('G4', ['git branch -m other renamed', 'git branch -m renamed'], UNREAD, RENAMES)
+    allowed(['git branch -c other copied'], UNREAD)
+    blocked('G4', ['git branch -m HEAD renamed'], DETACHED, RENAMES)
+    allowed(['git branch -m main renamed', 'git branch -m renamed'], DETACHED)
+  })
+
+  test('j761: read-tree flags may come clustered', () => {
+    blocked('G4', ['git read-tree -mu a b', 'GIT_INDEX_FILE=x git read-tree -mu a b', 'git read-tree -um a b'], SHARED,
+      WRITES_FILES)
+    allowed(['git read-tree -mn a b', 'git read-tree -nmu a b'], SHARED) // Codex refuses -m under a private index too
+  })
+
+  test('j761 review F1: read-tree options in order: a value word, --no-dry-run and -- end no dry run', () => {
+    blocked('G4', [
+      'git read-tree -n --no-dry-run --reset -u main', 'git read-tree --reset -u --index-o -n main',
+      'git read-tree --reset -u --index-output -n main', 'git read-tree --reset -u --index-output --dry-run main',
+      'git read-tree --reset -u --prefix -n main', 'git read-tree --reset -u --exclude-per-directory -n main',
+      'git read-tree --reset -u main -- -n', 'git read-tree -n --no-dry --reset -u main',
+      'git read-tree --dry-run --bogus --reset -u main',
+    ], SHARED, WRITES_FILES)
+    allowed(['git read-tree --no-dry-run -n --reset -u main', 'git read-tree --reset -u --index-output=x -n main',
+      'git read-tree --dry-ru --reset -u main'], SHARED)
+  })
+
+  test('j761 review F4: a short cluster is read letter by letter, m taking a value', () => {
+    blocked('G4', ['git update-ref -dm x refs/heads/main'], SHARED, DELETES)
+    blocked('G4', ['git update-ref -dm x refs/heads/main'], WORKTREE, DELETES)
+    blocked('G4', ['git symbolic-ref -qm x HEAD refs/heads/other'], SHARED, POINTS)
+    blocked('G4', ['git symbolic-ref -dm x HEAD', 'git symbolic-ref -qdm x HEAD'], SHARED, DELETES_HEAD)
+    allowed(['git symbolic-ref -qm x HEAD', 'git update-ref -qm x refs/heads/main a b'], SHARED)
   })
 })
 

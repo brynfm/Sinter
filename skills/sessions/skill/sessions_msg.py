@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 import sessions_msg_members as members
+import sessions_msg_ring_due as ring_due
 import sessions_msg_send as messages
 import sessions_msg_store as msg_store
 from sessions_base import DATABASE, Refusal
@@ -40,6 +41,7 @@ def add_member_parsers(subparsers: argparse._SubParsersAction) -> None:
     subparsers.add_parser('trust', help="whether the user's Codex chats of this folder join without a code; on or off "
                                         'only on the word the user typed here').add_argument(
         'state', nargs='?', choices=('on', 'off'))
+    subparsers.add_parser('ring', help='ring the Codex chats whose ring is due now (the mod does this by itself)')
     subparsers.add_parser('members', help='who sends and reads messages here').add_argument(
         '--json', action='store_true')
 
@@ -51,6 +53,7 @@ HANDLERS: dict[str, Handler] = {
     'leave': lambda root, args, env, now: members.run_leave(root, env, now),
     'trust': lambda root, args, env, now: members.run_trust(root, env, now, args.state),
     'members': lambda root, args, env, now: members.run_members(root, env, now, args.json),
+    'ring': lambda root, args, env, now: ring_due.run_ring(root, env, now),
     **messages.HANDLERS}
 
 

@@ -12,30 +12,52 @@ a ranked one-line search, never by reading files at random. Notes live in docs/k
     knowledge.py index                              regenerate docs/knowledge/INDEX.md
     knowledge.py check [--days N]                    read-only: one line per problem, exit 1 on any error;
                                                      `stale:`, `warn:` and `budget:` lines warn only
+    knowledge.py budget [--warn-only]                the gate: over items and `fix:` blocks; exit 0 within, 1 over,
+                                                     2 not priced; --warn-only: over items warn, exit 0
+    knowledge.py budget --start-line [--json] [--cwd P] [--deadline-seconds S]
+                                                     the session-start line or nothing, always exit 0 (hooks)
+    knowledge.py fits [FILE...] [--text-file FILE F]... [--new FILE]... [--before REF]
+                                                     price a rule-file change set before saving it (FILE from the
+                                                     project root, F from the cwd): exit 0 fits,
+                                                     1 a file crosses RULE_FILE_TOKENS (do not save), 2 not priced
 
 Run it from the Bash tool, as `python` on Windows and `python3` elsewhere. The project root is the nearest folder at or
 above the cwd holding `.git`; paths print POSIX, relative to it, and are accepted with `/` or `\\`.
 
 Code: one module per job beside this file. knowledge_notes.py reads notes, the glossary and rule files (and owns the
 frontmatter subset); knowledge_search.py ranks, dates and indexes them; knowledge_check.py audits them;
-knowledge_budget.py prices what the rule files load into context; knowledge_setup.py creates the core files and
-refreshes the standard part (templates/knowledge-rule.md); knowledge_decide.py writes decision notes; this file keeps
-the parser and dispatch.
+knowledge_budget.py prices what the rule files load into context, knowledge_budget_fix.py prints budget's gate lines
+and exit, knowledge_budget_cache.py keeps a complete run's items per tree and HEAD (knowledge_budget_place.py),
+knowledge_budget_start.py builds the session-start line, knowledge_budget_fits.py prices a change set for `fits`;
+knowledge_setup.py creates the core files and refreshes the standard part (templates/knowledge-rule.md);
+knowledge_decide.py writes decision notes; this file keeps the parser and dispatch.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
+import json
+import math
 import os
 import sys
-from datetime import date
+import time
+from datetime import date, datetime, timezone
 from pathlib import Path
+
+STARTED = time.monotonic()  # before the sibling imports: a --start-line deadline counts their time
 
 # `python -I` leaves the script's folder off sys.path: the sibling modules import from it either way.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import knowledge_budget
+import knowledge_budget_cache
+import knowledge_budget_fits
+import knowledge_budget_fix
+import knowledge_budget_place
+import knowledge_budget_start
 from knowledge_check import MAX_LINES, check
-from knowledge_decide import DecideFailed, DecideRefusal, DecideRequest, decide
+from knowledge_decide import DecideFailed, DecideRefusal, DecideRequest, decide, writing_session
 from knowledge_notes import (INDEX, UnsafePath, write_inside, NO_FRONTMATTER, UNCLOSED, Note, blocks, load_notes, project_root, read_note,
                              read_text)
 from knowledge_search import (DECISION_LIMIT, FIND_LIMIT, STALE_DAYS, find_decisions, render_index, search,
@@ -47,8 +69,9 @@ os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')
 
 
 def emit(text: str) -> None:
-    """Print `text` and a newline as UTF-8 bytes, whatever the console's code page."""
-    data = (text + '\n').encode('utf-8')
+    """Print `text` and a newline as UTF-8 bytes, whatever the console's code page. A lone surrogate (a non-UTF-8 file
+    name git listed) prints as a backslash escape, never a traceback."""
+    data = (text + '\n').encode('utf-8', 'backslashreplace')
     out = getattr(sys.stdout, 'buffer', None)
     if out is None:
         sys.stdout.write(data.decode('utf-8'))
@@ -178,6 +201,50 @@ def run_check(root: Path, days: int) -> int:
     return 1 if errors else 0
 
 
+def run_budget(root: Path, warn_only: bool) -> int:
+    """`budget`: the gate (spec C1 exit table): 0 within or every over item exempt, 1 failing, 2 not priced. A complete
+    run then writes the tree's cache entry at the HEAD read before pricing (unknown -> no write); output and exit
+    never depend on it (locate and write_entry never raise)."""
+    location = knowledge_budget_place.locate(root)
+    verdict = knowledge_budget_fix.gate_verdict(root)
+    lines, code = knowledge_budget_fix.outcome(verdict, root, warn_only=warn_only)
+    for line in lines:
+        emit(line)
+    knowledge_budget_cache.write_entry(root, verdict, datetime.now(timezone.utc), os.environ, location=location)
+    return code
+
+
+def run_fits(root: Path, args: argparse.Namespace) -> int:
+    """`fits` (spec C1 exit table): 0 every named file fits, 1 one crosses the per-file cap, 2 not priced."""
+    code, lines = knowledge_budget_fits.fits(root, args.files, [(name, text) for name, text in args.text_file],
+                                             args.new, ref=args.before)
+    for line in lines:
+        emit(line)
+    return code
+
+
+def run_start_line(argv: list[str], started: float) -> int:
+    """`budget --start-line` (spec C1 exit table): the line, or `{"line", "key"}` with --json, or nothing; always exit
+    0. Argparse errors (SystemExit) and any failure print nothing. The deadline counts from `started` (this process's
+    first clock reading), so the imports' time is spent from it."""
+    try:
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            args = build_parser().parse_args(argv)
+        if args.command != 'budget' or not args.start_line:
+            return 0
+        deadline = None if args.deadline_seconds is None else args.deadline_seconds - (time.monotonic() - started)
+        cwd = Path(args.cwd) if args.cwd is not None else Path.cwd()
+        line, key = knowledge_budget_start.start_line(cwd, Path.home(), deadline, os.environ,
+                                                      knowledge=os.path.abspath(__file__))
+        if args.json:
+            emit(json.dumps({'line': line, 'key': key}))
+        elif line:
+            emit(line)
+    except (Exception, SystemExit):  # a session start never sees an error from here
+        pass
+    return 0
+
+
 def run_decide(root: Path, args: argparse.Namespace) -> int:
     """`decide`: the new note's path, exit 0; a refusal, or a step failing after the write: one line, exit 1."""
     if args.reopen_when is not None and not args.deferred:
@@ -195,7 +262,8 @@ def run_decide(root: Path, args: argparse.Namespace) -> int:
             return 1
     reopen_when = (args.reopen_when or '') if args.deferred else None  # '' = deferred without a trigger: refused
     request = DecideRequest(args.title, args.tags.split(','), body, args.decision, args.why, args.description,
-                            args.where or [], args.supersedes, args.amends, reopen_when, args.by, args.date)
+                            args.where or [], args.supersedes, args.amends, reopen_when, args.by, args.date,
+                            writing_session(os.environ))
     try:
         path = decide(root, request, date.today())
     except (DecideRefusal, DecideFailed) as error:
@@ -215,6 +283,16 @@ def _whole_number(minimum: int):
             raise argparse.ArgumentTypeError(f'must be at least {minimum}')
         return value
     return parse
+
+
+def _seconds(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f'{text!r} is not a number') from None
+    if not math.isfinite(value):
+        raise argparse.ArgumentTypeError('must be a finite number')
+    return value
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -260,11 +338,62 @@ def build_parser() -> argparse.ArgumentParser:
     check_command = commands.add_parser('check', help='read-only: one line per problem; exit 1 on any error')
     check_command.add_argument('--days', type=_whole_number(0), default=STALE_DAYS, metavar='N',
                                help=f'list a web-sourced note checked over N days ago as stale (default {STALE_DAYS})')
+    budget_command = commands.add_parser('budget', help='the gate: over-budget items and fix blocks; exit 0 within, '
+                                         '1 over, 2 not priced')
+    budget_command.add_argument('--warn-only', action='store_true',
+                                help='over items warn and exit 0 (a project with debt from before the gate); '
+                                'not priced still exits 2')
+    budget_command.add_argument('--start-line', action='store_true',
+                                help='the session-start line (hooks): over items priced live and from the cache, or '
+                                'nothing; always exit 0')
+    budget_command.add_argument('--json', action='store_true', help='with --start-line: {"line": ..., "key": ...}')
+    budget_command.add_argument('--cwd', metavar='P', help='with --start-line: walk up from P for the marked git top '
+                                '(default: the cwd)')
+    budget_command.add_argument('--deadline-seconds', type=_seconds, metavar='S',
+                                help='with --start-line: past S seconds, the line from cached items alone')
+    _fits_arguments(commands.add_parser('fits', help=FITS_HELP))
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+FITS_HELP = ('price a rule-file change set against the per-file cap before saving it; exit 0 fits, 1 over (do not '
+             'save), 2 not priced. FILE: relative to the project root; F: relative to the cwd')
+
+
+def _fits_arguments(command: argparse.ArgumentParser) -> None:
+    command.add_argument('files', nargs='*', metavar='FILE', help='a rule file whose proposed text is on disk')
+    command.add_argument('--text-file', nargs=2, action='append', default=[], metavar=('FILE', 'F'),
+                         help='rule file FILE with its proposed text in F (nothing written)')
+    command.add_argument('--new', action='append', default=[], metavar='FILE',
+                         help='FILE is created by this change: no before, whatever disk or git say')
+    command.add_argument('--before', default='HEAD', metavar='REF', help='the before side: each file at REF '
+                         '(default HEAD)')
+
+
+def _parse_fits(argv: list[str]) -> argparse.Namespace:
+    """`fits` alone, intermixed: FILE names may follow options (`fits a.md --new b.md c.md`); argparse's subparsers
+    cannot parse intermixed."""
+    parser = argparse.ArgumentParser(prog='knowledge.py fits', description=FITS_HELP)
+    _fits_arguments(parser)
+    args = parser.parse_intermixed_args(argv)
+    if not (args.files or args.text_file or args.new):
+        parser.error('name at least one rule file')
+    args.command = 'fits'
+    return args
+
+
+def main(argv: list[str] | None = None, started: float | None = None) -> int:
+    """`started`: the process's first clock reading (the script passes it); default now."""
+    started = time.monotonic() if started is None else started
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ['budget'] and '--start-line' in argv:  # before any parse: its errors print nothing
+        return run_start_line(argv, started)
+    parser = build_parser()
+    args = _parse_fits(argv[1:]) if argv[:1] == ['fits'] else parser.parse_args(argv)
+    if args.command == 'budget':
+        if args.start_line:  # an abbreviated --start-line
+            return run_start_line(argv, started)
+        if args.json or args.cwd is not None or args.deadline_seconds is not None:
+            parser.error('--json, --cwd and --deadline-seconds go with --start-line')
     root = project_root(Path.cwd())
     if args.command == 'setup':
         return run_setup(root, args.refresh, args.dry_run)
@@ -276,8 +405,12 @@ def main(argv: list[str] | None = None) -> int:
         return run_index(root)
     if args.command == 'decide':
         return run_decide(root, args)
+    if args.command == 'budget':
+        return run_budget(root, args.warn_only)
+    if args.command == 'fits':
+        return run_fits(root, args)
     return run_check(root, args.days)
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(main(started=STARTED))

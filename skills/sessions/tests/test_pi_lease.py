@@ -109,6 +109,21 @@ def jobs(p):
 # -- the verb -------------------------------------------------------------------------------------------------------
 
 
+def test_lease_on_a_hold_marker_is_not_up(tmp_path, pi, capsys):
+    """j681 P2: a hold marker (a program Sinter did not start holds the port) is no server to lease: not-up, the
+    marker untouched."""
+    p = two_providers()
+    path = server.server_json(ENV, p.name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({'provider': p.name, 'portHeld': True, 'view': pid_view(), 'baseUrl': p.base_url,
+                                'since': '2026-12-18T00:00:00Z',
+                                'holder': {'root': '', 'session': '', 'job': '', 'what': f'server {p.name}'}}),
+                    encoding='utf-8')
+    same = unchanged(path)
+    assert ask(capsys, p.name) == answer(p.name, 'not-up', lease.NOT_UP_FOR_SESSION.format(provider=p.name))
+    assert same()
+
+
 def test_lease_verb(tmp_path, pi, capsys):
     p = two_providers()
     path = server.server_json(ENV, p.name)

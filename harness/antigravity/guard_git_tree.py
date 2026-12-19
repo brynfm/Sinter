@@ -1,5 +1,6 @@
-"""Codex guard, git half: the checkout reader and path questions (W1, d348). Split from guard_git.py
-(fix round 2, size). Stdlib only, Python 3.10+, no subprocess, no sibling imports; loaded by path before guard_git.
+"""Guard git half (Codex and Antigravity guards): the checkout reader and path questions (W1, d348). Split from
+guard_git.py (fix round 2, size). Stdlib only, Python 3.10+, no subprocess, no sibling imports; loaded by path
+before guard_git.
 
 - git_tree(cwd): the checkout a folder sits in, read from disk as `git rev-parse --show-toplevel --git-common-dir`.
 - inside_project (W1), own_codex_worktree (d348 ruling 2, C10's narrower exception): path questions, links refused.
@@ -190,6 +191,24 @@ def inside_project(path: str, cwd: str, home: str) -> bool:
     if tree is None or target is None or _link_on_way(target):
         return False
     return any(_under(target, root) for root in (tree.root, tree.main_root) if root is not None)
+
+
+AGREEMENT = os.path.join('.claude', 'rules', 'sessions.md')  # what `sessions.py setup` writes (mod command.ts)
+
+
+def in_sessions_tree(folder) -> bool:
+    """The mod's sessionsProject (command.ts) for the AG rules: the checkout folder sits in, taken as its shared tree
+    (a linked worktree's main tree, where the mod's sharedHead looks), holds AGREEMENT at its root or in a folder
+    above. No checkout, no main tree -> False."""
+    tree = git_tree(folder)
+    root = None if tree is None else (tree.main_root if tree.linked else tree.root)
+    return root is not None and any(os.path.lexists(os.path.join(place, AGREEMENT)) for place in (root, *root.parents))
+
+
+def in_linked_worktree(folder) -> bool:
+    """folder is an existing folder of a linked worktree (any agent's: the mod leaves every one alone)."""
+    tree = git_tree(folder) if folder is not None and os.path.isdir(folder) else None
+    return tree is not None and tree.linked
 
 
 PAYLOAD_CWD = object()  # anchor default: the cwd given is also the session's own-tree anchor (direct callers, AG)

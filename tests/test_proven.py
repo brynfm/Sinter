@@ -1,10 +1,12 @@
 """j172 D2-D4: the `canary` key, the proven branch `good` a canary's clean install moves (prove), the gate on other
 machines (gate). Tmp git repos only (init, commit, a bare origin, fetch): never the real repo's refs."""
+import importlib
 import json
+import os
 import re
 import shutil
 import subprocess
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -310,6 +312,27 @@ def stale_good(repo: Path) -> str:
     return old
 
 
+def test_this_clones_own_proof_opens_the_gate_for_its_other_installs(tmp_path):
+    """j778: the canary's Claude Code install moved local good; the same clone's Antigravity install (a machine list
+    without canary) is not held back to origin/good, which moves only at push after the soak. A local good without
+    the proven reflog line (a branch made by hand) opens nothing."""
+    repo, one = new_repo(tmp_path / 'Sinter')
+    push(repo, 'main', 'good')
+    two = commit(repo, 'two') or ref(repo, 'HEAD')
+    assert proven.gate(repo, False)[1] is False
+    git(repo, 'branch', '-q', 'good')  # by hand: no proven reflog line
+    assert proven.gate(repo, False)[1] is False
+    git(repo, 'branch', '-q', '-D', 'good')
+    push(repo, 'main', 'main')
+    assert prove(repo) == [proven.PROVEN.format(short=two[:7])]
+    assert proven.gate(repo, False) == ([], True)
+    three = commit(repo, 'three') or ref(repo, 'HEAD')
+    lines, passed = proven.gate(repo, False)  # newer than the proof: held as before, told to prove it here first
+    assert not passed and lines[-1] == proven.PROVE_HERE_FIRST, lines
+    git(repo, 'branch', '-q', '-f', 'good', three)  # moved forward by hand: its newest reflog line is not a proof
+    assert proven.gate(repo, False)[1] is False
+
+
 def test_a_stale_origin_good_fails_closed_with_its_line(tmp_path):
     repo, _ = new_repo(tmp_path / 'Sinter')
     stale_good(repo)
@@ -411,10 +434,12 @@ def test_an_antigravity_canary_moves_no_good_and_an_antigravity_install_is_gated
     world.sinter_file('skills/s/skill/SKILL.md', 'S')
     world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one'], 'harness': 'antigravity'})
     for name in ('guard.py', 'guard_windows.py', 'guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py',
-                 'guard_reader.py', 'guard_shell.py', 'ag_hook.py', 'hooks.json', 'skills/sinter-inbox/SKILL.md'):
+                 'guard_reader.py', 'guard_shell.py', 'guard_git_tree.py', 'guard_git_refs.py', 'guard_git.py',
+                 'ag_hook.py', 'hooks.json', 'skills/sinter-inbox/SKILL.md'):
         world.sinter_file(f'harness/antigravity/{name}', (ROOT / 'harness' / 'antigravity' / name).read_bytes())
-    core = 'skills/sessions/skill/outside_hook_core.py'  # the board hook's core, shipped beside it (j361)
-    world.sinter_file(core, (ROOT / core).read_bytes())
+    for core in ('skills/sessions/skill/outside_hook_core.py',  # the board hook's core, shipped beside it (j361)
+                 'skills/sessions/skill/pi/pi_budget_start.py'):  # and its start-line spawn (rule budget)
+        world.sinter_file(core, (ROOT / core).read_bytes())
     world.sinter_file(config.LOCAL_LIST_DEFAULT, json.dumps({'base': 'home', 'canary': True}))
     git(world.sinter, 'init', '-q', '-b', 'main')
     git(world.sinter, 'add', '-A')
@@ -492,3 +517,84 @@ def test_rollback_advice_names_unproven_only_where_the_gate_applies(monkeypatch,
     assert rollback._advice(tmp_path, start, end, canary=True) == back + ' To stay back: git checkout aaaaaaa'
     monkeypatch.setattr(proven, 'origin_good', lambda sinter: 'f' * 40)
     assert rollback._advice(tmp_path, start, end, canary=True) == back + ' To stay back: git checkout aaaaaaa'
+
+
+# j741 D2: the soak (O8). Age = reflog time of the canary's proven entry, never commit time.
+
+SOAK_NOW = datetime(2026, 11, 25, 9, 30, 0, tzinfo=timezone.utc)
+HOUR = timedelta(hours=1)
+
+
+def good_at(repo: Path, commit_id: str, when: datetime, line: str = proven.PROVEN_REFLOG) -> None:
+    """good -> `commit_id` with a reflog entry dated `when` (git takes the entry's time from GIT_COMMITTER_DATE)."""
+    env = {**os.environ, 'GIT_COMMITTER_DATE': f'{int(when.timestamp())} +0000'}
+    subprocess.run(['git', '-c', 'user.name=Test Person', '-c', 'user.email=test@example.com', 'update-ref', '-m', line,
+                    'refs/heads/good', commit_id], cwd=repo, check=True, capture_output=True, env=env)
+
+
+def soak_repo(tmp_path: Path) -> tuple:
+    repo, one = new_repo(tmp_path / 'Sinter', origin=False)
+    return repo, one, commit(repo, 'two'), commit(repo, 'three')
+
+
+def test_soaked_good_is_the_newest_proof_a_soak_old_by_reflog_time(tmp_path):
+    repo, one, two, three = soak_repo(tmp_path)
+    good_at(repo, one, SOAK_NOW - 72 * HOUR)
+    good_at(repo, two, SOAK_NOW - 25 * HOUR)
+    good_at(repo, three, SOAK_NOW - HOUR)  # its commit is older than an hour or not: only the proof's time counts
+    assert proven.soaked_good(repo, SOAK_NOW) == two
+    assert proven.next_due(repo, SOAK_NOW) == SOAK_NOW + 23 * HOUR
+    assert proven.due_text(proven.next_due(repo, SOAK_NOW)) == '; next due 2026-11-26 08:30 UTC'
+    good_at(repo, three, SOAK_NOW, line='moved by hand')  # not a proof: changes nothing
+    good_at(repo, three, SOAK_NOW + 23 * HOUR)  # proven again: the first proof counts
+    assert proven.soaked_good(repo, SOAK_NOW + 24 * HOUR) == three
+
+
+def test_a_proof_dated_in_the_future_is_not_soaked(tmp_path):
+    repo, one, _, _ = soak_repo(tmp_path)
+    good_at(repo, one, SOAK_NOW + HOUR)
+    assert proven.soaked_good(repo, SOAK_NOW + 30 * HOUR) == one
+    assert proven.soaked_good(repo, SOAK_NOW) is None
+    assert proven.next_due(repo, SOAK_NOW) == SOAK_NOW + 25 * HOUR
+
+
+def test_a_proof_no_longer_on_good_is_skipped(tmp_path):
+    repo, one, two, _ = soak_repo(tmp_path)
+    good_at(repo, one, SOAK_NOW - 72 * HOUR)
+    good_at(repo, two, SOAK_NOW - 48 * HOUR)
+    good_at(repo, one, SOAK_NOW - 47 * HOUR, line='moved back by hand')
+    assert proven.soaked_good(repo, SOAK_NOW) == one
+
+
+def test_no_proof_soaks_nothing(tmp_path):
+    repo, one, _, _ = soak_repo(tmp_path)
+    assert proven.soaked_good(repo, SOAK_NOW) is None and proven.next_due(repo, SOAK_NOW) is None
+    assert proven.due_text(None) == ''
+    good_at(repo, one, SOAK_NOW - 72 * HOUR, line='by hand')
+    assert proven.soaked_good(repo, SOAK_NOW) is None
+    subprocess.run(['git', 'reflog', 'expire', '--expire=all', '--all'], cwd=repo, check=True, capture_output=True)
+    assert proven.soaked_good(repo, SOAK_NOW) is None  # reflog wiped: fail-safe
+
+
+def test_push_mains_good_step_soaks_as_proven_does(tmp_path, monkeypatch):
+    """The installed skill cannot import sinterlib: its twins must agree with proven (the value and the answer)."""
+    monkeypatch.syspath_prepend(str(ROOT / 'skills' / 'sessions' / 'skill'))
+    push_good = importlib.import_module('sessions_push_good')
+    assert push_good.SOAK_SECONDS == proven.SOAK_SECONDS
+    assert push_good.PROVEN_LINES == (proven.PROVEN_REFLOG, proven.FORMER_PROVEN_REFLOG)
+    repo, one, two, three = soak_repo(tmp_path)
+    good_at(repo, one, SOAK_NOW - 72 * HOUR, line=proven.FORMER_PROVEN_REFLOG)
+    good_at(repo, two, SOAK_NOW - 25 * HOUR)
+    good_at(repo, three, SOAK_NOW - HOUR)
+
+    def agree(expected_soaked):
+        for moment in (SOAK_NOW, SOAK_NOW - 2 * HOUR, SOAK_NOW + 30 * HOUR):
+            found = push_good.soaked(repo, moment)
+            assert (found[0] if found else None) == proven.soaked_good(repo, moment)
+            assert push_good.due_tail(repo, moment) == proven.due_text(proven.next_due(repo, moment))
+        assert proven.soaked_good(repo, SOAK_NOW) == expected_soaked
+    agree(two)
+    good_at(repo, one, SOAK_NOW - HOUR, line='moved back by hand')  # two and three no longer on good
+    agree(one)
+    subprocess.run(['git', 'reflog', 'expire', '--expire=all', '--all'], cwd=repo, check=True, capture_output=True)
+    agree(None)  # reflog wiped

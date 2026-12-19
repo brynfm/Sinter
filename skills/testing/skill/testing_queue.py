@@ -1,6 +1,6 @@
 """Tickets that order the runs waiting for the test turn: one file per run in <queue>/waiting/, named
 <created_ns:020d>-<token>.json, holding JSON {key, touched_ns, expected_s, slots, reserve_bytes, record_folder,
-units}: the last four = the run's slot need (slots null or missing = every slot). Order comes from the name only. A
+units, urgent}: the middle four = the run's slot need (slots null or missing = every slot); urgent missing = no. Order comes from the name only. A
 ticket whose owner holds its OS lock is present; an absent one is a reservation: it blocks others for RESERVE_S after its
 written touched_ns, its key may adopt it, and once untouched for LITTER_S any run deletes it. turn.lock stays the only
 truth of who holds the turn: a queue failure loses order, never adds a holder. No pid, no mtime in any decision."""
@@ -28,6 +28,7 @@ else:
 
 POLL_SECONDS = 5            # a waiter's poll; a stored time later than now + this is from a clock stepped back
 CALL_LIMIT_SECONDS = 600    # a foreground tool call's limit
+URGENT_GAP_NS = 1_000_000   # an urgent ticket's name sits this far below the first plain one (room for more)
 RESERVE_S = 120             # an absent ticket blocks others this long after its last touch
 ADOPT_RETRY_S = 1.0         # a reader's brief probe must not lose an adoption
 LITTER_S = 2 * CALL_LIMIT_SECONDS
@@ -56,6 +57,7 @@ class Ticket:
     reserve_bytes: int = 0
     record_folder: str = ''
     units: tuple[str, ...] = ()
+    urgent: bool = False    # a run asked with --full: placed before every waiting ticket that is not urgent
 
 
 class Fields(NamedTuple):
@@ -67,6 +69,7 @@ class Fields(NamedTuple):
     reserve_bytes: int
     record_folder: str
     units: tuple[str, ...]
+    urgent: bool
 
 
 def _set_need(ticket: Ticket, need: Need) -> None:
@@ -188,7 +191,7 @@ def _fields(data: bytes, created_ns: int, now: int) -> Fields:
                   slots if _plain_int(slots) and slots >= 1 else ALL.slots,
                   reserve if _plain_int(reserve) and reserve >= 0 else ALL.reserve_bytes,
                   folder if isinstance(folder, str) else ALL.record_folder,
-                  tuple(units) if units_ok else ALL.units)
+                  tuple(units) if units_ok else ALL.units, found.get('urgent') is True)
 
 
 def _write(descriptor: int, ticket: Ticket) -> bool:
@@ -198,7 +201,7 @@ def _write(descriptor: int, ticket: Ticket) -> bool:
     as needing every slot, so the key and time still read."""
     fields = {'key': ticket.key, 'touched_ns': ticket.touched_ns, 'expected_s': ticket.expected_s,
               'slots': ticket.slots, 'reserve_bytes': ticket.reserve_bytes, 'record_folder': ticket.record_folder,
-              'units': list(ticket.units) if ticket.slots is not None else []}
+              'units': list(ticket.units) if ticket.slots is not None else [], 'urgent': ticket.urgent}
     data = json.dumps(fields).encode('utf-8')
     if len(data) > READ_LIMIT:
         data = json.dumps({**fields, 'slots': ALL.slots, 'units': []}).encode('utf-8')
@@ -277,15 +280,17 @@ class Queue:
         """Present, or absent and touched less than RESERVE_S ago. The time is checked first: no probe needed."""
         return now - ticket.touched_ns < RESERVE_S * SECOND_NS or self.present(ticket)
 
-    def join(self, key: str, expected_s: float, need: Need | None = None) -> Ticket:
+    def join(self, key: str, expected_s: float, need: Need | None = None, urgent: bool = False) -> Ticket:
         """This run's ticket, its lock held: the absent ticket of `key` adopted (place kept; its stored need kept when
-        `need` is None), else a new one after every listed ticket, holding `need` or ALL. OSError: this folder cannot
-        hold tickets."""
+        `need` is None), else a new one after every listed ticket, holding `need` or ALL; `urgent`: after the urgent
+        ones but before the first other (a name just below it, when one is free). OSError: this folder cannot hold
+        tickets."""
         listed = self.listing()
         if any(ticket.key == key for ticket in listed):
             adopted = self._adopt(listed, key)
             if adopted is not None:
                 adopted.touched_ns, adopted.expected_s = self.now_ns(), float(expected_s)
+                adopted.urgent = adopted.urgent or urgent  # the place stays; a later urgent join raises it
                 if need is not None:
                     _set_need(adopted, need)
                 _write(adopted.fd, adopted)
@@ -294,6 +299,12 @@ class Queue:
         now = self.now_ns()
         self.tickets.mkdir(mode=0o700, parents=True, exist_ok=True)
         created_ns = max([now] + [ticket.created_ns + 1 for ticket in listed])
+        if urgent and (plain := [ticket for ticket in listed if not ticket.urgent]):
+            first_plain = min(ticket.created_ns for ticket in plain)
+            older = [ticket.created_ns for ticket in listed if ticket.created_ns < first_plain]  # all urgent
+            named = max(older) + 1 if older else first_plain - URGENT_GAP_NS  # room left for the next urgent ones
+            if 0 < named < first_plain:
+                created_ns = named  # else no free name: the end of the queue, as any run
         token = secrets.token_hex(8)
         path = self.tickets / f'{created_ns:020d}-{token}.json'
         descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL | OPEN_FLAGS, 0o600)
@@ -306,7 +317,7 @@ class Queue:
                 os.remove(path)
             raise
         ticket = Ticket(created_ns=created_ns, token=token, key=key, touched_ns=now, expected_s=float(expected_s),
-                        path=path, fd=descriptor)
+                        path=path, fd=descriptor, urgent=urgent)
         _set_need(ticket, need or ALL)
         _write(descriptor, ticket)
         return ticket

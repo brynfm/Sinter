@@ -41,6 +41,7 @@ A public marketplace project used architect, frontend, backend, tests, security 
 - tests (tried): owns the test map, tiers, budget and gate scripts. The backup role owns the backup plan. Builders own their feature tests. Opens: with the design.
 - security (tried): defines the threat model and acceptance checklist during design, plans audits for each trust boundary and reports findings to the responsible roles. Opens: with the design, before code.
 - brand (tried): researches name viability, trademarks, name clashes, domains and handles. Opens: only when a name is at stake.
+- platform (suggested): owns the hosting estate: servers, domains, DNS and CDN, cloud and host accounts, deploy jobs and their runbooks; runs the hosting-checklist piece. One per estate. Opens: first server, domain or deploy job outside the dev machine.
 
 ## Tools
 

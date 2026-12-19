@@ -177,6 +177,23 @@ def test_a_run_on_a_loaded_machine_raises_no_over_budget_or_slower(tmp_path, rep
     assert status_of(tmp_path, config, noisy, 'noisy')['flags']['slower'] == ['b']
 
 
+def test_a_loaded_run_back_within_the_median_clears_a_stale_slower_flag(tmp_path, repo, simple_map):
+    # j739: a target whose later runs all start loaded never gets a calm run: its last calm SLOWER kept the flag for ever.
+    config = budget_config(repo, simple_map)
+    calm_slow = history('b', [10] * 6) + [run_line('b', 0.5, seconds=16)]
+    assert status_of(tmp_path, config, calm_slow, 'stale')['flags']['slower'] == ['b']
+
+    def loaded(line):
+        return {**line, 'cpu_percent': 90.0}
+
+    back = calm_slow + [loaded(run_line('b', 0.2, seconds=12))]
+    assert status_of(tmp_path, config, back, 'back')['flags']['slower'] == []
+    still = calm_slow + [loaded(run_line('b', 0.2, seconds=20))]
+    assert status_of(tmp_path, config, still, 'still')['flags']['slower'] == ['b']  # the loaded run is slow too
+    beside = calm_slow + [{**loaded(run_line('b', 0.2, seconds=12)), 'beside': ['a']}]
+    assert status_of(tmp_path, config, beside, 'beside')['flags']['slower'] == ['b']  # another kind of line: no clear
+
+
 def test_a_spike_keeps_check_due_until_checked(repo, simple_map, monkeypatch):
     """Final review I3: OVER BUDGET and SLOWER describe the last run, but every over-budget or slower run since the
     last check keeps CHECK DUE raised and named, until `testing.py checked`."""
@@ -234,7 +251,7 @@ def test_status_json_shape(tmp_path, repo, simple_map):
                          checked_line(0.5)])
     status = testing.rebuild_status(folder, config, tmp_path, NOW)
     assert json.loads((folder / 'status.json').read_text(encoding='utf-8')) == status
-    assert set(status) == {'version', 'root', 'updated', 'budget_minutes', 'last_full', 'full_by_head', 'checked',
+    assert set(status) == {'version', 'root', 'updated', 'budget_minutes', 'last_full', 'full_by_head', 'gone_tests', 'checked',
                            'targets', 'flags'}
     assert status['version'] == 1 and status['root'] == Path(os.path.abspath(tmp_path)).as_posix()
     assert status['updated'] == stamp(NOW) and status['budget_minutes'] == 5

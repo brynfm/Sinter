@@ -8,7 +8,8 @@ from datetime import datetime
 from pathlib import Path
 
 from sessions_base import _clock, Refusal, _stamp, _unstuck
-from sessions_files import Ask, ASK_NAME, ASK_WORD, _folded, last_ask_id, SessionFile
+from sessions_files import last_ask_id, SessionFile
+from sessions_ask_items import Ask, ASK_NAME, ASK_WORD, _folded
 
 
 def _ask_ids(asks: Iterable[Ask]) -> str:

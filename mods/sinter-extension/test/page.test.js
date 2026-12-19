@@ -2618,13 +2618,14 @@ test('a page with no data keeps the System fold, so a browser tab keeps its them
 test('the wide header: the gauges span every row and a last row takes their extra height, so no gap opens between the lines (j105 T2 review M3)', () => {
   const css = rulesOf(dashFile('style.css'))
   const wide = css.slice(css.indexOf('@media (min-width: 760px)'))
-  assert.match(wide, /[.]w-head [{][^}]*grid-template-rows: repeat[(]6, auto[)] 1fr/)
+  assert.match(wide, /[.]w-head [{][^}]*grid-template-rows: repeat[(]7, auto[)] 1fr/)
   assert.match(wide, /[.]w-head > [.]gauges [{][^}]*grid-row: 1 [/] -1/)
-  // Six lines at most sit in the first column: the name row, the stale flag, the Sinter update, the coordinator, the
-  // warnings, the day.
+  // Seven lines at most sit in the first column: the name row, the stale flag, the Sinter update, the coordinator, the
+  // warnings, the day, the machine (j497).
   const html = dashFile('index.html')
   const head = html.slice(html.indexOf('id="head"'), html.indexOf('id="gauges"'))
-  assert.equal((head.match(/class="(head-top|stale-row|head-line)"/g) || []).length, 6)
+  assert.equal((head.match(/class="(head-top|stale-row|head-line)"/g) || []).length, 7)
+  assert.ok(inOrder(html, ['day', 'machine', 'gauges']))
 })
 
 // ---- j105 T3: controls without brackets, the copy of design 1.5 (D11, D12) ------------------------------------------
@@ -3023,6 +3024,18 @@ test('j381 board without piSessions renders as before: no Pi rows, no throw', ()
   assert.equal(page.piBlock(null, ''), null)
   assert.equal(page.placeHolders(b), 'guns: busy')
   assert.deepEqual(page.piEntries({ ...b, piSessions: null }, ''), [])
+})
+
+test('j774 place holders title names a Codex chat holding a task, last; none without codexPlaces', () => {
+  const since = '2026-12-19T09:05:00Z'
+  const local = new Date(Date.parse(since))
+  const clock = `${String(local.getHours()).padStart(2, '0')}:${String(local.getMinutes()).padStart(2, '0')}`
+  const b = { ...board([session({ name: 'guns', id: 'g', place: 'busy' })]), piSessions: [piRow({ place: 'busy' })],
+    codexPlaces: [{ chat: 'codex-0a1b2c3d', label: 'Reviewer', task: 'm12', since, more: 1 },
+      { chat: 'codex-0a1b2c3e', label: 'Auditor', task: 'm15', since: 'not a moment', more: 0 }] }
+  assert.equal(page.placeHolders(b),
+    `guns: busy\nPiper (Pi): busy\nReviewer (Codex): task m12 since ${clock} +1 more\nAuditor (Codex): task m15`)
+  assert.equal(page.placeHolders(board([session({ name: 'guns', id: 'g', place: 'busy' })])), 'guns: busy')
 })
 
 const codexRow = over => ({ name: 'chat, gpt', id: 'codex-0a1b2c3d', status: 'holder of reviewer', seenAt: null,

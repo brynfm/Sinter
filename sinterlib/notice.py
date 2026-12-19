@@ -12,6 +12,11 @@ from sinterlib import old_install  # noqa: E402
 from sinterlib import plan as planning  # noqa: E402
 from sinterlib import status as statusing  # noqa: E402
 
+# D3 (j759): the no-extension path. Names asking Claude only: no command, no side bar (a machine without the
+# extension has neither). The cache comes from an earlier check; this line never starts one.
+UPDATE_FORWARD = 'Sinter update available: {count} new. Say "update Sinter" to get it.'
+UPDATE_REPLACED = 'Sinter update available: a new history. Say "update Sinter" to get it.'
+
 
 def brief_line(sinter_dir: Path, env) -> str:
     """The line, or '' when the machine matches or anything fails: never in a session's way."""
@@ -28,8 +33,21 @@ def brief_line(sinter_dir: Path, env) -> str:
         return ''
 
 
+def update_line(env) -> str:
+    """The waiting update from the check's cache (files only), or ''. Imported here: an install stopped before it
+    copied update_notice.py (sorted after notice.py) costs this line only, never the brief line."""
+    try:
+        from sinterlib import update_notice
+        notice = update_notice.update_notice(env)
+        if notice is None:
+            return ''
+        return UPDATE_REPLACED if notice['class'] == 'replaced' else UPDATE_FORWARD.format(count=notice['incoming'])
+    except Exception:
+        return ''
+
+
 if __name__ == '__main__':
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-    line = brief_line(Path(sys.argv[1]), os.environ)
-    if line:
-        print(line)
+    for line in (brief_line(Path(sys.argv[1]), os.environ), update_line(os.environ)):
+        if line:
+            print(line)

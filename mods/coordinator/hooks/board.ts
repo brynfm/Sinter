@@ -68,6 +68,10 @@ export type CodexBoardRow = {
   holder: boolean
 }
 
+// j774: a Codex chat holding a place by an open coordinator task (`board --json` `codexPlaces[]`): its chat id, label,
+// oldest open task (`m<id>`) and that task's send stamp (UTC), and how many more it holds. Display only.
+export type CodexPlace = { chat: string; label: string; task: string; since: string; more: number }
+
 // j475: one background task of a session (a run_in_background shell, a Monitor; sessions_background.background_state):
 // running while its idle period trusts it, else how it ended, shown BACKGROUND_ENDED_MINUTES. Stamps UTC.
 export type BackgroundLine = { what: string; kind: string; state: 'running' | 'done' | 'failed' | 'stopped' | 'ended'; since: string; endedAt: string | null }
@@ -127,7 +131,7 @@ export type BoardSession = {
   closeByCoordinator?: boolean
   // j209: went idle after the user last looked at it (sessions_board.finished_unseen; seen.json). Absent in older data.
   finishedUnseen?: boolean
-  triage?: boolean // j161 4b: over TRIAGE_OVER open jobs, none stamped today (`sessions.py triage done`); absent in older data
+  triage?: boolean // j478 T: triage_due (sessions_workload.py): stamp missing or past TRIAGE_DUE_DAYS, a job tagged after it, or a newer coordinator flag; absent in older data
   // j161 final review I2: hours ready work waited (sessions_base.py PASSED_OVER_HOURS); present only past it
   passedOver?: number
   // j404: the session that opened it (`sessions.py open`), its conversation id; null: none. opened: 'opening' |
@@ -311,9 +315,13 @@ export type RoleMember = {
 export type RoleLine = {
   role: string; revision: number; since: string | null; reservedFor: string | null
   state: 'held' | 'holder-gone' | 'vacant' | 'reserved'
+  fenceOff: boolean  // j728 W2: the owner switched this role's fence off
   holder: RoleHolder | null
   members: RoleMember[]
 }
+
+// `line`: the board's `held:` line (relayed by, or typed in, `by`).
+export type BoardHalt = { state: 'stop' | 'pause' | 'wrap-up'; since: string; by: string; relayed: boolean; line: string }
 
 export type Board = {
   roles?: RoleLine[] // every role's seat and members; absent when they cannot be read, and in older data
@@ -330,6 +338,7 @@ export type Board = {
   antigravity?: AgBoardRow[] // Antigravity chats, shown only; absent: none (older data, or none bound)
   piSessions?: PiBoardRow[] // Pi sessions, shown only; absent in older data
   codexSessions?: CodexBoardRow[] // Codex role members, shown only; absent in older data
+  codexPlaces?: CodexPlace[] // j774: Codex chats holding a place by an open task; absent in older data
   // Claude tabs never typed into (§6): not in `sessions`. Absent in older data.
   emptyTabs?: { id: string; shortId: string; openedAt: string | null }[]
   notRunning: BoardGone[]
@@ -347,6 +356,9 @@ export type Board = {
   otherTools?: BoardOtherTool[] // j707: Codex and Antigravity beside the accounts, indication only; absent in older data
   fableGuard?: BoardFableGuard | null // j116 D8: the attended Fable verdict; null with no registry, absent in older data
   sinter_update?: BoardSinterUpdate | null // Sinter update waiting for the installed clone; null: none; absent in older data
+  // j497: the machine's chats working against its warning total (sessions_machine.py); over: past it. Text only.
+  // null: no line (this project only, or the warning off); absent in older data.
+  machine?: { line: string; over: boolean } | null
   gates?: string[] // the project's gate patterns (sessions.py gates): a command matching one moves its
   // session's job to gates
   jobs?: BoardJob[] // open, closed today, the newest 50 closed (sessions.py board --json)
@@ -371,6 +383,9 @@ export type Board = {
   // The project's remote switch (sessions.py remote, j631): questions go to the board, not a dialog, while the
   // coordinator runs. Absent in older data.
   remote?: boolean
+  // j765 D4: the user's stop, pause or wrap-up (sessions.py halt): every automatic send holds while it stands. null: none
+  // stands; absent in older data.
+  halt?: BoardHalt | null
   // j171 D4: open asks of running sessions, duplicates once, later ones in; newToday on the local day. Absent in older data.
   // nudge (j385): the text board's line under Questions, null below its threshold; absent in older data.
   askSummary?: { open: number; newToday: number; oldest: { name: string; id: number; at: string } | null
@@ -605,6 +620,9 @@ export type BoardSinterUpdate = {
   class: 'forward' | 'replaced'
   incoming: number | null // commits waiting; null for a replaced history
   line: string // the text board's top line, word for word
+  target: string // the check's target commit: the extension's toast shows once per one
+  title: string // VS Code's confirm, plain (no command)
+  detail: string // the confirm's detail: where it reinstalls, reload, undo
 }
 
 // j116 D2: `sessions.py fable --json`'s verdict on the Fable meter (percent of the in-plan Fable allowance) against the

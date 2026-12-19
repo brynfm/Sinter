@@ -685,3 +685,14 @@ def test_private_list_of_the_caller_folder_checked_too(world, tmp_path, monkeypa
     monkeypatch.setattr(msg, '_store_project', lambda root, env: (tree, world.folder))
     assert refused(world.send, world.a, X, 'Ask Robin first.') == msg.PRIVATE_IN_MESSAGE
     assert world.rows() == []
+
+
+def test_a_pi_chats_reply_reaches_the_coordinator_by_role(world, tmp_path, capsys):
+    """j690: `send --to coordinator` refuses a Pi chat (TO_COORDINATOR); its reply goes as `msg send --to
+    role:coordinator`, which the coordinator's inbox shows."""
+    coordinated(tmp_path)
+    coordinator_file(tmp_path, SID_A, 100, START)
+    assert world.send(world.p, 'role:coordinator', 'Pi builder: done, tests green.') == 0
+    capsys.readouterr()
+    world.inbox(world.a)
+    assert msg.BODY_PREFIX + 'Pi builder: done, tests green.' in capsys.readouterr().out.splitlines()

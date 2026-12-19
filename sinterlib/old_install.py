@@ -13,9 +13,9 @@ INSTALLED_FILE = 'installed.json'  # the install record, as migrate_store names 
 OLD_INSTALL_LINE = f'old install: run `{NEW_INSTALLER} migrate`'  # the setup skill and README point to this text
 UNINSTALL_WAITS = (f"Uninstall reads the migrated state: run `{NEW_INSTALLER} migrate` first; uninstall's plan then "
                    f'names what is restored.')  # review T13a M1: the before-Sinter backup sits in the old folder
-REFUSING = ('install', 'adopt', 'keep-local', 'rollback', 'packs')  # write under the state folder; install and
-# rollback refuse their plans too (spec R4); uninstall only with --apply (its plan prints lines(), then UNINSTALL_WAITS
-# with a live old record only: T13a-N1)
+REFUSING = ('install', 'adopt', 'keep-local', 'rollback', 'packs', 'profile')  # write under the state folder;
+# install and rollback refuse their plans too (spec R4); uninstall only with --apply (its plan prints lines(), then
+# UNINSTALL_WAITS with a live old record only: T13a-N1); profile as adopt (j755)
 
 
 def old_record_file(parent: Path) -> Path | None:

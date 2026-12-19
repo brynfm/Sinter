@@ -109,6 +109,7 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('account',): {'words': FREE, 'plan': HANDLE, 'name': FREE, 'into': HANDLE},
     ('grant',): {'session': HANDLE, 'tasks': FREE},
     ('park',): {'session': HANDLE, 'reason': FREE, 'until': STAMP},
+    ('halt',): {'action': CHOICE, 'words': FREE},
     ('plan', 'add'): {'session': HANDLE, 'tasks': JOBS, 'before': HANDLE}, ('plan', 'drop'): {'item': HANDLE},
     ('go',): {'task': FREE, 'entry': JOB, 'needs': CHOICE},
     ('mode',): {'action': CHOICE, 'start': STAMP},
@@ -175,7 +176,8 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('batch',): {'plan': FREE, 'task': HANDLE, 'range': HANDLE, 'repo': FREE},
     ('land',): {'plan': FREE, 'item': HANDLE, 'pairs': FREE, 'given_up': HANDLE, 'branch': FREE, 'commit': SHA,
                 'ok': _shape(r'd[0-9]{1,9}'), 'tests': CHOICE},
-    ('push-main',): {'protected_ok': _shape(r'd[0-9]{1,9}'), 'unproven_tests': _shape(r'd[0-9]{1,9}')},  # decided ids
+    ('push-main',): {'protected_ok': _shape(r'd[0-9]{1,9}'), 'unproven_tests': _shape(r'd[0-9]{1,9}'),  # decided ids
+                     'good_now': _shape(r'd[0-9]{1,9}'), 'check_good': _shape(r'[0-9a-f]{40}')},
     ('push-rights',): {'role': HANDLE, 'grant': HANDLE, 'revoke': _shape(r'g[0-9]{1,9}'),  # j719: grant = to + sha
                        'protected_ok': _shape(r'd[0-9]{1,9}'), 'unproven_tests': _shape(r'd[0-9]{1,9}')},
     ('project',): {'words': FREE, 'name': FREE, 'due': STAMP, 'why': FREE, 'start': STAMP, 'lead': HANDLE,
@@ -203,6 +205,7 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('role', 'join'): {'role': HANDLE, 'label': FREE, 'harness': CHOICE, 'chat': HANDLE},
     ('role', 'claim'): {'role': HANDLE, 'because': FREE, 'to': HANDLE},
     ('role', 'release'): {'role': HANDLE, 'to': HANDLE, 'text': FREE, 'text_file': FREE, 'fence': HANDLE},
+    ('role', 'fence'): {'role': HANDLE, 'state': CHOICE},
     ('role', 'leave'): {'role': HANDLE, 'member': HANDLE}, ('role', 'check'): {'power': HANDLE, 'fence': HANDLE, 'project': FREE},
     ('msg', 'join'): {'label': FREE}, ('msg', 'admit'): {'code': _admit_code}, ('msg', 'revoke'): {'member': _member_id},
     ('msg', 'trust'): {'state': CHOICE},

@@ -37,10 +37,11 @@ from sessions_gpu import (STAMP_FORMAT, GpuBusy, GpuUnreachable, Holder, Waiter,
 from sessions_land_state import pid_view
 from sessions_pi_local import (PROVIDER_CHANGED, LocalProvider, is_local_name, is_loopback, local_root,
                                provider_checksum, required_key, url_refusal)
-from sessions_pi_server_stop import (HOST_VIEWS, SERVER_WHAT, UNKNOWN, NotOurs, _clear, _holder_of, _ownership,
-                                     _pidfile, _pidfile_process, _process_of, _read_file, _remove_server_file,
-                                     _server_int, _servers, _stop_locked, _write, carrying, server_file, server_json,
-                                     server_names, woken_of)
+from sessions_pi_server_stop import (HOST_VIEWS, OURS, SERVER_WHAT, NotOurs, _clear, _holder_of, _ownership,
+                                     _pidfile, _process_of, _read_file, _record_up,
+                                     _remove_server_file, _server_int, _server_live, _servers, _starting, _stop_locked,
+                                     _write, carrying, port_held, proven_ours, server_file, server_json, server_names,
+                                     woken_of)
 from sessions_pi_state import ENDED_STATES, _alive, load_models, pi_file_lock, read_run, state_dir
 
 LOG_ROTATE_BYTES = 5 * 1024 * 1024
@@ -55,6 +56,7 @@ TAIL_LINES, TAIL_BYTES = 20, 16384
 MODELS_ROUTE = '/models'  # under baseUrl (.../v1)
 KEYED_ROUTE = '/props'  # llama-server: needs the key while its /v1/models stays public (j299 review I4)
 ORPHAN = ' (orphan: run pi local stop)'
+PORT_HELD_NOTE = ' (port held by a program Sinter did not start)'
 INTENT_KEYS = ('starting', 'launcherPid', 'launcherStart')
 RESOURCE_SIGN = re.compile(r'out of memory|failed to allocate|cudaMalloc failed|unable to allocate|not enough memory'
                            r'|ErrorOutOfDeviceMemory', re.IGNORECASE)
@@ -160,26 +162,7 @@ def _lock_wait(p: LocalProvider | None) -> float:
     return p.health_seconds + p.stop_grace_seconds + LOCK_SLACK_SECONDS if p is not None else UNKNOWN_LOCK_WAIT
 
 
-# -- liveness -------------------------------------------------------------------------------------------------------
-
-
-def _server_live(record: dict[str, Any]) -> bool:
-    pid = _server_int(record.get('pid'))
-    return pid is not None and _alive(pid, record.get('start'), record.get('view'))
-
-
-def _starting(record: dict[str, Any]) -> bool:
-    return record.get('starting') is True
-
-
-def _record_up(env: Mapping[str, str], name: str, record: dict[str, Any]) -> bool:
-    """Up for other readers: a live server, or a start whose launcher runs or whose spawned process does."""
-    if not _starting(record):
-        return _server_live(record)
-    if _alive(record.get('launcherPid'), record.get('launcherStart'), record.get('view')):
-        return True
-    pid, start, view = _pidfile_process(env, name)
-    return pid is not None and _alive(pid, start, view)
+# -- leases ---------------------------------------------------------------------------------------------------------
 
 
 def _leases(record: dict[str, Any]) -> list[dict[str, Any]]:
@@ -233,18 +216,20 @@ def _lease_data(lease: Lease, env: Mapping[str, str]) -> dict[str, Any]:
 
 
 def _unverified_answers(env: Mapping[str, str], name: str, p: LocalProvider | None) -> bool | None:
-    """Lock-free, before server.lock (probes outside every lock): for a live recorded process whose ownership is
-    UNKNOWN, whether its base URL answers. None: no such process, or never probed (a stop takes it as answering): a
-    URL off this machine, or another view's record seen from a nested one (the Bash sandbox may not reach the host's
-    server)."""
+    """Lock-free, before server.lock (probes outside every lock): unless the recorded process is proven ours (its
+    stop kills it), whether the provider's own base URL answers (F2, j681: dead, absent or garbage pids and other
+    programs too). None: never probed (a stop takes it as answering): a process proven ours, the provider removed
+    (F4: never the record's baseUrl), a URL off this machine, or from a nested view any record not of that view, a
+    hold marker or pid-less record too (the Bash sandbox may not reach the host's server: silent proves nothing)."""
     record = _read_file(server_json(env, name)) or {}
     pid, start, view = _process_of(env, name, record)
-    if pid is None or not _alive(pid, start, view) or _ownership(record, pid, view, p) != UNKNOWN:
+    if pid is not None and _alive(pid, start, view) and _ownership(record, pid, start, view, p) == OURS:
         return None
-    if view != pid_view() and pid_view() not in HOST_VIEWS:
+    if pid_view() not in HOST_VIEWS and (view if pid is not None else record.get('view')) != pid_view():
         return None
-    url = p.base_url if p is not None else str(record.get('baseUrl', ''))
-    return None if not is_loopback(url) else _get(url.rstrip('/') + MODELS_ROUTE, None)[0] is not None
+    if p is None or not is_loopback(p.base_url):
+        return None
+    return _get(p.base_url.rstrip('/') + MODELS_ROUTE, None)[0] is not None
 
 
 # -- probes and verify ----------------------------------------------------------------------------------------------
@@ -452,6 +437,7 @@ def _check_room(env: Mapping[str, str], p: LocalProvider) -> None:
 
 def _join(env: Mapping[str, str], p: LocalProvider, record: dict[str, Any], lease: Lease | None,
           started_by: str, key: str) -> None:
+    """A live server proven ours only (F5, j681: acquire checks proven_ours first): verify, add the lease."""
     mine = (root_key(lease.root), lease.job) if lease is not None else None
     state = state_dir(env)
     if lease is not None and any(_key_of(item) == mine and _server_int(item.get('pid')) != lease.pid
@@ -500,10 +486,12 @@ def _start(env: Mapping[str, str], p: LocalProvider, lease: Lease | None, starte
     logged = _log_size(log)
     try:
         pid, start = SPAWN(list(p.start), log, pidfile)
+        if _server_int(start) is None:  # F1: a record without its start is never proof, so never killable
+            raise OSError('no start time read for its process')
     except OSError as error:  # ledger T4-OS1: a launcher failing after the server started: stop its pidfile's
         failed = Refusal(SPAWN_FAILED.format(provider=p.name, detail=error))
-        try:
-            woken = _stop_locked(env, p.name, record, p, now, keep=waiter)
+        try:  # acquire found the port silent before this start
+            woken = _stop_locked(env, p.name, record, p, now, keep=waiter, port_was_silent=True)
         except Refusal as unstopped:
             raise carrying(Refusal(f'{failed}\n{unstopped}'), woken_of(unstopped)) from None
         raise carrying(failed, woken) from None
@@ -518,7 +506,7 @@ def _start(env: Mapping[str, str], p: LocalProvider, lease: Lease | None, starte
     except Exception as failure:  # any failure after spawn: stop what this process started
         tail = _tail(log, logged) if isinstance(failure, _Unverified) else ''  # what this start logged
         try:
-            woken = _stop_locked(env, p.name, record, p, now)
+            woken = _stop_locked(env, p.name, record, p, now, port_was_silent=True)
         except Refusal as unstopped:  # N5: why the start failed first, then why its process was left
             reported = _failure(env, p, failure, tail) if isinstance(failure, _Unverified) else failure
             raise carrying(Refusal(f'{reported}\n{unstopped}'), woken_of(unstopped)) from None
@@ -550,8 +538,8 @@ def acquire(env: Mapping[str, str], p: LocalProvider, lease: Lease | None, start
         except Refusal as busy:  # another start or stop outlasts the bounded wait: a wait, exit 75 (M6)
             raise MachineBusy(str(busy)) from None
         record = _read_file(server_json(env, p.name), locked=True)
-        if record is not None and (_starting(record) or not _server_live(record)):
-            try:
+        if record is not None and (_starting(record) or not _server_live(record) or not proven_ours(record, p)):
+            try:  # F5: a live record not proven ours is never joined; PortHeld and UNCHECKABLE refuse this start
                 _stop_locked(env, p.name, record, p, now, unverified)  # a start that never finished, or ended
             except NotOurs as note:  # its record went; this start goes on
                 print(note, file=sys.stderr)
@@ -744,7 +732,9 @@ def live_servers(env: Mapping[str, str]) -> list[Holder]:
         since, view = str(record.get('since', '')), str(record.get('view', ''))
         pid, start = _server_int(record.get('pid')), _server_int(record.get('start'))
         live = [lease for lease in _leases(record) if _lease_live(state, lease, None)]
-        if _starting(record):
+        if port_held(record):
+            found.append(Holder('local', '', '', None, None, view, '', since, f'{SERVER_WHAT}{name}{PORT_HELD_NOTE}'))
+        elif _starting(record):
             found.append(Holder('local', str(held.get('root', '')), str(held.get('session', '')), None, None, view,
                                 str(held.get('job', '')), since, f'{SERVER_WHAT}{name} (starting)'))
         elif record.get('startedBy') == 'hand':
@@ -776,8 +766,8 @@ def status_lines(env: Mapping[str, str], now: datetime) -> list[str]:
         record, name = (_read_file(path), path.stem) if is_local_name(path.stem) else (None, '')
         if not record or not _record_up(env, name, record):
             continue
-        if _starting(record):
-            lines.append(f'Local model: {name} starting')
+        if port_held(record) or _starting(record):
+            lines.append(f'Local model: {name} ' + ('held' + PORT_HELD_NOTE if port_held(record) else 'starting'))
             continue
         parts = [f'Local model: {name} up, started by {record.get("startedBy")}']
         leases = _leases(record)

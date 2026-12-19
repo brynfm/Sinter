@@ -73,6 +73,7 @@
         "icon": "$(book)"
       },
       { "command": "claudeBoard.openInEditor", "title": "Open Board in Editor Tab", "category": "Sinter", "icon": "$(open-preview)" },
+      { "command": "claudeBoard.updateSinter", "title": "Update Sinter", "category": "Sinter", "icon": "$(cloud-download)" },
       { "command": "sinter.board.move", "title": "Move Board…", "category": "Sinter" },
       { "command": "sinter.sessions.move", "title": "Move Chats and Roles…", "category": "Sinter" },
       { "command": "sinter.views.reset", "title": "Reset Sinter View Places", "category": "Sinter" }

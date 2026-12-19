@@ -10,6 +10,7 @@ from collections.abc import Mapping, Sequence
 import harness_table
 import sessions_role_store as roles
 import sessions_store as store
+from sessions_codex_places import board_items as codex_places  # noqa: F401 -- j774: board --json codexPlaces[]
 from sessions_listing import _columns
 from sessions_external import valid_name
 from sessions_outside_rows import ag_item, harness_of, model_quoted, OutsideRow, PI, PI_HARNESS, PI_HEADING, pi_cells

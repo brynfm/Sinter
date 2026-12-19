@@ -117,6 +117,28 @@ def test_targeted_run_records_and_reuses(project, monkeypatch):
     assert project.ran() == ['a'] and len(project.lines()) == 1
 
 
+def test_a_run_with_a_shared_record_folder_reuses_its_passes_and_writes_none_there(project, tmp_path):
+    """behind records in a folder of its own and reuses what the main folder passed (same id, command, config)."""
+    project.repo.write('a/x.py', 'changed\n')
+    assert project.run('--since', 'HEAD').code == 0
+    main_folder, main_lines = project.folder, project.lines()
+    project.use_record('behind-records')
+    project.mp.setenv('SINTER_TESTS_REUSE_FROM', str(main_folder))
+    again = project.run('--since', 'HEAD')
+    assert again.code == 0 and line_of('REUSED', 'a', again.out), again.out
+    assert project.ran() == ['a'] and project.lines() == []  # nothing reran, nothing written to the shared folder
+    assert testing.read_records(main_folder) == main_lines
+
+
+def test_only_runs_one_of_the_selected_targets_and_needs_since_or_files(project):
+    project.repo.write('a/x.py', 'changed\n')
+    project.repo.write('b/y.py', 'changed\n')
+    one = project.run('--since', 'HEAD', '--only', 'b')
+    assert one.code == 0 and project.ran() == ['b'], one.out
+    bare = project.run('--target', 'a', '--only', 'a')
+    assert bare.code == 2 and '--only narrows a --since or --files run' in bare.err
+
+
 def test_reuse_survives_commit_and_worktree(project, tmp_path):
     repo = project.repo
     base = repo.git('rev-parse', 'HEAD')
@@ -1466,3 +1488,27 @@ def test_launch_code_lives_in_its_own_module():
     import testing_launch
     assert testing.run_command is testing_launch.run_command and testing.Outcome is testing_launch.Outcome
     assert testing.kill_tree is testing_launch.kill_tree
+
+
+def test_a_failing_target_that_says_it_cannot_run_is_unverified_not_broken(project):
+    # j782: a pending VS Code update blocks the smoke: the target prints a marker line, the runner reports CANNOT RUN.
+    project.repo.write('a/t.py', script('a', code=1, body="print('SINTER-TESTS CANNOT RUN: VS Code update pending')"))
+    first = project.run('--since', 'HEAD')
+    assert first.code == 3 and 'CANNOT RUN' in first.out and 'VS Code update pending' in first.out, first.out
+    assert line_of('FAIL', 'a', first.out) is None
+    project.repo.write('a/t.py', script('a', code=1))  # a plain failure stays a failure
+    assert project.run('--since', 'HEAD').code == 1
+
+
+def test_a_job_whose_target_said_it_cannot_run_reruns_it_through_failed(project):
+    # j782 review: after the machine is fixed (VS Code restarted) the job's run must be repeatable and then count.
+    project.repo.write('a/t.py', script('a', code=1, body="print('SINTER-TESTS CANNOT RUN: VS Code update pending')"))
+    project.repo.write('b/t.py', script('b', body='    pass'))  # a passing target beside it: the job's run is recorded
+    base = project.repo.commit(message='j9: smoke')
+    first = project.run('--since', base + '~1', '--job', 'j9')
+    assert first.code == 3, first.out
+    project.repo.write('a/t.py', script('a'))
+    project.repo.commit(message='j9: machine fixed')
+    again = project.repo.cli('run', '--failed', '--job', 'j9')
+    assert again.code == 0 and 'only what failed, in a' in again.out, again.out + again.err
+    assert project.repo.cli('covered', base + '~1', 'HEAD').code == 0

@@ -66,6 +66,10 @@ const fake = {
   unrefs: 0, // how many spawned children were let go
   asked: [], // showInformationMessage calls in full: [text, ...options and buttons]
   choice: undefined, // what the next showInformationMessage resolves to (a button's label; undefined: dismissed)
+  notice: null, // what `sinter.py update --notice` prints (as JSON)
+  notices: [], // update --notice runs: [file, args, options] (never in execs)
+  children: [], // spawned children, in order: emit('exit' | 'close', code), stdout.say(text)
+  statusItems: [], // createStatusBarItem's items
 }
 // The opened tab arrives after editor.open resolved, present and in front in one tab event (VS Code rebuilding the
 // whole model: a group new to the extension host).
@@ -98,6 +102,11 @@ require('node:child_process').execFileSync = (file, args) => {
 }
 // execFile as the extension calls it, through the module object, so the stand-in is seen.
 require('node:child_process').execFile = (file, args, options, callback) => {
+  if (Array.isArray(args) && args[1] === 'update' && args[2] === '--notice') { // the update notice: own record
+    fake.notices.push([file, args, options])
+    callback(null, JSON.stringify(fake.notice) + '\n', '')
+    return {}
+  }
   fake.execs.push([file, args, options])
   if (fake.throwOnce) {
     fake.throwOnce = false
@@ -109,10 +118,19 @@ require('node:child_process').execFile = (file, args, options, callback) => {
   else reply()
   return {}
 }
-// spawn, for the update check: recorded, never run.
+// spawn, for the update check and the update run: recorded, never run; the test ends or feeds the child.
+const stream = () => {
+  const listeners = []
+  return { on: (event, f) => { if (event === 'data') listeners.push(f) }, say: text => { for (const f of listeners) f(Buffer.from(text)) } }
+}
 require('node:child_process').spawn = (file, args, options) => {
   fake.spawns.push([file, args, options])
-  return { on: () => {}, unref: () => { fake.unrefs++ } }
+  const listeners = {}
+  const child = { stdout: stream(), stderr: stream(), unref: () => { fake.unrefs++ },
+    on: (event, f) => { (listeners[event] ||= []).push(f); return child },
+    emit: (event, ...values) => { for (const f of listeners[event] || []) f(...values) } }
+  fake.children.push(child)
+  return child
 }
 // A terminal: what was shown, and what was typed into it (text, whether Enter followed).
 const terminal = (name, pid = fake.pid) => ({ name, shown: 0, typed: [], disposed: 0, processId: Promise.resolve(pid),
@@ -174,10 +192,21 @@ const vscode = {
     onDidChangeActiveTerminal: f => { fake.activeTerminalChanged = f; return { dispose() {} } },
     onDidChangeActiveTextEditor: f => { fake.editorChanged = f; return { dispose() {} } },
     onDidChangeTextEditorSelection: f => { fake.selectionChanged = f; return { dispose() {} } },
+    createStatusBarItem: (id, alignment) => {
+      const item = { id, alignment, visible: false, disposed: 0, show() { this.visible = true }, hide() { this.visible = false },
+        dispose() { this.disposed++ } }
+      fake.statusItems.push(item)
+      return item
+    },
     createTerminal: options => {
       if (fake.terminalThrows) throw new Error('no terminal')
       fake.created.push(options)
       const made = terminal(options.name)
+      if (options.pty) { // an extension terminal: what it writes kept; VS Code opens it
+        made.written = ''
+        options.pty.onDidWrite(text => { made.written += text })
+        options.pty.open(undefined)
+      }
       fake.terminals.push(made)
       fake.terminalsChanged()
       return made
@@ -222,6 +251,7 @@ const vscode = {
     onDidChange: f => { fake.extensionsChanged = f; return { dispose() {} } },
   },
   ViewColumn: { Active: -1 },
+  StatusBarAlignment: { Left: 1, Right: 2 },
   env: {
     openExternal: target => { fake.opened.push(target.fsPath); return Promise.resolve(true) },
     get remoteName() { return fake.remoteName },
@@ -340,6 +370,10 @@ beforeEach(() => {
   fake.unrefs = 0
   fake.asked = []
   fake.choice = undefined
+  fake.notice = null
+  fake.notices = []
+  fake.children = []
+  fake.statusItems = []
   context = makeContext()
   activate(context)
 })
@@ -922,7 +956,17 @@ test('an old page\'s pi-cap request writes no request file (j438)', () => {
 // ---- Sinter update: the check in the background; the board's button asks VS Code's own confirm before any run -----
 
 const UPDATE_LINE = 'Sinter update available: 3 new (python sinter.py update)'
-const withUpdate = { ...DATA, board: { ...DATA.board, sinter_update: { class: 'forward', incoming: 3, line: UPDATE_LINE } } }
+const TITLE = 'Update Sinter: 3 new changes from its source.'
+const DETAIL = 'Reinstalls Sinter where this clone installed it. Open sessions keep the old files until you reload. ' +
+  'Undo: python sinter.py rollback --apply.'
+const NOTICE = { class: 'forward', incoming: 3, target: 'b'.repeat(40), line: UPDATE_LINE, title: TITLE, detail: DETAIL }
+const withUpdate = { ...DATA, board: { ...DATA.board, sinter_update: NOTICE } }
+const CONFIRM = [TITLE, { modal: true, detail: DETAIL }, 'Update Sinter']
+const FINISHED = 'Sinter update finished. Reload this window to use it; in Claude Code sessions run /reload-plugins.'
+const NOT_FINISHED = 'Sinter update did not finish: the Sinter update terminal says why and how to undo.'
+const UP_TO_DATE = 'Sinter is up to date.'
+const confirms = () => fake.asked.filter(([, options]) => options && options.modal)
+const toasts = () => fake.asked.filter(([text, button]) => text === TITLE && button === 'Update Sinter')
 const settled = () => new Promise(r => setImmediate(r))
 // A temp config whose installed.json names a clone holding sinter.py.
 const recordClone = config => {
@@ -933,13 +977,23 @@ const recordClone = config => {
   fs.writeFileSync(path.join(config, 'sinter', 'installed.json'), JSON.stringify({ sinter: clone }))
   return clone
 }
-// The extension started again in this config: what its activation spawned.
-const startedIn = () => {
+// The extension started again in this config: what its activation spawned. `globalState`: kept from an earlier start.
+const startedIn = (globalState = memento()) => {
   for (const s of context.subscriptions) s.dispose()
   fake.spawns = []
   fake.unrefs = 0
-  context = makeContext()
+  fake.children = []
+  fake.statusItems = []
+  context = makeContext(globalState)
   activate(context)
+}
+const updateItem = () => fake.statusItems.find(item => item.command === 'claudeBoard.updateSinter' && !item.disposed)
+// Confirmed through the status item's command: the run's terminal and its python child.
+const confirmedRun = async () => {
+  fake.choice = 'Update Sinter'
+  await fake.commands.get('claudeBoard.updateSinter')()
+  await settled()
+  return { terminal: named('Sinter update'), options: fake.created.at(-1), child: fake.children.at(-1) }
 }
 
 test('update check: no install record, or one without the sinter key, spawns nothing', () => {
@@ -962,13 +1016,13 @@ test('update check on activation: python, the clone\'s sinter.py update --check,
     const clone = recordClone(config)
     startedIn()
     const { python } = sessionsScript(process.env, process.platform, os.homedir())
-    assert.deepEqual(fake.spawns, [[python, [clone + '/sinter.py', 'update', '--check', '--max-age-hours', '5'],
+    assert.deepEqual(fake.spawns, [[python, [clone + '/sinter.py', 'update', '--check', '--max-age-hours', '23'],
       { cwd: clone, detached: true, stdio: 'ignore', windowsHide: true }]])
     assert.equal(fake.unrefs, 1)
   })
 })
 
-test('update check: again every 6 hours, and no more once the extension stops', () => {
+test('update check: again every 24 hours, and no more once the extension stops', () => {
   withConfig(config => {
     recordClone(config)
     for (const s of context.subscriptions) s.dispose() // before the mock: its clearInterval cannot clear real timers
@@ -977,13 +1031,13 @@ test('update check: again every 6 hours, and no more once the extension stops', 
     try {
       startedIn()
       assert.equal(fake.spawns.length, 1)
-      mock.timers.tick(6 * 3600_000 - 1)
+      mock.timers.tick(24 * 3600_000 - 1)
       assert.equal(fake.spawns.length, 1)
       mock.timers.tick(1)
       assert.equal(fake.spawns.length, 2)
       for (const s of context.subscriptions) s.dispose()
       context = makeContext() // afterEach disposes this one
-      mock.timers.tick(6 * 3600_000)
+      mock.timers.tick(24 * 3600_000)
       assert.equal(fake.spawns.length, 2)
     } finally {
       mock.timers.reset()
@@ -994,36 +1048,141 @@ test('update check: again every 6 hours, and no more once the extension stops', 
 test('Update Sinter: the page message alone opens a modal confirm and runs nothing; dismissed, no terminal', async () => {
   await withConfigAsync(async config => {
     recordClone(config)
+    fake.notice = NOTICE
     const v = ready(withUpdate)
     v.say({ type: 'updateSinter' })
     await settled()
-    assert.deepEqual(fake.asked, [[UPDATE_LINE, { modal: true }, 'Update Sinter']])
+    assert.deepEqual(fake.asked, [CONFIRM])
     assert.deepEqual(fake.created, [])
   })
 })
 
-test('Update Sinter: the confirm clicked opens the Sinter update terminal running update --apply in the clone', async () => {
+test('Update Sinter: the confirm clicked opens the Sinter update terminal; python runs update --apply in the clone, no shell', async () => {
   await withConfigAsync(async config => {
     const clone = recordClone(config)
+    fake.notice = NOTICE
     const v = ready(withUpdate)
     fake.choice = 'Update Sinter'
     v.say({ type: 'updateSinter' })
     await settled()
     const { python } = sessionsScript(process.env, process.platform, os.homedir())
-    assert.deepEqual(fake.created, [{ name: 'Sinter update', cwd: clone, shellPath: python,
-      shellArgs: [clone + '/sinter.py', 'update', '--apply'] }])
+    assert.equal(fake.created.length, 1)
+    assert.deepEqual(Object.keys(fake.created[0]).sort(), ['name', 'pty'])
+    assert.equal(fake.created[0].name, 'Sinter update')
     assert.equal(named('Sinter update').shown, 1)
+    const [file, args, options] = fake.spawns.at(-1)
+    assert.deepEqual([file, args, options.cwd, options.shell, options.stdio, options.env.PYTHONUNBUFFERED,
+      options.env.PYTHONIOENCODING], [python, [clone + '/sinter.py', 'update', '--apply'], clone, undefined,
+      ['ignore', 'pipe', 'pipe'], '1', 'utf-8'])
   })
 })
 
-test('Update Sinter: no update on the board, or no install record: no confirm, no terminal', async () => {
+test('Update Sinter: its output streams into the terminal, which stays open after the exit', async () => {
+  await withConfigAsync(async config => {
+    recordClone(config)
+    fake.notice = NOTICE
+    const { terminal, options, child } = await confirmedRun()
+    child.stdout.say('Moved main forward.\n')
+    child.stderr.say('one more\n')
+    child.emit('close', 0)
+    await settled()
+    assert.ok(terminal.written.startsWith('Moved main forward.\r\none more\r\n'), JSON.stringify(terminal.written))
+    assert.match(terminal.written, /exit code 0/)
+    assert.equal(options.pty.onDidClose, undefined, 'the extension never closes it')
+    assert.equal(terminal.disposed, 0)
+  })
+})
+
+test('Update Sinter: exit 0 offers the reload, which reloads the window; the notice is read again, no new check', async () => {
+  await withConfigAsync(async config => {
+    recordClone(config)
+    fake.notice = NOTICE
+    const { child } = await confirmedRun()
+    const spawned = fake.spawns.length
+    const read = fake.notices.length
+    fake.choice = 'Reload Window'
+    fake.notice = null
+    child.emit('close', 0)
+    await settled()
+    await settled()
+    assert.deepEqual(fake.asked.at(-1), [FINISHED, 'Reload Window'])
+    assert.deepEqual(fake.ran.at(-1), ['workbench.action.reloadWindow'])
+    assert.deepEqual(fake.warnings, [])
+    assert.equal(fake.notices.length, read + 1)
+    assert.equal(fake.spawns.length, spawned)
+    assert.equal(updateItem().visible, false)
+  })
+})
+
+test('Update Sinter: a non-zero exit warns; closed by the person first, the warning names the undo', async () => {
+  await withConfigAsync(async config => {
+    recordClone(config)
+    fake.notice = NOTICE
+    const failed = await confirmedRun()
+    failed.child.emit('close', 1)
+    await settled()
+    assert.deepEqual(fake.warnings, [NOT_FINISHED])
+    assert.ok(!fake.asked.some(([text]) => text === FINISHED))
+    fake.warnings = []
+    const closed = await confirmedRun()
+    closed.options.pty.close()
+    closed.child.emit('close', 2)
+    await settled()
+    assert.deepEqual(fake.warnings, ['Sinter update did not finish. Undo: python sinter.py rollback --apply.'])
+    assert.ok(!fake.asked.some(([text]) => text === FINISHED))
+  })
+})
+
+test('Update Sinter: python missing (error, then close) writes why and warns once; a signal exit warns', async () => {
+  await withConfigAsync(async config => {
+    recordClone(config)
+    fake.notice = NOTICE
+    const missing = await confirmedRun()
+    missing.child.emit('error', new Error('spawn python ENOENT'))
+    missing.child.emit('close', -4058)
+    await settled()
+    assert.deepEqual(fake.warnings, [NOT_FINISHED])
+    assert.match(missing.terminal.written, /Could not start .*ENOENT/)
+    assert.equal(missing.terminal.written.match(/Sinter update ended/g).length, 1)
+    fake.warnings = []
+    const killed = await confirmedRun() // the first run's end freed the next
+    killed.child.emit('close', null)
+    await settled()
+    assert.deepEqual(fake.warnings, [NOT_FINISHED])
+    assert.match(killed.terminal.written, /exit code none/)
+  })
+})
+
+test('Update Sinter: closed by the person, the run goes on; its exit 0 still offers the reload', async () => {
+  await withConfigAsync(async config => {
+    recordClone(config)
+    fake.notice = NOTICE
+    const { options, child } = await confirmedRun()
+    options.pty.close()
+    fake.choice = 'Reload Window'
+    child.emit('close', 0)
+    await settled()
+    await settled()
+    assert.deepEqual(fake.asked.at(-1), [FINISHED, 'Reload Window'])
+    assert.deepEqual(fake.ran.at(-1), ['workbench.action.reloadWindow'])
+    assert.deepEqual(fake.warnings, [])
+  })
+})
+
+test('Update Sinter: the status item command is listed for the command palette', () => {
+  const contributed = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')).contributes.commands
+  assert.deepEqual(contributed.filter(row => row.command === 'claudeBoard.updateSinter').map(row => [row.title, row.category]),
+    [['Update Sinter', 'Sinter']])
+})
+
+test('Update Sinter: no update waiting (whatever the board says), or no install record: no confirm, no terminal', async () => {
   await withConfigAsync(async config => {
     recordClone(config)
     fake.choice = 'Update Sinter'
-    const v = ready(DATA)
+    const v = ready(withUpdate)
     v.say({ type: 'updateSinter' })
     await settled()
-    assert.deepEqual(fake.asked, [])
+    assert.deepEqual(fake.asked, [[UP_TO_DATE]])
     assert.deepEqual(fake.created, [])
   })
   await withConfigAsync(async () => {
@@ -1056,6 +1215,7 @@ test('Update Sinter: a record that is not an absolute folder holding sinter.py g
 test('Update Sinter: a second click while its terminal runs is ignored; once it has ended, a click asks again', async () => {
   await withConfigAsync(async config => {
     recordClone(config)
+    fake.notice = NOTICE
     const v = ready(withUpdate)
     fake.choice = 'Update Sinter'
     v.say({ type: 'updateSinter' })
@@ -1063,13 +1223,121 @@ test('Update Sinter: a second click while its terminal runs is ignored; once it 
     v.say({ type: 'updateSinter' })
     await settled()
     assert.equal(fake.created.length, 1)
-    assert.equal(fake.asked.length, 1)
-    named('Sinter update').exitStatus = { code: 0 }
+    assert.equal(confirms().length, 1)
+    fake.children.at(-1).emit('close', 0)
+    await settled()
     v.say({ type: 'updateSinter' })
     await settled()
-    assert.equal(fake.asked.length, 2)
+    assert.equal(confirms().length, 2)
     assert.equal(fake.created.length, 2)
   })
+})
+
+test('status item: shown while --notice holds an update, hidden once it does not (read again when the check exits)', async () => {
+  await withConfigAsync(async config => {
+    const clone = recordClone(config)
+    fake.notice = NOTICE
+    startedIn()
+    await settled()
+    const { python } = sessionsScript(process.env, process.platform, os.homedir())
+    assert.deepEqual(fake.notices.at(-1), [python, [clone + '/sinter.py', 'update', '--notice'],
+      { cwd: clone, timeout: 15_000, windowsHide: true }])
+    const item = updateItem()
+    assert.deepEqual([item.visible, item.text, item.tooltip], [true, '$(cloud-download) Sinter update', TITLE])
+    fake.notice = null
+    fake.children[0].emit('exit', 0) // the detached check ended
+    await settled()
+    assert.equal(item.visible, false)
+  })
+})
+
+test('status item: no install record: no notice run, no item shown', async () => {
+  await withConfigAsync(async () => {
+    fake.notice = NOTICE
+    fake.notices = []
+    startedIn()
+    await settled()
+    assert.deepEqual(fake.notices, [])
+    assert.equal(updateItem().visible, false)
+  })
+})
+
+test('status item click with no board at all opens the confirm from a fresh --notice', async () => {
+  await withConfigAsync(async config => {
+    recordClone(config)
+    fake.notice = NOTICE
+    startedIn()
+    await settled()
+    fake.asked = []
+    const read = fake.notices.length
+    await fake.commands.get('claudeBoard.updateSinter')()
+    assert.deepEqual(fake.asked, [CONFIRM])
+    assert.equal(fake.notices.length, read + 1)
+  })
+})
+
+test('status item click on a stale notice (a hand git pull since): no confirm, says up to date, item hidden, no terminal', async () => {
+  await withConfigAsync(async config => {
+    recordClone(config)
+    fake.notice = NOTICE
+    startedIn()
+    await settled()
+    assert.equal(updateItem().visible, true)
+    fake.asked = []
+    fake.notice = null
+    fake.choice = 'Update Sinter'
+    await fake.commands.get('claudeBoard.updateSinter')()
+    assert.deepEqual(fake.asked, [[UP_TO_DATE]])
+    assert.equal(updateItem().visible, false)
+    assert.deepEqual(fake.created, [])
+  })
+})
+
+test('toast: once per target and at most once per 7 days, its key written before it shows', async () => {
+  await withConfigAsync(async config => {
+    recordClone(config)
+    const state = memento()
+    const writes = []
+    const update = state.update
+    state.update = (key, value) => { writes.push([key, toasts().length]); return update(key, value) }
+    fake.notice = NOTICE
+    startedIn(state)
+    await settled()
+    assert.equal(toasts().length, 1)
+    assert.deepEqual(writes, [['sinter.updateToast', 0]])
+    assert.equal(state.get('sinter.updateToast').target, NOTICE.target)
+    startedIn(state) // the same target again (another window, a restart)
+    await settled()
+    assert.equal(toasts().length, 1)
+    fake.notice = { ...NOTICE, target: 'c'.repeat(40) } // a new target within the 7 days
+    startedIn(state)
+    await settled()
+    assert.equal(toasts().length, 1)
+    state.update('sinter.updateToast', { target: NOTICE.target, at: Date.now() - 8 * 24 * 3600_000 })
+    startedIn(state)
+    await settled()
+    assert.equal(toasts().length, 2)
+  })
+})
+
+test('toast: its Update Sinter button opens the confirm', async () => {
+  await withConfigAsync(async config => {
+    recordClone(config)
+    fake.notice = NOTICE
+    fake.choice = 'Update Sinter'
+    startedIn()
+    await settled()
+    await settled()
+    assert.deepEqual(confirms(), [CONFIRM])
+  })
+})
+
+test('update cadence: daily, the check max age equal to sinterlib DAILY_MAX_AGE_HOURS, toast every 7 days at most', () => {
+  const { UPDATE_CHECK_MS, CHECK_MAX_AGE_HOURS, TOAST_MIN_DAYS } = require('../sinterUpdate.js')
+  const python = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'sinterlib', 'update_check.py'), 'utf8')
+  assert.equal(UPDATE_CHECK_MS, 24 * 3600_000)
+  assert.equal(CHECK_MAX_AGE_HOURS, parseInt(python.split('DAILY_MAX_AGE_HOURS = ')[1], 10))
+  assert.equal(TOAST_MIN_DAYS, 7)
 })
 
 test('a page message of a type the extension does not know runs nothing', async () => {

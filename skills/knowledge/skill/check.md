@@ -3,8 +3,9 @@
 1. `knowledge.py check`. Fix structural errors you caused; report the rest. `budget:` lines = rule files costing
    every reader too much context: trim, narrow `paths:` or split (capture.md, area rule), or report. For a guide index
    warning (`CLAUDE_INDEX_LINES` in knowledge_budget.py), propose one line per topic folder to the owner.
-   The default budget reads CLAUDE.md literally. In a confirmed pair, review the AGENTS.md index and size
-   separately. A clean check cannot confirm imported text fits.
+   The default budget reads CLAUDE.md literally (`check` keeps today's set; imports, guides and start folders are
+   priced by `knowledge.py budget`). In a confirmed pair, review the AGENTS.md index and size separately. A clean
+   check cannot confirm imported text fits: run `budget`.
 2. Semantic pass, bounded to: notes `check` lists as stale, notes the user names, notes the current work relies on.
    Never the whole library; never re-research a note nothing relies on.
 3. Per note: re-read its sources (web: fetch the page; local: what changed since `checked`).

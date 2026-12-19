@@ -13,6 +13,8 @@
     python sinter.py status [--brief]           how this machine differs from Sinter
     python sinter.py adopt ID                   keep this machine's edit: copy it into Sinter
     python sinter.py keep-local PATH            this machine's own: status stops listing it
+    python sinter.py profile [--tier full|standard [--apply]]   the list's profile; --tier: a new plan tier, then
+                                              install (its plan, or with --apply its write)
     python sinter.py uninstall [--apply]        remove what Sinter installed, put back what it replaced; plan first
     python sinter.py rollback [--apply]         undo the last install (twice: redo it); plan first
                                               (--restore-stores: also put back session stores too new for it)
@@ -24,8 +26,9 @@
     python sinter.py new [TEMPLATE]            list project templates or see the proposed roles and checks
     python sinter.py hardware [--json]         read local capacity once, without testing or installing a model
     python sinter.py doctor --json              read-only survey of this machine before any install
-    python sinter.py update [--apply | --check] update this git clone from origin and reinstall; plan first
-                                              (--check [--max-age-hours H]: background check, cache only)
+    python sinter.py update [--apply | --check | --notice]  update this git clone from origin and reinstall; plan first
+                                              (--check [--max-age-hours H]: background check, cache only;
+                                              --notice: the waiting update as JSON or null, files only)
     python sinter.py migrate [--apply] [--rehearse DIR]   an old install's state and settings to the new names;
                                               plan first (--rollback, --end, --clean, --verify: its undo and close)
     python sinter.py clear-allow [--apply]      remove allow rules the machine list does not name; plan first
@@ -34,9 +37,9 @@
     python sinter.py install-doc [--check]      rewrite INSTALL.md's generated block (--check: report drift only)
     python sinter.py guide [--write | --check]  open guide/index.html in a browser (--write: regenerate it;
                                               --check: report drift only)
-    python sinter.py publish [--apply] [--audit] [--allow-binary PATH]... [--new-top NAME]...   Sinter's public repo
-                                              (maintainer): one snapshot commit of good minus publish-ignore paths;
-                                              plan first
+    python sinter.py publish [--apply] [--audit] [--allow-binary PATH]... [--new-top NAME]... [--good-now d<N>]
+                                              Sinter's public repo (maintainer): one snapshot commit of the soaked
+                                              good minus publish-ignore paths; plan first
     python sinter.py publish --repo PROJECT [--apply] [--config-changed]   a shared project's own shared repo
 """
 import sys
@@ -62,7 +65,7 @@ os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')
 HERE = Path(__file__).resolve().parent
 # j462: commands that read or write the Claude config folder refuse a relative CLAUDE_CONFIG_DIR; packaging ones never
 CONFIG_COMMANDS = ('install', 'status', 'adopt', 'clear-allow', 'keep-local', 'uninstall', 'rollback', 'copy-plugins',
-                   'packs', 'restore-stores')
+                   'packs', 'restore-stores', 'profile')
 sys.path.insert(0, str(HERE))
 
 from sinterlib import account_window  # noqa: E402
@@ -76,6 +79,7 @@ from sinterlib import clear_allow  # noqa: E402
 from sinterlib import config  # noqa: E402
 from sinterlib import contribute  # noqa: E402
 from sinterlib import core_pieces  # noqa: E402
+from sinterlib import devmachine  # noqa: E402
 from sinterlib import doctor  # noqa: E402
 from sinterlib import extensions  # noqa: E402
 from sinterlib import full_pass  # noqa: E402
@@ -91,6 +95,7 @@ from sinterlib import packs  # noqa: E402
 from sinterlib import pi_session  # noqa: E402
 from sinterlib import plan as planning  # noqa: E402
 from sinterlib import plugin_copies  # noqa: E402
+from sinterlib import profile_tier  # noqa: E402
 from sinterlib import proven  # noqa: E402
 from sinterlib import publish as publishing  # noqa: E402
 from sinterlib import publish_repo  # noqa: E402
@@ -100,6 +105,7 @@ from sinterlib import status as statusing  # noqa: E402
 from sinterlib import uninstall as uninstalling  # noqa: E402
 from sinterlib import update as updating  # noqa: E402
 from sinterlib import update_check  # noqa: E402
+from sinterlib import update_notice  # noqa: E402
 from sinterlib import update_move  # noqa: E402
 
 
@@ -205,7 +211,11 @@ def build_parser(sinter_dir=HERE) -> argparse.ArgumentParser:
     uninstall = sub.add_parser('uninstall', help='remove what Sinter installed here and put back what it replaced; '
                                'plan first')
     uninstall.add_argument('--apply', action='store_true', help='do it, after a backup')
-    for harnessed in (install, status, adopt, keep, uninstall):
+    profile = sub.add_parser('profile', help="the machine list's profile; --tier changes the plan tier, then installs")
+    profile.add_argument('--tier', choices=config.TIERS,
+                         help='set the plan tier in the list this install reads, then run install (plan first)')
+    profile.add_argument('--apply', action='store_true', help='with --tier: the install that follows writes')
+    for harnessed in (install, status, adopt, keep, uninstall, profile):
         harnessed.add_argument('--harness', choices=config.HARNESSES,
                                help="claude (default), antigravity or codex (only when named); else the install "
                                     "recorded here, else the list's")
@@ -250,9 +260,11 @@ def build_parser(sinter_dir=HERE) -> argparse.ArgumentParser:
     update_mode.add_argument('--check', action='store_true',
                              help='background check: fetch privately, write the update cache the board reads; '
                                   'never moves a branch')
+    update_mode.add_argument('--notice', action='store_true',
+                             help="print the update the last check found as JSON, else null; reads files only")
     update_parser.add_argument('--max-age-hours', type=float, metavar='H',
                                help=f'with --check: skip when the cache is younger (default '
-                                    f'{update_check.DEFAULT_MAX_AGE_HOURS:g})')
+                                    f'{update_check.DAILY_MAX_AGE_HOURS:g})')
     window = sub.add_parser('account-window', help='the shortcut line for a second Claude account (INSTALL.md)')
     window.add_argument('--name', required=True, help='the account folder suffix: .claude-<name>, Code-<name>')
     window.add_argument('--print', action='store_true', required=True, help='print the line (the only action)')
@@ -270,6 +282,9 @@ def build_parser(sinter_dir=HERE) -> argparse.ArgumentParser:
                          help='a binary file new or changed since the published tip that may publish')
     publish.add_argument('--new-top', action='append', default=[], metavar='NAME',
                          help='a top-level entry the published tip lacks that may publish')
+    publish.add_argument('--good-now', metavar='d<N>',
+                         help='local good unsoaked, on the owner\'s yes: the decided id of '
+                              '"push-ok <full sha of good> good-now"')
     publish.add_argument('--repo', metavar='PROJECT',
                          help="a shared project (privacy share): its source branch to its own shared repo")
     publish.add_argument('--config-changed', action='store_true',
@@ -346,8 +361,11 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
         return 0
 
     if args.command == 'update':  # before _context: its own record check; the plan fetches only privately
+        if args.notice:  # files only: no process, git or network (the extension's status item and confirm)
+            print(json.dumps(update_notice.update_notice(env)))
+            return 0
         if args.check:  # no record check: a background runner learns of an update before any refusal
-            hours = update_check.DEFAULT_MAX_AGE_HOURS if args.max_age_hours is None else args.max_age_hours
+            hours = update_check.DAILY_MAX_AGE_HOURS if args.max_age_hours is None else args.max_age_hours
             return update_check.check(sinter_dir, env, now, hours)
         return update_move.apply(sinter_dir, env) if args.apply else updating.main_plan(sinter_dir, env)
 
@@ -493,6 +511,7 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
                 lines = planning.format_plan(context, items, vscode, _install_flags(args, context))
                 if full:
                     lines += packs.reminder(config.config_dir(env), now)
+                lines += devmachine.plan_lines(context, sinter_dir)  # an offer only; Windows only
             if args.skip_editor_extensions:
                 lines.append('Editor extensions left unchanged for this install. This run cannot advance good.')
             if not claude:  # review I1: the Claude tree's prefix copy, read only; before an apply's Check lines
@@ -598,8 +617,24 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
                                          canary=_canary(sinter_dir, env, choice), allow_binary=args.allow_binary,
                                          new_top=args.new_top, now=datetime.now(timezone.utc),
                                          repo=publish_repo.repo_path(args.repo, env) if args.repo else None,
-                                         config_changed=args.config_changed)
+                                         config_changed=args.config_changed, good_now=args.good_now)
             failed = code != 0
+        elif args.command == 'profile':  # j755: read only; --tier writes one list file, then install runs again
+            if args.apply and args.tier is None:
+                raise config.Refusal(profile_tier.APPLY_ALONE)
+            if not record.machine:
+                raise config.Refusal(profile_tier.NOT_INSTALLED)
+            context = _context(sinter_dir, env, record, None, harness=choice)
+            if args.tier is None:
+                lines = profile_tier.show(context, record)
+            else:
+                lines, again, unfinished = profile_tier.change(context, record, args.tier, env, args.apply)
+                if again is not None:  # install's gates, plan, Check line and exit code, by construction
+                    print('\n'.join(lines))
+                    code = main(again, env=env, sinter_dir=sinter_dir, now=now, python_ok=python_ok, opener=opener)
+                    if code != 0:  # F4: the list changed, CLAUDE.md did not
+                        print(unfinished)
+                    return code
         elif args.command == 'adopt':
             context = _context(sinter_dir, env, record, None, harness=choice)
             lines = applying.adopt(context, record, args.id)

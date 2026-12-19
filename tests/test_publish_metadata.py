@@ -4,6 +4,7 @@ checked unless allowed (`--allow-binary`, privacy.json `allow.binaries`). Fixtur
 remotes under tmp only; names invented."""
 from __future__ import annotations
 
+import base64
 import gzip
 import io
 import json
@@ -195,6 +196,18 @@ def test_jpeg_with_gps_refused_at_publish_repo(tmp_path):
     code, lines = first_publish(project, apply=True, allow_binary=['photos/trip.jpg'])
     assert code == 1, lines
     assert any('photos/trip.jpg' in line and 'location' in line for line in lines), lines
+    assert heads(project) == {}
+
+
+def test_data_uri_image_read_like_a_binary_at_publish_repo(tmp_path):
+    """M3: an image inline as a data: URI in a text file gets the D19 reading a binary file gets."""
+    project = make_project(tmp_path)
+    inline = base64.b64encode(gps_jpeg()).decode()
+    (project.root / 'page.html').write_text(f'<p>trip</p><img src="data:image/jpeg;base64,{inline}">', encoding='utf-8')
+    commit(project.root)
+    code, lines = first_publish(project, apply=True)
+    assert code == 1, lines
+    assert any('page.html:1 (data: URI)' in line and 'location' in line for line in lines), lines
     assert heads(project) == {}
 
 

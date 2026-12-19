@@ -25,7 +25,8 @@ from sessions_base import (CLOSED_LONG_DAYS, command_word, CURRENT_NOTE, grant_j
                            Refusal, RETITLED, _stamp, State, TO_TRIAGE_NOTE, Who)
 from sessions_coordination import project_coordinator
 from sessions_directory import build_directory, Caller, Directory
-from sessions_files import Ask, _own_key, SessionFile, _writing
+from sessions_files import _own_key, SessionFile, _writing
+from sessions_ask_items import Ask
 from sessions_harness import session_word
 from sessions_project_commands import _is_coordinator
 from sessions_resolve import resolve_session

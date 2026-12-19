@@ -26,6 +26,7 @@ import sessions_trust_cli as trust_cli
 import sessions_trust_floor as floor
 from helpers import NOW
 from sessions_base import Refusal
+from sessions_land_state import pid_view
 from sessions_pi_local import key_env_name, key_path, local_root, provider_checksum, write_key
 from sessions_pi_local_template import template_path
 from sessions_pi_manifest import artefact_path, entry_uses_path, read_artefact, write_uses
@@ -192,6 +193,7 @@ def test_remove_ignores_server_json_pid_not_runner(net, machine, capsys):
     p = installed(net)
     server.acquire(ENV, p, None, 'hand', NOW, lambda root, job: True)
     machine.argv_of[FIRST_SERVER_PID] = ['C:/Windows/notepad.exe', 'notes.txt']
+    machine.up = False  # the server went; its port is silent (j681 F2: an answering port keeps the hold)
     remove.remove_local(ENV, NAME, NOW, False, confirm=YES)
     assert [event for event in machine.events if event[0] == 'exit'] == []
     assert (FIRST_SERVER_PID, FIRST_SERVER_PID * 10) in machine.running
@@ -219,6 +221,22 @@ def test_remove_uncheckable_owner_deletes_nothing_exit_nonzero(net, machine, mon
     machine.argv_of[FIRST_SERVER_PID] = None  # its command line unreadable: UNCHECKABLE
     stop_refused(monkeypatch, capsys)
     assert (FIRST_SERVER_PID, FIRST_SERVER_PID * 10) in machine.running
+
+
+def test_remove_meeting_a_hold_marker_says_the_hold_is_kept(net, machine, monkeypatch, capsys):
+    """j681 P4: a hold marker (no pid) while another program answers on the port: the removal refuses with the
+    PortHeld explanation, never as an unreadable record; nothing removed."""
+    p = installed(net)
+    server.acquire(ENV, p, None, 'hand', NOW, lambda root, job: True)
+    path = server.server_json(ENV, NAME)
+    path.write_text(json.dumps({'provider': NAME, 'portHeld': True, 'view': pid_view(), 'baseUrl': p.base_url,
+                                'since': '2026-12-18T00:00:00Z',
+                                'holder': {'root': '', 'session': '', 'job': '', 'what': f'server {NAME}'}}),
+                    encoding='utf-8')
+    machine.serve_foreign()
+    with pytest.raises(Refusal, match='Not stopped: Hold kept for qwen-local: a program Sinter did not start'):
+        remove.remove_local(ENV, NAME, NOW, False, confirm=YES)
+    assert NAME in load_models(state_dir(ENV)).local and path.exists()
 
 
 def test_remove_stop_failed_deletes_nothing_exit_nonzero(net, machine, monkeypatch, capsys):

@@ -577,7 +577,7 @@ def test_two_runs_one_worktree_do_not_adopt_a_present_ticket(tmp_path):
 class ReadOnly(Queue):
     """A ticket folder this run can read and not write."""
 
-    def join(self, key, expected_s, need=None):
+    def join(self, key, expected_s, need=None, urgent=False):
         raise PermissionError(errno.EACCES, 'read-only folder')
 
 

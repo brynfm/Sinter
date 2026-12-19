@@ -30,12 +30,12 @@ LOG_FILE = 'guard-stdin.jsonl'
 PROOF_FILE = 'guard-proven.json'
 # install writes these beside each other (this order); the proof hashes them
 GUARD_FILES = ('guard.py', 'guard_windows.py', 'guard_requests.py', 'guard_claudefiles.py', 'guard_lexer.py',
-               'guard_reader.py', 'guard_shell.py', 'guard_git_tree.py', 'guard_git.py', 'guard_codex_forms.py',
-               'guard_codex.py', 'codex_guard.py')
+               'guard_reader.py', 'guard_shell.py', 'guard_git_tree.py', 'guard_git_refs.py', 'guard_git.py',
+               'guard_codex_forms.py', 'guard_codex.py', 'codex_guard.py')
 MODULE_NAMES = ('guard', 'guard_windows', 'guard_requests', 'guard_claudefiles', 'guard_lexer', 'guard_reader',
-                'guard_shell', 'guard_git_tree', 'guard_git', 'guard_codex_forms', 'guard_codex')
+                'guard_shell', 'guard_git_tree', 'guard_git_refs', 'guard_git', 'guard_codex_forms', 'guard_codex')
 GUARD_PARTS = ('guard_windows', 'guard_claudefiles', 'guard_requests', 'guard_lexer', 'guard_reader',  # guard.py's
-               'guard_shell')
+               'guard_shell', 'guard_git_tree', 'guard_git_refs', 'guard_git')  # git half: shared with AG
 PROOF_RULE = 'G1'
 PROOF_PREFIX = 'guard G1:'
 POSIX_SHELLS = ('bash', 'sh', 'zsh')
@@ -99,8 +99,6 @@ def load_guard(folder):
     if not callable(judge) or not isinstance(profile_class, type):
         raise GuardBroken(BROKEN_TEXT)
     try:
-        _load('guard_git_tree', folder, loaded)
-        _load('guard_git', folder, loaded)
         _load('guard_codex_forms', folder, loaded)
         codex = _load('guard_codex', folder, loaded)
     except Exception:

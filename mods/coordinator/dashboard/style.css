@@ -1154,7 +1154,7 @@ details.fold[open] > summary { margin-bottom: var(--space-2); }
     grid-template-columns: minmax(230px, 1fr) minmax(0, 1.3fr) minmax(160px, 1fr);
     column-gap: var(--space-4);
     /* The first column's lines take a row each; the last row takes what the gauges stand taller, so no gap opens. */
-    grid-template-rows: repeat(6, auto) 1fr;
+    grid-template-rows: repeat(7, auto) 1fr;
     align-items: start;
   }
   .head-top, .stale-row, .head-line { grid-column: 1; }

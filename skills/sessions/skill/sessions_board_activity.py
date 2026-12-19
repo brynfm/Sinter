@@ -12,7 +12,8 @@ from sessions_base import (
     CHEAP_CONTEXT, CLEARED_STUCK_HOURS, OPENED_FILE, REOPEN_WAIT_MINUTES, USER_QUIET_MINUTES, FRESH_START_SECONDS,
     HANDOVER_STUCK_HOURS, STUCK_OVERDUE_TIMES, WAIT_STUCK_HOURS, _parse_stamp, _text, Record, STALE_GAP_MINUTES,
     STALE_MINUTES, _stamp)
-from sessions_files import Ask, asks_on_user, stuck_on_user, SessionFile, Status
+from sessions_files import SessionFile, Status
+from sessions_ask_items import Ask, asks_on_user, stuck_on_user
 from sessions_coordination import Coordinator
 from sessions_background import is_working
 from sessions_directory import Directory, Dormant, Row

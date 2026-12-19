@@ -22,7 +22,8 @@ const stopOwner = async ($: EngineInterface, tasks: Tasks, owner: string) => {
   for (const task of held) await $.tool.call({ tool: 'TaskStop', task_id: task } as never).catch(() => undefined)
 }
 
-export const registerLeftovers = (on: On) => {
+// turnEnded: another part's listener on the one `turn.complete` hook the kit allows (owner.ts, j296 D1).
+export const registerLeftovers = (on: On, turnEnded: (agentId: string | undefined) => void = () => {}) => {
   const tasks: Tasks = new Map()
 
   for (const { tool } of SHELL_TOOLS) {
@@ -46,6 +47,7 @@ export const registerLeftovers = (on: On) => {
   }).catch(($, e, next) => next(e))
 
   on('turn.complete', async ($, e, next) => {
+    turnEnded(e.agentId)
     if (e.agentId !== undefined && e.reason !== 'answer') await stopOwner($, tasks, e.agentId)
     return next(e)
   }).catch(($, e, next) => next(e))

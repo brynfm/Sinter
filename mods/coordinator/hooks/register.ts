@@ -119,6 +119,7 @@ const readTheBoard: Step = async ($, tick) => {
   live.dashboard = live.roles && `${live.roles}/dashboard`
   if (live.roles && live.claudeSessions === null) live.claudeSessions = `${await configFolder($)}/sessions`
   if (live.dashboard && !wasCoordinator) await phoneAtTakeOver($) // j152: a phone attached before this read
+  await seatCheck($, wasCoordinator)
   if (live.dashboard && !live.beating) {
     live.beating = true
     $.clock.every(BEAT_MS, () => {
@@ -130,6 +131,19 @@ const readTheBoard: Step = async ($, tick) => {
   if (!tick.cycle && live.dashboard && planOpen(got.board.day, live.boardReadAt)) tick.advance = await advancePlan($)
   await finishedCheck($, got.board).catch(error => note($, `finished check failed: ${String(error).slice(0, 160)}`))
   return live.dashboard ? undefined : ROLE_RECHECK_MS
+}
+
+// j765 D5: every step in the coordinator's place runs only after a board naming this session its coordinator (the
+// tick stops at readTheBoard otherwise; sessions.py refuses advance and grant to any other caller). The seat gone since
+// the last read: said once, a note and the next prompt's context, until the seat is back. The mod claims nothing back.
+export const SEAT_GONE = 'The coordinator mod: the board does not name this session the coordinator now, so the mod ' +
+  "grants, sends and wakes nothing in the coordinator's place. `sessions.py board` or the sessions tool names who " +
+  'holds the seat; the mod claims nothing back.'
+async function seatCheck($: EngineInterface, wasCoordinator: boolean) {
+  if (live.dashboard) live.seatNotice = null
+  if (live.dashboard || !wasCoordinator) return
+  live.seatNotice = SEAT_GONE
+  await note($, SEAT_GONE)
 }
 
 // The engine traces `$` only through direct calls to named functions, so the steps are called by name.
@@ -624,12 +638,14 @@ export const register: Register = (on, options) => {
       }
     }
     const fable = fableTake(FABLE_MAIN)
-    if (digest === null && fable.length === 0 && reminder === null) return next(e)
+    const seat = live.seatNotice // j765 D5: once, till a prompt takes it in
+    if (digest === null && fable.length === 0 && reminder === null && seat === null) return next(e)
     const keepFable = () => live.fableLines.set(FABLE_MAIN, [...fable, ...(live.fableLines.get(FABLE_MAIN) ?? [])])
     let result: Awaited<ReturnType<typeof next>>
     try {
       const context = [...(e.context ?? []), ...fable, ...(digest === null ? [] : [digest])]
       if (reminder !== null) context.push(reminder)
+      if (seat !== null) context.push(seat)
       result = await next({ ...e, context })
     } catch (error) {
       if (due && reminder !== null) due.state = 'due'
@@ -641,6 +657,7 @@ export const register: Register = (on, options) => {
       due.state = entered.includes(reminder) ? 'done' : 'due' // dropped or stripped: read afresh next time
     }
     if (!fable.every(line => entered.includes(line))) keepFable()
+    if (seat !== null && entered.includes(seat) && live.seatNotice === seat) live.seatNotice = null
     if (digest !== null && entered.includes(digest)) await clearCarried($, held)
     return result
   }).catch(($, e, next) => next(e))
@@ -686,6 +703,13 @@ export const register: Register = (on, options) => {
       const now = await $.clock.now()
       live.busySince = null
       live.lastActiveMs = now
+      // j762 T1 M1: the newest main turn wins between ticks: an answer after an error clears the suspicion, an error
+      // after an answer clears turnOk.
+      if (e.reason === 'answer' && e.isAborted !== true) {
+        live.turnOk = true
+        live.usageSuspect = false
+      }
+      if (e.reason === 'error') live.turnOk = false
       if (live.lastWakeAt !== null && now - live.lastWakeAt < SUSPECT_WINDOW_MS) {
         if (e.reason === 'error') live.usageSuspect = true
         live.wakeOk = e.reason !== 'error'

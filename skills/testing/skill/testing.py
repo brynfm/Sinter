@@ -39,9 +39,11 @@ if os.path.dirname(os.path.abspath(__file__)) not in sys.path:
 sys.modules.setdefault('testing', sys.modules[__name__])
 import testing_behind
 import testing_covered
+import testing_day
 import testing_done_when
 import testing_escapes
 import testing_findings
+import testing_hold
 import testing_models
 import testing_once
 import testing_select
@@ -59,285 +61,18 @@ from testing_launch import (FAIL_CONTEXT_LINES, FAIL_MARKS, FAIL_SHOWN_LINES, NO
 from testing_records import (LOAD_CPU_PERCENT, SLOWER_HISTORY, STATUS_FILE, _append_lines, _cover, _flag_texts, _number,
                              _remove_old_files, _reuse_text, _seconds_text, _spike_text, _status_from, _status_lines,
                              _who, full_reuse, now_utc, pass_time, read_records, rebuild_status, stamp, target_reuse,
-                             committed_tree, proven_heads)
+                             committed_tree, proven_heads, with_shared)
+from testing_config import (FULL_KEYS, MAP_PATH, NAME_PATTERN, TARGET_KEYS, TOP_KEYS, Config, ConfigError, Full,
+                            Target, _argv, _check_junit, _check_keys, _config_hash, _fail, _flag,
+                            _optional_positive, _positive, _strings, load_config)
 
 # Windows: a git.exe in the starting folder must not run in place of git; Claude Code sets this, a plain terminal does not.
 os.environ.setdefault('NoDefaultCurrentDirectoryInExePath', '1')
 
-MAP_PATH = '.claude/tests.json'
 GIT_TIMEOUT_SECONDS = 300
 TOOL_TIMEOUT_SECONDS = 30
 LFS_VERSION_LINE = b'version https://git-lfs.github.com/spec/v1\n'
 LFS_POINTER_MAX_BYTES = 1024  # git-lfs spec: a pointer file is smaller than this
-
-
-# --- config ---------------------------------------------------------------------------------------------------------
-
-class ConfigError(Exception):
-    """The map is missing or invalid: exit 2 with this reason."""
-
-
-@dataclass(frozen=True)
-class Target:
-    name: str
-    paths: tuple[str, ...]           # globs as configured
-    command: tuple[str, ...]         # argv as configured (placeholders unexpanded)
-    # Effective input set: paths + inputs as configured + shared_inputs, deduped. A changed path matching it selects
-    # the target, and its entries key the target id: whatever a target reads selects it and keys it.
-    inputs: tuple[str, ...]
-    budget_seconds: float | None
-    timeout_seconds: float | None
-    junit: bool
-    one: tuple[str, ...] | None = None  # argv for one named test, with {test}; run by `run --one`
-    full_only: bool = False             # whole-tree target: never selected by a change, runs in the full tier only
-    fallback: bool = False              # catch-all: selected only by paths no non-fallback target matches
-    always: bool = False                # any changed input selects it; never maps a path (category, full id)
-    budget_processes: int | None = None  # processes its command may start (Windows count); needs headroom
-    keys: tuple[str, ...] = ()           # files that key its id and never select it: an old pass is not reused
-    alone: bool = False                  # lanes: runs with no other unit, last; outside its config hash
-    main: bool = False                   # in the main tier (`run --main`): the top seams a push checks; outside its hash
-
-
-@dataclass(frozen=True)
-class Full:
-    command: tuple[str, ...] | None  # None: the full tier runs every target
-    covers: tuple[str, ...] | None   # target names the command covers, map order; None without a command
-    budget_minutes: float
-    timeout_seconds: float | None
-    junit: bool
-    side_by_side: bool = False       # opt-in: the full tier runs its units in lanes (testing_lanes); outside the hash
-
-
-@dataclass(frozen=True)
-class Config:
-    full: Full
-    targets: tuple[Target, ...]
-    no_tests: tuple[str, ...]
-    full_on: tuple[str, ...]
-    shared_inputs: tuple[str, ...]
-    slowest: int
-    reuse_max_age_hours: float
-    tool_versions: tuple[tuple[str, ...], ...]
-    env_keys: tuple[str, ...]
-    hashes: dict[str, str]           # target name, or 'full' -> config hash of that entry
-    file_lines: testing_sizes.FileLines = testing_sizes.FileLines()  # `sizes` limits: soft, hard, exempt globs
-
-    def target(self, name: str) -> Target:
-        for target in self.targets:
-            if target.name == name:
-                return target
-        raise KeyError(name)
-
-    @property
-    def beside(self) -> tuple[str, ...]:
-        """Targets the full command does not cover: the full tier runs them beside it. None without a command."""
-        if self.full.covers is None:
-            return ()
-        return tuple(t.name for t in self.targets if t.name not in self.full.covers)
-
-
-TOP_KEYS = frozenset({'version', 'full', 'targets', 'no_tests', 'full_on', 'shared_inputs', 'slowest',
-                      'reuse_max_age_hours', 'tool_versions', 'env_keys', 'fileLines'})
-FULL_KEYS = frozenset({'command', 'covers', 'budget_minutes', 'junit', 'timeout_seconds', 'side_by_side'})
-TARGET_KEYS = frozenset({'name', 'paths', 'command', 'inputs', 'budget_seconds', 'timeout_seconds', 'junit', 'one',
-                         'tier', 'fallback', 'always', 'budget_processes', 'keys', 'batch_shared', 'alone', 'main', 'note'})
-NAME_PATTERN = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*\Z')  # names start file names: logs/<name>-<pid>-<ms>.log
-
-
-def _fail(where: str, reason: str) -> ConfigError:
-    return ConfigError(f'{MAP_PATH}: {where}: {reason}')
-
-
-def _check_keys(value: Any, allowed: frozenset[str], where: str) -> dict[str, Any]:
-    if not isinstance(value, dict):
-        raise _fail(where, 'must be an object')
-    unknown = sorted(set(value) - allowed)
-    if unknown:
-        raise _fail(where, f'unknown key {", ".join(unknown)}')
-    return value
-
-
-def _strings(value: Any, where: str, globs: bool = False) -> tuple[str, ...]:
-    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
-        raise _fail(where, 'must be a list of strings')
-    if globs:
-        for pattern in value:
-            try:
-                compile_glob(pattern)
-            except ConfigError as err:
-                raise _fail(where, str(err)) from None
-    return tuple(value)
-
-
-def _argv(value: Any, where: str) -> tuple[str, ...]:
-    argv = _strings(value, where)
-    if not argv or not argv[0]:
-        raise _fail(where, 'must be a non-empty argv list')
-    return argv
-
-
-def _positive(value: Any, where: str) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
-        raise _fail(where, 'must be a positive number')
-    return float(value)
-
-
-def _optional_positive(raw: dict[str, Any], key: str, where: str) -> float | None:
-    return _positive(raw[key], f'{where}.{key}') if key in raw else None
-
-
-def _flag(raw: dict[str, Any], key: str, where: str) -> bool:
-    value = raw.get(key, False)
-    if not isinstance(value, bool):
-        raise _fail(f'{where}.{key}', 'must be true or false')
-    return value
-
-
-def _check_junit(command: tuple[str, ...], junit: bool, where: str) -> None:
-    has_placeholder = any('{junit}' in element for element in command)
-    if junit and not has_placeholder:
-        raise _fail(where, 'junit is true but the command has no {junit}')
-    if has_placeholder and not junit:
-        raise _fail(where, '{junit} in the command needs junit: true')
-
-
-def _config_hash(entry: Any) -> str:
-    canonical = json.dumps(entry, sort_keys=True, separators=(',', ':'))
-    return hashlib.sha256(canonical.encode('utf-8')).hexdigest()
-
-
-def load_config(root: Path) -> Config:
-    """Reads and checks `<root>/.claude/tests.json`; raises ConfigError with the reason."""
-    try:
-        text = (Path(root) / MAP_PATH).read_text(encoding='utf-8')
-    except FileNotFoundError:
-        raise ConfigError(f'no map: {MAP_PATH}') from None
-    except OSError as err:
-        raise ConfigError(f'{MAP_PATH}: cannot read: {err}') from None
-    try:
-        data = json.loads(text)
-    except json.JSONDecodeError as err:
-        raise ConfigError(f'{MAP_PATH}: not JSON: {err}') from None
-    data = _check_keys(data, TOP_KEYS, 'top level')
-    if data.get('version') != 1 or isinstance(data.get('version'), bool):
-        raise _fail('version', 'must be 1')
-
-    shared_inputs = _strings(data.get('shared_inputs', []), 'shared_inputs', globs=True)
-    raw_targets = data.get('targets', [])
-    if not isinstance(raw_targets, list):
-        raise _fail('targets', 'must be a list')
-    targets: list[Target] = []
-    hashes: dict[str, str] = {}
-    for index, raw in enumerate(raw_targets):
-        raw = _check_keys(raw, TARGET_KEYS, f'targets[{index}]')
-        name = raw.get('name')
-        if not isinstance(name, str) or not NAME_PATTERN.match(name):
-            raise _fail(f'targets[{index}].name', 'must be letters, digits, ".", "_" or "-", first a letter or digit')
-        if name == 'full':
-            raise _fail(f'targets[{index}].name', '"full" is the full tier\'s name')
-        if name in hashes:
-            raise _fail(f'targets[{index}].name', f'{name} is used twice')
-        where = f'target {name}'
-        always = _flag(raw, 'always', where)
-        for key in ('command',) if always else ('paths', 'command'):
-            if key not in raw:
-                raise _fail(where, f'{key} is required')
-        paths = _strings(raw['paths'], f'{where}.paths', globs=True) if 'paths' in raw else ('**',)
-        command = _argv(raw['command'], f'{where}.command')
-        given = _strings(raw['inputs'], f'{where}.inputs', globs=True) if 'inputs' in raw else ()
-        inputs = tuple(dict.fromkeys(paths + given + shared_inputs))  # adds to paths, never replaces them
-        if not inputs:  # a constant id: REUSED forever
-            raise _fail(where, 'paths is empty')
-        junit = _flag(raw, 'junit', where)
-        _check_junit(command, junit, where)
-        one = _argv(raw['one'], f'{where}.one') if 'one' in raw else None
-        tier = raw.get('tier', 'targeted')
-        if tier not in ('targeted', 'full'):
-            raise _fail(f'{where}.tier', 'must be "targeted" or "full"')
-        if one is not None and not any('{test}' in element for element in one):
-            raise _fail(f'{where}.one', 'needs {test}')
-        fallback = _flag(raw, 'fallback', where)
-        _flag(raw, 'batch_shared', where)  # read by `sessions.py batch` alone (its B5 check); checked here
-        if always and tier == 'full':
-            raise _fail(where, 'always targets run on every change; tier full never does')
-        if always and fallback:
-            raise _fail(where, 'always and fallback: a fallback takes only unclaimed paths')
-        count = raw.get('budget_processes')
-        if count is not None and (type(count) is not int or count <= 0):
-            raise _fail(f'{where}.budget_processes', 'must be a whole number above 0')
-        targets.append(Target(name, paths, command, inputs, _optional_positive(raw, 'budget_seconds', where),
-                              _optional_positive(raw, 'timeout_seconds', where), junit, one, tier == 'full',
-                              fallback, always, count, _strings(raw.get('keys', []), f'{where}.keys', globs=True),
-                              _flag(raw, 'alone', where), _flag(raw, 'main', where)))
-        # Only what changes a result: budget and timeout edits keep reuse; paths and inputs change the id's entries.
-        hashes[name] = _config_hash({'command': list(command), 'junit': junit})
-
-    if 'full' not in data:
-        raise _fail('full', 'is required (full.budget_minutes)')
-    full_raw = _check_keys(data['full'], FULL_KEYS, 'full')
-    if 'budget_minutes' not in full_raw:
-        raise _fail('full', 'full.budget_minutes is required')
-    budget_minutes = _positive(full_raw['budget_minutes'], 'full.budget_minutes')
-    full_junit = _flag(full_raw, 'junit', 'full')
-    full_command: tuple[str, ...] | None = None
-    covers: tuple[str, ...] | None = None
-    if 'command' not in full_raw:
-        for key in ('covers', 'junit'):
-            if key in full_raw:
-                raise _fail(f'full.{key}', 'needs full.command')
-        if not targets:
-            raise ConfigError(f'{MAP_PATH}: no targets and no full command')
-    else:
-        full_command = _argv(full_raw['command'], 'full.command')
-        _check_junit(full_command, full_junit, 'full')
-        if 'covers' not in full_raw:
-            raise _fail('full.command', "needs covers: 'all' or a list of target names")
-        if full_raw['covers'] == 'all':
-            covers = tuple(t.name for t in targets)
-        else:
-            listed = _strings(full_raw['covers'], 'full.covers')
-            missing = [name for name in listed if name not in hashes]
-            if missing:
-                raise _fail('full.covers', f'names no target: {", ".join(missing)}')
-            covers = tuple(t.name for t in targets if t.name in listed)
-    # Without a command the full tier covers every target.
-    covered = covers if covers is not None else tuple(t.name for t in targets)
-    hashes['full'] = _config_hash({'command': list(full_command) if full_command is not None else None,
-                                   'junit': full_junit, 'covers': sorted(covered)})
-
-    slowest = data.get('slowest', 10)
-    if isinstance(slowest, bool) or not isinstance(slowest, int) or slowest < 0:
-        raise _fail('slowest', 'must be a whole number, 0 or more')
-    max_age = data.get('reuse_max_age_hours', 24)
-    if isinstance(max_age, bool) or not isinstance(max_age, (int, float)) or not math.isfinite(max_age) \
-            or max_age < 0:
-        raise _fail('reuse_max_age_hours', 'must be a number, 0 or more')
-    raw_tools = data.get('tool_versions', [])
-    if not isinstance(raw_tools, list):
-        raise _fail('tool_versions', 'must be a list of argv lists')
-    tool_versions = tuple(_argv(argv, f'tool_versions[{i}]') for i, argv in enumerate(raw_tools))
-    for i, argv in enumerate(tool_versions):
-        for placeholder in ('{junit}', '{basetemp}'):
-            if any(placeholder in element for element in argv):
-                raise _fail(f'tool_versions[{i}]', f'{placeholder} has no file here')
-    env_keys = _strings(data.get('env_keys', []), 'env_keys')
-    if not all(env_keys):
-        raise _fail('env_keys', 'an empty name')
-
-    return Config(
-        full=Full(full_command, covers, budget_minutes, _optional_positive(full_raw, 'timeout_seconds', 'full'),
-                  full_junit, _flag(full_raw, 'side_by_side', 'full')),
-        targets=tuple(targets),
-        no_tests=_strings(data.get('no_tests', []), 'no_tests', globs=True),
-        full_on=_strings(data.get('full_on', []), 'full_on', globs=True),
-        shared_inputs=shared_inputs,
-        slowest=slowest,
-        reuse_max_age_hours=float(max_age),
-        tool_versions=tool_versions,
-        env_keys=env_keys,
-        hashes=hashes,
-        file_lines=testing_sizes.parse_limits(data),
-    )
 
 
 # --- globs ----------------------------------------------------------------------------------------------------------
@@ -967,6 +702,28 @@ def _busy_load(env: Mapping[str, str]) -> dict[str, Any]:
     return found if isinstance(found, dict) else {}
 
 
+OWN_TIMEOUT_SECONDS = 10
+
+
+def own_hold(env: Mapping[str, str]) -> str | None:
+    """`sessions.py busy --own --json` before a turn: its held line while the calling session's own processes are over
+    their limit; None otherwise. No sessions skill, no answer, an error or no session record: None (fail open: CI and
+    plain terminals go on). Never the mid-run probe: a run's own workers never pause it."""
+    script = _sessions_script(env)
+    if not script.is_file():
+        return None
+    try:
+        done = subprocess.run([sys.executable, str(script), 'busy', '--own', '--json'], stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=OWN_TIMEOUT_SECONDS, env=dict(env))
+        found = json.loads(done.stdout.decode('utf-8', 'replace'))
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    if not isinstance(found, dict) or found.get('over') is not True:
+        return None
+    line = found.get('line')
+    return line if isinstance(line, str) and line else "Held: this session's own processes are over their limit."
+
+
 def _paused_line(unit: str, reason: str) -> dict[str, Any]:
     """The run record's pause line: which unit waited, why (the busy text), and the load reading then."""
     return {'kind': 'paused', 'time': stamp(now_utc()), 'unit': unit, 'reason': reason, 'load': _busy_load(os.environ),
@@ -1112,6 +869,7 @@ class RunPlan:
     narrowed: dict[str, testing_select.Narrowed] = field(default_factory=dict)  # targeted: test files per target
     picks: dict[str, list[str]] = field(default_factory=dict)  # target -> the changed paths that selected it
     proven: frozenset[str] = frozenset()  # heads already proven by a clean full pass: a whole reuse adds no line
+    asked_full: bool = False            # --full said so (a fallback to the full tier is not)
 
 
 def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], args: argparse.Namespace,
@@ -1144,9 +902,10 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
         error = 'nothing picked'
         scope = 'nothing picked'
     else:
-        changed = changed_paths(root, args.since, args.files, last_head)
+        select_since = getattr(args, 'select_since', None) or args.since
+        changed = changed_paths(root, select_since, args.files, last_head)
         if changed is None:
-            error = no_changes_reason(root, args.since, args.files, last_head)
+            error = no_changes_reason(root, select_since, args.files, last_head)
             scope = f'cannot tell what changed: {error}'
         else:
             selection = select(config, changed.paths)
@@ -1160,6 +919,9 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
                 scope += f'; full tier: {f"unmatched {shown}" if forced else "a full_on path changed"}'
             else:
                 names, not_running = list(selection.targets), dict(selection.not_running)
+                if getattr(args, 'only', None):  # one target of the selection, narrowed as in the whole run
+                    not_running.update({n: 'not named by --only' for n in names if n not in args.only})
+                    names = [n for n in names if n in args.only]
                 uncovered = selection.uncovered
                 if uncovered:
                     scope += f'; {len(uncovered)} not covered by any target'
@@ -1210,7 +972,7 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
             if reuse and (found := target_reuse(config, records, name, tids[name], now)) is not None:
                 reused[name] = found
     return RunPlan(full, scope, notes, units, reused, not_running, tuple(forced), entries, extras, fid, tids, uncovered, error, nothing_to_test, partial_reuse,
-                   touched, narrowed=narrowed, picks=picks, proven=proven_heads(records))
+                   touched, narrowed=narrowed, picks=picks, proven=proven_heads(records), asked_full=bool(args.full))
 
 
 def except_problem(config: Config, args: argparse.Namespace) -> str | None:
@@ -1289,7 +1051,7 @@ def _is_heavy(config: Config, records: Sequence[Mapping[str, Any]], unit: str, f
 
 REVIEW_CHECKS = {'findings': testing_findings, 'done-when': testing_done_when, 'models': testing_models,
                  'escapes': testing_escapes}  # read-only
-MODULE_COMMANDS = {'sizes': testing_sizes, 'turn': testing_turn, 'behind': testing_behind, 'covered': testing_covered, **REVIEW_CHECKS}  # each: add_parser, command
+MODULE_COMMANDS = {'sizes': testing_sizes, 'turn': testing_turn, 'hold': testing_hold, 'behind': testing_behind, 'covered': testing_covered, **REVIEW_CHECKS}  # each: add_parser, command
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1310,6 +1072,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument('--job', metavar='ID', help='the job this targeted run is for (else SINTER_JOB, the branch, '
                      'the commits since REF); "none": not a job\'s run')
     run.add_argument('--fresh', action='store_true', help='reuse nothing')
+    run.add_argument('--fix', action='store_true',
+                     help='with --job: a run for the new head after review fixes changed a passed job; reuses what is unchanged')
+    run.add_argument('--only', nargs='+', metavar='NAME',
+                     help='with --since or --files: only these of the selected targets (behind runs one at a time)')
     run.add_argument('--plan', action='store_true', help='print selection, reuse and expected time; run nothing')
     run.add_argument('--no-record', action='store_true', help='write no record (CI)')
     run.add_argument('--except', dest='except_names', nargs='+', metavar='NAME',
@@ -1467,6 +1233,9 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
         return 2
     unknown = [name for name in dict.fromkeys(getattr(args, 'target', None) or []) if name not in {t.name for t in config.targets}]
     problem = f'--target names no such target: {", ".join(unknown)}' if unknown else except_problem(config, args)
+    if problem is None and getattr(args, 'only', None) and (args.full or args.main or args.target or args.failed
+                                                          or not (args.since or args.files)):
+        problem = '--only narrows a --since or --files run'
     if problem is None and args.main and args.job:
         problem = '--job does not apply to --main: a main run is a push check, never a job\'s one run'
     if problem is not None:
@@ -1478,10 +1247,21 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
         return _run_one(config, root, args, report)
     folder = record_dir(root, os.environ)
     turn.records = None if args.no_record else folder  # its wait for the turn: waits.jsonl beside runs.jsonl
-    records = read_records(folder)
+    records = with_shared(read_records(folder), os.environ)
     now = now_utc()
     if getattr(args, 'failed', False):
         return _run_failed(config, root, args, report, records, folder)
+    if args.fix and (args.target or args.files or args.main or args.full or not args.since):
+        message = 'REFUSED: --fix needs --since BASE and no --target, --files, --main or --full'
+        print(message, file=sys.stderr)
+        if args.json:
+            print(json.dumps({'exit': 2, 'error': message}))
+        return 2
+    if args.fix:  # a fix run selects from the change since the job's last run, never the whole range again
+        fixed_job = testing_once.job_id(root, args.job, args.since, os.environ)
+        last = None if fixed_job is None else testing_once.last_run(records, fixed_job)
+        if last is not None and isinstance(last.get('head'), str):
+            args.select_since = last['head']
     plan = plan_run(config, root, records, args, now)
     if plan.error is not None:
         message = f'{plan.error}; pick --since REF, --files, --target NAME or --full'
@@ -1504,8 +1284,20 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
     job = None
     if not (args.full or args.main or args.no_record or args.plan or turn.nested):  # one targeted run per job
         job = testing_once.job_id(root, args.job, args.since, os.environ)
+        warning = None if job is None else testing_once.subject_warning(root, job, args.since)
+        if warning:
+            report.note(warning)
         done = None if job is None else testing_once.last_run(records, job)
-        if done is not None and any(unit not in plan.reused for unit in plan.units):
+        head_now = testing_once._git(root, 'rev-parse', 'HEAD').strip()
+        dirty = bool(testing_once._git(root, 'status', '--porcelain', '--untracked-files=no').strip())
+        fixing = bool(args.fix and done is not None and not dirty and testing_once.fix_allowed(done, head_now))
+        if args.fix and done is not None and not fixing:
+            message = testing_once.fix_refusal(job, done)
+            print(message, file=sys.stderr)
+            if args.json:
+                print(json.dumps({'exit': 2, 'error': message}))
+            return 2
+        if done is not None and not fixing and any(unit not in plan.reused for unit in plan.units):
             message = testing_once.refusal(job, done)
             print(message, file=sys.stderr)
             if args.json:
@@ -1520,8 +1312,16 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
                 reason = 'memory' if turn.memory_gated else f'test turn held ({holder})'
                 _append_lines(folder, [_paused_line(unit, reason)])
             return report.finish(PAUSED_EXIT)
+        # Own-load check once a turn is taken (review F2): light or reused runs take none; a turn held by another run
+        # (this session's own included) queues above first. A nested run is its holder's own work: never held by it.
+        if turn.descriptors and not turn.nested and (held := own_hold(os.environ)) is not None:
+            report.note(f'PAUSED: {held}')
+            if not args.no_record:
+                unit = 'full' if plan.full else next((u for u in plan.units if u not in plan.reused), plan.units[0])
+                _append_lines(folder, [_paused_line(unit, 'own load')])
+            return report.finish(PAUSED_EXIT)  # the turn goes at release, after the record line
         if turn.descriptors:  # the run that held it may have passed the same content
-            records = read_records(folder)
+            records = with_shared(read_records(folder), os.environ)
             now = now_utc()
             fresh = plan_run(config, root, records, args, now)
             widened = fresh.full and not plan.full  # its slots were taken for a targeted run: never the full tier
@@ -1635,7 +1435,10 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
             head = testing_once._git(root, 'rev-parse', 'HEAD').strip()
             base = testing_once._git(root, 'rev-parse', '--verify', '--quiet', f'{args.since}^{{commit}}').strip() if args.since else None
             tree_clean = not testing_once._git(root, 'status', '--porcelain', '--untracked-files=no').strip()
-            line = testing_once.job_line(job, head, outcomes, stamp(now_utc()), _who(), base or None, tree_clean)
+            line = testing_once.job_line(job, head, outcomes, stamp(now_utc()), _who(), base or None, tree_clean,
+                                         fix=fixing)
+            if line and fixing and not outcomes and (not plan.units or plan.uncovered):
+                line = None  # nothing proven: an uncovered path is never a clean line
             lines = [*lines, line] if line else lines
 
     main_folder = main_root(root)
@@ -1716,26 +1519,59 @@ def _run_failed(config: Config, root: Path, args: argparse.Namespace, report: _R
     report.say(f'testing.py run: {job}: only what failed, in {", ".join(failed)}')
     words: list[str] = []
     still: dict[str, list[str]] = {}
+    gone: dict[str, list[str]] = {n: list(t) for n, t in (last.get('gone') or {}).items()}  # kept: a vanished test is never a quiet pass
+
+    def vanished(name: str, ids: Sequence[str], why: str) -> None:
+        gone[name] = list(dict.fromkeys([*gone.get(name, []), *ids]))
+        report.say(f'{"GONE":<11}{name}  ({why}): {", ".join(ids)}')
+
     with tempfile.TemporaryDirectory(prefix='sinter-tests-') as temp:
         work = Path(temp)
         for sub in ('logs', 'junit'):
             (work / sub).mkdir(exist_ok=True)
         for name, tests in failed.items():
             command, junit = _unit_command(config, name)
-            if tests and not (tests := [t for t in tests if testing_once.still_there(root, t)]):
-                report.say(f'{"GONE":<11}{name}  (every failed test was renamed or removed)')
-                continue
+            if tests:
+                lost = [t for t in tests if not testing_once.still_there(root, t)]
+                if lost:
+                    vanished(name, lost, 'renamed or removed')
+                    tests = [t for t in tests if t not in lost]
+                    if not tests:
+                        continue
             one = None if name == 'full' else config.target(name).one
-            argv = testing_once.rerun_argv(command, one, tests)
-            outcome = run_command(name, argv, root, work, _timeout(config, name), junit and argv == list(command))
-            report.result(outcome, keep_log=False)
+            for attempt in range(2):  # a second pass runs the ids left after pytest named a removed one
+                argv = testing_once.rerun_argv(command, one, tests)
+                outcome = run_command(name, argv, root, work, _timeout(config, name), junit and argv == list(command))
+                report.result(outcome, keep_log=False)
+                lost = testing_once.missing_tests(outcome.log, tests, root) if outcome.word == 'FAIL' and attempt == 0 else []
+                if not lost:
+                    break
+                vanished(name, lost, 'not found: removed by the fix')
+                tests = [t for t in tests if t not in lost]
+                if not tests:
+                    outcome = None
+                    break
+            if outcome is None:
+                continue
             words.append(outcome.word)
             if outcome.word == 'FAIL':
                 still[name] = testing_once.failed_tests(outcome.log) or tests
             elif outcome.word != 'PASS':
                 still[name] = tests
+    tree_clean = not testing_once._git(root, 'status', '--porcelain', '--untracked-files=no').strip()
+    base = last.get('base') if isinstance(last.get('base'), str) and last.get('base') else None
+    # `covered` trusts a fixed job (the failures all pass on this rerun) only when the first run had nothing but
+    # PASS and FAIL units, a known base, a clean tree now and no vanished test; a `--target` runs carry no
+    # job and never count.
+    # Only the failed tests rerun on the fixed head (the decision of 2026-12-17: a fixed job is covered); the first
+    # run must itself have run on committed work, else its passes prove nothing about the commits.
+    fixed = (last.get('only_failed') is True and last.get('committed_tree') is True and base is not None
+             and tree_clean and not still and not gone
+             and bool(words) and all(word == 'PASS' for word in words))
     line = {'kind': testing_once.JOB_KIND, 'job': job, 'head': testing_once._git(root, 'rev-parse', 'HEAD').strip(),
-            'time': stamp(now_utc()), 'failed': still, 'who': _who()}
+            'time': stamp(now_utc()), 'failed': still, 'who': _who(), 'base': base, 'committed_tree': tree_clean,
+            'only_failed': last.get('only_failed') is True, 'clean': fixed, **({'gone': gone} if gone else {}),
+            **({'fix': True} if last.get('fix') is True else {})}  # the fix lineage stays marked
     if not _append_lines(folder, [line]):
         report.note(f'not recorded: the record folder cannot be written ({folder})')
     return report.finish(1 if 'FAIL' in words else 3 if 'CANNOT RUN' in words

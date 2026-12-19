@@ -278,14 +278,14 @@ def _size_on_disk(tree: AgentWorktree) -> int:
 
 
 def _status(path: Path) -> tuple[int, list[str]]:
-    """(uncommitted entries, ignored entries) of a worktree; (-1, []) when git failed.
-    --no-optional-locks: a plain status rewrites the index, which would reset the idle clock."""
-    status = _git(path, '--no-optional-locks', 'status', '--porcelain', '--ignored')
+    """(uncommitted, ignored entries) of a worktree; (-1, []) when git failed. No index rewrite (resets the idle clock);
+    modes explicit, so no user config (status.showUntrackedFiles=no) hides what a removal deletes (j548 review B-1)."""
+    status = _git(path, '--no-optional-locks', 'status', '--porcelain', '--ignored', '-unormal',
+                  '--ignore-submodules=none')
     if status.returncode != 0:
         return -1, []
-    lines = status.stdout.splitlines()
-    ignored = [_unquote(line[3:]) for line in lines if line.startswith('!! ')]
-    return len(lines) - len(ignored), ignored
+    ignored = [_unquote(line[3:]) for line in status.stdout.splitlines() if line.startswith('!! ')]
+    return len(status.stdout.splitlines()) - len(ignored), ignored
 
 
 def _listed(names: Sequence[str]) -> str:
@@ -687,6 +687,8 @@ def _report(main: Path, into: str, trees: list[AgentWorktree], checked_out: set[
         from sessions_worktrees_pi import left_lines  # function level: it imports the land modules
         for line in left_lines(main, into, [main, *boards]):
             print(line)
+        from sessions_worktrees_landed import clean_lines  # j548: --clean, every landed j<N> tree (None)
+        sys.stdout.writelines(f'{line}\n' for line in (clean_lines(main, into, None, True) if clean else ()))
         for line in [] if clean else _other_lines(main, into):
             print(line)
 
@@ -777,11 +779,10 @@ def _run_workspace(root: Path, stamp: float, clean: bool, brief: bool, into: str
     own main-tree branch; a name goes to the repository holding it (_holders), and one none holds refuses before any
     work. Exit 2 when a named tree's repository could not be scanned, as per project."""
     from sessions_spaces import find_repositories  # function level: sessions_spaces pulls in setup and more
-    from sessions_worktrees_pi import is_pi_name, run_named  # T4b-M8: join makes pi-<role> under the board's repo
-    if any(is_pi_name(name) for name in names):
+    from sessions_worktrees_landed import route_named, special_name  # pi-<role> (T4b-M8), j<N> (j548): root's repo
+    if any(special_name(name) for name in names):
         main, branch, _, _ = scan(root, stamp, into, ())
-        run_named(main, branch, [name for name in names if is_pi_name(name)], clean, [main, root])
-        names = [name for name in names if not is_pi_name(name)]
+        names = route_named(main, branch, names, clean, [main, root])
         if not names:
             return 0
     repos = [repo for repo in find_repositories(root)[0] if repo.joinpath(*AGENT_FOLDER).is_dir()]
@@ -832,12 +833,11 @@ def run_worktrees(cwd: Path, now: datetime, clean: bool = False, brief: bool = F
     root = workspace_root(cwd)
     if root is not None:
         return _run_workspace(root, stamp, clean, brief, into, names)
-    from sessions_worktrees_pi import is_pi_name, run_named  # T4b-M8: pi-<role> trees, named only
-    pi_names = [name for name in names if is_pi_name(name)]
-    names = [name for name in names if not is_pi_name(name)]
-    main, into, trees, checked_out = scan(cwd, stamp, into, names, not brief)
-    if pi_names:  # refusals before any removal; agent trees untouched unless named too
-        run_named(main, into, pi_names, clean, [main])
+    from sessions_worktrees_landed import route_named, special_name  # pi-<role> (T4b-M8), j<N> (j548): named only
+    agents = [name for name in names if not special_name(name)]
+    main, into, trees, checked_out = scan(cwd, stamp, into, agents, not brief)
+    if len(agents) < len(names):  # refusals before any removal; agent trees untouched unless named too
+        names = route_named(main, into, names, clean, [main])
         if not names:
             return 0
     if brief:

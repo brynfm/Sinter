@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import sessions_gh_closed  # beside this script: asks for closed GitHub issues clear (j189)
+import sessions_machine  # beside this script: the machine record and warning (j497)
 import sessions_msg_trust  # beside this script: the Codex trust switch's line (j686)
 import sessions_notes  # beside this script: unread notes per session, refused messages (j478)
 import sessions_owner  # beside this script: close-ask on a closed session (j478 F5)
@@ -21,6 +22,8 @@ from sessions_when import when_text  # beside this script: a park or pause stamp
 import sessions_projects  # beside this script: projects' counting, date check and holds (spec 2026-10-16)
 import sessions_relayed  # beside this script: the coordinator's relayed answers, kept until seen (j377 G10)
 import sessions_role_lines  # j529 D4: each role's seat, members and how they continue it
+import sessions_halt  # beside this script: the user's stop, pause or wrap-up (j765)
+from sessions_hosting import brief_lines as hosting_lines  # j780: the brief's platform lines
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 import sessions_user_view  # S2 D5: the user's view needs a walk with no harness on it
 from sessions_base import (
@@ -30,8 +33,11 @@ from sessions_base import (
     _parse_moment, _parse_stamp, _plural, _text, grant_job_ids, LINE_MAX,
     process_state, Queued, Record, Refusal, ROADMAP_DATA_FILE, ROADMAP_FOLDER,
     STALE_GAP_MINUTES, STALE_MINUTES, _stamp, State, _stuck_kind, WARM_MINUTES)
-from sessions_files import (agents_running as _agents_running, answered_stuck, Ask, ask_repeats_stuck, asks_on_user, DIALOG_MARK, group_asks, stuck_on_user, load_session_files, project_agents, project_gates,
-                            project_limits, project_usage, _reading, SessionFile, Status, write_atomic)
+from sessions_files import (
+    agents_running as _agents_running, load_session_files, project_agents, project_gates, project_limits, project_usage,
+    _reading, SessionFile, Status, write_atomic)
+from sessions_ask_items import (
+    answered_stuck, Ask, ask_repeats_stuck, asks_on_user, DIALOG_MARK, group_asks, stuck_on_user)
 from sessions_agreement import _agreement_owner, project_spaces, space_of
 from sessions_coordination import (_budget, _budget_data, Coordinator, grant_for, holder_record,
     holder_running, plan_items, plan_line, _spent_text, project_coordinator, _queued_of, _today_start, _tomorrow)
@@ -69,9 +75,9 @@ from sessions_nesting import nested_lines, read_openings, unstarted_data  # j404
 from sessions_pi_board import PiSnapshot, pi_snapshot
 from sessions_outside_rows import AG_HEADING, ag_cells, ag_item
 from sessions_chat_view import as_json as chat_as_json, chat_views
-from sessions_board_outside import codex_items, codex_members, pi_block, pi_items, pi_roles, pi_tip_lines
-from sessions_day import (outside_places, _clearance_of, past_share, _place, _place_name, _releases, _spoken,
-                          _started_today, weighted_used, _working)
+from sessions_board_outside import codex_items, codex_members, codex_places, pi_block, pi_items, pi_roles, pi_tip_lines
+from sessions_day import (machine_counts, outside_places, _clearance_of, past_share, _place, _place_name, _releases,
+                          _spoken, _started_today, weighted_used, _working)
 from sessions_reopen import _dashboard_json, reopen_failed, reopen_pending, reopen_reasons
 from sessions_advance import _hand_releases, not_offered, place_holders, plan_not_running, _room
 from sessions_seen import read_seen
@@ -157,6 +163,11 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
     if coordinator is not None:
         lines.append(_day_line(coordinator, directory, holder, files, now, caller.root, env)
                      + (' Remote: on.' if read_remote(caller.root).on else ''))
+    machine = _machine(os.environ if env is None else env, caller.root,
+                       *machine_counts(coordinator, directory, holder, now), now)
+    lines += [machine['line']] if machine is not None else []  # j497: after the Day line
+    halt = sessions_halt.current(caller.root)  # j765: a held send leaves this line
+    lines += [sessions_halt.held_line(halt)] if halt is not None else []
     head = len(lines)  # these are read whole (a cut path is useless); every line after them is cut
     plan = plan_line(coordinator.data) if coordinator is not None else None
     if plan:  # the day's plan (j549 D5), cut to fit as the lines below
@@ -278,7 +289,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
         lines += ([f'Stuck work: {len(stuck)}' + (f', {overdue} overdue' if overdue else '') + ' (board)'] if stuck else []) + (
             [f'Projects at risk: {at_risk} (board)'] if at_risk else [])
         if is_coordinator:  # j235: the coordinator's alone (review M3); none without candidates
-            lines += [line for line in [merge_brief_line(caller.root, now), candidates_line(caller.root)] if line]
+            lines += [line for line in [merge_brief_line(caller.root, now), candidates_line(caller.root)] if line] + hosting_lines(caller.root, directory, now)
         return '\n'.join(lines[:head] + [_cut(line) for line in lines[head:]])
     lines += _stuck_lines(stuck)
     lines += _board_jobs_lines(root, caller.root, directory, files, now, job_rows)
@@ -448,6 +459,13 @@ def _tests_status(claude: Path, project: Path) -> dict | None:
     return None
 
 
+def _machine(env: Mapping[str, str], project: Path, at_once: int | None, held: int, now: datetime) -> dict | None:
+    """j497: every board writes this project's machine record (the tick runs the board each cycle); the machine
+    line when over or when several projects report, else None."""
+    seen = sessions_machine.refresh(env, project, at_once=at_once, held=held, now=now)
+    return {'line': seen[1], 'over': seen[0].over} if seen is not None and seen[1] is not None else None
+
+
 def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[str, SessionFile], now: datetime,
                state_of: Callable[[int, int | None], State] = process_state,
                env: Mapping[str, str] | None = None,
@@ -475,6 +493,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
         'reopenWaitMinutes': REOPEN_WAIT_MINUTES, 'reopening': None, 'planNotRunning': [],
         'today': {'date': now.astimezone().date().isoformat(), 'endsAt': _stamp(_tomorrow(now))},
         'remote': read_remote(caller.root).on,  # the switch (j631); in force only while the coordinator runs
+        'halt': sessions_halt.halt_data(sessions_halt.current(caller.root)),  # j765: the mod holds its sends on it
         # j68 D6: the mod rolls the day only in mode autonomous; `project` stays the path
         'projectMode': {'mode': read_mode(caller.root), 'dayStart': read_day_start(caller.root),
                         'label': mode_label(caller.root)}}
@@ -586,12 +605,17 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
                  if key not in ('accounts', 'spentReported')}  # the per-account days stay in the ledger
         data['budget'] = {**plain, 'budget': ledger.share,
                           'usedToday': used if ledger.date == data['today']['date'] else 0.0}
+    day_open = coordinator is not None and coordinator.day is not None and coordinator.day.open
+    data['machine'] = _machine(os.environ if env is None else env, caller.root,  # j497: record written every board
+                               *machine_counts(coordinator, directory, holder, now, len(working) if day_open else None),
+                               now)
     held = outside_places(coordinator, directory, now)  # spec D2 [I1]: beside sessions[], never in it
     data['antigravity'] = [ag_item(row, held.get(row.session_id)) for row in directory.antigravity]
     with _reading(caller.root) as conn:  # j636 S1d: Codex role members, shown only
         # Pi spec D1 [m5]: AG keys + model, costToday + the role held (null: a Pi seat)
         data['piSessions'] = pi_items(directory.pi_sessions, held, pi_roles(conn))
         data['codexSessions'] = codex_items(*codex_members(conn))
+    data['codexPlaces'] = codex_places(directory)  # j774 R3: a Codex chat's task place, beside codexSessions[]
     gone = {view.row for view in chats if not view.open}  # j614 S6 FR1: a chat whose process is gone never shows busy
     for item in (*data['antigravity'], *data['piSessions']):
         if item['id'] in gone:

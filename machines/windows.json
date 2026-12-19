@@ -57,7 +57,8 @@
         "Edit(//**/.claude/privacy.json)",
         "Edit(//**/.sinter-project)",
         "Edit(**/.claude/privacy.json)",
-        "Edit(**/.sinter-project)"
+        "Edit(**/.sinter-project)",
+        "Edit({claude_rule}/sinter/pi-proposals/**)"
       ]
     },
     "enabledPlugins": {

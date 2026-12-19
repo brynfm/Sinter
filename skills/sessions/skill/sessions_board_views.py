@@ -8,7 +8,8 @@ from pathlib import Path
 from sessions_base import (
     ASK_NOW_SLACK, ASKS_NUDGE, ASKS_WALK, _parse_moment, _text, LINE_MAX, Queued, Record, ROADMAP_DATA_FILE,
     ROADMAP_FOLDER, _stamp)
-from sessions_files import Ask, asks_on_user, group_asks, SessionFile
+from sessions_files import SessionFile
+from sessions_ask_items import Ask, asks_on_user, group_asks
 from sessions_coordination import Coordinator
 from sessions_directory import Directory, Dormant
 from sessions_setup import read_settings

@@ -18,9 +18,9 @@ project guide test lines (adopt.md), CI test rules; feature-test findings go to 
 - `testing.py status`: runs, times, slowest, flags (`--json`; `--all`).
 - `testing.py check-map`: every file's category; exit 1 while any is unmatched (`--tracked`).
 - `testing.py checked`: records a check (clears CHECK DUE).
+- `testing.py hold [--slots N] -- CMD ...`: CMD (any heavy job) holds the test turn; 75 = held.
 - `testing.py sizes`: code files past the line limits (`fileLines`); exit 1 = one new or grown past hard
   (`--since REF`).
-
 - `testing.py behind`: background task after a landing: tests landed commits in own checkout, names the breaker.
 
 **Review checks** `findings`, `done-when`, `models`: read-only, 1 = flagged; `escapes`: count, exit 0; `--help` each.
@@ -35,9 +35,7 @@ paths, argv `command`, `one`, `tier: full`, `inputs`, budgets, `junit`, `alone`)
 `tier: full`: `inputs` wait for the full tier, `paths` still select. Placeholders: `{python}` = the running Python; `{junit}` = the report file
 (`junit: true`); `{node}` = `SINTER_NODE`, else `node` on PATH, else VS Code's runtime; none -> CANNOT RUN.
 
-**Record** (per machine): `{claude}/sinter/tests/<repo>/` (`SINTER_TESTS_DIR`). Reuse = same content id within `reuse_max_age_hours`. `SINTER_TESTS_NOW`: test clock only.
-
-**Flags** -> check mode: OVER BUDGET, SLOWER, FELL BACK, CHECK DUE.
+**Record** (per machine): `{claude}/sinter/tests/<repo>/` (`SINTER_TESTS_DIR`). Reuse = same content id within `reuse_max_age_hours`.
 
 **Modes** (read only the job's file):
 1. `${CLAUDE_SKILL_DIR}/adopt.md`: the project has no `.claude/tests.json`.

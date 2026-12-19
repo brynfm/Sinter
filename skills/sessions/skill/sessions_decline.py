@@ -14,15 +14,17 @@ from sessions_base import AGREEMENT, CORE_ROLES, NOT_SET_UP, Refusal, WriteFaile
 from sessions_coordination import agreement_lock
 from sessions_directory import find_caller
 from sessions_files import write_atomic
+from sessions_hosting import PLANNED_ROLES
 
 ROLE = re.compile(r'\w+')  # one word: `ready` reads each entry's first word
 
 
 def known_role(text: str, role: str) -> bool:
-    """A core role, or a stack role the agreement names in its project part or spaces (R11): any whole word of their
-    text, headings and the `Declined roles:` line left out (review 3b M1: `decline project` named nothing). Stack roles
-    have no structured list in the agreement, so a word the text uses otherwise still passes."""
-    if role in CORE_ROLES:
+    """A core or planned role (j780: `platform` on any agreement), or a stack role the agreement names in its project
+    part or spaces (R11): any whole word of their text, headings and the `Declined roles:` line left out (review 3b
+    M1: `decline project` named nothing). Stack roles have no structured list in the agreement, so a word the text
+    uses otherwise still passes."""
+    if role in CORE_ROLES or role in PLANNED_ROLES:
         return True
     named = '\n'.join(line for line in (without_declined(project_body(text)) + '\n' + _spaces_part(text)).splitlines()
                       if not line.lstrip().startswith('#'))
@@ -39,8 +41,8 @@ def run_decline(root: Path, env: Mapping[str, str], now: datetime, role_text: st
     with agreement_lock(caller.root):
         text = path.read_text(encoding='utf-8')
         if not ROLE.fullmatch(role) or not known_role(text, role):
-            print(f"decline: '{role_text}' is not a core role ({', '.join(CORE_ROLES)}) or a role the agreement's "
-                  'project part names.')
+            print(f"decline: '{role_text}' is not a core role ({', '.join(CORE_ROLES)}), a planned role "
+                  f"({', '.join(PLANNED_ROLES)}) or a role the agreement's project part names.")
             return 2
         items = declined_items(text)
         held = [name for name, _ in items]

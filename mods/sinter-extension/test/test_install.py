@@ -80,7 +80,7 @@ def test_packs_the_extension_and_nothing_else():
         'CHANGELOG.md', 'README.md', 'asks.js', 'atomic.js', 'board.js', 'extension.js', 'focusback.js', 'look.js', 'main.js', 'openrequests.js', 'package.json',
         'reopen.js', 'resources/necks-dark.svg', 'viewPlaces.js',
         'resources/necks-light.svg', 'resources/necks-mono.svg', 'resources/necks.png', 'route.js', 'seen.js', 'sinterUpdate.js',
-        *THEME_FILES, 'waiting.js', *WORKSPACE_FILES])  # fonts: the system's
+        'updateRun.js', *THEME_FILES, 'waiting.js', *WORKSPACE_FILES])  # fonts: the system's
 
 
 def test_leaves_out_tests_caches_packages_dot_files_and_itself(tmp_path):
@@ -100,7 +100,7 @@ def test_the_vsix_holds_the_extension_under_extension(tmp_path):
         '[Content_Types].xml', 'extension.vsixmanifest', 'extension/CHANGELOG.md', 'extension/README.md', 'extension/board.js', 'extension/extension.js',
         'extension/focusback.js', 'extension/look.js', 'extension/main.js', 'extension/openrequests.js', 'extension/package.json', 'extension/waiting.js',
         'extension/asks.js', 'extension/atomic.js', 'extension/reopen.js', 'extension/route.js', 'extension/seen.js',
-        'extension/sinterUpdate.js',
+        'extension/sinterUpdate.js', 'extension/updateRun.js',
         'extension/viewPlaces.js',
         'extension/resources/necks-dark.svg',
         'extension/resources/necks-light.svg', 'extension/resources/necks-mono.svg', 'extension/resources/necks.png',

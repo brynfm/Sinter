@@ -8,11 +8,13 @@ from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import sessions_halt  # beside this script: the user's stop, pause or wrap-up (j765)
 import sessions_notes  # beside this script: a closed session's unread notes, to the coordinator (j478)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (ACTIVE_MINUTES, GRANT_MAX, HOLD_IDLE_MINUTES, _line, process_state, Refusal, _stamp,
                            State, UNKNOWN_ADDRESS, Who)
-from sessions_files import asks_on_user, load_session_files, once_saved, _reading, SessionFile, stuck_holds
+from sessions_files import load_session_files, once_saved, _reading, SessionFile
+from sessions_ask_items import asks_on_user, stuck_holds
 from sessions_coordination import (clearance, _coordinator_from, Coordinator, Day, _grant, Grant, grant_for,
                                    _pause_text, _plan_named as _named, plan_items, _queued_of, _save_coordinator)
 from sessions_background import is_working
@@ -21,8 +23,8 @@ from sessions_outside_rows import OUTSIDE_KINDS, seen_minutes
 from sessions_resolve import resolve_session
 from sessions_decisions import print_decisions
 from sessions_day import (_clearance_of, _coordinating, _grant_left, _grant_row, _grant_words, _ids_of, _item_row,
-                          _jobs, _no_longer_cleared, past_share, _releases, _releases_kept, _spoken,
-                          _started_today, _take_back, _working)
+                          _jobs, machine_counts, machine_over_line, _no_longer_cleared, past_share, _releases,
+                          _releases_kept, _spoken, _started_today, _take_back, _working)
 from sessions_reopen import reopen_failed, reopen_pending
 from sessions_pace import places_now
 from sessions_park import park_of
@@ -30,6 +32,7 @@ from sessions_mode import AUTONOMOUS, read_mode, SHARE_SPENT
 from sessions_workload import NO_WORK, open_me, open_me_text, reopen_failed_text, session_work, Work
 
 
+Machine = tuple[Path, 'int | None', int]  # j497: project, at_once, held: machine_over_line's numbers
 ON_THE_USER = ('asks the user', 'stuck')  # _blocker's words for a wait only a person lifts (j191: the blocked need)
 
 
@@ -124,21 +127,30 @@ def run_advance(root: Path, env: Mapping[str, str], now: datetime, as_json: bool
                 state_of: Callable[[int, int | None], State] = process_state) -> int:
     """`advance` (D2): finished grants taken back, the plan synced, pending items granted in order while places and
     the total allow; what to send, and what needs the coordinator. One transaction; no write when nothing changes."""
-    answer, lines = _advance(root, env, now, state_of)
+    answer, lines, machine = _advance(root, env, now, state_of)
+    over = machine_over_line(env, *machine, now) if machine is not None else None  # j497: after the store's write
+    lines += [over] if over is not None else []  # text only: the JSON answer keeps its shape
     print(json.dumps(answer) if as_json else '\n'.join(lines) if lines else 'Nothing to advance.')
     return 0
 
 
 def advance_json(root: Path, env: Mapping[str, str], now: datetime,
                  state_of: Callable[[int, int | None], State] = process_state) -> dict:
-    """`advance --json`'s answer, as data (tick's advance part too)."""
-    return _advance(root, env, now, state_of)[0]
+    """`advance --json`'s answer, as data (tick's advance part too); the machine record written after."""
+    answer, _lines, machine = _advance(root, env, now, state_of)
+    if machine is not None:
+        machine_over_line(env, *machine, now)
+    return answer
 
 
 def _advance(root: Path, env: Mapping[str, str], now: datetime,
-             state_of: Callable[[int, int | None], State]) -> tuple[dict, list[str]]:
-    """advance's work: its --json answer and its text lines."""
+             state_of: Callable[[int, int | None], State]) -> tuple[dict, list[str], Machine | None]:
+    """advance's work: its --json answer, its text lines, and the machine record's numbers (j497: written by the
+    caller once the store's write is done; none while a halt stands)."""
     with _coordinating(root, env, state_of) as (caller, coordinator):
+        halt = sessions_halt.current(caller.root)  # j765 D4: the user's halt holds every grant and send
+        if halt is not None:
+            return (*sessions_halt.advance_held(halt), None)
         directory = build_directory(root, env, now, state_of, caller=caller)
         data = dict(coordinator.data)
         grants = dict(data['grants']) if isinstance(data.get('grants'), dict) else {}
@@ -344,7 +356,8 @@ def _advance(root: Path, env: Mapping[str, str], now: datetime,
         lines += [f"grant lapsed: {g['name']}: its jobs are closed" for g in lapsed]
         if paused and day is not None:
             lines.append(f'{_pause_text(day, now)}: advance grants nothing until then; day resume lifts it.')
-        return answer, lines
+        # j497: the places held after this run, counted as board and grant count them (_working whole)
+        return answer, lines, (caller.root, *machine_counts(current, directory, caller.own, now))
 
 
 def plan_not_running(items: list[dict], directory: Directory, files: Mapping[str, SessionFile],

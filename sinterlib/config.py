@@ -38,6 +38,7 @@ LOCAL_LIST_DEFAULT = 'machine.local.json'  # <sinter>/machine.local.json: where 
 INSTALL_KEY = 'install'  # a list's "install": absent = the full install
 INSTALL_FILES = 'files'  # j131 cloud: skills, agents, CLAUDE.md only; no hooks, notice copy, settings, extensions
 CANARY_KEY = 'canary'  # j172 D2: true = installs first, proves `good`; local lists only, never machines/*.json (test)
+DEFENDER_OFFER_KEY = 'defender_offer'  # false = the plan's Windows Defender / Dev Drive offer stays silent (devmachine)
 # j104/j106: repo lists are named by kind; an old name reads its kind while machines/<old>.json is gone (a kept one wins)
 LIST_RENAMES = {'home': 'windows', 'work-windows': 'windows', 'macbook': 'macos', 'work-ubuntu': 'linux-sandbox'}
 RENAMED = 'Machine list "{old}" is now "{new}".'
@@ -493,6 +494,9 @@ def load(sinter: Path, env, machine_name: str, record=None, machine_file=None, r
         raise Refusal(f'"{INSTALL_KEY}" in {label} must be "{INSTALL_FILES}", or left out for the full install.')
     if CANARY_KEY in machine and not isinstance(machine[CANARY_KEY], bool):
         raise Refusal(f'"{CANARY_KEY}" in {own_label if CANARY_KEY in own else label} must be true or false.')
+    if DEFENDER_OFFER_KEY in machine and not isinstance(machine[DEFENDER_OFFER_KEY], bool):
+        raise Refusal(f'"{DEFENDER_OFFER_KEY}" in {own_label if DEFENDER_OFFER_KEY in own else label} must be true or '
+                      'false.')
     if machine.get(INSTALL_KEY) == INSTALL_FILES:  # j131 review: a setting there would be dropped without a word
         for key in ('settings', SETTINGS_REMOVE):
             if machine.get(key):

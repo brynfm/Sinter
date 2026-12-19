@@ -222,6 +222,13 @@ def build_parser() -> argparse.ArgumentParser:
     parking.add_argument('--until', help='tomorrow (the next local midnight), or a UTC stamp; none: until lifted')
     parking.add_argument('--off', action='store_true', help='lift the park (a self-park: that session or the coordinator; '
                              'a coordinator park: only the coordinator)')
+    halting = commands.add_parser('halt', help="the user's stop, pause or wrap-up for the project: every automatic "
+                                               "send holds till the user's resume; bare: what stands")
+    halting.add_argument('action', nargs='?', choices=('stop', 'pause', 'wrap-up', 'resume'))
+    halting.add_argument('--words', help="the user's words, word for word, one line")
+    halting.add_argument('--relayed', action='store_true',
+                         help="the coordinator: the words are the user's, relayed (its own process only)")
+    halting.add_argument('--json', action='store_true', help='bare: {"halt": data or null}')
     planning = commands.add_parser('plan', help="the coordinator's approved items for the day, in order")
     plan_steps = planning.add_subparsers(dest='action')
     adding_item = plan_steps.add_parser('add', help='an item at the end: a session, its count and its jobs')
@@ -394,6 +401,16 @@ def build_parser() -> argparse.ArgumentParser:
                          help='no full pass needed, on the owner\'s yes: the decided id of '
                               '"push-ok <full sha> unproven-tests"')
     pushing.add_argument('--dry-run', action='store_true', dest='dry_run', help='check and report, push nothing')
+    good_choice = pushing.add_mutually_exclusive_group()
+    good_choice.add_argument('--no-good', action='store_true', dest='no_good',
+                             help='share no good: a version caught in its soak stays off origin/good')
+    good_choice.add_argument('--good-only', action='store_true', dest='good_only',
+                             help='no main push: only the good step (exit 1 when it is refused)')
+    pushing.add_argument('--good-now', dest='good_now', metavar='d<N>',
+                         help='share local good unsoaked, on the owner\'s yes: the decided id of '
+                              '"push-ok <full sha of good> good-now"')
+    pushing.add_argument('--check-good', dest='check_good', metavar='<sha>',
+                         help='with --good-now: only check that OK for <sha> (publish asks it); pushes nothing')
     sessions_push_rights.add_parser(commands)
     projecting = commands.add_parser('project', help='a delivery date and its tasks: new "<name>", or p<id> to show, '
                                                      'change, close or reopen it')
@@ -549,7 +566,8 @@ def build_parser() -> argparse.ArgumentParser:
     for which in (adding, changing, moving, removing):
         which.add_argument('--dry-run', action='store_true', help='show the new list and write nothing')
     surveying = commands.add_parser('survey', help="every repository in this project: busy folders, plans, remotes, "
-                                                   "folders no space covers (read-only; for suggestions)")
+                                                   "folders no space covers, hosting signs (read-only but for its hosting.json cache; for "
+                                                   "suggestions)")
     surveying.add_argument('--days', type=int, default=SURVEY_DAYS,
                            help=f'count commits from this many days back (default {SURVEY_DAYS})')
     commands.add_parser('check', help='does this work on this machine?')
@@ -558,6 +576,9 @@ def build_parser() -> argparse.ArgumentParser:
     busy.add_argument('--json', action='store_true', help='one JSON line: busy, running, cpu, memory, gpu, reasons, '
                                                          'disks')
     busy.add_argument('--ignore-disk', action='store_true', help='low disk never holds it: a step that writes little')
+    busy.add_argument('--own', action='store_true',
+                      help="this session's own processes only: exit 75 while they use more threads than the limit "
+                           "(SINTER_OWN_THREADS; detached processes are not counted); --json: over, threads, limit, line")
     routing = commands.add_parser('routes', help="does the installed Claude Code still have the open command and link "
                                                  "Sinter opens sessions by? exit 1 when one is gone, 3 when none installed")
     routing.add_argument('--fresh', action='store_true', help='check again even when the record names this version')
@@ -632,9 +653,14 @@ def build_parser() -> argparse.ArgumentParser:
     speed.add_argument('--weeks', type=int, metavar='N', help='weeks shown, this one first (default 4)')
     speed.add_argument('--jobs', action='store_true', help='one row per job, parts in minutes')
     speed.add_argument('--json', action='store_true', help='weeks and jobs as JSON; unknown = null')
+    machine_help = ('chats working across this machine\'s projects against its total; --places N sets the total '
+                    '(0 = off). Every board, grant and advance writes its project\'s record. Scope: one OS user; WSL '
+                    'or another user only through a shared SINTER_PLACES_DIR')
+    machine = commands.add_parser('machine', help=machine_help, description=machine_help)
+    machine.add_argument('--places', type=int, metavar='N', help='write the machine total (0 = off)')
     logged = commands.add_parser('calls', help="this machine's sessions.py calls on one day: count, failed, output "
-                                              'characters, time, store lock wait; read-only. Callers: tool, mod, '
-                                              'hook, else shell (Pi and Antigravity too)')
+                                               'characters, time, store lock wait; read-only. Callers: tool, mod, '
+                                               'hook, else shell (Pi and Antigravity too)')
     logged.add_argument('--day', metavar='YYYY-MM-DD', help='the local day (default today)')
     logged.add_argument('--by', choices=sessions_calls.CALLS_GROUPS, default='verb', help='one row per (default verb)')
     exporting = commands.add_parser('export', help='projects and jobs as one versioned JSON object for outside '

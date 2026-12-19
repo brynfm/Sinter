@@ -111,6 +111,14 @@ const renderHeader = (board: Board | null, needs: Need[]): void => {
   fill(dayEl, mark ? h(`span.mode${mark.letter === 'A' ? '.auto' : ''}`, { title: mark.title }, mark.letter) : null,
     day ? h(`span${day.warn ? '.warn' : ''}`, {}, day.text) : null)
 
+  // j497: the machine line under the day's, a warning when over; none when absent or null (older data, older page).
+  const machineEl = document.getElementById('machine')
+  if (machineEl) {
+    const machine = board ? board.machine : null
+    machineEl.hidden = !machine
+    fill(machineEl, machine ? h(`span${machine.over ? '.warn' : ''}`, {}, machine.line) : null)
+  }
+
   // A warning never sits behind a closed fold (j105 D8): the wake hold and a failed read, here, not under System.
   const troubleEl = document.getElementById('trouble') // an older index.html has none
   if (troubleEl) {

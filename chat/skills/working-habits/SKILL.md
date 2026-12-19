@@ -18,7 +18,8 @@ Defaults for any project. The user's own instructions, or the project's, win whe
 - Deliver usable steps: something the user can try (open, click, run), not a list of features.
 - A question about look or feel is answered by using it: build, show, iterate.
 - Riskier than it looks (data loss, production, security, money, history): say so first; the user decides.
-  Weight the process by risk: spec, review and plan for irreversible or hard-to-see work; else build, show, iterate.
+  Weight the process by risk: spec, review and plan for irreversible or hard-to-see work; else a short spec and its
+  review, then build, show, iterate.
   A bug fix: failing check, fix, one review. Lighter never means unverified claims.
 - A project convention fighting a tool's default -> change the convention at its source, no compensating exception.
 - Cheapest good method: pick the method that does the job well at the lowest cost, never a costlier one because

@@ -5,6 +5,7 @@ import threading
 
 import pytest
 
+import role_fence
 import role_identity as identity
 import sessions
 import sessions_role as role
@@ -678,3 +679,53 @@ def test_refused_role_verbs_never_make_a_db(tmp_path, monkeypatch, capsys, argv)
     assert run(tmp_path, *argv) == 1
     assert capsys.readouterr().out.strip() == role.NO_STORE
     assert not (bare / DATABASE).exists()
+
+
+# -- the owner's fence switch (j728 W2) -----------------------------------------------------------------------------------
+
+def fence_list(folder):
+    with _writing(folder) as conn:
+        return role_fence.fence_off(conn)
+
+
+def shown(tmp_path, capsys):
+    capsys.readouterr()
+    assert run(tmp_path, 'show', 'coordinator') == 0
+    return capsys.readouterr().out.splitlines()
+
+
+def test_owner_fence_switch_needs_the_console_and_role_show_says_off(folder, tmp_path, monkeypatch, capsys):
+    """`role fence coordinator off|on`: a session refused first (the user's terminal only), then no console proof ->
+    OWNER_ONLY, the setting unchanged; with the code typed: set, one role_log row (holder, revision), the seat row
+    untouched, `role show` prints `fence: off`, and power_refusal allows a non-holder with the basis. On again: refused
+    as before. A role without powers has no fence."""
+    seat(folder, holder='1', member_rows=((1, 'claude'), (2, 'claude')))
+    held = holder(folder)
+    with pytest.raises(Refusal):
+        run(tmp_path, 'fence', 'coordinator', 'off')  # a session's env
+    assert run(tmp_path, 'fence', 'coordinator', 'off', sid=None) == 1  # Claude walk, no console
+    assert capsys.readouterr().out.strip() == role.OWNER_ONLY and fence_list(folder) == []
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: SHELL_WALK)
+    monkeypatch.setattr(identity, 'open_console', lambda: Console(right=False))
+    assert run(tmp_path, 'fence', 'coordinator', 'off', sid=None) == 1  # wrong code
+    assert fence_list(folder) == [] and '  fence: off' not in shown(tmp_path, capsys)
+    monkeypatch.setattr(identity, 'open_console', lambda: Console())
+    assert run(tmp_path, 'fence', 'coordinator', 'off', sid=None) == 0
+    assert capsys.readouterr().out.strip().splitlines()[-1] == 'coordinator fence off'
+    assert fence_list(folder) == ['coordinator'] and holder(folder) == held
+    assert log_details(folder)[-1] == ('fence off', None, {'holder': '1', 'revision': 1})
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: CLAUDE_WALK)
+    assert '  fence: off' in shown(tmp_path, capsys)
+    assert run(tmp_path, 'show', 'coordinator', '--json') == 0  # review T5: JSON (and the board) carry it too
+    assert json.loads(capsys.readouterr().out)['roles'][0]['fenceOff'] is True
+    said: list[str] = []
+    assert role.power_refusal(folder, 'push', env(tmp_path, SID_B), basis=said) is None  # member 2, not the holder
+    assert said == [role_fence.fence_off_basis('coordinator')]
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: SHELL_WALK)
+    assert run(tmp_path, 'fence', 'coordinator', 'on', sid=None) == 0
+    assert fence_list(folder) == [] and log_details(folder)[-1] == ('fence on', None, {'holder': '1', 'revision': 1})
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: CLAUDE_WALK)
+    assert '  fence: off' not in shown(tmp_path, capsys)
+    assert role.power_refusal(folder, 'push', env(tmp_path, SID_B)) is not None
+    assert run(tmp_path, 'fence', 'docs', 'off', sid=None) == 1
+    assert capsys.readouterr().out.strip() == seat_mod.NO_FENCE.format(role='docs', roles='coordinator')

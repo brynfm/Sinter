@@ -20,6 +20,8 @@ from sessions_day import day_roll_json
 from sessions_advance import advance_json
 from sessions_board import board_json
 from sessions_here import here_json, here_line
+from sessions_msg_ring_due import tick_part as rings_part
+from sessions_own_load import tick_part as own_part
 
 
 def failure_of(error: BaseException) -> tuple[str, int] | None:
@@ -63,6 +65,8 @@ def run_tick(root: Path, env: Mapping[str, str], now: datetime, pane: bool = Fal
     if _rolls(root, env, state_of):
         answer['roll'] = _part(lambda: day_roll_json(root, env, now, state_of))
     answer['board'] = _part(lambda: board_json(root, env, now, state_of))
+    answer['rings'] = _part(lambda: rings_part(root, env, now))  # j772: every caller; writes no row, never waits
+    answer['own'] = _part(lambda: own_part(root, env))  # j497 T6: every caller's own look; no sleep, no row
     board = answer['board'].get('data')
     rolled = (answer.get('roll', {}).get('data') or {}).get('rolled') is True
     if board is not None and board['caller']['isCoordinator'] and not rolled:

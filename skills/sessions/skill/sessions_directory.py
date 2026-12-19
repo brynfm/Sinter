@@ -18,6 +18,8 @@ from typing import TYPE_CHECKING
 
 import sessions_base  # PID_NAMESPACE_NESTED read at call time (the test seam)
 import sessions_caller_proof as caller_proof  # PROVE read at call time (the test seam)
+import sessions_msg_store as msg_store  # task_root: where the msg verbs store a project's tasks
+import sessions_msg_task as msg_task  # j774: open Codex tasks, read once per listing
 import sessions_process_chain  # markers_here read at call time
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import (
@@ -180,6 +182,8 @@ class Directory:
     pi_sessions: list[OutsideRow] = dataclasses.field(default_factory=list)  # bound Pi rows (Pi spec D1): the same
     merged: MergeLookup = dataclasses.field(default_factory=MergeLookup)  # the caller's project's merges (j219 M7)
     env: Mapping = dataclasses.field(default_factory=dict, repr=False, compare=False)  # the caller's: names Pi state
+    # j774: Codex chats holding an open coordinator task, by chat id (msg_task.CodexHold): each holds a place
+    codex_tasks: dict = dataclasses.field(default_factory=dict)
 
     @functools.cached_property
     def pi(self) -> 'PiSnapshot':
@@ -463,7 +467,7 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
                      | {row.session_id: files_in(caller.root)[row.session_id] for row in [*bound, *pi_bound]},
                      aliases=aliases, everything=everything, old=old, renamed=renamed, addresses=addresses,
                      antigravity=bound, pi_sessions=pi_bound, merged=merged, env=env,
-                     unread_projects=frozenset(unread))
+                     unread_projects=frozenset(unread), codex_tasks=_codex_tasks(caller.root, now))
 
 
 def outside_stand_ins(directory: Directory) -> list[Row]:
@@ -484,6 +488,13 @@ def _with_open_jobs(project: Path, session_ids: list[str]) -> set[str]:
             return set()
         return {sid for sid in session_ids
                 if (key := store.key_of(conn, sid)) is not None and store.open_jobs(conn, key)}
+
+
+def _codex_tasks(project: Path, now: datetime) -> dict[str, msg_task.CodexHold]:
+    """The project's Codex chats holding an open task, read where the msg verbs store them (task_root); none without
+    a database. An unreadable store fails the listing, as its other reads do: a place never silently drops."""
+    with _reading(msg_store.task_root(project)) as conn:
+        return msg_task.open_tasks(conn, now) if conn is not None else {}
 
 
 def _note_rename(renamed: dict[str, str], session_id: str, file: SessionFile | None, name: str | None) -> None:

@@ -16,7 +16,7 @@ import sessions_role
 import sessions_role_seat as seat
 import sessions_role_store as roles
 import sessions_store as store
-from role_fence import ROLE_POWERS
+from role_fence import fence_off, ROLE_POWERS
 from role_identity import start_value
 from sessions_base import _parse_moment, State
 from sessions_chat_view import chat_views, ChatView, CLAUDE
@@ -209,8 +209,9 @@ def _entry(conn, name: str, main: Path | None, context: _Context) -> dict:
     setup = seat.setup_first(main, name)  # role claim's own check: no line offers a claim it refuses
     seat_facts = (binding, legacy, state, setup, ID_FORM.fullmatch(name) is not None)
     return {'role': name, 'revision': binding.revision if binding else 0, 'since': binding.since if binding else None,
-            'reservedFor': binding.reserved_for if binding else None, 'state': state, 'holder': holder,
-            'members': [_member(conn, member, seat_facts, context) for member in members]}
+            'reservedFor': binding.reserved_for if binding else None, 'state': state,
+            'fenceOff': name in fence_off(conn),  # j728 W2: the owner's switch, from the setting itself
+            'holder': holder, 'members': [_member(conn, member, seat_facts, context) for member in members]}
 
 
 def _member(conn, member: roles.Member, seat_facts: tuple, context: _Context) -> dict:

@@ -36,6 +36,15 @@ describe('advance --json', () => {
     expect(parseAdvance(0, JSON.stringify({ ...ADVANCE, lapsed: [{ name: 'ships' }] }))).toBeNull()
   })
 
+  test("j765: the user's halt is read; one the mod cannot read still holds; absent or null is none", () => {
+    const line = 'held: wrap-up since 20:50 (relayed by coordinator)'
+    const halted = { ...ADVANCE, sends: [], cleared: [], halt: { state: 'wrap-up', line } }
+    expect(parseAdvance(0, JSON.stringify(halted))?.halt).toEqual({ line })
+    expect(parseAdvance(0, JSON.stringify({ ...halted, halt: 'odd' }))?.halt).toEqual({ line: 'held: the user halted' })
+    expect(parseAdvance(0, JSON.stringify({ ...ADVANCE, halt: null }))).not.toHaveProperty('halt')
+    expect(parseAdvance(0, JSON.stringify(ADVANCE))).not.toHaveProperty('halt')
+  })
+
   test('a session with no name is named by its id', () => {
     const got = parseAdvance(0, JSON.stringify({ ...ADVANCE, released: [{ sessionId: 'abcdef0123456789', name: null }] }))
     expect(got?.released).toEqual([{ sessionId: 'abcdef0123456789', name: 'abcdef01', address: null }])

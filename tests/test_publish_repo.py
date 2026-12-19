@@ -518,7 +518,9 @@ def make_kit(base):
                 'docs/plan.md': 'owner plan\n', 'docs/linux-team-sandbox.md': 'colleague doc\n',
                 pack.PRIVATE_NAMES: 'frobmorten\n'})
     commit(kit, message='one')
-    git(kit, 'update-ref', '-m', proven.PROVEN_REFLOG, 'refs/heads/good', 'HEAD')
+    proved = f'{int(NOW.timestamp()) - 2 * proven.SOAK_SECONDS} +0000'  # j741 D2: a proof soaked at NOW
+    subprocess.run(['git', 'update-ref', '-m', proven.PROVEN_REFLOG, 'refs/heads/good', 'HEAD'], cwd=kit, check=True,
+                   capture_output=True, env={**os.environ, 'GIT_COMMITTER_DATE': proved})
     git(kit, 'config', '--local', 'sinter.sharedUrl', str(bare(base / 'remote' / 'shared.git')))
     return kit
 

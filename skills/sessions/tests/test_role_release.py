@@ -89,10 +89,13 @@ def folder(tmp_path, monkeypatch):
     return found
 
 
-def bound(folder, holder='1', token=None, members=((1, 'claude'), (2, 'claude'))):
+def bound(folder, holder='1', token=None, members=((1, 'claude'), (2, 'claude')), off=False):
+    """`off`: the owner switched the coordinator fence off (j728 W2), so a release without --to is allowed."""
     seat(folder, holder=holder, fence=token, member_rows=members)
     with _writing(folder) as conn:
         conn.execute('UPDATE role_bindings SET claim_tip = ?', (TIP,))
+        if off:
+            store.set_setting(conn, role_fence.ROLE_FENCE_OFF_KEY, ['coordinator'])
 
 
 def holder(folder):
@@ -124,7 +127,7 @@ def refused_by_holder(member='1', harness='claude', time=SINCE):
 def test_release_writes_note_vacates_seat(folder, tmp_path, capsys):
     """Revision + 1, holder None, note at the new revision with every fact slot; S-R1-2: the log row names `to`
     (None: vacant), so the former holder's start line follows."""
-    bound(folder)
+    bound(folder, off=True)
     assert release(tmp_path, '--text', 'next: ship the gun') == 0
     assert 'released coordinator (revision 2)' in capsys.readouterr().out
     now = holder(folder)
@@ -181,7 +184,7 @@ def test_release_to_a_member_out_of_the_harness_table_refused(folder, tmp_path, 
 
 
 def test_non_holder_release_refused(folder, tmp_path, runner, capsys):
-    bound(folder)
+    bound(folder, off=True)
     before = holder(folder)
     assert release(tmp_path, '--text', 'mine now', sid=SID_B) == 1
     assert capsys.readouterr().out.strip() == refused_by_holder()
@@ -193,7 +196,7 @@ def test_release_and_the_power_rule_share_one_holder_proof(folder, tmp_path, mon
     """F2-M4: a change to role_fence.holder_proof reaches both: with no proof the real holder is refused by each."""
     bound(folder)
     monkeypatch.setattr(role_fence, 'holder_proof', lambda caller, fence, holder, stored: False)
-    assert release(tmp_path, '--text', 'x') == 1
+    assert release(tmp_path, '--text', 'x', '--to', '2') == 1
     assert capsys.readouterr().out.strip() == refused_by_holder()
     assert run(tmp_path, 'check', 'push') == 1
     assert capsys.readouterr().out.strip() == refused_by_holder()
@@ -205,7 +208,7 @@ def test_release_and_the_power_rule_share_one_holder_proof(folder, tmp_path, mon
 def test_stale_codex_chat_release_refused(folder, tmp_path, monkeypatch, runner, capsys):
     """T7 (i): a stale Codex chat (no member row) while a Claude member holds: the holder check refuses it, with no
     token and with the display form `<member>@<rev>` copied from role show."""
-    bound(folder)
+    bound(folder, off=True)
     before = holder(folder)
     monkeypatch.setattr(identity, 'read_walk', lambda pid=None: CODEX_WALK)
     for extra in (None, {role.FENCE_ENV: '1@1'}):
@@ -216,7 +219,7 @@ def test_stale_codex_chat_release_refused(folder, tmp_path, monkeypatch, runner,
 
 @pytest.mark.parametrize('how', ['env', 'flag'])
 def test_codex_holder_releases_with_token(folder, tmp_path, monkeypatch, how):
-    bound(folder, holder=CODEX, token='tok-now', members=((1, 'claude'), (CODEX, 'codex')))
+    bound(folder, holder=CODEX, token='tok-now', members=((1, 'claude'), (CODEX, 'codex')), off=True)
     monkeypatch.setattr(identity, 'read_walk', lambda pid=None: CODEX_WALK)
     argv, extra = (('--fence', 'tok-now'), None) if how == 'flag' else ((), {role.FENCE_ENV: 'tok-now'})
     assert release(tmp_path, '--text', 'over to you', *argv, sid=None, extra=extra) == 0
@@ -225,7 +228,7 @@ def test_codex_holder_releases_with_token(folder, tmp_path, monkeypatch, how):
 
 
 def test_former_codex_holder_old_token_release_refused(folder, tmp_path, monkeypatch, capsys):
-    bound(folder, holder=CODEX, token='tok-old', members=((1, 'claude'), (CODEX, 'codex')))
+    bound(folder, holder=CODEX, token='tok-old', members=((1, 'claude'), (CODEX, 'codex')), off=True)
     monkeypatch.setattr(identity, 'read_walk', lambda pid=None: SHELL_WALK)
     monkeypatch.setattr(identity, 'open_console', lambda: Console())
     assert run(tmp_path, 'claim', 'coordinator', '--takeover', '--to', CODEX, sid=None) == 0  # re-mints
@@ -241,7 +244,7 @@ def test_former_codex_holder_old_token_release_refused(folder, tmp_path, monkeyp
 
 def test_change_between_facts_and_write_refused(folder, tmp_path, runner, capsys):
     """The seat moves (same holder, new revision) while the facts are read: refused inside the write, no note."""
-    bound(folder)
+    bound(folder, off=True)
     runner.before = lambda: move(folder, '1')
     assert release(tmp_path, '--text', 'x') == 1
     assert capsys.readouterr().out.strip() == seat_mod.CHANGED
@@ -252,7 +255,7 @@ def test_change_between_facts_and_write_refused(folder, tmp_path, runner, capsys
 def test_release_text_over_cap_refused_nothing_written(folder, tmp_path, runner, capsys):
     """Review Focus 4: text over ROLE_NOTE_TEXT_MAX, by --text or --text-file: exit 1, one line, nothing written, the
     seat unchanged, no facts read. At the cap it passes."""
-    bound(folder)
+    bound(folder, off=True)
     before, logged = holder(folder), log_details(folder)
     big = 'x' * (roles.ROLE_NOTE_TEXT_MAX + 1)
     path = tmp_path / 'note.md'
@@ -267,7 +270,7 @@ def test_release_text_over_cap_refused_nothing_written(folder, tmp_path, runner,
 
 def test_release_text_file_reads_utf16_and_standard_input(folder, tmp_path, monkeypatch, capsys):
     """T7-M2: --text-file goes through the one input reader: a UTF-16 file (PowerShell 5.1 `>`) and `-` (stdin) work."""
-    bound(folder)
+    bound(folder, off=True)
     path = tmp_path / 'note16.md'
     path.write_bytes('next: caf\u00e9\n'.encode('utf-16'))
     assert release(tmp_path, '--text-file', str(path)) == 0
@@ -287,7 +290,7 @@ def test_release_text_file_reads_utf16_and_standard_input(folder, tmp_path, monk
 
 def test_claim_prints_the_release_note(folder, tmp_path, capsys):
     """T7-M5 (spec D3): the claimer sees the note the seat was left with, framed as data."""
-    bound(folder)
+    bound(folder, off=True)
     assert release(tmp_path, '--text', 'next: ship the gun') == 0
     capsys.readouterr()
     assert run(tmp_path, 'claim', 'coordinator', sid=SID_B) == 0
@@ -297,7 +300,7 @@ def test_claim_prints_the_release_note(folder, tmp_path, capsys):
 
 
 def test_show_renders_latest_note(folder, tmp_path, capsys):
-    bound(folder)
+    bound(folder, off=True)
     assert release(tmp_path, '--text', 'next: ship the gun') == 0
     capsys.readouterr()
     assert run(tmp_path, 'show', 'coordinator') == 0
@@ -312,6 +315,58 @@ def test_show_renders_latest_note(folder, tmp_path, capsys):
     view = json.loads(capsys.readouterr().out)['roles'][0]
     assert view['note'] == {'revision': 2, 'writtenBy': '1', 'at': note.at, 'facts': note.facts,
                             'text': 'next: ship the gun'}
+
+
+def test_power_seat_release_without_to_refused_until_the_fence_is_off(folder, tmp_path, runner, capsys):
+    """j728 D1: a bare release would leave the power seat vacant (every caller refused): refused before any read of
+    facts or any write, no log row. With the owner's fence off it goes through as before."""
+    bound(folder)
+    before, logged = holder(folder), log_details(folder)
+    assert release(tmp_path, '--text', 'x') == 1
+    assert capsys.readouterr().out.strip() == seat_mod.RELEASE_TO.format(role='coordinator')
+    assert holder(folder) == before and notes(folder) == [] and log_details(folder) == logged and runner.calls == []
+    with _writing(folder) as conn:
+        store.set_setting(conn, role_fence.ROLE_FENCE_OFF_KEY, ['coordinator'])
+    assert release(tmp_path, '--text', 'x') == 0
+    assert (holder(folder).holder, holder(folder).revision) == (None, 2)
+
+
+def test_fence_switched_on_during_a_bare_release_refuses_it(folder, tmp_path, runner, capsys):
+    """Review T3: the fence-off exemption is read again inside the write: switched on while the facts are read ->
+    RELEASE_TO, seat and notes unchanged."""
+    bound(folder, off=True)
+    before = holder(folder)
+
+    def switched_on():
+        with _writing(folder) as conn:
+            store.set_setting(conn, role_fence.ROLE_FENCE_OFF_KEY, [])
+    runner.before = switched_on
+    assert release(tmp_path, '--text', 'x') == 1
+    assert capsys.readouterr().out.strip() == seat_mod.RELEASE_TO.format(role='coordinator')
+    assert holder(folder) == before and notes(folder) == []
+
+
+def test_fence_on_over_a_vacant_power_seat_says_every_push_is_refused(folder, tmp_path, monkeypatch, capsys):
+    """Review T4: never a silent refuse-all: switching on over a vacant seat names the way to fill it."""
+    bound(folder, off=True)
+    assert release(tmp_path, '--text', 'x') == 0
+    monkeypatch.setattr(identity, 'read_walk', lambda pid=None: SHELL_WALK)
+    monkeypatch.setattr(identity, 'open_console', lambda: Console())
+    capsys.readouterr()
+    assert run(tmp_path, 'fence', 'coordinator', 'on', sid=None) == 0
+    assert capsys.readouterr().out.strip().splitlines()[-2:] == [
+        'coordinator fence on', seat_mod.FENCE_ON_VACANT.format(role='coordinator')]
+
+
+def test_powerless_seat_release_without_to_unchanged(folder, tmp_path, capsys):
+    """j728 D1: a role with no powers releases to vacant, as before."""
+    with _writing(folder) as conn:
+        roles.add_member(conn, roles.Member('docs', '1', 1, 'claude', None, None, 'x', SINCE, 'session', None))
+        roles.move_seat(conn, 'docs', None, holder='1', reserved_for=None, fence_hash=None, claim_tip=TIP, since=SINCE)
+    assert run(tmp_path, 'release', 'docs', '--text', 'next') == 0
+    assert 'released docs (revision 2)' in capsys.readouterr().out
+    with _writing(folder) as conn:
+        assert roles.binding(conn, 'docs').holder is None
 
 
 # -- facts ------------------------------------------------------------------------------------------------------------

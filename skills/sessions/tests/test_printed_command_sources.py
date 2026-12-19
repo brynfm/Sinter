@@ -413,6 +413,9 @@ ALLOWED = (
     # j614 S6 T2: a role name in a printed `role join` has passed role_name_refusal (ROLE_PATTERN: a-z, 0-9, -) first
     ('sessions_role.py', '=no role {name} here yet: check the spelling, or run `sessions.py role join ', 'name',
         f'a role name, role_name_refusal passed before this line, {SCRIPT}'),
+    # j548 B7: a job branch passed JOB_BRANCH (land path and clean alike): a-z, 0-9, -
+    ('sessions_worktrees_landed.py', 'sessions.py worktrees --clean ', 'branch',
+        f'a j<N>[-slug] branch, its name rule passed first, {SCRIPT}'),
     ('sessions_role.py', '=register --join takes no power role ({role}): run `sessions.py role join ', 'role',
         f'a ROLE_POWERS name (the table), {SCRIPT}'),
     ('sessions_role.py', ': sessions.py role join ', 'proposed',

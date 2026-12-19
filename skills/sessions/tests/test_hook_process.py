@@ -19,7 +19,9 @@ from test_liveness import FakeKernel32
 SKILL = Path(__file__).resolve().parents[1] / 'skill'
 # Pi's install: these side by side in <Pi agent dir>/extensions/sinter-session/ (sessions_pi_session_install)
 HOOK_COPIES = (SKILL / 'pi' / 'pi_session_hook.py', SKILL / 'pi' / 'pi_session_snapshot.py',
-               SKILL / 'outside_hook_core.py', SKILL / 'outside_hook_paths.py', SKILL / 'outside_hook_cost.py', SKILL / 'outside_hook_plan.py', SKILL / 'outside_hook_process.py')
+               SKILL / 'pi' / 'pi_budget_start.py',
+               SKILL / 'outside_hook_core.py', SKILL / 'outside_hook_paths.py', SKILL / 'outside_hook_cost.py', SKILL / 'outside_hook_plan.py', SKILL / 'outside_hook_process.py',
+               SKILL / 'outside_hook_privacy.py')
 FLAGS = sessions_base.NO_WINDOW if sys.platform == 'win32' else 0
 SESSION = '3f9c2b1e-7d4a-4e8b-9a6c-1b2d3e4f5a6b'
 # run with `python -I` in the copy folder: the top-level modules importing the hook adds beside the standard library
@@ -125,4 +127,15 @@ def test_hook_process_isolated(tmp_path):
     assert probe.returncode == 0, probe.stderr
     assert set(probe.stdout.split()) == {'outside_hook_core', 'outside_hook_paths', 'outside_hook_cost',
                                          'outside_hook_plan', 'outside_hook_process', 'pi_session_hook',
-                                         'pi_session_snapshot'}
+                                         'pi_session_snapshot', 'pi_budget_start'}
+    # j750: a start in the installed layout finds the privacy module beside the hook and warns by count
+    (project / '.claude' / 'privacy.json').write_text(json.dumps({'private': [{'path': 'Someone/**',
+                                                                             'level': 'personal'}]}), encoding='utf-8')
+    started = subprocess.run([sys.executable, '-I', 'pi_session_hook.py', 'start', SESSION, str(project),
+                              str(tmp_path / 'no-file-yet.jsonl')], capture_output=True, text=True, env=env, cwd=folder,
+                             timeout=60, creationflags=FLAGS)
+    assert started.returncode == 0, started.stderr
+    warned = [line for line in json.loads(started.stdout.splitlines()[0])['lines'] if 'privacy' in line]
+    assert warned == ['Sinter: private files here: 1 privacy mark at personal or above (the `private` list in '
+                      '.claude/privacy.json). This chat has no read check on them yet: do not open, print or search '
+                      'inside the files they cover.']

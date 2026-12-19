@@ -12,12 +12,13 @@ Stops mistakes in shared Git checkouts and limits subagents. Its limits are Sint
 - Warns a subagent at 80% of its context cap and refuses its tool calls at the cap. The default cap is the `agentContextCap` option in `guard/.claude-plugin/plugin.json`.
 - Stops background commands a subagent left running when it reports.
 - After an Agent call, says which agent worktrees can be removed.
+- Refuses a background shell command while the session's own processes already use more than its thread limit.
 
 Hooks: `agent.spawn`, `tool.call`, `turn.step`, `turn.complete`.
 
-Processes it starts: `python ~/.claude/skills/sessions/sessions.py worktrees --brief`, which only reports.
+Processes it starts: `python ~/.claude/skills/sessions/sessions.py worktrees --brief`, which only reports; `python ~/.claude/skills/sessions/sessions.py busy --own --json` before a background command when no load reading from the last few seconds exists, which measures the session's processes, writes the session's load reading (one small file per session in Sinter's local state folder) and removes the readings of sessions idle two days.
 
-Files: reads project files to judge a command; writes its log, `~/.claude/mods/guard-errors.log`.
+Files: reads project files to judge a command and the session's own load reading in Sinter's local state folder; writes its log, `~/.claude/mods/guard-errors.log`.
 
 ## coordinator
 

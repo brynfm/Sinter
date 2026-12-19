@@ -141,9 +141,10 @@ def test_role_check_rule_table(folder, name, caller, fence, power, owner, moved_
 
 def test_role_check_no_binding_and_land_rules(folder):
     assert check_as(folder, ANON) is None
-    seat(folder, member_rows=((1, 'claude'), (2, 'claude')), left=('2',))
-    assert check_as(folder, identity.Caller('claude', 'env', (3,), True), power='land') is None  # registered non-member
-    assert check_as(folder, OTHER, power='land') is not None  # a left member
+    seat(folder, member_rows=((1, 'claude'), (2, 'claude'), (3, 'claude')), left=('2',))
+    assert check_as(folder, identity.Caller('claude', 'env', (4,), True), power='land') is None  # registered non-member
+    assert check_as(folder, OTHER, power='land') is None  # j728 D1: a member who left lands as a non-member
+    assert check_as(folder, identity.Caller('claude', 'env', (3,), True), power='land') is not None  # a member
     with pytest.raises(sessions.Refusal):
         check_as(folder, HOLDER, power='fly')
 
@@ -372,7 +373,9 @@ def test_show_json_keys(folder, tmp_path, capsys):
     assert list(said) == ['roles', 'fenceInstalled', 'linesVersion'] and said['fenceInstalled'] is False
     assert said['linesVersion'] == role_lines.ROLE_LINES_VERSION
     view = said['roles'][0]
-    assert list(view) == ['role', 'revision', 'since', 'reservedFor', 'state', 'holder', 'members', 'note']
+    assert list(view) == ['role', 'revision', 'since', 'reservedFor', 'state', 'fenceOff', 'holder', 'members',
+                          'note']
+    assert view['fenceOff'] is False
     assert view['note'] is None  # no release yet
     assert (view['role'], view['revision'], view['since'], view['reservedFor'], view['state']) == (
         'coordinator', 1, '2026-12-14T10:00', None, 'held')

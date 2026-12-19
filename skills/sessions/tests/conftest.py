@@ -25,6 +25,7 @@ import sessions_codex_chats  # noqa: E402
 import sessions_coordination  # noqa: E402
 import sessions_directory  # noqa: E402
 import sessions_msg_ring  # noqa: E402
+import sessions_msg_ring_due  # noqa: E402
 import sessions_pi_billing  # noqa: E402
 import sessions_pi_identity  # noqa: E402
 import sessions_pi_models  # noqa: E402
@@ -181,6 +182,9 @@ def privacy_roots(tmp_path, monkeypatch):
 ROLE_SCRUB_PREFIXES = ('CLAUDE_CODE_', 'SINTER_PI_', 'ANTIGRAVITY_')
 ROLE_SCRUB_NAMES = ('CLAUDE_PID', 'PI_SESSION_ID', 'PI_CODING_AGENT', 'AI_AGENT', 'SINTER_ROLE_FENCE')
 ROLE_SCRUB_KEEP = ('CLAUDE_CONFIG_DIR', 'SINTER_PI_STATE')  # temp roots set above: deleting one reads the real home
+# The chat running the tests: its harness id never reaches any test (a test that needs one sets it).
+HARNESS_SESSION_ENVS = ('CLAUDE_CODE_SESSION_ID', 'CODEX_THREAD_ID', 'CODEX_SESSION_ID', 'PI_SESSION_ID',
+                        'ANTIGRAVITY_CONVERSATION_ID')
 
 
 def confine_role_identity(monkeypatch, path):
@@ -190,6 +194,8 @@ def confine_role_identity(monkeypatch, path):
     token), the temp roots kept."""
     monkeypatch.setattr(role_identity, 'read_walk', _refuse('role_identity.read_walk'))
     monkeypatch.setattr(role_identity, 'open_console', _refuse('role_identity.open_console'))
+    for key in HARNESS_SESSION_ENVS:
+        monkeypatch.delenv(key, raising=False)
     if not path.name.startswith('test_role_'):
         return
     for key in list(os.environ):
@@ -223,6 +229,7 @@ def codex_seams(tmp_path, monkeypatch):
     monkeypatch.setattr(sessions_codex_chats, 'sessions_folder', lambda env: tmp_path / 'codex-sessions')
     monkeypatch.setattr(sessions_msg_ring, 'codex_program', lambda: None)
     monkeypatch.setattr(sessions_msg_ring, 'run', _refuse('codex queue'))
+    monkeypatch.setattr(sessions_msg_ring_due, 'spawn', _refuse('the detached msg ring child'))
 
 
 @pytest.fixture(autouse=True)
@@ -360,9 +367,21 @@ def pi_confined(tmp_path):
 @pytest.fixture(autouse=True)
 def no_process_list(monkeypatch):
     """No terminal-only gate reads the machine's processes (F2): a run inside Claude Code would refuse, one outside
-    would not. A test that needs rows sets its own. Nor does the Antigravity gate's ancestor walk (j215 D3)."""
+    would not. A test that needs rows sets its own. Nor does the Antigravity gate's ancestor walk (j215 D3), nor
+    busy's own-tree snapshot (j497 T5)."""
+    import sessions_own_load
     monkeypatch.setattr(sessions_directory, '_process_rows', lambda: None)
     monkeypatch.setattr(sessions_directory, '_markers_above', lambda: set())
+    monkeypatch.setattr(sessions_own_load, 'snapshot', lambda: [])
+
+
+@pytest.fixture(autouse=True)
+def places_in_tmp(monkeypatch, tmp_path):
+    """j497: the machine record folder is a temp folder, never the real local state; the default total is the same
+    on every machine (64 threads -> 16), so a board shows the machine line only where a test sets it up."""
+    monkeypatch.setenv('SINTER_PLACES_DIR', str(tmp_path / 'places'))
+    import sessions_machine
+    monkeypatch.setattr(sessions_machine, '_threads', lambda: 64)
 
 
 def _honest_proof(env, records, records_read, linked_ids, walk_reader=None):

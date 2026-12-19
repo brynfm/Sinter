@@ -32,7 +32,7 @@ HARNESS_TRAITS = {
                          plugin_tree=False, write_prefixes=CODEX_PREFIXES,
                          link_seeds=('.codex', '.codex/sinter', '.codex/sinter/backup', '.codex/sinter/guard',
                                      '.agents', '.agents/skills'),
-                         commands=('install', 'uninstall')),
+                         commands=('install', 'uninstall', 'profile')),
 }
 
 

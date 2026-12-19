@@ -414,7 +414,7 @@ def _role(row):
     return dict(role=row['role'], revision=_number(row.get('revision'), 0),  # bad reservedFor id -> None alone (D2)
                 since=_optional(row.get('since'), _timestamp), reservedFor=reserved if _role_id(reserved) else None,
                 state=row['state'], holder=None if holder is None else _role_holder(holder, row['role']),
-                members=members)
+                members=members, fenceOff=_flag(row, 'fenceOff'))  # j736: owner's fence-off switch; absent -> off
 
 
 def _roles(board):

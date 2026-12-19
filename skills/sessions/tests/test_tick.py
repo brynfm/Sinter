@@ -8,6 +8,7 @@ import pytest
 
 import sessions
 import sessions_day
+import sessions_machine
 import sessions_files
 import sessions_store as store
 from helpers import (SID_A, SID_B, SID_C, START, alive, cli, coordinated, coordinator_file, crew, me, project,
@@ -57,7 +58,12 @@ def tick(root, capsys, env=None, now=ROLL, pane=False):
     assert sessions.run_tick(root, env or coordinator(root), now, pane=pane, state_of=alive) == 0
     out = capsys.readouterr().out
     assert out.count('\n') == 1, out  # one JSON line: the mod reads the last
-    return json.loads(out)
+    got = json.loads(out)
+    rings = got.pop('rings')  # j772: every caller's tick has it; nothing due in these worlds (test_msg_ring covers it)
+    assert rings == {'exit': 0, 'data': {'due': 0}} or rings == got['board'], rings  # T1 M4: a store error is the board's too
+    own = got.pop('own')  # j497 T6: every caller's tick; no process list in tests, so no verdict
+    assert own['exit'] == 0 and own['data'] in (None, {'over': None, 'threads': None}), own
+    return got
 
 
 def printed(capsys, run, *args, **options):
@@ -86,15 +92,20 @@ def same_root(value, root, other):
 
 
 @pytest.mark.parametrize('pane', [False, True])
-def test_each_part_is_what_its_own_command_prints_on_the_same_project(tmp_path, capsys, pane):
+def test_each_part_is_what_its_own_command_prints_on_the_same_project(tmp_path, capsys, monkeypatch, pane):
     alone, together = tmp_path / 'alone', tmp_path / 'together'
+
+    def world(root):  # each world its own machine record folder: one's record never shows on the other's board
+        monkeypatch.setattr(sessions_machine, 'places_dir', lambda env: root / 'places')  # me() env: no override
+        return root
+
     for root in (alone, together):
-        setting(root)
+        setting(world(root))
     # A tick that rolled runs the board alone after it (F1); the next runs every part.
     every = PARTS if pane else tuple(part for part in PARTS if part != 'pane')
     for now, parts in ((ROLL, ('roll', 'board')), (ROLL + timedelta(seconds=30), every)):
-        expected = separately(alone, capsys, coordinator(alone), now, parts)
-        got = tick(together, capsys, now=now, pane=pane)
+        expected = separately(world(alone), capsys, coordinator(alone), now, parts)
+        got = tick(world(together), capsys, now=now, pane=pane)
         assert set(got) == set(expected) == set(parts)
         assert expected['roll']['rolled'] is (now == ROLL)  # the roll's write came before the board
         for part, data in expected.items():
@@ -260,7 +271,7 @@ def test_the_command_line_answers_outside_a_set_up_project(tmp_path, capsys):
     capsys.readouterr()
     assert cli(tmp_path, 'tick', '--json', CLAUDE_CODE_SESSION_ID=SID_B, CLAUDE_PID='101') == 0
     got = json.loads(capsys.readouterr().out)
-    assert set(got) == {'board'} and got['board']['exit'] != 0 and got['board']['error']
+    assert set(got) == {'board', 'rings', 'own'} and got['board']['exit'] != 0 and got['board']['error']
 
 
 def test_the_command_line_on_a_set_up_project_prints_one_line_and_keeps_each_parts_write(tmp_path, capsys,
@@ -279,9 +290,10 @@ def test_the_command_line_on_a_set_up_project_prints_one_line_and_keeps_each_par
         answers.append(json.loads(out))
         assert sessions_files._WRITES is None
     rolled, next_one = answers
-    assert set(rolled) == {'roll', 'board'} and rolled['roll']['data']['rolled'] is True
+    assert set(rolled) == {'roll', 'board', 'rings', 'own'} and rolled['roll']['data']['rolled'] is True
     assert sessions.load_coordinator(project(tmp_path)).day.id == rolled['roll']['data']['day']  # the roll saved
-    assert set(next_one) == set(PARTS) and [part['exit'] for part in next_one.values()] == [0] * len(PARTS)
+    assert set(next_one) == {*PARTS, 'rings', 'own'}
+    assert [part['exit'] for part in next_one.values()] == [0] * (len(PARTS) + 2)
 
 
 def test_the_failures_say_what_the_command_line_says(tmp_path):

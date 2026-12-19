@@ -1,7 +1,7 @@
 """Codex guard profile: AG's shared rules (G1, G5, G9, G10) plus Codex's own, as CODEX for
-guard.judge(..., profile=CODEX). Stdlib only, Python 3.10+. Loaded by path beside guard.py: the adapter registers
-guard, guard_windows, guard_requests, guard_claudefiles, guard_git and guard_codex_forms in sys.modules first; one
-missing -> import fails -> the adapter refuses every command. Security area: in doubt, refuse.
+guard.judge(..., profile=CODEX). Stdlib only, Python 3.10+. Loaded by path beside guard.py: guard.py registers its
+parts (guard_windows, guard_requests, guard_claudefiles, guard_git: shared with AG), the adapter guard_codex_forms,
+in sys.modules first; one missing -> the adapter refuses every command. Security area: in doubt, refuse.
 
 - C-FENCE: SINTER_ROLE_FENCE named at all (Rb), `--fence` or an argparse prefix of it (P6), a whole-environment dump
   (Ra, P5). Spellings read as quotes, `^`, backticks, backslashes and `+` joins removed, case ignored. Built at run time

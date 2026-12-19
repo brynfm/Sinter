@@ -66,6 +66,7 @@ def test_decide_writes_a_note_check_passes(library, capsys):
         'kind: "decision"\n'
         f'decided: "{DAY}"\n'
         'decided_by: "owner"\n'
+        'written_in: "unknown"\n'
         'status: "current"\n'
         'source: "hand"\n'
         f'checked: "{DAY}"\n'
@@ -121,7 +122,7 @@ def test_body_file_form_needs_decision_and_why_and_at_most_40_lines(library, wri
         assert run(capsys, '--title', 'Keep B', '--tags', 'alpha', '--body-file', body, '--date', DAY) == (1, [line])
     assert snapshot(library) == before
     code, out = run(capsys, '--title', 'Keep B', '--tags', 'alpha', '--body-file', 'temp/40.md', '--date', DAY)
-    assert code == 0 and read_note(library, out[0]).lines == 50  # 10 frontmatter lines + 40
+    assert code == 0 and read_note(library, out[0]).lines == 51  # 11 frontmatter lines + 40
 
 
 def test_where_paths_are_stored_from_the_project_root(library, capsys):  # review T2-m4
@@ -178,6 +179,18 @@ def test_where_paths_are_stored_posix_and_by_names_the_decider(library, capsys):
     text = (library / path).read_text(encoding='utf-8')
     assert 'decided_by: "coordinator"\n' in text and 'where: ["temp/plan.md", "docs/spec.md"]\n' in text
     assert clean_check(capsys) == (0, [])  # a missing where path warns only
+
+
+def test_a_note_names_the_chat_that_wrote_it(library, capsys, monkeypatch):  # j745 (j744 i1): a forged note traces
+    monkeypatch.setenv('CODEX_THREAD_ID', 'thread-7')
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'abc-123')
+    code, [path] = run(capsys, *short('Keep A'))  # a Codex worker under a Claude chat: its own id, not the dispatcher's
+    assert code == 0 and 'written_in: "codex:thread-7"\n' in (library / path).read_text(encoding='utf-8')
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'x"\nkind: forged')  # not an id: never a frontmatter line
+    monkeypatch.delenv('CODEX_THREAD_ID')
+    code, [path] = run(capsys, *short('Keep B'))
+    assert code == 0 and 'written_in: "unknown"\n' in (library / path).read_text(encoding='utf-8')
+    assert clean_check(capsys) == (0, [])
 
 
 def test_supersede_marks_the_old_note_and_puts_the_banner_below_its_h1(library, capsys):

@@ -38,6 +38,10 @@ over-budget, slower or process-count runs it names). The testing role runs it; f
 10. Compare the project guide's gates with the scripts and map. Use CLAUDE.md by default. Use AGENTS.md
    only for an intact, owner-approved new-project pair verified against the original setup. If unclear, pause
    guide edits. Check CI rules too (full suite before merge, never only after).
+   Rule budget: a map without the `knowledge-budget` target (adopt step 2) is a finding for this role. Adopted
+   before the target existed (never had it): add it, its command ending `budget --warn-only` (over items warn, exit
+   0). Had it and lost it: add it back as adopt step 2 writes it, never `--warn-only`. A `--warn-only` target whose
+   `knowledge.py budget` prints `budget: within`: drop the flag.
 11. Line endings: `git ls-files --eol | grep i/crlf` -> any hit: `git add --renormalize .` on those paths, commit by
    pathspec (a CRLF blob in the index hashes differently from the worktree: reuse misses).
 12. Tests' leftovers: the temp folder grows run by run -> the gate's run folder (adopt step 6), the helper to its owner.

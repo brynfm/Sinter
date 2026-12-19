@@ -9,6 +9,10 @@ G7 sessions.py: only `ag <verb>` and the inbox verbs (inbox, send --external, ex
 flags); G9 no agentapi, no agy beyond --version/--help, on every platform: agentapi is reachable from the agent's shell.
 G10 (guard_claudefiles.py) no command naming Claude's login file, history or account file (port of
 mods/guard/hooks/claudefiles.ts; its raw half needs no parse and no guard_windows.py, judged first in hook_output).
+G2-G4 (guard_git.py, shared with Codex): whole-tree add, commit without own paths, discard or shared-branch
+move, in a tree set up for /sessions only (the mod's rule: `.claude/rules/sessions.md` at the tree's root or above),
+from the payload's folder (none: only absolute -C or cd judged); scratch repos below the temp folder and every linked
+worktree left alone (ref rules kept); Codex's security extras off (guard cut 2026-12-17).
 guard_requests.py: Codex's plain-read test and bash unquoting. guard_shell.py: the POSIX parse (newlines, heredocs,
 comments, substitutions as bash reads them; every reading judged), on guard_lexer.py's shlex. The parts load by path at
 import; one missing or broken -> every call denied, naming it.
@@ -55,8 +59,10 @@ except Exception:
 # token helpers: loads second; guard_lexer.py (linear shlex) and guard_reader.py (the bash reader's text pass) before
 # guard_shell.py (the POSIX parse), which imports the first's quoting helpers, the lexer and the text pass. Fail closed,
 # unlike F1: one missing or broken -> PART_MISSING, and hook_output and judge deny every call with it, the raw half
-# included. The install writes them before guard.py, removes them after.
-PARTS = ('guard_claudefiles', 'guard_requests', 'guard_lexer', 'guard_reader', 'guard_shell')
+# included. The install writes them before guard.py, removes them after. guard_git_tree, guard_git_refs, guard_git
+# (G2-G4, shared with Codex) last, in that order: guard_git takes the other two from sys.modules.
+PARTS = ('guard_claudefiles', 'guard_requests', 'guard_lexer', 'guard_reader', 'guard_shell', 'guard_git_tree',
+         'guard_git_refs', 'guard_git')
 REINSTALL = 'reinstall Sinter for Antigravity (`python sinter.py install --harness antigravity --apply`)'
 
 
@@ -106,6 +112,18 @@ if MISSING_PART is None:
             FD_BEFORE_REDIRECT, REDIRECTS, SEPARATORS, STDIN_REDIRECTS, SUBSTITUTED, plain_segments, readings, segments)
     except ImportError:
         MISSING_PART = 'guard_shell'
+if MISSING_PART is None:
+    try:
+        from guard_git_refs import (  # noqa: F401 (what guard_git calls at run time: lacking one = broken)
+            REF_SUBS, SWITCH_ROUTE, g4_plumbing, private_index, read_tree_options, read_tree_rule, ref_rule,
+            shared_head)
+    except ImportError:
+        MISSING_PART = 'guard_git_refs'
+if MISSING_PART is None:
+    try:
+        from guard_git import git_rule  # G2-G4 (AG profile's context rule)
+    except ImportError:
+        MISSING_PART = 'guard_git'
 PART_MISSING = _part_text(MISSING_PART) if MISSING_PART else None  # AG's text: hook_output's check
 
 ARG_KEYS = ('command', 'CommandLine', 'commandLine', 'cmd')
@@ -301,11 +319,18 @@ def _ag_sessions_allowed(verb, rest):
     return verb == 'external' and all(arg.startswith('-') for arg in rest)
 
 
+def ag_git_rule(argv, windows, cwd, home, before):
+    """G2-G4 for Antigravity: guard_git.git_rule from the payload's folder, the mod's accident rules only (security
+    off). No folder (none given, piped text): only a target named absolutely is judged."""
+    return git_rule(argv, windows, cwd, before, home, security=False)
+
+
 AG = Profile(
     name='ag', reinstall=REINSTALL, sessions_allowed=_ag_sessions_allowed,
     sessions_text=('guard G7: from this harness sessions.py runs only `ag <verb>`, `inbox --external NAME`, `send '
                    '--external NAME --to SESSION --text-file FILE`, `external` (the list) and bare `busy`. Anything '
-                   'else belongs to a Claude Code session or the user.'))
+                   'else belongs to a Claude Code session or the user.'),
+    context_segment_rules=(ag_git_rule,))
 
 
 def part_missing_text(profile):

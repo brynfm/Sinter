@@ -12,6 +12,8 @@ from datetime import date, datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 
+import sessions_codex_places as codex_places  # j774: a Codex chat's open task holds a place
+import sessions_machine  # beside this script: the machine record and warning (j497)
 import sessions_projects  # beside this script: holds between jobs (spec 2026-10-16)
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_accounts import accounts_path, Account, active, anchors_match, load as load_accounts, Registry
@@ -293,7 +295,10 @@ def _place(coordinator: Coordinator, row: Row, directory: Directory, now: dateti
     """Why a running session holds a place at once: 'busy' (a turn running, idle with agents at work: j395, or on its
     background run: j291), 'cleared' (clearance left), 'limited' (granted, stopped at a usage limit not yet reset:
     j293), 'spoken' (the user prompted it lately; a release does not undo that); None: it holds none. Parked (j55):
-    busy or spoken only, never its grant. An outside stand-in (AG spec D2, Pi D7): fresh busy or clearance left only."""
+    busy or spoken only, never its grant. An outside stand-in (AG spec D2, Pi D7): fresh busy or clearance left only.
+    A Codex chat (j774): 'task' while it holds an open task."""
+    if row.kind == codex_places.CODEX_KIND:
+        return 'task' if row.session_id in directory.codex_tasks else None
     file = directory.files.get(row.session_id)
     if row.kind in OUTSIDE_KINDS:
         return 'busy' if row.status == 'busy' else 'cleared' if _clearance_of(coordinator, row, file)[1] else None
@@ -327,6 +332,7 @@ def _working(coordinator: Coordinator, directory: Directory, holder: Record | No
         if _place(coordinator, row, directory, now) is not None:
             working.append(row)
     working += [row for row in outside_stand_ins(directory) if _place(coordinator, row, directory, now) is not None]
+    working += codex_places.stand_ins(directory)  # j774: each holds its place while a task is open
     pending = reopen_pending(directory, now)
     if pending is not None:
         sid = pending['id']
@@ -335,6 +341,28 @@ def _working(coordinator: Coordinator, directory: Directory, holder: Record | No
                            folder=directory.root.name or str(directory.root), kind='reopening', open=0,
                            waiting_on=None))
     return working
+
+
+def machine_counts(coordinator: Coordinator | None, directory: Directory, holder: Record | None, now: datetime,
+                   working: int | None = None) -> tuple[int | None, int]:
+    """j497: the machine record's numbers, one count for board, grant and advance: the day's at_once (None without a
+    day) and the chats working: `_working` whole with an open day (`working` when the caller has it; grant passes it
+    with the session just cleared, as the next board counts it), else the running sessions, coordinator and empty
+    tabs apart."""
+    day = coordinator.day if coordinator is not None else None
+    if coordinator is not None and day is not None and day.open:
+        held = working if working is not None else len(_working(coordinator, directory, holder, now))
+        return day.at_once, held
+    held = sum(1 for row in directory.running if row.record is not None and not row.empty
+               and (holder is None or row.record.pid != holder.pid)) + len(directory.codex_tasks)  # j774 R7
+    return (day.at_once if day is not None else None), held
+
+
+def machine_over_line(env: Mapping[str, str], project: Path, at_once: int | None, held: int,
+                      now: datetime) -> str | None:
+    """Grant and advance: write the record; the machine line only when over (text only, never a refusal)."""
+    seen = sessions_machine.refresh(env, project, at_once=at_once, held=held, now=now)
+    return seen[1] if seen is not None and seen[0].over else None
 
 
 def outside_places(coordinator: Coordinator | None, directory: Directory, now: datetime) -> dict[str, str | None]:
@@ -346,6 +374,8 @@ def outside_places(coordinator: Coordinator | None, directory: Directory, now: d
 def _place_name(coordinator: Coordinator, row: Row, directory: Directory, now: datetime) -> str:
     """A place holder's name and why it holds one: `guns: busy`, `ships: the user spoke at 15:20, holds to 15:30`
     (j191: `you spoke` read as the coordinator's own message; the hold lapses ACTIVE_MINUTES on)."""
+    if row.kind == codex_places.CODEX_KIND:
+        return codex_places.place_name(directory, row)
     name = row.name or row.short_id
     place = _place(coordinator, row, directory, now)
     spoken = _spoken(directory.files.get(row.session_id), now) if place == 'spoken' else None
@@ -399,6 +429,8 @@ def run_grant(root: Path, env: Mapping[str, str], now: datetime, session: str | 
 
 def _grant_to(root: Path, env: Mapping[str, str], now: datetime, session: str | None, count: int, tasks: str | None,
               state_of: Callable[[int, int | None], State], caller: Caller, coordinator: Coordinator) -> int:
+    if codex_places.is_chat(session):  # j774 R2: --count 0 frees a Codex chat's task place
+        return codex_places.run_release(caller, coordinator, session or '', count, now)
     day = coordinator.day
     if day is None or not day.open:
         raise Refusal('No day is open: open one first (day open).')
@@ -455,8 +487,8 @@ def _grant_to(root: Path, env: Mapping[str, str], now: datetime, session: str | 
         names = ', '.join(_place_name(coordinator, other, directory, now) for other in working)
         raise Refusal(f'{len(working)} sessions hold places ({names}), and the day allows {places} at once'
                       + (f' ({why})' if why else '') + ': wait for one to finish with plan add (advance grants it '
-                      'once a place frees), take back one that is cleared and idle (grant SESSION --count 0), or ask '
-                      'the user to raise it (day set --at-once N).')
+                      'once a place frees), take back one that is cleared and idle (grant SESSION --count 0), '
+                      + codex_places.release_hint(working) + 'or ask the user to raise it (day set --at-once N).')
     grants[who.session_id] = {'name': who.name, 'count': count, 'tasks': line, 'granted': _stamp(now),
                               'pid': record.pid if record is not None else None,
                               'procStart': str(record.proc_start) if record and record.proc_start is not None
@@ -470,10 +502,18 @@ def _grant_to(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     else:
         print(outside_grant_line(who.session_id, who.name, what, line)
               or f'{who.name} is cleared for {what}: {line}. Send it the handover now.')
+    at_once, held = machine_counts(coordinator, directory, caller.own, now,  # the one just cleared holds one too
+                                   len({row.session_id for row in working} | {who.session_id}))
+    once_saved(lambda: _print_machine(env, caller.root, at_once, held, now))  # j497: never changes the grant
     import sessions_triage  # triage imports handover, which in turn imports this module
     once_saved(lambda: sessions_triage.grant_line(caller.root, directory, coordinator, who.session_id, who.name, now))
     once_saved(lambda: print_decisions(caller.root, env, _grant_words(caller.root, line)))  # never changes the grant
     return 0
+
+
+def _print_machine(env: Mapping[str, str], project: Path, at_once: int | None, held: int, now: datetime) -> None:
+    if (line := machine_over_line(env, project, at_once, held, now)) is not None:
+        print(line)
 
 
 def _grant_words(project: Path, tasks: str) -> str:

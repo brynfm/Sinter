@@ -918,18 +918,19 @@ def _conftest(request):
 
 
 def test_confinement_reaches_every_sessions_test(request):
-    # T2-I2: grant/queue/day/land tests reach role checks: the real walk and console raise there too; the env scrub
-    # stays on test_role_*.py
+    # T2-I2: grant/queue/day/land tests reach role checks: the real walk and console raise there too; the full env
+    # scrub stays on test_role_*.py, the running chat's harness ids go everywhere (j680)
     with pytest.MonkeyPatch.context() as inner:
         inner.setattr(identity, 'read_walk', lambda pid=None: 'the real walk')
         inner.setattr(identity, 'open_console', lambda: 'the real console')
         inner.setenv('CLAUDE_CODE_SESSION_ID', SID_A)
+        inner.setenv('CLAUDE_PID', '4242')
         _conftest(request).confine_role_identity(inner, Path('test_day.py'))
         with pytest.raises(AssertionError, match='read_walk'):
             identity.read_walk()
         with pytest.raises(AssertionError, match='open_console'):
             identity.open_console()
-        assert os.environ['CLAUDE_CODE_SESSION_ID'] == SID_A
+        assert 'CLAUDE_CODE_SESSION_ID' not in os.environ and os.environ['CLAUDE_PID'] == '4242'
 
 
 def test_owner_prompt_names_no_bypass():

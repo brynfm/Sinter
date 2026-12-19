@@ -28,6 +28,8 @@ script is <script>) finds the owner and holds the formats and the rules.
   colleague; no row: outside.
 - The owner-only list (rule: Working with the user) needs <user>'s own word, as that rule says; never a session's
   word, a relay included. Ask it yourself (below), never relayed.
+- Branch switch, `update-ref` without an old value, `symbolic-ref HEAD`, `read-tree` on the shared index: only the
+  owner at the PC, after the coordinator has every session commit or park.
 - Asking <user>: one ask, yours (`sessions.py ask --why`; an owner-only item: `ask --why "<line>" --at-pc`; or
   `--run`). A blocking question dialog only when <user> typed in your window lately; else file the ask and end your
   turn. <user> answers in your window: `ask --done <id>` at once. The coordinator's relayed answer (`ask --answer`)

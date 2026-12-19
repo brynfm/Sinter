@@ -1,9 +1,8 @@
 """The board's "Sinter update available" line, from the cache `sinter.py update --check` writes in the state folder.
 
-A board read never runs git or touches the network: the clone's HEAD is read from its `.git` files. Hidden (None)
-unless the cache says forward with new commits (a same-commit branch switch is no update to announce) or replaced, the
-cache is for the clone installed.json names, and that clone's HEAD is
-still the one the check saw (a hand `git pull` since hides it). Any read error hides it. Part of sessions.py."""
+A board read never runs git or touches the network: the clone's HEAD is read from its `.git` files. Copy of
+sinterlib/update_notice.py (the sessions skill installs apart from sinterlib): everything but `_state_folder` and the
+imports, kept equal by tests/test_update_notice.py. Part of sessions.py."""
 
 from __future__ import annotations
 
@@ -14,38 +13,59 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from sessions_base import config_root
-from sessions_raised import sinter_folder
 from sessions_state import state_dir
 
 CACHE = 'update-check.json'  # written by sinter.py update --check, beside installed.json
+RECORD_KEYS = ('sinter', 'cide')  # installed.json: the clone's path; 'cide' = an old install's key (reader)
 FORWARD = 'Sinter update available: {count} new (python sinter.py update)'
 REPLACED = 'Sinter update available: a new history (python sinter.py update keeps your old line)'
+FORWARD_TITLE = 'Update Sinter: {count} new changes from its source.'
+REPLACED_TITLE = 'Update Sinter: its source has a new history; your old one is kept.'
+DETAIL = ('Reinstalls Sinter where this clone installed it. Open sessions keep the old files until you reload. '
+          'Undo: python sinter.py rollback --apply.')
 SHA = re.compile(r'[0-9a-f]{40}([0-9a-f]{24})?')
 REF = re.compile(r'refs/[^\s]+')
 REF_HOPS = 5  # a symbolic ref pointing at another: followed this far, then given up
 
 
+def _state_folder(env: Mapping[str, str]) -> Path:
+    """The state folder under the config folder, where update --check writes its cache."""
+    return state_dir(config_root(env))
+
+
 def update_notice(env: Mapping[str, str]) -> dict | None:
-    """`{'class', 'incoming', 'line'}` while an update waits for the installed clone as it stands, else None."""
+    """`{'class', 'incoming', 'target', 'line', 'title', 'detail'}` while an update waits for the installed clone as it
+    stands, else None. `line`: the board's (names the command); `title`/`detail`: the confirm's plain text."""
     try:
-        config = config_root(env)
-        cache = json.loads((state_dir(config) / CACHE).read_text(encoding='utf-8'))
-        installed = sinter_folder(config)
+        state = _state_folder(env)
+        installed = _installed(state)
+        cache = json.loads((state / CACHE).read_text(encoding='utf-8'))
         if not isinstance(cache, dict) or installed is None or not _same(cache['clone'], installed):
             return None
-        kind, incoming = cache['class'], cache['incoming']
+        kind, incoming, target = cache['class'], cache['incoming'], cache['target']
+        if not isinstance(target, str) or not SHA.fullmatch(target):
+            return None
         if kind == 'forward' and isinstance(incoming, int) and not isinstance(incoming, bool) and incoming >= 1:
-            line = FORWARD.format(count=incoming)
+            line, title = FORWARD.format(count=incoming), FORWARD_TITLE.format(count=incoming)
         elif kind == 'replaced':
-            line = REPLACED
+            line, title = REPLACED, REPLACED_TITLE
         else:
             return None
         head = _head(installed)
         if head is None or head != cache['head']:
             return None
-        return {'class': kind, 'incoming': incoming, 'line': line}
+        return {'class': kind, 'incoming': incoming, 'target': target, 'line': line, 'title': title, 'detail': DETAIL}
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def _installed(state: Path) -> Path | None:
+    """The clone installed.json names; None without a record or a path in it."""
+    record = json.loads((state / 'installed.json').read_text(encoding='utf-8'))
+    if not isinstance(record, dict):
+        return None
+    value = next((record[key] for key in RECORD_KEYS if key in record), None)
+    return Path(value) if isinstance(value, str) and value else None
 
 
 def _same(one: str | Path, other: str | Path) -> bool:

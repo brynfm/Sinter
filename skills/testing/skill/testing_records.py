@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 
+import testing_day
 from testing_due import due_line
 from testing_slots import OVERLAP_FACTOR
 
@@ -27,6 +28,7 @@ if TYPE_CHECKING:
 
 RUNS_FILE = 'runs.jsonl'
 STATUS_FILE = 'status.json'
+BEHIND_RUNS = 'behind-runs'  # testing_behind.RUNS_FOLDER: behind's record folder in the project's
 TRIM_DAYS = 90
 WINDOW_DAYS = 30                   # FELL BACK counts forced full runs this far back; CHECK DUE after this long
 SLOWER_RATIO = 1.5                 # SLOWER: > 1.5 x the median of the last 10 earlier passed runs, at least 5
@@ -68,6 +70,7 @@ def _number(value: Any) -> float | None:
 
 
 BEHIND_ENV = 'SINTER_BEHIND'  # set by `testing.py behind` for the runs it starts
+SHARED_ENV = 'SINTER_TESTS_REUSE_FROM'  # set by `behind`: the main record folder, whose passes its runs may reuse
 
 
 def _who() -> dict[str, str | None]:
@@ -80,6 +83,16 @@ def _who() -> dict[str, str | None]:
     if os.environ.get(BEHIND_ENV):
         who['behind'] = '1'
     return who
+
+
+def with_shared(records: list[dict[str, Any]], env: Mapping[str, str]) -> list[dict[str, Any]]:
+    """`behind` records in a folder of its own: with SHARED_ENV set, the main folder's run lines join them (by time,
+    never written back), so a target a job run passed on the same content id, command and config is REUSED, not rerun."""
+    base = env.get(SHARED_ENV)
+    if not base:
+        return records
+    joined = [line for line in read_records(Path(base)) if line.get('kind') == 'run'] + records
+    return sorted(joined, key=lambda line: str(line.get('time') or ''))
 
 
 def read_records(folder: Path) -> list[dict[str, Any]]:
@@ -164,6 +177,17 @@ def _slower_at(passed: Sequence[tuple[datetime, Mapping[str, Any]]], index: int)
         return None
     median = statistics.median(earlier)
     return (value, median) if value > SLOWER_RATIO * median and value - median >= SLOWER_FLOOR_SECONDS else None
+
+
+def _recovered(passed: Sequence[tuple[datetime, Mapping[str, Any]]], index: int, median: float) -> bool:
+    """passed[index] (the last calm run) was SLOWER, but the newest passed run, loaded so never judged, is back within
+    SLOWER_RATIO x that median (same measure): a target run only on a busy machine would keep the flag for ever."""
+    moment, run = passed[index]
+    newest_moment, newest = passed[-1]
+    key = 'test_seconds' if _number(run.get('test_seconds')) is not None else 'seconds'
+    value = _number(newest.get(key))
+    return (newest_moment > moment and _beside(newest) is _beside(run) and value is not None
+            and value <= SLOWER_RATIO * median)  # a beside line is measured against beside lines only
 
 
 def _files_text(last: Mapping[str, Any]) -> str:
@@ -275,6 +299,15 @@ def _reuse_counts(record: Mapping[str, Any]) -> dict[str, Any]:
             **({'oldest_hours': round((at - min(passes)).total_seconds() / 3600, 1)} if at and passes else {})}
 
 
+def _gone_tests(records: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Per job, the tests its `--failed` reruns found renamed or removed, by unit: a vanished test is no pass."""
+    last: dict[str, Mapping[str, Any]] = {}
+    for record in records:
+        if record.get('kind') == 'job-run' and record.get('gone') and isinstance(record.get('job'), str):
+            last[record['job']] = record
+    return [{'job': job, 'time': r.get('time'), 'head': r.get('head'), 'gone': r['gone']} for job, r in last.items()]
+
+
 def _status_from(records: Sequence[Mapping[str, Any]], config: Config | None, root: Path,
                  now: datetime) -> dict[str, Any]:
     timed = _by_time(records)
@@ -368,7 +401,7 @@ def _status_from(records: Sequence[Mapping[str, Any]], config: Config | None, ro
             found = _slower_at(calm, index)
             if found is None:
                 continue
-            if last_one:
+            if last_one and not _recovered(passed, passed.index(calm[index]), found[1]):
                 slower.append(name)
             if unseen(moment):
                 spikes.append({'target': name, 'flag': 'slower', 'time': stamp(moment), 'seconds': found[0],
@@ -388,6 +421,7 @@ def _status_from(records: Sequence[Mapping[str, Any]], config: Config | None, ro
     return {'version': 1, 'root': Path(os.path.abspath(root)).as_posix(), 'updated': stamp(now),
             'budget_minutes': config.full.budget_minutes if config is not None else None, 'last_full': last_full,
             'full_by_head': _full_by_head(full_runs),
+            'gone_tests': _gone_tests(records),
             'checked': stamp(checked) if checked is not None else None, 'targets': targets,
             'flags': {'over_budget': over, 'slower': slower, 'over_processes': over_processes,
                       'more_processes': more_processes, 'fell_back': len(forced), 'fell_back_top': top,
@@ -436,6 +470,12 @@ def rebuild_status(folder: Path, config: Config | None, root: Path, now: datetim
             _replace_file(runs_path, b''.join(json.dumps(r).encode('ascii') + b'\n' for r in kept))
     _remove_old_files(folder)
     status = _status_from(kept, config, root, now)
+    behind_folder = folder / BEHIND_RUNS / folder.name  # behind's own run lines count toward the day's machine time
+    budget = config.day_budget if config else None
+    today = testing_day.today(budget, [*kept, *read_records(behind_folder)] if budget else kept, now)
+    if today is not None:
+        status['today'] = today
+        status['flags']['over_day'] = today['over']
     if folder.is_dir() and not _replace_file(folder / STATUS_FILE, (json.dumps(status, indent=2) + '\n').encode()):
         print('status not rewritten (status.json is held; the next run rewrites it)', file=sys.stderr)
     return status
@@ -610,6 +650,8 @@ def _flag_texts(flags: Any) -> list[str]:
                                             ('OVER PROCESSES', 'over_processes'), ('MORE PROCESSES', 'more_processes'))
              for name in (flags.get(key) if isinstance(flags.get(key), list) else [])]
     texts = [f'{word} {name}' for word, name in named]
+    if flags.get('over_day') is True:
+        texts.append('OVER DAY BUDGET')
     if flags.get('fell_back'):
         top = flags.get('fell_back_top') if isinstance(flags.get('fell_back_top'), list) else []
         texts.append(f'FELL BACK {flags["fell_back"]} full run(s) in {WINDOW_DAYS} days'
@@ -654,6 +696,11 @@ def _status_lines(status: Mapping[str, Any]) -> list[str]:
         median, limit = _number(entry.get('median_seconds')), _number(entry.get('budget_seconds'))
         lines.append(f'  {name:<10} {text}' + (f'; median {_seconds_text(median)}' if median is not None else '')
                      + (f'; budget {limit:g} s' if limit is not None else ''))
+    for entry in status.get('gone_tests') or []:
+        ids = [f'{unit}: {", ".join(tests)}' for unit, tests in (entry.get('gone') or {}).items()]
+        lines.append(f'  GONE tests {entry.get("job")}: ' + '; '.join(ids))
+    if isinstance(status.get('today'), dict):
+        lines.append(testing_day.line(status['today']))
     lines.append(f'  checked    {status.get("checked") or "never"}')
     flags = _flag_texts(status.get('flags'))
     lines.append('flags: ' + ('; '.join(flags) if flags else 'none'))

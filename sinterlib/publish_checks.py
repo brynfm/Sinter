@@ -22,6 +22,7 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+from sinterlib import publish_media as media
 from sinterlib.config import Refusal
 from sinterlib.old_names import OLD_PUBLIC_TERMS, OLD_PUBLISH_PERSON
 
@@ -71,6 +72,9 @@ PUBLIC_TERMS = frozenset(part.lower() for part in re.fullmatch(r'(.*) <(.*)>', I
 # Earlier publish identities, still in older commits; the second is also the dev repo's own git identity.
 FORMER_PUBLIC_TERMS = OLD_PUBLIC_TERMS | {'sinter', 'sinter@example.invalid'}
 TEXT, ZIP, GZIP, BINARY, UNREADABLE = 'text', 'zip', 'gzip', 'other binary', 'unreadable archive'
+ARCHIVE_UNREAD, IMAGE_UNREAD = 'archive not fully readable', 'image not fully readable'  # finding kinds, refused always
+DATA_URI = ' (data: URI)'  # kind suffix of a finding inside a decoded data: URI (publish_media), at the span's line
+DATA_URI_DEPTH = 3  # data: URIs inside decoded data: URIs read this deep; deeper -> raw text only, nothing masked
 COLLEAGUE_DOCS = frozenset({'docs/linux-team-sandbox.md'})  # the -publish-ignore paths
 # Owner-docs areas (root .gitattributes marks them): a path here, outside COLLEAGUE_DOCS, not ignored -> refuse.
 # A guard only: the exclusion list stays .gitattributes alone.
@@ -538,12 +542,26 @@ def _findings(scanner: ModuleType, text: str, lists: _Lists) -> list[tuple[int, 
     return found
 
 
-def _text_findings(scanner: ModuleType, data: bytes, lists: _Lists) -> list[tuple[int, str]]:
+def _text_findings(scanner: ModuleType, data: bytes, lists: _Lists, depth: int = 0) -> list[tuple[int, str]]:
     """Bytes as UTF-8 with surrogates (prepush readings add UTF-16 per line); a BOM'd UTF-16 blob decoded whole too:
     per-line readings lose alignment after some characters."""
-    found = _findings(scanner, _decode(data), lists)
+    found = _reading_findings(scanner, _decode(data), lists, depth)
     wide = _utf16_text(data)
-    return found + (_findings(scanner, wide, lists) if wide is not None else [])
+    return found + (_reading_findings(scanner, wide, lists, depth) if wide is not None else [])
+
+
+def _reading_findings(scanner: ModuleType, text: str, lists: _Lists, depth: int) -> list[tuple[int, str]]:
+    """One text reading. Each data: URI's decoded bytes scanned as a blob (findings at its line, kind + DATA_URI); a
+    base64 payload that is one whole binary file masked from the word scan (publish_media), every other kept."""
+    if depth >= DATA_URI_DEPTH:
+        return _findings(scanner, text, lists)
+    masked, decoded = media.decoded_spans(text, UNPACK_LIMIT)
+    found = _findings(scanner, masked, lists)
+    for item in decoded:
+        inner, state = _scan_blob(scanner, item.data, lists, depth + 1)
+        kinds = [kind for _, _, kind in inner] + ([ARCHIVE_UNREAD] if state == UNREADABLE else [])
+        found += [(item.line, kind if kind.endswith(DATA_URI) else kind + DATA_URI) for kind in kinds]
+    return found
 
 
 def _shown(text: str, scanner: ModuleType, lists: _Lists) -> str:
@@ -569,18 +587,23 @@ def blob_name_hits(data: bytes, names: Sequence[str]) -> tuple[list[str], bool] 
     scanner = _scanner()
     lists = _lists(list(names), [], scanner)
     found, state = _scan_blob(scanner, data, lists)
-    where = list(dict.fromkeys(_shown(suffix, scanner, lists) for suffix, _, kind in found if kind == 'private name'))
-    return where, state == UNREADABLE
+    kinds = [(suffix, kind.removesuffix(DATA_URI)) for suffix, _, kind in found]
+    where = list(dict.fromkeys(_shown(suffix, scanner, lists) for suffix, kind in kinds if kind == 'private name'))
+    return where, state == UNREADABLE or any(kind in (ARCHIVE_UNREAD, IMAGE_UNREAD) for _, kind in kinds)
 
 
 BlobScan = tuple[list[tuple[str, int | None, str]], str]  # ((where suffix, line, kind) per finding, content state)
 
 
-def _scan_blob(scanner: ModuleType, data: bytes, lists: _Lists) -> BlobScan:
+def _scan_blob(scanner: ModuleType, data: bytes, lists: _Lists, depth: int = 0) -> BlobScan:
     """What one blob's bytes yield, path-free: findings keyed by the suffix after the path, and the state (text, zip,
-    gzip, other binary, unreadable archive)."""
+    gzip, other binary, unreadable archive). A PNG's text chunks too (` (PNG text)`; part unread -> IMAGE_UNREAD)."""
     found: list[tuple[str, int | None, str]] = [('', number, kind)
-                                                for number, kind in _text_findings(scanner, data, lists)]
+                                                for number, kind in _text_findings(scanner, data, lists, depth)]
+    if data.startswith(media.PNG_MAGIC):
+        texts, complete = media.png_text(data)
+        found += [(' (PNG text)', None, kind) for _, kind in _findings(scanner, '\n'.join(texts), lists)]
+        found += [] if complete else [('', None, IMAGE_UNREAD)]
     kind = state = _kind(data)
     if kind in (ZIP, GZIP):
         members, state = _members(data, kind)
@@ -591,7 +614,7 @@ def _scan_blob(scanner: ModuleType, data: bytes, lists: _Lists) -> BlobScan:
                           for _, found_kind in _findings(scanner, member, lists)]
             if content is not None:
                 found += [(inside, number, found_kind)
-                          for number, found_kind in _text_findings(scanner, content, lists)]
+                          for number, found_kind in _text_findings(scanner, content, lists, depth)]
     return found, state
 
 
@@ -620,7 +643,7 @@ def content_clean(o: Outgoing, names: list[str], terms: list[tuple[str, str]], a
     def add(where: str, findings: list[tuple[int | None, str]], note: bool = False) -> None:
         for number, kind in findings:
             line = f'{where}:{number}' if number is not None else where
-            if kind in lists.keys:
+            if kind.removesuffix(DATA_URI) in lists.keys:
                 (noted if note and notes is not None else c3).append(f'C3 {line}: {kind}')
             else:
                 c2.append(f'C2 {line}: {kind}')
@@ -645,12 +668,13 @@ def content_clean(o: Outgoing, names: list[str], terms: list[tuple[str, str]], a
             if entry.object not in blobs:  # scanned by an earlier call (blob_findings): bytes not fetched here
                 blobs.update(_objects(o.repo, [entry.object], 'blob'))
             published = shared.get(entry.path) == entry.object  # on the shared tip already: not `not fully checked`
-            c2 += [f'C2 {reason}' for reason in meta.refusals(where, blobs[entry.object], lists.matcher,
-                                                               allowed=allowed or published,
-                                                               location_allowed=configured, names=lists.names,
-                                                               terms=lists.terms)]
+            for label, data in [(where, blobs[entry.object]), *_data_uri_images(where, blobs[entry.object])]:
+                c2 += [f'C2 {reason}' for reason in meta.refusals(label, data, lists.matcher,
+                                                                   allowed=allowed or published,
+                                                                   location_allowed=configured, names=lists.names,
+                                                                   terms=lists.terms)]
         if state == UNREADABLE:  # content no check read: refused whatever the binary rule or allow list says
-            c2.append(f'C2 {where}: archive not fully readable')
+            c2.append(f'C2 {where}: {ARCHIVE_UNREAD}')
         elif state == BINARY and binary_rule and shared.get(entry.path) != entry.object and not allowed:
             c2.append(f'C2 {where}: other binary, new or changed since the published tip; allow with '
                       f'--allow-binary {where}')
@@ -659,6 +683,16 @@ def content_clean(o: Outgoing, names: list[str], terms: list[tuple[str, str]], a
         notes += list(dict.fromkeys(_shown(reason, scanner, lists) for reason in noted))
     return (list(dict.fromkeys(_shown(reason, scanner, lists) for reason in c2)),
             list(dict.fromkeys(_shown(reason, scanner, lists) for reason in c3)))
+
+
+def _data_uri_images(where: str, data: bytes) -> list[tuple[str, bytes]]:
+    """(`path:line (data: URI)`, bytes) per decoded data: URI image in a text blob (publish_media.is_image): the
+    metadata reading a binary file gets (D19)."""
+    if _kind(data) != TEXT:
+        return []
+    readings = [_decode(data), *([wide] if (wide := _utf16_text(data)) is not None else [])]
+    return [(f'{where}:{item.line}{DATA_URI}', item.data) for text in readings
+            for item in media.decoded_spans(text, UNPACK_LIMIT)[1] if media.is_image(item)]
 
 
 def publish_message(now: datetime, good: str) -> str:

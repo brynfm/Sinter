@@ -17,7 +17,10 @@ NO_LIMIT = 'none'  # --job / SINTER_JOB value: not a job's run (the landing gate
 ARGV_ROOM = 24_000
 JOB_ID = re.compile(r'j\d+')
 SUBJECT_JOB = re.compile(r'^(j\d+):|\((j\d+)\)\s*$')
+COVERED_SUBJECT_JOB = re.compile(r'^(j\d+)(?::|\s)|\((j\d+)\)\s*$')  # what `covered` reads a subject by
 PYTEST_FAILED = re.compile(r'^(?:FAILED|ERROR) (\S+?::.+?)(?: - .*)?$')
+PYTEST_OTHER = re.compile(r'^(?:FAILED|ERROR) \S')
+PYTEST_NOT_FOUND = re.compile(r'^ERROR: not found: (.+::.*)$')
 
 
 def _git(root: Path, *args: str) -> str:
@@ -43,8 +46,32 @@ def job_id(root: Path, asked: str | None, since: str | None, env: Mapping[str, s
     return found.pop() if len(found) == 1 else None
 
 
+def subject_warning(root: Path, job: str, since: str | None) -> str | None:
+    """One line when `covered` would not match this job's commits by subject: some name another job, or none names it."""
+    if not since:
+        return None
+    subjects = _git(root, 'log', '--format=%s', f'{since}..HEAD').split('\n')
+    named = [{a or b for a, b in COVERED_SUBJECT_JOB.findall(subject)} for subject in subjects if subject]
+    others = sorted({jobs.copy().pop() for jobs in named if len(jobs) == 1 and job not in jobs})
+    if not named:  # an empty range or a failed git log: no commits to match
+        return None
+    mine = any(jobs == {job} for jobs in named)
+    if not others and mine:
+        return None
+    count = sum(1 for jobs in named if len(jobs) == 1 and job not in jobs)
+    return (f'covered will not match: {count or "no"} commit(s) name {", ".join(others) or "no job"}, not {job}; '
+            f'reword subjects to "{job}: ..." or pass --job {others[0] if others else "<the job they name>"}')
+
+
 def last_run(records: Sequence[Mapping[str, Any]], job: str) -> Mapping[str, Any] | None:
     return next((r for r in reversed(records) if r.get('kind') == JOB_KIND and r.get('job') == job), None)
+
+
+def fix_allowed(done: Mapping[str, Any] | None, head: str) -> bool:
+    """`run --fix`: one more run per changed head after a job's passed run (a review fix, a final-review fix pass); its
+    line covers the new head. Targets unchanged since reuse, so each run costs only what changed. Not after a failed
+    run (`--failed` is that path), not on the same head."""
+    return done is not None and not done.get('failed') and done.get('head') != head
 
 
 def refusal(job: str, record: Mapping[str, Any]) -> str:
@@ -53,6 +80,12 @@ def refusal(job: str, record: Mapping[str, Any]) -> str:
     then = (f'it failed in {", ".join(failed)}: fix, then `testing.py run --failed` (only the failed tests)' if failed
             else 'it passed: no more targeted runs for this job (one named test: `testing.py run --one TARGET TEST`)')
     return f'REFUSED: {job} already had its one targeted run (head {head}); {then}'
+
+
+def fix_refusal(job: str, record: Mapping[str, Any]) -> str:
+    why = ('its last run failed: use `testing.py run --failed`' if record.get('failed') else
+           'the code has not changed since its run or the tree is dirty (commit first)')
+    return f'REFUSED: {job} --fix: {why} (head {str(record.get("head") or "?")[:8]})'
 
 
 def failed_tests(log: Path | None) -> list[str]:
@@ -66,6 +99,8 @@ def failed_tests(log: Path | None) -> list[str]:
     found = []
     for line in lines:
         match = PYTEST_FAILED.match(line)
+        if not match and PYTEST_OTHER.match(line):  # a collection error names a file, not a test: rerun the whole unit
+            return []
         if match:
             name = match[1]
             if name.count('[') != name.count(']'):  # a parameter holding " - " was cut: run every case of the test
@@ -74,16 +109,38 @@ def failed_tests(log: Path | None) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def missing_tests(log: Path | None, tests: Sequence[str], root: Path) -> list[str]:
+    """The `tests` pytest reports `ERROR: not found` in a unit's log (a parameter the fix removed): one such id aborts
+    the whole call, so the others never ran. [] when the log names none."""
+    if log is None:
+        return []
+    try:
+        lines = Path(log).read_text(encoding='utf-8', errors='replace').splitlines()
+    except OSError:
+        return []
+    absent = {m[1].replace('\\', '/').casefold() for m in map(PYTEST_NOT_FOUND.match, lines) if m}
+    base = root.resolve().as_posix().casefold()
+    return [t for t in tests if f'{base}/{t}'.replace('\\', '/').casefold() in absent]
+
+
 def job_line(job: str, head: str | None, outcomes: Mapping[str, Any], time: str,
-             who: Mapping[str, Any], base: str | None = None, committed_tree: bool = False) -> dict[str, Any] | None:
-    """The completed run's line; None when no test ran (CANNOT RUN only: the job still has its run)."""
-    if not any(o.word in ('PASS', 'FAIL') for o in outcomes.values()):
-        return None
-    failed = {name: failed_tests(o.log) if o.reason != 'timeout' else []
-              for name, o in outcomes.items() if o.word == 'FAIL'}
+             who: Mapping[str, Any], base: str | None = None, committed_tree: bool = False,
+             fix: bool = False) -> dict[str, Any] | None:
+    """The completed run's line; None when no test ran (CANNOT RUN only: the job still has its run). A `--fix` run
+    that reused every target (the review fix touched nothing a test reads, or plain `--target` runs passed it) writes
+    its line too."""
+    if not any(o.word in ('PASS', 'FAIL') for o in outcomes.values()) and not (fix and not outcomes):
+        return None  # a fix run that reused every target still counts: the reused passes are its proof
+    # A target that ran and said it cannot run (exit set) is rerun whole by `--failed`, like a failure; a start failure
+    # (no exit) is not: the run never began.
+    reruns = {name for name, o in outcomes.items() if o.word == 'FAIL' or (o.word == 'CANNOT RUN' and o.exit is not None)}
+    failed = {name: failed_tests(o.log) if o.reason != 'timeout' and o.word == 'FAIL' else []
+              for name, o in outcomes.items() if name in reruns}
     clean = all(o.word == 'PASS' for o in outcomes.values())  # no FAIL, no CANNOT RUN: `covered` trusts only these
-    return {'kind': JOB_KIND, 'job': job, 'head': head, 'time': time, 'failed': failed, 'clean': clean,
-            'base': base, 'committed_tree': committed_tree, 'who': dict(who)}
+    only_failed = all(o.word == 'PASS' or name in reruns for name, o in outcomes.items())  # a fixed rerun may make it clean
+    line = {'kind': JOB_KIND, 'job': job, 'head': head, 'time': time, 'failed': failed, 'clean': clean,
+            'only_failed': only_failed, 'base': base, 'committed_tree': committed_tree, 'who': dict(who)}
+    return {**line, 'fix': True} if fix else line
 
 
 def still_there(root: Path, test: str) -> bool:

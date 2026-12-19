@@ -19,6 +19,7 @@ from typing import Any
 
 from sessions_base import config_root, NO_WINDOW
 from sessions_busy_top import Table, snapshot, top, top_line
+from sessions_own_load import own_limit, OwnLoad
 from sessions_setup import read_settings
 from sessions_strays import Stray, machine_lines, machine_state, stray_json, stray_lines
 
@@ -369,12 +370,15 @@ def run_busy(env: Mapping[str, str], as_json: bool = False, ignore_disk: bool = 
              machine: Callable[[], tuple[list[Stray], int | None]] = machine_state,
              processes_top: Callable[[], Table] = snapshot, clock: Callable[[], float] = time.monotonic,
              headroom: Callable[[], tuple[float | None, float | None]] | None = None,
-             disks: Callable[[Mapping[str, str]], list[dict[str, Any]]] | None = None) -> int:
+             disks: Callable[[Mapping[str, str]], list[dict[str, Any]]] | None = None,
+             own: Callable[[], OwnLoad | None] | None = None) -> int:
     """`busy`: 0 and `Free: ...` when the machine has room for costly work; MACHINE_BUSY and why when a heavy
     program runs, memory is at its limit or a disk is low (disk_rows; CPU and GPU load never hold work). Names tool calls still running long (sessions_strays); those
     never make it busy: a wrong guess there would hold every session's work until someone stopped it. --ignore-disk:
     for a step that writes little (reopening a chat), low disk never holds it. --json adds
-    free memory in GiB and the limits (`busy_at`): the test runner decides from them, never from `busy`."""
+    free memory in GiB and the limits (`busy_at`): the test runner decides from them, never from `busy`.
+    `own` (plain busy only, never --json): the calling session's own-tree verdict (sessions_own_load); over its limit
+    -> MACHINE_BUSY and the held line after the machine's lines."""
     before, started = processes_top(), clock()
     running, measured, reasons = _measure(env, processes, load)
     reasons = [reason for reason in reasons if not reason.startswith(('CPU at', 'GPU at'))]  # load never holds work
@@ -407,4 +411,26 @@ def run_busy(env: Mapping[str, str], as_json: bool = False, ignore_disk: bool = 
         print(f'Free: {", ".join(known)}.' if known else 'Free: load unknown.')
     for line in [*stray_lines(long_running), *machine_lines(handles)]:
         print(line)
-    return MACHINE_BUSY if reasons else 0
+    load_now = own() if own is not None else None
+    if load_now is not None and load_now.over:
+        print(load_now.line(own_limit(env)))
+    return MACHINE_BUSY if reasons or (load_now is not None and load_now.over) else 0
+
+
+def run_own(env: Mapping[str, str], as_json: bool, own: Callable[[], OwnLoad | None]) -> int:
+    """`busy --own`: the calling session's own-tree check only (testing.py run and hold ask it before a turn).
+    MACHINE_BUSY when over; no session record or no verdict yet: over null, exit 0."""
+    limit = own_limit(env)
+    load_now = own()
+    over = None if load_now is None else load_now.over
+    line = load_now.line(limit) if load_now is not None and load_now.over else None
+    if as_json:
+        print(json.dumps({'over': over, 'threads': None if load_now is None else round(load_now.threads, 2),
+                          'limit': limit, 'line': line}))
+    elif line is not None:
+        print(line)
+    elif load_now is None:
+        print('Own: no reading (no session record, its process not found, or the process list unreadable).')
+    else:
+        print(f"Own: this session's own processes use {load_now.threads:.1f} threads (limit {limit}).")
+    return MACHINE_BUSY if over else 0

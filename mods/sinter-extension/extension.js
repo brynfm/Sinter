@@ -45,7 +45,7 @@ const { publishTheme, selection, themeRoots }               = require('./themeFi
 const { STATE_TIMEOUT_MS, Reopener }            = require('./reopen.js')
 const { SESSION_ID, OPEN_COMMAND, claudeTabs }           = require('./route.js')
 const { SeenStamp }          = require('./seen.js')
-const { installedClone, startUpdateChecks, askToUpdate }                  = require('./sinterUpdate.js')
+const { installedClone, startSinterUpdates }                  = require('./sinterUpdate.js')
 
 
 const PAGE_FILES = ['index.html', 'style.css', 'app.js']
@@ -102,11 +102,13 @@ class BoardView extends Reopener                                   {
 
 
 
+                                   // the page's Update Sinter button: activate sets it (sinterUpdate.ts ask)
 
   constructor(stopAbove        , preferences            , roots                ) {
     super()
     this.preferences = preferences
     this.publicationRoots = roots
+    this.updateSinter = () => {}
     this.painted = false
     this.stopAbove = stopAbove
     this.readyAsk = 0
@@ -195,7 +197,7 @@ class BoardView extends Reopener                                   {
       if (message && message.type === 'close') this.close(message.id)
       if (message && message.type === 'openAll') void this.openAll()
       if (message && message.type === 'setCap') this.setCap(message.provider, message.usd)
-      if (message && message.type === 'updateSinter') void askToUpdate(vscode.window, this.latest, pythonNow(), process.env, os.homedir())
+      if (message && message.type === 'updateSinter') this.updateSinter()
     })
     if (first || !this.folder) this.show()
     else this.paintPage(host.webview, this.folder)
@@ -739,6 +741,8 @@ function activate(context                     , stopAbove         = os.homedir()
     forgetOpened: (id, folder) => board.forgetOpened(id, folder),
     exec: runFile, recheck: (id, folder) => board.recheck(id, folder),
   })
+  const updates = startSinterUpdates(vscode, context.globalState, pythonNow, process.env, os.homedir()) // check daily
+  board.updateSinter = () => void updates.ask()
   board.reopenTerminal = (id, name, cwd, folder, asked) =>
     opens.reopen(id, name, cwd, folder, asked, asked ? board.automatic(id, folder).start?.current : undefined)
   const closes = new CloseAsks(() => board.automaticFolder(), board, opens)
@@ -754,7 +758,7 @@ function activate(context                     , stopAbove         = os.homedir()
   opens.start(POLL_MS)
   board.writeTheme()
   context.subscriptions.push(
-    startUpdateChecks(pythonNow, process.env, os.homedir()), // Sinter update check: now and every 6 h
+    updates, // Sinter update: status item, toast, the check now and once a day
     preferences.subscribe(() => board.writeTheme()),
     vscode.window.registerWebviewViewProvider('claudeBoard.view', board),
     vscode.commands.registerCommand('claudeBoard.openInBrowser', () => board.openInBrowser()),

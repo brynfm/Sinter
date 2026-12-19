@@ -893,3 +893,230 @@ def test_half_install_exits_quietly(joined, tmp_path, core_text):
         ran = run_isolated(tmp_path, script, event, **extra)
         assert (ran.returncode, ran.stdout, ran.stderr) == (0, b'', b''), (event, ran.stderr)
     assert not state_root(tmp_path).exists()
+
+
+# -- j550 T11: the rule-budget start line, once per chat (spec C3 Antigravity row; spec Tests, ag_hook list) --------
+# A stand-in knowledge.py under the temp config folder (hook_env's CLAUDE_CONFIG_DIR) records each call; `mode` picks
+# slow (beats until killed) or fail (exit 1); answer.json is what it prints.
+
+BUDGET_LINE = "Sinter: this project's rule files are over budget, 1 items; worst: x."
+FAKE_KNOWLEDGE = ('import json, os, sys, time, pathlib\n'
+                  'config = pathlib.Path(os.environ["CLAUDE_CONFIG_DIR"])\n'
+                  'with open(config / "budget-calls.jsonl", "a", encoding="utf-8") as handle:\n'
+                  '    print(json.dumps({"argv": sys.argv[1:], "isolated": sys.flags.isolated,\n'
+                  '                      "no_bytecode": sys.flags.dont_write_bytecode}), file=handle)\n'
+                  'mode = (config / "mode").read_text() if (config / "mode").exists() else ""\n'
+                  'if mode == "slow":\n'
+                  '    for tick in range(300):\n'
+                  '        (config / "beat").write_text(str(tick))\n'
+                  '        time.sleep(0.1)\n'
+                  'if mode == "fail":\n'
+                  '    sys.exit(1)\n'
+                  'print((config / "answer.json").read_text(encoding="utf-8"))\n')
+
+
+def budget_config(tmp_path):
+    return tmp_path / 'config'
+
+
+def install_knowledge(tmp_path, line=BUDGET_LINE, key='k1', mode=''):
+    """The fake Claude install's knowledge.py, its answer and mode."""
+    config = budget_config(tmp_path)
+    script = config / 'skills' / 'knowledge' / 'knowledge.py'
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_bytes(FAKE_KNOWLEDGE.encode('utf-8'))
+    (config / 'answer.json').write_bytes(json.dumps({'line': line, 'key': key}).encode('utf-8'))
+    (config / 'mode').write_bytes(mode.encode('utf-8'))
+    return config
+
+
+def budget_calls(tmp_path):
+    path = budget_config(tmp_path) / 'budget-calls.jsonl'
+    return [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()] if path.exists() else []
+
+
+def budget_env(tmp_path, chat=CHAT_A):
+    """The machine's environment (a Windows child needs SYSTEMROOT), home and every root the hook reads in temp."""
+    return {**os.environ, 'HOME': str(tmp_path), 'USERPROFILE': str(tmp_path), **hook_env(tmp_path, chat)}
+
+
+def budget_call(tmp_path, event='PreInvocation', folder=None, **extra):
+    """reply as main runs it (emit given); `folder`: the payload's workspace and cwd (default: Acme)."""
+    data = payload(tmp_path, event, **extra)
+    if folder is not None:
+        data = {**data, 'workspacePaths': [str(folder)], 'cwd': str(folder)}
+    printed = []
+    out = ag_hook.reply(event, data, budget_env(tmp_path), tmp_path, NOW, own_prefix(tmp_path), emit=printed.append)
+    assert printed == ([out] if out else [])
+    return out
+
+
+def budget_marks(tmp_path):
+    if not chat_file(tmp_path).exists():
+        return []
+    return [key for key in state(tmp_path)['notified'] if key.startswith('budget:')]
+
+
+def plain_project(tmp_path):
+    """A project with the agreement (tracked, as a clone has it) and no sessions database."""
+    folder = tmp_path / 'work' / 'Plain'
+    agreement = folder / '.claude' / 'rules' / 'sessions.md'
+    agreement.parent.mkdir(parents=True)
+    agreement.write_bytes(b'# Working with the other sessions\n')
+    return folder
+
+
+def hooks_json_timeout():
+    hooks = json.loads((ROOT / 'harness' / 'antigravity' / 'hooks.json').read_text(encoding='utf-8'))
+    [entry] = hooks['sinter-board']['PreInvocation']
+    return entry['timeout']
+
+
+@pytest.mark.parametrize('mode', ['', 'fail', 'slow'], ids=['within-budget', 'exit-1', 'timeout'])
+def test_start_line_child_runs_once_per_chat_whatever_it_did(joined, tmp_path, monkeypatch, mode):
+    """No line (within budget), exit 1 or a timeout: one spawn over 3 PreInvocations, the chat marked `budget:none`;
+    the board's own lines as before."""
+    install_knowledge(tmp_path, line='', mode=mode)
+    if mode == 'slow':
+        monkeypatch.setattr(ag_hook, 'EVENT_LIMIT_SECONDS', 2.5)  # killed after 1.05 s, not 3.55
+    first = budget_call(tmp_path)
+    assert shown(first).startswith(f'Sinter: this chat is on the project\'s board as {NAME}.')
+    assert BUDGET_LINE not in first
+    for _ in range(2):
+        assert budget_call(tmp_path) == ''
+    assert len(budget_calls(tmp_path)) == 1
+    assert budget_marks(tmp_path) == ['budget:none']
+
+
+@pytest.mark.parametrize('kind', ['bound', 'unbound', 'no-database'])
+def test_over_budget_line_on_the_first_invocation_only(board, tmp_path, kind):
+    """Bound chat: after the briefing, last; unbound chat and a project with no sessions database: the line alone,
+    marked in a chat file of its own (no row reads it: sessions_outside_rows reads chat files by row id)."""
+    install_knowledge(tmp_path)
+    folder = plain_project(tmp_path) if kind == 'no-database' else None
+    if kind == 'bound':
+        assert ag(tmp_path, 'join', '--role', ROLE) == 0
+    lines = shown(budget_call(tmp_path, folder=folder)).split('\n')
+    assert lines[-1] == BUDGET_LINE
+    assert (len(lines) > 1) == (kind == 'bound')
+    assert budget_call(tmp_path, folder=folder) == ''
+    if kind == 'bound':
+        message(board)
+        assert shown(budget_call(tmp_path)) == new_line(1)
+    else:
+        assert budget_call(tmp_path, folder=folder) == ''
+    assert len(budget_calls(tmp_path)) == 1
+    assert budget_marks(tmp_path) == ['budget:k1']
+    assert state(tmp_path)['busy'] is (kind == 'bound')  # an unbound chat's mark is no heartbeat
+
+
+def test_start_line_child_runs_isolated_with_the_cwd_and_a_deadline_inside_the_window(board, tmp_path):
+    install_knowledge(tmp_path)
+    budget_call(tmp_path)
+    [call_made] = budget_calls(tmp_path)
+    argv = call_made['argv']
+    assert argv[:3] == ['budget', '--start-line', '--json'] and argv[argv.index('--cwd') + 1] == str(board)
+    assert call_made['isolated'] == 1 and call_made['no_bytecode'] == 1
+    seconds = float(argv[argv.index('--deadline-seconds') + 1])
+    window = ag_hook.EVENT_LIMIT_SECONDS - ag_hook.START_MARGIN_SECONDS - ag_hook.budget_steps_worst()
+    assert 0 < seconds <= window - ag_hook.START_MARGIN_SECONDS
+
+
+@pytest.mark.parametrize('where', ['inside', 'outside'])
+def test_the_child_cwd_is_the_payload_cwd_only_inside_the_project(board, tmp_path, where):
+    """A payload cwd elsewhere would price another tree into this chat's mark: the project's top instead."""
+    install_knowledge(tmp_path)
+    cwd = board / 'src' if where == 'inside' else tmp_path / 'elsewhere'
+    cwd.mkdir(parents=True, exist_ok=True)
+    budget_call(tmp_path, cwd=str(cwd))
+    [call_made] = budget_calls(tmp_path)
+    argv = call_made['argv']
+    assert argv[argv.index('--cwd') + 1] == str(cwd if where == 'inside' else board)
+
+
+def test_a_database_error_with_a_mark_due_shows_the_line_alone_and_marks_it(joined, tmp_path, monkeypatch):
+    install_knowledge(tmp_path)
+
+    def failing(path):
+        raise sqlite3.OperationalError('database is locked')
+    monkeypatch.setattr(core, 'snapshot', failing)
+    before = state(tmp_path)['notified'] if chat_file(tmp_path).exists() else []
+    assert shown(budget_call(tmp_path)) == BUDGET_LINE  # no board lines: the chat goes on as unbound
+    assert state(tmp_path)['notified'] == before + ['budget:k1']  # the board's keys unchanged
+    assert budget_call(tmp_path) == '' and len(budget_calls(tmp_path)) == 1
+
+
+def test_unreadable_chat_file_never_spawns(joined, tmp_path):
+    install_knowledge(tmp_path)
+    chat_file(tmp_path).mkdir(parents=True)  # a folder where the file goes: every read fails (not absent)
+    assert budget_call(tmp_path) == ''
+    assert budget_calls(tmp_path) == []
+
+
+def test_stop_tool_use_and_other_events_never_spawn(joined, tmp_path):
+    install_knowledge(tmp_path)
+    target = str(joined / '.claude' / 'settings.json')
+    assert json.loads(budget_call(tmp_path, 'PreToolUse', toolCall={'name': 'write_file', 'args': {'Path': target}})
+                      )['decision'] == 'deny'
+    for event in ('SessionStart', 'PostInvocation', 'PostToolUse', 'Stop'):
+        assert budget_call(tmp_path, event, fullyIdle=True) == ''
+    assert budget_calls(tmp_path) == []
+
+
+def test_lock_busy_prints_the_line_unmarked_and_the_next_invocation_tries_again(joined, tmp_path, monkeypatch):
+    install_knowledge(tmp_path)
+    real = core.lock
+    monkeypatch.setattr(core, 'lock', lambda path, wait=None: False)
+    assert shown(budget_call(tmp_path)) == BUDGET_LINE  # the board's lines wait for the lock; the line does not
+    assert budget_marks(tmp_path) == []
+    monkeypatch.setattr(core, 'lock', real)
+    assert shown(budget_call(tmp_path)).split('\n')[-1] == BUDGET_LINE
+    assert budget_call(tmp_path) == ''
+    assert len(budget_calls(tmp_path)) == 2 and budget_marks(tmp_path) == ['budget:k1']
+
+
+def test_mark_survives_kept_keys(joined, tmp_path):
+    """The budget mark sits after core.kept_keys: a chat past NOTIFIED_MAX board keys keeps it, and never spawns."""
+    install_knowledge(tmp_path)
+    old = [f'new:{number}' for number in range(core.NOTIFIED_MAX + 3)]
+    path = chat_file(tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(json.dumps({'project': str(joined), 'seenAt': STAMP, 'busy': False,
+                                 'notified': ['budget:k1', *old]}).encode('utf-8'))
+    budget_call(tmp_path)
+    notified = state(tmp_path)['notified']
+    assert notified[-1] == 'budget:k1' and len(notified) - 1 <= core.NOTIFIED_MAX
+    assert budget_calls(tmp_path) == []
+
+
+def test_event_limit_is_the_hooks_json_timeout():
+    assert ag_hook.EVENT_LIMIT_SECONDS == hooks_json_timeout()
+
+
+def test_waits_and_margin_fit_the_limit():
+    """Spec C3 pin list (AG): the chat lock at LOCK_WAIT_S, the database read at DB_TIMEOUT_S, REPLACE_TRIES x
+    REPLACE_PAUSE_S for the one chat write; the mark's prefix is the shared module's."""
+    worst = core.LOCK_WAIT_S + core.DB_TIMEOUT_S + core.REPLACE_TRIES * core.REPLACE_PAUSE_S
+    assert ag_hook.budget_steps_worst() == pytest.approx(worst)
+    assert worst + ag_hook.START_MARGIN_SECONDS < ag_hook.EVENT_LIMIT_SECONDS
+    assert ag_hook.BUDGET_PREFIX == ag_hook.budget_start.KEY_PREFIX
+
+
+def test_slow_child_ends_under_the_hooks_json_timeout(joined, tmp_path):
+    """The installed copy (the hook, its core and pi_budget_start beside it) under `python -I`, interpreter start
+    included: the board's briefing still shows, the child is killed at the collect deadline, the chat marked."""
+    config = install_knowledge(tmp_path, mode='slow')
+    script = plugin_copy(tmp_path)
+    shutil.copyfile(ROOT / 'skills' / 'sessions' / 'skill' / 'pi' / 'pi_budget_start.py',
+                    script.with_name('pi_budget_start.py'))
+    started = time.monotonic()
+    ran = run_isolated(tmp_path, script, 'PreInvocation')
+    elapsed = time.monotonic() - started
+    assert ran.returncode == 0 and ran.stderr == b'', ran.stderr
+    assert NAME in shown(ran.stdout.decode('utf-8')) and BUDGET_LINE not in ran.stdout.decode('utf-8')
+    assert elapsed < hooks_json_timeout()
+    assert len(budget_calls(tmp_path)) == 1 and budget_marks(tmp_path) == ['budget:none']
+    beat = config / 'beat'
+    first = beat.read_bytes()
+    time.sleep(0.5)
+    assert beat.read_bytes() == first  # killed, not left running

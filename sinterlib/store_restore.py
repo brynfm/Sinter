@@ -20,8 +20,11 @@ STOP_FIRST = ('Before restoring: stop started runners and Pi sessions of these p
               'newer code writes to the store; a write after its aside copy is in neither).')
 COMMAND = 'sinter.py restore-stores --apply'
 RESTORED, UNTOUCHED, CHECK = 'restored', 'untouched', 'check'  # UNTOUCHED: refused for a reason a retry may clear
-RETRY = [STOP_FIRST, f'Then: {COMMAND}']
+# RR27-F1: apply output names the stop and its reason in one line, never the whole STOP_FIRST again
+RETRY = (f'Stop the runners and Pi sessions of these projects first (a write during the restore blocks it); '
+         f'then: {COMMAND}')
 NOT_STARTED, COPIED, UNKNOWN = 'not started', 'copied', 'unknown'  # how far the restore thread got
+REFUSED = 'refused'  # RR27-F2: an explicit refusal before any copy; any other NOT_STARTED reads the store after
 
 
 class Untouched(Exception):
@@ -106,7 +109,7 @@ def _restore(backup: Path, store: Path, counter: bytes) -> tuple[str, str | None
     try:
         source = scan.read_only(backup, check_same_thread=False)
     except sqlite3.Error as error:
-        return NOT_STARTED, f'its backup did not open ({error})'
+        return REFUSED, f'its backup did not open ({error})'
     try:
         live = scan.read_only(store, mode='rw', check_same_thread=False)
     except sqlite3.Error as error:
@@ -117,10 +120,10 @@ def _restore(backup: Path, store: Path, counter: bytes) -> tuple[str, str | None
         try:
             mode = live.execute('PRAGMA journal_mode = DELETE').fetchone()[0]
             if str(mode).lower() != 'delete':
-                outcome['error'] = f'its journal stays {mode}'
+                outcome['phase'], outcome['error'] = REFUSED, f'its journal stays {mode}'
                 return
             if scan.change_counter(store) != counter:
-                outcome['error'] = 'a write came after its aside copy'
+                outcome['phase'], outcome['error'] = REFUSED, 'a write came after its aside copy'
                 return
             outcome['phase'] = COPIED
             source.backup(live, pages=-1, progress=_deadline(RESTORE_SECONDS))
@@ -173,7 +176,7 @@ def restore_one(store: scan.Store, now: datetime) -> tuple[str, list[str]]:
     if phase == UNKNOWN:  # the copy may still finish in this process: never read as settled
         return CHECK, [f'  store {where}: CHECK IT after this command ends: {error}, so a restore may still be '
                        f'running; the store as it was is in {posix(kept)}']
-    if phase == NOT_STARTED:
+    if phase == REFUSED:
         with contextlib.suppress(OSError):
             kept.unlink()  # refused before any copy: the store still holds all of it
         return UNTOUCHED, [f'  store {where}: left as it is: {error}']
@@ -207,7 +210,7 @@ def restore_all(stores: list, target: int, now: datetime, include_elsewhere: boo
             lines += more
             every = every and outcome == RESTORED
             retry = retry or outcome == UNTOUCHED
-    return lines + (RETRY if retry else []), every
+    return lines + ([RETRY] if retry else []), every
 
 
 def plan_lines(stores: list, target: int, label: str) -> list[str]:

@@ -41,7 +41,10 @@ def test_exact_import_precedes_all_managed_writers():
     assert re.findall('^## .*$', shared, re.M) == ['## What it is', '## Names', '## How work is checked',
                                                   '## Done means', '## Architecture rules', '## Areas']
     for item in ('grants no permissions', 'active writer', 'suite-wide guard', 'by pathspec',
-                 'Targeted tests', 'Full tests', 'unverified', '.claude/rules/areas/'):
+                 'Targeted tests', 'Full tests', 'unverified', '.claude/rules/areas/',
+                 '| Rule budget | `python "<knowledge.py>" budget` | rule files fit their budgets |',
+                 'price the proposed text first, `python "<knowledge.py>" fits --text-file <file>',
+                 'exit 1 -> do not save', 'exit 2 -> not priced'):
         assert item in shared
     assert len(shared.encode()) + len(wrapper.encode()) < 32768
 

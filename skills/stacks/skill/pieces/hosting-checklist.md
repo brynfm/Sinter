@@ -9,7 +9,7 @@ description: Small-scale hosting checklist: shipping, config as files, accounts 
 
 ## Pick it when
 
-- A project gets its first server, domain or CI job.
+- A project gets its first server, domain or deploy job.
 - The platform session (with none, the project's own session) runs it at setup and after each big change: a new
   provider, a new domain, a new deploy path. Riskiest gap first.
 - Size it fits: one person or a small team, a few servers or a PaaS, a domain or two, GitHub CI, a Cloudflare-class
@@ -30,7 +30,8 @@ description: Small-scale hosting checklist: shipping, config as files, accounts 
 - No project has run it yet; vendor facts are dated 2026-11 and drift.
 - Some rules need a paid plan: protected branches and rulesets on a private repo, secret scanning on a private repo
   (GitHub's plan pages say which; checked 2026-11, re-check before relying on it).
-- A list to run, not automation: nothing alerts when a rule stops holding.
+- A list to run, not automation: nothing alerts when a rule stops holding. The estate record's `Interval` and
+  `Last checked` (Lessons) set the re-run; a session board with the hosting detector shows it due.
 
 ## Lessons
 
@@ -50,6 +51,8 @@ No project has run it yet. The checklist, each rule one line: when, the rule, wh
   long it takes; one first tried in an outage often fails. Check: production-change skill; the host's rollback docs.
 - `later` Deploys from CI only, never a laptop, once a second person deploys: a laptop deploy has untracked inputs.
   Check: ci-pipelines piece.
+- `later` Signed commits required on main once a second person commits or CI deploys from main: an unsigned
+  commit's author is only a claimed name. Check: GitHub "About commit signature verification".
 - `not at our size` Canary, blue-green or progressive rollout, merge queues: a preview plus a fast rollback covers a
   few servers.
 
@@ -60,8 +63,9 @@ No project has run it yet. The checklist, each rule one line: when, the rule, wh
 - `do now` DNS records exported into the repo and re-exported after each change: a deleted record with no copy is
   rebuilt from memory. Check: Cloudflare "Import Cloudflare resources" (cf-terraforming generates the files).
 - `later` Cloud, CDN and DNS changed only through Terraform or the provider's config files, by a reviewed commit,
-  once changes come monthly or two people make them: a dashboard keeps no review and drifts. Check: Cloudflare
-  "Terraform" docs.
+  once changes come monthly or two people make them: a dashboard keeps no review and drifts. Terraform state never
+  committed (it holds secrets in plain text): a remote backend, else gitignored. Check: Cloudflare "Terraform"
+  docs; Terraform "Sensitive data in state".
 - `not at our size` Drift-detection jobs, policy as code, GitOps controllers.
 
 ### Accounts and access
@@ -102,18 +106,36 @@ No project has run it yet. The checklist, each rule one line: when, the rule, wh
 - `do now` Backups proven by a restore, data on a managed platform also copied off it: backup skill; vercel piece
   (removing an integration deleted its data).
 - `do now` A runbook per system (deploy, roll back, restore, rotate a secret, renew the domain): production-change
-  skill for each change to a live system.
+  skill for each change to a live system. Where: Estate record below.
 - `do now` An incident note after every outage: what, when, cause, fix, what stops it again; the next one starts from
-  it. Check: the project's incident notes folder holds one per outage.
-- `later` Restore drills on a rhythm, quarterly or after a big change: schedule it with the routine skill; backup skill.
+  it. Check: the incidents folder (Estate record below) holds one per outage.
+- `later` Restore drills on a rhythm, quarterly or after a big change: backup skill, its record's `Interval` and
+  dates; drills stay with whoever owns the backup plan.
 - `later` Logs and errors kept past the host's default retention, once an outage needs older evidence. Check: the
   host's log docs.
 - `do now` Servers patched and closed: automatic security updates, SSH by key only (no password, no root login), a
   firewall allowing only the ports in use: an unpatched open server is found by scanners within days. Check: the OS
   vendor's automatic-updates and SSH hardening docs; the cloud's firewall or security-group docs.
+- `do now` Own servers only (not a managed platform): disk-space and memory alerts, log rotation: a full disk stops
+  the app and its logs with no warning. Check: the cloud's monitoring docs; logrotate and journald docs.
 - `later` A patch rhythm for what automatic updates skip (kernel reboots, runtime and database versions), monthly:
   old versions lose security fixes. Check: each runtime's end-of-life page.
 - `not at our size` On-call rotation, service-level objectives with error budgets, a public status page.
+
+### Estate record
+
+Private repo only: the record, runbooks with account detail and incident notes map the estate's weak points. A
+project whose repo is or may become public keeps them in a separate private estate repo, never in its own tree.
+
+- `<estate repo>/docs/platform/estate.md`: first line `# <estate name>`, then `Interval: <N> days` (whole days;
+  about a quarter suits a small estate) and `Last checked: YYYY-MM-DD`. Past the interval, or after a big change,
+  run this checklist again.
+- Servers; domains (registrar, renewal date, transfer lock, DNSSEC); accounts (provider, two-factor on, recovery
+  codes' location by name); tokens (scope, expiry, secret-store item name); secrets (store and name, never the
+  value).
+- Per rule above: status (`ok`, `gap`, `n/a`), date checked.
+- Runbooks: `docs/platform/runbooks/<system>.md`, in the production-change skill's runbook format. Incidents:
+  `docs/platform/incidents/<date>-<slug>.md`.
 
 ## Proven by
 

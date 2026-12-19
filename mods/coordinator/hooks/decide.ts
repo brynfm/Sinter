@@ -62,6 +62,7 @@ export type Inputs = {
   usage: Usage | null // the five-hour window, from the coordinator's last API response
   usageSuspect: boolean // a turn the mod woke ended in an API error
   wakeOk?: boolean // F3: a turn the mod woke ended without one since the last tick: the back-off starts over
+  turnOk?: boolean // j762: any main turn answered since the last tick: the model answers, an error's back-off ends
   quiet: boolean // a heavy program runs: hold the toasts
   coordinator: { busy: boolean; lastActiveMs: number | null }
   nudge: boolean // the `nudge` option: the mod sends a stalled session Carry on itself
@@ -184,10 +185,10 @@ const isWaiting = (state: string | null | undefined) => state === 'waiting'
 // user's (board truth §3): a toast too many beats a question nobody sees.
 const kindOfStuck = (stuck: string | undefined, kind: string | undefined): StuckKind =>
   !stuck ? '' : kind === 'session' || kind === 'blocked' ? kind : 'user'
-// j142, as sessions_files.py asks_on_user: an ask the coordinator recorded the user's answer for waits on its session,
+// j142, as sessions_ask_items.py asks_on_user: an ask the coordinator recorded the user's answer for waits on its session,
 // to read it; never on the user. Its question as the stuck line on the user, the same: relay leaves that line set.
 const openAsks = (s: BoardSession): BoardAsk[] => (s.asks ?? []).filter(item => !item.answered)
-// sessions.py says it (`stuckAnswered`); for older data, the same test as sessions_files.py answered_stuck: the line is
+// sessions.py says it (`stuckAnswered`); for older data, the same test as sessions_ask_items.py answered_stuck: the line is
 // an answered ask's why, or names its id (`... (ask a3)`, ASK_NAME: the form SKILL.md tells sessions to write, never a bare `a3`).
 const ASK_NAME = /\(ask a(\d+)\)/g
 const answeredStuck = (stuck: string | undefined, kind: string | undefined, answered: boolean | undefined, asks: BoardAsk[] | undefined) => {
@@ -276,7 +277,12 @@ export const decide = (inputs: Inputs): Decision => {
   // Paused (spec B4, S9): go starts nothing new, so nothing but a stuck session or the usage window wakes the
   // coordinator; at the lapse the usual reasons come back, told afresh.
   const pausedUntil = day?.open && day.pausedUntil ? Date.parse(day.pausedUntil) : NaN
-  const paused = now < pausedUntil
+  // j765 D4: the user's stop, pause or wrap-up (sessions.py halt, the board's `halt`) holds every automatic send as a
+  // pause does (no Carry on, no stall, wait, free or warm wake), and the stuck wakes too, until the user's resume. The
+  // board carries its `held:` line; toasts for the user still go. This tick's advance answering a halt holds too: one
+  // committed between the tick's board and advance parts (review M1).
+  const halted = board.halt != null || inputs.advance?.halt !== undefined
+  const paused = now < pausedUntil || halted
   // Today's share of the week spent (sessions.py budget): told once a day to the user and to the coordinator, as a
   // warning; the day runs on (j275, the user 2026-10-18). Usage never pauses work (rules/budget.md, j253).
   const budget = board.budget
@@ -321,7 +327,7 @@ export const decide = (inputs: Inputs): Decision => {
   // of an account no longer in use holds nothing. The coordinator's own meter only while no account is in use (none
   // tracked: today's path).
   // A limit hold ends early once the account in use is under its limits, or is none the board tracks. An API error's
-  // back-off ends only at its time: the coordinator may itself be left on an exhausted account, whatever the board's.
+  // back-off ends at its time or once a main turn answers (j762): the account answers again, whatever the board's.
   const inUse = (board.accounts ?? []).find(a => a.inUse && a.state === 'tracked') ?? null
   const limit = inUse ? limitResetOf(inUse, now) : null
   const limitHeld = memory.holdUntil !== null && now < memory.holdUntil && memory.holdAccount !== ERROR_HOLD
@@ -340,6 +346,13 @@ export const decide = (inputs: Inputs): Decision => {
       : `the account in use changed to ${accountName(inUse)}, under its limits`, inUse.key)
   } else if (!inUse && limitHeld && memory.holdAccount !== null) {
     endHold('the account in use is one the board does not track', `untracked:${memory.holdAccount}`)
+  }
+  // j762: an error's back-off ends once a main turn answered (a sign-in error fixed held every wake, a Codex reply's
+  // too, for 20 min). No 'usage' reason: the coordinator is working. A limit hold stays; an error this tick keeps it.
+  if (inputs.turnOk && !inputs.usageSuspect && memory.holdAccount === ERROR_HOLD) {
+    memory.holdUntil = null
+    memory.holdAccount = null
+    memory.errorHolds = 0
   }
   if (memory.holdUntil === null) {
     const reset = usage?.resetsAt ? Date.parse(usage.resetsAt) : NaN
@@ -423,7 +436,7 @@ export const decide = (inputs: Inputs): Decision => {
     const newest = asksOnGrant(s).at(-1)
     const stuck = stuckText(s)
     const why = stuck || (newest ? (newest.run ? `waits on you to run a command (${newest.why})` : `waits on your answer (${newest.why})`) : '')
-    if (why && s.cleared && s.cleared.left > 0 && !s.isBusy && (s.idleMinutes ?? 0) >= STALL_MINUTES && !parked(s))
+    if (why && s.cleared && s.cleared.left > 0 && !s.isBusy && (s.idleMinutes ?? 0) >= STALL_MINUTES && !parked(s) && !halted)
       reasons.push({ key: `stuck:${s.id}`, text: `${nameOf(s)} stuck with ${s.cleared.left} cleared: ${why}`, sig: stuck || newest!.at, report: true })
   }
   const lead = board.coordinator
@@ -825,7 +838,7 @@ export const decide = (inputs: Inputs): Decision => {
 }
 
 // j161 Part 2 (reopen on grant, ruling R11): which closed session the coordinator's tick asks the Sinter extension (sinter.sinter)
-// to open (reopen.json), and which asks failed. Pure; the caller runs `sessions.py busy` (exit 75: hold) before it
+// to open (reopen.json), and which asks failed. Pure; the caller runs `sessions.py busy --json` (exit 75: hold) before it
 // writes, then records the write with reopenWritten. Every number is the board's (no copy of a sessions.py constant):
 // reopenWaitMinutes, day.room (advance's _room), day.working/atOnceNow, planNotRunning, closedBars.
 // target: the first pending or granted item with openMe, or a pending question identified by the board (j501).
@@ -873,7 +886,7 @@ export const reopenChoice = (board: Board, reopens: ReopenMemory, now: number): 
     Object.entries(kept).some(([id, r]) => r.attempts > 0 && now - r.at < waitMs && !registered(id))
   if (!board.caller.isCoordinator) return { ...none, failed }
   // j501: room is authoritative, including any configured autonomous limit. Never re-gate on shareSpent.
-  const gate = !day?.open ? 'day closed' : day.pausedUntil ? 'day paused' : day.room === false ? 'day or project limit' :
+  const gate = board.halt ? `user ${board.halt.state}` : !day?.open ? 'day closed' : day.pausedUntil ? 'day paused' : day.room === false ? 'day or project limit' :
     day.room !== true ? 'room unknown' : pending ? 'reopen pending' :
     day.working < (day.atOnceNow ?? day.atOnce) ? '' : 'no place free'
   const plan: NonNullable<Board['reopenPlan']> = board.reopenPlan ?? board.planNotRunning ?? []

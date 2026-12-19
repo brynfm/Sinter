@@ -28,7 +28,7 @@ LISTING = '(listing)'  # COMMAND for the bare `sessions.py` listing (no verb)
 # D1 I2: verbs an unproven caller with its id kept may run: reads, or writes tied to no session's identity. Allowlist:
 # a verb not named here (a new one too) refuses.
 UNPROVEN_ALLOWED = frozenset({
-    LISTING, 'all', 'board', 'busy', 'check', 'closed', 'grants', 'here', 'jobs', 'projects', 'raised', 'routes',
+    LISTING, 'all', 'board', 'busy', 'check', 'closed', 'grants', 'here', 'jobs', 'machine', 'projects', 'raised', 'routes',
     'speed', 'state', 'tokens', 'updates', 'calls'})
 
 COMMAND: str | None = None  # the running verb, set by sessions._dispatch; None (no command) = nothing allowed

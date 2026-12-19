@@ -13,7 +13,7 @@ import time
 import urllib.parse
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from sessions_base import (
@@ -21,6 +21,7 @@ from sessions_base import (
     RESERVED_SPACES, SPACE_MEMBER_MAX, SPACE_NAME_MAX, SPACE_PURPOSE_MAX, State, SURVEY_BUSY, SURVEY_DEPTH,
     SURVEY_GIT_SECONDS, SURVEY_REPO_LINES, SURVEY_SKIP, SURVEY_SUBFOLDERS, WriteFailed, _real)
 from sessions_files import write_atomic
+from sessions_hosting import repo_file_reader, signs, write_survey_cache
 from sessions_agreement import (
     _assemble, _in_order, parse_spaces, project_spaces, render_spaces, Space, space_of, Spaces, _spaces_part)
 from sessions_coordination import agreement_lock
@@ -315,16 +316,17 @@ def public_remote(url: str) -> str:
 LOOSE_OBJECTS_FLAG = 2000  # loose git objects past which a repository is named slow (git packs itself at 6700)
 
 
-def _survey_git(repo: Path, *args: str) -> tuple[str | None, str]:
-    """A read-only git command in `repo`: (its output, '') or (None, why): git's first complaint, or the time it
-    took. Optional locks off, so a survey never blocks a session's own git; no window on Windows."""
+def _survey_git(repo: Path, *args: str, timeout: int = SURVEY_GIT_SECONDS,
+                stdin_text: str | None = None) -> tuple[str | None, str]:
+    """A read-only git command in `repo` (`stdin_text` on its stdin): (its output, '') or (None, why): git's first
+    complaint, or the time it took. Optional locks off, so a survey never blocks a session's own git; no window."""
     try:
         done = subprocess.run(['git', '--no-pager', '-c', 'core.quotepath=off', '-C', str(repo), *args],
-                              capture_output=True, text=True, encoding='utf-8', errors='replace',
-                              timeout=SURVEY_GIT_SECONDS, env={**os.environ, 'GIT_OPTIONAL_LOCKS': '0'},
+                              input=stdin_text, capture_output=True, text=True, encoding='utf-8', errors='replace',
+                              timeout=timeout, env={**os.environ, 'GIT_OPTIONAL_LOCKS': '0'},
                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     except subprocess.TimeoutExpired:
-        return None, f'git did not answer in {SURVEY_GIT_SECONDS} s'
+        return None, f'git did not answer in {timeout} s'
     except OSError as error:
         return None, f'git could not run ({error})'
     if done.returncode != 0:
@@ -348,6 +350,7 @@ class RepoSurvey:
     loose_objects: int | None = None  # git count-objects -v `count`; None = git could not say
     loose_kib: int | None = None  # its `size`, KiB
     loose_problem: str = ''  # why the count is None
+    hosting: tuple[str, ...] = ()  # hosting sign labels (sessions_hosting.signs), from its own ls-files
 
 
 def _relative(project: Path, folder: Path) -> str:
@@ -355,6 +358,19 @@ def _relative(project: Path, folder: Path) -> str:
         return folder.relative_to(project).as_posix() or '.'
     except ValueError:
         return folder.as_posix()
+
+
+def ignored_repositories(project: Path, repositories: list[Path], timeout: int) -> set[str]:
+    """Repository paths (from the project) the project's own repository ignores, as a clone under a gitignored
+    temp folder: no hosting signs there. One batched `check-ignore`; git fails or ignores none -> nothing excluded."""
+    keys = [key for key in (_relative(project, repo) for repo in repositories)
+            if key != '.' and not Path(key).is_absolute()]
+    if not keys:
+        return set()
+    # -z: NUL-separated both ways (text-mode stdin on Windows would end each line with \r)
+    listed, _ = _survey_git(project, 'check-ignore', '--stdin', '-z', timeout=timeout,
+                            stdin_text='\0'.join(keys) + '\0')
+    return set((listed or '').split('\0')) & set(keys)
 
 
 def _top(name: str) -> str:
@@ -420,6 +436,7 @@ def _survey_history(project: Path, repo: Path, days: int) -> RepoSurvey:
     if listed is None:
         return RepoSurvey(path, remote=remote, last=last, problem=problem)
     files = Counter(_top(name) for name in listed.splitlines() if name)
+    hosting = tuple(signs([name for name in listed.splitlines() if name], repo_file_reader(repo)))
     commits: Counter = Counter()
     sub_commits: Counter = Counter()
     if last:
@@ -444,7 +461,7 @@ def _survey_history(project: Path, repo: Path, days: int) -> RepoSurvey:
                 plans.append((modified, parts[-1]))
     return RepoSurvey(path, remote=remote, last=last, files=dict(files), commits=dict(commits),
                       sub_commits=dict(sub_commits), readme=_readme_line(repo),
-                      plans=tuple(name for _, name in sorted(plans, reverse=True)))
+                      plans=tuple(name for _, name in sorted(plans, reverse=True)), hosting=hosting)
 
 
 def _segments(path: str) -> list[str]:
@@ -462,6 +479,8 @@ def _repo_block(survey: RepoSurvey, display: str) -> list[str]:
                      f'pack them: git -C {place} gc --prune=never')
     elif survey.loose_problem:
         lines.append(f'  loose objects: unknown ({survey.loose_problem})')
+    if survey.hosting:
+        lines.append(_cut(f'  hosting: {", ".join(survey.hosting)}'))
     if survey.readme:
         lines.append(f'  {survey.readme}')
     plans = ([_cut(f'  plans: {len(survey.plans)} ({", ".join(survey.plans[:SURVEY_SUBFOLDERS])})')]
@@ -557,7 +576,8 @@ def format_survey(project: Path, surveys: list[RepoSurvey], unreadable: int, spa
 
 
 def run_survey(root: Path, env: Mapping[str, str], days: int) -> int:
-    """`survey`: read-only. Every repository in the project, for suggesting spaces and sessions (suggest.md)."""
+    """`survey`: read-only but for one cache: every repository in the project, for suggesting spaces and sessions
+    (suggest.md); writes their hosting signs to hosting.json in the state folder, when that folder exists."""
     if not 1 <= days <= 3650:
         raise Refusal('--days must be 1-3650.')
     if shutil.which('git') is None:
@@ -565,6 +585,11 @@ def run_survey(root: Path, env: Mapping[str, str], days: int) -> int:
         return 1
     project = find_caller(root, env, need_records=False).root
     repositories, unreadable = find_repositories(project)
-    print(format_survey(project, [survey_repository(project, repo, days) for repo in repositories], unreadable,
-                        project_spaces(project), days))
+    surveys = [survey_repository(project, repo, days) for repo in repositories]
+    ignored = ignored_repositories(project, repositories, SURVEY_GIT_SECONDS)
+    surveys = [dataclasses.replace(survey, hosting=()) if survey.path in ignored else survey for survey in surveys]
+    found = {survey.path: [] if survey.path in ignored else None if survey.problem else list(survey.hosting)
+             for survey in surveys}
+    write_survey_cache(project, datetime.now(timezone.utc), found)
+    print(format_survey(project, surveys, unreadable, project_spaces(project), days))
     return 0

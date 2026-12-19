@@ -41,6 +41,8 @@ description: CI test jobs that save runs without skipping the gate: the full sui
   the pull request.
 - Merged-results pipelines and merge trains need a GitLab tier and runner setup that not every instance has.
 - The map in `.claude/tests.json` and the CI path rules are two lists that drift; the tests session owns both.
+  Deploy jobs, environments, CI secrets and runners are the platform session's; it applies the required-check
+  setting the tests session names.
 
 ## Lessons
 

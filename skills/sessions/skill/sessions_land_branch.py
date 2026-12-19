@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import shutil
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -142,6 +142,14 @@ def land_branch(main: Path, branch: str, commit: str, env: Mapping[str, str], no
                 raise
             raise LandError(error.code, NL.join([finished, str(error)])) from None
         return lines if finished is None else [finished, *lines]
+
+
+def worktree_lines(main: Path, branch: str, commit: str, env: Mapping[str, str]) -> Iterable[str]:
+    """j548 B5: called once land_branch returned (the lock released): a job branch's landed tree removed, or the line
+    why it stays, each as it is made. pi/<role> trees are their sessions' (B2), worktree-agent-<id> trees
+    clean_judged's (review B-5): none. Never raises, never changes the landing's result."""
+    from sessions_worktrees_landed import is_job_name, lines_after_landing  # call time: beside the worktrees code
+    return lines_after_landing(main, branch, commit, env) if is_job_name(branch) else ()
 
 
 def _landed(main: Path, common: Path, slot: tuple[str, str], branch: str, commit: str, at: tuple[str, str],

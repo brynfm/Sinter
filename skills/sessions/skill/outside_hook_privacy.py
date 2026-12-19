@@ -30,6 +30,13 @@ CONFIG = '.claude/privacy.json'
 WHOLE_ROOT = '**'  # pattern of the one `restricted` mark an unreadable config stands for (P8)
 FOLDERID_PROGRAM_DATA = '{62AB5D82-FDC1-4DC3-A9DD-070D1D495D97}'
 SKIPPED_FOLDER = '.git'  # the folder walk never enters it (nested projects only)
+# j750 (j688 design G4 B): Codex and interactive Pi chats have no read check yet; the start line warns. A count and
+# the config pointer only: a mark's pattern may itself hold a name.
+ADVISORY_LINE = ('Sinter: private files here: {count} privacy mark{s} at personal or above (the `private` list in '
+                 '.claude/privacy.json). This chat has no read check on them yet: do not open, print or search '
+                 'inside the files they cover.')
+ADVISORY_UNREADABLE = ('Sinter: this project\'s privacy config (.claude/privacy.json) cannot be read: treat every '
+                       'file here as private. This chat has no read check on them yet.')
 
 _LEVEL_BY_NAME: dict[str, Level] = {level: level for level in LEVELS}
 _RANK = {level: rank for rank, level in enumerate(LEVELS)}
@@ -188,6 +195,20 @@ def _class_body(inner: str) -> str:
 class Floor:
     """Levels the store pins for one project root, by mark pattern (spec S1 floors, S2 confirmation)."""
     marks: Mapping[str, Level]
+
+
+def advisory_line(root: Path, platform: str = sys.platform) -> str | None:
+    """j750: the start line for a chat with no read check: root's own config entries at `personal` or above,
+    counted (case folded on Windows and macOS); None when there are none; unreadable -> the strict line. Reads one file, runs
+    nothing: the machine store's floors (git, sudo probes) and nested repos' configs are left out (advisory only)."""
+    try:
+        patterns = [mark.pattern for mark in marks_at(root) if level_rank(mark.level) >= level_rank('personal')]
+    except (ConfigUnreadable, RecursionError):  # RecursionError: JSON nested past the parser's depth
+        return ADVISORY_UNREADABLE
+    marked = {pattern.casefold() if platform in ('win32', 'darwin') else pattern for pattern in patterns}
+    if not marked:
+        return None
+    return ADVISORY_LINE.format(count=len(marked), s='' if len(marked) == 1 else 's')
 
 
 class DestinationFields(NamedTuple):

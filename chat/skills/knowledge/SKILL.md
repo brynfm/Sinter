@@ -54,6 +54,8 @@ Script: `python <skill folder>/knowledge.py` (`python3` where `python` is absent
 - `python <skill folder>/knowledge.py index`: regenerate INDEX.md.
 - `python <skill folder>/knowledge.py check [--days N]`: structural problems (exit 1); stale notes listed; `warn:` and
   `budget:` lines (rule files or a CLAUDE.md index that load too much context, an old standard part) never fail.
+- `python <skill folder>/knowledge.py budget`: prices rule files, imports, guides, start folders (exit 1 over).
+- `python <skill folder>/knowledge.py fits FILE... [--text-file FILE F] [--new FILE] [--before REF]`: prices a rule-file change before saving; 1 = refused.
 - `python <skill folder>/knowledge.py setup [--refresh] [--dry-run]`: create the core; refresh the standard part.
 
 The machine may be thrown away when the session ends: notes, rules and the index live only once committed. Commit

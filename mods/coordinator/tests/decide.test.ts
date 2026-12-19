@@ -639,6 +639,22 @@ describe('usage', () => {
     expect(again.memory.holdUntil).toBe(NOW + 15 * MIN)
   })
 
+  // j762: a sign-in error's 20-min back-off held a Codex reply's wake after the coordinator was answering again.
+  test('a main turn that answered ends an error back-off at once; a limit hold stays', () => {
+    const held = decide(inputs(stalled, { memory: { ...freshMemory(), errorHolds: 2 }, usageSuspect: true }))
+    expect(held.memory.holdUntil).toBe(NOW + 20 * MIN)
+    expect(decide(inputs(stalled, { memory: held.memory, now: NOW + 3 * MIN })).wake).toBeNull()
+    const answered = decide(inputs(stalled, { memory: held.memory, now: NOW + 3 * MIN, turnOk: true }))
+    expect(answered.memory.holdUntil).toBeNull()
+    expect(answered.memory.errorHolds).toBe(0)
+    expect(keys(answered.wake)).toEqual(['stalled:guns-0000'])
+    const erredToo = decide(inputs(stalled, { memory: held.memory, now: NOW + 3 * MIN, turnOk: true, usageSuspect: true }))
+    expect(erredToo.wake).toBeNull()
+    const resetsAt = '2026-10-13T20:30:00Z'
+    const limit = decide(inputs(stalled, { usage: { percentUsed: 100, resetsAt } }))
+    expect(decide(inputs(stalled, { usage: { percentUsed: 100, resetsAt }, memory: limit.memory, now: NOW + 3 * MIN, turnOk: true })).wake).toBeNull()
+  })
+
   test('a stale reading whose reset has passed does not hold', () => {
     const d = decide(inputs(stalled, { usage: { percentUsed: 100, resetsAt: '2026-10-13T19:00:00Z' } }))
     expect(keys(d.wake)).toEqual(['stalled:guns-0000'])
@@ -2174,7 +2190,7 @@ describe('the stuck wake counts only asks bearing on the grant, once each (j128)
 })
 
 // j142: an ask the coordinator recorded the user's answer for (`answered`) waits on its session, to read the answer,
-// never on the user (sessions_files.py asks_on_user); a stuck line on the user that is its question, the same.
+// never on the user (sessions_ask_items.py asks_on_user); a stuck line on the user that is its question, the same.
 describe('an answered ask waits on its session, not the user (j142)', () => {
   const GRANT = '2026-10-13T19:00:00Z'
   const AFTER = '2026-10-13T19:30:00Z'
@@ -2698,5 +2714,65 @@ describe('Pi rows are display only (j381)', () => {
       expect(JSON.stringify(after)).not.toContain('pi-')
     }
     expect(JSON.stringify(ticks(withPi, 4))).not.toContain('pi-')
+  })
+})
+
+// -- the user's stop, pause or wrap-up (j765 D4): every automatic send holds while the board's `halt` stands ----------
+
+describe("the user's halt (j765 D4)", () => {
+  const HALT = { state: 'wrap-up' as const, since: '2026-10-13T19:50:00Z', by: 'coordinator', relayed: true, line: 'held: wrap-up' }
+  const halted = (b: Board): Board => ({ ...b, halt: HALT })
+  const on = (over: Partial<Inputs> = {}) => ({ nudge: true, ...over })
+  const guns = (over: Partial<BoardSession> = {}) => session('guns', { idleMinutes: 12, cleared: cleared(2), ...over })
+  const outside: BoardJob = {
+    id: 12, handle: 'j12', title: 'Job 12', text: '', owner: { id: 'guns-0000', name: 'guns' }, stage: 'intake',
+    stageAt: '2026-10-13T19:00:00Z', createdAt: '2026-10-13T19:00:00Z', plan: null, origin: 'external',
+    clearedAt: '2026-10-13T20:01:00Z', from: null, current: false, setAside: null, closedAt: null, closedHow: null,
+    closedToday: false, waiting: null, held: false, history: [],
+  }
+  const stallTold = decide(inputs(board([guns()]), on())).memory // the stall Carry on sent: the outside one comes next
+
+  test('every send site: the control sends or wakes, the same board under a halt does neither', () => {
+    const waiter = session('guns', { waitsOn: { name: 'ships', job: 'the sights', since: WAIT_SINCE, id: 'ships-0000', cold: true } })
+    const cases: [string, Board, Partial<Inputs>][] = [
+      ['stall Carry on', board([guns()]), on()],
+      ['usage-reset Carry on', board([guns({ idleMinutes: 90, limitedUntil: '2026-10-13T19:40:00Z' })]), on()],
+      ['outside work Carry on', { ...board([guns()]), jobs: [outside] }, on({ memory: stallTold, now: NOW + 2 * MIN })],
+      ['stall wake', board([guns()]), {}],
+      ['stuck wake', board([guns({ status: status({ stuck: 'the gates are red', stuckKind: 'blocked' }) })]), {}],
+      ['waits wake', board([waiter, session('ships', { cold: true, idleMinutes: 120, queued: [filed(7, 'guns')] })]), {}],
+      ['free wake', board([session('ships', { status: status({ next: ['next task'] }) })], { working: 1 }), {}],
+    ]
+    for (const [site, b, over] of cases) {
+      const open = decide(inputs(b, over))
+      expect([site, open.nudges.length + keys(open.wake).length > 0]).toEqual([site, true])
+      const held = decide(inputs(halted(b), over))
+      expect([site, held.nudges, held.wake]).toEqual([site, [], null])
+    }
+  })
+
+  test("review M1: this tick's advance answering a halt holds the sends of a board read just before it", () => {
+    const b = board([guns()])
+    const advance = { released: [], sends: [], needs: [], cleared: [], halt: { line: 'held: wrap-up' } }
+    expect(decide(inputs(b, on())).nudges.length).toBe(1) // control
+    const d = decide(inputs(b, on({ advance })))
+    expect([d.nudges, d.wake]).toEqual([[], null])
+  })
+
+  test('its toasts for the user still go', () => {
+    const b = board([guns({ status: status({ stuck: 'which map?', stuckKind: 'user' }) })])
+    expect(decide(inputs(halted(b))).toasts.map(t => t.title)).toEqual(['guns needs you'])
+  })
+
+  test('no reopen while it stands; the held reason names it', () => {
+    const b: Board = {
+      ...board([session('guns', { countsAsWorking: true })], { working: 1, atOnceNow: 2, room: true }),
+      closedBars: [{ id: 'ui-0000', name: 'ui', space: null, work: 1, ready: 1, openMe: true }],
+      planNotRunning: [{ item: 'p1', id: 'ui-0000' }], reopenWaitMinutes: 10, reopening: null,
+      today: { date: '2026-10-13', endsAt: '2026-10-13T23:00:00Z' },
+    }
+    expect(reopenChoice(b, {}, NOW).target?.id).toBe('ui-0000')
+    const held = reopenChoice(halted(b), {}, NOW)
+    expect([held.target, held.held]).toEqual([null, 'p1: user wrap-up'])
   })
 })

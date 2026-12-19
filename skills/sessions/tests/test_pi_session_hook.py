@@ -25,6 +25,7 @@ import outside_hook_core as core
 import outside_hook_cost as cost
 import outside_hook_paths as path_rules
 import outside_hook_plan as plans
+import outside_hook_privacy as privacy
 import outside_hook_process as process
 import sessions
 import sessions_ag
@@ -54,6 +55,7 @@ PROCESS_FILE = SKILL / 'outside_hook_process.py'
 GUARD_FILE = SKILL / 'pi' / 'guard_pi.py'
 HOOK_FILE = SKILL / 'pi' / 'pi_session_hook.py'
 SNAPSHOT_FILE = SKILL / 'pi' / 'pi_session_snapshot.py'  # the hook's database read, always beside it
+BUDGET_FILE = SKILL / 'pi' / 'pi_budget_start.py'  # start's rule-budget line, always beside it
 BACKSLASH = chr(92)  # built, never typed: the write layer can halve typed backslashes
 VERBATIM = BACKSLASH * 2 + '?' + BACKSLASH
 WINDOWS = os.name == 'nt'
@@ -522,7 +524,7 @@ def test_pi_hook_imports_core_under_isolated_mode(tmp_path):
     extension = tmp_path / 'agent' / 'extensions' / 'sinter-session'
     extension.mkdir(parents=True)
     shared = (CORE_FILE, PATHS_FILE, COST_FILE, PLAN_FILE, PROCESS_FILE)
-    for source in (HOOK_FILE, SNAPSHOT_FILE, *shared):
+    for source in (HOOK_FILE, SNAPSHOT_FILE, BUDGET_FILE, *shared):
         shutil.copy2(source, extension / source.name)
     script = 'import runpy, sys; runpy.run_path(sys.argv[1]); ' + '; '.join(
         f"print(sys.modules['{source.stem}'].__file__)" for source in shared)
@@ -3254,3 +3256,24 @@ def test_level_file_of_last_month_counts_sessions_alone(harness, joined, hook, t
     spend_entry(tmp_path, 90.0)
     call(hook, harness, tmp_path, 'heartbeat')
     assert call(hook, harness, tmp_path, 'turn')['lines'] == [WIND_DOWN_90]
+
+
+@PI_ONLY
+@pytest.mark.parametrize('config, shown', [
+    (None, None),
+    ({'private': [{'path': 'drafts/', 'level': 'own'}]}, None),
+    ({'private': [{'path': 'clients/Someone/**', 'level': 'personal'}, {'path': 'notes.md', 'level': 'restricted'},
+                  {'path': 'drafts/', 'level': 'own'}]}, privacy.ADVISORY_LINE.format(count=2, s='s')),
+    ('{not json', privacy.ADVISORY_UNREADABLE), ('[' * 100000, privacy.ADVISORY_UNREADABLE)],
+    ids=['none', 'own-only', 'marked', 'unreadable', 'too-deep'])
+def test_start_warns_of_private_marks_by_count_never_a_pattern(harness, board, hook, tmp_path, monkeypatch, config,
+                                                                 shown):
+    """j750 (j688 G4 B): a Pi chat has no read check on marked files: start and compaction say so by count only."""
+    if config is not None:
+        target = Path.cwd() / '.claude' / 'privacy.json'
+        target.write_text(config if isinstance(config, str) else json.dumps(config), encoding='utf-8')
+    for event in ('start', 'compact'):
+        lines = reply_with(hook, harness, tmp_path, event)['lines']
+        warned = [line for line in lines if '.claude/privacy.json' in line]
+        assert warned == ([] if shown is None else [shown]), (event, lines)
+        assert not any('Someone' in line or 'notes.md' in line for line in lines)

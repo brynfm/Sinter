@@ -24,7 +24,7 @@ import testing_once
 import testing_turn
 from testing_launch import NO_WINDOW, PAUSED_EXIT
 from testing_queue import HELD_ERRNOS, Queue
-from testing_records import BEHIND_ENV, now_utc, stamp
+from testing_records import BEHIND_ENV, SHARED_ENV, now_utc, stamp
 
 LOCK_FILE = 'behind.lock'
 STATE_FILE = 'behind.json'
@@ -67,7 +67,7 @@ def git_env(env: Mapping[str, str]) -> dict[str, str]:
 def child_env(env: Mapping[str, str], folder: Path) -> dict[str, str]:
     """The runs' environment: no caller identity, job, turn token or git location; records in behind-runs."""
     found = {name: value for name, value in git_env(env).items() if name not in SCRUBBED}
-    return {**found, BEHIND_ENV: '1', 'SINTER_TESTS_DIR': str(folder / RUNS_FOLDER)}
+    return {**found, BEHIND_ENV: '1', 'SINTER_TESTS_DIR': str(folder / RUNS_FOLDER), SHARED_ENV: str(folder)}
 
 
 def parsed(stdout: str, stderr: str, code: int) -> dict:
@@ -279,8 +279,26 @@ class Pass:
             command = ' (not the full command: the push batch runs it)' \
                 if isinstance(written.get('full'), dict) and written['full'].get('command') else ''
             self.say(f'behind: the range touches what the full tier covers: every target runs{command}')
-            return self._call(['run', '--target', *names, '--job', 'none'])
-        return self._call(['run', '--since', start, '--job', 'none'])
+            return self._per_target(names, [], lambda name: ['run', '--target', name, '--job', 'none'])
+        return self._per_target([str(unit) for unit in plan.get('selected') or []],
+                                [r.get('name') if isinstance(r, dict) else r for r in plan.get('reused') or []],
+                                lambda name: ['run', '--since', start, '--only', name, '--job', 'none'])
+
+    def _per_target(self, selected: list[str], reused: Sequence[Any], words: Callable[[str], list[str]]) -> dict:
+        """The range's targets one per call, so a run queued for the slots gets them between two targets (a push waits
+        for one target, not the whole range). The calls' reports join: results, reused and selected lists; the worst
+        exit. An error stops the rest; the results so far stay in the report."""
+        skip = {str(unit) for unit in reused}
+        joined: dict = {'exit': 0, 'results': [], 'reused': [name for name in selected if name in skip],
+                        'selected': selected}
+        for name in (unit for unit in selected if unit not in skip):
+            found = self._call(words(name))
+            if found.get('error'):
+                return {**joined, 'error': found['error'], 'exit': found.get('exit', 2)}
+            joined['exit'] = max(int(joined['exit']), int(found.get('exit') or 0))
+            joined['results'] += found.get('results') or []
+            joined['reused'] += found.get('reused') or []
+        return joined
 
     def _close_green(self, to: str) -> None:
         """Each pass reruns the open failures at `to`; green (or its target gone from the map) closes them."""

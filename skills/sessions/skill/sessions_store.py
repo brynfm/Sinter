@@ -418,6 +418,11 @@ def _role_chat_member(conn: Connection) -> None:
 
 
 # Steps taking version N to N + 1, in order: SQL text, or a callable taking the connection.
+# Older code refuses any newer store (version()); no minimum reader yet. A planned step that is reader safe (only
+# nullable columns or new tables; no table older code writes with INSERT OR REPLACE; no key older merge, forget or
+# takeover repoints; no new index, trigger, CHECK or narrowed value on an existing table) -> reopen the minimum
+# reader design (docs/2026-12-18-j731-minimum-reader-design.md, find --decisions schema): it must ship and be
+# installed one release before that step, which waits for it.
 UPGRADES: dict[int, tuple[str | Callable[[Connection], None], ...]] = {
     1: (_USAGE,), 2: (*_JOB_STAGES, *_JOB_STAGES_FILL), 3: (_rebuild_jobs, _list_status_lines), 4: _PROJECTS,
     5: _PROJECT_DOCS, 6: _ASK_FIELDS, 7: _AGENTS, 8: _ASK_REMOTE, 9: _PROJECT_RANK, 10: _JOB_AGENT_LEVEL,
@@ -580,7 +585,9 @@ def version(conn: Connection) -> int:
     with classified(conn.path):
         found = conn.execute('PRAGMA user_version').fetchone()[0]
     if found > SCHEMA_VERSION:
-        raise StoreNewer(conn.path, f'schema {found}, this script knows {SCHEMA_VERSION}')
+        raise StoreNewer(conn.path, f'schema {found}, this script knows {SCHEMA_VERSION}: install Sinter again, or '
+                                    'after a rollback: python sinter.py restore-stores (writes since the upgrade go '
+                                    'to an aside copy)')
     return found
 
 

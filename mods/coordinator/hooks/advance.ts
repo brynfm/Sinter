@@ -12,8 +12,10 @@ export type AdvanceNeed = { sig: string; text: string }
 // A grant standing after the run: clearance `left`, its open jobs (`j<id>`).
 export type AdvanceCleared = { sessionId: string; name: string; address: string | null; left: number; open: string[] }
 // `lapsed` (j78): grants whose named jobs, another session's, all closed; printed only when some lapsed.
+// `halt` (j765 D4): the user's stop, pause or wrap-up stands, so advance granted and sent nothing; its `held:` line.
 export type Advance = {
   released: AdvanceRelease[]; sends: AdvanceSend[]; needs: AdvanceNeed[]; cleared: AdvanceCleared[]; lapsed?: AdvanceRelease[]
+  halt?: { line: string }
 }
 
 type Raw = Record<string, unknown>
@@ -62,7 +64,10 @@ export const parseAdvance = (exitCode: number, stdout: string): Advance | null =
   })
   const lapsed = r.lapsed === undefined ? undefined : listOf(r.lapsed, named)
   if (!released || !sends || !needs || !cleared || lapsed === null) return null
-  return { released, sends, needs, cleared, ...(lapsed === undefined ? {} : { lapsed }) }
+  // A halt the mod cannot read still holds: only absent or null is none.
+  const said = typeof r.halt === 'object' && r.halt !== null ? (r.halt as Raw).line : undefined
+  const halt = r.halt == null ? undefined : { line: typeof said === 'string' ? said : 'held: the user halted' }
+  return { released, sends, needs, cleared, ...(lapsed === undefined ? {} : { lapsed }), ...(halt ? { halt } : {}) }
 }
 
 // The free-place need (a place free, no pending item can take it, a session ready): sig kind `free`. It wakes as

@@ -7,7 +7,9 @@
 // that folder, never the python rule. A throw anywhere else is a bug in the check: it reaches the caller (crash.ts).
 
 import { parse, resolvePath, type Parsed, type Reading, type Shell } from './shell.ts'
-import { gitDirs, hookSkippingPushes, judge, type KindOf } from './rules.ts'
+import { gitDirs, hookSkippingPushes, judge, refDirs, type KindOf, type OwnerTyped } from './rules.ts'
+import type { SharedHead } from './refs.ts'
+import { typedKeys } from './typed.ts'
 import { driveTool } from './drivesearch.ts'
 import { claudeText, claudeWords } from './claudefiles.ts'
 
@@ -122,6 +124,47 @@ const sessionsProject = async (fs: GuardFs, dir: string, temp: string | undefine
   return value
 }
 
+// j296 D3: refs are shared by every worktree of a repository. The HEAD of the shared tree holding `dir` (refs.ts
+// SharedHead): the first folder up holding `.git`; a linked worktree's `.git` file leads to the tree whose `.git`
+// folder holds it, a submodule's to its own folder under `.git/modules/`. A submodule's own worktree, a bare
+// repository's, or a tree not set up for /sessions (scratch included): undefined, the ref rules off. A lookup that
+// throws reaches the caller (logged, rules off); a HEAD it cannot read, or reftable's placeholder: null, refused.
+const sharedHead = async (fs: GuardFs, dir: string, temp: string | undefined): Promise<SharedHead> => {
+  for (let d: string | undefined = dir; d !== undefined; d = parent(d)) {
+    const git = join(d, '.git')
+    if (!(await fs.exists(git))) continue
+    let common = git
+    let tree = d
+    if ((await fs.stat(git)) !== 'dir') {
+      const first = (await fs.read(git)).split('\n')[0]
+      const written = /^gitdir:\s*(.+?)\s*$/.exec(first)?.[1].split(BACKSLASH).join('/')
+      const gitdir = written === undefined ? null : resolvePath(d, written)
+      if (gitdir === null) return undefined
+      const after = afterLastGit(gitdir)
+      if (segment('modules').test(after)) {
+        if (segment('worktrees').test(after)) return undefined
+        common = gitdir
+      } else if (segment('worktrees').test(after)) {
+        const parts = gitdir.split('/')
+        const at = parts.lastIndexOf('.git')
+        if (at < 1) return undefined
+        common = parts.slice(0, at + 1).join('/')
+        tree = parts.slice(0, at).join('/')
+      } else return undefined
+    }
+    if (!(await sessionsProject(fs, tree, temp))) return undefined
+    try {
+      const head = (await fs.read(join(common, 'HEAD'))).split('\n')[0].trim()
+      const ref = /^ref:\s*(\S+)$/.exec(head)?.[1]
+      if (ref !== undefined) return ref === 'refs/heads/.invalid' ? null : ref
+      return /^[0-9a-f]{40}([0-9a-f]{24})?$/i.test(head) ? head.toLowerCase() : null
+    } catch {
+      return null
+    }
+  }
+  return undefined
+}
+
 // G7 (final N4): the autonomous section's heading (sessions skill `HEADING`), a line of its own outside a ``` or ~~~
 // fence, in CLAUDE.md at the root of the repository holding `dir` (the first folder up holding `.git`, a linked
 // worktree's own too). No repository or no readable file: false, the push goes through.
@@ -157,6 +200,10 @@ export const absolute = (raw: string) => resolvePath(null, raw, undefined, raw.s
 const folder = (raw: string | null | undefined): string | undefined =>
   typeof raw === 'string' && raw !== '' ? (absolute(raw) ?? undefined) : undefined
 
+// j296 D1: the owner's last typed prompt (memory only, register.ts), the keys earlier calls consumed, and where this
+// call's matches land; the caller consumes them only once it allows the call.
+export type Owner = { text: string; consumed: ReadonlySet<string>; used: Set<string> }
+
 // A shell command's refusal, or null to let it run. cwd, home: raw, as the host gives them (null/undefined: unknown).
 // onError hears each disk lookup that failed open; its own failure changes nothing. parseCommand: a test's seam (R7).
 export const judgeCommand = async (
@@ -168,6 +215,7 @@ export const judgeCommand = async (
   onError: (error: unknown) => void | Promise<void>,
   parseCommand: typeof parse = parse,
   readings: Readings = 'both',
+  owner?: Owner,
 ): Promise<string | null> => {
   const named = claudeText(command, folder(home)) // G10 raw half: before the parse, so a parse crash cannot hide it
   if (named) return named
@@ -181,13 +229,19 @@ export const judgeCommand = async (
   // j591 net: Bash is read twice, as before and by bash 5.2's rules (shell.ts parse bash52); each misreads shapes the
   // other reads right, so both are judged, the reading before first (its refusal text wins).
   const where = { cwd: folder(cwd) ?? null, home: folder(home) }
+  const typed: OwnerTyped | undefined = owner && {
+    keys: new Set(typedKeys(owner.text, shell, where).filter(key => !owner.consumed.has(key))),
+    used: owner.used,
+  }
   const projects = new Map<string, boolean | undefined>() // shared: each folder looked up (and a failure logged) once
+  const heads = new Map<string, SharedHead>() // D3: each folder's shared HEAD, read once per call
   // j667: the bash52 reading twice, as j591 left it and with the j667 rules, so neither loses what the other refuses;
   // j668: a fourth, the j667 reading plus the j668 rules (shell.ts), judged last (only adds refusals)
   const passes: Reading[] = shell === 'bash' ? [false, true, 'j667', 'j668'] : [false]
   for (const bash52 of passes) {
     if (readings !== 'both' && (bash52 !== false) !== (readings === 'bash52')) continue
-    const judged = () => judgeParsed(fs, parseCommand(command, shell, where, bash52), command, home, report, projects)
+    const judged = () =>
+      judgeParsed(fs, parseCommand(command, shell, where, bash52), command, home, report, { projects, heads, typed })
     if (!bash52) {
       const deny = await judged()
       if (deny) return deny
@@ -216,13 +270,16 @@ const judgeParsed = async (
   command: string,
   home: string | undefined,
   report: (error: unknown) => Promise<void>,
-  projects: Map<string, boolean | undefined>, // undefined: the lookup failed
+  // projects: undefined = the lookup failed. heads: SharedHead per folder (a failed lookup: undefined, rules off).
+  seen: { projects: Map<string, boolean | undefined>; heads: Map<string, SharedHead>; typed?: OwnerTyped },
 ): Promise<string | null> => {
+  const { projects, heads, typed } = seen
   const worded = claudeWords(parsed) // G10 words half: each command's resolved words, no disk
   if (worded) return worded
   for (const dir of hookSkippingPushes(parsed)) if (await autonomousProject(fs, dir)) return AUTONOMOUS_PUSH
   const dirs = gitDirs(parsed).filter(dir => !projects.has(dir))
-  const temp = dirs.length === 0 || NAMES_GIT_FOLDER.test(command) ? undefined : await scratchTemp(fs, folder(home))
+  const refs = refDirs(parsed).filter(dir => !heads.has(dir))
+  const temp = dirs.length + refs.length === 0 || NAMES_GIT_FOLDER.test(command) ? undefined : await scratchTemp(fs, folder(home))
   for (const dir of dirs) {
     try {
       projects.set(dir, await sessionsProject(fs, dir, temp))
@@ -231,7 +288,16 @@ const judgeParsed = async (
       await report(error)
     }
   }
+  for (const dir of refs) {
+    try {
+      heads.set(dir, await sharedHead(fs, dir, temp))
+    } catch (error) {
+      heads.set(dir, undefined)
+      await report(error)
+    }
+  }
   const sessionsAt = (dir: string) => projects.get(dir)
+  const extra = { sharedHead: (dir: string) => heads.get(dir), owner: typed }
   // The rules ask what paths are (folder or file); each pass answers the paths the last one asked, until a
   // pass asks nothing new. A path that cannot be read stays unknown.
   const kinds = new Map<string, ReturnType<KindOf>>()
@@ -240,11 +306,11 @@ const judgeParsed = async (
     const deny = judge(parsed, sessionsAt, path => {
       if (!kinds.has(path)) asked.push(path)
       return kinds.get(path)
-    })
+    }, extra)
     if (asked.length === 0) return deny
     for (const path of asked) kinds.set(path, await fs.stat(path).catch(() => undefined))
   }
-  return judge(parsed, sessionsAt, path => kinds.get(path))
+  return judge(parsed, sessionsAt, path => kinds.get(path), extra)
 }
 
 // G5 for the search tools (Glob, Grep; Pi's find, grep). Fails open on any error, a crash too: a search the check

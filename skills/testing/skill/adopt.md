@@ -11,6 +11,10 @@ import and managed sections intact. Guide edits require owner approval. The test
    shell, no globs (list files); `{python}`, `{node}`, `{junit}`, `{basetemp}` placeholders. Pytest:
    `--junitxml={junit}` + `"junit": true` (per-test times feed `slowest`); `--basetemp {basetemp}` (own temp
    folder per target: pytest's shared temp cleanup otherwise bills the next run).
+   Every map gets the rule-budget target (rule files and guides fit their budgets), `budget_seconds` from step 8:
+   `{"name": "knowledge-budget", "beside": true, "paths": [".claude/rules/**", "**/.claude/rules/**", "CLAUDE.md", "**/CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "**/AGENTS.md", "**/AGENTS.override.md"], "command": ["{python}", "{knowledge}", "budget"]}`.
+   `{knowledge}` = knowledge.py beside this skill; none there -> CANNOT RUN (step 11). `beside: true`: `covers: "all"`
+   leaves it out, the full tier runs it anyway.
 3. `keys` (optional) = files that change the target's id without selecting it: a part split off a big suite lists
    the shared code there, so a full run never reuses its old pass. `paths` = the target's own files. `inputs` = files outside it that its tests read or import: grep the tests for
    parent paths, `require(`, imports, fixtures. A doc a test reads goes in that target's `paths`/`inputs`, never
@@ -32,7 +36,7 @@ import and managed sections intact. Guide edits require owner approval. The test
    `fileLines` (optional): `{"soft": N, "hard": N, "exempt": [globs]}` replaces `testing.py sizes`' line limits
    (defaults: `SOFT_LINES`, `HARD_LINES` in testing_sizes.py); `exempt` adds to its tests, generated, vendored globs.
 6. Full tier: the gate script's real command -> `full.command`, `covers` = `"all"` or the target names it runs (read
-   the script, not its name). No such script -> omit `command`: the full tier runs every target. The gate's own checks:
+   the script, not its name; never `knowledge-budget`: a beside target, the map loader refuses it in a list). No such script -> omit `command`: the full tier runs every target. The gate's own checks:
    tests' temp = a folder of the run's (TEMP/TMP or TMPDIR, set after the compile, gone with the run), and a passing
    run fails on anything left in it (a Rust project 2026-10-30: ~281,000 folders had piled up unseen; 8 runs since, no
    false alarm). A self-check script: a case that throws fails it (PowerShell try/finally with no catch skips the

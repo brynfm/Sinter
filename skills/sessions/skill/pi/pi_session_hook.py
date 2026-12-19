@@ -2,7 +2,7 @@
 only, never imports sessions.py; its shared rules live in outside_hook_core.py, outside_hook_paths.py,
 outside_hook_cost.py, outside_hook_plan.py and outside_hook_process.py, found beside this file (Pi's install: <Pi
 agent dir>/extensions/sinter-session/) or one folder above (the repo and the Claude install keep them above pi/); its
-database read in pi_session_snapshot.py, always beside this file.
+database read in pi_session_snapshot.py and start's rule-budget line in pi_budget_start.py, always beside this file.
 `python -I` puts none of them on sys.path: this file does, after the standard library.
 
 CLI: `pi_session_hook.py <event> <session id> <cwd> <session file> [-- <value>]`.
@@ -52,6 +52,7 @@ import outside_hook_paths as path_rules  # noqa: E402
 import outside_hook_cost as cost  # noqa: E402
 import outside_hook_plan as plans  # noqa: E402
 import outside_hook_process as process  # noqa: E402
+import pi_budget_start as budget_start  # noqa: E402
 import pi_session_snapshot as snapshots  # noqa: E402
 
 EVENTS = ('start', 'turn', 'heartbeat', 'idle', 'end', 'compact')
@@ -95,6 +96,9 @@ SEAT_TO_SHOWN = re.compile(r'[A-Za-z0-9 ._:-]{1,64}')  # a holder label the lost
 # M2: `end`'s mark is once only, `compact`'s brief has no notify key (nothing retries it), `start` lists the process and drops ended ones (D4): both outwait a sessions.py writer
 # longer (1 s hook budget)
 END_LOCK_WAIT_S = 0.5
+PRIVACY_CONFIG = Path('.claude') / 'privacy.json'  # outside_hook_privacy.CONFIG
+PRIVACY_UNCHECKED = ('Sinter: this project has a privacy config (.claude/privacy.json) Sinter could not check: treat '
+                     'every file here as private. This chat has no read check on them yet.')
 MONTH_SHAPE = re.compile('[0-9]{4}-[0-9]{2}')  # core.COST_MONTH_FORMAT's text: compared as text
 RUN_KEY = 'spend:{month}:{provider}:wind-down:run'  # notify key: this agent run was told the wind-down line
 WIND_DOWN_LEVELS = ('wind-down', 'spent')  # usd_level's levels given the wind-down line (sessions_pi_spend.GATE_LEVELS)
@@ -318,11 +322,14 @@ def reply(event: str, session_id: str, cwd: str, session_file: str, value: str |
                               'pending': False, 'lines': []}
     header = header_of(session_file)
     project = project_of(header.get('cwd') if header is not None else cwd, _home())  # no file yet: ctx.cwd (T7-d)
+    budget = budget_start.begin(event, project, Path(cwd), env, state, read_state, END_LOCK_WAIT_S)  # j550 C3
+    emit = budget.emitting(emit)
     if project is not None:
         try:
             with core.locked(core.lock_file(state), END_LOCK_WAIT_S if event in ('start', 'end', 'compact') else None):
-                return _locked(event, answer, state, folder, project, session_file, value, now, prefix_files, emit,
-                               env)
+                answer = _locked(event, answer, state, folder, project, session_file, value, now, prefix_files, emit,
+                                 env)
+            return budget.marked(answer)  # after the state lock: a second locked write of its own
         except core.LockBusy:
             pass
     read = read_state(state)
@@ -333,7 +340,7 @@ def reply(event: str, session_id: str, cwd: str, session_file: str, value: str |
     answer['pending'] = snapshots.pending(found.keys) if found is not None else project is not None and event != 'end'
     if emit is not None:
         emit(answer)
-    return answer
+    return budget.marked(answer)
 
 
 def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, session_file: str,
@@ -371,7 +378,7 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
         if name is not None and isinstance(tree, str) and tree and prefix is not None:
             answer['lines'] = [COMPACT_BRIEF.format(name=name, tree=tree, prefix=prefix,
                                                     branch=core.PI_BRANCH.format(role=name[len(core.PI_HARNESS):]))]
-        answer['lines'] += _unread(found, prefix)
+        answer['lines'] += _unread(found, prefix) + _privacy_line(project)  # a compacted chat forgets the start's
         spend = _spend(folder, data, now)
         if spend is not None and spend.level in WIND_DOWN_LEVELS:  # bound or not: a compacted job must still stop
             answer['lines'].append(spend.line)
@@ -385,7 +392,8 @@ def _locked(event: str, answer: dict, state: Path, folder: Path, project: Path, 
             notices = [(key, line) for key, line in _start_notices(found, answer['bound'], env.get(core.PI_VERSION_ENV))
                        if key not in notified]
             notified += [key for key, _ in notices]
-            answer['lines'] = [line for _, line in notices] + _start_scan(folder, row, project, prefix) + answer['lines']
+            answer['lines'] = (_privacy_line(project) + [line for _, line in notices]
+                               + _start_scan(folder, row, project, prefix) + answer['lines'])
             answer['lines'] += _unread(found, prefix)
         answer['lines'] = _seat_moved(data) + answer['lines']
         plan_key = None
@@ -600,6 +608,18 @@ class Spend(NamedTuple):
     cap: float
     month: str  # core.COST_MONTH_FORMAT
     line: str  # the level's line, built under _spend's try; '' at ok
+
+
+def _privacy_line(project: Path) -> list[str]:
+    """j750: every start and compaction (no notify key), bound or not: the chat's reads are not checked against the
+    project's private marks (outside_hook_privacy.advisory_line). Loaded here only: the other events never need it.
+    Any failure with a config present -> the strict line, never silence that reads as nothing marked."""
+    try:
+        import outside_hook_privacy as privacy
+        line = privacy.advisory_line(project)
+    except Exception:  # noqa: BLE001 - advisory: never stops the start
+        return [PRIVACY_UNCHECKED] if os.path.lexists(project / PRIVACY_CONFIG) else []  # a dangling link counts
+    return [line] if line is not None else []
 
 
 def _start_notices(found: snapshots.Snapshot | None, bound: bool, version: str | None) -> list[tuple[str, str]]:

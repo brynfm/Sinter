@@ -17,7 +17,8 @@ GUARD_LIST = 'Edit({claude_rule}/sinter/guard-paths.json)'  # the guard paths li
 # beside it until a live check proves `//**/` (review M1). Windows only: plan R18.
 MARKER_DENIES = ['Edit(//**/.claude/privacy.json)', 'Edit(//**/.sinter-project)', 'Edit(**/.claude/privacy.json)',
                  'Edit(**/.sinter-project)']
-WINDOWS = ['Read({high_water_rule}/**)', GUARD_LIST, *MARKER_DENIES]
+PROPOSALS = 'Edit({claude_rule}/sinter/pi-proposals/**)'  # j299 T7b: Pi proposals, written by code only
+WINDOWS = ['Read({high_water_rule}/**)', GUARD_LIST, *MARKER_DENIES, PROPOSALS]
 SANDBOX_ON = ['linux', 'linux-sandbox', 'macos']
 
 
@@ -43,6 +44,7 @@ def test_kit_defaults(system):
     assert (f'Read({root}/sinter/high-water/**)' in result) == (system == 'windows')
     assert 'Read(~/.claude/sinter/pi-handoffs/**)' in result
     assert ('Edit(~/.claude/sinter/guard-paths.json)' in result) == (system == 'windows')
+    assert ('Edit(~/.claude/sinter/pi-proposals/**)' in result) == (system == 'windows')
     for line in MARKER_DENIES:
         assert (line in result) == (system == 'windows')
     assert not any('{' in line for line in result)
@@ -163,4 +165,5 @@ def test_sandbox_machines_carry_no_guard_list_deny(system):
     # R18: a sandbox-on machine merges Edit denies into the sandbox's write deny, which would stop a sandboxed
     # `privacy mark` refreshing the list; G12's file-tool check covers these machines instead.
     kind = json.loads((ROOT / 'machines' / f'{system}.json').read_text(encoding='utf-8'))
-    assert not any('guard-paths.json' in line for line in kind['settings']['permissions']['deny'])
+    assert not any('guard-paths.json' in line or 'pi-proposals' in line
+                   for line in kind['settings']['permissions']['deny'])

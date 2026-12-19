@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import sessions_files  # beside this script: by module, so a test sees the board's write (G10 guard)
+from sessions_ask_items import Ask
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import _parse_stamp, Refusal, RELAY_BOARD_LINES, RELAY_LOG_HOURS, _stamp
 
@@ -28,7 +29,7 @@ class RelayedAnswer:
     typed: bool
 
 
-def record_relayed(conn: store.Connection, conversation_id: str, observed: sessions_files.Ask, text: str, at: str,
+def record_relayed(conn: store.Connection, conversation_id: str, observed: Ask, text: str, at: str,
                    by: str) -> tuple[str, bool] | None:
     """The user's words for a session's ask, relayed by coordinator `by`, in the caller's write, with its log row.
     None, nothing written, when the ask has gone (closed after the caller read it): no orphan answer. Else the ask's

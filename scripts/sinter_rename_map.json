@@ -184,6 +184,7 @@
   ["CIDE_X", "test", "a test fixture name: proves other product variables are not passed on"]
  ],
  "state_sites": [
+  ["skills/sessions/skill/sessions_machine.py", "base / 'sinter' / 'places'", "Machine places records are one folder per user, outside every config folder, and new: it has no legacy location."],
   ["skills/testing/skill/testing_turn.py", "base / 'sinter' / 'test-queue'", "The test-turn lock is one per user, outside every config folder, and new: it has no legacy location."],
   ["sinterlib/placeholders.py", "base / 'sinter' / 'high-water'", "The OS-backed high-water reader uses only this directory. It has no legacy location."],
   ["sinterlib/placeholders.py", "claude / 'sinter' / 'pi-handoffs'", "The deny rule must match the installer handoff location. Older layouts must be migrated before installation."],

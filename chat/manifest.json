@@ -2,9 +2,9 @@
   "about": "docs/2026-11-06-chat-pack-spec.md, docs/2026-11-07-account-pack-spec.md: what sinter.py chat-pack puts in each skill. frontmatter = the packed SKILL.md name and description; variant (body only) or surfaces + the frontmatter generator = its body. pins = sha256 of each source a variant, chat copy or replace edit rewrites: a change refuses the pack until re-read and re-pinned. origins = where a third-party skill came from: its LICENSE.txt and NOTICE.txt. dropped = each skill folder not packed, with why (for = the packed skill that does its job). instructions.pins = sha256 of each rule chat/INSTRUCTIONS.md copies by hand: a rule edit refuses the pack until the copy is re-read.",
   "instructions": {
     "pins": {
-      "rules/testing.md": "674454b5a9a45082564838d038d5de661239208278b491e333183a135f826f21",
+      "rules/testing.md": "fe4ce5116fdd05860599f9e0437c047143b488067b4c1019a3fb19e4244c463c",
       "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
-      "rules/working-with-the-user.md": "8d6408889525b56cff7da683c373da953725297f5cecde8257c68788e7925480",
+      "rules/working-with-the-user.md": "0c85d5eebd4faa3e537c7be300a626ae473bf37d68a07aaa4dab759d34d147df",
       "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77"
     }
   },
@@ -157,12 +157,12 @@
       "pins": {
         "skills/stacks/skill/SKILL.md": "1f395640c76d7f97e676f3b9ee4cec9cf7ca386c7d75f7eaa6db2c99b148350b",
         "skills/stacks/skill/choose.md": "c8edf7cbf6d2c4eca9848beaedcbdb7df7d95b468f17d2d61369063521ed765f",
-        "skills/stacks/skill/pieces/ci-pipelines.md": "a1e6a99d83b91b91212c5497f39535f975cf998267f3bd071602002fb8ea09b4",
+        "skills/stacks/skill/pieces/ci-pipelines.md": "c12b10d4955f8e03f95763ba696a8d621a8a9c5052455b3507db7121560a821e",
         "skills/stacks/skill/pieces/python.md": "d08e251980334bf342339178d61d38716a7bc680a95a907089e6d79c623a29e1",
-        "skills/stacks/skill/stacks/public-web-site.md": "564880797a5132f1e26d0b457cf4ac523f1f4f96d52ecbf102290da2b0362991",
+        "skills/stacks/skill/stacks/public-web-site.md": "28c29829b90b09573f743e37ba4951cdaf989b923d26ac4143e40e8d010d9ce5",
         "skills/stacks/skill/pieces/typescript-web.md": "47eaaaa85b590803931f606dddce35cc1da9b0ab7c6b3c509ec31fe6ca5b8a36",
-        "skills/stacks/skill/stacks/local-desktop-app.md": "5cf74e068c24adf6c0b4f590e29c84bbf79a88ea0390c3961555f0421dfe5978",
-        "skills/stacks/skill/stacks/unreal-multiplayer-game.md": "d3eb02863925f7e2245672351c8ec04f9b5c47acbe662772f2e5819535b612c3",
+        "skills/stacks/skill/stacks/local-desktop-app.md": "8e19bff2d56da8d4045f3dfc2e7f00c3140b5c7211212079296fd52631b779b2",
+        "skills/stacks/skill/stacks/unreal-multiplayer-game.md": "f56eeecd3e657a674a989b9efd980bd53a6602469de203c924126afb6a14c69b",
         "skills/stacks/skill/pieces/encrypted-archive-backup.md": "c8534d0cd56b28138087870fccce59661527aec79434f0d912fe4f2f322b171d",
         "skills/stacks/skill/pieces/gate-scripts.md": "e9338fb1e53ca3448d85e9da9d21c70e9b7f1fc5923cf7ae576ffa8016891d1d",
         "skills/stacks/skill/pieces/test-selection.md": "8664b425a2b9cfbd0586359826790ad0d7425b932a2ad3db44807373185e3ac9",
@@ -667,9 +667,9 @@
       "variant": "chat/skills/knowledge/SKILL.md",
       "variant_of": "skills/knowledge/skill/SKILL.md",
       "pins": {
-        "skills/knowledge/skill/SKILL.md": "32477570e325e3e8c4590d4eb2a8445de0e43427921d059f24a4c99ee2e57129",
-        "skills/knowledge/skill/capture.md": "7460b1efc135201fcbfefb2489acf4b3908122f71384934bcbe0691b38b10291",
-        "skills/knowledge/skill/check.md": "077ddbd6541ade3ba2aa53a3dc964da6d75bf7ea3a33766af7d405998ca7fe16",
+        "skills/knowledge/skill/SKILL.md": "0ab28a3bd2cfd402470557a1f522ac52a0ad4610336150ab8af94dbf48d450f3",
+        "skills/knowledge/skill/capture.md": "9814b35e4514cca0b36e2595143d4fd3e93e351b32e80905843894c48f13ce2a",
+        "skills/knowledge/skill/check.md": "06f550c05dccdc48de693ee67415542330c403b76c4e6292d6d23454db134612",
         "skills/knowledge/skill/research.md": "707af02e73fcbe05a715e11d4bd34e1c6e27bd09c27258d0c03684e161b56651",
         "skills/knowledge/skill/setup.md": "6b77609b01e743ee2cd01af4d0af946d029de1bd4e2b8ab7753244f09d4ffda4",
         "skills/knowledge/skill/templates/knowledge-rule.md": "e91b1e9deae65faffc45122ed7dbf72d88c82a8a28c8212b3f1c817925fa5871"
@@ -730,8 +730,8 @@
       "variant": "chat/skills/testing/SKILL.md",
       "variant_of": "skills/testing/skill/SKILL.md",
       "pins": {
-        "skills/testing/skill/SKILL.md": "fe3e85f3e90a1dab81b6311b704651752b06ac46b6596daecea7dbacd78186f5",
-        "skills/testing/skill/adopt.md": "53d3735ad2942d3c65ca4121f9a41eaa950b3b7a336eb560a078ec9138b2ef00"
+        "skills/testing/skill/SKILL.md": "7145de335eaf1f6537ccd90cc39f11cc49aa6a46a8102a5dcd40e7f83292dd1c",
+        "skills/testing/skill/adopt.md": "d6d258652adae1f8872909f1adcadaf633362072debea4308b4dcd2c5259d8ba"
       },
       "files": [
         {
@@ -795,6 +795,16 @@
           "action": "copy"
         },
         {
+          "path": "testing_day.py",
+          "source": "skills/testing/skill/testing_day.py",
+          "action": "copy"
+        },
+        {
+          "path": "testing_hold.py",
+          "source": "skills/testing/skill/testing_hold.py",
+          "action": "copy"
+        },
+        {
           "path": "testing_turn.py",
           "source": "skills/testing/skill/testing_turn.py",
           "action": "copy"
@@ -827,6 +837,11 @@
         {
           "path": "testing_argv.py",
           "source": "skills/testing/skill/testing_argv.py",
+          "action": "copy"
+        },
+        {
+          "path": "testing_config.py",
+          "source": "skills/testing/skill/testing_config.py",
           "action": "copy"
         },
         {
@@ -868,7 +883,9 @@
         }
       ],
       "project_files": {
-        ".claude/tests.json": "the test map adopt writes in the reader's repo"
+        ".claude/tests.json": "the test map adopt writes in the reader's repo",
+        ".claude/CLAUDE.md": "a memory file in the reader's repo the rule-budget target watches",
+        "CLAUDE.local.md": "a memory file in the reader's repo the rule-budget target watches"
       }
     },
     "new-project": {
@@ -1121,9 +1138,9 @@
       "variant_of": "rules/working-with-the-user.md",
       "pins": {
         "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
-        "rules/working-with-the-user.md": "8d6408889525b56cff7da683c373da953725297f5cecde8257c68788e7925480",
+        "rules/working-with-the-user.md": "0c85d5eebd4faa3e537c7be300a626ae473bf37d68a07aaa4dab759d34d147df",
         "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77",
-        "rules/testing.md": "674454b5a9a45082564838d038d5de661239208278b491e333183a135f826f21",
+        "rules/testing.md": "fe4ce5116fdd05860599f9e0437c047143b488067b4c1019a3fb19e4244c463c",
         "rules/budget.md": "65cb93b13a9d9e2cf3675f5bcbfb66f57bb3d7452a95ab905ce8761d07fc9439",
         "rules/attribution.md": "f0aa7dd1647743e34546a41e227b27806f3d5ca438bd255dd5ed82ea05a5345d"
       }
@@ -2438,6 +2455,26 @@
       "file": "skills/testing/testing.py",
       "term": "sessions.py",
       "why": "the busy-machine probe runs only when that file exists, absent here; the script is copied unchanged"
+    },
+    {
+      "file": "skills/testing/testing_config.py",
+      "term": "sessions.py",
+      "why": "names the `batch_shared` key's other reader, absent here; the script is copied unchanged"
+    },
+    {
+      "file": "skills/knowledge/knowledge_budget_fix.py",
+      "term": "sessions.py",
+      "why": "budget's fix line for a Sinter-written rule file, printed only where Sinter installed one; the script is copied unchanged"
+    },
+    {
+      "file": "skills/knowledge/knowledge_budget_fix.py",
+      "term": "/sessions",
+      "why": "the sessions agreement's path and marker line, matched to split a Sinter-written rule file; the script is copied unchanged"
+    },
+    {
+      "file": "skills/knowledge/knowledge_budget_place.py",
+      "term": "/sessions",
+      "why": "the sessions agreement's rule file path, one of the markers of a Sinter project; the script is copied unchanged"
     },
     {
       "file": "skills/knowledge/capture.md",

@@ -13,8 +13,8 @@ from pathlib import Path
 import sessions_coordination  # CHAIN read at call time (spec D7): never imported by name
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 from sessions_base import ACTIVE_MINUTES, _cut, NOT_SET_UP, _parse_moment, process_state, Refusal, State, _stamp
-from sessions_files import (Ask, asks_on_user, DIALOG_MARK, group_asks, load_session_files, SessionFile, _reading,
-                            _writing)
+from sessions_files import load_session_files, SessionFile, _reading, _writing
+from sessions_ask_items import Ask, asks_on_user, DIALOG_MARK, group_asks
 from sessions_coordination import (Coordinator, _holds_role, holder_record, holder_running, _pause_text,
                                    project_coordinator)
 from sessions_background import is_working

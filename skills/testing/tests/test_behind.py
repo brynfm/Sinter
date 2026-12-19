@@ -65,6 +65,9 @@ class Fake:
             return {'exit': 0 if good else 1}
         results = [{'name': 'a', 'outcome': 'PASS' if good else 'FAIL', 'log': None if good else str(self.log)}]
         results += self.extra
+        for flag in ('--target', '--only'):  # one target per call, as testing.py runs it
+            if flag in words:
+                results = [r for r in results if r['name'] == words[words.index(flag) + 1]]
         words_of = [r['outcome'] for r in results]
         code = 1 if 'FAIL' in words_of else 3 if 'CANNOT RUN' in words_of else 0
         return {'exit': code, 'results': results, 'selected': ['a', *(r['name'] for r in self.extra), *self.selected],
@@ -274,6 +277,7 @@ def test_a_behind_pass_env_never_reaches_the_tests():
 def test_behinds_runs_keep_their_own_record_folder(tmp_path):
     env = testing_behind.child_env({'PATH': 'p'}, tmp_path / 'records')
     assert env['SINTER_TESTS_DIR'] == str(tmp_path / 'records' / 'behind-runs')  # unit locks never meet a builder's
+    assert env['SINTER_TESTS_REUSE_FROM'] == str(tmp_path / 'records')  # its runs reuse the main folder's passes
 
 
 def test_a_failure_whose_test_text_is_not_found_is_never_called_flaky(repo, tmp_path):
@@ -285,6 +289,37 @@ def test_a_failure_whose_test_text_is_not_found_is_never_called_flaky(repo, tmp_
     assert run(repo, tmp_path, Fake(tmp_path / 'a.log', test=inherited), said) == 1, said
     [failure] = testing_behind.open_failures(tmp_path / 'records')
     assert failure['test'] == inherited
+
+
+def test_a_range_runs_one_target_per_call_and_waits_for_a_queued_run_between_them(repo, tmp_path, monkeypatch):
+    """A push's run queued for the slots gets them between two targets, not after the whole range."""
+    base = commit(repo, 'ok', 'base')
+    commit(repo, 'ok 2', 'second')
+    said, fake = [], Fake(tmp_path / 'a.log', extra=[{'name': 'b', 'outcome': 'PASS'}])
+    waiting = iter([False, True, False, False, False, False, False, False])  # a queued run appears before the 2nd call
+    monkeypatch.setattr(testing_behind, '_tickets_waiting', lambda where: next(waiting, False))
+    naps = []
+    start_at(tmp_path, base)
+    code = testing_behind.behind(repo, tmp_path / 'records', 'main', os.environ, fake, said.append, naps.append)
+    targets = [words[words.index('--only') + 1] for words in fake.calls if '--only' in words]
+    assert targets[:2] == ['a', 'b'] and naps, (fake.calls, naps)  # one call each; it waited between them
+    assert code == 0, said
+
+
+def test_a_target_the_plan_already_reuses_gets_no_call_of_its_own(repo, tmp_path):
+    base = commit(repo, 'ok', 'base')
+    commit(repo, 'ok 2', 'second')
+    fake = Fake(tmp_path / 'a.log', extra=[{'name': 'b', 'outcome': 'PASS'}])
+    plan = fake.__call__
+
+    def with_reused(tree, words):
+        found = plan(tree, words)
+        return {**found, 'reused': [{'name': 'b'}]} if '--plan' in words else found
+    start_at(tmp_path, base)
+    said = []
+    assert testing_behind.behind(repo, tmp_path / 'records', 'main', os.environ, with_reused, said.append,
+                                 lambda s: None) == 0, said
+    assert [words[words.index('--only') + 1] for words in fake.calls if '--only' in words] == ['a']
 
 
 def test_a_selected_unit_with_no_result_keeps_from(repo, tmp_path):

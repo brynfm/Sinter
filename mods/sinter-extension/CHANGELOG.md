@@ -10,9 +10,10 @@ Versions 1.2.0 to 1.10.0 were written up afterwards from the commit history, so 
 ### Added
 
 - Sinter Workspace shows a Roles section: who holds each role, with one "Continue in" entry per chat. "Copy command" copies the lines to paste in a terminal; "Copy prompt", shown when the role has a handoff note, copies the prompt to paste in the chat. A chat whose app cannot hold a role yet says so and has no command to copy. Nothing is run or sent.
-- The extension checks for a Sinter update in the background when it starts and every 6 hours. When one is waiting,
-  the session board shows it with an Update Sinter button; VS Code asks you to confirm, then runs the update in a
-  terminal where you see what it does.
+- The extension checks for a Sinter update in the background when it starts and once a day. When one is waiting, a
+  "Sinter update" item appears in the status bar, a notice offers it at most once a week, and the session board shows
+  an Update Sinter button. Each one asks VS Code to confirm first, then runs the update in a terminal where you see
+  what it does. When the update ends, VS Code offers to reload the window, or says it did not finish.
 
 ### Removed
 

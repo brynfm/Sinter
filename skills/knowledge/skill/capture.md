@@ -29,6 +29,12 @@ Steps:
    test or hook that would have caught it, add one when cheap, then end the entry with
    `Guard: <test or hook: path, name>`, or `Guard: none: <why no test or hook can>`. A lesson only a reader's memory
    keeps happens again.
+   Saving into `.claude/rules/**`: file present at HEAD -> edit, then `knowledge.py fits <files>`; exit 1 -> undo your
+   own hunks with Edit (never `git checkout`: the file may hold other sessions' hunks), then report: `refused: make
+   room in the same file (history -> docs/evidence/, fold duplicates) or report the finding to the user`. File absent
+   at HEAD (new) -> `fits --text-file <file> <proposed>` first, write only on exit 0. A change over several files
+   (split, move, fold): one `fits` call naming all. Exit 2 = not priced: follow its line (e.g. `--text-file`), never
+   read it as fits.
 5. `knowledge.py index`, then `knowledge.py check`; fix every error you caused. INDEX.md conflict between branches ->
    rerun `knowledge.py index`.
 6. Report what went where. Commit as the project's rules say.

@@ -7,17 +7,15 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import subprocess
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from testing_launch import NO_WINDOW
-from testing_once import JOB_KIND
+from testing_once import COVERED_SUBJECT_JOB as SUBJECT_JOB, JOB_KIND
 
 GIT_SECONDS = 60
 HEAD_COMMITS = 80  # a job's branch is never longer than this many commits in practice
-SUBJECT_JOB = re.compile(r'^(j\d+)(?::|\s)|\((j\d+)\)\s*$')
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess:

@@ -197,6 +197,12 @@ def readable_root(caller_root: Path) -> Path | None:
     return project if (project / DATABASE).is_file() else None
 
 
+def task_root(caller_root: Path) -> Path:
+    """msg_root for a read on every listing (open tasks, their release): git only in a worktree (`.git` a file), where
+    the main tree's store holds the tasks; a main tree or a folder with no `.git` answers itself, as msg_root does."""
+    return msg_root(caller_root) if (caller_root / '.git').is_file() else caller_root
+
+
 def require_hash(field: str, value: str | None, *, optional: bool = False) -> None:
     """ValueError unless `value` is a sha256 hex digest (64 lowercase hex; None too when `optional`). Every writer of
     thread_hash or code_hash calls it first (review T2-I1). The message names the field, never the value."""

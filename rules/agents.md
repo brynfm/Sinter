@@ -34,7 +34,7 @@ Effort by task; pass it on every agent, never inherit:
 - `xhigh` only: final review of risky work; the riskiest work (history rewrites, data migrations,
   security, deployments).
 - Hard -> `opus` at `high` (`standard` tier: `high`): builds of every kind (hard, cross-cutting, debugging included) top
-  out here; also bug fixes and edge-case builds, feature, spec or plan and risky task reviews. Sessions stay at `high`.
+  out here; also bug fixes and edge-case builds, feature, spec or plan and risky task reviews.
 - `medium`: mechanical edits (renames, doc or data edits), bounded and fully specified builds (the brief names files,
   signatures, tests; model as the Build row), re-reviews. Mechanical edits only: `haiku` when it ends under its price
   break (pricing page: prompts up to 100k), else `sonnet`.
@@ -52,10 +52,10 @@ Review rounds:
   review only for a risky task (history, data, deployments, security, concurrency and timing), right after it.
   Overrides subagent-driven-development's review after every task. A review reads the record lines (`testing.py status
   --json`), never re-runs.
-- Small low-risk change (owner 2026-12-16): hand over first, review behind: task-end tests green and, when it has a visible use, one real run ->
-  land, tell the user it works and its review still runs; launch the feature review at once. The job stays open until its
-  findings close; a Critical one is fixed or the change reverted before other work. Never for history, data, deployments,
-  security, guard and hooks, concurrency and timing, nor a large change: review first. Unsure -> review first.
+- Land first, review behind (owner 2026-12-18): tests the testing rule asks before landing and, with a visible use, one
+  real run -> land, tell the user it works and its review runs; launch it at once (a risky task's own, else the
+  feature's). The job stays open until its findings close; a Critical one: fixed or reverted before other work.
+  Review first only for history rewrites, data migrations, keys and secrets, deployments.
 - `/code-review` labels: Important -> Important (Critical when it loses data or opens a security hole);
   Pre-existing -> a ledger Minor, or a job when outside the change; Nit -> Minor. Cleanups: `/simplify`, never a round.
 - Critical/Important from a feature or task review: fixed before the next feature starts (a risky task's: before the
