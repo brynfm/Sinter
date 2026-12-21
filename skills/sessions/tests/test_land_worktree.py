@@ -80,6 +80,21 @@ def test_a_branch_lands_in_a_project_with_a_deep_path(tmp_path, monkeypatch):
     assert git_ok(repo.main, 'log', '--format=%s', '-2').splitlines() == ['job work', 'main moved']
 
 
+
+def test_a_second_landing_replays_only_its_own_commits_after_main_moved_on(repo):
+    """j799: the first landing went in as is (on main); other work landed after; the branch, moved up to main, adds
+    one commit. The second landing replays that one only, never the others' work again (it conflicted)."""
+    first = branch_commit(repo, 'j7')
+    land(repo, 'j7', first)
+    assert git_ok(repo.main, 'merge-base', '--is-ancestor', first, 'HEAD') == ''
+    main_commit(repo, text='one', message='other work one')
+    main_commit(repo, text='two', message='other work two')
+    git_ok(repo.main / '.claude' / 'worktrees' / 'j7', 'merge', '-q', '--ff-only', 'main')
+    second = branch_commit(repo, 'j7', path='tools/gamma.py', text='more', message='job more')
+    assert land(repo, 'j7', second)[-1].startswith(f'j7: landed {second} on ')
+    assert git_ok(repo.main, 'log', '--format=%s', '-4').splitlines() == ['job more', 'other work two',
+                                                                         'other work one', 'job work']
+
 @pytest.mark.parametrize('branch', ['main', 'refs/heads/j7', 'j7/../x', 'jx', 'J7', 'j7-Fix', 'j7~1', 'j7@{1}',
                                     'worktree-agent-', 'worktree-agent-x/y', 'j7-' + 'a' * 33, 'feature'])
 def test_other_names_are_refused(repo, branch):

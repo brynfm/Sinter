@@ -17,17 +17,17 @@ Keep fewer running at once: one session per outcome. Prioritise delivery and unb
 - **Never broadcast** except §7 Carry on.
 - **Pi workers:** capacity only, never assigned work. Provider near month cap: tell user.
 - Delegate Pi commit verification and approved landing to Claude (`pi-sessions.md`).
-- Push main, soaked good: `sessions.py push-main`, never raw `git push`; others: `push-rights --grant`.
+- Push main, soaked good: `sessions.py push-main`, never raw `git push`, `&&` its after-push plan in one call; apply separately after reading; others: `push-rights --grant`.
 
 ## 2. Staying cheap
 
 - Name: project first, then `coordinator`; else ask user to /rename.
-- Each turn: `board --brief` (no count line = none), decide, reply briefly. Calls needing no other's answer: one message, together.
+- Each turn: `board --brief` (no count line = none), decide, reply briefly. Independent calls: one message.
 - Never read code. Board gaps: plan progress file or `git log --oneline`.
 - Notebook `.claude/session-roles/_coordinator.md`: standing (lasting direction: `knowledge.py decide
   --by owner`, then its note path; no library -> the choice; open questions, ownership) edited in place; dated
   (pacing, order: `sessions.py decided`, no note; checkpoints) newest first; day: `plan`.
-  Under 1,500 words. Never rules: send a rule the user gives you to the /sessions
+  Under 1,500 words. Never rules: send a user's rule to the /sessions
   skill's maintainer (else the user).
 - After `/clear` or a compaction, read the notebook and board first. After `/clear`:
   `register --coordinator`. Heartbeat: the mod's (§7); only without the mod: CronList still
@@ -43,8 +43,8 @@ Keep fewer running at once: one session per outcome. Prioritise delivery and unb
 Propose at most 3 open outcomes: one owning session, what the user can do afterwards, its proof (before/after or one
 real run). First approved work in progress, then new design. Half its time gone, nothing to show: cut scope or say so. The numbers: places at once (`--pace on`) and daily total. On approval:
 `sessions.py day open --total N` or `--unlimited` (`--at-once N` for another), then per item,
-`plan add SESSION --count N --tasks "<its jobs, by j<id>>"` (`--count`: each plan task or
-queued item counts one), then `advance`: send its `Send` lines,
+`plan add SESSION --count N --tasks "<its jobs, by j<id>>"` (`--count`: one per plan task or
+queued item), then `advance`: send its `Send` lines,
 no `notify_when_idle`.
 
 ## 4. During the day

@@ -504,7 +504,8 @@ def test_the_key_survives_a_commit_that_changes_the_units(project, tmp_path, mon
         [kept] = Queue(where).listing()
     finally:
         first.release()
-    assert again.code == 75 and 'testing.py turn --wait' in again.out, again.out
+    assert again.code == 75 and 'testing.py run with --queue' in again.out, again.out
+    assert 'foreground: testing.py turn --wait' in again.out, again.out
     key = key_of(project.repo.path)
     assert (made.key, kept.key, kept.created_ns, kept.path.name) == (key, key, made.created_ns, made.path.name)
     assert [path.name for path in (where / WAITING).iterdir()] == [made.path.name]
@@ -639,7 +640,7 @@ def test_a_waiter_behind_others_names_no_past_holder(tmp_path):
         run.release()
 
 
-def test_paused_text_names_turn_wait_and_the_place(tmp_path):
+def test_paused_text_names_run_queue_and_the_place(tmp_path):
     where, said = tmp_path / 'queue', []
     first = holding(where)
     try:
@@ -648,9 +649,83 @@ def test_paused_text_names_turn_wait_and_the_place(tmp_path):
         first.release()
     note = testing_turn.paused_note(found)
     assert note.startswith('PAUSED: another test run holds the machine (another project'), note
-    assert note.endswith(f'): reserved (place 1 of 1, lapses after {RESERVE_S} s); to wait for it: testing.py turn '
-                         f'--wait in the foreground ({CALL_LIMIT_SECONDS} s tool timeout)'), note
+    assert note.endswith(f'): reserved (place 1 of 1, lapses after {RESERVE_S} s); to wait for it: the same testing.py '
+                         f'run with --queue, in the background (waits up to {testing_turn.QUEUE_MINUTES} min); '
+                         'foreground: testing.py turn --wait'), note
     assert any('not waited' in line for line in said), said
+
+
+def queue_clock(monkeypatch, first=None, release_at=None):
+    """`run`'s Turn.take on a fake clock (POLL 60 s): `first` lets go once `release_at` s have passed. The naps."""
+    now, naps, take = [0.0], [], testing_turn.Turn.take
+
+    def sleep(seconds):
+        naps.append(seconds)
+        now[0] += seconds
+        if release_at is not None and now[0] >= release_at and first.descriptors:
+            first.release()
+
+    monkeypatch.setattr(testing_turn, 'POLL_SECONDS', 60)
+    seams = {'clock': lambda: now[0], 'sleep': sleep}
+    monkeypatch.setattr(testing_turn.Turn, 'take', lambda self, *args, **kwargs: take(self, *args, **kwargs, **seams))
+    return naps
+
+
+def test_run_queue_waits_past_the_run_limit_and_records_the_wait(project, tmp_path, monkeypatch):
+    # j791: a background job run waits QUEUE_MINUTES, not the 0 s limit `heavy` sets; runs once the holder lets go
+    heavy(project, monkeypatch)
+    monkeypatch.setenv(testing_turn.HARD_CALL_LIMIT_ENV, '0')  # a Claude Code session: no call cap
+    first = holding(tmp_path / 'queue')
+    naps = queue_clock(monkeypatch, first, release_at=720)
+    try:
+        result = project.run('--target', 'a', '--queue')
+    finally:
+        first.release()
+    assert result.code == 0 and sum(naps) == 720, (result.out, naps)
+    [line] = [line for line in project.lines() if line['kind'] == 'run']
+    assert line['turn_wait_s'] == 720.0, line
+    assert Queue(tmp_path / 'queue').listing() == []  # taken: no ticket left
+
+
+def test_run_queue_past_its_bound_pauses_and_keeps_the_ticket(project, tmp_path, monkeypatch):
+    heavy(project, monkeypatch)
+    monkeypatch.setenv(testing_turn.HARD_CALL_LIMIT_ENV, '0')
+    first = holding(tmp_path / 'queue')
+    naps = queue_clock(monkeypatch)
+    try:
+        result = project.run('--target', 'a', '--queue')
+        [kept] = Queue(tmp_path / 'queue').listing()
+    finally:
+        first.release()
+    assert result.code == 75 and sum(naps) == testing_turn.QUEUE_MINUTES * 60, (result.out, naps)
+    assert 'reserved (place 1 of 1' in result.out and f'waited {testing_turn.QUEUE_MINUTES * 60} s' in result.out
+    assert kept.key == key_of(project.repo.path) and not Queue(tmp_path / 'queue').present(kept)
+
+
+def test_run_queue_under_a_call_cap_keeps_todays_limit(project, tmp_path, monkeypatch):
+    # j791 final F2: a Pi worker or Codex call cannot outlive a 30 min wait; it pauses at once with its ticket
+    heavy(project, monkeypatch)
+    monkeypatch.setenv(testing_turn.HARD_CALL_LIMIT_ENV, '1')
+    first = holding(tmp_path / 'queue')
+    naps = queue_clock(monkeypatch)
+    try:
+        result = project.run('--target', 'a', '--queue')
+    finally:
+        first.release()
+    assert result.code == 75 and sum(naps) == 0, (result.out, naps)
+
+
+def test_run_without_queue_waits_todays_limit(project, tmp_path, monkeypatch):
+    heavy(project, monkeypatch)
+    monkeypatch.setattr(testing_turn, 'WAIT_SECONDS', 120)
+    monkeypatch.setenv('SINTER_TEST_HARD_CALL_LIMIT', '0')  # the flat WAIT_SECONDS, whatever the run's estimate
+    first = holding(tmp_path / 'queue')
+    naps = queue_clock(monkeypatch)
+    try:
+        result = project.run('--target', 'a')
+    finally:
+        first.release()
+    assert result.code == 75 and sum(naps) == 120, (result.out, naps)
 
 
 def wait_turn(where, now, key='w', during=None, env=None):

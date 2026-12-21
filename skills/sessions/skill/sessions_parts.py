@@ -84,7 +84,9 @@ import sessions_raised
 import sessions_gh_closed
 import sessions_tokens
 import sessions_tokens_jobs
+import sessions_place_full
 import sessions_speed
+import sessions_speed_roles
 import sessions_calls
 import sessions_rename
 import sessions_rename_names
@@ -137,11 +139,14 @@ PARTS = (outside_hook_process, sessions_base, sessions_transcript, sessions_proc
          sessions_outside, sessions_ag, sessions_ask_record, sessions_handover, sessions_ask, sessions_digest,
          sessions_work, sessions_adopt, sessions_stale, sessions_busy, sessions_busy_top, sessions_closed,
          sessions_raised, sessions_tokens_read, sessions_tokens, sessions_tokens_jobs, sessions_advance, sessions_seen,
-         sessions_merge_proof, sessions_merge_suggest, sessions_board_outside, sessions_chat_view, sessions_progress,
+         sessions_merge_proof, sessions_merge_suggest,
+         sessions_place_full,  # after merge_suggest: sessions.brief_line stays merge_suggest's (first holder)
+         sessions_board_outside, sessions_chat_view, sessions_progress,
          sessions_board_jobs, sessions_board_activity, sessions_board_views, sessions_board_text, sessions_hosting,
          sessions_board, sessions_here, sessions_tick, sessions_reach, sessions_publish, sessions_decline, sessions_ready,
          sessions_roadmap, sessions_go, sessions_spaces, sessions_merge_files, sessions_style, sessions_check,
-         sessions_worktrees, sessions_rename, sessions_rename_names, sessions_speed, sessions_calls, sessions_export,
+         sessions_worktrees, sessions_rename, sessions_rename_names, sessions_speed, sessions_speed_roles,
+         sessions_calls, sessions_export,
          sessions_lanes, sessions_batch, sessions_land_tests, sessions_land_state, sessions_land_run, sessions_land,
          sessions_merge, sessions_merge_fold, sessions_merge_check, sessions_merge_text, sessions_merge_apply,
          sessions_pi_state, sessions_pi_identity, sessions_pi_models, sessions_pi_job, sessions_pi_runner,

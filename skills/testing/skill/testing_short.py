@@ -61,7 +61,7 @@ def take(turn: testing_turn.Turn, project: Path | str, expected: float, note: Ca
          sleep: Callable[[float], None] = time.sleep) -> str | None:
     """The short lane's slot, else a free normal slot when no ticket waits; polled up to wait_limit. None: go ahead;
     else who holds them (the caller pauses, exit 75)."""
-    limit = testing_turn.wait_limit(expected, may_overlap=True)
+    limit = testing_turn.wait_limit(expected, may_overlap=True) if turn.queue_limit is None else turn.queue_limit
     started, started_ns, told, got = clock(), time.time_ns(), False, False
     try:
         where = testing_turn.folder(env)

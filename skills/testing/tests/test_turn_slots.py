@@ -433,7 +433,7 @@ def test_a_dash_n_8_target_needs_two_slots_and_a_dash_n_4_one(project, two_slots
     project.set_map(data)
     needs = []
 
-    def take_for(turn, root, expected, note, key='', need=ALL, urgent=False):
+    def take_for(turn, root, expected, note, key='', need=ALL, urgent=False, limit=None):
         needs.append(need)
         return 'a holder'  # nothing launches
 

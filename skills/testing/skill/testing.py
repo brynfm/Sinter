@@ -1081,6 +1081,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument('--except', dest='except_names', nargs='+', metavar='NAME',
                      help='with --full --no-record: leave these targets out (CI: targets a runner cannot run)')
     run.add_argument('--json', action='store_true', help='one JSON object on stdout')
+    run.add_argument('--queue', action='store_true', help='wait up to QUEUE_MINUTES for the test turn (a background job run)')
     status = commands.add_parser('status', help='last runs, timings and flags')
     status.add_argument('--json', action='store_true', help='one JSON object on stdout')
     status.add_argument('--all', action='store_true', help='every project recorded on this machine')
@@ -1224,6 +1225,8 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
     root = repo_root(Path.cwd()) or Path.cwd()  # no git: the folder itself (full tier, no reuse)
     keyed = not args.plan and not testing_turn.nested(os.environ)  # a nested run bypasses the queue
     turn.key = testing_turn.worktree_key(root) if keyed else ''  # per worktree: a retry adopts its reservation
+    # hard-limited callers (Pi, Codex) keep today's limit: a 30 min wait would outlive their call
+    turn.queue_limit = testing_turn.QUEUE_MINUTES * 60.0 if args.queue and not testing_turn.hard_limited() else None
     try:
         config = load_config(root)
     except ConfigError as err:

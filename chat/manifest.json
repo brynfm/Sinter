@@ -2,7 +2,7 @@
   "about": "docs/2026-11-06-chat-pack-spec.md, docs/2026-11-07-account-pack-spec.md: what sinter.py chat-pack puts in each skill. frontmatter = the packed SKILL.md name and description; variant (body only) or surfaces + the frontmatter generator = its body. pins = sha256 of each source a variant, chat copy or replace edit rewrites: a change refuses the pack until re-read and re-pinned. origins = where a third-party skill came from: its LICENSE.txt and NOTICE.txt. dropped = each skill folder not packed, with why (for = the packed skill that does its job). instructions.pins = sha256 of each rule chat/INSTRUCTIONS.md copies by hand: a rule edit refuses the pack until the copy is re-read.",
   "instructions": {
     "pins": {
-      "rules/testing.md": "fe4ce5116fdd05860599f9e0437c047143b488067b4c1019a3fb19e4244c463c",
+      "rules/testing.md": "db74506bdba926733bc0b25dd319802ed82c3d73311405b6fbe3981bbe373304",
       "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
       "rules/working-with-the-user.md": "0c85d5eebd4faa3e537c7be300a626ae473bf37d68a07aaa4dab759d34d147df",
       "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77"
@@ -730,7 +730,7 @@
       "variant": "chat/skills/testing/SKILL.md",
       "variant_of": "skills/testing/skill/SKILL.md",
       "pins": {
-        "skills/testing/skill/SKILL.md": "7145de335eaf1f6537ccd90cc39f11cc49aa6a46a8102a5dcd40e7f83292dd1c",
+        "skills/testing/skill/SKILL.md": "761bb7f489faa2500ba6dd69bf90b9e6cb9ec96042242400bf462d82ad62005a",
         "skills/testing/skill/adopt.md": "d6d258652adae1f8872909f1adcadaf633362072debea4308b4dcd2c5259d8ba"
       },
       "files": [
@@ -1140,7 +1140,7 @@
         "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
         "rules/working-with-the-user.md": "0c85d5eebd4faa3e537c7be300a626ae473bf37d68a07aaa4dab759d34d147df",
         "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77",
-        "rules/testing.md": "fe4ce5116fdd05860599f9e0437c047143b488067b4c1019a3fb19e4244c463c",
+        "rules/testing.md": "db74506bdba926733bc0b25dd319802ed82c3d73311405b6fbe3981bbe373304",
         "rules/budget.md": "65cb93b13a9d9e2cf3675f5bcbfb66f57bb3d7452a95ab905ce8761d07fc9439",
         "rules/attribution.md": "f0aa7dd1647743e34546a41e227b27806f3d5ca438bd255dd5ed82ea05a5345d"
       }

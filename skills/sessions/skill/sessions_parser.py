@@ -653,6 +653,11 @@ def build_parser() -> argparse.ArgumentParser:
     speed.add_argument('--weeks', type=int, metavar='N', help='weeks shown, this one first (default 4)')
     speed.add_argument('--jobs', action='store_true', help='one row per job, parts in minutes')
     speed.add_argument('--json', action='store_true', help='weeks and jobs as JSON; unknown = null')
+    speed.add_argument('--roles', action='store_true', help='test cost per session role, place-full minutes (j791)')
+    speed.add_argument('--days', type=int, metavar='N', help='with --roles: days shown (default 7)')
+    placed = commands.add_parser('place-full', help='minutes every coordinator place was full while a job waited, last '
+                                                    '7 days; --read marks the report read')
+    placed.add_argument('--read', action='store_true', help='mark the report read (silences the brief line a week)')
     machine_help = ('chats working across this machine\'s projects against its total; --places N sets the total '
                     '(0 = off). Every board, grant and advance writes its project\'s record. Scope: one OS user; WSL '
                     'or another user only through a shared SINTER_PLACES_DIR')

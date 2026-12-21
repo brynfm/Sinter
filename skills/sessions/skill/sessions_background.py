@@ -5,6 +5,8 @@ Stop began, and BACKGROUND_BUSY_MINUTES at most. Claude Code's record stays as r
 warm. j475: the save keeps each shown task (shell, Monitor; not a subagent: its agent box shows it) with its start, and
 a task gone from the next Stop as ended, its outcome from the transcript's task-notification; the board lists them
 (`background_state`). No hook fires when a background task starts or ends (2.1.345): Stop is the only feed.
+j791 T3 (spec j786 Q1-D): a shell task whose command is a job run (`is_test_command`) is saved `test`; a session idle
+on such runs alone (`tests_only`) frees its place but gets no new work until they end.
 Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
@@ -21,8 +23,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from sessions_base import (AGREEMENT, BACKGROUND_BUSY_MINUTES, BACKGROUND_ENDED_MINUTES, config_root, FILES_DIR,
-                           load_records, _parse_moment,
-                           Record, RecordsUnavailable, SESSION_ID, _stamp, STOP_SLACK_SECONDS, this_machine_stamp)
+                           load_records, _parse_moment, Record, RecordsUnavailable, Refusal, SESSION_ID, _stamp,
+                           STOP_SLACK_SECONDS, this_machine_stamp)
 from sessions_files import project_root, write_atomic
 
 if TYPE_CHECKING:  # annotations only: sessions_directory imports this module
@@ -34,6 +36,19 @@ WHAT_CHARS = 80  # a task's line on the board: its description, else its command
 LINES_MOST = 5  # a session's background lines on the board, newest first
 OUTCOMES = {'completed': 'done', 'failed': 'failed', 'stopped': 'stopped', 'killed': 'stopped'}  # notification -> line
 HIDDEN_TYPES = ('subagent',)  # shown as agent boxes already
+TESTING_IN_BACKGROUND = 'testing in the background'  # j791 T3: advance's blocker, hand grant's refusal
+# the board's line on a session idle on its job run alone; no place claim: clearance left still holds one (the day
+# line names holders; live check 12-19 read 'place free' beside '1 of 1 places held (sntr dev: cleared)')
+TESTS_ONLY_NOTE = TESTING_IN_BACKGROUND
+# j791 T3 (plan Review focus P3): a job run's command, tokenized: an operator, else a word (quoted parts kept whole).
+_COMMAND_TOKEN = re.compile(r'''\s*(?:(?P<op>&&|\|\||[12]?>>|[12]?>&[12]|[12]?>|[;|&<()])'''
+                            r'''|(?P<word>(?:"[^"]*"|'[^']*'|[^\s;&|<>()"'`])+))''')
+_CHAIN_OPS = ('&&', ';')
+_REDIRECT_TO_FILE = ('>', '>>', '1>', '1>>', '2>', '2>>')
+_ENV_PREFIX = re.compile(r'[A-Za-z_]\w*=')
+_PYTHON = re.compile(r'python(3(\.\d+)?)?(\.exe)?', re.IGNORECASE)
+_RUN_SCOPES = {'--since', '--failed', '--one', '--target'}  # a job's own run; `--full`, `--main` are not
+_WIDE_RUNS = {'--full', '--main'}
 
 
 def hook_main(env: Mapping[str, str] | None = None, now: datetime | None = None) -> int:
@@ -98,7 +113,8 @@ def run_background_hook(root: Path, env: Mapping[str, str], text: str, now: date
     lines = _tail_lines(hook.get('transcript_path')) if any(task['id'] not in earlier for task in shown) or (
         set(earlier) - {task['id'] for task in shown}) else []
     kept = [{'id': task['id'], 'type': str(task.get('type') or 'task'), 'what': _what(task),
-             'since': earlier[task['id']]['since'] if task['id'] in earlier else _started(lines, task['id'], now)}
+             'since': earlier[task['id']]['since'] if task['id'] in earlier else _started(lines, task['id'], now),
+             'test': task.get('type') == 'shell' and is_test_command(task.get('command'))}  # j791 T3
             for task in shown]
     ids = {entry['id'] for entry in kept}
     ended = [entry for entry in _entries(previous.get('ended'), ended=True)
@@ -169,6 +185,65 @@ def _what(task: Mapping) -> str:
     return text if len(text) <= WHAT_CHARS else text[:WHAT_CHARS - 1] + '…'
 
 
+def is_test_command(command: object) -> bool:
+    """j791 T3: a job run, as plan Review focus P3 lists the forms: an optional leading `cd <path>` (`&&` or `;`),
+    then `;`/`&&` chains of only `[NAME=value ...] python|python3|<path to python> <path>testing.py` with `run` scoped
+    by `--since`, `--failed`, `--one` or `--target` (never `--full`, `--main`) or `turn --wait`, each ending in
+    redirections to a file at most (`> f`, `>> f`, `2>&1`). Anything else (a pipe, `pytest`, `behind`, a substitution,
+    any backtick, a backslash before a quote, a newline, a background `&`): False, the place holds."""
+    if not isinstance(command, str) or any(mark in command for mark in ('\n', '\r', '$(', '`')) or re.search(
+            r"""\\["']""", command):  # review F1: a substitution or an escaped quote bash reads apart
+        return False
+    segments: list[list[tuple[str, str]]] = [[]]
+    at = 0
+    while command[at:].strip():
+        token = _COMMAND_TOKEN.match(command, at)
+        if token is None:
+            return False  # a backtick, an unclosed quote
+        at = token.end()
+        if token.group('op') in _CHAIN_OPS:
+            segments.append([])
+        else:
+            segments[-1].append(('op', token.group('op')) if token.group('op') else ('word', token.group('word')))
+    if segments[0][:1] == [('word', 'cd')] and len(segments[0]) == 2 and segments[0][1][0] == 'word':
+        segments = segments[1:]  # the leading `cd <path>`
+    return bool(segments) and all(_test_segment(segment) for segment in segments)
+
+
+def _test_segment(tokens: list[tuple[str, str]]) -> bool:
+    """One link of a job run's chain (is_test_command): the testing.py call, then redirections to a file only."""
+    words: list[str] = []
+    index = 0
+    while index < len(tokens) and tokens[index][0] == 'word':
+        words.append(tokens[index][1])
+        index += 1
+    while index < len(tokens):  # trailing redirections: `> f`, `>> f`, `2>&1`
+        kind, text = tokens[index]
+        if kind == 'op' and re.fullmatch(r'[12]?>&[12]', text):
+            index += 1
+        elif kind == 'op' and text in _REDIRECT_TO_FILE and index + 1 < len(tokens) and tokens[index + 1][0] == 'word':
+            index += 2
+        else:
+            return False  # a pipe, `||`, `&`, `<`, a bracket, a word after a redirection
+    while words and _ENV_PREFIX.match(words[0]):
+        words = words[1:]
+    args = [_unquoted(word) for word in words]
+    if len(args) < 3 or not _PYTHON.fullmatch(_base_name(args[0])) or _base_name(args[1]).lower() != 'testing.py':
+        return False
+    flags = {arg.split('=', 1)[0] for arg in args[3:]}
+    if args[2] == 'run':
+        return bool(flags & _RUN_SCOPES) and not flags & _WIDE_RUNS
+    return args[2] == 'turn' and '--wait' in flags
+
+
+def _unquoted(word: str) -> str:
+    return re.sub(r'"([^"]*)"' r"|'([^']*)'", lambda quoted: quoted.group(1) or quoted.group(2) or '', word)
+
+
+def _base_name(path: str) -> str:
+    return re.split(r'[\\/]', path)[-1]
+
+
 def _tail_lines(transcript: object) -> list[str]:
     """The transcript's last TAIL_BYTES as lines; none when there is no path or it cannot be read."""
     if not isinstance(transcript, str) or not transcript:
@@ -235,17 +310,10 @@ def background_state(record: Record, project: Path, now: datetime) -> tuple[int,
     """(background_running's count, its board lines): running tasks while that count is trusted, newest first, then
     those ended under BACKGROUND_ENDED_MINUTES ago, newest first; LINES_MOST at most. A line: what, kind, state
     (running, done, failed, stopped, ended), since, endedAt (stamps)."""
-    since = record.status_updated_at
-    trusted = not (record.status != 'idle' or since is None
-                   or now - since >= timedelta(minutes=BACKGROUND_BUSY_MINUTES))
     saved = _read(project / BACKGROUND_DIR / f'{record.session_id}.json')
     if not saved:
         return 0, ()
-    running = saved.get('running')
-    at = _parse_moment(saved.get('at'))
-    count = (max(running, 0) if trusted and isinstance(running, int) and not isinstance(running, bool)
-             and at is not None and since is not None and at >= since - timedelta(seconds=STOP_SLACK_SECONDS)
-             else 0)
+    count = _trusted_count(record, saved, now)
     tasks = sorted(_entries(saved.get('tasks')), key=lambda entry: _moment(entry['since']), reverse=True)
     ended = sorted((entry for entry in _entries(saved.get('ended'), ended=True) if _fresh(entry, now)),
                    key=lambda entry: _moment(entry['endedAt']), reverse=True)
@@ -255,6 +323,33 @@ def background_state(record: Record, project: Path, now: datetime) -> tuple[int,
               'since': _stamp(_moment(entry['since'])), 'endedAt': _stamp(_moment(entry['endedAt']))}
              for entry in ended]
     return count, tuple(lines[:LINES_MOST])
+
+
+def _trusted_count(record: Record, saved: dict, now: datetime) -> int:
+    """A save's running count while it describes the record's idle period now (background_running), else 0."""
+    since = record.status_updated_at
+    if record.status != 'idle' or since is None or now - since >= timedelta(minutes=BACKGROUND_BUSY_MINUTES):
+        return 0
+    running, at = saved.get('running'), _parse_moment(saved.get('at'))
+    if not isinstance(running, int) or isinstance(running, bool) or at is None:
+        return 0
+    return max(running, 0) if at >= since - timedelta(seconds=STOP_SLACK_SECONDS) else 0
+
+
+def tests_only(record: Record, project: Path, now: datetime) -> bool:
+    """j791 T3: every background task the session left running is a job run: the trusted count above 0 and equal to
+    the saved tasks (a hidden subagent counts, never saved: holds), each saved `test`. Such a session frees its place
+    (`_place`) and gets no new work (`_blocker`, hand grant) until they end."""
+    saved = _read(project / BACKGROUND_DIR / f'{record.session_id}.json')
+    count = _trusted_count(record, saved, now) if saved else 0
+    tasks = _entries(saved.get('tasks'))
+    return count > 0 and count == len(tasks) and all(entry.get('test') is True for entry in tasks)
+
+
+def refuse_testing(row: Row | None, name: str) -> None:
+    """Hand `grant` (j791 T3): a session idle on its own job run gets no new work until the run ends."""
+    if row is not None and row.background_tests:
+        raise Refusal(f'{name} is {TESTING_IN_BACKGROUND}: grant it work once that run ends.')
 
 
 def is_working(row: Row) -> bool:

@@ -168,6 +168,8 @@ def _landed(main: Path, common: Path, slot: tuple[str, str], branch: str, commit
     if _is_ancestor(main, commit, head):
         raise LandError(1, ON_MAIN.format(commit=commit, target=target))
     since = _last_landed(main, record.landed, commit)  # ruling 4: only the commits after it replayed
+    if since is not None and _is_ancestor(main, since, head):  # j799: main holds it; replaying from it re-applies
+        since = None  # the work landed on main since (a conflict): main's merge-base is the later start
     base = since or _merge_base(main, head, commit, target)
     if kind == 'wt':
         worktree.merges_refused(main, branch, commit, base, target)

@@ -22,6 +22,7 @@ import { SESSIONS_TOOL_SPEC } from './sessionstool.ts'
 import { headless, showToast } from './showtoast.ts'
 import { isRunning, psNames, tasklistNames } from './toast.ts'
 import { type Reading, readingFrom, usageNow, type Usages } from './usage.ts'
+import { logWake } from './wakelog.ts'
 
 const LIVE_GRACE_MS = 15 * MIN // a load this young keeps live.json's rows not yet back on the board
 const LIVE_KEEP_MS = 24 * 60 * MIN // a kept row no older than this (restore's RESTORE_STALE): a weekend-old row never looks fresh
@@ -578,6 +579,7 @@ export async function wake($: EngineInterface, tick: Tick): Promise<number | und
   // Held Dones (j549 D3) ride in the wake's own text: the engine runs none of this mod's hooks for its own prompt (a
   // re-entry), so prompt.submit below cannot attach them. Cleared once it entered, as there.
   const held = await readHeld($)
+  await logWake($, now, reasons.map(r => r.key), held.length)
   const digest = held.length === 0 ? null : digestText(held)
   const text = digest === null ? wakePrompt(reasons) : `${wakePrompt(reasons)}\n\n${digest}`
   $.prompt.submit({ text }).then(async result => {

@@ -32,7 +32,12 @@ def test_total(tmp_path, capsys):
     machine.write_record(env, _project(tmp_path, 'a'), at_once=9, held=0, now=NOW)
     capsys.readouterr()
     assert machine.run_machine(env, NOW, None) == 0
-    assert capsys.readouterr().out.strip() == 'Machine: this project only.'
+    assert capsys.readouterr().out.strip() == 'Machine: this project only.'  # total off
+    machine.run_machine(env, NOW, 6)
+    machine.write_record(env, _project(tmp_path, 'b'), at_once=9, held=2, now=NOW)
+    capsys.readouterr()
+    assert machine.run_machine(env, NOW, None) == 0
+    assert capsys.readouterr().out.strip() == 'Machine: 2 chats working (a 0, b 2); recommended at most 6'
 
 
 def test_two_projects_line(tmp_path):
@@ -40,7 +45,7 @@ def test_two_projects_line(tmp_path):
     machine.write_record(env, _project(tmp_path, 'Sinter'), at_once=3, held=1, now=NOW)
     machine.write_record(env, _project(tmp_path, 'game'), at_once=3, held=6, now=NOW)
     view = machine.machine_view(env, NOW, threads=16)
-    assert machine.machine_line(view, True) == ('Machine: 7 chats working of 4 (Sinter 1, game 6) - over'
+    assert machine.machine_line(view, True) == ('Machine: 7 chats working (Sinter 1, game 6) - past the recommended 4'
                                                 ' (sessions.py machine --places N sets the total)')
 
 
@@ -62,7 +67,7 @@ def test_readonly_folder(tmp_path):
     env = _env(tmp_path)
     assert machine.write_record(env, _project(tmp_path, 'a'), at_once=1, held=0, now=NOW) is False
     view = machine.MachineView(total=1, working=3, rows=[('a', 3)], over=True)
-    assert machine.machine_line(view, False) == ('Machine: 3 chats working of 1 (a 3) - over (sessions.py machine '
+    assert machine.machine_line(view, False) == ('Machine: 3 chats working (a 3) - past the recommended 1 (sessions.py machine '
                                                  '--places N sets the total); machine record not written here')
 
 
@@ -93,7 +98,7 @@ def test_board_writes_record_and_line(tmp_path):
     directory = sessions.build_directory(tmp_path, me(tmp_path), BOARD_NOW, alive, caller=caller)
     files = sessions.load_session_files(caller.root)
     data = sessions.board_data(tmp_path, caller, directory, files, BOARD_NOW, alive)
-    line = 'Machine: 5 chats working of 4 (Acme 3, game 2) - over' + machine.TOTAL_HINT
+    line = 'Machine: 5 chats working (Acme 3, game 2) - past the recommended 4' + machine.TOTAL_HINT
     assert data['machine'] == {'line': line, 'over': True}
     record = _record_of(env, project(tmp_path))
     assert record['held'] == 3 and record['at_once'] is None and record['name'] == 'Acme'
@@ -114,7 +119,7 @@ def test_grant_over_still_grants(tmp_path, capsys):
     assert sessions.run_grant(tmp_path, env, BOARD_NOW, 'guns', 1, 'j1', state_of=alive) == 0
     out = capsys.readouterr().out.splitlines()
     assert out[0].startswith('guns is cleared for its next task')
-    assert 'Machine: 3 chats working of 1 (Acme 1, game 2) - over' + machine.TOTAL_HINT in out
+    assert 'Machine: 3 chats working (Acme 1, game 2) - past the recommended 1' + machine.TOTAL_HINT in out
     assert [grant.session_id for grant in sessions.load_coordinator(project(tmp_path)).grants] == [SID_A]
     (machine.places_dir(env) / f'{machine.project_key(project(tmp_path))}.json').unlink()
     assert sessions.run_advance(tmp_path, env, BOARD_NOW, state_of=alive) == 0  # advance writes it too
@@ -140,5 +145,5 @@ def test_unwritable_folder_counts_this_project_once(tmp_path, monkeypatch):
     assert seen is not None and len(tries) == machine.REPLACE_TRIES
     view, line = seen
     assert view.rows == [('a', 3), ('b', 1)] and view.working == 4
-    assert line == 'Machine: 4 chats working of 16 (a 3, b 1); machine record not written here'
+    assert line == 'Machine: 4 chats working (a 3, b 1); machine record not written here'
     assert not [p for p in machine.places_dir(env).iterdir() if p.suffix == '.tmp']

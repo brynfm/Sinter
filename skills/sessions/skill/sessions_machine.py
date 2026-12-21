@@ -162,14 +162,17 @@ def machine_view(env: Mapping[str, str], now: datetime, threads: int | None = No
     return MachineView(total, working, rows, total is not None and working > total, len(rows))
 
 
-def machine_line(view: MachineView, wrote: bool) -> str | None:
-    """None unless over the total, or more than one project reports."""
+def machine_line(view: MachineView, wrote: bool, asked: bool = False) -> str | None:
+    """None unless over the total, or more than one project reports. The total shows only when exceeded or asked
+    (`sessions.py machine`): j790, a count 'of N' read as a quota."""
     if view.total is None or not (view.over or view.records > 1):
         return None
     parts = ', '.join(f'{name} {count}' for name, count in view.rows)
-    line = f'Machine: {view.working} chats working of {view.total} ({parts})'
+    line = f'Machine: {view.working} chats working ({parts})'
     if view.over:
-        line += ' - over' + TOTAL_HINT
+        line += f' - past the recommended {view.total}' + TOTAL_HINT
+    elif asked:
+        line += f'; recommended at most {view.total}'
     if not wrote:
         line += '; machine record not written here'
     return line
@@ -211,5 +214,9 @@ def run_machine(env: Mapping[str, str], now: datetime, places: int | None) -> in
             return 1
         print(f'Machine places: {places or "off"}.')
         return 0
-    print(machine_line(machine_view(env, now), True) or 'Machine: this project only.')
+    view = machine_view(env, now)
+    line = machine_line(view, True, asked=True)
+    if line is None:
+        line = 'Machine: this project only' + (f'; recommended at most {view.total}' if view.total else '') + '.'
+    print(line)
     return 0

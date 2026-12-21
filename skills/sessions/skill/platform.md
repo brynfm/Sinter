@@ -27,7 +27,22 @@ lines. Detector: `sessions_hosting.py` (names below are its constants).
   another session's files; secret values (never asks for a pasted token, never prints a secret); account changes
   outside a gated change the user runs (production-change skill).
 
-Account access: ask the user before any account read or write; the full rules follow the owner's approval
+## Credentials and access
+
+- Accounts only through CLIs the user signed in (`gh`, `wrangler`, cloud CLIs, ssh-agent, OS keychain). Never: ask for a
+  pasted token, write a secret to a file, read a CLI's credential file (`~/.ssh` keys, `.netrc`, `.git-credentials`),
+  run any command whose output holds a secret value or writes one to disk (`gh auth token`, `gcloud auth
+  print-access-token`, `printenv`, `vercel env pull`, `terraform state pull|show`, `terraform output` of sensitive
+  values, `netlify env:list`, `kubectl get secret`, `cat` of a server's env file). Over ssh: named read commands only.
+  A token pasted anyway = leaked: tell the user, have it rotated.
+- Tools that take an API token from the environment or a file (cf-terraforming DNS export, Terraform): the user runs
+  them in their own shell (`sessions.py ask --run`), token from their env or password-manager CLI; never in the
+  session's env or a file.
+- Reads (list records, export a zone, list token metadata): the session runs them. Writes to live accounts (DNS,
+  registrar, tokens, firewall, CI secrets, CI settings, branch protection, deletes, production deploys):
+  production-change skill; the user runs them (`sessions.py ask --run`; auto mode refuses External System Writes).
+- Leak checks: security session's audit units (deployment, secret); GitHub secret scanning where the plan has it; the
+  pre-push scan in the estate repo (First job step 2).
 
 ## CI seam
 

@@ -126,6 +126,17 @@ def open_console() -> Console | None:
             with open('CONIN$', encoding='utf-8'):
                 pass
             return _WindowsConsole(open('CONOUT$', 'w', encoding='utf-8'))
-        return _TtyConsole(open('/dev/tty', 'r+', encoding='utf-8', buffering=1))
+        return open_tty_console('/dev/tty')
     except OSError:
         return None
+
+
+def open_tty_console(path: str) -> _TtyConsole:
+    """One read-write fd on the terminal, wrapped write-only: text 'r+' needs a seekable file and a terminal is not
+    (macOS, Linux). Reads go by os.read on the same fd."""
+    descriptor = os.open(path, os.O_RDWR | getattr(os, 'O_NOCTTY', 0))
+    try:
+        return _TtyConsole(open(descriptor, 'w', encoding='utf-8', buffering=1))
+    except BaseException:
+        os.close(descriptor)
+        raise

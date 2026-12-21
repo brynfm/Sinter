@@ -28,7 +28,7 @@ from sessions_base import (
     RecordsUnavailable, Refusal, _same_start, SESSION_ID, _stamp, State, TEMP_MAX_AGE,
     this_machine_stamp)
 from sessions_transcript import find_transcript, read_title, session_warmth, Warmth, warmth
-from sessions_background import background_state, is_working
+from sessions_background import background_state, is_working, tests_only
 from sessions_files import (
     agents_running, _claim, _continued, _key, load_session_files, merge_lookup, MergeLookup, project_agents,
     project_root, _reading, SessionFile)
@@ -141,6 +141,7 @@ class Row:
     merged_into: str | None = None  # a merged source's tab: its target's conversation id; no name, note MERGED_TAB
     background: int = 0  # j291: background tasks its last Stop left running, while idle since (background_running)
     background_lines: tuple[dict, ...] = ()  # j475: its background tasks' board lines (background_state)
+    background_tests: bool = False  # j791 T3: those tasks are all job runs (tests_only): its place frees, no new work
 
 
 @dataclasses.dataclass(frozen=True)
@@ -382,8 +383,10 @@ def build_directory(root: Path, env: Mapping[str, str], now: datetime,
         if state is State.UNVERIFIED:
             status += ', unverified'
         background, background_lines = background_state(record, project, now)
+        background_tests = background > 0 and tests_only(record, project, now)
         rows.append(Row(name=None if merged_into else name or None, address=record.address, status=status,
                         short_id=record.session_id[:8], background=background, background_lines=background_lines,
+                        background_tests=background_tests,
                         session_id=record.session_id, note=file.note if file else None,
                         is_you=caller.own is not None and record.pid == caller.own.pid, changed=changed,
                         folder=project.name or str(project), kind=record.kind,

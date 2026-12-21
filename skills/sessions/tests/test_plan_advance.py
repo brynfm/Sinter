@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 import sessions
+import sessions_place_full as place_full
 import sessions_store as store
 from helpers import (DECISION_HEADER, NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated, coordinator_file,
                      crew, decision_note, jsonl, me, project, put_file, title, triaged, wait_on, write_record,
@@ -307,6 +308,19 @@ def test_the_total_is_respected_and_a_refused_grant_needs_you(tmp_path, capsys):
     assert [s['name'] for s in out['sends']] == ['ships']
     assert out['needs'][0] == {'sig': f'refused:{SID_A}:j1,j2', 'text': "p1 guns: That would pass today's total of 2: "
                                '0 started, 0 cleared for other sessions, and 3 more. Grant fewer, or ask the user.'}
+
+
+def test_every_place_held_and_an_item_blocked_by_that_alone_writes_a_place_full_interval(tmp_path, capsys):
+    # j791 T1: advance notes the full places; a run with a free place adds none
+    setting(tmp_path, at_once=1)
+    write_record(tmp_path, 101, SID_B, status='busy')  # ships's turn holds the one place
+    plan(tmp_path, 'add', 'guns', 1, 'j1')  # guns: no place free
+    advance(tmp_path, capsys)
+    advance(tmp_path, capsys, now=NOW + timedelta(minutes=5))
+    assert place_full.minutes(project(tmp_path), NOW - timedelta(hours=1), NOW + timedelta(hours=1)) == 5
+    write_record(tmp_path, 101, SID_B)  # the place frees
+    advance(tmp_path, capsys, now=NOW + timedelta(minutes=8))
+    assert place_full.minutes(project(tmp_path), NOW - timedelta(hours=1), NOW + timedelta(hours=1)) == 5
 
 
 def test_plan_sync_both_ways(tmp_path, capsys):

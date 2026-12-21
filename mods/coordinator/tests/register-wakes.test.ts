@@ -1,7 +1,7 @@
 import { expect } from 'claude-code/testing'
 import { test, NOW, MIN, SEP, PROJECT, PROJECT_NATIVE, DASHBOARD, DATA, SESSIONS_PY, SESSIONS_PY_LINUX,
   CONFIG_DIR, SESSIONS_PY_CONFIG_DIR, slashes, session, board, stalled, stuck, quiet, OFF, engine, START,
-  turnDone, MESSAGE, published, held, working } from './world.ts'
+  turnDone, MESSAGE, published, held, working, ROLES, EMPTY } from './world.ts'
 import type { World } from './world.ts'
 
 test('in the coordinator session: reads the board as itself, writes the page and its data, again two minutes on', async ($, on) => {
@@ -526,4 +526,17 @@ test('in a project not set up for /sessions: no tidy', async ($, on) => {
   await $.session.start(START)
   await w.clock.advance(10_000)
   expect(w.tidies()).toEqual([])
+})
+
+test('wake log line holds key heads only', OFF, async ($, on) => {
+  const need = { sig: 'refused:ships-0000:j7', text: 'Needs you: grant refused for ships: the day is full' }
+  const w = engine(on, { board: stalled, advance: [{ ...EMPTY, needs: [need] }] })
+  await $.session.start(START)
+  await w.clock.advance(10_000)
+  expect(w.prompts.length).toBe(1)
+  const lines = (w.writes.get(`${ROLES}/wakes.jsonl`) ?? '').trim().split('\n').map(line => JSON.parse(line))
+  expect(lines.length).toBe(1)
+  expect(Object.keys(lines[0]).sort()).toEqual(['at', 'held', 'keys'])
+  expect([...lines[0].keys].sort()).toEqual(['needs:refused', 'stalled'])
+  expect(lines[0].held).toBe(0)
 })

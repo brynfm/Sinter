@@ -87,6 +87,8 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py tokens --jobs [--weeks N] [--json]   tokens per finished job of this project, by kind and week
     sessions.py tokens --update [--detach] [--if-older MINUTES] [--quiet]   token store: read what transcripts gained
     sessions.py speed [--weeks N] [--jobs] [--json]   delivery time per finished job of this project, by week
+    sessions.py speed --roles [--days N] [--json]     test cost per session role, place-full minutes (j791)
+    sessions.py place-full [--read]                   minutes every place was full while a job waited, last 7 days (j791)
     sessions.py calls [--day YYYY-MM-DD] [--by verb|caller|session]   this machine's sessions.py calls on one day
 
 Run it from the Bash tool, as `python` on Windows and `python3` elsewhere.
@@ -232,7 +234,9 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_tokens_jobs        tokens --jobs: tokens per finished job, its kind, look: flags (j71)
     sessions_tokens_cache       tokens: the summary cached until the store or its reader changes (j540)
     sessions_speed              speed: delivery time per finished job, where it went, weekly trend (j616)
+    sessions_speed_roles        speed --roles: test cost per session role, place-full minutes (j791)
     sessions_machine            machine: chats working across projects vs the machine total (j497)
+    sessions_place_full         place-full: minutes every place was full while a job waited, advance's log, the brief line (j791)
     sessions_calls              call log: one line per command-line run; calls: the day's table
     sessions_usage_probe        usage --fable: the Fable weekly window, asked of a headless claude (j74)
     sessions_key                key: the key sessions of an autonomous project, their flag (j108)
@@ -382,6 +386,8 @@ from sessions_updates import run_updates
 from sessions_tokens import run_tokens
 from sessions_speed import run_speed
 import sessions_machine
+from sessions_place_full import run_place_full
+from sessions_tokens_jobs import working_project
 from sessions_worktrees import run_worktrees
 from sessions_catch_up import run_catch_up
 from sessions_rename import run_rename_project
@@ -731,6 +737,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return code
     if args.command == 'speed':
         return run_speed(root, env, now, args)
+    if args.command == 'place-full':
+        return run_place_full(working_project(), now, args.read)  # a worktree's main tree, as speed --roles reads
     if args.command == 'machine':
         return sessions_machine.run_machine(env, now, args.places)
     if args.command == 'calls':

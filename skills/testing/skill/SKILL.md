@@ -28,7 +28,7 @@ project guide test lines (adopt.md), CI test rules; feature-test findings go to 
 **Exit codes:** 0 = PASS, REUSED, or NOTHING TO TEST. 1 = a failure or timeout: fix it.
 2 = map error, bad `--since`, nothing changed, NOT COVERED.
 3 = CANNOT RUN: unverified, report it, never "fix the tests". 75 = PAUSED, machine busy: held, not failed;
-heavy runs queue first-come; `turn --wait` (foreground) waits for the place.
+heavy runs queue first-come; a job run with `--queue` waits in the background.
 
 **Map** `.claude/tests.json`, version 1: `full` (`budget_minutes`, `side_by_side` (targets at once; check.md); no `command` = every target), `targets` (name,
 paths, argv `command`, `one`, `tier: full`, `inputs`, budgets, `junit`, `alone`), `no_tests`, `full_on` (full tier; keys every id), `shared_inputs`.

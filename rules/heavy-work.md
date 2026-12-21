@@ -5,8 +5,7 @@ tool, args `busy`). Exit 75 = a heavy program the user named runs, memory is at 
 or GPU load), or this session's own processes past its thread limit: hold that work, do lighter work, tell the user
 once, one line, never poll. A project's gate exit 75 counts the same. The test runner copes with a busy machine by
 itself (fewer workers, slower): its exit 75 means a named program or real exhaustion, never plain load. Its exit 75
-`reserved` is another run's turn, no pause: `testing.py turn --wait` (foreground), then run at once, never retry the
-run.
+`reserved` is another run's turn, no pause: the testing rule names the next step.
 
 Heavy commands, parallel batches too: under `testing.py hold`, capping their threads.
 

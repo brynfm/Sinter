@@ -467,7 +467,11 @@ def format_speed(data: dict, jobs: bool = False) -> list[str]:
 
 def run_speed(claude: Path, env: Mapping[str, str], now: datetime, args: argparse.Namespace,
               project: Path | None = None) -> int:
-    """`speed [--weeks N] [--jobs] [--json]`, for the working folder's project (a worktree's main tree)."""
+    """`speed [--weeks N] [--jobs] [--json]` or `speed --roles [--days N] [--json]`, for the working folder's project
+    (a worktree's main tree)."""
+    if getattr(args, 'roles', False):
+        from sessions_speed_roles import run_speed_roles  # noqa: PLC0415  it imports this module
+        return run_speed_roles(project or working_project(), env, now, args.days, args.json)
     data = speed_report(claude, project or working_project(), env, now, max(1, args.weeks or REPORT_WEEKS))
     if args.json:
         print(json.dumps(as_json(data), indent=2))

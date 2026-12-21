@@ -29,6 +29,9 @@ from testing_slots import ALL, Need
 from testing_waits import record_wait
 
 WAIT_SECONDS = 1200         # longest wait for the turn or memory inside `run`; then PAUSED (exit 75)
+QUEUE_MINUTES = 30          # `run --queue` (a background job run) waits this long for the turn; plus the longest job
+                            # run, under sessions' BACKGROUND_BUSY_MINUTES, past which the session reads idle; not
+                            # counted: each heavy unit's memory wait (wait_for_memory, uncapped by --queue)
 MEMORY_POLL_SECONDS = 15    # between memory readings while a lone run waits for free memory
 MEMORY_WAIT_ENV = 'SINTER_TEST_MEMORY_WAIT_SECONDS'  # seconds a lone run waits for memory; unset: wait_limit(0)
 HARD_CALL_LIMIT_ENV = 'SINTER_TEST_HARD_CALL_LIMIT'  # 1: the caller kills a call at CALL_LIMIT_SECONDS; 0: it does not
@@ -115,17 +118,17 @@ def worktree_key(root: Path) -> str:
 
 
 def take_for(turn: Turn, root: Path, expected: float, note: Callable[[str], None], key: str = '',
-             need: Need = ALL, urgent: bool = False) -> str | None:
+             need: Need = ALL, urgent: bool = False, limit: float | None = None) -> str | None:
     """A run expected to take `expected` s takes the slots `need` asks for, in first-come order when keyed (`urgent`: a
     run asked with --full goes before the waiting runs that are not). None: go ahead; else who holds them, the wait noted. A
-    run of every slot runs alone: its estimate is not stretched."""
+    run of every slot runs alone: its estimate is not stretched. `limit`: the wait (run --queue), else wait_limit."""
     turn.urgent = urgent
     slots = _slot_count(os.environ)
     may_overlap = need.slots is not None and min(need.slots, slots) < slots
-    limit = wait_limit(expected, may_overlap)
-    holder = turn.take(os.environ, root, limit, note, expected, key=key, need=need)
+    chosen = wait_limit(expected, may_overlap) if limit is None else limit
+    holder = turn.take(os.environ, root, chosen, note, expected, key=key, need=need)
     if holder is not None:
-        note(f'test turn {wait_note(limit, expected, may_overlap)}')
+        note(f'test turn {wait_note(chosen, expected, may_overlap) if limit is None else f"waited {chosen:.0f} s"}')
     return holder
 
 
@@ -139,8 +142,8 @@ def paused_note(holder: str) -> str:
     """The PAUSED line. A reservation: its place and how to wait for it (the caller rules still say hold; it lapses)."""
     if found := RESERVED.fullmatch(holder):
         return (f'PAUSED: another test run holds the machine ({found[1]}): reserved ({found[2]}, lapses after '
-                f'{RESERVE_S} s); to wait for it: testing.py turn --wait in the foreground ({CALL_LIMIT_SECONDS} s '
-                'tool timeout)')
+                f'{RESERVE_S} s); to wait for it: the same testing.py run with --queue, in the background (waits up '
+                f'to {QUEUE_MINUTES} min); foreground: testing.py turn --wait')
     return f'PAUSED: another test run holds the machine ({holder}): run this again when it ends'
 
 
@@ -389,6 +392,7 @@ class Turn:
         self.records: Path | None = None  # the record folder: take() writes its wait there (testing_waits)
         self.lane = ''                      # 'short': holds the short lane's slot (try_short)
         self.urgent = False                 # its ticket joins before the waiting tickets that are not (take_for)
+        self.queue_limit: float | None = None  # run --queue: seconds to wait for the turn in place of wait_limit
 
     def child_env(self) -> dict[str, str]:
         return {ENV: self.token} if self.token and not self.nested else {}

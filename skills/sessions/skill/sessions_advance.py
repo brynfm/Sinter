@@ -17,7 +17,7 @@ from sessions_files import load_session_files, once_saved, _reading, SessionFile
 from sessions_ask_items import asks_on_user, stuck_holds
 from sessions_coordination import (clearance, _coordinator_from, Coordinator, Day, _grant, Grant, grant_for,
                                    _pause_text, _plan_named as _named, plan_items, _queued_of, _save_coordinator)
-from sessions_background import is_working
+from sessions_background import is_working, TESTING_IN_BACKGROUND
 from sessions_directory import build_directory, Directory, _holder_name, _mine, Row, send_address
 from sessions_outside_rows import OUTSIDE_KINDS, seen_minutes
 from sessions_resolve import resolve_session
@@ -27,6 +27,7 @@ from sessions_day import (_clearance_of, _coordinating, _grant_left, _grant_row,
                           _releases_kept, _spoken, _started_today, _take_back, _working)
 from sessions_reopen import reopen_failed, reopen_pending
 from sessions_pace import places_now
+from sessions_place_full import note as note_place_full
 from sessions_park import park_of
 from sessions_mode import AUTONOMOUS, read_mode, SHARE_SPENT
 from sessions_workload import NO_WORK, open_me, open_me_text, reopen_failed_text, session_work, Work
@@ -300,6 +301,7 @@ def _advance(root: Path, env: Mapping[str, str], now: datetime,
         # (j191): an item waiting on the user (an ask, a stuck line) raises `blocked:`, as only a person lifts it; the
         # mod wakes it once per sig. Other blockers lapse alone (a hand release, the user's prompt), have their own need
         # (not running: open me) or are the user's (parked).
+        full = False
         if filling and day is not None:
             holding = working(current)
             room = _room(day, current, directory, files, spent_share)
@@ -307,6 +309,7 @@ def _advance(root: Path, env: Mapping[str, str], now: datetime,
             ready = [row for row in directory.running if _ready(row, current, directory, untouched, ending, caller,
                                                                      now, per_job)]
             free = places - len(holding) - len(waiting)
+            full = places > 0 and free <= 0 and any(why == 'no place free' for _, why in blockers)  # j791 T1
             on_user = [(entry, why) for entry, why in blockers if why in ON_THE_USER]
             shown = blockers if ready else on_user
             if free > 0 and room and (ready or on_user):
@@ -319,6 +322,7 @@ def _advance(root: Path, env: Mapping[str, str], now: datetime,
                                           else [entry['sessionId'] for entry, _ in on_user],
                                           [n for entry, _ in shown for n in _named(entry['tasks'])]),
                               'text': text})
+        note_place_full(caller.root, filling, full, places, now)  # j791 T1: every run, the read verbs never
 
         # 5. Needs you (j161 R9): a closed session with ready work, not the coordinator: open it. Raised whether or not
         # another session is ready (spec [M2]); its own key per session and ready jobs.
@@ -433,6 +437,8 @@ def _blocker(entry: dict, row: Row | None, coordinator: Coordinator, directory: 
     (`place_holders` reads that). `holding`: the sessions holding a place, asked only when nothing else blocks."""
     if row is None or row.record is None:
         return 'not running'
+    if row.background_tests:  # j791 T3: idle on its own job run: its place is free, no new work until it ends
+        return TESTING_IN_BACKGROUND
     file = directory.files.get(row.session_id)
     open_jobs = [n for n in _named(entry['tasks']) if not closed(n)]
     status = file.status if file is not None else None

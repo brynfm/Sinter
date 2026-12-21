@@ -23,7 +23,7 @@ from sessions_base import (
     Who)
 from sessions_pace import places_now
 from sessions_when import when_text
-from sessions_background import is_working
+from sessions_background import is_working, refuse_testing
 from sessions_files import load_session_files, once_saved, project_limits, _reading, SessionFile
 from sessions_coordination import (
     Budget, _budget, BY_PROCESS, clearance, Coordinator, coordinator_process, Day, _day_data, Grant, grant_for,
@@ -304,7 +304,7 @@ def _place(coordinator: Coordinator, row: Row, directory: Directory, now: dateti
         return 'busy' if row.status == 'busy' else 'cleared' if _clearance_of(coordinator, row, file)[1] else None
     if row.record is None:
         return 'reopening'  # j161 R11: _working's stand-in for a fresh reopen ask
-    if is_working(row) or directory.agents(row):
+    if (is_working(row) and not row.background_tests) or directory.agents(row):  # j791 T3: job runs alone free it
         return 'busy'
     if park_of(coordinator, row.session_id, file, now) is None:
         grant, left = _clearance_of(coordinator, row, file)
@@ -460,6 +460,7 @@ def _grant_to(root: Path, env: Mapping[str, str], now: datetime, session: str | 
         _save_coordinator(caller, {**coordinator.data, **taken.changes}, f"take back {who.name}'s grant", now)
         print('\n'.join([_no_longer_cleared(who.name, row is not None), *(line for _, line in taken.removed)]))
         return 0
+    refuse_testing(row, who.name)  # j791 T3: idle on its own job run: no new work until it ends
     park = park_of(coordinator, who.session_id, directory.files.get(who.session_id), now)
     if park is not None:
         raise Refusal(f"{who.name} is parked ({park.reason}): "

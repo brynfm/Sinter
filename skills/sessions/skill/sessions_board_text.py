@@ -22,6 +22,7 @@ from sessions_park import Park
 from sessions_day import _place_name, _started_today, weighted_used, _working
 from sessions_workload import _ids_of, triage_due, triage_stamp, triage_text, Work
 from sessions_board_activity import _warm_deadline, _unchecked, _stuck_on_name, StuckWork
+from sessions_background import TESTS_ONLY_NOTE
 
 
 def _board_state(row: Row, now: datetime, unseen: bool = False) -> str:
@@ -33,7 +34,8 @@ def _board_state(row: Row, now: datetime, unseen: bool = False) -> str:
     cache = ', cold' if row.warmth.cold else (f', warm to {_clock(_stamp(until))}' if until is not None and until > now
                                                else '')
     size = f', {round(row.warmth.context / 1000)}k context' if row.warmth.context is not None else ''
-    return _board_standing(row, now, unseen) + cache + size
+    testing = f', {TESTS_ONLY_NOTE}' if row.background_tests else ''  # j791 T3
+    return _board_standing(row, now, unseen) + testing + cache + size
 
 
 def _doing_with_handle(doing: str, job: int) -> str:

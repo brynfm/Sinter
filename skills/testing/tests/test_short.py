@@ -87,6 +87,29 @@ def test_a_short_run_never_takes_a_normal_slot_from_a_reservation(tmp_path, two_
     lane.release()
 
 
+def test_a_short_run_with_queue_waits_its_queue_limit_for_the_lane(tmp_path, two_slots, monkeypatch):
+    # j791: run --queue sets turn.queue_limit; the short lane waits that long, not wait_limit (0 here)
+    monkeypatch.setattr(testing_turn, 'WAIT_SECONDS', 0)
+    where, now, naps = tmp_path / 'queue', [0.0], []
+    lane = Turn()
+    assert lane.try_short(where, 'p', 60.0, Need(1)) is None  # the lane is busy
+    queue = Queue(where)
+    ticket = queue.join('another worktree', 600.0)
+    queue.leave(ticket, keep=True, now=queue.now_ns())  # a reserved place: no normal slot either
+
+    def sleep(seconds):
+        naps.append(seconds)
+        now[0] += seconds
+        if now[0] >= 300:
+            lane.release()
+
+    short = Turn()
+    short.queue_limit = 600.0
+    assert testing_short.take(short, 'p', 60.0, [].append, Need(1), clock=lambda: now[0], sleep=sleep) is None
+    assert sum(naps) == 300 and short.waited_s == 300 and short.lane == 'short', naps
+    short.release()
+
+
 def test_the_short_lane_is_not_counted_as_a_normal_slot(tmp_path, two_slots):
     lane = Turn()
     assert lane.try_short(tmp_path / 'queue', 'p', 60.0, Need(1)) is None

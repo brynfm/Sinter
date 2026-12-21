@@ -15,9 +15,10 @@ from pathlib import Path
 import pytest
 
 import sessions
-from helpers import NOW, SID_A, SID_B, SID_C, SID_D, START, coordinated, coordinator_file, crew, project, write_record
+from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew, me,
+                     project, put_file, write_record)
 from test_board_json import board_json, session
-from test_plan_advance import advance, plan, send, setting
+from test_plan_advance import advance, plan, role, send, setting, status
 
 NOW_MS = 1791316800000  # NOW in ms
 SHELL = {'id': 'b1', 'type': 'shell', 'status': 'running', 'description': 'full test tier',
@@ -280,3 +281,100 @@ def test_the_fast_path_stays_silent_when_its_part_cannot_load(tmp_path):
                           capture_output=True, cwd=tmp_path, timeout=60,
                           env=dict(os.environ, CLAUDE_CONFIG_DIR=str(tmp_path / 'config')))
     assert (done.returncode, done.stdout, done.stderr) == (0, b'', b'')
+
+
+# -- j791 T3: a job run alone frees the place, never earns new work (plan Review focus P3 forms) ----------------------
+
+JOB_RUN = {'id': 'b2', 'type': 'shell', 'status': 'running', 'description': 'job run',
+           'command': 'cd X && python .../testing.py run --since B --job j1 --queue > out.txt 2>&1'}
+MONITOR = {'id': 'm3', 'type': 'monitor', 'status': 'running', 'description': 'watch the log',
+           'command': 'tail -f x.log'}
+GRANTED = '2026-10-06T19:00:00Z'
+
+
+def job_run(command):
+    return dict(JOB_RUN, command=command)
+
+
+def job_run_scene(root, monkeypatch, tasks, grant_left=False, minutes=40):
+    """One place; ships idle `minutes` on `tasks`, its grant spent (or not: `grant_left`), p1 ships j3 pending."""
+    setting(root, at_once=1)
+    idle_ships(root, minutes)
+    sessions.write_coordinator(project(root), {**role(root).data, 'grants': {SID_B: {
+        'name': 'ships', 'count': 1, 'tasks': 'hull spec', 'granted': GRANTED, 'pid': 101,
+        'procStart': str(START + 101)}}}, GRANTED)
+    starts = [] if grant_left else [{'day': role(root).day.id, 'task': 'hull spec', 'at': '2026-10-06T19:05:00Z',
+                                     'by': 'grant', 'grant': GRANTED}]
+    put_file(root, SID_B, 'Craft.', status=status('hull'), starts=starts)
+    plan(root, 'add', 'ships', 1, 'j3')
+    assert stop_hook(root, monkeypatch, tasks, NOW - timedelta(minutes=minutes)) == 0
+
+
+def coordinator_view(root):
+    return session(board_json(root, sid=SID_C, pid=102), 'ships')
+
+
+def board_text(root):
+    env = me(root, sid=SID_C, pid=102)
+    caller = sessions.find_caller(root, env)
+    directory = sessions.build_directory(root, env, NOW, alive, caller=caller)
+    return sessions.format_board(root, caller, directory, sessions.load_session_files(caller.root), NOW, alive)
+
+
+@pytest.mark.parametrize('command', [  # the job-run forms the testing rule gives a session (plan T5)
+    'cd /work/tree && python /home/me/.claude/skills/testing/testing.py run --since abc123 --job j1 --queue'
+    ' > /work/run.txt 2>&1',
+    'cd /work/tree && python /home/me/.claude/skills/testing/testing.py run --failed --queue > /work/run.txt 2>&1',
+], ids=['since', 'failed'])
+def test_a_session_idle_on_its_job_run_alone_frees_its_place_but_gets_no_new_work(tmp_path, monkeypatch, capsys,
+                                                                                   command):
+    job_run_scene(tmp_path, monkeypatch, [job_run(command)])
+    row = coordinator_view(tmp_path)
+    assert (row['countsAsWorking'], row['place'], row['notReady'], row['isBusy']) == (False, None, 'busy', True)
+    assert 'testing in the background' in board_text(tmp_path)
+    out = advance(tmp_path, capsys, as_json=True)
+    assert out['sends'] == []
+    assert '1 place free; ready: guns; p1 ships: testing in the background' in [need['text'] for need in out['needs']]
+
+
+def test_hand_grant_to_a_session_on_its_job_run_is_refused_taking_back_is_not(tmp_path, monkeypatch, capsys):
+    job_run_scene(tmp_path, monkeypatch, [JOB_RUN])
+    with pytest.raises(sessions.Refusal, match='testing in the background'):
+        sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'ships', 1, 'j3', state_of=alive)
+    assert sessions.run_grant(tmp_path, me(tmp_path, sid=SID_C, pid=102), NOW, 'ships', 0, None, state_of=alive) == 0
+
+
+def test_clearance_left_still_holds_its_place_cleared(tmp_path, monkeypatch):
+    job_run_scene(tmp_path, monkeypatch, [JOB_RUN], grant_left=True)
+    row = coordinator_view(tmp_path)
+    assert (row['countsAsWorking'], row['place']) == (True, 'cleared')
+    assert 'place free' not in board_text(tmp_path)  # the label never contradicts the day line's holders
+
+
+@pytest.mark.parametrize('tasks', [
+    [JOB_RUN, MONITOR],  # any other task holds
+    [dict(MONITOR, command=JOB_RUN['command'])],  # a job run's command, not a shell: holds
+    [JOB_RUN, AGENT],  # `running` 2, one shown: a hidden subagent holds
+    [job_run('python .../testing.py run --since B | tail -5')],
+    [job_run('python -m pytest tests')],
+    [job_run('python .../testing.py run --full > out.txt 2>&1')],
+    [job_run('python .../testing.py behind')],
+    [job_run('python .../testing.py run --since "`date`"')],  # review F1: a substitution inside quotes
+    [job_run('python .../testing.py run --since B \\"; date; \\"')],  # review F1: bash splits at `;`
+], ids=['monitor', 'monitor-job-command', 'subagent', 'pipe', 'pytest', 'full', 'behind', 'backtick-in-quotes',
+        'escaped-quote'])
+def test_anything_beside_or_instead_of_a_job_run_holds_the_place_as_today(tmp_path, monkeypatch, capsys, tasks):
+    job_run_scene(tmp_path, monkeypatch, tasks)
+    row = coordinator_view(tmp_path)
+    assert (row['countsAsWorking'], row['place']) == (True, 'busy')
+    assert 'testing in the background' not in json.dumps(advance(tmp_path, capsys, as_json=True))
+
+
+def test_a_job_run_save_past_the_bound_neither_holds_nor_blocks(tmp_path, monkeypatch, capsys):
+    from sessions_base import BACKGROUND_BUSY_MINUTES
+    setting(tmp_path, at_once=1)
+    idle_ships(tmp_path, BACKGROUND_BUSY_MINUTES + 5)
+    plan(tmp_path, 'add', 'ships', 1, 'j3')
+    stop_hook(tmp_path, monkeypatch, [JOB_RUN], NOW - timedelta(minutes=BACKGROUND_BUSY_MINUTES + 5))
+    assert coordinator_view(tmp_path)['countsAsWorking'] is False
+    assert advance(tmp_path, capsys) == [send('ships', 'j3')]

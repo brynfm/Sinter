@@ -206,3 +206,17 @@ def test_a_later_line_quoting_the_task_id_does_not_hide_its_notification(tmp_pat
                       (7, f'grep found <task-id>{SHELL["id"]}</task-id> completed'))
     stop(tmp_path, monkeypatch, [], at(5), path)
     assert ships(tmp_path)['background'][0]['state'] == 'failed'
+
+
+# -- j791 T3: a job run's line stays; only its place frees -----------------------------------------------------------
+
+def test_a_job_run_seen_at_two_stops_keeps_its_line_and_start_and_its_place_stays_free(tmp_path, monkeypatch):
+    from test_background_busy import coordinator_view, JOB_RUN
+    from test_plan_advance import setting
+    setting(tmp_path, at_once=1)
+    idle_ships(tmp_path, 40)
+    stop(tmp_path, monkeypatch, [JOB_RUN], at(90))
+    stop(tmp_path, monkeypatch, [JOB_RUN], at(40))  # each Stop reads the command again
+    row = coordinator_view(tmp_path)
+    assert row['background'] == [line('job run', 'shell', 'running', 90)]
+    assert (row['isBusy'], row['countsAsWorking'], row['place']) == (True, False, None)

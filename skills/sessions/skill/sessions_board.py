@@ -24,6 +24,7 @@ import sessions_relayed  # beside this script: the coordinator's relayed answers
 import sessions_role_lines  # j529 D4: each role's seat, members and how they continue it
 import sessions_halt  # beside this script: the user's stop, pause or wrap-up (j765)
 from sessions_hosting import brief_lines as hosting_lines  # j780: the brief's platform lines
+from sessions_place_full import brief_line as place_full_line  # j791: the brief's place-full measurement
 import sessions_store as store  # beside this script: the project's sessions database (spec 2026-10-15)
 import sessions_user_view  # S2 D5: the user's view needs a walk with no harness on it
 from sessions_base import (
@@ -289,7 +290,7 @@ def format_board(root: Path, caller: Caller, directory: Directory, files: Mappin
         lines += ([f'Stuck work: {len(stuck)}' + (f', {overdue} overdue' if overdue else '') + ' (board)'] if stuck else []) + (
             [f'Projects at risk: {at_risk} (board)'] if at_risk else [])
         if is_coordinator:  # j235: the coordinator's alone (review M3); none without candidates
-            lines += [line for line in [merge_brief_line(caller.root, now), candidates_line(caller.root)] if line] + hosting_lines(caller.root, directory, now)
+            lines += [line for line in [merge_brief_line(caller.root, now), candidates_line(caller.root), place_full_line(caller.root, now)] if line] + hosting_lines(caller.root, directory, now)
         return '\n'.join(lines[:head] + [_cut(line) for line in lines[head:]])
     lines += _stuck_lines(stuck)
     lines += _board_jobs_lines(root, caller.root, directory, files, now, job_rows)
