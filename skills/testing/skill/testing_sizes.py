@@ -68,23 +68,24 @@ def _file_lines(path: Path) -> int | None:
         return None
 
 
-def _generated(root: Path, paths: Sequence[str]) -> set[str]:
+def _generated(root: Path, paths: Sequence[str], source: str | None = None) -> set[str]:
     """Paths whose linguist-generated attribute is set or true, in ONE git call; git failing: none."""
     if not paths:
         return set()
     testing = _testing()
-    out = testing._git(root, 'check-attr', '-z', '--stdin', GENERATED_ATTRIBUTE,
+    out = testing._git(root, 'check-attr', *([f'--source={source}'] if source else []), '-z', '--stdin',
+                       GENERATED_ATTRIBUTE,
                        stdin=b''.join(testing._encode(path) + b'\0' for path in paths))
     fields = out.split('\0') if out is not None else []
     return {fields[index] for index in range(0, len(fields) - 2, 3)  # path, attribute, value
             if fields[index + 2] == 'set' or fields[index + 2].lower() == 'true'}
 
 
-def checked_paths(root: Path, paths: Sequence[str], limits: FileLines) -> list[str]:
+def checked_paths(root: Path, paths: Sequence[str], limits: FileLines, source: str | None = None) -> list[str]:
     """The code files among `paths` the limits apply to: tests, generated, vendored and the map's exempt aside."""
     exempt, testing = DEFAULT_EXEMPT + limits.exempt, _testing()
     code = [path for path in paths if is_code(path) and not testing.matches(exempt, path)]
-    generated = _generated(root, code)
+    generated = _generated(root, code, source)
     return [path for path in code if path not in generated]
 
 

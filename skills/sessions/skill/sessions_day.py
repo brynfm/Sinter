@@ -768,15 +768,6 @@ def _carried_grants(project: Path, grants: object) -> dict:
     return kept
 
 
-def _dropped(data: Mapping) -> list[str]:
-    """The pending plan items a roll drops: the jobs each names (`j1`), else its plan id (`p2`)."""
-    dropped: list[str] = []
-    for item in plan_items(data):
-        if item['state'] == 'pending':
-            dropped += [f'j{number}' for number in _plan_named(item['tasks'])] or [item['id']]
-    return list(dict.fromkeys(dropped))
-
-
 def _no_roll(last: Day | None, now: datetime) -> str | None:
     """Why a roll does nothing now: no day to carry, or one already carries today's local date. None: due."""
     if last is None:
@@ -786,7 +777,8 @@ def _no_roll(last: Day | None, now: datetime) -> str | None:
 
 
 def _roll(caller: Caller, coordinator: Coordinator, now: datetime) -> tuple[str, int, list[str]] | str:
-    """Today's auto day from the last one, in one write: (its id, grants carried, items dropped). Else why not:
+    """Today's auto day from the last one, in one write: (its id, grants carried, items dropped: none, the pending
+    plan carries over). Else why not:
     a day (open or closed) already carries today's local date (a day closed today stays closed), or no day to carry
     (none ever opened, or its record unreadable: the first day's numbers are the user's, j364)."""
     last = coordinator.day
@@ -801,19 +793,21 @@ def _roll(caller: Caller, coordinator: Coordinator, now: datetime) -> tuple[str,
         day = dataclasses.replace(day, paused_until=last.paused_until, pause_reason=last.pause_reason)
     data = {**coordinator.data, 'day': _day_data(day),
             'grants': _carried_grants(caller.root, coordinator.data.get('grants'))}
-    dropped = _dropped(coordinator.data)
-    data.pop('plan', None)  # as day close: the plan goes, its ids start again (j549 D1)
-    data.pop('planLast', None)
+    pending = [item for item in plan_items(coordinator.data) if item['state'] == 'pending']
+    if pending:  # unstarted items carry over in order, ids and planLast kept; only `day close` clears the plan
+        data['plan'] = pending
+    else:
+        data.pop('plan', None)
     _save_coordinator(caller, data, 'roll the day', now)
-    return day.id, len(data['grants']), dropped
+    return day.id, len(data['grants']), []
 
 
 def run_day_roll(root: Path, env: Mapping[str, str], now: datetime, as_json: bool = False,
                  state_of: Callable[[int, int | None], State] = process_state) -> int:
     """`day roll` (j68 D6): the coordinator mod's every tick. In an autonomous project, at or after its start hour
     (local), with no day carrying today's local date: today's auto day opens with the last day's at once, total and
-    pace (unlimited allowed), the last closed. Grants of sessions on a current job carry, the rest drop with the
-    plan. Else `no roll`, nothing changed. Text mode ends with day close's notebook prune hint; json stays one line."""
+    pace (unlimited allowed), the last closed. Grants of sessions on a current job carry, the rest drop;
+    unstarted plan items carry over. Else `no roll`, nothing changed. Text mode ends with day close's notebook prune hint; json stays one line."""
     if as_json:
         print(json.dumps(day_roll_json(root, env, now, state_of)))
         return 0

@@ -1,6 +1,6 @@
 """Day roll (j68 T7, spec D6): in an autonomous project `day roll` closes yesterday's day and opens today's at the
 project's start hour, with the last day's settings; grants of sessions still on a current job carry, the rest drop;
-the pending plan items dropped are reported. Local time = sessions_day.LOCAL_ZONE (no tzset on Windows)."""
+unstarted plan items carry over (only a manual close clears the plan). Local time = sessions_day.LOCAL_ZONE (no tzset on Windows)."""
 import json
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -190,27 +190,22 @@ def test_an_unlimited_auto_day_rolls_unlimited(tmp_path, capsys):
     assert data(tmp_path)['day']['total'] is None
 
 
-def test_the_dropped_list_names_jobs_and_the_plan_id_of_an_item_naming_none(tmp_path, capsys):
-    setting(tmp_path, close=False)
-    record = data(tmp_path)  # plan add refuses an item naming no job; an older record may hold one
-    record['plan'][2]['tasks'] = 'tidy up'
-    sessions.write_coordinator(project(tmp_path), record, sessions._stamp(YESTERDAY))
-    got = roll(tmp_path, capsys)
-    assert got['dropped'] == ['j1', 'j3', 'p3']
-
-
-def test_a_roll_drops_the_plan_and_its_last_id(tmp_path, capsys):
+def test_a_roll_keeps_the_unstarted_plan_and_a_manual_close_still_clears_it(tmp_path, capsys):
     setting(tmp_path, close=False)
     record = data(tmp_path)
+    record['plan'][1]['state'] = 'done'
     record['planLast'] = 3
     sessions.write_coordinator(project(tmp_path), record, sessions._stamp(YESTERDAY))
-    roll(tmp_path, capsys)
+    assert roll(tmp_path, capsys)['dropped'] == []
+    kept = data(tmp_path)
+    assert [item['id'] for item in kept['plan']] == ['p1', 'p3'] and kept['planLast'] == 3
+    assert sessions.run_day(tmp_path, coordinator(tmp_path), ROLL + timedelta(hours=1), 'close', state_of=alive) == 0
     assert not {'plan', 'planLast'} & set(data(tmp_path))
 
 
-def test_the_text_says_what_carried_and_what_dropped(tmp_path, capsys):
+def test_the_text_says_what_carried_and_drops_no_plan_item(tmp_path, capsys):
     setting(tmp_path, close=False)
-    assert roll(tmp_path, capsys, as_json=False) == 'rolled: 0 dropped: j1 j3 j2'
+    assert roll(tmp_path, capsys, as_json=False) == 'rolled: 0 dropped: none'
 
 
 def notebook(root):

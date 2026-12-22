@@ -47,6 +47,7 @@ import testing_hold
 import testing_models
 import testing_once
 import testing_select
+import testing_shape_command
 import testing_sizes
 from testing_argv import NODE_FALLBACKS, _env_get, _find_bash, _resolve_node, env_value, resolve_argv
 from testing_argv import cannot_start_reason as _cannot_start_reason
@@ -866,10 +867,18 @@ class RunPlan:
     partial_reuse: bool = False         # a full tier that reuses some targets one by one (no whole-tier pass)
     touched: tuple[str, ...] = ()       # the changed paths (--since, --files): their size flags print and record
     size_flags: list[dict[str, Any]] = field(default_factory=list)  # testing_sizes.flagged: {path, lines, status}
+    shape_flags: list[dict[str, Any]] = field(default_factory=list)  # testing_shape flags of the --since change
+    shape_exempt: list[dict[str, Any]] = field(default_factory=list)  # codeShape.exempt entries the change added
     narrowed: dict[str, testing_select.Narrowed] = field(default_factory=dict)  # targeted: test files per target
     picks: dict[str, list[str]] = field(default_factory=dict)  # target -> the changed paths that selected it
     proven: frozenset[str] = frozenset()  # heads already proven by a clean full pass: a whole reuse adds no line
     asked_full: bool = False            # --full said so (a fallback to the full tier is not)
+
+
+def _shape_data(plan: RunPlan) -> dict[str, Any]:
+    """shapeFlags and shapeExempt for the --json output and the record line, each only when non-empty."""
+    return {**({'shapeFlags': plan.shape_flags} if plan.shape_flags else {}),
+            **({'shapeExempt': plan.shape_exempt} if plan.shape_exempt else {})}
 
 
 def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], args: argparse.Namespace,
@@ -1051,7 +1060,7 @@ def _is_heavy(config: Config, records: Sequence[Mapping[str, Any]], unit: str, f
 
 REVIEW_CHECKS = {'findings': testing_findings, 'done-when': testing_done_when, 'models': testing_models,
                  'escapes': testing_escapes}  # read-only
-MODULE_COMMANDS = {'sizes': testing_sizes, 'turn': testing_turn, 'hold': testing_hold, 'behind': testing_behind, 'covered': testing_covered, **REVIEW_CHECKS}  # each: add_parser, command
+MODULE_COMMANDS = {'sizes': testing_sizes, 'shape': testing_shape_command, 'turn': testing_turn, 'hold': testing_hold, 'behind': testing_behind, 'covered': testing_covered, **REVIEW_CHECKS}  # each: add_parser, command
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1275,9 +1284,11 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
     plan.size_flags = testing_sizes.flagged(root, plan.touched, config.file_lines)
     sizes_said = [testing_sizes.flag_text(flag, config.file_lines) for flag in plan.size_flags]  # exit unchanged
     if plan.nothing_to_test:
+        plan.shape_flags, plan.shape_exempt, shape_said = testing_shape_command.run_lines(root, args.since, plan.touched,
+                                                                                          config)
         report.data.update(scope=plan.scope, full=False, selected=[], not_running=plan.not_running,
-                           nothing_to_test=True, sizeFlags=plan.size_flags)
-        for text in [f'testing.py run: {plan.scope}', *sizes_said]:
+                           nothing_to_test=True, sizeFlags=plan.size_flags, **_shape_data(plan))
+        for text in [f'testing.py run: {plan.scope}', *sizes_said, *shape_said]:
             report.say(text)
         report.say('NOTHING TO TEST: no target reads the changed paths (nothing run, nothing proven)')
         for name, why in plan.not_running.items():
@@ -1306,6 +1317,8 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
             if args.json:
                 print(json.dumps({'exit': 2, 'error': message}))
             return 2
+    plan.shape_flags, plan.shape_exempt, shape_said = testing_shape_command.run_lines(root, args.since, plan.touched,
+                                                                                      config)  # exit unchanged
     if not args.plan:
         holder = testing_lanes.turn_or_holder(turn, config, root, records, plan, report, sys.modules[__name__])
         if holder is not None:
@@ -1333,6 +1346,7 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
             grown = not {u for u in fresh.units if u not in fresh.reused} <= planned
             if fresh.error is None and not fresh.nothing_to_test and not widened and not grown:  # else as planned
                 fresh.size_flags = plan.size_flags
+                fresh.shape_flags, fresh.shape_exempt = plan.shape_flags, plan.shape_exempt
                 plan = fresh
     to_run = [unit for unit in plan.units if unit not in plan.reused]
     cannot: dict[str, str] = {}
@@ -1357,12 +1371,13 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
             return report.finish(PAUSED_EXIT)
 
     report.data.update(scope=plan.scope, full=plan.full, selected=plan.units, not_running=plan.not_running,
-                       sizeFlags=plan.size_flags, files={u: list(n.files) for u, n in plan.narrowed.items() if n.files})
+                       sizeFlags=plan.size_flags, files={u: list(n.files) for u, n in plan.narrowed.items() if n.files},
+                       **_shape_data(plan))
     report.say(f'testing.py run: {plan.scope}; {len(to_run)} to run, {len(plan.reused)} reused, '
                f'{len(plan.not_running)} not running')
     for text in plan.notes:
         report.note(text)
-    for text in sizes_said:
+    for text in [*sizes_said, *shape_said]:
         report.say(text)
     seen: set[int] = set()
     for unit in plan.units:
@@ -1629,7 +1644,8 @@ def _record_lines(config: Config, root: Path, plan: RunPlan, to_run: Sequence[st
                 'test_seconds': outcome.test_seconds, 'slowest': outcome.slowest[:config.slowest],
                 'forced_full_by': forced, 'reason': outcome.reason, 'who': who,
                 'cpu_percent': outcome.cpu_percent, 'peak_rss_bytes': outcome.peak_rss_bytes,
-                'sizeFlags': plan.size_flags, 'fresh': fresh, **({'committed_tree': clean} if target == 'full' else {}),
+                'sizeFlags': plan.size_flags, **_shape_data(plan), 'fresh': fresh,
+                **({'committed_tree': clean} if target == 'full' else {}),
                 **({} if outcome.processes is None else {'processes': outcome.processes}),
                 **({} if outcome.workers is None else {'workers': outcome.workers})}
 

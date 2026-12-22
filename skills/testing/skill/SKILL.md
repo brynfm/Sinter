@@ -19,8 +19,8 @@ project guide test lines (adopt.md), CI test rules; feature-test findings go to 
 - `testing.py check-map`: every file's category; exit 1 while any is unmatched (`--tracked`).
 - `testing.py checked`: records a check (clears CHECK DUE).
 - `testing.py hold [--slots N] -- CMD ...`: CMD (any heavy job) holds the test turn; 75 = held.
-- `testing.py sizes`: code files past the line limits (`fileLines`); exit 1 = one new or grown past hard
-  (`--since REF`).
+- `testing.py sizes` / `shape`: `fileLines` / `codeShape` limits; 1 = grown past hard / a FAIL (`--since REF`;
+  shape `--job ID`).
 - `testing.py behind`: background task after a landing: tests landed commits in own checkout, names the breaker.
 
 **Review checks** `findings`, `done-when`, `models`: read-only, 1 = flagged; `escapes`: count, exit 0; `--help` each.

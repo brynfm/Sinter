@@ -197,8 +197,8 @@ def _files_text(last: Mapping[str, Any]) -> str:
 
 def _line_facts(record: Mapping[str, Any]) -> dict[str, Any]:
     """head, exit and who of a run line, for status.json: the rule quotes record lines by who. sizeFlags (the run's
-    touched files past a line limit) and reason (`all skipped`: nothing proven) only when the line has them: a
-    reviewer reads them here."""
+    touched files past a line limit), shapeFlags and shapeExempt (code shape) and reason (`all skipped`: nothing
+    proven) only when the line has them: a reviewer reads them here."""
     head, code, who, sizes = record.get('head'), record.get('exit'), record.get('who'), record.get('sizeFlags')
     reason, files = record.get('reason'), record.get('files')
     return {**({'files': len(files)} if isinstance(files, list) else {}),  # a narrowed run: these test files only
@@ -207,6 +207,8 @@ def _line_facts(record: Mapping[str, Any]) -> dict[str, Any]:
             'who': {key: value if isinstance(value, str) else None for key, value in who.items()}
             if isinstance(who, dict) else None,
             **({'sizeFlags': [flag for flag in sizes if isinstance(flag, dict)]} if isinstance(sizes, list) else {}),
+            **{key: [flag for flag in record[key] if isinstance(flag, dict)]
+               for key in ('shapeFlags', 'shapeExempt') if isinstance(record.get(key), list)},
             **({'reason': reason} if isinstance(reason, str) else {})}
 
 

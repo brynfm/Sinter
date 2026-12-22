@@ -51,7 +51,7 @@ Review rounds:
   findings fixed in the final review's one pass). Task
   review only for a risky task (history, data, deployments, security, concurrency and timing), right after it.
   Overrides subagent-driven-development's review after every task. A review reads the record lines (`testing.py status
-  --json`), never re-runs.
+  --json`), never re-runs; code-shape findings: only FAIL/WARN the job caused.
 - Land first, review behind (owner 2026-12-18): tests the testing rule asks before landing and, with a visible use, one
   real run -> land, tell the user it works and its review runs; launch it at once (a risky task's own, else the
   feature's). The job stays open until its findings close; a Critical one: fixed or reverted before other work.
@@ -81,7 +81,8 @@ Worktrees: sequential builders run in the main tree, no `isolation`; `isolation:
 
 An agent's brief carries every decision (it has no conversation), a `Job: j<id>` line when on a job (the coordinator
 mod adds it; without the mod, write it), and bounds its context: files and line ranges it needs, the targeted test
-command with its BASE; grep first, each range once, at most 150 lines, test output to a file and read its tail. It
+command with its BASE; grep first, each range once, at most 150 lines, test output to a file and read its tail;
+comments: why or the constraint. It
 quotes the decision-hit lines for its topic (`sessions.py go`, `grant`, `queue` print them; else
 `knowledge.py find --decisions`): work that redoes or contradicts one -> ask the user first.
 More (`Context cap: Nk`, the rule-file load per file read, usage watch, extra lines for an agent type other than `lean-worker`, a command-guard review's brief): sessions skill `agent-rules.md`.

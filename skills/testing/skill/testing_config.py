@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import testing_day
+import testing_shape
 import testing_sizes
 
 MAP_PATH = '.claude/tests.json'
@@ -66,6 +67,7 @@ class Config:
     env_keys: tuple[str, ...]
     hashes: dict[str, str]           # target name, or 'full' -> config hash of that entry
     file_lines: testing_sizes.FileLines = testing_sizes.FileLines()  # `sizes` limits: soft, hard, exempt globs
+    code_shape: testing_shape.CodeShape = testing_shape.CodeShape()  # `shape` limits and exemptions
     day_budget: testing_day.DayBudget | None = None  # the day's wall minutes per kind of day (warning only)
 
     def target(self, name: str) -> Target:
@@ -84,7 +86,7 @@ class Config:
 
 
 TOP_KEYS = frozenset({'version', 'full', 'targets', 'no_tests', 'full_on', 'shared_inputs', 'slowest',
-                      'reuse_max_age_hours', 'tool_versions', 'env_keys', 'fileLines', 'day_budget'})
+                      'reuse_max_age_hours', 'tool_versions', 'env_keys', 'fileLines', 'codeShape', 'day_budget'})
 FULL_KEYS = frozenset({'command', 'covers', 'budget_minutes', 'junit', 'timeout_seconds', 'side_by_side'})
 TARGET_KEYS = frozenset({'name', 'paths', 'command', 'inputs', 'budget_seconds', 'timeout_seconds', 'junit', 'one',
                          'tier', 'fallback', 'always', 'budget_processes', 'keys', 'batch_shared', 'alone', 'main', 'note',
@@ -290,5 +292,6 @@ def load_config(root: Path) -> Config:
         env_keys=env_keys,
         hashes=hashes,
         file_lines=testing_sizes.parse_limits(data),
+        code_shape=testing_shape.parse_shape(data),
         day_budget=testing_day.parse(data),
     )

@@ -167,6 +167,7 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_project_commands   project, projects, gates
     sessions_ask_record         ask records in a session's payload: put, scope check, unstick, lines (j414)
     sessions_handover           backlog, wait, status, asked
+    sessions_shape_gate         a job's own close asks testing.py shape --job first, before the write
     sessions_ask                ask: commands and questions for the user, --for, relayed answers (j414)
     sessions_remote             remote: the switch, its check and PreToolUse hook (j631)
     sessions_relayed            ask --for S --answer: the coordinator's relayed answers, open-checked in the write (j377)
@@ -372,6 +373,7 @@ import sessions_gpu
 import sessions_privacy
 import sessions_trust_cli
 import sessions_calls
+import sessions_shape_gate
 from sessions_parser import build_parser
 from sessions_role import run_role
 from sessions_msg import run_msg
@@ -804,6 +806,7 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
         print(json.dumps({'error': text}) if as_json else text)
 
     try:
+        sessions_shape_gate.before_close(args, root, env)
         return sessions_pi.after_command(args, _in_scope(lambda: _dispatch(args, root, env, now)))
     except Exception as error:  # noqa: BLE001 - failure_of names the ones with words; the rest raise as before
         failure = sessions_tick.failure_of(error)

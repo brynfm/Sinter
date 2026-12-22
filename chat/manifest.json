@@ -5,7 +5,7 @@
       "rules/testing.md": "db74506bdba926733bc0b25dd319802ed82c3d73311405b6fbe3981bbe373304",
       "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
       "rules/working-with-the-user.md": "0c85d5eebd4faa3e537c7be300a626ae473bf37d68a07aaa4dab759d34d147df",
-      "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77"
+      "rules/writing.md": "5029dd75d405190b8fa99191f9ab2b5f92bcb29b6fc448845bad31eadac61797"
     }
   },
   "skills": {
@@ -730,8 +730,8 @@
       "variant": "chat/skills/testing/SKILL.md",
       "variant_of": "skills/testing/skill/SKILL.md",
       "pins": {
-        "skills/testing/skill/SKILL.md": "761bb7f489faa2500ba6dd69bf90b9e6cb9ec96042242400bf462d82ad62005a",
-        "skills/testing/skill/adopt.md": "d6d258652adae1f8872909f1adcadaf633362072debea4308b4dcd2c5259d8ba"
+        "skills/testing/skill/SKILL.md": "6de42c21e5fcc59a200be1bf807fc048a542c2b88020fcdcedc36e064c96faa0",
+        "skills/testing/skill/adopt.md": "6cb2f8125c68f43b267ce34c2652f8bbc29de0d9b12d3fd7bcb0bef6fd0406cf"
       },
       "files": [
         {
@@ -747,6 +747,16 @@
         {
           "path": "testing_sizes.py",
           "source": "skills/testing/skill/testing_sizes.py",
+          "action": "copy"
+        },
+        {
+          "path": "testing_shape.py",
+          "source": "skills/testing/skill/testing_shape.py",
+          "action": "copy"
+        },
+        {
+          "path": "testing_shape_command.py",
+          "source": "skills/testing/skill/testing_shape_command.py",
           "action": "copy"
         },
         {
@@ -1139,7 +1149,7 @@
       "pins": {
         "rules/values.md": "e170291c94d363d632d9b14e8fc257f2b28478618ec30d19d9c8fd1f59baebb5",
         "rules/working-with-the-user.md": "0c85d5eebd4faa3e537c7be300a626ae473bf37d68a07aaa4dab759d34d147df",
-        "rules/writing.md": "c7f58d73f68b06f9ca316cbcbfbda06f1ca31ae981901929e8a990dc9c22aa77",
+        "rules/writing.md": "5029dd75d405190b8fa99191f9ab2b5f92bcb29b6fc448845bad31eadac61797",
         "rules/testing.md": "db74506bdba926733bc0b25dd319802ed82c3d73311405b6fbe3981bbe373304",
         "rules/budget.md": "65cb93b13a9d9e2cf3675f5bcbfb66f57bb3d7452a95ab905ce8761d07fc9439",
         "rules/attribution.md": "f0aa7dd1647743e34546a41e227b27806f3d5ca438bd255dd5ed82ea05a5345d"

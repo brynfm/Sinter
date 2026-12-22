@@ -4,13 +4,14 @@ The user rarely reads docs, specs, plans, handoffs, doctrine or memory: Claude i
 in context later. Write those terse, caveman-middle: no articles, filler, hedges or narrative; fragments, bullets, `->`,
 `=`; rule first, evidence pointer after (`docs/evidence/`); code, paths, numbers, names exact.
 
-Code (Claude is its reader): comments terse, same style; what, why, which constraint is guarded; history -> commit message
-or `docs/evidence/`; a design decision (feel, intent, the user's choices) not in that system's spec -> add it to the spec
-before cutting it; no comment that restates the code. Names clear, full-word, in the language's own convention (`isLoggedIn`, `retry_count`):
-never abbreviate to save tokens: cryptic names cause wrong edits. Trim a file's long comments when already editing it, never as a sweep across others' files.
+Code (Claude is its reader): comments terse: what, why, constraint guarded, never restating code; docstring
+one line unless the signature hides a contract; design decisions (feel, intent, user's choices) -> spec before
+cutting the comment; other reasons -> spec or `docs/evidence/` (pointer where a reader would undo a guard);
+history, ids -> commit message; limits: `testing.py shape`. Names full-word, the language's convention
+(`isLoggedIn`, `retry_count`), never abbreviated: cryptic names cause wrong edits. Trim long comments only in edited files.
 Code files: one reason to change each, behind a small interface. Past the soft line limit (`testing.py sizes`), split
-along that seam before adding more; a new or growing file never passes the hard limit. Generated code, data tables and
-tests are exempt. Never split code that belongs together just to shrink it.
+along that seam before adding more; a new or growing file never passes the hard limit. Generated code, data tables,
+tests: exempt. Never split cohesive code just to shrink it.
 
 # Writing for people
 

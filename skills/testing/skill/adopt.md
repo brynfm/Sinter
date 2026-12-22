@@ -35,6 +35,8 @@ import and managed sections intact. Guide edits require owner approval. The test
    `tool_versions` / `env_keys`: tool versions and env values a result depends on (joins every reuse id).
    `fileLines` (optional): `{"soft": N, "hard": N, "exempt": [globs]}` replaces `testing.py sizes`' line limits
    (defaults: `SOFT_LINES`, `HARD_LINES` in testing_sizes.py); `exempt` adds to its tests, generated, vendored globs.
+   `codeShape` (optional): `testing.py shape` limits (defaults: constants in testing_shape.py); `exempt`:
+   `[{"glob", "measure", "reason"}]`, a reason each (the map owner's OK).
 6. Full tier: the gate script's real command -> `full.command`, `covers` = `"all"` or the target names it runs (read
    the script, not its name; never `knowledge-budget`: a beside target, the map loader refuses it in a list). No such script -> omit `command`: the full tier runs every target. The gate's own checks:
    tests' temp = a folder of the run's (TEMP/TMP or TMPDIR, set after the compile, gone with the run), and a passing
