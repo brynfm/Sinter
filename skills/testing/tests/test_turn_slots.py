@@ -12,6 +12,7 @@ import testing_budget
 import testing_peak
 import testing_slots
 import testing_turn
+import testing_turn_wait
 from testing_queue import CALL_LIMIT_SECONDS, WAITING, Queue, Ticket
 from testing_slots import ALL, Need
 from testing_turn import Turn
@@ -38,6 +39,7 @@ def two_slots(monkeypatch):
     monkeypatch.setenv('SINTER_TEST_SLOTS', '2')
     monkeypatch.setattr(testing_slots, 'machine_threads', lambda *args: 16)
     room(monkeypatch, 1000)
+    monkeypatch.setattr(testing_peak, 'holder_rss', lambda info: 0)  # a holder made here is this pytest process
 
 
 def hold_raw(where: Path, slot: int, info: dict | None) -> int:
@@ -290,8 +292,8 @@ def turn_wait(where, now, key='w', during=None):
             during()
 
     env = {'SINTER_TEST_QUEUE_DIR': str(where), 'SINTER_TEST_SLOTS': '2'}
-    code = testing_turn.wait_turn(env, key, 'p', said.append, clock=lambda: now[0] / SECOND, sleep=sleep,
-                                  now_ns=lambda: now[0])
+    code = testing_turn_wait.wait_turn(env, key, 'p', said.append, clock=lambda: now[0] / SECOND, sleep=sleep,
+                                       now_ns=lambda: now[0])
     return code, said
 
 

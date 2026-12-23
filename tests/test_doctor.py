@@ -287,6 +287,23 @@ def test_an_empty_config_dir_gives_nulls_and_zeros(tmp_path, monkeypatch):
 
 
 
+def test_graphify_footprint_lists_what_upstreams_installer_left_and_is_empty_when_clean(tmp_path, monkeypatch):
+    made, _ = probes(tmp_path, monkeypatch)
+    claude, project = tmp_path / 'home' / '.claude', tmp_path / 'project'
+    (project / 'CLAUDE.md').write_text('# Rules\n### graphify\nCode graph: graph.py callers first\n', encoding='utf-8')
+    assert doctor.survey(a_zip(tmp_path), made)['graphify_footprint'] == []
+    (claude / 'skills' / 'graphify').mkdir(parents=True)
+    (claude / 'CLAUDE.md').write_text('mine\n\n# graphify\n- text\n', encoding='utf-8')
+    (project / 'AGENTS.md').write_text('## graphify\n', encoding='utf-8')
+    write_json(project / '.claude' / 'settings.json', {'hooks': {'PreToolUse': [{'hooks': [
+        {'type': 'command', 'command': 'C:\\bin\\graphify.exe hook-guard read'}]}]}})
+    write_json(project / '.codex' / 'hooks.json', {'hooks': {'PreToolUse': [{'matcher': 'Bash', 'hooks': [
+        {'type': 'command', 'command': '"C:\\my bin\\graphify.exe" hook-check'}]}]}})
+    assert doctor.survey(a_zip(tmp_path), made)['graphify_footprint'] == [config.posix(path) for path in (
+        claude / 'CLAUDE.md', project / 'AGENTS.md', project / '.claude' / 'settings.json',
+        project / '.codex' / 'hooks.json', claude / 'skills' / 'graphify')]
+
+
 def test_a_relative_config_dir_is_reported_not_raised(tmp_path, monkeypatch):
     # j462: doctor reads any machine; a relative CLAUDE_CONFIG_DIR is a finding the setup skill reads
     made, _ = probes(tmp_path, monkeypatch, env={'CLAUDE_CONFIG_DIR': '~/.claude'})
@@ -654,7 +671,7 @@ def test_doctor_on_an_empty_config_dir_exits_0_and_prints_one_object(tmp_path, m
     found = json.loads(out)
     assert found['claude_dir']['exists'] is False and found['claude_dir']['record_machine'] is None
     assert set(found) == {'os', 'python', 'git', 'claude', 'code', 'surface', 'sandbox', 'marketplace_policy',
-                          'sinter', 'claude_dir', 'folders', 'memory', 'antigravity'}
+                          'sinter', 'claude_dir', 'folders', 'memory', 'graphify_footprint', 'antigravity'}
 
 
 # antigravity block (j56 D5)
@@ -689,7 +706,7 @@ def test_doctor_old_keys_unchanged(tmp_path, monkeypatch):
     before = doctor.survey(a_zip(tmp_path), made)
     assert list(before)[-1] == 'antigravity'
     assert set(before) == {'os', 'python', 'git', 'claude', 'code', 'surface', 'sandbox', 'marketplace_policy',
-                           'sinter', 'claude_dir', 'folders', 'memory', 'antigravity'}
+                           'sinter', 'claude_dir', 'folders', 'memory', 'graphify_footprint', 'antigravity'}
     (made.home / '.gemini' / 'config' / 'plugins' / 'sinter').mkdir(parents=True)
     (made.home / '.gemini' / 'sinter').mkdir(parents=True)
     (made.home / '.gemini' / 'sinter' / 'installed.json').write_text('{"machine": "m"}', encoding='utf-8')

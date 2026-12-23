@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from helpers import ROOT, World
-from sinterlib import antigravity, config, proven, rollback
+from sinterlib import antigravity, config, extensions, proven, rollback
 
 NOW = datetime(2026, 11, 25, 9, 30, 0)
 NOT_PROVEN = 'Not proven: this tree is not on origin/main (push, then install again).'
@@ -97,8 +97,8 @@ def ref(repo: Path, name: str):
     return done.stdout.strip() if done.returncode == 0 else None
 
 
-def prove(repo, canary=True, harness=config.CLAUDE, dirty=(), extensions_failed=False):
-    return proven.prove(repo, canary, harness, list(dirty), extensions_failed)
+def prove(repo, canary=True, harness=config.CLAUDE, dirty=(), extensions_failed=False, started=None):
+    return proven.prove(repo, canary, harness, list(dirty), extensions_failed, started or ref(repo, 'HEAD'))
 
 
 def proven_line(sha: str) -> str:
@@ -176,6 +176,53 @@ def test_a_head_off_origin_main_proves_nothing(tmp_path):
     commit(repo, 'local only')  # diverged: neither holds the other
     assert prove(repo) == [NOT_PROVEN]
     assert ref(repo, 'refs/heads/good') is None
+
+
+def docs_commit(repo: Path, text: str) -> str:
+    (repo / 'docs').mkdir(exist_ok=True)
+    return commit(repo, text, 'docs/note.md')
+
+
+def test_commits_only_in_docs_after_the_push_prove_the_pushed_commit(tmp_path):
+    repo, one = new_repo(tmp_path / 'Sinter')
+    docs_commit(repo, 'a')
+    docs_commit(repo, 'b')
+    assert prove(repo) == [proven_line(one)]
+    assert ref(repo, 'refs/heads/good') == one
+
+
+@pytest.mark.parametrize('name', ['file.txt', 'docs.txt', 'skills/docs/note.md'])
+def test_an_unpushed_commit_outside_docs_still_proves_nothing(tmp_path, name):
+    repo, _ = new_repo(tmp_path / 'Sinter')
+    (repo / name).parent.mkdir(parents=True, exist_ok=True)
+    commit(repo, 'local only', name)
+    docs_commit(repo, 'a')  # the newest commit alone is docs: the whole difference counts
+    assert prove(repo) == [NOT_PROVEN]
+    assert ref(repo, 'refs/heads/good') is None
+
+
+def test_a_file_moved_into_docs_is_not_a_docs_only_change(tmp_path):
+    repo, _ = new_repo(tmp_path / 'Sinter')
+    (repo / 'docs').mkdir()
+    git(repo, 'mv', 'file.txt', 'docs/file.txt')
+    git(repo, 'commit', '-q', '-m', 'moved')
+    assert prove(repo) == [NOT_PROVEN]
+
+
+def test_a_git_error_is_never_a_docs_only_change(tmp_path):
+    repo, one = new_repo(tmp_path / 'Sinter')
+    assert proven.docs_only(repo, one, one) is True
+    assert proven.docs_only(repo, one, 'f' * 40) is False
+
+
+def test_a_commit_landing_during_the_install_is_never_proven_unless_docs_only(tmp_path):
+    repo, one = new_repo(tmp_path / 'Sinter')
+    two = commit(repo, 'two')
+    push(repo, 'main')  # landed and pushed while the files of `one` were installed
+    assert prove(repo, started=one) == [proven.MOVED]
+    assert ref(repo, 'refs/heads/good') is None
+    docs_commit(repo, 'a')
+    assert prove(repo, started=two) == [proven_line(two)]
 
 
 def test_good_moves_only_forward(tmp_path):
@@ -301,6 +348,21 @@ def test_no_origin_good_or_a_canary_means_no_gate(tmp_path):
     assert proven.gate(repo, True) == ([], True)  # a canary
 
 
+def test_docs_commits_after_a_proof_keep_the_gate_open(tmp_path):
+    repo, one = new_repo(tmp_path / 'Sinter')
+    push(repo, one, 'good')
+    docs_commit(repo, 'a')
+    assert proven.gate(repo, False) == ([], True)  # past origin/good
+    two = commit(repo, 'two')
+    assert proven.gate(repo, False)[1] is False
+    push(repo, two)
+    assert prove(repo) == [proven_line(two)]
+    docs_commit(repo, 'b')
+    assert proven.gate(repo, False) == ([], True)  # past this clone's own proof
+    commit(repo, 'three')
+    assert proven.gate(repo, False)[1] is False
+
+
 def stale_good(repo: Path) -> str:
     """origin/good at a commit sharing no history with HEAD, as a public clone keeps it after the history push
     (j214 D5) until `git fetch --prune`."""
@@ -420,6 +482,22 @@ def test_a_canary_install_that_checks_clean_moves_good_before_the_check_line(tmp
     assert ref(world.sinter, 'refs/heads/good') == head
 
 
+def test_a_shipped_commit_pushed_during_the_canary_install_is_not_proven(tmp_path, monkeypatch):
+    world = committed_world(tmp_path, canary=True)
+    own_apply = extensions.apply
+
+    def landed(*args):  # after the files are written; README.md: the self-check cannot see it
+        world.sinter_file('README.md', 'landed meanwhile')
+        git(world.sinter, 'add', 'README.md')
+        git(world.sinter, 'commit', '-q', '-m', 'two')
+        push(world.sinter, 'main')
+        return own_apply(*args)
+    monkeypatch.setattr(extensions, 'apply', landed)
+    code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
+    assert code == 0 and proven.MOVED in out.splitlines(), out
+    assert ref(world.sinter, 'refs/heads/good') is None
+
+
 def test_a_machine_that_is_no_canary_moves_no_good(tmp_path):
     world = committed_world(tmp_path)
     code, out = world.run('install', '--machine', 'home', '--apply', now=NOW)
@@ -427,7 +505,8 @@ def test_a_machine_that_is_no_canary_moves_no_good(tmp_path):
     assert ref(world.sinter, 'refs/heads/good') is None
 
 
-def test_an_antigravity_canary_moves_no_good_and_an_antigravity_install_is_gated(tmp_path, monkeypatch):
+def antigravity_world(tmp_path, monkeypatch) -> World:
+    """A World with the Antigravity plugin's own files, not yet a repo."""
     monkeypatch.setattr(antigravity, 'find_interpreter', lambda command: '/usr/bin/python3')
     monkeypatch.setattr(antigravity, 'validate', lambda root: [])
     world = World(tmp_path)
@@ -440,6 +519,33 @@ def test_an_antigravity_canary_moves_no_good_and_an_antigravity_install_is_gated
     for core in ('skills/sessions/skill/outside_hook_core.py',  # the board hook's core, shipped beside it (j361)
                  'skills/sessions/skill/pi/pi_budget_start.py'):  # and its start-line spawn (rule budget)
         world.sinter_file(core, (ROOT / core).read_bytes())
+    return world
+
+
+# README.md is shipped but no install writes it: only the version can fail the check.
+@pytest.mark.parametrize('name, passes', [('docs/note.md', True), ('README.md', False)])
+def test_a_commit_during_an_antigravity_install_fails_its_check_unless_docs_only(tmp_path, monkeypatch, name, passes):
+    world = antigravity_world(tmp_path, monkeypatch)
+    git(world.sinter, 'init', '-q', '-b', 'main')
+    git(world.sinter, 'add', '-A')
+    git(world.sinter, 'commit', '-q', '-m', 'one')
+    one = ref(world.sinter, 'HEAD')
+
+    def landed(root):  # runs after the plugin is written, before the self-check
+        world.sinter_file(name, 'landed meanwhile')
+        git(world.sinter, 'add', '-A')
+        git(world.sinter, 'commit', '-q', '-m', 'two')
+        return []
+    monkeypatch.setattr(antigravity, 'validate', landed)
+    code, out = world.run('install', '--harness', 'antigravity', '--machine', 'home', '--apply', now=NOW)
+    assert ref(world.sinter, 'HEAD') != one
+    assert (code == 0, out.splitlines()[-1]) == (passes, 'Check: pass' if passes else 'Check: FAIL'), out
+    code, out = world.run('status', '--harness', 'antigravity')
+    assert code == 0 and ('plugin.json' in out) is not passes, out
+
+
+def test_an_antigravity_canary_moves_no_good_and_an_antigravity_install_is_gated(tmp_path, monkeypatch):
+    world = antigravity_world(tmp_path, monkeypatch)
     world.sinter_file(config.LOCAL_LIST_DEFAULT, json.dumps({'base': 'home', 'canary': True}))
     git(world.sinter, 'init', '-q', '-b', 'main')
     git(world.sinter, 'add', '-A')
@@ -513,6 +619,8 @@ def test_rollback_advice_names_unproven_only_where_the_gate_applies(monkeypatch,
     monkeypatch.setattr(proven, '_is_ancestor', lambda sinter, older, newer: False)
     assert rollback._advice(tmp_path, start, end) == (back + ' To stay back: git checkout aaaaaaa, then install with '
                                                       "--unproven only on the user's yes")
+    monkeypatch.setattr(proven, 'docs_after', lambda sinter, older, newer: True)  # the gate passes it too
+    assert rollback._advice(tmp_path, start, end) == back + ' To stay back: git checkout aaaaaaa'
     # final M8: a canary is never gated: the commit before, no --unproven, whatever origin/good holds
     assert rollback._advice(tmp_path, start, end, canary=True) == back + ' To stay back: git checkout aaaaaaa'
     monkeypatch.setattr(proven, 'origin_good', lambda sinter: 'f' * 40)

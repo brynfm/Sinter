@@ -21,6 +21,7 @@
 
 
 
+
 const vscode                          = require('vscode')
 const fs                           = require('node:fs')
 const path                             = require('node:path')
@@ -46,6 +47,7 @@ const { STATE_TIMEOUT_MS, Reopener }            = require('./reopen.js')
 const { SESSION_ID, OPEN_COMMAND, claudeTabs }           = require('./route.js')
 const { SeenStamp }          = require('./seen.js')
 const { installedClone, startSinterUpdates }                  = require('./sinterUpdate.js')
+const { levelAsker }                 = require('./sinterLevel.js')
 
 
 const PAGE_FILES = ['index.html', 'style.css', 'app.js']
@@ -103,12 +105,14 @@ class BoardView extends Reopener                                   {
 
 
                                    // the page's Update Sinter button: activate sets it (sinterUpdate.ts ask)
+                                             // the page's level buttons: activate sets it (sinterLevel.ts)
 
   constructor(stopAbove        , preferences            , roots                ) {
     super()
     this.preferences = preferences
     this.publicationRoots = roots
     this.updateSinter = () => {}
+    this.askLevel = () => {}
     this.painted = false
     this.stopAbove = stopAbove
     this.readyAsk = 0
@@ -198,6 +202,7 @@ class BoardView extends Reopener                                   {
       if (message && message.type === 'openAll') void this.openAll()
       if (message && message.type === 'setCap') this.setCap(message.provider, message.usd)
       if (message && message.type === 'updateSinter') this.updateSinter()
+      if (message && message.type === 'setLevel') this.askLevel(message.level)
     })
     if (first || !this.folder) this.show()
     else this.paintPage(host.webview, this.folder)
@@ -319,7 +324,7 @@ class BoardView extends Reopener                                   {
     const data = parseData(text)
     if (data) {
       this.latest = data
-      this.post({ type: 'board', data })
+      this.post({ type: 'board', data, setsLevel: true })
       this.postPending()
       this.postTerminals()
     } else if (retry) setTimeout(() => this.send(false), 1000)
@@ -741,8 +746,11 @@ function activate(context                     , stopAbove         = os.homedir()
     forgetOpened: (id, folder) => board.forgetOpened(id, folder),
     exec: runFile, recheck: (id, folder) => board.recheck(id, folder),
   })
-  const updates = startSinterUpdates(vscode, context.globalState, pythonNow, process.env, os.homedir()) // check daily
+  const guard = { running: false } // one sinter.py run at a time: update or level change
+  const updates = startSinterUpdates(vscode, context.globalState, pythonNow, process.env, os.homedir(), guard) // check daily
   board.updateSinter = () => void updates.ask()
+  const askLevel = levelAsker(vscode, pythonNow, process.env, os.homedir(), guard)
+  board.askLevel = level => void askLevel(level)
   board.reopenTerminal = (id, name, cwd, folder, asked) =>
     opens.reopen(id, name, cwd, folder, asked, asked ? board.automatic(id, folder).start?.current : undefined)
   const closes = new CloseAsks(() => board.automaticFolder(), board, opens)

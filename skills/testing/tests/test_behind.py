@@ -150,6 +150,54 @@ def test_a_rebased_landing_is_covered_by_its_branchs_passed_job_run(repo, tmp_pa
     assert fake.calls == [] and stored_from(tmp_path) == landed, said
 
 
+def test_a_subject_with_a_note_beside_the_job_counts_for_that_job_alone(repo, tmp_path):
+    from testing_records import read_records
+    import testing_covered
+    base = commit(repo, 'ok', 'base')
+    commit(repo, 'ok 2', 'Verbs keep their check (j7 review M1)')
+    commit(repo, 'ok 3', 'Front page (j7, draft)')
+    other = [commit(repo, text, subject) for text, subject in (
+        ('ok 4', 'Close (j70 draft)'), ('ok 5', 'As j7 did (see j7)'), ('ok 6', 'Close (j7 draft) again'),
+        ('ok 7', 'j8: close (j7 review M1)'))]  # the leading job is the commit's own
+    head = git(repo, 'rev-parse', 'HEAD')
+    job_run(tmp_path, 'j7', head, base)
+    assert testing_covered.untested(repo, base, head, read_records(tmp_path / 'records')) == other
+    job_run(tmp_path, 'j8', head, base)
+    assert testing_covered.untested(repo, base, head, read_records(tmp_path / 'records')) == other[:-1]
+
+
+def test_a_git_that_gives_no_patch_id_still_covers_the_runs_own_commits(repo, tmp_path, monkeypatch):
+    from testing_records import read_records
+    import testing_covered
+    monkeypatch.setattr(testing_covered, '_patch_ids', lambda *args: {})
+    base = commit(repo, 'ok', 'base')
+    git(repo, 'checkout', '-q', '-b', 'j7')
+    ran = commit(repo, 'ok 2', 'j7: change')
+    job_run(tmp_path, 'j7', ran, base)
+    records = read_records(tmp_path / 'records')
+    assert testing_covered.untested(repo, base, ran, records) == []
+    git(repo, 'checkout', '-q', 'main')
+    (repo / 'other.txt').write_text('x')
+    git(repo, 'add', '-A')
+    git(repo, 'commit', '-q', '-m', 'docs')
+    start = git(repo, 'rev-parse', 'HEAD')
+    git(repo, 'cherry-pick', ran)
+    landed = git(repo, 'rev-parse', 'HEAD')
+    assert testing_covered.untested(repo, start, landed, records) == [landed]
+
+
+def test_a_change_of_indent_is_not_the_change_the_run_held(repo, tmp_path):
+    from testing_records import read_records
+    import testing_covered
+    base = commit(repo, 'if x:\n    a()\nb()\n', 'base')
+    git(repo, 'checkout', '-q', '-b', 'j7')
+    ran = commit(repo, 'if x:\n    a()\n    b()\n    c()\n', 'j7: c')
+    git(repo, 'checkout', '-q', 'main')
+    landed = commit(repo, 'if x:\n    a()\n    b()\nc()\n', 'j7: c')
+    job_run(tmp_path, 'j7', ran, base)
+    assert testing_covered.untested(repo, base, landed, read_records(tmp_path / 'records')) == [landed]
+
+
 def test_a_run_that_was_not_clean_or_a_commit_made_after_it_is_not_covered(repo, tmp_path):
     base = commit(repo, 'ok', 'base')
     first = commit(repo, 'ok 2', 'j7: first')

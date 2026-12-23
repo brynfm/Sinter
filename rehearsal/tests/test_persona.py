@@ -45,10 +45,16 @@ EXPECTED = {
     'vscode': 'No VS Code on this machine.',
     'preferences': 'Keep all of them.',
     'language': 'English.',
-    'profile': 'No, I do not review code; Max 20x; Python.',
+    'profile': 'No, I do not review code; one Claude Ultra account, no Codex; Python.',
     'plan_apply': 'Yes, apply it.',
     'install_offer': 'Yes, install it.',
 }
+
+
+def test_the_plan_question_gets_the_profile_answer(stage):
+    question = ('Which AI plans do you pay for, and how many accounts on each? Claude: Pro, Max (5x), Ultra (Max 20x), '
+                'Team (standard or premium seat), Enterprise, API. ChatGPT / Codex: which plan?')
+    assert persona.answer(question, _context(stage)) == Answer(EXPECTED['profile'], 'profile')
 
 
 def test_rules_in_brief_order():

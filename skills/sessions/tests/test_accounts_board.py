@@ -14,7 +14,7 @@ SMALL = '2026-10-12T08:00:00Z'  # the 5x account's on Monday
 SOON = '2026-10-07T10:00:00Z'  # an account resetting 14 hours after NOW
 THIRD = '2026-10-10T03:00:00Z'  # an account nobody added
 FIELDS = ['key', 'anchor', 'state', 'name', 'plan', 'size', 'sevenDay', 'fiveHour', 'fable', 'at', 'active', 'inUse',
-          'advice', 'prompt', 'promptSince']
+          'advice', 'prompt', 'promptSince', 'level']
 
 
 def stamp(moment):
@@ -79,7 +79,7 @@ def test_tracked_and_prompted_accounts_on_the_board(tmp_path):
         'sevenDay': {'percentUsed': 40, 'resetsAt': BIG}, 'fiveHour': {'percentUsed': 10,
                                                                          'resetsAt': '2026-10-06T23:00:00Z'},
         'fable': None, 'at': stamp(NOW - timedelta(minutes=30)), 'active': True, 'inUse': False, 'advice': None,
-        'prompt': False, 'promptSince': None}
+        'prompt': False, 'promptSince': None, 'level': None}
     assert (small['name'], small['plan'], small['size'], small['fiveHour']) == ('Max', 'max', 5.0, None)
     assert (third['state'], third['name'], third['plan'], third['size']) == ('seen', None, None, None)
     assert third['prompt'] is True and third['promptSince'] == stamp(NOW - timedelta(minutes=10))

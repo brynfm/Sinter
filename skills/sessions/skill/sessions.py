@@ -73,6 +73,7 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py msg send --to WHO --text T|--text-file F|inbox [--peek] [--after mN]|read mN|sent [--all]   messages (S2)
     sessions.py worktrees [--clean] [NAME ...] [--brief] [--into BRANCH]   agent worktrees; --clean removes merged,
                                                       clean ones: NAME (its agent done), else those idle a day
+    sessions.py fanout split LIST --out DIR | check DIR   a large reading job over many cheap agents (fan-out.md)
     sessions.py updates                               Anthropic's changes that touch Sinter, new since the last look (j18)
     sessions.py strays [--json] [--stop PID ...]      Tool calls running long, anything holding many handles; --stop ends one (CIDE #23)
     sessions.py rename-names --from-prefix P --to-prefix Q [--apply] [--json] [--projects-folder DIR | --project DIR]   session names, see -h
@@ -94,7 +95,7 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
 Run it from the Bash tool, as `python` on Windows and `python3` elsewhere.
 
 Code: one module per area beside this file (j207); lower parts never import higher ones, in _PARTS order. This file
-keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it whole), then grep in it:
+keeps check and dispatch, and imports a verb's part in that verb's branch: loading every part costs more than most verbs' own work. Find a part by this map (tests/test_types.py keeps it whole), then grep in it:
 
     sessions_base               constants, errors, time stamps; Claude Code's records: processes
     sessions_transcript         a conversation's transcript: find it, its title, its last request; warmth
@@ -142,6 +143,8 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_agreement          the agreement's parts and rendering
     sessions_coordination       the coordinator's file: day, grants, usage budget, queue
     sessions_accounts           Claude accounts by weekly reset: the machine-wide registry, in use, prompts, requests
+    sessions_level              the usage level: board data, plan hint, keep-level, register's line
+    sessions_fanout             fanout: split a reading job into parts, check the workers' results; go's line
     sessions_other_usage        Codex and Antigravity usage beside the accounts, indication only; tools.json (j707)
     sessions_pace               the places at once the week's pace allows (day --pace on)
     sessions_spend              which tracked account to be on: spend order, switch advice
@@ -200,7 +203,7 @@ keeps check and dispatch. Find a part by this map (tests/test_types.py keeps it 
     sessions_board              board, close-ask (j169)
     sessions_user_view          who reads the board as the user: the process walk, no harness on it (S2 D5)
     sessions_here               here, state; the caller's grant go reads
-    sessions_tick               tick: the coordinator mod's cycle in one run: roll, board, advance, line (j597)
+    sessions_tick               tick: the coordinator mod's cycle in one run: roll, board, advance, line
     sessions_nesting            board: opened sessions under their parent; parent, opened, did not start (j404)
     sessions_reach              reach: may a model's message go now; a merged source answers with its target (j219)
     sessions_publish            board --publish
@@ -352,103 +355,20 @@ if __name__ == '__main__' and sys.argv[1:] == ['background', '--hook']:  # revie
         sys.exit(0)
     sys.exit(hook_main())
 
-import sessions_parts  # first: loads every part in its order
-import sessions_parser
-import sessions_caller_proof
-import sessions_pi_caller
-import sessions_sender_verbs
-import sessions_directory
-import sessions_labels
-import sessions_ag
-import sessions_bridge
-import sessions_tick
-import sessions_gh_closed
-import sessions_export
-import sessions_pi_identity
-import sessions_push_main
-import sessions_push_rights
-import sessions_halt
-import sessions_pi
-import sessions_gpu
-import sessions_privacy
-import sessions_trust_cli
 import sessions_calls
-import sessions_shape_gate
-from sessions_parser import build_parser
-from sessions_role import run_role
-from sessions_msg import run_msg
-from sessions_harness_verb import run_harnesses
-from sessions_harness import run_resume
-from sessions_busy import run_busy, run_own
-import sessions_own_load
-from sessions_closed import run_closed
-from sessions_raised import post as post_raised, refresh as refresh_raised, run_raise, run_raised
-from sessions_strays import run_strays
-from sessions_updates import run_updates
-from sessions_tokens import run_tokens
-from sessions_speed import run_speed
-import sessions_machine
-from sessions_place_full import run_place_full
-from sessions_tokens_jobs import working_project
-from sessions_worktrees import run_worktrees
-from sessions_catch_up import run_catch_up
-from sessions_rename import run_rename_project
-from sessions_rename_names import run_rename_names
-from sessions_base import (
-    AGREEMENT, BUSY, CLAUDE_DEFAULT_CLEANUP_DAYS, config_root, COORDINATOR_PART, FALLBACK, FILES_DIR, _int_or_none,
-    load_records, NEWER, NO_SANDBOX_RULE, process_state, PROJECT_PART, READ_ONLY, _record_data, _record_kind,
-    record_state, RecordsForeign, RecordsUnavailable, Refusal, SANDBOX_RULE_HEADING, SPACES_PART, State, TERMINAL_ONLY,
-    this_machine_stamp, unwritable_line, WriteFailed)
-from sessions_transcript import find_transcript, read_title
+import sessions_caller_proof
+import sessions_directory
+import sessions_pi_caller
+import sessions_pi_identity
+import sessions_sender_verbs
+from sessions_base import config_root, Refusal
+from sessions_directory import (
+    antigravity_caller, build_directory, OUTSIDE_VERBS, outside_allowed, pi_allowed, pi_context, _terminal_only, _utf8_output)
 from sessions_files import _in_scope, project_root
-from sessions_agreement import (
-    _agreement_user, _coordinator_part, _heading_at, _in_order, parse_spaces, _project_at, render_agreement,
-    render_coordinator_part, _script_path, _spaces_part, _standard_part, _template, _without_style)
-from sessions_coordination import holder_running, project_coordinator
-from sessions_directory import build_directory, _holder_name, _terminal_only, _utf8_output
-from sessions_listing import format_directory
-from sessions_directory import antigravity_caller, OUTSIDE_VERBS, outside_allowed, pi_allowed, pi_context
-from sessions_setup import (
-    effective_kept_days, read_settings, run_backup, run_migrate, run_register, run_setup, run_tidy)
-from sessions_project_commands import run_gates, run_project, run_projects
-from sessions_handover import run_after_clear, run_asked, run_backlog, run_spoke, run_status, run_wait
-from sessions_ask import run_ask
-from sessions_background import hook_main, run_background_hook
-from sessions_remote import run_remote
-from sessions_autonomous import run_mode
-from sessions_digest import run_asked_most, run_decided, run_digest
-from sessions_restore import run_restore
-from sessions_launch import run_launch
-from sessions_open import run_open
-from sessions_routes import run_routes
-from sessions_work import run_job, run_jobs, run_queue, run_triage
-from sessions_notes import note_number, run_note, run_notes
-from sessions_relabel import run_relabel
-from sessions_adopt import run_adopt, run_forget, run_recover_prompt
-from sessions_stale import run_stale_jobs
-from sessions_day import run_day, run_day_roll, run_grant, run_grants, run_park
-from sessions_usage import run_account, run_agents, run_budget, run_requests, run_usage, run_usage_fable
-from sessions_fable import run_fable
-from sessions_external import run_external, run_inbox, run_send
-from sessions_key import run_key
-from sessions_mode import permission_denial
-from sessions_seen import run_seen
-from sessions_batch import run_batch_command
-from sessions_land import run_land
-from sessions_board import run_board, run_close_ask
-from sessions_here import run_here, run_state
-from sessions_reach import run_reach
-from sessions_merge_text import merge_usage, run_merge
-from sessions_merge_apply import apply_merge
-from sessions_merge_suggest import run_merge_suggest
-from sessions_publish import run_publish
-from sessions_decline import run_decline
-from sessions_ready import run_ready
-from sessions_roadmap import run_roadmap
-from sessions_go import run_go
-from sessions_advance import run_advance, run_plan
-from sessions_spaces import run_space, run_survey
-from sessions_check import run_check as _run_check, _spaces_checks, _sandbox_checks, _retention_check, _transcripts_gone
+from sessions_parser import build_parser
+
+
+CLOSING_VERBS = ('job', 'status', 'backlog')  # the verbs sessions_shape_gate asks about
 
 
 def run_check(root: Path, env: Mapping[str, str]) -> int:
@@ -457,6 +377,7 @@ def run_check(root: Path, env: Mapping[str, str]) -> int:
     from sessions_trust_check import store_check_lines
     for line in store_check_lines(env) + orphan_identity_lines(env):
         print('info  ' + line)
+    from sessions_check import run_check as _run_check
     return _run_check(root, env)
 
 
@@ -466,10 +387,13 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command != 'busy' and (worker := sessions_pi_identity.worker_refusal(env)):  # j240 D4: Pi worker code
         raise Refusal(worker)
     if args.command == 'role' and args.role_verb == 'show':  # j508 D8: read-only, before the Pi and AG gates
+        from sessions_role import run_role
         return run_role(root, args, env, now)
     if args.command == 'resume':  # j531 D4: read-only, before the Pi and AG gates
+        from sessions_harness import run_resume
         return run_resume(root, env, now, args.target, args.json, args.shell)
     if args.command == 'harnesses':  # j530 D6: read-only table, before the Pi and AG gates
+        from sessions_harness_verb import run_harnesses
         return run_harnesses(args.json)
     markers = functools.cache(sessions_directory._markers_above)  # one ancestor walk for the Pi and AG gates
     pi = pi_context(env, markers)  # j353 D2: agy above, then Pi, then ANTIGRAVITY_, then Claude Code
@@ -485,73 +409,102 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         for path in directory.stale:
             with contextlib.suppress(OSError):
                 path.unlink()
+        from sessions_listing import format_directory
         print(format_directory(directory))
         return 0
     if args.command == 'role':
+        from sessions_role import run_role
         return run_role(root, args, env, now)
     if args.command == 'msg':
+        from sessions_msg import run_msg
         return run_msg(root, args, env, now)
     if args.command == 'setup':
+        from sessions_setup import run_setup
         return run_setup(root, env, args.user, args.project_part, args.refresh, args.dry_run, args.coordinator,
                          args.state_dir, args.style, args.own_board, staged=args.staged_roles,
                          resume_staged=args.resume_staged)
     if args.command == 'register':
+        from sessions_setup import run_register
         return run_register(root, env, now, args.note, args.coordinator, role=args.role, join=args.join)
     if args.command == 'ready':
+        from sessions_ready import run_ready
         return run_ready(root, env, args.json)
     if args.command == 'decline':
+        from sessions_decline import run_decline
         return run_decline(root, env, now, args.role, args.undo)
     if args.command == 'backlog':
+        from sessions_handover import run_backlog
+        from sessions_labels import flags_of
         return run_backlog(root, env, now, args.action, getattr(args, 'sender', None),
                            getattr(args, 'job', None), getattr(args, 'text_file', None),
                            getattr(args, 'number', None), project=getattr(args, 'project', None),
                            phase=getattr(args, 'phase', None), text=getattr(args, 'text', None),
                            note_file=getattr(args, 'note_file', None), replaces=getattr(args, 'replaces', None),
-                           handed_to=getattr(args, 'handed_to', None), **sessions_labels.flags_of(args))
+                           handed_to=getattr(args, 'handed_to', None), **flags_of(args))
     if args.command == 'wait':
+        from sessions_handover import run_wait
         return run_wait(root, env, now, args.on, args.job, args.then, args.done)
     if args.command == 'status':
+        from sessions_handover import run_status
         return run_status(root, env, now, args.doing, args.upcoming, args.stuck, args.on, args.job_done, job=args.job,
                           handed_to=args.handed_to)
     if args.command == 'state':
+        from sessions_here import run_state
         return run_state(root, env, args.session)
     if args.command == 'open':
+        from sessions_open import run_open
         return run_open(root, env, now, args.name, args.brief_file, args.model, args.harness, args.dry_run)
     if args.command == 'launch':
+        from sessions_launch import run_launch
         return run_launch(root, env, args.session)
     if args.command == 'reach':
+        from sessions_reach import run_reach
         return run_reach(root, env, now, args.to, as_json=args.json)
     if args.command == 'merge' and args.suggest:
+        from sessions_merge_suggest import run_merge_suggest
         return run_merge_suggest(root, env, now)
     if args.command == 'merge':
+        from sessions_merge_apply import apply_merge
+        from sessions_merge_text import run_merge
         return apply_merge(root, env, now, args, args.plan) if args.apply else run_merge(root, env, now, args)
     if args.command == 'here':
+        from sessions_here import run_here
         return run_here(root, env, now, as_json=args.json)
     if args.command == 'asked':
+        from sessions_handover import run_asked
         return run_asked(root, env, now, args.question, args.answered, args.dialog)
     if args.command == 'spoke':
+        from sessions_handover import run_spoke
         return run_spoke(root, env, now, typed=args.typed)
     if args.command == 'remote':
         if args.hook and (args.hold or args.typed_at is not None):  # T6-m1: the hook branch refuses nothing
             raise Refusal('--hook takes no --hold or --typed-at.')
+        from sessions_remote import run_remote
         return run_remote(root, env, now, args.action, check=args.check, agent=args.agent,
                           hook=sys.stdin.buffer.read().decode('utf-8-sig', 'replace') if args.hook else None,
                           buzz=args.buzz, hold=args.hold, typed_at=args.typed_at)
     if args.command == 'after-clear':
+        from sessions_handover import run_after_clear
         return run_after_clear(root, env, sys.stdin.buffer.read().decode('utf-8-sig', 'replace'))
     if args.command == 'background':
+        from sessions_background import run_background_hook
         return run_background_hook(root, env, _hook_input(), now)
     if args.command == 'adopt':
+        from sessions_adopt import run_adopt
         return run_adopt(root, env, now, args.session)
     if args.command == 'forget':
+        from sessions_adopt import run_forget
         return run_forget(root, env, now, args.session)
     if args.command == 'recover-prompt':
+        from sessions_adopt import run_recover_prompt
         return run_recover_prompt(root, env, now, args.session)
     if args.command == 'ask' and args.check_closed:
         if any(value is not None for value in (args.why, args.for_session, args.detail, args.answer, args.text, args.job)):
             raise Refusal('ask --check-closed takes no other option: it clears the asks for closed GitHub issues.')
-        return sessions_gh_closed.run_check_closed(root, env, now)
+        from sessions_gh_closed import run_check_closed
+        return run_check_closed(root, env, now)
     if args.command == 'ask':
+        from sessions_ask import run_ask
         return run_ask(root, env, now, args.run, args.why, args.done, ran=args.ran, for_session=args.for_session,
                        also=args.also, detail=args.detail, at_pc=args.at_pc, answer=args.answer, text=args.text,
                        job=args.job, later=args.later)
@@ -560,195 +513,284 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'board' and (args.publish or args.loop):
         if not args.publish:
             raise Refusal('--loop goes with --publish.')
+        from sessions_publish import run_publish
         return run_publish(root, env, now, loop=args.loop)
     if args.command == 'board':
+        from sessions_board import run_board
         return run_board(root, env, now, as_json=getattr(args, 'json', False), brief=args.brief)
     if args.command == 'grants':
+        from sessions_day import run_grants
         return run_grants(root, env, now)
     if args.command == 'roadmap':
+        from sessions_roadmap import run_roadmap
         return run_roadmap(root, env, now)
     if args.command == 'go':
+        from sessions_go import run_go
         return run_go(root, env, now, args.task, args.entry, needs=args.needs and args.needs.removeprefix('gpu:'))
     if args.command == 'mode':
+        from sessions_autonomous import run_mode
         return run_mode(root, env, now, args.action, args.share, args.start, args.rewrite)
     if args.command == 'decided':
+        from sessions_digest import run_decided
         return run_decided(root, env, now, args.text, args.where, args.taste, args.job)
     if args.command == 'asked-most':
+        from sessions_digest import run_asked_most
         return run_asked_most(root, env, now, args.days)
     if args.command == 'digest':
+        from sessions_digest import run_digest
         return run_digest(root, env, now, args.since)
     if args.command == 'plan':
+        from sessions_advance import run_plan
         return run_plan(root, env, now, args.action or 'list', session=getattr(args, 'session', None),
                         count=getattr(args, 'count', None), tasks=getattr(args, 'tasks', None),
                         item=getattr(args, 'item', None), before=getattr(args, 'before', None))
-    if args.command == 'tick':  # j597: the mod's cycle; each part its own write scope (sessions_tick)
-        return sessions_tick.run_tick(root, env, now, pane=args.pane)
+    if args.command == 'tick':  # the mod's cycle; each part its own write scope (sessions_tick)
+        from sessions_tick import run_tick
+        return run_tick(root, env, now, pane=args.pane)
     if args.command == 'advance':
+        from sessions_advance import run_advance
         return run_advance(root, env, now, as_json=args.json)
     if args.command == 'grant':
+        from sessions_day import run_grant
         return run_grant(root, env, now, args.session, args.count, args.tasks)
     if args.command == 'halt':
-        return sessions_halt.run_halt(root, env, now, args.action, args.words, args.relayed, as_json=args.json)
+        from sessions_halt import run_halt
+        return run_halt(root, env, now, args.action, args.words, args.relayed, as_json=args.json)
     if args.command == 'park':
+        from sessions_day import run_park
         return run_park(root, env, now, args.session, args.reason, args.until, args.off)
     if args.command == 'restore':
+        from sessions_restore import run_restore
         return run_restore(root, env, now, args.dry_run, args.task, at_logon=args.at_logon)
     if args.command == 'day' and args.action == 'roll':
+        from sessions_day import run_day_roll
         return run_day_roll(root, env, now, as_json=args.json)
     if args.command == 'day':
+        from sessions_day import run_day
         return run_day(root, env, now, args.action, getattr(args, 'at_once', None), getattr(args, 'total', None),
                        getattr(args, 'unlimited', False), getattr(args, 'auto', None),
                        getattr(args, 'until', None), getattr(args, 'reason', None),
                        pace={'on': True, 'off': False}.get(getattr(args, 'pace', None) or ''))
     if args.command == 'budget':
+        from sessions_usage import run_budget
         return run_budget(root, env, now, args.percent, args.resets_at, args.at)
     if args.command == 'usage' and args.fable:
+        from sessions_usage import run_usage_fable
         return run_usage_fable(root, env, now)
     if args.command == 'permission':
+        from sessions_mode import permission_denial
         denial = permission_denial(_hook_input())
         if denial:
             print(denial)
         return 0
     if args.command == 'key':
+        from sessions_key import run_key
         return run_key(root, env, now, args.session, args.action)
     if args.command == 'fable':
+        from sessions_fable import run_fable
         return run_fable(root, env, now, args.unattended, args.json, args.refresh,
                          hook=_hook_input() if args.hook else None)
     if args.command == 'usage':
+        from sessions_usage import run_usage
         return run_usage(root, env, now, args.seven_day, args.seven_day_resets, args.five_hour, args.five_hour_resets)
     if args.command == 'agents':
+        from sessions_usage import run_agents
         return run_agents(root, env, now, args.running)
     if args.command == 'requests':
+        from sessions_usage import run_requests
         return run_requests(root, env, now)
     if args.command == 'account':
+        from sessions_usage import run_account
         return run_account(root, env, now, args.words, args.plan, args.size, args.name, args.into, args.off)
     if args.command == 'external':
+        from sessions_external import run_external
         return run_external(root, env, now, args.action, args.name, force=args.force)
     if args.command == 'send':
+        from sessions_external import run_send
         return run_send(root, env, now, args.external, args.to, args.text, args.text_file)
     if args.command == 'inbox':
+        from sessions_external import run_inbox
         return run_inbox(root, env, now, args.external, args.peek)
     if args.command == 'ag':
-        return sessions_ag.run_ag(root, env, now, args)
+        from sessions_ag import run_ag
+        return run_ag(root, env, now, args)
     if args.command == 'bridge':
-        return sessions_bridge.run_bridge(Path.cwd(), args.apply)
+        from sessions_bridge import run_bridge
+        return run_bridge(Path.cwd(), args.apply)
     if args.command == 'pi':
-        return sessions_pi.run_pi(root, env, now, args)
+        from sessions_pi import run_pi
+        return run_pi(root, env, now, args)
     if args.command == 'gpu':
-        return sessions_gpu.run_gpu(root, env, now, args)
+        from sessions_gpu import run_gpu
+        return run_gpu(root, env, now, args)
     if args.command == 'privacy':
-        return sessions_privacy.run_privacy(root, env, now, args)
+        from sessions_privacy import run_privacy
+        return run_privacy(root, env, now, args)
     if args.command == 'store':
-        return sessions_trust_cli.run_store(root, env, now, args)
+        from sessions_trust_cli import run_store
+        return run_store(root, env, now, args)
     if args.command == 'trust':
-        return sessions_trust_cli.run_trust(root, env, now, args)
+        from sessions_trust_cli import run_trust
+        return run_trust(root, env, now, args)
     if args.command == 'queue':
+        from sessions_work import run_queue
+        from sessions_labels import flags_of
         return run_queue(root, env, now, args.session, args.job, args.text_file, args.drop, project=args.project,
-                         phase=args.phase, text=args.text, replaces=args.replaces, **sessions_labels.flags_of(args))
+                         phase=args.phase, text=args.text, replaces=args.replaces, **flags_of(args))
     if args.command == 'job':
+        from sessions_work import run_job
         return run_job(root, env, now, args.words, args.stage, args.title, args.merge, args.event_file, args.project,
                        args.phase, args.after, agent_seen=args.agent_seen, why=args.why,
                        not_repeat=args.not_repeat, replaces=args.replaces, unfold=args.unfold,
                        keep_current=args.keep_current, for_owner=args.for_owner, because=args.because,
                        to_triage=args.to_triage, owner=args.owner, refold=args.refold, handed_to=args.handed_to)
     if args.command == 'catch-up':
+        from sessions_catch_up import run_catch_up
         return run_catch_up(root, env, now, args.handle, args.json, args.drop, args.why)
     if args.command == 'triage':
+        from sessions_work import run_triage
         return run_triage(root, env, now, args.words, args.hints, args.why, args.done)
     if args.command == 'notes':
+        from sessions_notes import run_notes
         return run_notes(root, env, now, args.all, args.for_session)
     if args.command == 'note':
+        from sessions_notes import run_note, note_number
         return run_note(root, env, now, note_number(args.handle))
     if args.command == 'relabel':
+        from sessions_relabel import run_relabel
         return run_relabel(root, env, now, args.handle, args.work, args.note, args.into)
     if args.command == 'close-ask':
+        from sessions_board import run_close_ask
         return run_close_ask(root, env, now, args.session)
     if args.command == 'seen':
+        from sessions_seen import run_seen
         return run_seen(root, env, now, args.session)
     if args.command == 'batch':
+        from sessions_batch import run_batch_command
         return run_batch_command(Path.cwd(), Path(args.plan), args.lane_paths, args.task, args.range, args.repo)
     if args.command == 'land':
+        from sessions_land import run_land
         return run_land(Path.cwd(), args, env, now)
     if args.command == 'push-main':
-        return sessions_push_main.run_push_main(Path.cwd(), env, args.protected_ok, args.dry_run, args.unproven_tests,
-                                                now, args.no_good, args.good_only, args.good_now, args.check_good)
+        from sessions_push_main import run_push_main
+        return run_push_main(Path.cwd(), env, args.protected_ok, args.dry_run, args.unproven_tests, now,
+                             args.no_good, args.good_only, args.good_now, args.check_good)
     if args.command == 'push-rights':
-        return sessions_push_rights.run_push_rights(Path.cwd(), env, now, args.role, args.grant, args.revoke,
-                                                    args.protected_ok, args.unproven_tests)
+        from sessions_push_rights import run_push_rights
+        return run_push_rights(Path.cwd(), env, now, args.role, args.grant, args.revoke, args.protected_ok,
+                               args.unproven_tests)
     if args.command == 'project':
+        from sessions_project_commands import run_project
         return run_project(root, env, now, args.words, args.name, args.due, args.why, args.start, args.lead,
                            args.anyway, docs=args.docs, note=args.note, as_json=args.json, rank=args.rank)
     if args.command == 'projects':
+        from sessions_project_commands import run_projects
         return run_projects(root, env, now, args.everything, as_json=args.json)
     if args.command == 'jobs':
         if args.stale:
             if args.everyone or args.closed or args.since is not None:
                 raise Refusal('--stale goes alone: it lists every running session of the project.')
+            from sessions_stale import run_stale_jobs
             return run_stale_jobs(root, env, now)
+        from sessions_work import run_jobs
         return run_jobs(root, env, now, args.everyone, args.closed, args.since)
     if args.command == 'gates':
+        from sessions_project_commands import run_gates
         return run_gates(root, env, now, args.patterns, args.clear)
     if args.command == 'space':
         action = getattr(args, 'space_action', None)
+        from sessions_spaces import run_space
         return run_space(root, env, now, action, args.session if action == 'move' else getattr(args, 'name', None),
                          purpose=getattr(args, 'purpose', None), rename=getattr(args, 'rename', None),
                          sessions=getattr(args, 'members', None), folders=getattr(args, 'folders', None),
                          to=getattr(args, 'target', None), dry_run=getattr(args, 'dry_run', False))
     if args.command == 'survey':
+        from sessions_spaces import run_survey
         return run_survey(root, env, args.days)
     if args.command == 'tidy':
+        from sessions_setup import run_tidy
         return run_tidy(root, now, args.subagent_days, args.conversation_days, args.dry_run)
     if args.command == 'migrate':
+        from sessions_setup import run_migrate
         return run_migrate(root, env, now, args.dry_run)
     if args.command == 'backup':
+        from sessions_setup import run_backup
         return run_backup(root, env, now)
     if args.command == 'busy':
-        own = functools.partial(sessions_own_load.caller_load, root, env)
+        from sessions_own_load import caller_load
+        own = functools.partial(caller_load, root, env)
         if args.own:
+            from sessions_busy import run_own
             return run_own(env, args.json, own)
+        from sessions_busy import run_busy
         return run_busy(env, args.json, args.ignore_disk, own=None if args.json else own)  # --json: machine only
     if args.command == 'routes':
+        from sessions_routes import run_routes
         return run_routes(env, Path.home(), now, args.fresh, args.json)
     if args.command == 'closed':
+        from sessions_closed import run_closed
         return run_closed(root, env, now)
     if args.command == 'strays':
+        from sessions_strays import run_strays
         return run_strays(args.json, args.stop)
     if args.command == 'raise':
+        from sessions_raised import run_raise
         return run_raise(root, now, args.title, args.text_file)
     if args.command == 'raised':
         if args.post:  # a public GitHub write: the user's terminal only (F1)
             _terminal_only(env)
+            from sessions_raised import post as post_raised
             return post_raised(root, Path(args.post))
         if args.refresh:
+            from sessions_raised import refresh as refresh_raised
             refresh_raised(root, now)  # detached, nothing reads its output: the cache holds why it failed
             return 0
+        from sessions_raised import run_raised
         return run_raised(root, now)
     if args.command == 'worktrees':
+        from sessions_worktrees import run_worktrees
         return run_worktrees(Path.cwd(), now, args.clean, args.brief, args.into, args.names)
+    if args.command == 'fanout':
+        import sessions_fanout
+        project, folder = project_root(Path.cwd()), Path(args.folder)
+        if args.fanout_verb == 'check':
+            return sessions_fanout.run_check(project, folder)
+        return sessions_fanout.run_split(project, Path(args.list_file), folder)
     if args.command == 'rename-project':
+        from sessions_rename import run_rename_project
         return run_rename_project(root, env, now, args.old, args.new, args.apply, args.history)
     if args.command == 'rename-names':
+        from sessions_rename_names import run_rename_names
         return run_rename_names(project_root(Path.cwd()), args.projects_folder, args.from_prefix, args.to_prefix,
                                 args.apply, args.json, only=args.project)
     if args.command == 'updates':
+        from sessions_updates import run_updates
         return run_updates(root, now)
     if args.command == 'tokens':
+        from sessions_tokens import run_tokens
         code = run_tokens(root, env, now, args)
         if args.weekly_checks:  # the detached scan only: a failure there is the next day's retry
+            from sessions_updates import run_updates
             run_updates(root, now, weekly=True)
         return code
     if args.command == 'speed':
+        from sessions_speed import run_speed
         return run_speed(root, env, now, args)
     if args.command == 'place-full':
+        from sessions_place_full import run_place_full
+        from sessions_tokens_jobs import working_project
         return run_place_full(working_project(), now, args.read)  # a worktree's main tree, as speed --roles reads
     if args.command == 'machine':
-        return sessions_machine.run_machine(env, now, args.places)
+        from sessions_machine import run_machine
+        return run_machine(env, now, args.places)
     if args.command == 'calls':
         return sessions_calls.run_calls(env, now, args.day, args.by)
     if args.command == 'export':
-        return sessions_export.run_export(root, env, now, args.json, args.project, args.since, args.with_text)
+        from sessions_export import run_export
+        return run_export(root, env, now, args.json, args.project, args.since, args.with_text)
     if args.command == 'snapshot':
-        return sessions_export.run_snapshot(root, env, now, args.folder, args.where)
+        from sessions_export import run_snapshot
+        return run_snapshot(root, env, now, args.folder, args.where)
     return run_check(root, env)
 
 
@@ -764,6 +806,7 @@ def main(argv: list[str] | None = None, env: Mapping[str, str] | None = None,
          now: datetime | None = None) -> int:
     words = sys.argv[1:] if argv is None else list(argv)
     if words == ['background', '--hook']:
+        from sessions_background import hook_main
         return hook_main(env, now)  # the script's own start takes this before the other parts load (review m8)
     if words[:1] in (['fable'], ['permission'], ['remote'], ['background']) and '--hook' in words:
         return _hook_main(words, env, now)
@@ -788,7 +831,7 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
     _utf8_output()
     env = os.environ if env is None else env
     now = now or datetime.now(timezone.utc)
-    parser = build_parser()
+    parser = build_parser(argv[0] if argv else None)
     args = parser.parse_args(argv)
     if args.command == 'setup' and args.staged_roles and '--staged-roles' not in argv:
         parser.error('spell out --staged-roles to choose a staged team')
@@ -796,8 +839,10 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
         parser.error('spell out --resume-staged to reuse an empty state directory')
     if args.command == 'key' and args.session is not None and args.action is None:
         parser.error('key <session> needs on or off')
-    if args.command == 'merge' and (problem := merge_usage(args)) is not None:
-        parser.error(problem)
+    if args.command == 'merge':
+        from sessions_merge_text import merge_usage
+        if (problem := merge_usage(args)) is not None:
+            parser.error(problem)
     root = config_root(env)
     as_json = getattr(args, 'json', False)
 
@@ -806,22 +851,30 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
         print(json.dumps({'error': text}) if as_json else text)
 
     try:
-        sessions_shape_gate.before_close(args, root, env)
-        return sessions_pi.after_command(args, _in_scope(lambda: _dispatch(args, root, env, now)))
+        if args.command in CLOSING_VERBS:
+            from sessions_shape_gate import before_close
+            before_close(args, root, env)
+        code = _in_scope(lambda: _dispatch(args, root, env, now))
+        if getattr(args, 'pi_wait', None) is None:
+            return code
+        from sessions_pi import after_command
+        return after_command(args, code)
     except Exception as error:  # noqa: BLE001 - failure_of names the ones with words; the rest raise as before
-        failure = sessions_tick.failure_of(error)
+        from sessions_tick import failure_of
+        failure = failure_of(error)
         if failure is None:
             raise
         say(failure[0])
         return failure[1]
 
 
-_PARTS = sessions_parts.PARTS
-
-
 def __getattr__(name: str) -> object:
     """Every part's names as sessions.<name>, as before the split (j207): the tests and any tool importing this."""
-    for part in (*_PARTS, sessions_parser, sessions_parts):  # the last two: names only the parser reads, the modules
+    import sessions_parser
+    import sessions_parts  # every part, in its order: for the tests, never a command
+    if name == '_PARTS':
+        return sessions_parts.PARTS
+    for part in (*sessions_parts.PARTS, sessions_parser, sessions_parts):  # the last two: names only the parser reads, the modules
         if name in vars(part):
             return vars(part)[name]
     raise AttributeError(f"module 'sessions' has no attribute {name!r}")

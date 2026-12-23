@@ -237,8 +237,9 @@ def _covered(main: Path, env: Mapping[str, str], ok: str | None, base: str, sha:
 
 def _tests_checked(main: Path, env: Mapping[str, str], unproven: str | None, sha: str, base: str) -> bool:
     """True: the owner's recorded yes stands in for the full pass (`--unproven-tests d<N>`, the coordinator's
-    `push-ok <sha> unproven-tests`, checked as _covered checks its OK); False: the record holds a passed full run on
-    `sha`; else refused. The record is asked only without the flag."""
+    `push-ok <sha> unproven-tests`, checked as _covered checks its OK). False: no full run on `sha` failed, and
+    either every commit in base..sha is covered (_range_covered), or a full run passed on `sha`, or the main run and
+    the run since base did, at HEAD on a clean tree (_main_passed). Else refused. The record is asked only without the flag."""
     if unproven is not None:
         why = worktree.ok_refusal(main, env, unproven, UNPROVEN_TEXT.format(sha=sha), own_refused=False)
         if why is not None:
@@ -259,7 +260,8 @@ def _main_passed(main: Path, env: Mapping[str, str], base: str, sha: str) -> boo
     """True: HEAD is `sha` on a clean tree, and two planned runs show every target already passed on its current
     content: `run --main` (the main tier) and `run --since base` (what the uncovered commits touch, so each changed
     file is read by a target that passed; a path no target reads, or a forced full tier, is not). Any doubt (no
-    runner, an older one without --main, empty tier, bad json, a hang) is False: the full pass is asked for."""
+    runner, an older one without --main, empty tier, bad json, a hang) is False: the full pass is asked for.
+    A `--since` pass may cover only the test files that run picks."""
     import sessions_land_run
 
     runner = sessions_land_run.runner_path(env)

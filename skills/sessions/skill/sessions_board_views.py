@@ -263,5 +263,5 @@ def _here_data(board: dict, line: str) -> dict:
             'coordinator': board['coordinator'] if coordinating else None,
             'jobs': [job for job in board.get('jobs') or []
                      if job['owner']['id'] == me and (job['closedAt'] is None or job['closedToday'])],
-            'day': board['day'], 'remote': board.get('remote', False),
+            'day': board['day'], 'remote': board.get('remote', False), 'level': board.get('level'),
             'pids': board.get('pids', [])}  # the pane's timed read counts only these `<pid>.json` changes

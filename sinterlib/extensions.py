@@ -7,6 +7,7 @@ the user names it (`--remove-extension ID`, from every editor holding it): anoth
 exception (spec D6): RETIRED, the packages sinter.sinter replaces (the id before the rename too), are removed once
 without being named, before sinter.sinter installs, in every editor that needs it. A machine with no list has no step."""
 import importlib.util
+import json
 import os
 import posixpath
 import shlex
@@ -89,6 +90,7 @@ class EditorPlan:
     extras: list  # ids installed here but not needed
     retiring: list  # RETIRED ids installed here, only when sinter.sinter is needed (else they stay extras)
     cli: str | None  # code-server's, found by plan (it decides presence); VS Code's is looked up by apply, on work only
+    note: str = ''  # other_files_line's: said in the plan, never pending work
 
 
 @dataclass(frozen=True)
@@ -101,16 +103,21 @@ def _list_path(home: Path, editor: Editor) -> Path:
     return home / editor.list_folder / 'extensions' / 'extensions.json'
 
 
-def _installed(home: Path, editor: Editor) -> dict | None:
-    """The editor's {id: version}; None when its list is not here."""
+def _entries(home: Path, editor: Editor) -> list | None:
+    """The editor's own list, the entries with an id; None when its list is not here."""
     path = _list_path(home, editor)
     if not path.is_file():
         return None
     data = read_json(path, f"{editor.label}'s list of installed extensions")
     entries = data if isinstance(data, list) else []
-    return {entry['identifier']['id']: str(entry.get('version', '')) for entry in entries
-            if isinstance(entry, dict) and isinstance(entry.get('identifier'), dict)
-            and isinstance(entry['identifier'].get('id'), str)}
+    return [entry for entry in entries if isinstance(entry, dict) and isinstance(entry.get('identifier'), dict)
+            and isinstance(entry['identifier'].get('id'), str)]
+
+
+def _installed(home: Path, editor: Editor) -> dict | None:
+    """The editor's {id: version}; None when its list is not here."""
+    entries = _entries(home, editor)
+    return None if entries is None else {entry['identifier']['id']: str(entry.get('version', '')) for entry in entries}
 
 
 def _version(text: str) -> tuple:
@@ -125,6 +132,57 @@ def _version(text: str) -> tuple:
 def _own_version(ctx, key: str) -> str | None:
     path = ctx.sinter / OWN[key] / 'package.json'
     return str(read_json(path, f'{posix(path)}').get('version', '')) if path.is_file() else None
+
+
+def _packed_sha(folder: Path) -> str | None:
+    """What install.py --release recorded in this copy of the extension; None without a record."""
+    path = folder / 'packed.json'
+    if not path.is_file():
+        return None
+    data = json.loads(path.read_text(encoding='utf-8'))
+    return str(data.get('sha256', '')) if isinstance(data, dict) else ''
+
+
+def _is_folder_name(name) -> bool:
+    return isinstance(name, str) and name not in ('', '.', '..') and not any(sign in name for sign in '/\\:')
+
+
+def other_files_line(sinter: Path, home: Path, editor: Editor, cli: str | None) -> str:
+    """Sinter's extension at Sinter's version but with other files, which the version check never mends: one line
+    naming the installer; else ''. `cli`: code-server's command as found, often off PATH. An unreadable file says nothing: a hint must not stop an install or status."""
+    try:
+        source = sinter / OWN[SINTER_EXTENSION]
+        wanted = _packed_sha(source)
+        own = [entry for entry in _entries(home, editor) or [] if entry['identifier']['id'].lower() == SINTER_EXTENSION]
+        if wanted is None or not own:
+            return ''
+        version, place = str(own[-1].get('version', '')), own[-1].get('relativeLocation')
+        if version != json.loads((source / 'package.json').read_text(encoding='utf-8')).get('version'):
+            return ''
+        name = place if _is_folder_name(place) else f'{SINTER_EXTENSION}-{version}'
+        if _packed_sha(_list_path(home, editor).parent / name) == wanted:
+            return ''
+    except (OSError, ValueError, AttributeError, Refusal):
+        return ''
+    code = f' --code {_quoted(cli or "code-server")}' if editor is CODE_SERVER else ''
+    return (f'In the Sinter folder: python {INSTALLER} --part board{code} ({editor.label} {SINTER_EXTENSION} {version} '
+            f'here: same version, other files than Sinter has)')
+
+
+def _quoted(argument: str, windows=os.name == 'nt') -> str:
+    """One argument as pasted into this system's shell."""
+    return (f'"{argument}"' if ' ' in argument else argument) if windows else shlex.quote(argument)
+
+
+def other_files_lines(sinter: Path, home: Path) -> list:
+    """status: other_files_line for each editor `plan` counts: code-server and the first VS Code list here."""
+    here = {}
+    for editor in EDITORS:
+        if _list_path(home, editor).is_file():
+            here.setdefault(editor.label, editor)
+    lines = [other_files_line(sinter, home, editor, code_server_command(home=home) if editor is CODE_SERVER else None)
+             for editor in here.values()]
+    return [line for line in lines if line]
 
 
 def safe_tmp_binary(path: str, env, stat=os.lstat, uid=_OWN_UID, realpath=os.path.realpath) -> bool:
@@ -185,7 +243,8 @@ def _editor_plan(ctx, editor: Editor, live: dict, needed: list, cli: str | None)
                 if name.casefold() == old] if SINTER_EXTENSION in wanted else []  # RETIRED's order: CLASHING first
     extras = [name for name in sorted(live, key=str.lower)
               if name.lower() not in wanted and name.casefold() not in KEPT and name not in retiring]
-    return EditorPlan(editor, live, missing, extras, retiring, cli)
+    note = other_files_line(ctx.sinter, Path(ctx.values['home']), editor, cli) if SINTER_EXTENSION in wanted else ''
+    return EditorPlan(editor, live, missing, extras, retiring, cli, note)
 
 
 def plan(ctx) -> Extensions | None:
@@ -259,6 +318,8 @@ def format_lines(ctx, extensions: Extensions | None) -> list:
             lines.append(f'  retire   {label} {name}: replaced by {SINTER_EXTENSION}')
         for step in each.missing:
             lines.append(f'  {step.action:<8} {label} {step.id}' + (f' ({step.why})' if step.why else ''))
+        if each.note:
+            lines.append(f'  note     {each.note}')
         for name in each.extras:
             lines.append(f'  extra    {label} {name}: not needed here; remove it on your yes: --apply '
                          f'--remove-extension {name}')

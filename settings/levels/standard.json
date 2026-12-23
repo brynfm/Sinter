@@ -1,0 +1,19 @@
+{
+  "env": {
+    "SINTER_FABLE_SHARE": "0"
+  },
+  "modelSettings": {
+    "opus": {
+      "autoCompactWindow": 350000
+    },
+    "fable": {
+      "autoCompactWindow": 350000
+    },
+    "sonnet": {
+      "autoCompactWindow": 350000
+    },
+    "haiku": {
+      "autoCompactWindow": 350000
+    }
+  }
+}

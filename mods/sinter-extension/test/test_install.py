@@ -2,6 +2,7 @@
 
     python -m pytest sinter-extension/test/test_install.py
 """
+import datetime
 import importlib.util
 import json
 import os
@@ -77,9 +78,9 @@ def names(vsix):
 
 def test_packs_the_extension_and_nothing_else():
     assert install.packed_files(BOARD) == sorted([
-        'CHANGELOG.md', 'README.md', 'asks.js', 'atomic.js', 'board.js', 'extension.js', 'focusback.js', 'look.js', 'main.js', 'openrequests.js', 'package.json',
+        'CHANGELOG.md', 'README.md', 'asks.js', 'atomic.js', 'board.js', 'extension.js', 'focusback.js', 'look.js', 'main.js', 'openrequests.js', 'package.json', 'packed.json',
         'reopen.js', 'resources/necks-dark.svg', 'viewPlaces.js',
-        'resources/necks-light.svg', 'resources/necks-mono.svg', 'resources/necks.png', 'route.js', 'seen.js', 'sinterUpdate.js',
+        'resources/necks-light.svg', 'resources/necks-mono.svg', 'resources/necks.png', 'route.js', 'seen.js', 'sinterLevel.js', 'sinterUpdate.js',
         'updateRun.js', *THEME_FILES, 'waiting.js', *WORKSPACE_FILES])  # fonts: the system's
 
 
@@ -98,9 +99,9 @@ def test_the_vsix_holds_the_extension_under_extension(tmp_path):
     install.build_vsix(BOARD, vsix)
     assert names(vsix) == sorted([
         '[Content_Types].xml', 'extension.vsixmanifest', 'extension/CHANGELOG.md', 'extension/README.md', 'extension/board.js', 'extension/extension.js',
-        'extension/focusback.js', 'extension/look.js', 'extension/main.js', 'extension/openrequests.js', 'extension/package.json', 'extension/waiting.js',
+        'extension/focusback.js', 'extension/look.js', 'extension/main.js', 'extension/openrequests.js', 'extension/package.json', 'extension/packed.json', 'extension/waiting.js',
         'extension/asks.js', 'extension/atomic.js', 'extension/reopen.js', 'extension/route.js', 'extension/seen.js',
-        'extension/sinterUpdate.js', 'extension/updateRun.js',
+        'extension/sinterLevel.js', 'extension/sinterUpdate.js', 'extension/updateRun.js',
         'extension/viewPlaces.js',
         'extension/resources/necks-dark.svg',
         'extension/resources/necks-light.svg', 'extension/resources/necks-mono.svg', 'extension/resources/necks.png',
@@ -555,3 +556,160 @@ def test_the_changelog_has_an_unreleased_section_and_the_current_version():
     headings = [line for line in log.splitlines() if line.startswith('## ')]
     assert headings[0] == '## Unreleased'
     assert any(line.startswith(f'## {version} (') for line in headings), version
+
+
+def test_a_changed_extension_has_a_new_version():
+    """An install compares versions alone: files changed under an old version would reach no machine."""
+    version = json.loads((BOARD / 'package.json').read_text(encoding='utf-8'))['version']
+    packed = json.loads((BOARD / 'packed.json').read_text(encoding='utf-8'))
+    if packed != {'version': version, 'sha256': install.package_digest(BOARD)}:
+        try:
+            strays = install.untracked(BOARD)
+        except install.ReleaseRefused:  # no git here: the steps still help
+            strays = []
+        pytest.fail(f"The extension's files changed since version {packed.get('version')} (stack and new-project files "
+                    'that ship in it included). Add a line under Unreleased in mods/sinter-extension/CHANGELOG.md, then: '
+                    'python mods/sinter-extension/install.py --release'
+                    + (f'. Not tracked by git: {", ".join(strays)}' if strays else ''))
+
+
+LOG = '# Changelog\n\n## Unreleased\n\n### Fixed\n\n- One fix.\n\n## 1.2.3 (2026-01-01)\n\n- Old.\n'
+EMPTY_LOG = LOG.replace('- One fix.\n\n', '')
+DAY = datetime.date(2026, 2, 3)
+
+
+@pytest.fixture
+def small(tmp_path, monkeypatch):
+    """A small extension with one starter, one palette and one font file, in a git repository of its own; install.py's
+    own folder points at it."""
+    for name in [name for name in os.environ if name.startswith('GIT_')]:  # a hook's: they name the real repository
+        monkeypatch.delenv(name)
+    folder = tmp_path / 'extension'
+    (folder / 'test').mkdir(parents=True)
+    (folder / 'fonts').mkdir()
+    for name, content in {'package.json': '{\n  "name": "sinter",\n  "publisher": "sinter",\n  "version": "1.2.3"\n}\n', 'CHANGELOG.md': LOG,
+                          'main.js': 'one\ntwo\n', 'main.ts': 'one', 'test/main.test.js': 'one', 'fonts/one.ttf': 'one\n'}.items():
+        (folder / name).write_bytes(content.encode())
+    for name in ('starter.md', 'palette.json'):
+        (tmp_path / name).write_bytes(b'one\n')
+    monkeypatch.setattr(install, 'HERE', folder)
+    monkeypatch.setattr(install, 'starter_inputs', lambda: {'workspace/starter.md': tmp_path / 'starter.md'})
+    monkeypatch.setattr(install, 'palette_inputs', lambda: {'resources/palette.json': tmp_path / 'palette.json'})
+    subprocess.run(['git', 'init', '-q', str(tmp_path)], check=True)
+    subprocess.run(['git', '-C', str(tmp_path), 'add', '.'], check=True, capture_output=True)
+    return folder
+
+
+def contents(folder):
+    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob('*') if path.is_file()}
+
+
+def test_the_digest_follows_what_is_packed(small, monkeypatch):
+    before = install.package_digest(small)
+    for name in ('main.ts', 'test/main.test.js', 'packed.json'):
+        (small / name).write_bytes(b'other')
+    (small / 'main.js').write_bytes(b'one\r\ntwo\r\n')
+    assert install.package_digest(small) == before
+    for path in (small / 'main.js', small / 'fonts/one.ttf', small.parent / 'starter.md', small.parent / 'palette.json'):
+        kept = path.read_bytes()
+        path.write_bytes(b'other\n')
+        assert install.package_digest(small) != before, path.name
+        path.write_bytes(kept)
+    for name, changed in (('CONTENT_TYPES', 'other'), ('manifest', lambda package: 'other')):
+        with monkeypatch.context() as patched:
+            patched.setattr(install, name, changed)
+            assert install.package_digest(small) != before, name
+    (small / 'main.js').write_bytes(b'\0\n')
+    binary = install.package_digest(small)
+    (small / 'main.js').write_bytes(b'\0\r\n')
+    assert install.package_digest(small) != binary  # a binary file's bytes count as they are
+
+
+@pytest.mark.parametrize('end', ['\n', '\r\n'])
+def test_a_release_raises_the_version_dates_the_lines_and_records_the_files(small, end):
+    for name in ('package.json', 'CHANGELOG.md'):
+        (small / name).write_bytes((small / name).read_bytes().replace(b'\n', end.encode()))
+    names_before = set(contents(small))
+    assert install.release(small, today=DAY) == '1.2.4'
+    after = contents(small)
+    assert after['package.json'].decode() == '{\n  "name": "sinter",\n  "publisher": "sinter",\n  "version": "1.2.4"\n}\n'.replace('\n', end)
+    assert after['CHANGELOG.md'].decode() == LOG.replace(
+        '## Unreleased\n', '## Unreleased\n\n## 1.2.4 (2026-02-03)\n').replace('\n', end)
+    assert json.loads(after['packed.json']) == {'version': '1.2.4', 'sha256': install.package_digest(small)}
+    assert set(after) == names_before | {'packed.json'}  # no temp file left
+
+
+def test_release_on_the_command_line_takes_minor_and_installs_nothing(small, capsys):
+    run = Runs()
+    assert install.main(['--release', 'minor'], run=run) == 0
+    assert 'Released 1.3.0.' in capsys.readouterr().out
+    assert run.argv == []
+
+
+@pytest.mark.parametrize('log, changed, said', [(LOG, False, 'nothing changed since version 1.2.4'),
+                                                (EMPTY_LOG, True, 'no line under Unreleased'),
+                                                ('# Changelog\n', True, 'no line under Unreleased')])
+def test_a_refused_release_says_why_and_writes_nothing(small, capsys, log, changed, said):
+    install.release(small, today=DAY)
+    if changed:
+        (small / 'CHANGELOG.md').write_bytes(log.encode())
+    before = contents(small)
+    assert install.main(['--release'], run=Runs()) == 1
+    error = capsys.readouterr().err
+    assert said in error and error.count('\n') == 1
+    assert contents(small) == before
+
+
+def refused(small, capsys):
+    """--release's one line on a refusal that left every file as it was."""
+    before = contents(small)
+    assert install.main(['--release'], run=Runs()) == 1
+    error = capsys.readouterr().err
+    assert error.count('\n') == 1 and contents(small) == before
+    return error
+
+
+def test_a_file_git_does_not_track_is_never_sealed(small, capsys):
+    for number in range(6):
+        (small / f'stray{number}.log').write_bytes(b'x')
+    (small.parent / '.gitignore').write_bytes(b'*.log\n')
+    error = refused(small, capsys)
+    assert 'stray0.log, stray1.log, stray2.log, stray3.log, stray4.log and 1 more' in error and '`git add`' in error
+    for path in small.glob('*.log'):
+        path.unlink()
+    subprocess.run(['git', '-C', str(small.parent), 'rm', '-q', '--cached', 'starter.md'], check=True)
+    assert '../starter.md' in refused(small, capsys)  # a bundled file counts too
+
+
+def test_no_release_when_git_is_missing_or_fails(small, capsys, monkeypatch):
+    with monkeypatch.context() as patched:
+        patched.setattr(install.shutil, 'which', lambda name: None)
+        assert 'git was not found' in refused(small, capsys)
+    monkeypatch.setenv('GIT_DIR', str(small / 'nowhere'))
+    assert 'git could not list' in refused(small, capsys)
+
+
+def test_a_release_that_cannot_write_leaves_every_file(small, capsys, monkeypatch):
+    def full(*args):
+        raise OSError('disk full')
+
+    monkeypatch.setattr(install.shutil, 'copymode', full)
+    assert 'disk full. Every file is as it was.' in refused(small, capsys)
+
+
+def test_a_failed_second_swap_puts_the_first_file_back(small, capsys, monkeypatch):
+    real, swaps = os.replace, []
+
+    def replace(source, target):
+        swaps.append(Path(target).name)
+        if len(swaps) == 2:
+            raise PermissionError('held open')
+        real(source, target)
+
+    monkeypatch.setattr(install.os, 'replace', replace)
+    os.chmod(small / 'package.json', 0o444)  # its temp file takes the mode: read-only, and still removed
+    try:
+        assert 'held open. Every file is as it was.' in refused(small, capsys)
+    finally:
+        os.chmod(small / 'package.json', 0o644)
+    assert swaps == ['CHANGELOG.md', 'package.json']

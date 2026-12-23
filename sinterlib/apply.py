@@ -1,4 +1,5 @@
 """Writing a plan: backup first, files (SKILL.md last), removals, settings, CLAUDE.md, the record."""
+import dataclasses
 import json
 import os
 import re
@@ -102,6 +103,28 @@ def sinter_version(sinter: Path) -> str:
     return lines[0].strip() if lines and lines[0].strip() else NO_GIT
 
 
+def installed_version(ctx) -> str:
+    """The version this install writes: one for the whole run, whatever lands meanwhile."""
+    return ctx.version or sinter_version(ctx.sinter)
+
+
+def for_check(ctx):
+    """The context the self-check compares with: the version written, unless HEAD moved since by more than docs/ (then
+    HEAD's: a plugin written before a shipped commit is not up to date)."""
+    now = sinter_version(ctx.sinter)
+    if not ctx.version or now == ctx.version or proven.docs_only(ctx.sinter, ctx.version, now):
+        return ctx
+    return dataclasses.replace(ctx, version=now)
+
+
+def for_status(ctx, record):
+    """The context an install is compared with later: its recorded commit while HEAD differs from that only in docs/."""
+    installed = record.commit
+    if not installed or not proven.docs_only(ctx.sinter, installed, 'HEAD'):
+        return ctx
+    return dataclasses.replace(ctx, version=installed)
+
+
 def has_first_mark(folder: Path) -> bool:
     """The folder holds a first-apply mark: the current one or the one an old install wrote."""
     return any((folder / mark).is_file() for mark in (FIRST_BACKUP_MARK, FORMER_FIRST_BACKUP_MARK))
@@ -164,7 +187,7 @@ def stopped_rollback(data: Path, state: str | None = None):
     return None if (folders[-1] / ROLLBACK_DONE_MARK).is_file() else folders[-1]
 
 
-def _stopped_install(ctx, record_file: Path):
+def stopped_install(ctx, record_file: Path):
     """Final I1: (folder, manifest) of the install this apply finishes: the newest backup folder holds an install's
     manifest (no `rollback` key, a record before it) without INSTALL_DONE_MARK, and its `record_before` is the record
     on disk byte for byte (nothing finished since). None otherwise, or when an item cannot be read (no carry)."""
@@ -437,12 +460,12 @@ def run(ctx, record, items: list, discard: list, now, sandbox: bool = False) -> 
     entries = [item for item in changing if item.entry is not None]
     claude_md = [item for item in changing if item.id == CLAUDE_MD]
     list_id = posix(local_list(ctx.data).relative_to(ctx.data))
-    stopped = None if first else _stopped_install(ctx, record_file)  # final I1: this apply finishes that one
+    stopped = None if first else stopped_install(ctx, record_file)  # final I1: this apply finishes that one
     # Before any write: a settings.json that cannot be read refuses with nothing written; the manifest's `old` values.
     with_settings = entries or (stopped is not None and any(item['kind'] == 'setting' for item in stopped[1]['items']))
     live = owned_settings.load(ctx.claude / 'settings.json') if with_settings else {}
     carried = _carried(ctx, stopped, live)
-    version = sinter_version(ctx.sinter)
+    version = installed_version(ctx)
     record.store_helper = store_hash.release_helper_hashes(ctx.sinter)  # R19 release hash, shared ref (T19, F6)
     out, folder, live_next = [], None, False  # live_next: the manifest is written, so live writes may follow
     at = ''  # what was being written when an OSError stopped the apply (D1)
@@ -506,6 +529,7 @@ def run(ctx, record, items: list, discard: list, now, sandbox: bool = False) -> 
             record.contribute = ctx.contribute
         record.projects_folder = ctx.values['root']
         record.harness = ctx.harness if ctx.harness != CLAUDE else ''
+        record.level = ctx.machine.get('profile', {}).get('tier', '')
         record.files = {item.id: planning.sha(item.new) for item in items
                         if item.entry is None and item.new is not None}
         record.settings = {item.entry.id: {'path': list(item.entry.path), 'hook': item.entry.hook, 'value': item.new}

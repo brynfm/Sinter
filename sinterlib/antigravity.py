@@ -423,7 +423,7 @@ def _inbox_skill(ctx, prefix: str) -> Want:
 
 def _plugin_json(ctx) -> bytes:
     manifest = {'name': 'sinter', 'displayName': 'Sinter', 'description': PLUGIN_DESCRIPTION,
-                'version': plugin_version(applying.sinter_version(ctx.sinter))}
+                'version': plugin_version(applying.installed_version(ctx))}
     return (json.dumps(manifest, indent=2) + '\n').encode('utf-8')
 
 

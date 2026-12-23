@@ -1,4 +1,4 @@
-"""tick (j597): the coordinator mod's cycle in one process: the day roll, the board, advance and the coordinator's here
+"""tick: the coordinator mod's cycle in one process: the day roll, the board, advance and the coordinator's here
 line, in that order, each part its own write transaction and its own answer (the data its command prints, or what that
 command would say and exit with). A failed part never hides another's answer. Part of sessions.py."""
 

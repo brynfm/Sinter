@@ -414,10 +414,10 @@ def test_the_hook_command_prints_nothing_and_exits_0_on_any_error(tmp_path, caps
 
     def refused(*args, **kwargs):
         raise sessions.Refusal('the registry stays locked')
-    monkeypatch.setattr(sessions, 'run_fable', refused)
+    monkeypatch.setattr('sessions_fable.run_fable', refused)
     assert cli(tmp_path, 'fable', '--hook') == 0
     assert capsys.readouterr() == ('', '')
-    monkeypatch.setattr(sessions, 'run_fable', lambda *args, **kwargs: 1 / 0)
+    monkeypatch.setattr('sessions_fable.run_fable', lambda *args, **kwargs: 1 / 0)
     assert cli(tmp_path, 'fable', '--hook') == 0
     assert capsys.readouterr() == ('', '')
 

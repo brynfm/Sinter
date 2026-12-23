@@ -35,7 +35,7 @@ Apple's 3.9 as `python3`). First one where `<cmd> -c "import sys; print(sys.vers
   terminal runs `sinter.py migrate`, `--apply`, then install. Stop.
 - `.claude_dir.record_machine` set: say "Sinter is installed here as `<name>`; nothing to set up." Stop.
 - `.git.present` false: Windows `winget install Git.Git`; Ubuntu `sudo apt install git`; macOS
-  `xcode-select --install` (its `python3` is 3.9: step 0 still needs python.org). Stop.
+  `xcode-select --install`. Stop.
 - `.claude.present` false: no `claude` binary found for `marketplace add` (this session is Claude Code): copies path,
   or ask where their `claude` is (that path = `<claude>`, then step 3 as usual). Say which; never end the setup here.
 - `.sinter.location` not empty: `elsewhere.md`, "Location".
@@ -87,9 +87,8 @@ e. Preferences: ONE message, the eight below as a list, each with its line. Reco
    - `budget`: spend usage evenly over the week.
    - `attribution`: no AI credit in commits or PRs. Drop also puts `attribution` in `settings_remove`.
    - `values`: a changeable value lives in one source; docs name it.
-   - `compacting`: sessions compact when the conversation reaches a set size (`autoCompactWindow` tokens per
-     model: read the value from `settings/shared.json` now, never from memory). Drop also puts `modelSettings` in
-     `settings_remove` (Sinter sets only the window there).
+   - `compacting`: sessions compact at a set size: the window follows the level chosen in h. Drop also puts
+     `modelSettings` in `settings_remove`.
    Kept without asking (how Sinter runs): `profile` (h), `heavy-work`,
    `testing`, `python`, `compact-instructions`. Per system: `.sandbox` when sandboxed.
 f. Fields the template fixes; name each and its answer in one message:
@@ -101,18 +100,23 @@ f. Fields the template fixes; name each and its answer in one message:
    - `vscode_extensions`: c.
    - `settings.enabledPlugins`: plugins path: d's two mods, `true` or `false`. Copies path: every plugin `false`,
      the two mods and the official ones (`linux-sandbox`'s list, mods turned off too).
-   - `third_party`: plugins path: the template's (Linux with plugins: `linux`'s packs, superpowers and frontend-design
-     copies included; their plugins stay off); copies path: `linux-sandbox`'s packs.
-   - `settings_remove`: Copies path: `extraKnownMarketplaces.sinter-mods` (the only marketplace shared.json sets; no
-     marketplace can be added; left in, the plan says to take the copies path already taken), plus e's keys.
+   - `third_party`: plugins path: the template's; copies path: `linux-sandbox`'s packs.
+   - `settings_remove`: Copies path: `extraKnownMarketplaces.sinter-mods` (no marketplace can be added), plus
+     e's keys.
    - `skills`: as the template, less `redesign-page`.
 g. Working language: "Which language should Claude write to you in?" English = left out. Another: `settings.language`
-   = its English name, lowercase (`"french"`), Claude Code's own setting: replies and text for them in it; code,
-   commits and Sinter's docs stay English; the humanizer pass skips it.
-h. Profile (the profile rule renders from it): ONE message, three questions, into `profile`:
+   = its English name, lowercase (`"french"`): replies and text for them in it; code, commits and Sinter's docs
+   stay English.
+h. Profile: ONE message, three questions, into `profile`:
    - "Do you read or review code Claude writes?" -> `"reviews_code"`: true or false.
-   - "Which Claude plan: Pro, Max 5x, Max 20x, Team (standard or premium seat), Enterprise or API?" -> `"tier"`:
-     `"full"` for Max 20x, Team premium, Enterprise, API; else `"standard"`.
+   - "Which AI plans do you pay for, and how many accounts on each? Claude: Pro, Max (5x), Ultra (Max 20x), Team
+     (standard or premium seat), Enterprise, API. ChatGPT / Codex: which plan?" -> `"tier"`, the usage level, from the
+     LARGEST Claude plan: Pro `"economy"`; Max, Team standard `"standard"`; Ultra, Team premium, Enterprise, API
+     `"full"`. Two or more accounts in that last group, or API -> ask: `full` (Recommended) or `"extended"` (larger
+     window, more usage: a higher API cost). Say: "Applies to every project on this machine." (several
+     Claude folders, `~/.claude-*`: "Applies to every project opened with this Claude folder; other accounts' folders
+     follow at their next install."); changed later by `sinter.py profile` or on the board. Codex plan: never
+     `tier`; after step 6, if Codex shows no reading: `sessions.py account tool codex --plan <plan>`.
    - "Which programming languages do you know?" -> `"languages"`: a list of names; none -> leave `languages` out.
 
 ## 5. Write and plan
@@ -123,9 +127,8 @@ Write `<sinter>/machine.local.json` (gitignored; writable even when sandboxed):
 
 `<py> "<sinter>/sinter.py" install --harness claude --machine-file "<sinter>/machine.local.json" --root "<root>"`
 
-Show its `Machine "` line (machine, Sinter folder, projects folder; by that prefix, never position: a sandbox or policy
-line may come first) and a count of adds. `extra` VS Code lines = their own extensions, left
-alone; never offer `--remove-extension`. Any `remove` or `replace` line on a first install: Stop section.
+Show its `Machine "` line (by that prefix, never position) and a count of adds. `extra` VS Code lines = their own
+extensions, left alone; never offer `--remove-extension`. Any `remove` or `replace` line on a first install: Stop section.
 Plugins path: check the plan's `sinter-mods` marketplace path is `<sinter>/mods`.
 A `Contribute back to Sinter?` line: ask it as written, one message; never answer it; their answer ->
 `--contribute yes|no` on the apply.
@@ -149,8 +152,7 @@ Run, once the plan shows no unanswered `edited` line:
   with d's list), and each official plugin `settings/shared.json` `enabledPlugins` turns
   on. Copies path: skip it all; with no coordinator mod the board needs `sessions.py board --publish --loop` (INSTALL.md
   step 5).
-- `N userConfig options not yet set` after a plugin install: optional settings, nothing to do now (`/plugin configure
-  <plugin>` later); say so.
+- `N userConfig options not yet set` after a plugin install: optional settings, nothing to do now; say so.
 - Reload once, after the plugins (not at the apply's reload line): VS Code "Developer: Reload Window" in each window;
   a terminal: a new session (`/reload-plugins` can miss a new mod); Desktop's Code tab: the same, not yet checked.
 - `<py> "<sinter>/sinter.py" status` until it reads "This machine matches Sinter.". Each `here but unknown to Sinter` path
@@ -163,8 +165,7 @@ Run, once the plan shows no unanswered `edited` line:
 
 ## Stop
 
-Plan or apply exits non-zero, prints a `Refusal` line (for example "Nothing was written", a bad list, the record
-naming another machine), shows `remove` or `replace` lines on a first install, or prints anything this skill does not
+Plan or apply exits non-zero, prints a `Refusal` line (for example "Nothing was written"), shows `remove` or `replace` lines on a first install, or prints anything this skill does not
 cover: stop. Show the output; say plainly what it means and what to do next. Never guess past one: no retry with
 other flags, no hand edit of `~/.claude`. An apply that wrote files and then exits 1 (VS Code's command line `code`
 not found): say what was written (the `Written:` line) and what was not (the extension
@@ -179,8 +180,8 @@ update later, ask for it (`## Update`). Then, each its own line:
 - A line from WHY.md, "What the session team costs and buys". Full install. Templates start with the Coordinator.
   Keep existing teams and user choices.
 - Board = `<project>/.claude/session-roles/dashboard/index.html` (workspace style: the folder's), written by the
-  coordinator (no coordinator mod: `sessions.py board --publish --loop`); VS Code shows it in Sinter's side bar,
-  elsewhere open it in a browser, Claude Code on the web has none; never build another.
+  coordinator (no mod: step 6); VS Code shows it in Sinter's side bar, elsewhere open it in a browser, Claude Code on
+  the web has none; never build another.
 - "Start your first project now: say "new project" in an empty folder." An existing project: `/sessions` there.
 
 ## Update

@@ -247,8 +247,15 @@ def lane_script(name, wait_for=None, wait_gone=False, code=0, body=()):
     lines = ['import os, pathlib, sys, time',
              "log = pathlib.Path(os.environ['STAMP_LOG'])",
              'def stamp(word):',
+             "    while True:  # Windows appends are not atomic: two units' stamps at once lost one",
+             "        try:",
+             "            os.close(os.open(str(log) + '.lock', os.O_CREAT | os.O_EXCL))",
+             "            break",
+             "        except OSError:",
+             "            time.sleep(0.005)",
              "    with open(log, 'a', encoding='utf-8') as out:",
              f"        out.write(word + ' ' + {name!r} + chr(10))",
+             "    os.unlink(str(log) + '.lock')",
              'def wait(done):',
              f'    deadline = time.monotonic() + {LIMIT_SECONDS}',
              '    while not done():',
@@ -366,7 +373,26 @@ def test_a_targeted_run_of_two_units_packs_them_into_lanes_like_the_full_tier(la
     assert given == [2], given
 
 
+def test_a_targeted_run_of_two_units_goes_on_the_one_free_slot_one_at_a_time_and_says_so(lanes, monkeypatch):
+    arrange(lanes, {'a': lane_script('a'), 'b': lane_script('b')})
+    lanes.data['targets'][0]['budget_seconds'] = lanes.data['targets'][1]['budget_seconds'] = 100  # heavy, not short
+    lanes.set_map()
+    lanes.repo.write('a/x.py', 'changed' + NL)
+    lanes.repo.write('b/y.py', 'changed' + NL)
+    other = testing_turn.Turn()
+    where = testing_turn.folder(os.environ)
+    assert other.try_take(where, 'q', need=testing_slots.Need(1, 0, 'elsewhere', ('z',))) is None
+    result = lanes.run('--since', 'HEAD')
+    other.release()
+    assert result.code == 0 and most_at_once(stamps(lanes)) == 1, (result.out, stamps(lanes))
+    assert 'fewer test slots than asked' in result.out, result.out
+    assert all(line['slots'] == [1] and line['settled'] for line in lanes.lines()), lanes.lines()
+
+
 def test_a_short_lane_run_of_two_small_units_goes_side_by_side_on_its_one_slot(lanes, monkeypatch):
+    tried, real_try = [], testing_turn.Turn.try_short
+    monkeypatch.setattr(testing_turn.Turn, 'try_short', lambda turn, where, project, expected, need:
+                        tried.append(need) or real_try(turn, where, project, expected, need))
     capped, real_cap = [], testing_short.capped
     monkeypatch.setattr(testing_short, 'capped', lambda gate, command=(): capped.append(1) or real_cap(gate, command))
     given, real = [], testing_lanes.run_units
@@ -382,7 +408,7 @@ def test_a_short_lane_run_of_two_small_units_goes_side_by_side_on_its_one_slot(l
     assert all(line.get('lane') == 'short' and line.get('slots') == [testing_turn.SHORT_SLOT]
                for line in lanes.lines()), lanes.lines()
     assert given == [testing_short.SHORT_LANES], given
-    assert testing_slots.PACK_SHORT_UNITS == testing_short.SHORT_LANES
+    assert tried[0] == testing_slots.Need(1, tried[0].reserve_bytes, tried[0].record_folder, ('a', 'b')), tried
     assert len(capped) == 2, capped  # side by side, each unit still gets the short lane's worker cap
 
 

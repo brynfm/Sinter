@@ -62,7 +62,8 @@ SUBVERBS: dict[tuple[str, ...], str] = {  # a verb path -> the dest naming its s
     ('pi',): 'pi_verb', ('pi', 'session'): 'verb', ('pi', 'models'): 'models_verb', ('pi', 'local'): 'local_verb',
     ('pi', 'propose'): 'propose_verb',
     ('ag',): 'verb', ('gpu',): 'gpu_verb', ('privacy',): 'privacy_verb', ('privacy', 'rules'): 'rules_verb',
-    ('trust',): 'trust_verb', ('store',): 'store_verb', ('role',): 'role_verb', ('msg',): 'msg_verb'}
+    ('trust',): 'trust_verb', ('store',): 'store_verb', ('role',): 'role_verb', ('msg',): 'msg_verb',
+    ('fanout',): 'fanout_verb'}
 
 
 def _admit_code(value: str) -> bool:
@@ -196,6 +197,7 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('space', 'move'): {'session': HANDLE, 'target': FREE}, ('space', 'remove'): {'name': FREE},
     ('raise',): {'title': FREE, 'text_file': FREE}, ('raised',): {'post': FREE},
     ('worktrees',): {'names': FREE, 'into': FREE},
+    ('fanout', 'split'): {'list_file': FREE, 'folder': FREE}, ('fanout', 'check'): {'folder': FREE},
     ('catch-up',): {'handle': JOB, 'why': FREE},
     ('rename-project',): {'old': FREE, 'new': FREE},
     ('rename-names',): {'from_prefix': FREE, 'to_prefix': FREE, 'projects_folder': FREE, 'project': FREE},

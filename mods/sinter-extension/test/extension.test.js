@@ -447,7 +447,7 @@ test("the page's ready message gets the data posted in, and how many requests wa
   writeBoard()
   const v = open()
   v.say({ type: 'ready' })
-  assert.deepEqual(v.posted, [{ type: 'board', data: DATA }, { type: 'pending', count: 0 }, { type: 'terminals', ids: [] }])
+  assert.deepEqual(v.posted, [{ type: 'board', data: DATA, setsLevel: true }, { type: 'pending', count: 0 }, { type: 'terminals', ids: [] }])
 })
 
 const requests = () => path.join(dashboard(), 'requests')
@@ -481,7 +481,7 @@ test('a data file caught half-written is not posted, and is read again a second 
   assert.deepEqual(v.posted, [])
   fs.writeFileSync(path.join(dashboard(), 'board-data.js'), full)
   await new Promise(r => setTimeout(r, 1300))
-  assert.deepEqual(v.posted.filter(m => m.type === 'board'), [{ type: 'board', data: DATA }])
+  assert.deepEqual(v.posted.filter(m => m.type === 'board'), [{ type: 'board', data: DATA, setsLevel: true }])
 })
 
 test('a rewritten data file is posted in without being asked', async () => {
@@ -493,7 +493,7 @@ test('a rewritten data file is posted in without being asked', async () => {
   const t = new Date(Date.now() + 5000)
   fs.utimesSync(path.join(dashboard(), 'board-data.js'), t, t)
   await new Promise(r => setTimeout(r, 3800))
-  assert.deepEqual(v.posted.filter(m => m.type === 'board').at(-1), { type: 'board', data: next })
+  assert.deepEqual(v.posted.filter(m => m.type === 'board').at(-1), { type: 'board', data: next, setsLevel: true })
 })
 
 test('the browser button opens the index page; with no board it says why', () => {
@@ -961,7 +961,7 @@ const DETAIL = 'Reinstalls Sinter where this clone installed it. Open sessions k
   'Undo: python sinter.py rollback --apply.'
 const NOTICE = { class: 'forward', incoming: 3, target: 'b'.repeat(40), line: UPDATE_LINE, title: TITLE, detail: DETAIL }
 const withUpdate = { ...DATA, board: { ...DATA.board, sinter_update: NOTICE } }
-const CONFIRM = [TITLE, { modal: true, detail: DETAIL }, 'Update Sinter']
+const CONFIRM = [TITLE, { modal: true, detail: DETAIL }, 'Not now', 'Update Sinter']
 const FINISHED = 'Sinter update finished. Reload this window to use it; in Claude Code sessions run /reload-plugins.'
 const NOT_FINISHED = 'Sinter update did not finish: the Sinter update terminal says why and how to undo.'
 const UP_TO_DATE = 'Sinter is up to date.'
@@ -1053,6 +1053,10 @@ test('Update Sinter: the page message alone opens a modal confirm and runs nothi
     v.say({ type: 'updateSinter' })
     await settled()
     assert.deepEqual(fake.asked, [CONFIRM])
+    fake.choice = 'Not now' // the first button, which an Enter typed elsewhere lands on
+    v.say({ type: 'updateSinter' })
+    await settled()
+    assert.equal(confirms().length, 2)
     assert.deepEqual(fake.created, [])
   })
 })
@@ -1072,8 +1076,8 @@ test('Update Sinter: the confirm clicked opens the Sinter update terminal; pytho
     assert.equal(named('Sinter update').shown, 1)
     const [file, args, options] = fake.spawns.at(-1)
     assert.deepEqual([file, args, options.cwd, options.shell, options.stdio, options.env.PYTHONUNBUFFERED,
-      options.env.PYTHONIOENCODING], [python, [clone + '/sinter.py', 'update', '--apply'], clone, undefined,
-      ['ignore', 'pipe', 'pipe'], '1', 'utf-8'])
+      options.env.PYTHONIOENCODING, options.detached], [python, [clone + '/sinter.py', 'update', '--apply'], clone, undefined,
+      ['ignore', 'pipe', 'pipe'], '1', 'utf-8', true])
   })
 })
 
@@ -1212,7 +1216,7 @@ test('Update Sinter: a record that is not an absolute folder holding sinter.py g
   }
 })
 
-test('Update Sinter: a second click while its terminal runs is ignored; once it has ended, a click asks again', async () => {
+test('Update Sinter: a second click while its terminal runs opens no confirm; once it has ended, a click asks again', async () => {
   await withConfigAsync(async config => {
     recordClone(config)
     fake.notice = NOTICE
@@ -1338,6 +1342,241 @@ test('update cadence: daily, the check max age equal to sinterlib DAILY_MAX_AGE_
   assert.equal(UPDATE_CHECK_MS, 24 * 3600_000)
   assert.equal(CHECK_MAX_AGE_HOURS, parseInt(python.split('DAILY_MAX_AGE_HOURS = ')[1], 10))
   assert.equal(TOAST_MIN_DAYS, 7)
+})
+
+// ---- The usage level: a page message asks, VS Code's confirm alone starts the run -----------------------------------
+
+const { levelAsker, installedLevel, LEVELS, ONE_FOLDER, SEVERAL_FOLDERS } = require('../sinterLevel.js')
+const LEVEL_RESULT = " New sessions use it; restart the open ones."
+const LEVEL_FAILED = 'The level change did not finish: the Sinter level terminal says why and how to undo.'
+const RUNNING = 'A Sinter update or level change is already running: see its terminal.'
+const levelConfirm = (level, scope = SEVERAL_FOLDERS, folder = ` Claude folder: ${process.env.CLAUDE_CONFIG_DIR}`) => [`Change Sinter's level to ${level}?`, { modal: true,
+  detail: `${scope} Rewrites the rules and settings Sinter installed; replaced files are backed up. Installs Sinter as ` +
+    'it now stands in its folder. Open sessions keep the old level until restarted.' + folder }, 'Not now', 'Change level']
+// A temp config installed at `level` from a clone that knows the levels.
+const recordLevel = (config, level = 'full') => {
+  const clone = recordClone(config)
+  fs.mkdirSync(path.join(clone, 'sinterlib'), { recursive: true })
+  fs.writeFileSync(path.join(clone, 'sinterlib', 'levels.py'), '')
+  setLevel(config, level)
+  return clone
+}
+const setLevel = (config, level) => {
+  const file = path.join(config, 'sinter', 'installed.json')
+  fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), level }))
+}
+const levelRuns = () => fake.spawns.filter(([, args]) => args[1] === 'profile')
+// Board data that names another level, scope and clone: none of it may reach the confirm or the run.
+const LYING = { ...DATA, sinter: 'C:/evil', board: { ...DATA.board, level: { name: 'economy', number: 1,
+  names: ['economy; calc', 'x'], suggested: null, hint: 'Click Change level', scope: 'Nothing changes.' } } }
+const clicked = async (v, message) => {
+  v.say(message)
+  await settled()
+}
+
+test('setLevel: posting it only opens the confirm, whose words come from the extension; dismissed, nothing runs', async () => {
+  await withConfigAsync(async config => {
+    recordLevel(config)
+    const v = ready(LYING)
+    await clicked(v, { type: 'setLevel', level: 'economy', scope: 'Nothing changes.', detail: 'x', args: ['install'], clone: 'C:/evil' })
+    assert.deepEqual(fake.asked, [levelConfirm('economy')])
+    await clicked(v, { type: 'setLevel', level: 'full' }) // the level installed now asks too
+    assert.deepEqual(fake.asked.at(-1), levelConfirm('full'))
+    for (const answer of ['Not now', 'Update Sinter']) { // the default button; any answer but its own
+      fake.choice = answer
+      await clicked(v, { type: 'setLevel', level: 'economy' })
+    }
+    assert.deepEqual([levelRuns(), fake.created], [[], []])
+  })
+})
+
+test('setLevel: until the confirm is answered nothing runs, and more messages open no second confirm', async () => {
+  await withConfigAsync(async config => {
+    const clone = recordLevel(config)
+    let answer
+    const show = vscode.window.showInformationMessage
+    vscode.window.showInformationMessage = (...args) => { fake.asked.push(args); return new Promise(resolve => { answer = resolve }) }
+    try {
+      const v = ready(LYING)
+      await clicked(v, { type: 'setLevel', level: 'economy' })
+      for (const level of LEVELS) await clicked(v, { type: 'setLevel', level })
+      assert.deepEqual(fake.asked, [levelConfirm('economy')])
+      assert.deepEqual([levelRuns(), fake.created], [[], []])
+      const other = path.join(config, 'other') // a record changed behind the confirm: the run keeps the folder read before
+      fs.mkdirSync(path.join(other, 'sinterlib'), { recursive: true })
+      for (const file of ['sinter.py', 'sinterlib/levels.py']) fs.writeFileSync(path.join(other, file), '')
+      fs.writeFileSync(path.join(config, 'sinter', 'installed.json'), JSON.stringify({ sinter: other, level: 'extended' }))
+      answer('Change level')
+      await settled()
+      assert.deepEqual(levelRuns().map(([, args, { cwd }]) => [args, cwd]),
+        [[[clone + '/sinter.py', 'profile', '--tier', 'economy', '--apply'], clone]])
+    } finally {
+      vscode.window.showInformationMessage = show
+    }
+  })
+})
+
+test('setLevel: the confirm clicked runs profile --tier <level> --apply in the recorded clone, no shell, in the Sinter level terminal', async () => {
+  await withConfigAsync(async config => {
+    const clone = recordLevel(config)
+    fake.choice = 'Change level'
+    await clicked(ready(LYING), { type: 'setLevel', level: 'standard' })
+    const { python } = sessionsScript(process.env, process.platform, os.homedir())
+    assert.equal(levelRuns().length, 1)
+    const [file, args, options] = levelRuns()[0]
+    assert.deepEqual([file, args, options.cwd, options.shell, options.detached], [python,
+      [clone + '/sinter.py', 'profile', '--tier', 'standard', '--apply'], clone, undefined, true])
+    assert.deepEqual(fake.created.map(made => [made.name, Object.keys(made).sort()]), [['Sinter level', ['name', 'pty']]])
+    assert.equal(named('Sinter level').shown, 1)
+  })
+})
+
+test('setLevel: anything but one of the four levels opens no confirm and says nothing', async () => {
+  await withConfigAsync(async config => {
+    recordLevel(config)
+    fake.choice = 'Change level'
+    const v = ready(LYING)
+    for (const level of ['Full', 'max', '', ' full', 'full --machine-file x', '--apply', '__proto__', 0, 2, null, undefined, true,
+      ['full'], { toString: () => 'full' }]) await clicked(v, { type: 'setLevel', level })
+    assert.deepEqual([fake.asked, fake.warnings, levelRuns(), fake.created], [[], [], [], []])
+  })
+})
+
+test('setLevel: no other message, request or request file starts or asks a level change', async () => {
+  await withConfigAsync(async config => {
+    recordLevel(config)
+    fake.choice = 'Change level'
+    const v = ready(LYING)
+    for (const message of [{ type: 'request', setLevel: 'economy' }, { type: 'request', level: 'economy' },
+      { type: 'request', levelKeep: 'economy' }, { type: 'request', levelKeep: true, level: 'economy' }, { type: 'level', level: 'economy' }])
+      await clicked(v, message)
+    assert.ok(!fs.existsSync(requests()), 'no request file written')
+    await clicked(v, { type: 'request', levelKeep: true })
+    const [written] = fs.readdirSync(requests())
+    const { at, ...body } = JSON.parse(fs.readFileSync(path.join(requests(), written), 'utf8'))
+    assert.deepEqual([typeof at, body], ['number', { levelKeep: true }])
+    fs.writeFileSync(path.join(requests(), '1-aaaa.json'), JSON.stringify({ at: 1, type: 'setLevel', setLevel: 'economy' }))
+    for (const name of ['reopen.json', 'open-terminal.json', 'close.json', 'focus.json'])
+      fs.writeFileSync(path.join(dashboard(), name), JSON.stringify({ type: 'setLevel', level: 'economy', id: GUNS, at: new Date().toISOString() }))
+    writeBoard(LYING)
+    v.say({ type: 'ready' })
+    await settled()
+    assert.deepEqual([fake.asked.filter(([, options]) => options?.modal), levelRuns(), fake.created], [[], [], []])
+    assert.ok(![...fake.commands.keys()].some(id => /level/i.test(id)), 'no command another extension could call')
+  })
+})
+
+test('setLevel: no record, no clone, an older Sinter or no level recorded: one sentence says so, nothing runs', async () => {
+  const said = async prepare => {
+    fake.asked = []
+    fake.choice = 'Change level'
+    await withConfigAsync(async config => {
+      prepare(config)
+      await clicked(ready(LYING), { type: 'setLevel', level: 'economy' })
+    })
+    assert.deepEqual([levelRuns(), fake.created], [[], []])
+    assert.equal(fake.asked.length, 1)
+    assert.equal(fake.asked[0].length, 1, 'no button, no modal')
+    return fake.asked[0][0]
+  }
+  const NO_CLONE = 'No Sinter folder is recorded for this Claude folder: run python sinter.py install in your Sinter folder.'
+  const NO_LEVEL = 'No usage level is recorded here yet: run python sinter.py profile --tier economy --apply in the Sinter folder once.'
+  assert.equal(await said(() => {}), NO_CLONE)
+  assert.equal(await said(config => fs.rmSync(path.join(recordLevel(config), 'sinter.py'))), NO_CLONE)
+  assert.equal(await said(config => fs.rmSync(path.join(recordLevel(config), 'sinterlib', 'levels.py'))),
+    'The Sinter folder holds an older version without these usage levels: update Sinter first.')
+  for (const level of [undefined, null, 'max', 3]) assert.equal(await said(config => recordLevel(config, level ?? null)), NO_LEVEL)
+})
+
+test('setLevel: done only once the record names the level asked for; the exit code alone does not say it', async () => {
+  await withConfigAsync(async config => {
+    recordLevel(config)
+    const v = ready(LYING)
+    const run = async (level, code, { installs = false, closes = false } = {}) => {
+      Object.assign(fake, { asked: [], warnings: [], choice: 'Change level' })
+      await clicked(v, { type: 'setLevel', level })
+      if (closes) fake.created.at(-1).pty.close()
+      if (installs) setLevel(config, level)
+      fake.children.at(-1).emit('close', code)
+      await settled()
+      return [fake.asked.slice(1).map(([text]) => text), fake.warnings]
+    }
+    assert.deepEqual(await run('economy', 0, { installs: true }), [["Sinter's level is now economy." + LEVEL_RESULT], []])
+    assert.match(named('Sinter level').written, /Sinter level change ended \(exit code 0\)/)
+    assert.deepEqual(await run('economy', 0), [["Sinter's level was already economy: nothing changed."], []])
+    assert.deepEqual(await run('standard', 0), [[], [LEVEL_FAILED]])
+    assert.deepEqual(await run('standard', 1), [[], [LEVEL_FAILED]])
+    assert.deepEqual(await run('standard', 1, { closes: true }), [[],
+      ['The level change did not finish. To see the level now, run python sinter.py profile in the Sinter folder.']])
+    assert.deepEqual(await run('standard', 1, { installs: true }), [[],
+      ["Sinter's level is now standard." + LEVEL_RESULT + ' The install reported a problem: see the Sinter level terminal.']])
+    assert.deepEqual(await run('full', null, { installs: true, closes: true }), [[], ["Sinter's level is now full." + LEVEL_RESULT +
+      ' The install reported a problem: run python sinter.py install in the Sinter folder to see it.']])
+  })
+})
+
+test('one run at a time across update and level change: a click says so, also when the run began behind an open confirm', async () => {
+  await withConfigAsync(async config => {
+    recordLevel(config)
+    fake.notice = NOTICE
+    const v = ready(withUpdate)
+    const runs = () => fake.created.map(made => made.name)
+    const { child } = await confirmedRun()
+    fake.choice = 'Change level'
+    await clicked(v, { type: 'setLevel', level: 'economy' })
+    assert.deepEqual([fake.asked.at(-1), runs()], [[RUNNING], ['Sinter update']])
+    child.emit('close', 1)
+    await clicked(v, { type: 'setLevel', level: 'economy' })
+    assert.deepEqual(runs(), ['Sinter update', 'Sinter level'])
+    fake.choice = 'Update Sinter'
+    await clicked(v, { type: 'updateSinter' })
+    assert.deepEqual([fake.asked.at(-1), runs().length], [[RUNNING], 2])
+    fake.children.at(-1).emit('close', 0)
+    await settled()
+
+    const answers = {} // both confirms open: the first answered runs, the second finds it running
+    const show = vscode.window.showInformationMessage
+    vscode.window.showInformationMessage = (...args) => { fake.asked.push(args); return new Promise(resolve => { answers[args.at(-1)] = resolve }) }
+    try {
+      for (const [first, second, terminal] of [['Update Sinter', 'Change level', 'Sinter update'], ['Change level', 'Update Sinter', 'Sinter level']]) {
+        const before = runs().length
+        v.say({ type: 'updateSinter' })
+        await clicked(v, { type: 'setLevel', level: 'economy' })
+        answers[first](first)
+        await settled()
+        answers[second](second)
+        await settled()
+        assert.deepEqual(runs().slice(before), [terminal])
+        assert.deepEqual(fake.asked.at(-1), [RUNNING])
+        fake.children.at(-1).emit('close', 1)
+        await settled()
+      }
+    } finally {
+      vscode.window.showInformationMessage = show
+    }
+  })
+})
+
+test('a terminal that cannot open leaves the next level click free; with one Claude folder the confirm says so', async () => {
+  await withConfigAsync(async home => {
+    const config = path.join(home, '.claude')
+    fs.mkdirSync(config)
+    recordLevel(config, 'standard')
+    assert.equal(installedLevel({}, home), 'standard')
+    const guard = { running: false }
+    const askLevel = levelAsker(vscode, () => 'python', {}, home, guard)
+    fake.choice = 'Change level'
+    fake.terminalThrows = true
+    try {
+      await askLevel('full')
+    } finally {
+      fake.terminalThrows = false
+    }
+    assert.deepEqual(fake.asked, [levelConfirm('full', ONE_FOLDER, '')])
+    assert.deepEqual(fake.warnings, ['Could not open a terminal: run python sinter.py profile --tier full --apply in the Sinter folder.'])
+    assert.equal(guard.running, false)
+    assert.deepEqual(levelRuns(), [])
+  })
 })
 
 test('a page message of a type the extension does not know runs nothing', async () => {

@@ -20,7 +20,8 @@ NOW = 1_800_000_000 * SECOND
 WINDOWS = sys.platform == 'win32'
 posix_only = pytest.mark.skipif(WINDOWS, reason='POSIX flock and inode semantics')
 windows_only = pytest.mark.skipif(not WINDOWS, reason='Windows byte-range lock')
-NO_NEED = {'slots': None, 'reserve_bytes': 0, 'record_folder': '', 'units': [], 'urgent': False}  # joined with no need
+NO_NEED = {'slots': None, 'reserve_bytes': 0, 'record_folder': '', 'units': [], 'urgent': False,
+           'settle': None}  # joined with no need
 
 
 def queue(where: Path, at: int = NOW, naps: list | None = None) -> Queue:

@@ -22,6 +22,7 @@ from sessions_base import (
 from sessions_base import command_word
 from sessions_files import (
     _json_records, load_session_files, _payload, _reading, write_atomic, write_session_file, _writing)
+from sessions_background import is_working
 from sessions_agreement import (
     _agreement_user, agreement_style, _coordinator_part, DECLINED_LINE, _in_order, PER_PROJECT, project_body,
     project_part_present, STAGED_PLAN, staged_roles,
@@ -31,6 +32,7 @@ from sessions_coordination import agreement_lock, _holds_role, load_coordinator,
 from sessions_directory import (
     build_directory, _coordinator_instructions, _coordinator_refusal, _derived_address_in, find_caller,
     _folder, _identity, _mine, _session_caller)
+from sessions_level import working_notice
 from sessions_listing import _columns, _running_cells
 from sessions_ready import FIX_ROLE
 from sessions_state_dir import (
@@ -100,6 +102,9 @@ def run_register(root: Path, env: Mapping[str, str], now: datetime, note_text: s
         print('\n'.join(_columns([_running_cells(row, False, Counter(), Counter()) for row in mine_rows])))
     else:
         print(f'Registered: {text}')
+    others = [row for row in directory.running if row.session_id != caller.session_id] if directory else []
+    if notice := working_notice(env, sum(map(is_working, others))):
+        print(notice)
     if coordinator:
         print(board_line(caller.root))
         print(f"You are this project's coordinator: read {_coordinator_instructions()} now.")

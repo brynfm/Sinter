@@ -4,11 +4,12 @@ import os
 import re
 import stat
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Iterable
 
 from sinterlib import contribute as contributing
+from sinterlib import levels
 from sinterlib.machine_tokens import map_old_tokens
 from sinterlib.harness import (  # noqa: F401 (config re-exports the harness API: callers unchanged)
     ANTIGRAVITY, CLAUDE, CLAUDE_ONLY, CODEX, CODEX_PREFIXES, CODEX_RECORDED_NOTE, HARNESS_TRAITS, HARNESSES,
@@ -58,6 +59,9 @@ AG_PREFIX_COPY = 'skills/sessions/ag-command.json'  # Antigravity's command pref
 PI_PREFIX_COPY = 'skills/sessions/pi-command.json'  # Pi sessions' command prefix beside sessions.py (Pi plan R6)
 
 
+NEVER_INSTALLED = 'docs/'  # no install reads it (_includes refuses it): a docs-only commit leaves a proof valid
+
+
 @dataclass(frozen=True)
 class Want:
     data: bytes
@@ -87,6 +91,9 @@ class Context:
     pi_agent_problem: str = ''  # Claude: why PI_CODING_AGENT_DIR gives no agent folder, as install's line
     contribute: str = ''  # j376: 'yes' | 'no' (install --contribute, else the record); '' = unanswered
     contribute_from_flag: bool = False  # install --contribute named it: --apply records it
+    version: str = ''  # install: Sinter's commit as the run began (apply.sinter_version); '' = read it now
+    level_settings: dict | None = None  # the level's own settings file (levels.settings_file), laid over `shared`
+    planned_level: str = ''  # `profile --tier` without --apply: the level this plan is for; no list names it yet
 
 
 def posix(path) -> str:
@@ -528,7 +535,21 @@ def load(sinter: Path, env, machine_name: str, record=None, machine_file=None, r
                     'settings': list(retire.get('settings', []))}, values, sandbox,
                    path, root_source, root is not None, selected, data, profile_added, renamed_from,
                    overlay[0] if overlay is not None else None, ', '.join(mapped), pi_agent, pi_agent_problem,
-                   answer, contribute is not None)
+                   answer, contribute is not None, level_settings=_level_settings(sinter, machine, selected))
+
+
+def _level_settings(sinter: Path, machine: dict, harness: str) -> dict | None:
+    tier = machine.get('profile', {}).get('tier')  # load checked the profile
+    own = levels.settings_file(tier) if traits(harness).owns_settings and \
+        machine.get(INSTALL_KEY) != INSTALL_FILES else None
+    return read_json(sinter / own, f'The settings file of level "{tier}"') if own else None
+
+
+def with_level(ctx: Context, tier: str) -> Context:
+    """The context as it is once the machine's list names `tier`; the list itself is not written."""
+    machine = {**ctx.machine, 'profile': {**ctx.machine.get('profile', {}), 'tier': tier}}
+    return replace(ctx, machine=machine, planned_level=tier,
+                   level_settings=_level_settings(ctx.sinter, machine, ctx.harness))
 
 
 def _without(node: dict, dotted: str) -> dict:
@@ -553,11 +574,12 @@ def files_only(ctx: Context) -> bool:
 
 
 def desired_settings(ctx: Context) -> dict:
-    """Shared, the machine's over it, then its `settings_remove`: a local list's way to drop a shared setting (a key
-    naming nothing is passed over: shared.json may drop it first). A files-only install: none."""
+    """Shared, the level's over it, the machine's over both, then its `settings_remove`: a local list's way to drop a
+    shared setting (a key naming nothing is passed over: shared.json may drop it first). A files-only install: none."""
     if files_only(ctx):
         return {}
-    merged = deep_merge(expand(ctx.shared, ctx.values), expand(ctx.machine.get('settings', {}), ctx.values))
+    base = deep_merge(ctx.shared, ctx.level_settings or {})
+    merged = deep_merge(expand(base, ctx.values), expand(ctx.machine.get('settings', {}), ctx.values))
     remove = ctx.machine.get('settings_remove', [])
     if not isinstance(remove, list) or not all(isinstance(key, str) for key in remove):
         raise Refusal(f'"settings_remove" in {context_list_label(ctx)} must be a list of dotted keys.')
@@ -669,7 +691,10 @@ def _includes(sinter: Path, name: str) -> dict:
         file = (sinter / source).resolve()
         if '..' in Path(source).parts or not file.is_file() or sinter.resolve() not in file.parents:
             raise Refusal(f'skills/{name}/includes.json: {source} is not a file in Sinter.')
-        out[f'skills/{name}/{Path(inner).as_posix()}'] = Want(file.read_bytes(), posix(file.relative_to(sinter.resolve())))
+        own = posix(file.relative_to(sinter.resolve()))
+        if own.lower().startswith(NEVER_INSTALLED):
+            raise Refusal(f'skills/{name}/includes.json: {source} is under {NEVER_INSTALLED}, which no install reads.')
+        out[f'skills/{name}/{Path(inner).as_posix()}'] = Want(file.read_bytes(), own)
     return out
 
 
@@ -723,7 +748,8 @@ def desired(ctx: Context) -> dict:
             if script.is_file():
                 out[f'sinter/notice/{source}'] = Want(script.read_bytes(), source)
     modules = () if files_only(ctx) else (ctx.sinter / 'sinterlib').glob('*.py')
-    for module in sorted(modules, key=lambda path: (path.name not in ('adopt.py', 'harness.py', 'rule_assembly.py'), path)):
+    first = ('adopt.py', 'harness.py', 'levels.py', 'rule_assembly.py')
+    for module in sorted(modules, key=lambda path: (path.name not in first, path)):
         out[f'sinter/notice/sinterlib/{module.name}'] = Want(module.read_bytes(), posix(module.relative_to(ctx.sinter)))
     hooks = ctx.sinter / 'hooks'
     for script in sorted(hooks.iterdir()) if hooks.is_dir() and not files_only(ctx) else []:

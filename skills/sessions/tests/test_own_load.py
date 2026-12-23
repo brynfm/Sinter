@@ -68,7 +68,7 @@ def caller(monkeypatch, tmp_path):
     monkeypatch.setattr(sessions_directory, 'find_caller',
                         lambda root, env, need_records=True: SimpleNamespace(own=SimpleNamespace(pid=100, session_id='s1')))
     real = sessions.run_busy
-    monkeypatch.setattr(sessions, 'run_busy', lambda env, as_json, ignore_disk, own=None: real(
+    monkeypatch.setattr('sessions_busy.run_busy', lambda env, as_json, ignore_disk, own=None: real(
         env, as_json, ignore_disk, processes=lambda: [], load=lambda: dict(LOW), machine=lambda: ([], None),
         processes_top=lambda: {}, headroom=lambda: (None, None), own=own))
     at = NOW.timestamp() - 11.0

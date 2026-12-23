@@ -1,0 +1,16 @@
+{
+  "modelSettings": {
+    "opus": {
+      "autoCompactWindow": 500000
+    },
+    "fable": {
+      "autoCompactWindow": 500000
+    },
+    "sonnet": {
+      "autoCompactWindow": 500000
+    },
+    "haiku": {
+      "autoCompactWindow": 500000
+    }
+  }
+}

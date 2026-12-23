@@ -7,6 +7,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import time
+from collections.abc import Mapping
 from typing import Any
 
 SAMPLE_SECONDS = 0.5
@@ -20,24 +21,36 @@ except ImportError:  # not installed: Windows records no peak
     psutil = None
 
 
-def _tree_rss(proc: subprocess.Popen[Any]) -> int:
-    """Resident bytes of the process and its descendants now; 0 when they are gone."""
+def _tree_rss(pid: int, started_by: float | None = None) -> int:
+    """Resident bytes of the process and its descendants now; 0 when they are gone, or when the process started after
+    `started_by` (epoch s): another one that was given a dead process's id."""
     try:
-        root = psutil.Process(proc.pid)
+        root = psutil.Process(pid)
+        if started_by is not None and root.create_time() > started_by:
+            return 0
         total = root.memory_info().rss
         for child in root.children(recursive=True):
             try:
                 total += child.memory_info().rss
-            except psutil.Error:
+            except (psutil.Error, OSError):  # Windows short of resources: psutil lets the OSError through
                 continue
         return total
-    except psutil.Error:
+    except (psutil.Error, OSError):
         return 0
 
 
 def rss_now(proc: subprocess.Popen[Any]) -> int:
     """Resident bytes of the process tree now; 0 when unknown (no psutil) or gone."""
-    return 0 if psutil is None else _tree_rss(proc)
+    return 0 if psutil is None else _tree_rss(proc.pid)
+
+
+def holder_rss(info: Mapping[str, Any]) -> int:
+    """Resident bytes now of the run a slot info names (its `pid`, running when it took its slots at `taken_s`); 0 when
+    unknown: no such fields (an older runner), no psutil, the process gone or not the one that wrote it."""
+    pid, taken = info.get('pid'), info.get('taken_s')
+    if psutil is None or type(pid) is not int or pid <= 0 or type(taken) is not float:
+        return 0
+    return _tree_rss(pid, taken)
 
 
 def wait_with_peak(proc: subprocess.Popen[Any], timeout: float) -> tuple[int, int | None]:
@@ -48,7 +61,7 @@ def wait_with_peak(proc: subprocess.Popen[Any], timeout: float) -> tuple[int, in
         deadline = time.monotonic() + timeout
         peak = 0
         while True:
-            peak = max(peak, _tree_rss(proc))
+            peak = max(peak, _tree_rss(proc.pid))
             left = deadline - time.monotonic()
             if left <= 0:
                 raise subprocess.TimeoutExpired(proc.args, timeout)

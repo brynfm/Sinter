@@ -10,8 +10,7 @@ from sinterlib.config import Refusal
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCE = 'README.md'
-SECTIONS = ['Every day', 'Install', 'Is it worth installing?', 'Removing Sinter', 'Updates', 'Using it', 'What is in it',
-            'What it gives you', 'Where it runs']  # j488: 'Updates are proven on one machine first' -> UPDATING.md
+SECTIONS = ['Every day', 'Install', 'Removing Sinter', 'Updates', 'What it sets up', 'Where it runs', 'Why Sinter']  # j488: 'Updates are proven on one machine first' -> UPDATING.md
 
 
 def refusal_for(text, **options):
@@ -201,4 +200,4 @@ def test_render_real_readme_intro_paragraph():
     last = next(i for i in range(first, len(readme)) if not readme[i].strip())
     out = md.render('\n'.join(readme[first:last]), SOURCE, first_line=first + 1)
     assert out == '<p>' + ' '.join(readme[first:last]) + '</p>'
-    assert out.startswith('<p>Sinter helps you run a software project')
+    assert 'Sinter picks the skills' in out

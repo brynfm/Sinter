@@ -12,7 +12,7 @@
 const fs                           = require('node:fs')
 const path                             = require('node:path')
 const childProcess                                      = require('node:child_process') // through the module: a test's stand-in is seen
-const { runUpdate }               = require('./updateRun.js')
+const { ALREADY_RUNNING, NOT_NOW, runUpdate }               = require('./updateRun.js')
 
 // Once a day (owner: check rarely). CHECK_MAX_AGE_HOURS = sinterlib/update_check.py DAILY_MAX_AGE_HOURS (pinned by
 // test/extension.test.js); under the interval, so a tick never finds the last check's cache still fresh and skips.
@@ -88,14 +88,14 @@ const readNotice = (python        , clone        )                         => ne
 })
 
 // The status item, the toast, the check now and once a day; `ask` = every Update Sinter click (status item, toast,
-// board button). `python` and the record are read afresh each time; dispose stops the timer and removes the item.
+// board button). `python` and the record are read afresh each time; `guard`: shared with the level change. dispose
+// stops the timer and removes the item.
 const startSinterUpdates = (host            , state            , python              , env     , home        ,
-  now               = Date.now)                                            => {
+  guard          , now               = Date.now)                                            => {
   const item = host.window.createStatusBarItem('sinter.update', host.StatusBarAlignment.Left)
   item.name = 'Sinter update'
   item.text = STATUS_TEXT
   item.command = UPDATE_COMMAND
-  let running = false
   let disposed = false
 
   const show = (notice               )       => {
@@ -121,13 +121,15 @@ const startSinterUpdates = (host            , state            , python         
     const clone = installedClone(env, home)
     const notice = clone ? await readNotice(python(), clone) : null
     show(notice)
-    if (notice && offer && !disposed && !running) await toast(notice)
+    if (notice && offer && !disposed && !guard.running) await toast(notice)
   }
 
+  const sayRunning = ()       => void host.window.showInformationMessage(ALREADY_RUNNING)
+
   // The notice from a fresh `--notice` run, never from board data: none (a stale item, a hand `git pull` since) -> no
-  // modal, item hidden. One run at a time: a click while one runs is ignored.
+  // modal, item hidden. One run at a time: a click while one runs only says so.
   const ask = async ()                => {
-    if (running) return
+    if (guard.running) return sayRunning()
     const clone = installedClone(env, home)
     if (!clone) {
       show(null)
@@ -140,18 +142,19 @@ const startSinterUpdates = (host            , state            , python         
       void host.window.showInformationMessage(UP_TO_DATE)
       return
     }
-    if (running) return
+    if (guard.running) return sayRunning()
     const choice = await host.window.showInformationMessage(notice.title, { modal: true, detail: notice.detail },
-      UPDATE_BUTTON)
-    if (choice !== UPDATE_BUTTON || running) return
-    running = true
+      NOT_NOW, UPDATE_BUTTON)
+    if (choice !== UPDATE_BUTTON) return
+    if (guard.running) return sayRunning()
+    guard.running = true
     try {
       runUpdate(host, python(), sinterScript(clone), clone, () => {
-        running = false
+        guard.running = false
         void refresh(false) // --notice only, no recheck: the moved HEAD hides it
       }).show()
     } catch {
-      running = false
+      guard.running = false
       void host.window.showWarningMessage('Could not open a terminal: run python sinter.py update --apply in the Sinter folder.')
     }
   }

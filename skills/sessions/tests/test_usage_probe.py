@@ -336,6 +336,6 @@ def test_usage_fable_when_the_probe_fails_says_why(tmp_path, capsys):
 
 def test_the_usage_command_takes_fable(tmp_path, monkeypatch):
     called = []
-    monkeypatch.setattr(sessions, 'run_usage_fable', lambda root, env, now: called.append(root) or 0)
+    monkeypatch.setattr('sessions_usage.run_usage_fable', lambda root, env, now: called.append(root) or 0)
     assert cli(tmp_path, 'usage', '--fable') == 0
     assert called == [tmp_path]

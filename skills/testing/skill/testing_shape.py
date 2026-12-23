@@ -367,8 +367,7 @@ def _job_commits(root: Path, job: str) -> list[tuple[str, str | None]]:
     commits = []
     for line in (out or '').split('\n'):
         sha, parents, subject = (line.split('\0') + ['', ''])[:3]
-        named = {a or b for a, b in testing_once.COVERED_SUBJECT_JOB.findall(subject)}
-        if sha and job in named:
+        if sha and job in testing_once.covered_jobs(subject):
             commits.append((sha, parents.split()[0] if parents.split() else None))
     return commits
 

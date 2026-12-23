@@ -1,4 +1,4 @@
-// Generated from helpers.ts, header.ts, tokens.ts, pispend.ts, graph.ts, needs.ts, jobs.ts, sessions.ts, roles.ts, render.ts, app.ts by mods/build/build.mts: edit the .ts and rebuild.
+// Generated from helpers.ts, header.ts, level.ts, tokens.ts, pispend.ts, graph.ts, needs.ts, jobs.ts, sessions.ts, roles.ts, render.ts, app.ts by mods/build/build.mts: edit the .ts and rebuild.
 (() => {
 'use strict'
 // Board page part: constants, the page's state, DOM and time helpers, what each session is.
@@ -374,6 +374,7 @@ const renderHeader = (board              , needs        )       => {
   if (!roadmapState.missing) roadmap.textContent = 'Roadmap' // a page has come since a click said to run it
 
   renderSinterUpdate(board)
+  renderLevelMark(board?.level)
 
   const coLine = byId('coordinator')
   const co = board ? coordinatorLine(board) : null
@@ -512,7 +513,7 @@ const renderGauges = (board                          )       => {
   if (fableLine) rows.push(h('dt', {}, 'Fable'), h(`dd${board && board.fableGuard && board.fableGuard.verdict === 'opus' ? '.warn' : ''}`, {}, fableLine))
   fill(byId('gauges'), rows)
   renderUsage(budget, five, weekPace, counted, advised)
-  renderAccounts(accounts, accountRows, now, weekDays, (board && board.fableGuard) || null)
+  renderAccounts(accounts, accountRows, now, weekDays, (board && board.fableGuard) || null, board?.level)
   renderTokens(board)
   renderPiSpend(board)
   renderWorkWeek(budget, weekDays)
@@ -638,7 +639,7 @@ const usageItems = (five                          , budget                      
 const otherToolItems = (tools                  )                                                                                           =>
   tools.map(t => {
     const label = t.tool === 'codex' ? 'Codex' : 'Antigravity'
-    const named = `${label}${t.name ? ` ${t.name}` : ''}${t.plan ? ` ${t.plan}` : ''}`
+    const named = `${label}${t.name ? ` ${t.name}` : ''}${t.plan ? ` ${t.plan}` : ''}${t.level ? `, usage level ${t.level}` : ''}`
     const top = t.windows.filter(w => w.percentUsed !== null).sort((a, b) => (b.percentUsed ?? 0) - (a.percentUsed ?? 0))[0]
     const reset = ms((top ?? t.windows[0])?.resetsAt)
     const when = Number.isFinite(reset) ? dayClockOf(reset) : null
@@ -722,14 +723,14 @@ let accountsNoteShown                = null
 const accountsNote = (accounts                )                =>
   accounts.some(a => a.prompt) ? 'New account: track it under Accounts below' : null
 
-// The Accounts list at the bottom: each tracked account's week and plan, then any account the board does not track
-// yet, with its choices (D3, D8). Hidden with none.
+// The Accounts list at the bottom: the usage level, each tracked account's week and plan, then any account the board
+// does not track yet, with its choices (D3, D8). Hidden with none.
 const renderAccounts = (accounts                , rows                , now        , weekDays        ,
-  guard                   )       => {
+  guard                   , level                    )       => {
   const el = byId('accounts')
   if (!el) return
   const tracked = accounts.filter(a => a.state === 'tracked')
-  const out                = []
+  const out                = levelRow(level)
   const total = accountsTotalText(accounts, now, weekDays) // the user, 2026-10-22: the list opens with its total
   const pool = poolOf(accounts)
   const combined = combinedPace(accounts, now, weekDays)
@@ -755,10 +756,62 @@ const renderAccounts = (accounts                , rows                , now     
   el.hidden = out.length === 0
   const title = byId('accounts-title')
   if (title) title.hidden = el.hidden
-  fill(el, out)
+  keepFocus(document, () => el, () => fill(el, out))
 }
 const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const dayClockOf = (t        )         => `${WEEKDAY_NAMES[new Date(t).getDay()]} ${clockOf(t)}`
+
+// Board page part: the usage level: the marker beside the clock and the Level row, first under Accounts.
+// Parts share one scope: the build joins them, in tsconfig.json `files` order, into app.js (one classic script).
+
+const LEVEL_SESSIONS = 'Sessions started before a change keep the old level until restarted.'
+
+// The marker: `L<number>`, or `L–` with no level recorded or read. Null (hidden) in data from before levels.
+const levelMark = (level                               )                                                        => {
+  if (level === undefined) return null
+  if (level === null) return { text: 'L–', label: 'Usage level: could not be read', title: 'The usage level could not be read.' }
+  if (level.name === null) return { text: 'L–', label: 'Usage level: not recorded', title: `Usage level: not recorded. ${level.scope}` }
+  const name = `Usage level: ${level.name}, ${level.number} of ${level.names.length}`
+  return { text: `L${level.number}`, label: name, title: `${name}. ${level.scope} ${LEVEL_SESSIONS}` }
+}
+
+// Opens the System fold at Accounts, where the Level row is.
+const showAccounts = ()       => {
+  document.getElementById('system')?.setAttribute('open', '')
+  document.getElementById('accounts')?.scrollIntoView({ behavior: still ? 'auto' : 'smooth', block: 'center' })
+}
+
+const renderLevelMark = (level                               )       => {
+  const el = document.getElementById('level') // an older index.html has none
+  if (!el) return
+  const mark = levelMark(level)
+  el.hidden = !mark
+  if (!mark) return
+  fill(el, mark.text)
+  el.title = mark.title
+  el.setAttribute('aria-label', `${mark.label}. Show it under Accounts.`)
+  el.onclick = showAccounts
+}
+
+// The page can be newer than the window's extension until a reload: one that drops setLevel gets no buttons.
+let setsLevel = false
+const extensionSetsLevel = (message                         )       => { setsLevel = message.setsLevel === true }
+
+// The Level row. Its buttons only name a level: the extension shows VS Code's own confirm, and only that runs a change.
+// `keep` is a request like an account's; off while it waits. A browser page: text only.
+const levelRow = (level                               )                => {
+  if (level === undefined) return []
+  if (level === null) return [h('dt', {}, 'Level'), h('dd.muted', {}, 'could not be read')]
+  const keep = level.name === null ? null : control(`keep ${level.name}`,
+    'Hides this hint until the level or your largest tracked plan changes', asked.levelKeep ? null : { levelKeep: true })
+  return [h('dt', {}, 'Level'), h('dd.level-row', {}, level.name ?? 'not recorded',
+    setsLevel ? controls(...level.names.map(name => h('button.ctl', { type: 'button', 'aria-pressed': String(name === level.name),
+      'data-focus': `level:${name}`, title: `Asks first, then installs Sinter at level ${name} in a terminal`,
+      onclick: () => vscode?.postMessage({ type: 'setLevel', level: name }) }, name))) : null,
+    h('p', {}, level.scope),
+    vscode && !setsLevel ? h('p', {}, 'Reload this window to change it here.') : null,
+    level.hint ? h('p', {}, level.hint, controls(keep)) : null)]
+}
 
 // Board page part: the Tokens section.
 // Parts share one scope: the build joins them, in tsconfig.json `files` order, into app.js (one classic script).
@@ -1040,6 +1093,7 @@ const accountRowText = (account              , now        , weekDays        , po
   if (account.inUse) parts.push('in use')
   else if (Number.isFinite(at))
     parts.push(`as of ${new Date(at).toDateString() === new Date(now).toDateString() ? clockOf(at) : dayClockOf(at)}`)
+  if (account.level) parts.push(`usage level ${account.level}`) // null with several Claude folders
   return parts.join('; ')
 }
 
@@ -3255,7 +3309,7 @@ if (typeof module === 'object' && module.exports)
     stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD, GRAPH_FLOOR, closedColumns, openMeText, canCloseMark, unseenMark, closeControl,
     jobsByStage, jobsBySession, jobRow, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
     jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
-    projectTasks, projectsOf, keepFocus, keepVisibleFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens, renderPiSpend, piCapRefused, renderSinterUpdate, PI_CAP_USD_MOST,
+    projectTasks, projectsOf, keepFocus, keepVisibleFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens, renderPiSpend, piCapRefused, renderSinterUpdate, levelMark, renderLevelMark, levelRow, extensionSetsLevel, renderAccounts, PI_CAP_USD_MOST,
     troubleLines, goneSummary, goneMark, goneRow, sessionRow, reopenTitle, nestRows, nestedClass, groupNested, spaceRows, otherParent, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle,
     renderRoles, roleLineText, roleMemberText, roleBoard, roleMemberLine }
 
@@ -3401,7 +3455,10 @@ const start = ()       => {
   if (vscode) {
     window.addEventListener('message', event => {
       const message = event.data                                        // the extension's posts
-      if (message && message.type === 'board') accept(message.data)
+      if (message && message.type === 'board') {
+        extensionSetsLevel(message)
+        accept(message.data)
+      }
       if (message && message.type === 'pending' && Number.isInteger(message.count)) {
         pending = message.count
         if (pending === 0) asked = {} // applied or refused: the board and the results say which

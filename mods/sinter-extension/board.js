@@ -197,7 +197,7 @@ const accountRequest = (value         )                        => {
 
 // A control's click as the request file holds it (`sessions.py requests` reads it): the day's limit (1-20), its total
 // (1 or more, or null for none), its mode (auto or normal, j104), the usage budget's week (5, 7, or 0 for off), with
-// the time from this side's clock; or an account request alone (j276). Null for anything else, a `kind` too (j438: the
+// the time from this side's clock; or an account request alone (j276), or the level hint kept, alone. Null for anything else, a `kind` too (j438: the
 // Pi cap is Set cap's typed command now, capCommand): nothing is written.
 const requestBody = (message         , now        )                     => {
   if (!message || typeof message !== 'object' || !('type' in message) || message.type !== 'request') return null
@@ -207,6 +207,12 @@ const requestBody = (message         , now        )                     => {
     const others = Object.keys(message).filter(key => key !== 'type' && key !== 'account' && key !== 'at')
     if (account === null || others.length > 0) return null
     body.account = account
+    return body
+  }
+  if ('levelKeep' in message) {
+    const others = Object.keys(message).filter(key => key !== 'type' && key !== 'levelKeep' && key !== 'at')
+    if (message.levelKeep !== true || others.length > 0) return null
+    body.levelKeep = true
     return body
   }
   if ('kind' in message) return null

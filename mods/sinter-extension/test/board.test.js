@@ -251,6 +251,14 @@ test('requestBody refuses a bad action, anchor, plan, size, name, or account mix
   assert.equal(requestBody({ type: 'request', account: good, mode: 'auto' }, at), null)
 })
 
+test('requestBody: the level hint kept is true and alone; it never names a level', () => {
+  const at = 1791316800000
+  assert.deepEqual(requestBody({ type: 'request', levelKeep: true }, at), { at, levelKeep: true })
+  for (const over of [{ levelKeep: false }, { levelKeep: 'full' }, { levelKeep: true, level: 'full' }, { levelKeep: true, pace: true },
+    { levelKeep: true, account: { action: 'never', anchor: 60 } }, { setLevel: 'full' }])
+    assert.equal(requestBody({ type: 'request', ...over }, at), null, JSON.stringify(over))
+})
+
 test('requestName: oldest first by name, as sessions.py reads them, and unique within a millisecond', () => {
   assert.match(requestName(1791316800000), /^1791316800000-[0-9a-f]{4}\.json$/)
   assert.ok(requestName(1791316800000) < requestName(1791316800001))

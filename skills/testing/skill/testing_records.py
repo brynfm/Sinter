@@ -273,12 +273,12 @@ def committed_tree(git: Callable[..., str | None], root: Path, tested_id: str | 
 
 def _loaded(record: Mapping[str, Any]) -> bool:
     """The run started on a loaded machine (the probe's reading), ran fewer pytest workers than asked (`workers`), or
-    overlapped another heavy run (`overlap` non-empty): OVER BUDGET and SLOWER never judge it, and it is no baseline
-    for another run. No reading: judged as before."""
+    overlapped another heavy run (`overlap` non-empty) or settled for fewer slots than it asked (`settled`):
+    OVER BUDGET and SLOWER never judge it, and it is no baseline for another run. No reading: judged as before."""
     cpu = _number(record.get('cpu_percent'))
     overlap = record.get('overlap')
     return ((cpu is not None and cpu >= LOAD_CPU_PERCENT) or isinstance(record.get('workers'), dict)
-            or (isinstance(overlap, list) and bool(overlap)))
+            or (isinstance(overlap, list) and bool(overlap)) or bool(record.get('settled')))
 
 
 def _beside(record: Mapping[str, Any]) -> bool:
@@ -516,7 +516,8 @@ def pass_time(record: Mapping[str, Any], name: str) -> Any:
     return entry.get('time') if entry is not None and 'time' in entry else record.get('time')
 
 
-def _failed_since(config: Config, records: Sequence[Mapping[str, Any]], name: str, tid: str, since: Any) -> bool:
+def _failed_since(config: Config, records: Sequence[Mapping[str, Any]], name: str, tid: str, since: Any,
+                  ever: bool = False) -> bool:  # ever: before the pass too
     """A failed run of `name` on this very id and config after the pass at `since`: the pass is not trusted. A tie
     (one clock second: stamps have whole seconds, a line's time is its start) blocks: never reused on doubt."""
     start = parse_time(since)
@@ -524,23 +525,26 @@ def _failed_since(config: Config, records: Sequence[Mapping[str, Any]], name: st
         if record.get('kind') == 'run' and record.get('target') == name and record.get('passed') is False \
                 and record.get('target_id') == tid and record.get('config') == config.hashes[name]:
             moment = parse_time(record.get('time'))
-            if moment is not None and start is not None and moment >= start:
+            if ever or moment is not None and start is not None and moment >= start:
                 return True
     return False
 
 
 def target_reuse(config: Config, records: Sequence[Mapping[str, Any]], name: str, tid: str | None,
-                 now: datetime) -> Mapping[str, Any] | None:
+                 now: datetime, files: Sequence[str] | None = None) -> Mapping[str, Any] | None:
     """The passed record a targeted run reuses for `name`: its own line (same command, config hash, target id) or a
-    full line on the current full config whose covers_ids gives it that id and config hash."""
+    full line on the current full config whose covers_ids gives it that id and config hash. files: the run is narrowed
+    to these; a narrowed line that ran them all counts too, unless the target ever failed on this content."""
     if tid is None:
         return None
     command = list(config.target(name).command)
     for record in _young_passes(config, records, now):
         found = None
-        if record.get('files'):  # a narrowed run proved its files only, never the whole target
-            continue
-        if record.get('target') == name and record.get('target_id') == tid \
+        if ran := record.get('files'):  # a narrowed run proved its files only, never the whole target
+            if files and isinstance(ran, list) and set(files) <= set(ran) and record.get('target') == name \
+                    and record.get('target_id') == tid and record.get('config') == config.hashes[name]:
+                found = record
+        elif record.get('target') == name and record.get('target_id') == tid \
                 and record.get('config') == config.hashes[name] and record.get('command') == command:
             found = record
         else:
@@ -549,7 +553,7 @@ def target_reuse(config: Config, records: Sequence[Mapping[str, Any]], name: str
             if entry is not None and entry.get('id') == tid and entry.get('config') == config.hashes[name] \
                     and _entry_young(config, entry, now):
                 found = record
-        if found is not None and not _failed_since(config, records, name, tid, pass_time(found, name)):
+        if found is not None and not _failed_since(config, records, name, tid, pass_time(found, name), bool(ran)):
             return found
     return None
 

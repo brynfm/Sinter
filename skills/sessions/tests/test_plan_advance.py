@@ -107,7 +107,7 @@ def test_plan_add_before_an_item_goes_ahead_of_it_and_an_unknown_one_is_refused(
 def test_plan_add_before_is_parsed(tmp_path, monkeypatch):
     setting(tmp_path)
     seen = {}
-    monkeypatch.setattr(sessions, 'run_plan', lambda *args, **kwargs: seen.update(kwargs) or 0)
+    monkeypatch.setattr('sessions_advance.run_plan', lambda *args, **kwargs: seen.update(kwargs) or 0)
     sessions.main(['plan', 'add', 'ships', '--count', '1', '--tasks', 'j3', '--before', 'p2'],
                   me(tmp_path, sid=SID_C, pid=102), NOW)
     assert seen['before'] == 'p2'
@@ -486,8 +486,8 @@ def test_only_the_free_place_need_has_a_sig_starting_free(tmp_path, capsys):
 
 def test_the_command_line_takes_plan_and_advance(tmp_path, monkeypatch):
     seen = {}
-    monkeypatch.setattr(sessions, 'run_plan', lambda *args, **kwargs: seen.update(kwargs) or 0)
-    monkeypatch.setattr(sessions, 'run_advance', lambda *args, **kwargs: seen.update(kwargs) or 0)
+    monkeypatch.setattr('sessions_advance.run_plan', lambda *args, **kwargs: seen.update(kwargs) or 0)
+    monkeypatch.setattr('sessions_advance.run_advance', lambda *args, **kwargs: seen.update(kwargs) or 0)
     assert cli(tmp_path, 'plan', 'add', 'guns', '--count', '2', '--tasks', 'j1, j2') == 0
     assert (seen['session'], seen['count'], seen['tasks']) == ('guns', 2, 'j1, j2')
     assert cli(tmp_path, 'plan', 'drop', 'p3') == 0 and seen['item'] == 'p3'

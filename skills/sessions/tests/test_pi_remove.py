@@ -737,7 +737,7 @@ def test_check_lists_orphan_identity(net, monkeypatch, tmp_path, capsys):
     assert lines == [remove.ORPHAN.format(key=identity[:12], label=trust_change.shown(f'local:{NAME}'))]
     assert batches == []
     capsys.readouterr()
-    monkeypatch.setattr(sessions, '_run_check', lambda root, env: 0)  # the session checks: not this test's
+    monkeypatch.setattr('sessions_check.run_check', lambda root, env: 0)  # the session checks: not this test's
     monkeypatch.setattr(sessions_trust_check, 'store_check_lines', lambda env: [])  # nor the store's advisories
     assert sessions.run_check(tmp_path, ENV) == 0
     assert f'info  {lines[0]}' in capsys.readouterr().out

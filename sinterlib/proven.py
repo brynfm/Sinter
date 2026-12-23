@@ -8,7 +8,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sinterlib.config import CLAUDE
+from sinterlib.config import CLAUDE, NEVER_INSTALLED
 from sinterlib.old_names import OLD_PROVEN_REFLOG, OLD_SHARED_URL_KEY
 
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
@@ -17,6 +17,7 @@ GOOD = 'refs/heads/good'
 ORIGIN_MAIN = 'refs/remotes/origin/main'  # full names: a local branch called origin/main never stands in
 ORIGIN_GOOD = 'refs/remotes/origin/good'
 NOT_PROVEN = 'Not proven: this tree is not on origin/main (push, then install again).'
+MOVED = 'Not proven: a commit landed during the install (install again).'
 PROVEN = 'Proven: good = {short}.'
 PUBLISH_HINT = ' Publish it: python sinter.py publish.'  # j214 M8: only where the public URL is set (the maintainer)
 SHARED_URL_KEY = 'sinter.sharedUrl'  # = prepush_scan.SHARED_URL_KEY (test_proven pins it): publish's URL key
@@ -90,6 +91,19 @@ def _is_ancestor(sinter: Path, older: str, newer: str):
     return None if done is None or done.returncode not in (0, 1) else done.returncode == 0
 
 
+def docs_only(sinter: Path, one: str, other: str) -> bool:
+    """The two commits' trees differ only under docs/ (or not at all). Any git error: False, so the caller refuses."""
+    done = _git(sinter, 'diff-tree', '-r', '-z', '--name-only', '--no-renames', '--ignore-submodules=none', one, other)
+    if done is None or done.returncode != 0:
+        return False
+    return all(name.startswith(NEVER_INSTALLED.encode()) for name in done.stdout.split(b'\0') if name)
+
+
+def docs_after(sinter: Path, base: str, head: str) -> bool:
+    """`head` is `base` plus commits that together change only docs/."""
+    return _is_ancestor(sinter, base, head) is True and docs_only(sinter, base, head)
+
+
 def _behind(sinter: Path, good: str, head: str):
     """Commits HEAD holds that origin/good does not; None on a git error."""
     done = _git(sinter, 'rev-list', '--count', f'{good}..{head}')
@@ -97,20 +111,26 @@ def _behind(sinter: Path, good: str, head: str):
     return int(text) if text.isdigit() else None
 
 
-def prove(sinter: Path, canary: bool, harness: str, dirty: list, extensions_failed: bool) -> list:
+def prove(sinter: Path, canary: bool, harness: str, dirty: list, extensions_failed: bool,
+          started: str) -> list:
     """D3, after `Check: pass`: on a canary under Claude Code, with no --uncommitted dirt and no failed extensions step,
-    the installed commit moves local `good`. Proven = origin/main when HEAD's tree is its tree; HEAD when it is an
-    ancestor of origin/main; else NOT_PROVEN. No own repo or no origin/main: nothing to say."""
+    the installed commit moves local `good`. Proven = origin/main when HEAD's tree is its tree or HEAD only adds docs/
+    to it (the proof names the pushed commit); HEAD when it is an ancestor of origin/main; else NOT_PROVEN. HEAD moved
+    by more than docs/ since `started`, HEAD as the install began: MOVED. No own repo or origin/main: nothing."""
     if not canary or harness != CLAUDE or dirty or extensions_failed:
         return []
     found = own_commits(sinter, 'HEAD^{commit}', f'{ORIGIN_MAIN}^{{commit}}', 'HEAD^{tree}', f'{ORIGIN_MAIN}^{{tree}}')
     if found is None:
         return []
     head, main, head_tree, main_tree = found
+    if started != head and not docs_only(sinter, started, head):
+        return [MOVED]
     if head_tree == main_tree:
         commit = main
     elif _is_ancestor(sinter, head, main) is True:
         commit = head
+    elif docs_after(sinter, main, head):
+        commit = main
     else:
         return [NOT_PROVEN]
     return [_move_good(sinter, commit)]
@@ -145,8 +165,9 @@ def _proven_line(sinter: Path, commit: str) -> str:
 
 
 def gate(sinter: Path, canary: bool) -> tuple:
-    """D4: (lines, proven). HEAD is proven when its tree is origin/good's or it is an ancestor of origin/good. A canary,
-    a folder that is not its own repo and a clone without origin/good are never gated. A stale origin/good (j214 D5)
+    """D4: (lines, proven). HEAD is proven when its tree is origin/good's, it is an ancestor of origin/good, or it only
+    adds docs/ to origin/good. A canary, a folder that is not its own repo and a clone without origin/good are never
+    gated. A stale origin/good
     fails closed with its own line. j778: HEAD this clone's own canary install proved (local good, newest reflog line
     the proven one) passes too: the canary's other harness installs (Antigravity) never wait for the soak."""
     here = _proof_here(sinter)
@@ -156,7 +177,7 @@ def gate(sinter: Path, canary: bool) -> tuple:
     if found is None:
         return [], True
     head, good, head_tree, good_tree = found
-    if head_tree == good_tree or _is_ancestor(sinter, head, good) is True:
+    if head_tree == good_tree or _is_ancestor(sinter, head, good) is True or docs_after(sinter, good, head):
         return [], True
     if _stale(sinter, head, good):
         return [STALE_GOOD], False
@@ -178,11 +199,12 @@ def _proof_here(sinter: Path):
 
 
 def _proven_here(sinter: Path, good) -> bool:
-    """HEAD's tree is the proven local good's, or HEAD is its ancestor."""
+    """HEAD's tree is the proven local good's, HEAD is its ancestor, or HEAD only adds docs/ to it."""
     if good is None:
         return False
     found = own_commits(sinter, 'HEAD^{commit}', 'HEAD^{tree}', f'{good}^{{tree}}')
-    return found is not None and (found[1] == found[2] or _is_ancestor(sinter, found[0], good) is True)
+    return found is not None and (found[1] == found[2] or _is_ancestor(sinter, found[0], good) is True or
+                                  docs_after(sinter, good, found[0]))
 
 
 def proofs(sinter: Path) -> list:

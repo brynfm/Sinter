@@ -3,7 +3,7 @@ import json
 import re
 
 from helpers import ROOT, confined_exists
-from sinterlib import config, doctor
+from sinterlib import config, doctor, levels
 
 SKILL_DIR = ROOT / '.claude' / 'skills' / 'setup-sinter'
 SKILL_LIMIT = 13798  # characters: the skill loads whole on every setup; detail goes in a file beside it
@@ -18,7 +18,9 @@ OTHER_FLAGS = {'--dry-run', '--task', '--config', '--scope', '--part', '--publis
                '--new', '--label', '--external',  # sessions.py's role join and external verbs (INSTALL.md, Codex)
                '--to', '--reply-to', '--kind', '--text',  # sessions.py msg send (AGENTS.md, messages)
                '--dangerously-bypass-approvals-and-sandbox'}  # Codex's own (INSTALL.md, what the guard cannot stop)
-SKILL_OTHER_FLAGS = {'--version', '--remove-extension'}  # `py -3 --version`; never offered (an `extra` is theirs)
+SKILL_OTHER_FLAGS = {'--version',  # `py -3 --version`
+                     '--remove-extension',  # never offered (an `extra` is theirs)
+                     '--plan'}  # sessions.py's `account tool codex`
 
 
 def skill_text() -> str:
@@ -202,28 +204,32 @@ def test_linux_with_plugins_starts_from_the_linux_list():
     assert '"system": "linux"' not in template, template
 
 
-def test_the_preferences_are_one_message_and_the_compact_window_is_read_from_its_source():
-    # Review A-F18: seven keep-or-drop messages made a long first interview; the window was copied from settings.
+def test_the_preferences_are_one_message_and_the_compact_window_follows_the_level():
+    # Seven keep-or-drop messages made a long first interview; the window was copied from settings.
     preferences = ' '.join(step(4)[step(4).index('e. Preferences'):step(4).index('\nf. ')].split())
     assert 'ONE message' in preferences and 'ones to drop' in preferences, preferences
     assert 'one rule per message' not in preferences
     shared = json.loads((ROOT / 'settings' / 'shared.json').read_text(encoding='utf-8'))
     windows = {model['autoCompactWindow'] for model in shared['modelSettings'].values()}
-    assert len(windows) == 1 and 'autoCompactWindow' not in shared  # j255: one window, per alias
-    window = windows.pop()
-    assert f'{window // 1000}k' not in preferences and str(window) not in preferences
-    assert '`autoCompactWindow`' in preferences and '`settings/shared.json`' in preferences
+    assert len(windows) == 1 and 'autoCompactWindow' not in shared  # one window, per alias
+    assert 'the window follows the level chosen in h' in preferences
+    for path in ('shared.json', *(f'levels/{level}.json' for level in ('economy', 'standard', 'extended'))):
+        settings = json.loads((ROOT / 'settings' / path).read_text(encoding='utf-8'))
+        for window in {model['autoCompactWindow'] for model in settings['modelSettings'].values()}:
+            assert f'{window // 1000}k' not in skill_texts() and str(window) not in skill_texts()
 
 
 def test_setup_asks_the_three_profile_questions_and_writes_the_profile():
     # Review A-F9: the profile rule renders from these answers; without them a colleague got the owner's persona and tier.
     decisions = ' '.join(step(4).split())
     for question in ('Do you read or review code Claude writes?',
-                     'Which Claude plan: Pro, Max 5x, Max 20x, Team (standard or premium seat), Enterprise or API?',
+                     'Which AI plans do you pay for, and how many accounts on each? Claude: Pro, Max (5x), Ultra '
+                     '(Max 20x), Team (standard or premium seat), Enterprise, API. ChatGPT / Codex: which plan?',
                      'Which programming languages do you know?'):
         assert question in decisions, question
-    for tier in ('"full"', '"standard"', '"reviews_code"', '"languages"'):
+    for tier in (*(f'"{level}"' for level in levels.LEVELS), '"reviews_code"', '"languages"'):
         assert tier in decisions, tier
+    assert '`full` (Recommended)' in decisions and 'Applies to every project on this machine.' in decisions
     assert 'fall back to `opus`' not in decisions
     assert '`profile`' in ' '.join(step(5).split())
 

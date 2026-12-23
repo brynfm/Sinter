@@ -5,22 +5,30 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 
 from testing_records import _who
+from testing_slots import Need
 
 WAITS_FILE = 'waits.jsonl'
 MIN_SECONDS = 1.0  # shorter: the turn was free, no wait to tell
 
 
-def record_wait(folder: Path | None, started_ns: int, seconds: float, got: bool) -> bool:
-    """Appends the line; False when none was written (no folder, too short, or the write failed)."""
+def record_wait(folder: Path | None, started_ns: int, seconds: float, got: bool, why: Mapping[str, float],
+                need: Need, lane: str = '') -> bool:
+    """Appends the line; False when none was written (no folder, too short, or the write failed). `why`: the seconds
+    by what kept it waiting (testing_turn.Turn.refused), about: the sleeps asked for; `need`: what it wanted to run
+    (slots null: every slot; least: what it would start on); `lane` 'short': it waited for that lane."""
     if folder is None or seconds < MIN_SECONDS:
         return False
     try:
         started = datetime.fromtimestamp(started_ns / 1e9, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-        line = json.dumps({'time': started, 'seconds': round(seconds, 1), 'got': got, 'who': _who()}) + '\n'
+        line = json.dumps({'time': started, 'seconds': round(seconds, 1), 'got': got, 'who': _who(),
+                           'why': {reason: round(spent, 1) for reason, spent in why.items()}, 'slots': need.slots,
+                           'least': need.settle.slots if need.settle is not None else need.slots,
+                           'units': list(need.units), 'lane': lane}) + '\n'
         Path(folder).mkdir(parents=True, exist_ok=True)
         path = Path(folder) / WAITS_FILE
         lead = ''

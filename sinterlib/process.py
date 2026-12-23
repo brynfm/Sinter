@@ -4,6 +4,7 @@ subprocess.run(capture_output=True, timeout=) kills only the direct child, then 
 the pipe: a grandchild that keeps it (git-remote-https behind a blocked proxy) held doctor 15 s past a 2 s timeout.
 Here output goes to temp files, the wait is on the process alone, and a timeout kills the whole tree. Same pattern as
 skills/testing/skill/testing.py `kill_tree` (sinterlib cannot import a skill)."""
+import errno
 import os
 import shutil
 import signal
@@ -23,6 +24,34 @@ class Ran(NamedTuple):
     code: int
     out: str
     err: str
+
+
+def keep_printing(*streams) -> None:
+    """A print whose reader is gone (the window that showed this run closed) is dropped, and so is all later output: a
+    run part way through its writes finishes them instead of stopping at a message."""
+    def guarded(stream, call):
+        def attempt(*args):
+            try:
+                return call(*args)
+            except OSError as error:
+                if error.errno not in (errno.EPIPE, errno.EINVAL):  # EINVAL: Windows' word for it; a full disk is told
+                    raise
+                sink = os.open(os.devnull, os.O_WRONLY)
+                os.dup2(sink, stream.fileno())  # what the stream still holds, and a child's output, go there too
+                os.close(sink)
+                return len(args[0]) if args else None
+        return attempt
+    for stream in streams:
+        if stream is not None:
+            stream.write, stream.flush = guarded(stream, stream.write), guarded(stream, stream.flush)
+
+
+def pass_through_kwargs() -> dict[str, Any]:
+    """subprocess arguments for a child that prints where this run prints. No console here (a run VS Code started):
+    Windows would open one for the child, and without it hands on no output unless told."""
+    if sys.platform != 'win32' or sys.stdout.isatty() or sys.stderr.isatty():
+        return {}
+    return {'creationflags': NO_WINDOW, 'stdout': 1, 'stderr': 2}
 
 
 def tree_popen_kwargs() -> dict[str, Any]:

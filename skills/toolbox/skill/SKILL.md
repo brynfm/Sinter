@@ -1,6 +1,6 @@
 ---
 name: toolbox
-description: "Outside tools: binary, APK, firmware, no source -> REA; drive a web page -> Playwright CLI; Claude Code automations -> claude-code-setup; code diagram -> archify; branded diagram -> diagram-design; isometric figure -> anatomy; non-AI-looking page -> Hallmark; blender-skills; video -> OpenMontage."
+description: "Outside tools: binary, APK, firmware -> REA; drive a page -> Playwright CLI; Claude Code automations -> claude-code-setup; code diagram -> archify; brand diagram -> diagram-design; isometric figure -> anatomy; non-AI page -> Hallmark; blender-skills; video -> OpenMontage; code graph -> Graphify."
 ---
 
 # toolbox: outside tools, proposed when the work needs one
@@ -19,6 +19,7 @@ Sinter lists it so a session that meets the need proposes it. Installing one is 
 | Hallmark | a web page built, redesigned or audited against AI-looking design, with Node | [tools/hallmark.md](tools/hallmark.md) |
 | blender-skills | a project makes or checks 3D assets in Blender with no pipeline of its own: headless scripts, mesh checks before delivery, exports to Unreal, Unity, Godot, Roblox or the web | [tools/blender-skills.md](tools/blender-skills.md) |
 | OpenMontage | a video made by agents (trailer, explainer, short, demo, animation) from scripts, stills, footage or code, run in its own folder beside the project; paid providers only on the user's yes per call | [tools/openmontage.md](tools/openmontage.md) |
+| Graphify | narrow questions about code asked often in a project of some size: where a name is defined, what calls it, what imports a file, which tests cover it, what a change reaches | [tools/graphify.md](tools/graphify.md) |
 
 Steps:
 1. Match: the task fits a row's "Use when" and not the entry's "Not for". The project's own source and tools come

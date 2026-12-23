@@ -45,10 +45,8 @@ def test_intro_first_paragraph_only(tmp_path):
     assert intro.body == 'first line\nsecond line' and intro.first_line == 5
 
 
-def test_intro_real_readme_starts_with_sinter():
-    intro = sources.readme_intro(ROOT).body
-    assert intro.startswith('Sinter helps you run a software project')
-    assert 'coordinator' in intro and 'evidence' in intro
+def test_intro_real_readme_starts_with_the_tagline():
+    assert sources.readme_intro(ROOT).body.startswith('Your AI workspace, set up for you. Sinter ')
 
 
 def test_cross_reference_becomes_guide_heading_link():

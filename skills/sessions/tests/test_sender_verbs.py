@@ -17,6 +17,7 @@ import sessions
 import sessions_ag
 import sessions_directory
 import sessions_external as external
+import sessions_handover
 import sessions_high_water as high_water
 import sessions_outside as outside
 import sessions_outside_verbs as outside_verbs  # go and done read _claim, _writing there
@@ -86,7 +87,7 @@ SHOWN_TITLE = check.SENDER_TITLE.format(harness='<harness>', level='<level>')
 @pytest.fixture
 def no_walk(monkeypatch):
     """The real verbs by the command line, their process checks answered `alive` (no process list read)."""
-    for module, name in ((sessions, 'run_send'), (sessions, 'run_backlog'), (outside, 'run_send')):
+    for module, name in ((external, 'run_send'), (sessions_handover, 'run_backlog'), (outside, 'run_send')):
         monkeypatch.setattr(module, name, functools.partial(getattr(module, name), state_of=alive))
 
 

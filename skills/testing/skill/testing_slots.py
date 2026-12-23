@@ -6,7 +6,7 @@ import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, NamedTuple, Sequence
 
 import testing_budget
 import testing_peak
@@ -16,12 +16,19 @@ MAX_DEFAULT_SLOTS = 2      # slots without ENV_SLOTS, however large the machine
 OVERLAP_FACTOR = 1.3       # a run that may overlap another is expected to take up to this much longer (waits, measure)
 RESERVE_FACTOR = 1.5       # memory reserve = the recorded peak times this
 PEAK_HISTORY = 10          # the reserve reads a unit's last this many eligible run lines
-PACK_SHORT_UNITS = 2       # units a packing run in the short lane runs at once (testing_short.SHORT_LANES)
 FLOORLESS_PEAKS = 5        # side by side, a reserve trusts its peaks without the per-worker floor from this many on
 ENV_WORKERS = 'SINTER_TEST_WORKERS'            # workers per slot
 ENV_RESERVE = 'SINTER_TEST_RESERVE_THREADS'    # threads kept for the rest of the machine; default half
 ENV_SLOTS = 'SINTER_TEST_SLOTS'                # slots asked for, capped by what the threads hold
 CPU_MAX = Path('/sys/fs/cgroup/cpu.max')       # cgroup v2 CPU quota: '<quota> <period>' or 'max <period>'
+
+
+class Settle(NamedTuple):
+    """The smaller share a packing run takes while another run holds a slot it asks for; seconds: expected at that
+    width."""
+    slots: int
+    reserve_bytes: int
+    seconds: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -32,6 +39,7 @@ class Need:
     reserve_bytes: int = 0
     record_folder: str = ''
     units: tuple[str, ...] = ()
+    settle: Settle | None = None  # None: all or nothing
 
 
 ALL = Need(None, 0)
@@ -92,29 +100,33 @@ def _eligible(record: Mapping[str, Any], unit: str) -> bool:
             and record.get('peak_scope', testing_peak.PEAK_SCOPE) == testing_peak.PEAK_SCOPE)
 
 
-def _asked_peak(record: Mapping[str, Any]) -> float:
+def _asked_peak(record: Mapping[str, Any], most_workers: int | None = None) -> float:
     """A tree peak from a run with fewer workers than asked, scaled back to the asked workers."""
     peak = float(record['peak_rss_bytes'])
     workers = record.get('workers')
     if testing_peak.PEAK_SCOPE == 'tree' and isinstance(workers, Mapping):
         asked, used = _int(workers.get('asked')), _int(workers.get('used'))
         if asked is not None and used is not None:
+            if most_workers is not None:
+                asked = max(min(asked, most_workers), used)  # never down: half the workers take over half the memory
             return peak * asked / max(used, 1)
     return peak
 
 
 def unit_reserve(records: Iterable[Mapping[str, Any]], unit: str, command: Sequence[str],
-                 floor: bool = True) -> int:
+                 floor: bool = True, most_workers: int | None = None) -> int:
     """Bytes of memory one unit reserves: the largest peak of its last PEAK_HISTORY passed, not reused run lines
     measured this machine's way, times RESERVE_FACTOR; at least one worker's share per asked worker. A 'largest'
     peak is one process: counted once per worker plus the runner itself. floor=False (units side by side): the
-    worker share is dropped once FLOORLESS_PEAKS peaks are known."""
+    worker share is dropped once FLOORLESS_PEAKS peaks are known. most_workers: the worker cap it starts with."""
     asked = testing_budget.workers_asked(command)
+    if asked is not None and most_workers is not None:
+        asked = min(asked, most_workers)
     least = testing_budget.workers_gib(asked or 1) * testing_budget.GIB
     eligible = [record for record in records if _eligible(record, unit)][-PEAK_HISTORY:]
     if not eligible:
         return int(least)
-    peak = max(_asked_peak(record) for record in eligible)
+    peak = max(_asked_peak(record, most_workers) for record in eligible)
     if testing_peak.PEAK_SCOPE == 'largest':
         peak *= (asked or 0) + 1
     if not floor and len(eligible) >= FLOORLESS_PEAKS:
@@ -132,17 +144,19 @@ def run_need(units: Iterable[tuple[str, Sequence[str]]], records: Sequence[Mappi
              env: Mapping[str, str], full: bool, record_folder: str = '', pack: bool = False) -> Need:
     """A run's need from the units it will run: the full tier takes every slot; a run that packs its units into
     lanes (`pack`) takes the slots all its units need at once (their sum: a few small units leave slots to others);
-    else the largest unit's slots. The reserve is the largest unit's."""
+    else the largest unit's slots. The reserve: the largest unit's, of every unit going at once when packing."""
     chosen = list(units)
     names = tuple(name for name, _ in chosen)
     if not chosen:
         return Need(1, int(testing_budget.workers_gib(1) * testing_budget.GIB), record_folder, ())
-    reserves = sorted((unit_reserve(records, name, command) for name, command in chosen), reverse=True)
+    reserves = sorted((unit_reserve(records, name, command, floor=not pack) for name, command in chosen), reverse=True)
     needs = [unit_need(command, env) for _, command in chosen]
     slots = None if full else sum(needs) if pack else max(needs)
-    at_once = max(min(sum(needs), slot_count(env, machine_threads())), PACK_SHORT_UNITS) if pack else 1
-    reserve = sum(reserves[:at_once])  # a packing run has up to `at_once` units going together: their reserves add
-    return Need(slots, reserve, record_folder, names)
+    most = slot_count(env, machine_threads())
+    at_once = min(sum(needs), most) if pack else 1
+    reserve = sum(reserves[:at_once])
+    settles = pack and not full and max(needs) < min(sum(needs), most)
+    return Need(slots, reserve, record_folder, names, Settle(max(needs), reserves[0]) if settles else None)
 
 
 MEMORY_UNKNOWN = 'memory unknown: no overlap'

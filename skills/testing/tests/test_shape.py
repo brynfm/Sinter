@@ -164,7 +164,7 @@ def test_shape_job_exits_1_then_0_after_fix_without_a_run(repo, simple_map):
     repo.commit()
     block, _ = heavy_block()
     repo.write('a/m.py', text(code(40) + block))
-    repo.commit(message=f'{JOB}: add')
+    repo.commit(message=f'Add ({JOB} review M1)')
     breach = repo.cli('shape', '--job', JOB)
     assert breach.code == 1, breach.out + breach.err
     assert 'FAIL shape added a/m.py' in breach.out and testing_shape.WAY_OUT in breach.out
@@ -185,7 +185,7 @@ def test_shape_job_ignores_other_jobs_commits(repo, simple_map):
     block, _ = heavy_block()
     repo.write('a/m.py', text(code(40) + code(5, 'w') + block))
     repo.write('a/other.py', text(block + [f'# {HISTORY}']))
-    repo.commit(message=f'{OTHER_JOB}: comments')
+    repo.commit(message=f'{OTHER_JOB}: comments ({JOB} note)')
     repo.write('a/m.py', text(code(40) + code(5, 'w') + block + code(5, 'z')))
     repo.commit(message=f'{JOB}: more code')
     repo.write('a/dirty.py', text(block))   # another session's uncommitted file

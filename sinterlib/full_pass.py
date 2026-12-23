@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from sinterlib import config
-from sinterlib.proven import own_commits
+from sinterlib.proven import ORIGIN_MAIN, docs_after, own_commits
 
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 STATUS_TIMEOUT_SECONDS = 30  # status --json reads the record only
@@ -23,7 +23,8 @@ def runner(env) -> Path:
 
 
 def lines(sinter: Path, env, canary: bool, harness: str, dirty: list, extensions_failed: bool) -> list:
-    """After the canary's proof line: NONE when HEAD has no passed full run, UNKNOWN when the record cannot say, else
+    """After the canary's proof line: NONE when neither HEAD nor the pushed commit it only adds docs/ to has a passed
+    full run, UNKNOWN when the record cannot say, else
     nothing. Only where proven.prove speaks: off the canary, off Claude, outside a clone's own top folder, with
     --uncommitted dirt or after a failed extensions step: nothing."""
     if not canary or harness != config.CLAUDE or dirty or extensions_failed:
@@ -31,14 +32,17 @@ def lines(sinter: Path, env, canary: bool, harness: str, dirty: list, extensions
     found = own_commits(sinter, 'HEAD^{commit}')
     if not found:
         return []
-    sha = found[0]
+    sha = head = found[0]
+    pushed = own_commits(sinter, f'{ORIGIN_MAIN}^{{commit}}')
+    if pushed and docs_after(sinter, pushed[0], head):
+        sha = pushed[0]  # the commit the proof names
     try:
         runs = _full_runs(sinter, env)
     except Exception as error:  # never refuses: whatever fails, the line says unknown
         runs = f'{type(error).__name__}: {" ".join(str(error).split())}'
     if isinstance(runs, str):
         return [UNKNOWN.format(sha=sha[:SHORT], why=runs)]
-    return [] if passed(runs.get(sha)) else [NONE.format(sha=sha[:SHORT])]
+    return [] if passed(runs.get(sha)) or passed(runs.get(head)) else [NONE.format(sha=sha[:SHORT])]
 
 
 def passed(run) -> bool:

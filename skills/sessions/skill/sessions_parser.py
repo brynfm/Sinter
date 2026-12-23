@@ -6,36 +6,32 @@ import argparse
 
 import sessions_fold
 import sessions_labels
-import sessions_ag
 import sessions_bridge
 import sessions_rename_names
 import sessions_lanes
-import sessions_land
-import sessions_pi
-import sessions_gpu
-import sessions_privacy
-import sessions_push_rights
-import sessions_trust_cli
 import sessions_calls
 from sessions_role import add_role_parser
-from sessions_msg import add_msg_parser
 from sessions_harness_verb import add_harnesses_parser
 from sessions_harness import add_resume_parser
 from sessions_base import CORE_ROLES, DEFAULT_AT_ONCE, GRANT_MAX, RUN_MAX, STOP, SUBAGENT_DAYS, SURVEY_DAYS
 from sessions_setup import STYLE_FLAGS
-from sessions_digest import ASKED_MOST_DAYS
-from sessions_launch import DEFAULT_MODEL
-from sessions_open import HARNESSES
 
 
-def build_parser() -> argparse.ArgumentParser:
-    """sessions.py's commands and flags; `main` parses with it, tests check skill text against it."""
+def build_parser(verb: str | None = None) -> argparse.ArgumentParser:
+    """sessions.py's commands and flags; `main` parses with it, tests check skill text against it. `verb`: the command
+    line's first word; a verb whose flags need heavy parts is then left out unless it is the one asked (`wanted`), and
+    an unknown word or an error gets the whole parser, so no message shows a short list."""
+    def wanted(*verbs: str) -> bool:
+        return verb is None or verb in verbs
+
     parser = argparse.ArgumentParser(
         prog='sessions.py',
         description='The Claude sessions on this project, by name, with the address to message each at today.')
     commands = parser.add_subparsers(dest='command')
     add_role_parser(commands)
-    add_msg_parser(commands)
+    if wanted('msg'):
+        from sessions_msg import add_msg_parser
+        add_msg_parser(commands)
     add_harnesses_parser(commands)
     add_resume_parser(commands)
     commands.add_parser('all', help="every project's sessions on this machine")
@@ -134,7 +130,8 @@ def build_parser() -> argparse.ArgumentParser:
     day = commands.add_parser('day', help="the coordinator's working day: open it, change it, or close it")
     steps = day.add_subparsers(dest='action', required=True)
     opening = steps.add_parser('open', help='a new day: grants cleared, counts from zero')
-    opening.add_argument('--at-once', type=int, help=f'the most sessions working at once (default {DEFAULT_AT_ONCE})')
+    opening.add_argument('--at-once', type=int, help=f'the most sessions working at once (default {DEFAULT_AT_ONCE}; at level '
+                                                          "extended a quarter of the machine's threads when more)")
     setting = steps.add_parser('set', help="change the open day's numbers or mode")
     setting.add_argument('--at-once', type=int, help='the most sessions working at once')
     for subcommand in (opening, setting):  # j364: open takes one of the two, set either or neither
@@ -194,13 +191,15 @@ def build_parser() -> argparse.ArgumentParser:
     counting.add_argument('--running', type=int, required=True, help='agents running in this session now')
     commands.add_parser('requests', help="the coordinator mod applies the side bar's requests (the day's limit and "
                                          "total, the budget's week)")
-    tracking = commands.add_parser('account', help="the Claude accounts the board knows by their weekly reset: "
-                                                   "list them, or ask the coordinator mod to track one, change it, "
-                                                   "or answer a prompt (it applies the request within a minute)")
+    tracking = commands.add_parser('account', help="the usage level and the Claude accounts the board knows by "
+                                                   "their weekly reset: list them, or ask the coordinator mod "
+                                                   "to track one, change it, or answer a prompt (it applies the "
+                                                   "request within a minute)")
     tracking.add_argument('words', nargs='*', help='nothing or list; or track | set | moved | not-now | never | '
                                                     'reset | retire, then the account: its key (thu-1000), name '
                                                     'or anchor number; or tool codex | antigravity (with --plan, '
-                                                    'or --off)')
+                                                    'or --off); or keep-level: stop the hint that another usage '
+                                                    'level fits, till the level or the largest plan changes')
     tracking.add_argument('--plan', help='pro, max, ultra, teams-standard or teams-premium (old max5x, max20x read '
                           "as max, ultra); after tool: that tool's plan (a wrong one is refused with the list)")
     tracking.add_argument('--size', type=float, help="the account's weekly allowance, relative (default: its plan's)")
@@ -278,10 +277,12 @@ def build_parser() -> argparse.ArgumentParser:
                                                    'printed and saved under .claude/session-roles/digest')
     digesting.add_argument('--since', metavar='DATE|last',
                            help='a local date (2026-11-03), or last: since the newest digest (the default)')
-    asking_most = commands.add_parser('asked-most', help='the questions put to the user most in the last days, from '
-                                                         'the ask log; reads only')
-    asking_most.add_argument('--days', type=int, default=ASKED_MOST_DAYS, metavar='N',
-                             help=f'how many days back (default {ASKED_MOST_DAYS})')
+    if wanted('asked-most'):
+        from sessions_digest import ASKED_MOST_DAYS
+        asking_most = commands.add_parser('asked-most', help='the questions put to the user most in the last days, from '
+                                                             'the ask log; reads only')
+        asking_most.add_argument('--days', type=int, default=ASKED_MOST_DAYS, metavar='N',
+                                 help=f'how many days back (default {ASKED_MOST_DAYS})')
     queue = commands.add_parser('queue', help='record work for a session without a message, so nothing wakes it: any '
                                               'session files it with --job; listing and --drop are the coordinator\'s')
     queue.add_argument('session', help='the session: its name, or the start of its id; running or closed')
@@ -318,13 +319,23 @@ def build_parser() -> argparse.ArgumentParser:
     reading.add_argument('--external', metavar='NAME', required=True, help='the reading harness, a name `external` '
                                                                          'lists')
     reading.add_argument('--peek', action='store_true', help='leave them unread')
-    sessions_ag.add_ag_parser(commands)
+    if wanted('ag'):
+        import sessions_ag
+        sessions_ag.add_ag_parser(commands)
     sessions_bridge.add_bridge_parser(commands)
-    sessions_pi.add_pi_parser(commands)
-    sessions_gpu.add_gpu_parser(commands)
-    sessions_privacy.add_privacy_parser(commands)
-    sessions_trust_cli.add_store_parser(commands)
-    sessions_trust_cli.add_trust_parser(commands)
+    if wanted('pi'):
+        import sessions_pi
+        sessions_pi.add_pi_parser(commands)
+    if wanted('gpu'):
+        import sessions_gpu
+        sessions_gpu.add_gpu_parser(commands)
+    if wanted('privacy'):
+        import sessions_privacy
+        sessions_privacy.add_privacy_parser(commands)
+    if wanted('store', 'trust'):
+        import sessions_trust_cli
+        sessions_trust_cli.add_store_parser(commands)
+        sessions_trust_cli.add_trust_parser(commands)
     working = commands.add_parser('job', help="this session's current job, or one by handle; correct its stage, "
                                               'close, start, switch or merge jobs')
     working.add_argument('words', nargs='*', help='[j<id>] [done | drop | current | reopen | keep], or new "<title>"')
@@ -392,7 +403,9 @@ def build_parser() -> argparse.ArgumentParser:
     batching.add_argument('task', nargs='?', help='with --lane-paths: the task id')
     batching.add_argument('range', nargs='?', help='with --lane-paths: <base>..<head>')
     batching.add_argument('--repo', help='with --lane-paths: the repo (default: the current one)')
-    sessions_land.add_land_parser(commands)
+    if wanted('land'):
+        import sessions_land
+        sessions_land.add_land_parser(commands)
     pushing = commands.add_parser('push-main', help="the coordinator: push main to origin, a fast-forward only; "
                                                     "protected paths need its recorded OK")
     pushing.add_argument('--protected-ok', dest='protected_ok', metavar='d<N>',
@@ -411,7 +424,9 @@ def build_parser() -> argparse.ArgumentParser:
                               '"push-ok <full sha of good> good-now"')
     pushing.add_argument('--check-good', dest='check_good', metavar='<sha>',
                          help='with --good-now: only check that OK for <sha> (publish asks it); pushes nothing')
-    sessions_push_rights.add_parser(commands)
+    if wanted('push-rights'):
+        import sessions_push_rights
+        sessions_push_rights.add_parser(commands)
     projecting = commands.add_parser('project', help='a delivery date and its tasks: new "<name>", or p<id> to show, '
                                                      'change, close or reopen it')
     projecting.add_argument('words', nargs='*', help='new "<name>" | p<id> [done | drop | reopen]')
@@ -502,15 +517,18 @@ def build_parser() -> argparse.ArgumentParser:
     checking = commands.add_parser('state', help='is a session running? running, not running (exit 0) or unknown; '
                                                  'writes nothing (the side bar asks before it reopens one)')
     checking.add_argument('session', help='its id, or eight or more characters of it')
-    open_command = commands.add_parser('open', help='open a new Claude Code session, named and briefed, listed under '
-                                                    'this one: a VS Code terminal tab, else a console window '
-                                                    '(Windows), else manual steps (j404)')
-    open_command.add_argument('--name', required=True, help='its name, as the listing shows it: one or two words')
-    open_command.add_argument('--brief-file', required=True, help='its brief: copied; its first prompt reads the copy')
-    open_command.add_argument('--model', default=DEFAULT_MODEL, help='opus (default), sonnet, haiku, opusplan or a '
-                                                                     'claude-opus|sonnet|haiku id; never Fable')
-    open_command.add_argument('--harness', choices=HARNESSES, default=HARNESSES[0], help='claude, the only one')
-    open_command.add_argument('--dry-run', action='store_true', help='print route, argv and row; write and start nothing')
+    if wanted('open'):
+        from sessions_launch import DEFAULT_MODEL
+        from sessions_open import HARNESSES
+        open_command = commands.add_parser('open', help='open a new Claude Code session, named and briefed, listed under '
+                                                        'this one: a VS Code terminal tab, else a console window '
+                                                        '(Windows), else manual steps (j404)')
+        open_command.add_argument('--name', required=True, help='its name, as the listing shows it: one or two words')
+        open_command.add_argument('--brief-file', required=True, help='its brief: copied; its first prompt reads the copy')
+        open_command.add_argument('--model', default=DEFAULT_MODEL, help='opus (default), sonnet, haiku, opusplan or a '
+                                                                         'claude-opus|sonnet|haiku id; never Fable')
+        open_command.add_argument('--harness', choices=HARNESSES, default=HARNESSES[0], help='claude, the only one')
+        open_command.add_argument('--dry-run', action='store_true', help='print route, argv and row; write and start nothing')
     launch_command = commands.add_parser('launch', help="an opened session's terminal runs this: starts or resumes "
                                                         'it; never run it yourself')
     launch_command.add_argument('session', help='its id, as open printed it')
@@ -627,6 +645,15 @@ def build_parser() -> argparse.ArgumentParser:
                                                               'report the rest')
     worktrees.add_argument('--brief', action='store_true', help='one line when any need attention, else nothing')
     worktrees.add_argument('--into', help="the branch agents' work goes to (default: the main tree's)")
+    fanout = commands.add_parser('fanout', help='a large reading job over many cheap agents; when and how: fan-out.md '
+                                                'beside this script')
+    fanout_verbs = fanout.add_subparsers(dest='fanout_verb', required=True)
+    splitting = fanout_verbs.add_parser('split', help="the list as parts of even size, and the workers' brief")
+    splitting.add_argument('list_file', metavar='LIST', help='a file: one path a line, relative to the project root')
+    splitting.add_argument('--out', dest='folder', metavar='DIR', required=True,
+                           help='a folder without a run: your scratch folder, or one under temp/')
+    checking = fanout_verbs.add_parser('check', help='every file opened, every quote real? exit 0 yes, 1 files left')
+    checking.add_argument('folder', metavar='DIR', help='the folder split wrote')
     rename = commands.add_parser('rename-project', help="after a project folder rename: Sinter's stores follow "
                                                      '(dry run unless --apply; j187)')
     rename.add_argument('--from', dest='old', required=True, help='the old folder, absolute (gone)')
@@ -683,4 +710,9 @@ def build_parser() -> argparse.ArgumentParser:
                                                          'must exist), then write; none: the default')
     placing.add_argument('--where', action='store_true', help="print the file's path and write nothing")
     sessions_calls.known_verbs(commands.choices)  # the call log names only these verbs
+    if verb is None:
+        return parser
+    if verb not in commands.choices:
+        return build_parser()
+    parser.error = lambda message: build_parser().error(message)  # type: ignore[method-assign]
     return parser

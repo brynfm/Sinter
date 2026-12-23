@@ -1009,17 +1009,12 @@ const withMode = (b: Board, mode: string): Board => ({ ...b, projectMode: { mode
 
 describe('day roll (j68)', () => {
   const calm = () => withMode(board([session('guns')]), 'autonomous')
-  const ROLLED = "day rolled; 2 pending items dropped: j1, j3; rebuild today's plan"
+  const ROLLED = 'day rolled; the plan carried over: check it still fits'
 
   test('a new day wakes the coordinator with the plan text', () => {
     const d = decide(inputs(calm(), { roll: { day: '2026-10-14T04:00:00Z', dropped: ['j1', 'j3'] } }))
     expect(d.wake?.map(r => r.text)).toEqual([ROLLED])
     expect(wakePrompt(d.wake!)).toBe(`Heartbeat (coordinator mod): ${ROLLED}. Act per coordinator.md §7.`)
-  })
-
-  test('nothing pending dropped: says none', () => {
-    const d = decide(inputs(calm(), { roll: { day: '2026-10-14T04:00:00Z', dropped: [] } }))
-    expect(d.wake?.map(r => r.text)).toEqual(["day rolled; 0 pending items dropped: none; rebuild today's plan"])
   })
 
   test('the same day id twice wakes once; a later day wakes again', () => {

@@ -159,8 +159,8 @@ def test_status_job_needs_a_stuck_line_and_ask_job_needs_a_question_of_its_own(t
 def test_job_is_parsed_for_ask_and_status(tmp_path, monkeypatch):
     setting(tmp_path)
     seen = {}
-    monkeypatch.setattr(sessions, 'run_ask', lambda *args, **kwargs: seen.update(ask=kwargs['job']) or 0)
-    monkeypatch.setattr(sessions, 'run_status', lambda *args, **kwargs: seen.update(status=kwargs['job']) or 0)
+    monkeypatch.setattr('sessions_ask.run_ask', lambda *args, **kwargs: seen.update(ask=kwargs['job']) or 0)
+    monkeypatch.setattr('sessions_handover.run_status', lambda *args, **kwargs: seen.update(status=kwargs['job']) or 0)
     sessions.main(['ask', '--why', QUESTION, '--job', 'j1'], me(tmp_path), NOW)
     sessions.main(['status', '--stuck', 'The tree', '--on', 'blocked', '--job', '1'], me(tmp_path), NOW)
     assert seen == {'ask': 'j1', 'status': '1'}

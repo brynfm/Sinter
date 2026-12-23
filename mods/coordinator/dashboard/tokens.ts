@@ -278,6 +278,7 @@ const accountRowText = (account: BoardAccount, now: number, weekDays: number, po
   if (account.inUse) parts.push('in use')
   else if (Number.isFinite(at))
     parts.push(`as of ${new Date(at).toDateString() === new Date(now).toDateString() ? clockOf(at) : dayClockOf(at)}`)
+  if (account.level) parts.push(`usage level ${account.level}`) // null with several Claude folders
   return parts.join('; ')
 }
 

@@ -32,6 +32,7 @@ from sessions_mode import SHARE_SPENT
 from sessions_here import _caller_grant
 from sessions_park import Park, park_of
 from sessions_when import when_text
+from sessions_state import state_dir
 import sessions_halt  # beside this script: the user's stop, pause or wrap-up (j765)
 
 # j438 (the user, 2026-10-21): every session at least thinks about the skills it has, for repeatable work. Told at each
@@ -119,7 +120,15 @@ def run_go(root: Path, env: Mapping[str, str], now: datetime, task: str | None =
     if code == 0:
         _go_job(caller, mine, now, line, number)
         once_saved(lambda: print_decisions(caller.root, env, line))  # after the start is saved; never changes `code`
+        _print_fanout(root)
     return code
+
+
+def _print_fanout(root: Path) -> None:
+    from sessions_fanout import GO_LINE  # here: a stop needs neither
+    from sessions_level import is_extended
+    if is_extended(state_dir(root)):
+        print(GO_LINE)
 
 
 # -- the decision both callers share (spec D3 [I5]): Claude go here, an Antigravity chat's in sessions_ag -------------

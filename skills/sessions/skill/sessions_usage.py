@@ -25,6 +25,7 @@ from sessions_coordination import (
     AccountDay, Budget, _budget, _budget_data, Day, _day_data, holder_record, project_coordinator, _same_window,
     _save_coordinator, _spent_text, _window_ended)
 from sessions_directory import _session_caller
+from sessions_level import account_level_lines, can_keep, keep_level, NOTHING_TO_KEEP
 from sessions_other_usage import account_lines, apply_tool_body, tool_body  # j707: Codex, Antigravity; indication only
 from sessions_day import _coordinating, _day_text, _local_date, _new_day, _owner, _week_days, WEEK_USED, weighted_used
 
@@ -278,12 +279,24 @@ def _whole(value: object, low: int, high: int | None = None) -> bool:
 
 
 def _apply_account_request(body: dict, now: datetime, accounts: Path) -> tuple[bool, str | None]:
-    """An account request (D3), alone in its file; the registry says what it did. A registry that stays locked: no
-    reply (None), so the file waits for the next run; one that cannot be written is a refusal, not a crash."""
+    """An account request (D3), alone in its file; the registry says what it did."""
     if body.keys() - {'at', 'account'}:
         return False, 'refused: an account request changes nothing else'
+    return _on_registry(lambda: apply_request(accounts, body['account'], now))
+
+
+def _apply_level_keep(body: dict, env: Mapping[str, str]) -> tuple[bool, str | None]:
+    """The board's `keep <level>`, alone in its file and `true` only: the values it keeps are never the file's."""
+    if body.keys() - {'at', 'levelKeep'} or body['levelKeep'] is not True:
+        return False, 'refused: a levelKeep request is true and changes nothing else'
+    return _on_registry(lambda: keep_level(env))
+
+
+def _on_registry(apply: Callable[[], tuple[bool, str]]) -> tuple[bool, str | None]:
+    """A registry that stays locked: no reply (None), so the file waits for the next run; one that cannot be written is
+    a refusal, not a crash."""
     try:
-        applied, said = apply_request(accounts, body['account'], now)
+        applied, said = apply()
     except RegistryUnreadable as error:  # C-F5: said, not retried for ever against a file only the user can fix
         return False, f'refused: {error}'
     except Refusal:
@@ -313,6 +326,8 @@ def _apply_request(body: dict, moment: datetime, now: datetime, day: Day | None,
         return False, 'refused: its time is in the future', day, ledger
     if 'account' in body:
         return (*_apply_account_request(body, now, accounts), day, ledger)
+    if 'levelKeep' in body:
+        return (*_apply_level_keep(body, env), day, ledger)
     if 'tool' in body:  # j707: tools.json, never the accounts registry
         return (*apply_tool_body(body, env), day, ledger)
     if 'kind' in body:
@@ -387,7 +402,8 @@ def run_requests(root: Path, env: Mapping[str, str], now: datetime,
                 continue
             replies.append({'id': path.stem, 'ok': ok, 'said': said})
             answered.append(path)
-            changed = changed or (ok and not {'account', 'kind', 'tool'} & body.keys())  # those leave the record alone
+            # those leave the record alone
+            changed = changed or (ok and not {'account', 'kind', 'levelKeep', 'tool'} & body.keys())
         if changed:
             data = dict(coordinator.data)
             if ledger != _budget(coordinator.data.get('budget')):
@@ -425,7 +441,7 @@ def _account_named(accounts: Iterable[Account], which: str) -> Account:
     return found[0]
 
 
-def _write_request(root: Path, env: Mapping[str, str], now: datetime, field: str, body: dict,
+def _write_request(root: Path, env: Mapping[str, str], now: datetime, field: str, body: object,
                    state_of: Callable[[int, int | None], State]) -> str:
     """One request file for the coordinator mod; when it applies, as said to the user."""
     caller = _session_caller(root, env, writes=False)
@@ -442,7 +458,8 @@ def _write_request(root: Path, env: Mapping[str, str], now: datetime, field: str
 def run_account(root: Path, env: Mapping[str, str], now: datetime, words: list[str], plan: str | None = None,
                 size: float | None = None, name: str | None = None, into: str | None = None, off: bool = False,
                 state_of: Callable[[int, int | None], State] = process_state) -> int:
-    """`account` (D3): no words or `list` prints the accounts the registry holds, then Codex and Antigravity (j707);
+    """`account` (D3): no words or `list` prints the usage level, the accounts the registry holds, then Codex and
+    Antigravity; `keep-level` asks the mod to silence the level hint;
     `track|set|moved|not-now|never|reset|retire <which>` writes an account request into the project's requests
     folder, which the coordinator mod applies (`requests`): the registry is the mod's to write, never the model's Bash
     (CIDE #6); `tool <tool> --plan P [--name N]` or `--off` the same for a tool's hand entry. With no coordinator
@@ -450,6 +467,8 @@ def run_account(root: Path, env: Mapping[str, str], now: datetime, words: list[s
     registry = load_accounts(accounts_path(env))
     if not words or words == ['list']:
         using = in_use(registry, now)
+        for line in account_level_lines(env, registry):
+            print(line)
         for account in registry.accounts:
             print(_account_line(account, using))
         if not registry.accounts:
@@ -465,10 +484,17 @@ def run_account(root: Path, env: Mapping[str, str], now: datetime, words: list[s
         when = _write_request(root, env, now, 'tool', body, state_of)
         print(f'Requested: tool {body["tool"]}' + (' off' if body['off'] else f' plan {body["plan"]}') + f'; {when}.')
         return 0
+    if word == 'keep-level':
+        if len(words) != 1 or off or any(value is not None for value in (plan, size, name, into)):
+            raise Refusal('account keep-level takes nothing else.')
+        if not can_keep(env, registry):
+            raise Refusal(NOTHING_TO_KEEP)
+        print(f'Requested: keep-level; {_write_request(root, env, now, "levelKeep", True, state_of)}.')
+        return 0
     if off:
         raise Refusal('--off goes with account tool.')
     if word not in ACCOUNT_WORDS:
-        raise Refusal(f'account: {word} is not one of list, tool, {", ".join(ACCOUNT_WORDS)}.')
+        raise Refusal(f'account: {word} is not one of list, tool, keep-level, {", ".join(ACCOUNT_WORDS)}.')
     if len(words) != 2:
         raise Refusal(f'account {word} needs which account: its key, name or anchor number (`sessions.py account`).')
     account = _account_named(registry.accounts, words[1])

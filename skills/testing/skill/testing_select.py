@@ -5,11 +5,11 @@ skill folder's own module wins) + mentions (a file's text names another file's b
 files by name). Per selected pytest target, from each changed path that selected it: the target's test files that
 import or mention it; none -> one level up (the modules that import or mention it), on until a level holds tests; a
 conftest.py met on the way (or changed) -> its folder's tests. A changed test file selects itself. A non-Python file
-also picks the tests that glob its folder for its suffix.
+also picks the tests that glob its folder for its suffix, a Python file those that glob it by part of its name.
 Doubt runs more, never nothing (owner rule). Runs whole: a non-pytest command, a command or pytest ini this cannot
 read, -k/-m filters, a path glob of `**` (reads every file), a changed path that no longer exists, a non-Python file
 no test reaches, a repo whose files cannot be listed, an empty test set, an argv past Windows' length.
-A narrowed run is never reused as the whole target's pass (record line holds `files`)."""
+A narrowed run's pass is reused for the files it ran (record line holds `files`), never as the whole target's."""
 from __future__ import annotations
 
 import fnmatch
@@ -45,6 +45,7 @@ WORD = re.compile(r'[A-Za-z0-9_.-]+')
 IMPORT_STATEMENT = re.compile(r'^[ \t]*(?:from[ \t]+(?P<dots>\.*)(?P<module>[\w.]*)[ \t]+import[ \t]+'
                               r'(?P<names>\([^)]*\)|[^\n#;]+)|import[ \t]+(?P<plain>[\w., \t]+))', re.MULTILINE)
 GLOB_CALL = re.compile(r'\b(?:r?glob|iterdir|walk|listdir|scandir)\(')
+NAMED_GLOB = re.compile(r'[\'"](?:[^\'"\n]*/)?([^\'"\n*/]+\*[^\'"\n/]*\.py)[\'"]')  # 'part*.py', never a bare '*.py'
 DYNAMIC_IMPORT = re.compile(r'(?:import_module|__import__)\(\s*[\'"]([\w.]+)[\'"]')
 
 
@@ -277,6 +278,13 @@ class Graph:
         return {t for t in tests if folder in self.words.get(t, ()) and f'*{suffix}' in self.texts[t]
                 and GLOB_CALL.search(self.texts[t])}
 
+    def _named_glob_readers(self, path: str, tests: set[str]) -> set[str]:
+        """Tests that name the Python file's folder and glob it by part of its name ('part*.py'): a bare '*.py' would
+        pick a dozen tests for every module."""
+        posix = PurePosixPath(path)
+        return {t for t in tests if posix.parent.name and posix.parent.name in self.words.get(t, ()) and GLOB_CALL.search(self.texts[t])
+                and any(fnmatch.fnmatchcase(posix.name, glob) for glob in NAMED_GLOB.findall(self.texts[t]))}
+
     def tests_for(self, path: str, tests: set[str]) -> set[str] | None:
         """The tests (of `tests`) nearest to `path`: itself, its folder's (conftest), the first level of
         importers or mentioners holding any (a conftest on that level: its folder's). None: a non-Python file no
@@ -286,7 +294,7 @@ class Graph:
         if PurePosixPath(path).name == 'conftest.py':
             return _folder_tests(path, tests)
         python = path.endswith('.py')
-        hits = set() if python else self._glob_readers(path, tests)
+        hits = self._named_glob_readers(path, tests) if python else self._glob_readers(path, tests)
         frontier, seen = {path}, {path}
         while frontier:
             level = set().union(*(self.dependents.get(f, set()) for f in frontier)) - seen

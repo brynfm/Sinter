@@ -38,6 +38,7 @@ class Record:
     declined_pieces: list = field(default_factory=list)  # core pieces the machine list leaves out (core_pieces, R14)
     contribute: str = ''  # install --contribute: 'yes' | 'no'; '' = unanswered (sinterlib.contribute, j376)
     store_helper: dict = field(default_factory=dict)  # key storeHelper: release hashes (store_hash, R19, F6)
+    level: str = ''  # the usage level this install applied (sinterlib.levels); '' = none named, or from before levels
 
 
 def record_path(claude: Path) -> Path:
@@ -87,6 +88,8 @@ def record_json(record: Record) -> bytes:
         del data['declined_pieces']  # every core piece installed: the record as before R14
     if not data['contribute']:
         del data['contribute']  # unanswered: the record as before j376
+    if not data['level']:
+        del data['level']  # no level: the record as before levels
     helpers = data.pop('store_helper')
     if helpers:  # empty = no apply since T19 wrote it: the record as it was
         data['storeHelper'] = helpers
@@ -395,12 +398,21 @@ def format_plan(ctx, items: list, vscode=None, command=None) -> list:
     out += extensions.format_lines(ctx, vscode)
     edited = [item.id for item in items if item.action == EDITED]
     if not any(item.action in CHANGES for item in items) and not extensions.pending(vscode) and listed is None:
-        out.append('Nothing to write.')
-        return out
+        if not ctx.planned_level:
+            out.append('Nothing to write.')
+            return out
+        out.append('Nothing to write besides the level.')
+    harness = '' if ctx.harness == CLAUDE else f' --harness {ctx.harness}'
     if edited:
         out.append(f'Edited on this machine: for each, {edited_route(ctx)} ' +
                    ' '.join(f'--discard {each}' for each in edited))
         out += [line for line in (own_route(ctx, items),) if line]
-    out.append(f'Write it: {" ".join(filter(None, ("sinter.py install", command, "--apply")))} (a backup of everything '
+        if ctx.planned_level:  # profile takes no --discard
+            out.append(f'Settle these first, at the level set now: sinter.py install{harness} --apply with the '
+                       '--discard flags, or adopt. Then:')
+    verb = f'install {command}'
+    if ctx.planned_level:  # install would still read the level the list has
+        verb = f'profile --tier {ctx.planned_level}{harness}'
+    out.append(f'Write it: sinter.py {verb.rstrip()} --apply (a backup of everything '
                f'replaced or removed goes to {posix(ctx.data)}/sinter/backup/ first).')
     return out

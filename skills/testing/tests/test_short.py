@@ -1,4 +1,5 @@
 """Short lane: a run expected to end soon takes its own slot beside held normal slots; a long run still waits."""
+import json
 import os
 from types import SimpleNamespace
 
@@ -68,6 +69,14 @@ def test_a_short_lane_unit_runs_two_pytest_workers():
     assert testing_short.capped(testing_budget.Gate(asked=2)).workers is None
 
 
+def test_the_lane_reserves_for_its_own_worker_cap():
+    unit = ['python', '-m', 'pytest', '-n', '4']
+    share = int(testing_budget.workers_gib(testing_short.SHORT_WORKERS) * testing_budget.GIB)
+    need = testing_short.lane_need([('a', unit), ('b', unit), ('c', unit)], [], 'f', True)
+    assert need == Need(1, testing_short.SHORT_LANES * share, 'f', ('a', 'b', 'c'))
+    assert testing_short.lane_need([('a', unit), ('b', unit)], [], 'f', False).reserve_bytes == share
+
+
 def test_a_go_gate_is_capped_from_the_command():
     gate = testing_short.capped(testing_budget.GO, ['{python}', '-m', 'pytest', '-n', '4'])
     assert gate.workers == 2 and gate.asked == 4
@@ -108,6 +117,44 @@ def test_a_short_run_with_queue_waits_its_queue_limit_for_the_lane(tmp_path, two
     assert testing_short.take(short, 'p', 60.0, [].append, Need(1), clock=lambda: now[0], sleep=sleep) is None
     assert sum(naps) == 300 and short.waited_s == 300 and short.lane == 'short', naps
     short.release()
+
+
+def test_a_lane_wait_tells_memory_from_a_held_lane(tmp_path, two_slots, monkeypatch):
+    where, now, beside, lane = tmp_path / 'queue', [0.0], Turn(), Turn()
+    enough = testing_budget.read_memory()
+    low = testing_budget.Memory(testing_budget.FLOOR_GIB, None)
+    assert beside.try_take(where, 'p', need=Need(1)) is None
+    queue = Queue(where)
+    queue.leave(queue.join('another worktree', 600.0), keep=True, now=queue.now_ns())  # no normal slot either
+    monkeypatch.setattr(testing_budget, 'read_memory', lambda *args, **kwargs: low)
+
+    def sleep(seconds):
+        now[0] += seconds
+        if not lane.descriptors:
+            monkeypatch.setattr(testing_budget, 'read_memory', lambda *args, **kwargs: enough)
+            assert lane.try_short(where, 'p', 60.0, Need(1)) is None
+
+    short = Turn()
+    short.queue_limit, short.records = 20.0, tmp_path / 'records'
+    need = Need(1, testing_budget.GIB)
+    assert testing_short.take(short, 'p', 60.0, [].append, need, clock=lambda: now[0], sleep=sleep) is not None
+    assert short.memory_gated is False  # the pause names the lane's holder
+    line = json.loads((tmp_path / 'records' / 'waits.jsonl').read_text(encoding='utf-8'))
+    assert line['why'] == {'memory': 5.0, 'slots': 15.0} and line['lane'] == 'short'
+    lane.release()
+    beside.release()
+
+
+def test_a_lane_wait_with_a_normal_slot_free_but_no_memory_says_memory(tmp_path, two_slots, monkeypatch):
+    now, lane, short = [0.0], Turn(), Turn()
+    assert lane.try_short(tmp_path / 'queue', 'p', 60.0, Need(1)) is None
+    low = testing_budget.Memory(testing_budget.FLOOR_GIB, None)
+    monkeypatch.setattr(testing_budget, 'read_memory', lambda *args, **kwargs: low)
+    short.queue_limit = 10.0
+    held = testing_short.take(short, 'p', 60.0, [].append, Need(1, testing_budget.GIB), clock=lambda: now[0],
+                              sleep=lambda seconds: now.__setitem__(0, now[0] + seconds))
+    assert held is not None and short.memory_gated and short.waited_for == {'memory': 10.0}
+    lane.release()
 
 
 def test_the_short_lane_is_not_counted_as_a_normal_slot(tmp_path, two_slots):

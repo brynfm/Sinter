@@ -106,7 +106,7 @@ test('a roll survives a tick that fails after deciding: the next tick still wake
   world.storeSetFails = undefined
   await w.clock.advance(2 * MIN)
   expect(w.writes.get(DATA)).toContain('notify failed')
-  expect(w.prompts.filter(p => p.includes("day rolled; 2 pending items dropped: j1, j3; rebuild today's plan")).length).toBe(1)
+  expect(w.prompts.filter(p => p.includes('day rolled; the plan carried over: check it still fits')).length).toBe(1)
 })
 
 test('the same day id rolled twice wakes once', async ($, on) => {

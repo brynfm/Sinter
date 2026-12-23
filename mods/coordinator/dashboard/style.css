@@ -442,6 +442,10 @@ button { font: inherit; color: inherit; }
 }
 .board .row:focus-visible { outline-offset: -2px; }
 
+/* The usage level, always whole beside the clock; the auto margin is the roadmap link's while that shows. */
+.ctl.level { flex: none; margin-left: auto; padding-block: var(--space-1); font-size: 12px; font-weight: var(--bold); }
+.roadmap-link:not([hidden]) + .ctl.level { margin-left: 0; }
+
 .clock {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -618,6 +622,7 @@ button { font: inherit; color: inherit; }
 .use-name { color: var(--text-muted); }
 .as-of { margin-left: auto; white-space: nowrap; color: var(--text-muted); }
 .gauges .warn { color: var(--amber); }
+.level-row p { margin-top: var(--space-1); }
 
 /* Controls (j105 D11): outlined pills, no brackets; a pressed one (the chosen week, view, pace) in the accent. */
 /* They wrap whole, never inside a label (the user, 2026-10-22: Teams Premium ran off a narrow side bar). */

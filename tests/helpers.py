@@ -94,6 +94,8 @@ class World:
         self.machine({'system': 'windows', 'root': '{home}/dev', 'python': 'python', 'skills': [],
                       'third_party': [], 'rules': ['one'], 'settings': {}})
         self.shared({})
+        for level in ('economy', 'standard', 'extended'):  # else a list naming one is refused
+            self.sinter_file(f'settings/levels/{level}.json', '{}')
         self.sinter_file('rules/one.md', '# One\n\nText.\n')
 
     def _write(self, path: Path, data):

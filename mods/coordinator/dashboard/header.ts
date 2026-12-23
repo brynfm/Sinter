@@ -98,6 +98,7 @@ const renderHeader = (board: Board | null, needs: Need[]): void => {
   if (!roadmapState.missing) roadmap.textContent = 'Roadmap' // a page has come since a click said to run it
 
   renderSinterUpdate(board)
+  renderLevelMark(board?.level)
 
   const coLine = byId('coordinator')
   const co = board ? coordinatorLine(board) : null
@@ -236,7 +237,7 @@ const renderGauges = (board: Board | null | undefined): void => {
   if (fableLine) rows.push(h('dt', {}, 'Fable'), h(`dd${board && board.fableGuard && board.fableGuard.verdict === 'opus' ? '.warn' : ''}`, {}, fableLine))
   fill(byId('gauges'), rows)
   renderUsage(budget, five, weekPace, counted, advised)
-  renderAccounts(accounts, accountRows, now, weekDays, (board && board.fableGuard) || null)
+  renderAccounts(accounts, accountRows, now, weekDays, (board && board.fableGuard) || null, board?.level)
   renderTokens(board)
   renderPiSpend(board)
   renderWorkWeek(budget, weekDays)
@@ -362,7 +363,7 @@ const usageItems = (five: Usage | null | undefined, budget: BoardBudget | null |
 const otherToolItems = (tools: BoardOtherTool[]): { label: string; fraction: number | null; warn: boolean; text: string; title: string }[] =>
   tools.map(t => {
     const label = t.tool === 'codex' ? 'Codex' : 'Antigravity'
-    const named = `${label}${t.name ? ` ${t.name}` : ''}${t.plan ? ` ${t.plan}` : ''}`
+    const named = `${label}${t.name ? ` ${t.name}` : ''}${t.plan ? ` ${t.plan}` : ''}${t.level ? `, usage level ${t.level}` : ''}`
     const top = t.windows.filter(w => w.percentUsed !== null).sort((a, b) => (b.percentUsed ?? 0) - (a.percentUsed ?? 0))[0]
     const reset = ms((top ?? t.windows[0])?.resetsAt)
     const when = Number.isFinite(reset) ? dayClockOf(reset) : null
@@ -446,14 +447,14 @@ let accountsNoteShown: string | null = null
 const accountsNote = (accounts: BoardAccount[]): string | null =>
   accounts.some(a => a.prompt) ? 'New account: track it under Accounts below' : null
 
-// The Accounts list at the bottom: each tracked account's week and plan, then any account the board does not track
-// yet, with its choices (D3, D8). Hidden with none.
+// The Accounts list at the bottom: the usage level, each tracked account's week and plan, then any account the board
+// does not track yet, with its choices (D3, D8). Hidden with none.
 const renderAccounts = (accounts: BoardAccount[], rows: BoardAccount[], now: number, weekDays: number,
-  guard: FableGuard | null): void => {
+  guard: FableGuard | null, level?: BoardLevel | null): void => {
   const el = byId('accounts')
   if (!el) return
   const tracked = accounts.filter(a => a.state === 'tracked')
-  const out: HTMLElement[] = []
+  const out: HTMLElement[] = levelRow(level)
   const total = accountsTotalText(accounts, now, weekDays) // the user, 2026-10-22: the list opens with its total
   const pool = poolOf(accounts)
   const combined = combinedPace(accounts, now, weekDays)
@@ -479,7 +480,7 @@ const renderAccounts = (accounts: BoardAccount[], rows: BoardAccount[], now: num
   el.hidden = out.length === 0
   const title = byId('accounts-title')
   if (title) title.hidden = el.hidden
-  fill(el, out)
+  keepFocus(document, () => el, () => fill(el, out))
 }
 const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const dayClockOf = (t: number): string => `${WEEKDAY_NAMES[new Date(t).getDay()]} ${clockOf(t)}`

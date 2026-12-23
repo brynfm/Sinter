@@ -45,9 +45,8 @@ def test_a_profile_that_reviews_no_code_says_the_moved_sentences(tmp_path):
 
 
 def test_a_profile_that_reviews_code_points_at_the_diff(tmp_path):
-    text = rendered(tmp_path, {'reviews_code': True, 'tier': 'standard', 'languages': ['Go']})
+    text = rendered(tmp_path, {'reviews_code': True, 'tier': 'full', 'languages': ['Go']})
     assert READS_CODE in text and 'does not write or review code' not in text
-    assert 'Plan tier: standard: use that row set in the agents rule.' in text
     assert 'Languages the user knows: Go.' in text
 
 
@@ -148,14 +147,15 @@ def tiered(tmp_path, tier=None, agents=None) -> str:
     return config.assemble_rules(config.load(world.sinter, world.env, 'home')).decode('utf-8')
 
 
-FULL_HEADER, STANDARD_HEADER = '`full` tier (Max 20x', '`standard` tier (Pro'
-FULL_ROW, STANDARD_ROW = '| Final whole-branch review |', '| Review of a spec or plan, or final whole-branch'
+FULL_HEADER, STANDARD_HEADER = '`full` tier (Max 20x', '`standard` tier ('
+EXTENDED_HEADER = '`extended` tier (several'
+FULL_ROW, STANDARD_ROW = '| Final whole-branch review |', '| Review of a spec or plan | `opus`'
 
 
 def test_a_full_tier_machine_gets_only_the_full_row_set(tmp_path):
     text = tiered(tmp_path, 'full')
     assert FULL_HEADER in text and FULL_ROW in text and 'Autonomous project: the table' in text
-    assert STANDARD_HEADER not in text and STANDARD_ROW not in text
+    assert STANDARD_HEADER not in text and STANDARD_ROW not in text and EXTENDED_HEADER not in text
     assert 'Effort by task; pass it on every agent' in text and '`standard` tier: `high`' in text  # shared text stays
 
 
@@ -169,18 +169,22 @@ def test_a_standard_tier_machine_gets_only_the_standard_row_set(tmp_path):
 def test_a_machine_without_a_tier_keeps_both_row_sets(tmp_path):
     text = tiered(tmp_path)
     assert FULL_HEADER in text and STANDARD_HEADER in text
-    assert (ROOT / 'rules' / 'agents.md').read_text(encoding='utf-8').replace('\r\n', '\n') in text
+    agents = (ROOT / 'rules' / 'agents.md').read_text(encoding='utf-8').replace('\r\n', '\n')
+    extended, full = agents.index(EXTENDED_HEADER), agents.index(FULL_HEADER)
+    assert agents[:extended] + agents[full:] in text and EXTENDED_HEADER not in text
 
 
 @pytest.mark.parametrize('tier', config.TIERS)
 def test_a_tier_with_a_marker_missing_is_refused(tmp_path, tier):
     with pytest.raises(config.Refusal) as refused:
-        tiered(tmp_path, tier, agents='# Agents\n\n`full` tier F.\n\n| f |\n\nA.\n')
+        tiered(tmp_path, tier, agents='# A\n\n`extended` tier E.\n\n| e |\n\n`full` tier F.\n\n| f |\n\nA.\n')
     assert '`standard` tier' in str(refused.value) and 'Nothing was written' in str(refused.value)
 
 
 @pytest.mark.parametrize('case, agents, problem', [
     ('no full marker', '# Agents\n\n`standard` tier S.\n\n| s |\n\nA.\n', '`full` tier'),
+    ('extended last', '# A\n\n`full` tier F.\n\n| f |\n\n`standard` tier S.\n\n| s |\n\n`extended` tier E.\n\nA.\n',
+     'before'),
     ('standard first', '# Agents\n\n`standard` tier S.\n\n| s |\n\n`full` tier F.\n\n| f |\n\nA.\n', 'before'),
     ('no standard table', '# Agents\n\n`full` tier F.\n\n| f |\n\n`standard` tier S.\n\nA.\n\nB.\n', 'table'),
 ])

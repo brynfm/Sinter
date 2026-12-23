@@ -27,6 +27,7 @@ type RoleHolder = import('../hooks/board').RoleHolder
 type RoleMember = import('../hooks/board').RoleMember
 type BoardBudget = import('../hooks/board').BoardBudget
 type BoardAccount = import('../hooks/board').BoardAccount
+type BoardLevel = import('../hooks/board').BoardLevel
 type BoardOtherTool = import('../hooks/board').BoardOtherTool
 type FableGuard = import('../hooks/board').BoardFableGuard
 type TokensSummary = import('../hooks/board').TokensSummary

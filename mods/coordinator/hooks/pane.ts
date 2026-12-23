@@ -170,7 +170,8 @@ export const paneLines = (here: Here | null, opened: ReadonlySet<number>, error:
   const state = session === null ? here.coordinator?.state ?? ''
     : session.unverified ? 'unknown' : session.isBusy ? 'busy' : session.idleMinutes !== null ? `${session.state} ${session.idleMinutes} min` : session.state
   const role = here.isCoordinator && here.name !== 'coordinator' ? ' (coordinator)' : ''
-  lines.push({ text: `${here.name ?? 'This session'}${role}${state ? ` · ${state}` : ''}`, tone: 'heading' })
+  const mark = here.level === undefined ? '' : ` · L${here.level?.number ?? '–'}` // the board's marker; older data: none
+  lines.push({ text: `${here.name ?? 'This session'}${role}${state ? ` · ${state}` : ''}${mark}`, tone: 'heading' })
   const day = dayLine(here)
   if (day !== null) lines.push(day)
   const park = session?.park // j55: absent (older sessions.py) or null: not parked

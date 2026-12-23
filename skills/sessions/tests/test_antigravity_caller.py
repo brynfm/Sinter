@@ -46,7 +46,7 @@ ALLOWED = [['inbox', '--external', 'antigravity:x'],
 def nothing_leaves_the_temp_folder(monkeypatch):
     """Should the gate let a verb through, it still reaches no real process list and posts nothing."""
     patch_all(monkeypatch, 'read_processes', lambda: None)
-    patch_all(monkeypatch, 'post_raised', lambda *args, **given: 0)
+    monkeypatch.setattr('sessions_raised.post', lambda *args, **given: 0)
 
 
 def ancestors(*names: str) -> dict[int, tuple[int, str, int | None]]:

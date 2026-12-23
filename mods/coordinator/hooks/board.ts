@@ -354,6 +354,7 @@ export type Board = {
   // The accounts the board tracks, then those it asks about (j276 D8); [] with none, absent in older data.
   accounts?: BoardAccount[]
   otherTools?: BoardOtherTool[] // j707: Codex and Antigravity beside the accounts, indication only; absent in older data
+  level?: BoardLevel | null // this Claude folder's usage level; null: could not be read; absent in older data
   fableGuard?: BoardFableGuard | null // j116 D8: the attended Fable verdict; null with no registry, absent in older data
   sinter_update?: BoardSinterUpdate | null // Sinter update waiting for the installed clone; null: none; absent in older data
   // j497: the machine's chats working against its warning total (sessions_machine.py); over: past it. Text only.
@@ -558,6 +559,7 @@ export type Here = {
   day: BoardDay | null
   remote?: boolean // the board's `remote`
   pids?: number[] // the board's `pids`: the pane's timed read counts only their `<pid>.json`
+  level?: BoardLevel | null // the board's `level`
 }
 
 export type BoardBudget = {
@@ -594,6 +596,19 @@ export type BoardAccount = {
   advice: AccountAdvice | null
   prompt: boolean
   promptSince: string | null
+  level?: string | null // the usage level in force for it; null: none, or several Claude folders; absent in older data
+}
+
+// The usage level the install recorded (sessions_level.py). `number`: 1 to 4, its place in `names`; both null with none
+// recorded. `suggested`: the level of the largest tracked plan. `hint`: one line while that differs and is not kept
+// (request `levelKeep`). `scope`: which projects the level covers, a full sentence.
+export type BoardLevel = {
+  name: string | null
+  number: number | null
+  names: string[]
+  suggested: string | null
+  hint: string | null
+  scope: string
 }
 
 // j707: a Codex account (`key` codex- + its weekly reset as thu-1000) or a tool entered by hand. `state`: `read`;
@@ -608,6 +623,7 @@ export type BoardOtherTool = {
   at: string | null
   state: 'read' | 'reset' | 'none'
   near: boolean
+  level?: string | null // Codex only: the level in its own Sinter record; null: none there; absent in older data
 }
 
 // One side-bar request as `sessions.py requests` answered it, with when the mod ran it.

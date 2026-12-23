@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from sinterlib import config, full_pass
-from test_proven import NOT_PROVEN, NOW, committed_world, git, proven_line, push, ref, seeds  # noqa: F401
+from test_proven import NOT_PROVEN, NOW, commit, committed_world, git, proven_line, push, ref, seeds  # noqa: F401
 
 FAKE = '''import sys, time
 if sys.argv[1:] != ['status', '--json']:
@@ -66,6 +66,18 @@ def test_a_passed_full_run_on_the_installed_sha_says_nothing(clone, tmp_path, ex
     folder, sha = clone
     fake_testing(tmp_path / 'config', {sha: {**PASS, 'exit': exit_code}})
     assert lines(folder, tmp_path) == []
+
+
+def test_docs_commits_after_the_push_leave_its_full_run_valid(clone, tmp_path):
+    folder, sha = clone
+    push(folder, sha)
+    (folder / 'docs').mkdir()
+    commit(folder, 'a', 'docs/note.md')
+    fake_testing(tmp_path / 'config', {sha: PASS})
+    assert lines(folder, tmp_path) == []
+    commit(folder, 'two')
+    head = ref(folder, 'HEAD')
+    assert lines(folder, tmp_path) == [f'Full pass: none on {head[:12]} (the push batch runs it).']
 
 
 @pytest.mark.parametrize('case, why', [

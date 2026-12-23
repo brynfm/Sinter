@@ -199,7 +199,8 @@ def _advice(sinter: Path, start, end, canary: bool = False) -> str:
     first = str(start).split()[0] if start else ''
     if len(first) < 7 or any(char not in '0123456789abcdef' for char in first):
         return back  # T2 M8: no commit before it (older record, a zip's `no git`): no checkout to name
-    gated = good and proven._is_ancestor(sinter, first, good) is not True  # no origin/good: never gated
+    gated = (good and proven._is_ancestor(sinter, first, good) is not True and  # no origin/good: never gated
+             not proven.docs_after(sinter, good, first))
     return f'{back} To stay back: git checkout {_short(start)}' + (
         ', then install with --unproven only on the user\'s yes' if gated else '')
 

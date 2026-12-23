@@ -3845,3 +3845,89 @@ test('a gone Pi chat is never under Working, whatever its own row says (FR1)', (
   assert.equal(planner.chats[0].outside.busy, false)
   assert.deepEqual(byRole.roles.map(r => r.role.role), ['writer', 'reviewer', 'planner', 'tester'])
 })
+
+// ---- The usage level: the marker beside the clock and the Level row under Accounts -----------------------------------
+
+const LEVEL = { name: 'full', number: 3, names: ['economy', 'standard', 'full', 'extended'], suggested: 'economy',
+  hint: 'Your largest tracked plan is Pro: economy fits it.', scope: 'Applies to every project on this machine.' }
+const NO_LEVEL = { ...LEVEL, name: null, number: null, suggested: null, hint: null }
+
+test('the level marker: L and the number, L– with none recorded or read, hidden in older data; full words in label and title', () => {
+  assert.ok(inOrder(dashFile('index.html'), ['project', 'roadmap', 'level', 'clock']))
+  const dom = fakeDom(['level'])
+  const el = dom.byId.level
+  withDom(dom, () => {
+    const drawn = level => { page.renderLevelMark(level); return [el.hidden, el.textContent, el.attributes['aria-label'], el.title] }
+    assert.deepEqual(drawn(LEVEL), [false, 'L3', 'Usage level: full, 3 of 4. Show it under Accounts.', 'Usage level: full, 3 of 4. ' +
+      'Applies to every project on this machine. Sessions started before a change keep the old level until restarted.'])
+    assert.deepEqual(drawn(NO_LEVEL).slice(0, 3), [false, 'L–', 'Usage level: not recorded. Show it under Accounts.'])
+    assert.deepEqual(drawn(null).slice(0, 2), [false, 'L–'])
+    assert.equal(drawn(undefined)[0], true)
+  })
+  withDom(fakeDom([]), () => assert.doesNotThrow(() => page.renderLevelMark(LEVEL))) // an older index.html
+})
+
+test('the level marker opens the System fold at Accounts', () => {
+  const dom = fakeDom(['level', 'system', 'accounts'])
+  let shown = 0
+  dom.byId.accounts.scrollIntoView = () => { shown++ }
+  withDom(dom, () => {
+    page.renderLevelMark(LEVEL)
+    dom.byId.level.onclick()
+    assert.deepEqual([dom.byId.system.attributes.open, shown], ['', 1])
+  })
+})
+
+const drawAccounts = (side, dom, level) => side.renderAccounts([], [], Date.now(), 7, null, level)
+const buttonsOf = dom => nodesIn(dom.byId.accounts, n => n.tag === 'button')
+
+test('the Level row leads Accounts with no account tracked; its buttons post setLevel alone, keep posts its request', () => {
+  const { side, posted } = sideBarPage()
+  const dom = fakeDom(['accounts', 'accounts-title', 'gauges', 'work-week', 'day-mode'])
+  withDom(dom, () => {
+    side.extensionSetsLevel({ type: 'board' }) // an extension from before levels, still in this window
+    drawAccounts(side, dom, LEVEL)
+    assert.equal(dom.byId.accounts.textContent, 'Levelfull' + LEVEL.scope + 'Reload this window to change it here.' + LEVEL.hint + 'keep full')
+    assert.deepEqual(buttonsOf(dom).map(b => b.textContent), ['keep full'])
+    side.extensionSetsLevel({ type: 'board', setsLevel: true })
+    drawAccounts(side, dom, LEVEL)
+    assert.deepEqual([dom.byId.accounts.hidden, dom.byId['accounts-title'].hidden, dom.byId.accounts.children[0].textContent], [false, false, 'Level'])
+    const [text] = dom.byId.accounts.children.slice(1).map(n => n.textContent)
+    assert.equal(text, 'fulleconomystandardfullextended' + LEVEL.scope + LEVEL.hint + 'keep full')
+    assert.deepEqual(buttonsOf(dom).map(b => [b.textContent, b.attributes['aria-pressed']]), [['economy', 'false'],
+      ['standard', 'false'], ['full', 'true'], ['extended', 'false'], ['keep full', undefined]])
+    for (const button of buttonsOf(dom).slice(0, 4)) button.listeners.click()
+    assert.deepEqual(posted, LEVEL.names.map(level => ({ type: 'setLevel', level })))
+    buttonsOf(dom)[1].focus()
+    drawAccounts(side, dom, LEVEL)
+    assert.equal(dom.document.activeElement, buttonsOf(dom)[1], 'a redraw keeps the keyboard on its level')
+    posted.length = 0
+    buttonsOf(dom)[4].listeners.click()
+    assert.deepEqual(posted, [{ type: 'request', levelKeep: true }])
+    drawAccounts(side, dom, LEVEL)
+    assert.deepEqual([buttonsOf(dom)[4].attributes.disabled, buttonsOf(dom)[4].listeners], ['', undefined], 'kept once while it waits')
+    drawAccounts(side, dom, { ...LEVEL, hint: null })
+    assert.equal(buttonsOf(dom).length, 4)
+    drawAccounts(side, dom, NO_LEVEL)
+    assert.ok(buttonsOf(dom).every(b => b.attributes['aria-pressed'] === 'false'))
+    drawAccounts(side, dom, null)
+    assert.deepEqual([dom.byId.accounts.textContent, buttonsOf(dom).length], ['Levelcould not be read', 0])
+    drawAccounts(side, dom, undefined) // an older sessions.py: Accounts as before
+    assert.equal(dom.byId.accounts.hidden, true)
+  })
+})
+
+test('a browser page shows the level and its hint as text, no button', () => {
+  const dom = fakeDom(['accounts', 'accounts-title'])
+  withDom(dom, () => {
+    drawAccounts(page, dom, LEVEL)
+    assert.equal(dom.byId.accounts.textContent, 'Levelfull' + LEVEL.scope + LEVEL.hint)
+    assert.equal(buttonsOf(dom).length, 0)
+  })
+})
+
+test('an account row ends with the level in force for it, none with several Claude folders', () => {
+  const row = level => page.accountRowText(account({ sevenDay: { percentUsed: 40, resetsAt: null }, at: null, inUse: true, level }), Date.now(), 7)
+  assert.equal(row('full'), '40% used; in use; usage level full')
+  for (const level of [null, undefined]) assert.equal(row(level), '40% used; in use')
+})

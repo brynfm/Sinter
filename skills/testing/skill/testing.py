@@ -55,6 +55,7 @@ import testing_budget
 import testing_lanes
 import testing_peak
 import testing_turn
+import testing_turn_wait
 from testing_launch import (FAIL_CONTEXT_LINES, FAIL_MARKS, FAIL_SHOWN_LINES, NO_WINDOW, PAUSED_EXIT, POSIX_NICE,
                             TAIL_LINES, WINDOWS, Outcome, _log_failures, _log_lines, _log_tail, junit_all_skipped,
                             junit_ran_nothing, junit_times, kill_tree, run_command, start_command, test_popen_kwargs,
@@ -978,7 +979,8 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
     else:
         units = names
         for name in names:
-            if reuse and (found := target_reuse(config, records, name, tids[name], now)) is not None:
+            files = narrowed[name].files if name in narrowed else None
+            if reuse and (found := target_reuse(config, records, name, tids[name], now, files)) is not None:
                 reused[name] = found
     return RunPlan(full, scope, notes, units, reused, not_running, tuple(forced), entries, extras, fid, tids, uncovered, error, nothing_to_test, partial_reuse,
                    touched, narrowed=narrowed, picks=picks, proven=proven_heads(records), asked_full=bool(args.full))
@@ -1060,7 +1062,7 @@ def _is_heavy(config: Config, records: Sequence[Mapping[str, Any]], unit: str, f
 
 REVIEW_CHECKS = {'findings': testing_findings, 'done-when': testing_done_when, 'models': testing_models,
                  'escapes': testing_escapes}  # read-only
-MODULE_COMMANDS = {'sizes': testing_sizes, 'shape': testing_shape_command, 'turn': testing_turn, 'hold': testing_hold, 'behind': testing_behind, 'covered': testing_covered, **REVIEW_CHECKS}  # each: add_parser, command
+MODULE_COMMANDS = {'sizes': testing_sizes, 'shape': testing_shape_command, 'turn': testing_turn_wait, 'hold': testing_hold, 'behind': testing_behind, 'covered': testing_covered, **REVIEW_CHECKS}  # each: add_parser, command
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1269,11 +1271,12 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
         if args.json:
             print(json.dumps({'exit': 2, 'error': message}))
         return 2
-    if args.fix:  # a fix run selects from the change since the job's last run, never the whole range again
+    if args.fix:  # selects from the change since the job's last run
         fixed_job = testing_once.job_id(root, args.job, args.since, os.environ)
         last = None if fixed_job is None else testing_once.last_run(records, fixed_job)
-        if last is not None and isinstance(last.get('head'), str):
-            args.select_since = last['head']
+        base = testing_once._git(root, 'rev-parse', '--verify', '--quiet', f'{args.since}^{{commit}}').strip()
+        if start := testing_once.fix_start(last, base):
+            args.select_since = start
     plan = plan_run(config, root, records, args, now)
     if plan.error is not None:
         message = f'{plan.error}; pick --since REF, --files, --target NAME or --full'
@@ -1449,15 +1452,16 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
             return report.finish(PAUSED_EXIT)
         lines = _run_fields(_record_lines(config, root, plan, ran.started, outcomes, report, fresh=args.fresh,
                                           ran=ran), turn)
-        if job is not None:
+        if job is not None and not args.only:  # --only: a part, the job's run is still to come
             head = testing_once._git(root, 'rev-parse', 'HEAD').strip()
             base = testing_once._git(root, 'rev-parse', '--verify', '--quiet', f'{args.since}^{{commit}}').strip() if args.since else None
             tree_clean = not testing_once._git(root, 'status', '--porcelain', '--untracked-files=no').strip()
             line = testing_once.job_line(job, head, outcomes, stamp(now_utc()), _who(), base or None, tree_clean,
                                          fix=fixing)
-            if line and fixing and not outcomes and (not plan.units or plan.uncovered):
-                line = None  # nothing proven: an uncovered path is never a clean line
-            lines = [*lines, line] if line else lines
+            # all reused: never a line after an earlier one but --fix's (it would hide a failure or a vanished test)
+            first = done is None and base and tree_clean and head == head_now
+            if line and (outcomes or (first or fixing) and not plan.uncovered):
+                lines = [*lines, line]
 
     main_folder = main_root(root)
     if recordable and (not lines or _append_lines(folder, lines)):
@@ -1660,7 +1664,7 @@ def _record_lines(config: Config, root: Path, plan: RunPlan, to_run: Sequence[st
     lines = [{**line(o.name, _unit_command(config, o.name, plan, root)[0], config.hashes[o.name], tids.get(o.name),
                      None, o, o.word == 'PASS'), **testing_lanes.side_fields(ran, o.name)}
              for o in executed if o.name != 'full']
-    for record in lines:  # `files`: a narrowed run, never reused as the target's pass (target_reuse)
+    for record in lines:  # `files`: a narrowed run, reused for those files only (target_reuse)
         if (narrowed := plan.narrowed.get(record['target'])) is not None and narrowed.files:
             record['files'] = list(narrowed.files)
     if plan.full and tier_line:

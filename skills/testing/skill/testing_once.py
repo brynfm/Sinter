@@ -17,7 +17,8 @@ NO_LIMIT = 'none'  # --job / SINTER_JOB value: not a job's run (the landing gate
 ARGV_ROOM = 24_000
 JOB_ID = re.compile(r'j\d+')
 SUBJECT_JOB = re.compile(r'^(j\d+):|\((j\d+)\)\s*$')
-COVERED_SUBJECT_JOB = re.compile(r'^(j\d+)(?::|\s)|\((j\d+)\)\s*$')  # what `covered` reads a subject by
+COVERED_SUBJECT_JOB = re.compile(r'^(j\d+)(?::|\s)|\((j\d+)\)\s*$')
+SUBJECT_NOTE_JOB = re.compile(r'\((j\d+)[\s,][^()]*\)\s*$')
 PYTEST_FAILED = re.compile(r'^(?:FAILED|ERROR) (\S+?::.+?)(?: - .*)?$')
 PYTEST_OTHER = re.compile(r'^(?:FAILED|ERROR) \S')
 PYTEST_NOT_FOUND = re.compile(r'^ERROR: not found: (.+::.*)$')
@@ -46,12 +47,18 @@ def job_id(root: Path, asked: str | None, since: str | None, env: Mapping[str, s
     return found.pop() if len(found) == 1 else None
 
 
+def covered_jobs(subject: str) -> set[str]:
+    """The jobs `covered` reads a subject by: `jN: ...`, `jN ...`, `... (jN)`; with none of those, `... (jN note)`."""
+    return ({a or b for a, b in COVERED_SUBJECT_JOB.findall(subject)}
+            or set(SUBJECT_NOTE_JOB.findall(subject)))
+
+
 def subject_warning(root: Path, job: str, since: str | None) -> str | None:
     """One line when `covered` would not match this job's commits by subject: some name another job, or none names it."""
     if not since:
         return None
     subjects = _git(root, 'log', '--format=%s', f'{since}..HEAD').split('\n')
-    named = [{a or b for a, b in COVERED_SUBJECT_JOB.findall(subject)} for subject in subjects if subject]
+    named = [covered_jobs(subject) for subject in subjects if subject]
     others = sorted({jobs.copy().pop() for jobs in named if len(jobs) == 1 and job not in jobs})
     if not named:  # an empty range or a failed git log: no commits to match
         return None
@@ -72,6 +79,13 @@ def fix_allowed(done: Mapping[str, Any] | None, head: str) -> bool:
     line covers the new head. Targets unchanged since reuse, so each run costs only what changed. Not after a failed
     run (`--failed` is that path), not on the same head."""
     return done is not None and not done.get('failed') and done.get('head') != head
+
+
+def fix_start(last: Mapping[str, Any] | None, base: str) -> str | None:
+    """The head a --fix run selects from: the last run's when that proved base..head whole; None = the whole range."""
+    proved = last is not None and last.get('clean') is True and last.get('committed_tree') is True \
+        and last.get('base') == base
+    return last['head'] if proved and isinstance(last.get('head'), str) else None
 
 
 def refusal(job: str, record: Mapping[str, Any]) -> str:
@@ -126,11 +140,10 @@ def missing_tests(log: Path | None, tests: Sequence[str], root: Path) -> list[st
 def job_line(job: str, head: str | None, outcomes: Mapping[str, Any], time: str,
              who: Mapping[str, Any], base: str | None = None, committed_tree: bool = False,
              fix: bool = False) -> dict[str, Any] | None:
-    """The completed run's line; None when no test ran (CANNOT RUN only: the job still has its run). A `--fix` run
-    that reused every target (the review fix touched nothing a test reads, or plain `--target` runs passed it) writes
-    its line too."""
-    if not any(o.word in ('PASS', 'FAIL') for o in outcomes.values()) and not (fix and not outcomes):
-        return None  # a fix run that reused every target still counts: the reused passes are its proof
+    """The completed run's line; None when no test ran (CANNOT RUN only: the job still has its run). No outcomes =
+    every target reused: those passes are its proof."""
+    if outcomes and not any(o.word in ('PASS', 'FAIL') for o in outcomes.values()):
+        return None
     # A target that ran and said it cannot run (exit set) is rerun whole by `--failed`, like a failure; a start failure
     # (no exit) is not: the run never began.
     reruns = {name for name, o in outcomes.items() if o.word == 'FAIL' or (o.word == 'CANNOT RUN' and o.exit is not None)}

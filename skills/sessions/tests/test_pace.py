@@ -172,7 +172,7 @@ def test_pace_is_a_setting_the_day_keeps_and_the_next_day_inherits(tmp_path, cap
 @pytest.mark.parametrize('argv, pace', [(('--pace', 'on'), True), (('--pace', 'off'), False), ((), None)])
 def test_day_open_and_set_take_pace_on_or_off(tmp_path, monkeypatch, argv, pace):
     seen = []
-    monkeypatch.setattr(sessions, 'run_day', lambda *args, **options: seen.append(options['pace']) or 0)
+    monkeypatch.setattr('sessions_day.run_day', lambda *args, **options: seen.append(options['pace']) or 0)
     assert cli(tmp_path, 'day', 'set', *argv) == 0
     assert cli(tmp_path, 'day', 'open', '--unlimited', *argv) == 0
     assert seen == [pace, pace]

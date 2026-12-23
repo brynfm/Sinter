@@ -17,6 +17,7 @@ import type { PageThemeApi } from './themeFiles'
 import type { ReopenApi } from './reopen'
 import type { RouteApi } from './route'
 import type { SeenApi } from './seen'
+import type { SinterLevelApi } from './sinterLevel'
 import type { SinterUpdateApi } from './sinterUpdate'
 import type { BoardHost, ViewPlacesApi } from './viewPlaces'
 
@@ -45,6 +46,7 @@ const { STATE_TIMEOUT_MS, Reopener }: ReopenApi = require('./reopen.js')
 const { SESSION_ID, OPEN_COMMAND, claudeTabs }: RouteApi = require('./route.js')
 const { SeenStamp }: SeenApi = require('./seen.js')
 const { installedClone, startSinterUpdates }: SinterUpdateApi = require('./sinterUpdate.js')
+const { levelAsker }: SinterLevelApi = require('./sinterLevel.js')
 type OpenRoute = InstanceType<RouteApi['OpenRoute']>
 
 const PAGE_FILES = ['index.html', 'style.css', 'app.js']
@@ -102,12 +104,14 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
   declare painted: boolean
   declare publicationRoots: () => string[]
   declare updateSinter: () => void // the page's Update Sinter button: activate sets it (sinterUpdate.ts ask)
+  declare askLevel: (level: unknown) => void // the page's level buttons: activate sets it (sinterLevel.ts)
 
   constructor(stopAbove: string, preferences: Appearance, roots: () => string[]) {
     super()
     this.preferences = preferences
     this.publicationRoots = roots
     this.updateSinter = () => {}
+    this.askLevel = () => {}
     this.painted = false
     this.stopAbove = stopAbove
     this.readyAsk = 0
@@ -197,6 +201,7 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
       if (message && message.type === 'openAll') void this.openAll()
       if (message && message.type === 'setCap') this.setCap(message.provider, message.usd)
       if (message && message.type === 'updateSinter') this.updateSinter()
+      if (message && message.type === 'setLevel') this.askLevel(message.level)
     })
     if (first || !this.folder) this.show()
     else this.paintPage(host.webview, this.folder)
@@ -318,7 +323,7 @@ class BoardView extends Reopener implements vs.WebviewViewProvider {
     const data = parseData(text)
     if (data) {
       this.latest = data
-      this.post({ type: 'board', data })
+      this.post({ type: 'board', data, setsLevel: true })
       this.postPending()
       this.postTerminals()
     } else if (retry) setTimeout(() => this.send(false), 1000)
@@ -740,8 +745,11 @@ function activate(context: vs.ExtensionContext, stopAbove: string = os.homedir()
     forgetOpened: (id, folder) => board.forgetOpened(id, folder),
     exec: runFile, recheck: (id, folder) => board.recheck(id, folder),
   })
-  const updates = startSinterUpdates(vscode, context.globalState, pythonNow, process.env, os.homedir()) // check daily
+  const guard = { running: false } // one sinter.py run at a time: update or level change
+  const updates = startSinterUpdates(vscode, context.globalState, pythonNow, process.env, os.homedir(), guard) // check daily
   board.updateSinter = () => void updates.ask()
+  const askLevel = levelAsker(vscode, pythonNow, process.env, os.homedir(), guard)
+  board.askLevel = level => void askLevel(level)
   board.reopenTerminal = (id, name, cwd, folder, asked) =>
     opens.reopen(id, name, cwd, folder, asked, asked ? board.automatic(id, folder).start?.current : undefined)
   const closes = new CloseAsks(() => board.automaticFolder(), board, opens)

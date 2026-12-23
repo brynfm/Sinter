@@ -1,8 +1,8 @@
 """Landings a passed job run already tested (owner 2026-12-17: test each change once). A commit counts as tested when
-its subject names a job (`jN:`, `jN ` or `(jN)`) and that job has a passed `job-run` line whose head holds the commit:
-the same sha, or the same patch id among the head's last HEAD_COMMITS commits (a landing rebases, so shas change and
-patch ids do not). Anything else, an unreadable record or a head git no longer has included, is not covered: behind
-then runs the range as before."""
+its subject names a job (`jN:`, `jN `, `(jN)` or `(jN note)`) and that job has a passed `job-run` line whose head holds
+the commit: the same sha, or the same patch id among the head's last HEAD_COMMITS commits (a landing rebases, so shas
+change and patch ids do not). Anything else, an unreadable record or a head git no longer has included, is not covered:
+behind then runs the range as before."""
 from __future__ import annotations
 
 import argparse
@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
 from testing_launch import NO_WINDOW
-from testing_once import COVERED_SUBJECT_JOB as SUBJECT_JOB, JOB_KIND
+from testing_once import JOB_KIND, covered_jobs
 
 GIT_SECONDS = 60
 HEAD_COMMITS = 80  # a job's branch is never longer than this many commits in practice
@@ -38,16 +38,17 @@ def passed_heads(records: Sequence[Mapping[str, Any]]) -> dict[str, list[tuple[s
 
 
 def _job_of(subject: str) -> str | None:
-    found = {a or b for a, b in SUBJECT_JOB.findall(subject)}
+    found = covered_jobs(subject)
     return found.pop() if len(found) == 1 else None
 
 
 def _patch_ids(main: Path, *log_args: str) -> dict[str, str]:
-    """commit -> stable patch id for `git log` arguments (merges and empty diffs have none)."""
+    """commit -> patch id for `git log` arguments (merges and empty diffs have none). Whitespace counts: an indent is
+    behaviour in Python. A git without --verbatim (before 2.39) gives none: only the same sha is covered."""
     log = _git(main, 'log', '-p', '--format=%H', *log_args)
     if log.returncode != 0:
         return {}
-    done = subprocess.run(['git', '-C', str(main), 'patch-id', '--stable'], input=log.stdout, capture_output=True,
+    done = subprocess.run(['git', '-C', str(main), 'patch-id', '--verbatim'], input=log.stdout, capture_output=True,
                           creationflags=NO_WINDOW, timeout=GIT_SECONDS)
     pairs = (row.split() for row in done.stdout.decode('utf-8', 'replace').splitlines())
     return {row[1]: row[0] for row in pairs if len(row) == 2}
@@ -76,9 +77,9 @@ def _nothing_to_test(main: Path, commit: str, counted: Callable[[str], bool] | N
 
 def untested(main: Path, start: str, to: str, records: Sequence[Mapping[str, Any]],
              counted: Callable[[str], bool] | None = None) -> list[str]:
-    """Commits in start..to (oldest first) that no passed job run covers and that touch something testable; []
-    means the whole range is covered. A git failure lists every commit it could not judge, so the caller runs the
-    range."""
+    """Commits in start..to (oldest first) that no passed job run covers and that are not known to touch nothing
+    testable (an empty or merge commit is not); [] means the whole range is covered. Git failing on the range lists `to`
+    alone, on one commit that commit: never [] on doubt, so the caller runs the range."""
     try:
         listing = _git(main, 'log', '--reverse', '--format=%H%x09%s', f'{start}..{to}')
         if listing.returncode != 0:
@@ -89,8 +90,10 @@ def untested(main: Path, start: str, to: str, records: Sequence[Mapping[str, Any
 
         def branch(span: tuple[str, str]) -> tuple[set[str], set[str]]:
             if span not in seen:
-                ids = _patch_ids(main, '-n', str(HEAD_COMMITS), f'{span[0]}..{span[1]}')
-                seen[span] = (set(ids), set(ids.values()))
+                held = ('-n', str(HEAD_COMMITS), f'{span[0]}..{span[1]}')
+                shas = _git(main, 'rev-list', '--no-merges', *held)  # not from the ids: an old git gives none
+                seen[span] = (set(shas.stdout.decode('ascii', 'replace').split()) if shas.returncode == 0 else set(),
+                              set(_patch_ids(main, *held).values()))
             return seen[span]
 
         missing = []

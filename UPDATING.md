@@ -8,7 +8,8 @@ the commit it moves to and why, the new commits, the git steps, and the installs
 Then run `python sinter.py update --apply`. It moves the clone onto origin's line and runs `sinter.py install --apply`
 for each install made from this folder, so the machine matches the updated folder.
 
-If your Claude plan changed, run `python sinter.py profile --tier full --apply` (or `standard`) after the update.
+If your Claude plan changed, run `python sinter.py profile --tier <level> --apply` after the update, with `economy`,
+`standard`, `full` or `extended` as the level. [INSTALL.md](INSTALL.md) says what each is for, under "Machine lists".
 
 The update refuses, and changes nothing, while the clone has uncommitted changes, commits of its own that origin does
 not have, or a merge or rebase under way. The refusal says what to do. If origin's history was replaced, `--apply`
@@ -37,6 +38,11 @@ them. The path matters because the install records it and the mods are read from
 - A machine file with a `"base"` now takes its kind's settings and deny lines on the next install, and its own deny
   lines add to them. To drop one of the kind's deny lines, list it in `settings.permissions.deny_remove` ("Machine
   lists" in INSTALL.md).
+
+## Go back to an older Sinter
+
+Versions from before usage levels know only `standard` and `full`, and refuse a list that names `economy` or
+`extended`. Before you go back to one, run `python sinter.py profile --tier standard --apply` (or `full`).
 
 ## Undo an install
 

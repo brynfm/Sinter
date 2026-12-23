@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from sinterlib import config, proven, update, update_check
-from sinterlib.process import Ran
+from sinterlib.process import pass_through_kwargs, Ran
 
 ALREADY_RUNNING = 'An update is already running.'
 STATUS_SHOWN = 10  # lines of git status --short in a failure report
@@ -27,7 +27,7 @@ def run_install(clone: Path, harness: str, env) -> int:
     """`sinter.py install --apply --harness <h>` from the updated clone, in a new process: this one holds the old
     modules. Same env the survey read the records under. Output passes through."""
     command = [sys.executable, str(clone / 'sinter.py'), 'install', '--apply', '--harness', harness]
-    return subprocess.run(command, cwd=clone, env=dict(env)).returncode
+    return subprocess.run(command, cwd=clone, env=dict(env), **pass_through_kwargs()).returncode
 
 
 def apply(clone: Path, env, run_install=run_install, now=datetime.now) -> int:

@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from sinterlib import antigravity, config, doctor_memory, location, rehearsal_seam
+from sinterlib import antigravity, config, doctor_graphify, doctor_memory, location, rehearsal_seam
 from sinterlib.config import HOOK_SCRIPT_SUFFIXES, UNMANAGED_SKILLS, posix
 from sinterlib import old_install
 from sinterlib.old_install import old_record_file, reading, translated_record
@@ -467,5 +467,6 @@ def survey(sinter: Path, probes: Probes) -> dict:
         'claude_dir': _claude_dir(claude, record),
         'folders': _folders(probes, sinter, claude, record),
         'memory': doctor_memory.memory_state(probes, claude),
+        'graphify_footprint': doctor_graphify.footprint(claude, probes.cwd),
         'antigravity': _antigravity(probes),
     }

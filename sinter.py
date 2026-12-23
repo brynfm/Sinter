@@ -13,8 +13,8 @@
     python sinter.py status [--brief]           how this machine differs from Sinter
     python sinter.py adopt ID                   keep this machine's edit: copy it into Sinter
     python sinter.py keep-local PATH            this machine's own: status stops listing it
-    python sinter.py profile [--tier full|standard [--apply]]   the list's profile; --tier: a new plan tier, then
-                                              install (its plan, or with --apply its write)
+    python sinter.py profile [--tier economy|standard|full|extended [--apply]]   the list's profile; --tier: plans the
+                                              install at that usage level; with --apply sets it, then installs
     python sinter.py uninstall [--apply]        remove what Sinter installed, put back what it replaced; plan first
     python sinter.py rollback [--apply]         undo the last install (twice: redo it); plan first
                                               (--restore-stores: also put back session stores too new for it)
@@ -85,6 +85,7 @@ from sinterlib import extensions  # noqa: E402
 from sinterlib import full_pass  # noqa: E402
 from sinterlib import guide  # noqa: E402
 from sinterlib import install_doc  # noqa: E402
+from sinterlib import level_note  # noqa: E402
 from sinterlib import machine_tokens  # noqa: E402
 from sinterlib import migrate_install  # noqa: E402
 from sinterlib import migrate_plan  # noqa: E402
@@ -107,6 +108,7 @@ from sinterlib import update as updating  # noqa: E402
 from sinterlib import update_check  # noqa: E402
 from sinterlib import update_notice  # noqa: E402
 from sinterlib import update_move  # noqa: E402
+from sinterlib.process import keep_printing  # noqa: E402
 
 
 def run_python(command: str) -> bool:
@@ -211,9 +213,10 @@ def build_parser(sinter_dir=HERE) -> argparse.ArgumentParser:
     uninstall = sub.add_parser('uninstall', help='remove what Sinter installed here and put back what it replaced; '
                                'plan first')
     uninstall.add_argument('--apply', action='store_true', help='do it, after a backup')
-    profile = sub.add_parser('profile', help="the machine list's profile; --tier changes the plan tier, then installs")
+    profile = sub.add_parser('profile', help="the list's profile; --tier changes the usage level, then installs")
     profile.add_argument('--tier', choices=config.TIERS,
-                         help='set the plan tier in the list this install reads, then run install (plan first)')
+                         help='the usage level: plans the install at it; with --apply, sets it in the list this '
+                              'install reads, then installs')
     profile.add_argument('--apply', action='store_true', help='with --tier: the install that follows writes')
     for harnessed in (install, status, adopt, keep, uninstall, profile):
         harnessed.add_argument('--harness', choices=config.HARNESSES,
@@ -314,7 +317,7 @@ def _codex_command(argv) -> str | None:
     return command if named and command is not None and command not in config.traits(config.CODEX).commands else None
 
 
-def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=None) -> int:
+def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=None, planned_level='') -> int:
     env = os.environ if env is None else env
     sinter_dir = HERE if sinter_dir is None else sinter_dir
     python_ok = run_python if python_ok is None else python_ok
@@ -455,6 +458,9 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
                                      f'({packing.shown_paths(dirty)}). Nothing was written.')
             context = _context(sinter_dir, env, record, args.machine, args.machine_file, args.root, choice,
                                bool(args.harness), args.contribute)
+            context = dataclasses.replace(context, version=applying.sinter_version(sinter_dir))
+            if planned_level:
+                context = config.with_level(context, planned_level)
             if context.harness == config.CODEX:  # I3: the whole Codex branch; no Claude or Antigravity step below runs
                 return codex_install.run(context, record, args, env, now, cwd=Path.cwd())
             renamed = config.renamed_refusal(context, record)
@@ -485,6 +491,7 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
                 record.declined_pieces = declined
             vscode = extensions.plan(context) if full and not args.skip_editor_extensions else None
             asked = [] if context.contribute else [contribute.QUESTION]  # j376: asked until answered
+            asked = level_note.upgrade_lines(context, record) + asked
             if args.apply:
                 extensions.check_removals(vscode, args.remove_extension)
                 lines, made = applying.run(context, record, items, args.discard, now, args.sandbox)
@@ -545,11 +552,12 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
             if not args.apply:
                 lines += warned + asked  # after the plan's own lines: its first line stays the machine's
             if args.apply:  # D1: the record from disk, plan and lists anew; LAST line Check: pass / Check: FAIL
-                checked = migrate_install.check_lines(env, context, python_ok(context.values['python']), made, more, now)
+                checked = migrate_install.check_lines(env, applying.for_check(context),
+                                                      python_ok(context.values['python']), made, more, now)
                 failed = checked[-1] == statusing.CHECK_FAIL
                 if not failed and not args.skip_editor_extensions:  # a partial canary update never proves a full kit
                     checked[:0] = proven.prove(sinter_dir, canary, context.harness, dirty,
-                                               statusing.EXTENSIONS_FAILED in more) + full_pass.lines(
+                                               statusing.EXTENSIONS_FAILED in more, context.version) + full_pass.lines(
                         sinter_dir, env, canary, context.harness, dirty,
                         statusing.EXTENSIONS_FAILED in more)  # a warning only: never refuses
                 lines += checked
@@ -561,12 +569,15 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
                 context = config.load(sinter_dir, env, record.machine, record, harness=choice)
                 if old_line and context.harness == config.ANTIGRAVITY:  # an old install's plugin: its old name
                     context = dataclasses.replace(context, claude=old_install.plugin_root(context.claude, context.data))
+                if context.harness == config.ANTIGRAVITY:  # plugin.json holds the commit
+                    context = applying.for_status(context, record)
                 lines = statusing.header(context, record) + statusing.format_status(statusing.lists(
                     context, record, planning.build(context, record), python_ok(context.values['python'])),
                     statusing.hints(context))
                 if context.harness == config.CLAUDE and core_pieces.EXTENSION not in record.declined_pieces:
                     own = extensions.missing_own_line(Path(context.values['home']))  # j387 5b
                     lines += [own] if own else []
+                    lines += extensions.other_files_lines(context.sinter, Path(context.values['home']))
         elif args.command == 'uninstall':  # the record alone: the list may be gone
             claude_dir, data = config.harness_dirs(env, choice.name)
             if choice.name == config.CODEX:  # its own path: no Pi side, no settings.json (Claude only)
@@ -619,22 +630,18 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
                                          repo=publish_repo.repo_path(args.repo, env) if args.repo else None,
                                          config_changed=args.config_changed, good_now=args.good_now)
             failed = code != 0
-        elif args.command == 'profile':  # j755: read only; --tier writes one list file, then install runs again
+        elif args.command == 'profile':  # writes only with --tier and --apply: one list file, then install runs again
             if args.apply and args.tier is None:
                 raise config.Refusal(profile_tier.APPLY_ALONE)
             if not record.machine:
                 raise config.Refusal(profile_tier.NOT_INSTALLED)
-            context = _context(sinter_dir, env, record, None, harness=choice)
-            if args.tier is None:
-                lines = profile_tier.show(context, record)
-            else:
-                lines, again, unfinished = profile_tier.change(context, record, args.tier, env, args.apply)
-                if again is not None:  # install's gates, plan, Check line and exit code, by construction
-                    print('\n'.join(lines))
-                    code = main(again, env=env, sinter_dir=sinter_dir, now=now, python_ok=python_ok, opener=opener)
-                    if code != 0:  # F4: the list changed, CLAUDE.md did not
-                        print(unfinished)
-                    return code
+            if args.tier is not None:  # install's gates, plan, Check line and exit code, by construction
+                return profile_tier.run(
+                    args.tier, env, choice.name, args.apply,
+                    lambda current: _context(sinter_dir, env, current, None, harness=choice),
+                    lambda again, planned='': main(again, env=env, sinter_dir=sinter_dir, now=now, python_ok=python_ok,
+                                                   opener=opener, planned_level=planned))
+            lines = profile_tier.show(_context(sinter_dir, env, record, None, harness=choice), record)
         elif args.command == 'adopt':
             context = _context(sinter_dir, env, record, None, harness=choice)
             lines = applying.adopt(context, record, args.id)
@@ -655,4 +662,5 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
 
 
 if __name__ == '__main__':
+    keep_printing(sys.stdout, sys.stderr)
     sys.exit(main())

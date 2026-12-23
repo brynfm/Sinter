@@ -3,6 +3,7 @@ run_units, the one entry every run's units go through: lanes 1 = the serial loop
 else _Lanes."""
 from __future__ import annotations
 
+import dataclasses
 import os
 import queue
 import signal
@@ -163,7 +164,8 @@ def lane_units(ctx: LaneContext, to_run: Sequence[str]) -> list[Unit]:
         resolved = ctx.hooks.resolve_argv(argv, os.environ, Path('junit.xml') if junit else None, ctx.root,
                                           Path('basetemp'))
         command = resolved[0] if resolved is not None else argv
-        reserve = testing_slots.unit_reserve(ctx.records, name, command, floor=False)
+        most = testing_short.SHORT_WORKERS if getattr(ctx.turn, 'lane', '') == 'short' else None
+        reserve = testing_slots.unit_reserve(ctx.records, name, command, floor=False, most_workers=most)
         units.append(Unit(name, testing_slots.unit_need(command, os.environ),
                           ctx.hooks._unit_expected(ctx.records, ctx.plan, name),
                           is_alone(ctx.config, name), reserve))
@@ -199,12 +201,20 @@ def turn_or_holder(turn: Any, config: Any, root: Path, records: Sequence[Mapping
     need = testing_slots.run_need(startable, records, os.environ, plan.full,
                                   str(hooks.record_dir(root, os.environ)), pack=packs)
     short = testing_short.short_seconds(config, records, plan, [unit for unit, _ in startable], hooks)
-    if short is not None:
-        return testing_short.take(turn, hooks.main_root(root), short, report.note, need)
     slots = testing_slots.slot_count(os.environ, testing_slots.machine_threads())
-    expected = packed_seconds(units, lane_count(packs, slots, slots))
-    return testing_turn.take_for(turn, hooks.main_root(root), expected, report.note, turn.key, need, plan.asked_full,
-                                 turn.queue_limit)
+    if need.settle is not None:
+        seconds = packed_seconds(units, lane_count(packs, need.settle.slots, slots))
+        need = dataclasses.replace(need, settle=need.settle._replace(seconds=seconds))
+    if short is not None:
+        in_lane = testing_short.lane_need(startable, records, need.record_folder, packs)
+        holder = testing_short.take(turn, hooks.main_root(root), short, report.note, need, in_lane=in_lane)
+    else:
+        expected = packed_seconds(units, lane_count(packs, slots, slots))
+        holder = testing_turn.take_for(turn, hooks.main_root(root), expected, report.note, turn.key, need,
+                                       plan.asked_full, turn.queue_limit)
+    if holder is None and turn.settled:
+        report.note(f'fewer test slots than asked, units go fewer at a time: {turn.settled}')
+    return holder
 
 
 def run_units(ctx: LaneContext, to_run: list[str]) -> Ran:
@@ -367,10 +377,11 @@ class _Lanes:
     def _fits(self, candidate: Unit) -> bool:
         """Candidate, running and other runs' reserves fit the room plus what the running units hold now (each up to
         its reserve: free memory already leaves it out). Memory unreadable: said once, then one at a time."""
+        free = testing_budget.read_memory()  # before what the runs hold: one ending in between counts as held
         reserves = [entry.unit.reserve_bytes for entry in self.live.values()] + self.ctx.turn.others_reserves()
         in_use = sum(min(testing_peak.rss_now(self.processes[name].proc), entry.unit.reserve_bytes)
                      for name, entry in self.live.items() if name in self.processes)
-        short = testing_slots.memory_short(candidate.reserve_bytes, reserves, in_use=in_use)
+        short = testing_slots.memory_short(candidate.reserve_bytes, reserves, lambda: free, in_use=in_use)
         if short == testing_slots.MEMORY_UNKNOWN and not self.said_unknown:
             self.said_unknown = True
             self.ctx.report.note(f'NOTE: {short}: no free memory reading on this machine, units run one at a time')

@@ -45,6 +45,15 @@ def short_seconds(config: Any, records: Sequence[Mapping[str, Any]], plan: Any, 
     return total if total <= SHORT_SECONDS else None
 
 
+def lane_need(units: Sequence[tuple[str, Sequence[str]]], records: Sequence[Mapping[str, Any]], record_folder: str,
+              packs: bool) -> Need:
+    """The run's need in the lane: one slot, and the memory of the units it has going at once, each at the lane's
+    worker cap."""
+    reserves = sorted((testing_slots.unit_reserve(records, name, command, floor=False, most_workers=SHORT_WORKERS)
+                       for name, command in units), reverse=True)
+    return Need(1, sum(reserves[:SHORT_LANES if packs else 1]), record_folder, tuple(name for name, _ in units))
+
+
 def _tickets_waiting(where: Path, own_key: str = '') -> bool:
     """A queued run or a reserved place (another worktree's) waits for the normal slots: a short run never takes one
     before it."""
@@ -58,19 +67,21 @@ def _tickets_waiting(where: Path, own_key: str = '') -> bool:
 
 def take(turn: testing_turn.Turn, project: Path | str, expected: float, note: Callable[[str], None], need: Need,
          env: Mapping[str, str] = os.environ, clock: Callable[[], float] = time.monotonic,
-         sleep: Callable[[float], None] = time.sleep) -> str | None:
-    """The short lane's slot, else a free normal slot when no ticket waits; polled up to wait_limit. None: go ahead;
-    else who holds them (the caller pauses, exit 75)."""
+         sleep: Callable[[float], None] = time.sleep, in_lane: Need | None = None) -> str | None:
+    """The short lane's slot (its need there: `in_lane`, else `need`), else a free normal slot when no ticket waits;
+    polled up to wait_limit. None: go ahead; else who holds them (the caller pauses, exit 75)."""
     limit = testing_turn.wait_limit(expected, may_overlap=True) if turn.queue_limit is None else turn.queue_limit
     started, started_ns, told, got = clock(), time.time_ns(), False, False
+    turn.waited_for = {}
     try:
         where = testing_turn.folder(env)
         while True:
-            holder = turn.try_short(where, project, expected, need)
-            memory = turn.memory_gated  # the lane's refusal names the pause reason, whatever the normal try says
+            holder = turn.try_short(where, project, expected, in_lane or need)
+            memory, refused = turn.memory_gated, turn.refused
             if holder is not None and not _tickets_waiting(where, turn.key):
                 holder = None if turn.try_take(where, project, expected, need) is None else holder
-                turn.memory_gated = turn.memory_gated or memory
+                if not turn.memory_gated:  # memory names the pause, whichever try it refused; else the lane's reason
+                    turn.memory_gated, turn.refused = memory, refused
             if holder is None:
                 turn.waited_s, got = clock() - started, True
                 turn.drop_reservation()
@@ -82,13 +93,13 @@ def take(turn: testing_turn.Turn, project: Path | str, expected: float, note: Ca
             if not told:
                 note(f'short lane: waiting for another test run ({holder}), up to {limit:.0f} s')
                 told = True
-            sleep(min(POLL_SECONDS, left))
+            turn.nap(min(POLL_SECONDS, left), sleep)
     except (OSError, RuntimeError) as err:  # RuntimeError: no home folder
         got = True
         note(f'cannot take the test turn ({err}): running without waiting for other runs')
         return None
     finally:
-        record_wait(turn.records, started_ns, clock() - started, got)
+        record_wait(turn.records, started_ns, clock() - started, got, turn.waited_for, in_lane or need, 'short')
 
 
 def capped(gate: testing_budget.Gate, command: Sequence[str] = ()) -> testing_budget.Gate:

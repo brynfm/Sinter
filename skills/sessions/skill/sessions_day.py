@@ -35,6 +35,7 @@ from sessions_harness import session_word
 from sessions_resolve import resolve_session
 from sessions_outside_rows import OUTSIDE_KINDS, outside_grant_line
 import sessions_wake_file as wake_file  # write_wake read at call time: the seam tests replace
+from sessions_state import state_dir
 from sessions_park import park_found, park_key, park_of, parks, parks_data
 from sessions_workload import _ids_of  # j161: moved there, beside the work counts it serves
 from sessions_reopen import reopen_pending  # j427 review m5: the reopen readers
@@ -107,8 +108,18 @@ def run_day(root: Path, env: Mapping[str, str], now: datetime, action: str, at_o
     if action == 'pause':
         until, reason = _stamp(_until_moment(now, until or '')), _line('--reason', reason)
     _fenced(root, env)
+    if action == 'open' and at_once is None:
+        at_once = _level_places(root)
     with _coordinating(root, env, state_of) as (caller, coordinator):
         return _change_day(caller, coordinator, now, action, at_once, total, unlimited, auto, until, reason, pace, env)
+
+
+def _level_places(root: Path) -> int:
+    """A new day's places when the user names no number."""
+    from sessions_level import is_extended  # here: only an open asks
+    if not is_extended(state_dir(root)):
+        return DEFAULT_AT_ONCE
+    return max(DEFAULT_AT_ONCE, sessions_machine._threads() // 4)
 
 
 def _until_moment(now: datetime, until: str) -> datetime:

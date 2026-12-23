@@ -39,8 +39,9 @@ REPEAT_COUNT, REPEAT_DAYS, REPEAT_TOP, REPEAT_WORDS, EXAMPLE_CHARS = 3, 2, 15, 6
 IDLE_PROMPTS = ('go', 'continue', 'yes', 'ok', 'carry on')  # never worth automating
 DIGITS = re.compile(r'\d+')
 SLASH_COMMAND = re.compile(r'<command-name>/?([^<\s]+)</command-name>')
-# Cache read against the model's own input price: pricing page, 2026-11-02; fable-5-2 from 2.1.321 changelog ($8 in, $0.20 read). Others 0.1.
-READ_WEIGHTS = (('opus-5-5', .05), ('sonnet-5-5', .05), ('fable-5-1', .025), ('fable-5-2', .025))
+# Cache read against the model's own input price (Anthropic's pricing page). Others 0.1.
+READ_WEIGHTS = (('opus-5-6', .05), ('sonnet-5-6', .05), ('opus-5-5', .05), ('sonnet-5-5', .05), ('fable-5-1', .025),
+                ('fable-5-2', .025))
 
 
 def config_dir(env) -> Path:

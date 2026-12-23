@@ -148,7 +148,7 @@ there says where they go. An install on the remote host alone installs no fonts.
 ## What the install writes
 
 <!-- generated: sinter.py install-doc; edit sinterlib/install_doc.py -->
-Generated from `settings/shared.json`, `machines/*.json`, `hooks/` and `agents/`.
+Generated from `settings/shared.json`, `settings/levels/`, `machines/*.json`, `hooks/` and `agents/`.
 
 ### Files
 
@@ -179,16 +179,27 @@ A files-only list (`cloud`) writes `CLAUDE.md`, skills, agents and `sinter/insta
 | Key | Value | Lists | Why |
 |---|---|---|---|
 | `env.PYTHON_BASIC_REPL` | `"1"` | all but `cloud` | a `python` started with no script exits at once, instead of printing an error without end when no console is attached |
-| `env.SINTER_FABLE_SHARE` | `"50"` | all but `cloud` | the share of the week's Fable allowance after which Sinter moves work off Fable; put your own value in your list's `settings` `env` |
+| `env.SINTER_FABLE_SHARE` | by level (Levels, below) | all but `cloud` | the share of the week's Fable allowance after which Sinter moves work off Fable; put your own value in your list's `settings` `env` |
 | `env.CLAUDE_CODE_SUBAGENT_EFFORT` | `"high"` | all but `cloud` | the effort a subagent runs at when its caller names none |
 | `attribution` | `{"commit": "", "pr": "", "sessionUrl": false}` | all but `cloud` | no AI credit line or session link in commits and pull requests |
 | `permissions.allow` | `["Edit(~/.claude/sinter/handoffs/**)"]` | all but `cloud` | sessions write their handoff notes without a prompt |
 | `skillOverrides` | off: diagnosing-bugs, tdd, grill-with-docs; name-only: dataviz, update-config, keybindings-help, fewer-permission-prompts, claude-approvals, schedule, loop, run, workflow-authoring, production-change, project-tracker, project-analysis, project-design, project-report, redesign-page, routine | all but `cloud` | off: a skill another installed skill duplicates; name-only: a skill used now and then, listed by name only so its description stays out of every session |
-| `modelSettings` | `autoCompactWindow` 400000 for opus, fable, sonnet, haiku | all but `cloud` | the conversation size at which a session compacts, per model |
+| `modelSettings` | by level (Levels, below) | all but `cloud` | the conversation size at which a session compacts, per model |
 | `outputStyle` | `"Concise"` | all but `cloud` | shorter answers, so fewer output tokens |
 | `permissions.additionalDirectories` | `["{claude}"]` | `linux-sandbox`, `linux` | sessions may edit the Claude config folder, where handoff notes and Sinter's state live |
 | `permissions.deny` | `["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)", "Read({pi_state_rule}/private/**)", "Read(~/.pi/agent/sessions/**)", "Read({handoff_rule}/**)", "Edit({high_water_rule}/**)"]` | `linux-sandbox`, `linux`, `macos` | protect login files, prompt history, Pi sessions, private runs, handoffs and high-water records. Windows also denies high-water reads and edits to privacy metadata and the guard's path list |
 | `permissions.deny` | `["Read(~/.claude/.credentials.json)", "Read(~/.claude/history*)", "Read({pi_state_rule}/private/**)", "Read(~/.pi/agent/sessions/**)", "Read({handoff_rule}/**)", "Edit({high_water_rule}/**)", "Read({high_water_rule}/**)", "Edit({claude_rule}/sinter/guard-paths.json)", "Edit(//**/.claude/privacy.json)", "Edit(//**/.sinter-project)", "Edit(**/.claude/privacy.json)", "Edit(**/.sinter-project)", "Edit({claude_rule}/sinter/pi-proposals/**)"]` | `windows` | protect login files, prompt history, Pi sessions, private runs, handoffs and high-water records. Windows also denies high-water reads and edits to privacy metadata and the guard's path list |
+
+### Levels
+
+The level is the `tier` in your list's `profile`. It decides how large a conversation grows before Claude Code compacts it, and how much of the week's Fable allowance is used before Sinter moves work off Fable: with a share of 0, Sinter sends nothing to Fable. A list that names no level gets the values of `full`. A files-only list gets neither setting.
+
+| Level | Compacts at (tokens) | Fable share (percent) | Values from |
+|---|---|---|---|
+| 1 `economy` | 300000 | 0 | `settings/levels/economy.json` |
+| 2 `standard` | 350000 | 0 | `settings/levels/standard.json` |
+| 3 `full` | 400000 | 50 | `settings/shared.json` |
+| 4 `extended` | 500000 | 50 | `settings/levels/extended.json`, `settings/shared.json` |
 
 ### Hooks
 
@@ -274,7 +285,7 @@ An example, placeholders in angle brackets:
 {
   "base": "windows",
   "root": "<your projects folder>",
-  "profile": {"reviews_code": <true or false>, "tier": "<full or standard>", "languages": ["<language>", "<language>"]},
+  "profile": {"reviews_code": <true or false>, "tier": "<economy, standard, full or extended>", "languages": ["<language>", "<language>"]},
   "vscode_extensions": ["anthropic.claude-code", "sinter.sinter", "<extension id>"],
   "settings": {"permissions": {"additionalDirectories": ["{claude}", "<a scratch folder>"]}}
 }
@@ -290,8 +301,19 @@ The profile describes how you work; a key left out gets the generic line.
   With `false`, Claude proves work by the checks it ran and never asks you to review code. Either way, Claude asks you
   to review each spec and plan after its independent review, unless the project is switched to autonomous mode. Left
   out, it counts as `false` until you say otherwise.
-- `tier`: which row set of the `agents` rule picks the model for each agent; that rule says which plans each fits.
-  Left out: `standard`.
+- `tier`: the usage level. It decides which models and effort Claude's agents get, how often work is reviewed, how
+  large a conversation grows, and how much Fable is used. Pick it by your largest Claude plan:
+  - `economy`, for Pro: sessions run Sonnet, each job gets one review at its end, and conversations compact earliest.
+  - `standard`, for Max (5x) or a Team standard seat: sessions run Opus at medium effort, with one review per job.
+  - `full`, for Ultra (Max 20x), a Team premium seat, Enterprise or the API: sessions run Opus at high effort, and each
+    usable step and the finished job are reviewed.
+  - `extended`, a choice for several large accounts, or on the API when you accept a higher cost: like `full`, with Opus
+    for more of the agents' work and the largest conversations.
+
+  The sizes and Fable shares are in `settings/shared.json` and `settings/levels/`; the "Levels" table above shows them.
+  `python sinter.py profile --tier <level> --apply` changes the level for every project opened with this Claude config
+  folder. Sinter never sets the model or effort of your own sessions: the command prints how to set them yourself.
+  Without a `tier`, agents get the `standard` models, and the sizes and Fable share are those of `full`.
 - `languages`: the languages Claude may pick for new code. Left out: those the project already uses.
 
 `additionalDirectories` with `{claude}` lets sessions edit the Claude config folder, where handoff notes and Sinter's

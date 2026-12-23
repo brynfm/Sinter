@@ -1,6 +1,7 @@
 {
   "version": 1,
   "full": {"budget_minutes": 19, "side_by_side": true},
+  "day_budget": {"quiet": 60, "building": 180, "heavy": 360, "building_from_jobs": 3, "heavy_from_jobs": 16},
   "fileLines": {"exempt": ["docs/**", "skills/*/docs/**", "mods/docs/**", "rehearsal/guard.py",
                          "skills/sessions/skill/pi/sinter-session/guard/**"]},
   "targets": [
@@ -627,8 +628,18 @@
       "budget_seconds": 10,
       "paths": ["skills/toolbox/**"],
       "inputs": ["settings/shared.json", "machines/**"],
-      "command": ["{python}", "-m", "pytest", "skills/toolbox/tests", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
+      "command": ["{python}", "-m", "pytest", "skills/toolbox/tests", "--ignore=skills/toolbox/tests/test_graph.py",
+                  "--ignore=skills/toolbox/tests/test_graph_setup.py", "-q", "-p", "no:cacheprovider", "--basetemp", "{basetemp}",
                   "--junitxml={junit}"],
+      "junit": true,
+      "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
+    },
+    {
+      "name": "graph",
+      "budget_seconds": 45,
+      "paths": ["skills/toolbox/skill/graph/**", "skills/toolbox/tests/test_graph.py", "skills/toolbox/tests/test_graph_setup.py"],
+      "command": ["{python}", "-m", "pytest", "skills/toolbox/tests/test_graph.py", "skills/toolbox/tests/test_graph_setup.py", "-q", "-p",
+                  "no:cacheprovider", "--basetemp", "{basetemp}", "--junitxml={junit}"],
       "junit": true,
       "one": ["{python}", "-m", "pytest", "{test}", "-q", "-p", "no:cacheprovider"]
     },

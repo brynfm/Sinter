@@ -16,7 +16,7 @@ if (typeof module === 'object' && module.exports)
     stuckKind, stuckLabel, paceText, statusAge, emptyTabsLine, weekDaysOf, waitSaidByStuck, termTarget, coordinatorEntry, totalChoices, coordinatorBar, needOpens, fillOf, columnOf, GRAPH_COLD, GRAPH_FLOOR, closedColumns, openMeText, canCloseMark, unseenMark, closeControl,
     jobsByStage, jobsBySession, jobRow, doneToday, earlierJobs, stageDots, jobProgress, jobTags, needLead, keptChoice, openAllText, dayModeText, remoteMark, roadmapLink,
     jobsViewOf, nextOf, dayTasks, foldedCounts, parkText, filterBoard, modeMark, modeRequest, projectFacts, projectStateClass,
-    projectTasks, projectsOf, keepFocus, keepVisibleFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens, renderPiSpend, piCapRefused, renderSinterUpdate, PI_CAP_USD_MOST,
+    projectTasks, projectsOf, keepFocus, keepVisibleFocus, projectDocsLine, tokenCount, tokensView, scannedText, renderTokens, renderPiSpend, piCapRefused, renderSinterUpdate, levelMark, renderLevelMark, levelRow, extensionSetsLevel, renderAccounts, PI_CAP_USD_MOST,
     troubleLines, goneSummary, goneMark, goneRow, sessionRow, reopenTitle, nestRows, nestedClass, groupNested, spaceRows, otherParent, projectRowFacts, projectLeadLine, systemTitle, systemOpens, footLines, iconColours, foldMark, stageTitle,
     renderRoles, roleLineText, roleMemberText, roleBoard, roleMemberLine }
 
@@ -162,7 +162,10 @@ const start = (): void => {
   if (vscode) {
     window.addEventListener('message', event => {
       const message = event.data as ExtensionMessage | null | undefined // the extension's posts
-      if (message && message.type === 'board') accept(message.data)
+      if (message && message.type === 'board') {
+        extensionSetsLevel(message)
+        accept(message.data)
+      }
       if (message && message.type === 'pending' && Number.isInteger(message.count)) {
         pending = message.count
         if (pending === 0) asked = {} // applied or refused: the board and the results say which

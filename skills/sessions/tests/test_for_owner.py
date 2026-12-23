@@ -559,7 +559,7 @@ def test_event_file_and_agent_seen_take_none_of_the_new_flags(tmp_path, flags):
 
 def test_the_command_line_takes_the_new_job_flags(tmp_path, monkeypatch):
     seen = {}
-    monkeypatch.setattr(sessions, 'run_job', lambda *args, **kwargs: seen.update(kwargs, words=args[3]) or 0)
+    monkeypatch.setattr('sessions_work.run_job', lambda *args, **kwargs: seen.update(kwargs, words=args[3]) or 0)
     assert cli(tmp_path, 'job', 'j5', 'drop', '--for-owner', '--because', 'landed', '--why', 'in j9') == 0
     assert (seen['words'], seen['for_owner'], seen['because'], seen['why']) == (['j5', 'drop'], True, 'landed', 'in j9')
     assert cli(tmp_path, 'job', 'j5', '--to-triage', '--why', 'looks done') == 0

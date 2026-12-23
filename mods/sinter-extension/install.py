@@ -10,6 +10,8 @@ before the rename), when VS Code lists them; `sinter.py install --apply` has don
     python install.py --part board          the package alone: run on a remote host, in a VS Code terminal
     python install.py --part look           the same as the default
     python install.py --vsix PATH           pack only, to PATH
+    python install.py --release [minor]     no install: raise the version (patch by default), date the changelog's
+                                            Unreleased lines and record what is packed (packed.json)
     python install.py --code PATH           use this VS Code command line; default `code` on PATH, else where VS
                                             Code installs it on this system
     python install.py --retired-done        skip removing the old packages (sinter.py install --apply did)
@@ -17,10 +19,14 @@ before the rename), when VS Code lists them; `sinter.py install --apply` has don
 Python 3 alone, any system. Reload the VS Code window after installing.
 """
 import argparse
+import datetime
+import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -29,6 +35,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from xml.sax.saxutils import escape, quoteattr
 
 HERE = Path(__file__).resolve().parent
+PACKED = 'packed.json'  # the released version and package_digest; sinterlib/extensions.py compares a machine's copy
 PACKAGE = 'sinter.vsix'  # the package's file name while it is handed to `code`
 SINTER_EXTENSION = 'sinter.sinter'
 OLD_EXTENSION = 'cide.cide'  # the id before the rename (rename map reader); sinterlib/old_names.py holds the same
@@ -42,6 +49,7 @@ def retired_ids(current, old, base):
 RETIRED = retired_ids(SINTER_EXTENSION, OLD_EXTENSION, ('cide.claude-board', 'cide.cide-look'))  # sinter.sinter replaces these: removed before it installs
 CLASHING = 'cide.claude-board'  # same view container and view ids as sinter.sinter: never both installed
 # sinterlib/extensions.py holds the same ids (a test keeps them equal)
+GIT_TIMEOUT_SECONDS = 20
 CODE_TIMEOUT_SECONDS = 600  # each hand-run list or removal: sinterlib/extensions.py INSTALL_TIMEOUT_SECONDS (a test keeps
 # them equal); a hung `code` must not hold the install
 LEFT_OUT_FOLDERS = {'test', '__pycache__', 'node_modules', 'fonts'}  # fonts install to the system, not the vsix
@@ -133,18 +141,171 @@ def palette_inputs():
     return inputs
 
 
+def packed_inputs(folder):
+    """{name in the package: source path} of everything packed: the one list build_vsix and package_digest share."""
+    files = {name: Path(folder) / name for name in packed_files(folder)}
+    bundled = {**starter_inputs(), **palette_inputs()}
+    if files.keys() & bundled.keys():
+        raise ValueError('Unexpected copy of a bundled starter or theme file.')
+    return {**files, **bundled}
+
+
+def generated_entries(package):
+    """{entry in the package: text} of the two entries made here, not copied from a file."""
+    return {'[Content_Types].xml': CONTENT_TYPES, 'extension.vsixmanifest': manifest(package)}
+
+
+def released_inputs(folder):
+    """{name: source path} of every file one version stands for: the packed ones less PACKED, and the fonts, which
+    install beside the package."""
+    fonts = {f'fonts/{path.name}': path for path in (Path(folder) / 'fonts').glob('*')
+             if path.is_file() and not path.name.startswith('.')}
+    return {name: path for name, path in {**packed_inputs(folder), **fonts}.items() if name != PACKED}
+
+
+def package_digest(folder, replaced=None) -> str:
+    """sha256 over released_inputs and generated_entries; a text file's CRLF counts as LF, so any checkout gives the
+    same. `replaced`: {name: bytes} counted in place of the file on disk."""
+    replaced = replaced or {}
+    entries = {name: replaced[name] if name in replaced else path.read_bytes()
+               for name, path in released_inputs(folder).items()}
+    entries.update({name: text.encode('utf-8') for name, text in generated_entries(
+        json.loads(entries['package.json'].decode('utf-8'))).items()})
+    digest = hashlib.sha256()
+    for name, content in sorted(entries.items()):
+        if b'\0' not in content:
+            content = content.replace(b'\r\n', b'\n')
+        for part in (name.encode('utf-8'), content):
+            digest.update(len(part).to_bytes(8, 'big') + part)
+    return digest.hexdigest()
+
+
+class ReleaseRefused(Exception):
+    """One plain line; nothing was written."""
+
+
+def untracked(folder) -> list:
+    """The released files git does not track, relative to `folder`: no other checkout has them, so sealing one makes
+    the digest wrong everywhere else. ReleaseRefused when git cannot tell."""
+    folder = Path(folder).resolve()
+    names = sorted(Path(os.path.relpath(path.resolve(), folder)).as_posix() for path in released_inputs(folder).values())
+    git = outside_start(shutil.which('git'), os.environ)
+    if git is None:
+        raise ReleaseRefused('Not released: git was not found, and it says which files belong to Sinter.')
+    try:
+        listed = subprocess.run([git, '--literal-pathspecs', '-C', str(folder), 'ls-files', '-z', '--', *names],
+                                capture_output=True, stdin=subprocess.DEVNULL, timeout=GIT_TIMEOUT_SECONDS,
+                                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except (OSError, subprocess.TimeoutExpired):
+        listed = None
+    if listed is None or listed.returncode != 0:
+        raise ReleaseRefused('Not released: git could not list the files it tracks here.')
+    tracked = set(os.fsdecode(listed.stdout).split('\0'))
+    return [name for name in names if name not in tracked]
+
+
+def raised(version, part):
+    """The next version; `part` is patch or minor."""
+    if not re.fullmatch(r'\d+\.\d+\.\d+', version):
+        raise ReleaseRefused(f'Not released: package.json has version {version!r}, not three numbers.')
+    major, minor, patch = map(int, version.split('.'))
+    return f'{major}.{minor + 1}.0' if part == 'minor' else f'{major}.{minor}.{patch + 1}'
+
+
+def dated_changelog(text, version, today):
+    """The changelog with a `## <version> (<today>)` heading put above the Unreleased lines."""
+    heading = re.search(r'^## Unreleased[ \t]*(\r?\n)', text, re.MULTILINE)
+    body = re.split(r'^## ', text[heading.end():], maxsplit=1, flags=re.MULTILINE)[0] if heading else ''
+    if not any(line.strip() and not line.startswith('#') for line in body.splitlines()):
+        raise ReleaseRefused('Not released: CHANGELOG.md has no line under Unreleased. Add one that says what changed.')
+    end = heading.group(1)
+    return f'{text[:heading.end()]}{end}## {version} ({today.isoformat()}){end}{text[heading.end():]}'
+
+
+def replace_files(folder, contents):
+    """Write every new file beside its target first, then swap them in. A failure puts back what was swapped and
+    raises ReleaseRefused."""
+    written, swapped = [], []
+    try:
+        for name, content in contents.items():
+            target = folder / name
+            with tempfile.NamedTemporaryFile(dir=folder, prefix=f'.{name}.', delete=False) as handle:  # a dot-file: never packed
+                written.append((Path(handle.name), target))
+                handle.write(content)
+            if target.exists():
+                shutil.copymode(target, handle.name)
+            else:
+                os.chmod(handle.name, 0o644)  # a temp file is the owner's alone
+        for temporary, target in written:
+            old = target.read_bytes() if target.exists() else None
+            os.replace(temporary, target)
+            swapped.append((target, old))
+    except OSError as error:
+        stuck = put_back(swapped)
+        after = f'Put back by hand: {", ".join(stuck)}.' if stuck else 'Every file is as it was.'
+        raise ReleaseRefused(f'Not released: {error}. {after}') from error
+    finally:
+        for temporary, _ in written:
+            if temporary.exists():
+                os.chmod(temporary, stat.S_IRUSR | stat.S_IWUSR)  # Windows never deletes a read-only file
+                temporary.unlink()
+
+
+def put_back(swapped) -> list:
+    """Restore each (target, old bytes or None for a new file); the names that could not be."""
+    stuck = []
+    for target, old in swapped:
+        try:
+            if old is None:
+                target.unlink()
+                continue
+            kept = stat.S_IMODE(target.stat().st_mode)
+            os.chmod(target, kept | stat.S_IWUSR)
+            target.write_bytes(old)
+            os.chmod(target, kept)
+        except OSError:
+            stuck.append(target.name)
+    return stuck
+
+
+def release(folder, part='patch', today=None) -> str:
+    """Raise package.json's version, date the Unreleased lines, record both in PACKED. Returns the new version."""
+    folder = Path(folder)
+    package = (folder / 'package.json').read_bytes().decode('utf-8')
+    changelog = (folder / 'CHANGELOG.md').read_bytes().decode('utf-8')
+    version = json.loads(package)['version']
+    old_record = (folder / PACKED).read_bytes() if (folder / PACKED).is_file() else b''
+    try:
+        recorded = json.loads(old_record)
+    except ValueError:
+        recorded = None
+    if recorded == {'version': version, 'sha256': package_digest(folder)}:
+        raise ReleaseRefused(f'Not released: nothing changed since version {version}.')
+    strays = untracked(folder)
+    if strays:
+        more = f' and {len(strays) - 5} more' if len(strays) > 5 else ''
+        raise ReleaseRefused(f'Not released: git does not track {", ".join(strays[:5])}{more}. `git add` what belongs '
+                             'in the extension; move the rest out of its folder.')
+    new = raised(version, part)
+    changed = {'CHANGELOG.md': dated_changelog(changelog, new, today or datetime.date.today()).encode('utf-8')}
+    text = re.sub(r'("version"\s*:\s*")' + re.escape(version) + '"', lambda found: f'{found[1]}{new}"', package, count=1)
+    if json.loads(text) != {**json.loads(package), 'version': new}:
+        raise ReleaseRefused("Not released: the first \"version\" in package.json is not the package's own.")
+    changed['package.json'] = text.encode('utf-8')
+    record = json.dumps({'version': new, 'sha256': package_digest(folder, changed)}) + '\n'
+    end = '\r\n' if b'\r\n' in old_record else '\n'
+    changed[PACKED] = record.replace('\n', end).encode('utf-8')
+    replace_files(folder, changed)
+    return new
+
+
 def build_vsix(folder, out):
     folder = Path(folder)
     package = json.loads((folder / 'package.json').read_text(encoding='utf-8'))
     with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr('[Content_Types].xml', CONTENT_TYPES)
-        archive.writestr('extension.vsixmanifest', manifest(package))
-        files = {name: folder / name for name in packed_files(folder)}
-        packaged = {**starter_inputs(), **palette_inputs()}
-        if files.keys() & packaged.keys():
-            raise ValueError('Unexpected copy of a bundled starter or theme file.')
-        files.update(packaged)
-        for name, path in sorted(files.items()):
+        for name, text in generated_entries(package).items():
+            archive.writestr(name, text)
+        for name, path in sorted(packed_inputs(folder).items()):
             archive.write(path, f'extension/{name}')
 
 
@@ -263,10 +424,19 @@ def main(argv, run=subprocess.run, which=shutil.which, platform=sys.platform, en
     parser.add_argument('--part', choices=['both', 'look', 'board'], default='both',
                         help='board: a remote host (no fonts); look or both (default): this machine, with JetBrains Mono')
     parser.add_argument('--vsix', help='write the package here and stop')
+    parser.add_argument('--release', nargs='?', const='patch', choices=['patch', 'minor'],
+                        help='raise the version, date the changelog, record what is packed, and stop (default: patch)')
     parser.add_argument('--code', help="VS Code's command line")
     parser.add_argument('--retired-done', action='store_true',
                         help='skip removing the old cide.claude-board, cide.cide-look: sinter.py install --apply did')
     args = parser.parse_args(argv)
+    if args.release:
+        try:
+            print(f'Released {release(HERE, args.release)}. Commit package.json, CHANGELOG.md and {PACKED}.')
+        except ReleaseRefused as refused:
+            print(refused, file=sys.stderr)
+            return 1
+        return 0
     if args.vsix:
         build_vsix(HERE, args.vsix)
         print(f'Wrote {args.vsix}. Install it with: code --install-extension {args.vsix}')

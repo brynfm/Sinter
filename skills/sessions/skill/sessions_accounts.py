@@ -70,6 +70,8 @@ class Registry:
     accounts: tuple[Account, ...] = ()
     newest_anchor: int | None = None  # the account of the newest reading that took "newest" (D7)
     newest_at: str | None = None
+    # config folder -> (level, suggested level) whose hint the user silenced (sessions_level.py)
+    level_kept: Mapping[str, tuple[str, str]] = dataclasses.field(default_factory=dict)
 
     @property
     def tracked(self) -> tuple[Account, ...]:
@@ -273,7 +275,13 @@ def _registry(data: dict, accounts: tuple[Account, ...]) -> Registry:
     anchor, at = _anchor(newest.get('anchor')), _string(newest.get('at'))
     if anchor is None or at is None:
         anchor, at = None, None
-    return Registry(accounts, anchor, at)
+    return Registry(accounts, anchor, at, _level_kept(data.get('levelKept')))
+
+
+def _level_kept(value: object) -> dict[str, tuple[str, str]]:
+    """A malformed entry is dropped: that hint shows again."""
+    return {folder: (pair[0], pair[1]) for folder, pair in (value.items() if isinstance(value, dict) else ())
+            if isinstance(pair, list) and len(pair) == 2 and all(isinstance(item, str) for item in pair)}
 
 
 def _entry(account: Account) -> dict:
@@ -287,7 +295,10 @@ def _entry(account: Account) -> dict:
 
 def _save(path: Path, registry: Registry) -> None:
     newest = None if registry.newest_anchor is None else {'anchor': registry.newest_anchor, 'at': registry.newest_at}
-    document = {'version': REGISTRY_VERSION, 'newest': newest, 'accounts': [_entry(item) for item in registry.accounts]}
+    document: dict[str, object] = {'version': REGISTRY_VERSION, 'newest': newest,
+                                  'accounts': [_entry(item) for item in registry.accounts]}
+    if registry.level_kept:
+        document['levelKept'] = {folder: list(pair) for folder, pair in registry.level_kept.items()}
     write_atomic(path, json.dumps(document, indent=2) + '\n')
 
 
@@ -403,7 +414,8 @@ def record_reading(path: Path, seven_day: dict | None, five_hour: dict | None, a
             if newest_anchor != accounts[index].anchor:
                 accounts[index] = dataclasses.replace(accounts[index], switched_in_at=at)
             newest_anchor, newest_at = accounts[index].anchor, at
-        _save(path, Registry(tuple(accounts), newest_anchor, newest_at))
+        _save(path, dataclasses.replace(registry, accounts=tuple(accounts), newest_anchor=newest_anchor,
+                                        newest_at=newest_at))
         return accounts[index]
 
 
@@ -438,7 +450,7 @@ def record_fable(path: Path, fable: dict | None, week_resets: str | None, at: st
         if window is None and held_until is not None and held_until > moment:
             return current  # I3: the window in force stays, with its read time
         accounts[index] = dataclasses.replace(accounts[index], fable=window, fable_read_at=at)
-        _save(path, Registry(tuple(accounts), registry.newest_anchor, registry.newest_at))
+        _save(path, dataclasses.replace(registry, accounts=tuple(accounts)))
         return accounts[index]
 
 
@@ -612,7 +624,7 @@ def apply_request(path: Path, body: dict, now: datetime) -> tuple[bool, str]:
                 newest_anchor = merged.anchor
             accounts[into] = merged
             del accounts[index]
-            _save(path, Registry(tuple(accounts), newest_anchor, registry.newest_at))
+            _save(path, dataclasses.replace(registry, accounts=tuple(accounts), newest_anchor=newest_anchor))
             return True, f'{account_label(merged)} now resets {_resets(merged)}; its old reset is in its history.'
         elif action == 'notNow':
             account = dataclasses.replace(account, snoozed_at=_stamp(now))
@@ -627,5 +639,5 @@ def apply_request(path: Path, body: dict, now: datetime) -> tuple[bool, str]:
             account = dataclasses.replace(account, retired=True)
             said = f'{account_label(account)} is retired: out of the combined week until reset.'
         accounts[index] = account
-        _save(path, Registry(tuple(accounts), newest_anchor, registry.newest_at))
+        _save(path, dataclasses.replace(registry, accounts=tuple(accounts), newest_anchor=newest_anchor))
         return True, said

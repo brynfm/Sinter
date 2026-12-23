@@ -1,13 +1,13 @@
-"""INSTALL.md "What the install writes" (j412): rendered from settings/shared.json, the kind lists machines/*.json and
-the hooks/ and agents/ folders, so the doc never holds a hand-copied value. `sinter.py install-doc` rewrites the block
-between START and END; `--check` reports drift. Raw lists, never config.load: a machine.local.json overlay would make
-the text differ by machine."""
+"""INSTALL.md "What the install writes": rendered from settings/shared.json, settings/levels/, the kind lists
+machines/*.json and the hooks/ and agents/ folders, so the doc never holds a hand-copied value. `sinter.py install-doc`
+rewrites the block between START and END; `--check` reports drift. Raw lists, never config.load: a machine.local.json
+overlay would make the text differ by machine."""
 import difflib
 import json
 import re
 from pathlib import Path
 
-from sinterlib import config, core_pieces
+from sinterlib import config, core_pieces, levels
 
 START = '<!-- generated: sinter.py install-doc; edit sinterlib/install_doc.py -->'
 END = '<!-- end generated -->'
@@ -55,6 +55,7 @@ REASONS = {
 MARKETPLACES = {'claude-plugins-official': "Anthropic's official marketplace, `anthropics/claude-plugins-official`"}
 # Settings the guided setup offers to drop (the setup skill's step 4e puts each in `settings_remove`; a test checks).
 DROPPABLE_AT_SETUP = ('attribution', 'modelSettings')
+BY_LEVEL = ('env.SINTER_FABLE_SHARE', 'modelSettings')  # their values stand in the Levels table alone
 HOOK_PATH = re.compile(r'"\{claude\}/([^"]+)"(.*)')
 
 
@@ -82,10 +83,8 @@ def _reason(dotted: str) -> str:
 
 
 def _shown(dotted: str, value) -> str:
-    if dotted == 'modelSettings':
-        windows = {name: inner.get('autoCompactWindow') for name, inner in value.items() if isinstance(inner, dict)}
-        return '; '.join(f'`autoCompactWindow` {size} for {", ".join(names)}' for size, names in
-                         _grouped(windows).items())
+    if dotted in BY_LEVEL:
+        return 'by level (Levels, below)'
     if dotted == 'skillOverrides':
         return '; '.join(f'{state}: {", ".join(names)}' for state, names in _grouped(value).items())
     return f'`{json.dumps(value, ensure_ascii=False, separators=(", ", ": "))}`'
@@ -178,6 +177,26 @@ def _settings(shared: dict, lists: dict) -> list[str]:
     return out
 
 
+def _levels(sinter: Path, shared: dict) -> list[str]:
+    out = ['', '### Levels', '',
+           "The level is the `tier` in your list's `profile`. It decides how large a conversation grows before Claude "
+           "Code compacts it, and how much of the week's Fable allowance is used before Sinter moves work off Fable: "
+           'with a share of 0, Sinter sends nothing to Fable. A list that names no level gets the values of `full`. A '
+           'files-only list gets neither setting.', '',
+           '| Level | Compacts at (tokens) | Fable share (percent) | Values from |', '|---|---|---|---|']
+    for level in levels.LEVELS:
+        name = levels.settings_file(level)
+        own = config.read_json(sinter / name, f'The settings file of level "{level}"') if name else {}
+        merged = config.deep_merge(shared, own)
+        sizes = _grouped({alias: inner['autoCompactWindow'] for alias, inner in merged['modelSettings'].items()})
+        window = str(*sizes) if len(sizes) == 1 else '; '.join(f'{size} for {", ".join(names)}'
+                                                               for size, names in sizes.items())
+        files = ', '.join(f'`{each}`' for each in filter(None, (name, None if set(BY_LEVEL) <= set(_keys(own)) else
+                                                               'settings/shared.json')))
+        out.append(f'| {levels.number(level)} `{level}` | {window} | {merged["env"]["SINTER_FABLE_SHARE"]} | {files} |')
+    return out
+
+
 def _hooks(shared: dict, lists: dict) -> list[str]:
     out = ['', '### Hooks', '', 'Each runs a script Sinter installed, with the Python the machine list names.', '',
            '| Event | When (matcher): what runs | Lists | Why |', '|---|---|---|---|']
@@ -238,7 +257,7 @@ def _choices() -> list[str]:
 
 
 def render(sinter_dir: Path) -> str:
-    """The block's text, markers excluded: files, settings with their reasons, hooks by event, marketplaces and
+    """The block's text, markers excluded: files, settings with their reasons, levels, hooks by event, marketplaces and
     plugins, the core pieces."""
     shared = config.read_json(sinter_dir / 'settings' / 'shared.json', 'The shared settings')
     shared.pop(config.RETIRE_KEY, None)
@@ -246,8 +265,9 @@ def render(sinter_dir: Path) -> str:
     for source in [shared] + [data_settings(data) for data in lists.values()]:  # every key needs a reason
         for dotted in _keys(source):
             _reason(dotted)
-    lines = (['Generated from `settings/shared.json`, `machines/*.json`, `hooks/` and `agents/`.', '']
-             + _files(sinter_dir, lists) + _settings(shared, lists) + _hooks(shared, lists)
+    lines = (['Generated from `settings/shared.json`, `settings/levels/`, `machines/*.json`, `hooks/` and `agents/`.',
+              ''] + _files(sinter_dir, lists) + _settings(shared, lists) + _levels(sinter_dir, shared)
+             + _hooks(shared, lists)
              + _plugins(shared, lists) + _choices())
     return '\n'.join(lines) + '\n'
 

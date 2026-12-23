@@ -66,6 +66,8 @@ def test_an_overlapped_run_is_never_judged_slower(tmp_path, repo, simple_map):
     over = run_line('a', seconds=30)
     over['overlap'] = [1]
     assert status_of(tmp_path, config, [over], 'over')['flags']['over_budget'] == []
+    settled = {**run_line('a', seconds=30), 'overlap': [], 'settled': '1 of 2 slots held'}  # fewer slots than asked
+    assert status_of(tmp_path, config, [settled], 'settled')['flags']['over_budget'] == []
 
 
 def side(line: dict) -> dict:

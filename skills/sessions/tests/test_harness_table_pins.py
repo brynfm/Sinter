@@ -20,7 +20,6 @@ import pytest
 import harness_table
 import outside_hook_core
 import role_identity
-import sessions
 import sessions_directory
 import sessions_open
 import sessions_outside_rows
@@ -614,8 +613,7 @@ def test_a_renamed_pinned_function_errors(module, attribute, name, request, monk
 
 
 def test_a_renamed_run_restore_errors(request, monkeypatch):
-    """restore_started reaches sessions_restore.run_restore through sessions (its import, then its __getattr__)."""
-    monkeypatch.delattr(sessions, 'run_restore')
+    """restore_started reaches run_restore where it is defined: main imports it there."""
     monkeypatch.delattr(sessions_restore, 'run_restore')
     with pytest.raises(AttributeError):
         check_restore_resume(request.getfixturevalue('restore_started'))

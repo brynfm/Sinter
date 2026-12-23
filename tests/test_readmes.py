@@ -59,8 +59,8 @@ def test_the_readme_names_every_surface_and_how_each_installs():
 def test_the_benchmarks_line_says_the_zip_leaves_them_out():
     # Review A-F3: .gitattributes export-ignores /benchmark, so a zip has none of what the line promised.
     assert '/benchmark export-ignore' in (ROOT / '.gitattributes').read_text(encoding='utf-8')
-    items = ' '.join(section((ROOT / 'README.md').read_text(encoding='utf-8'), 'What is in it').split()).split('- ')
-    [line] = [item for item in items if item.startswith('Benchmarks')]
+    text = ' '.join(section((ROOT / 'README.md').read_text(encoding='utf-8'), 'What it sets up').split())
+    [line] = [each for each in text.split('. ') if each.startswith('Benchmarks')]
     assert '`benchmark/`' in line and 'zip' in line, line
 
 

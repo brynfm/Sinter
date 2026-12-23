@@ -77,6 +77,7 @@ def setup(path: Path) -> str:
 
 BESIDE_THE_PROJECT = re.compile(r'\.\./<project>-[a-z-]+')  # a workspace cloned next to the project (j459)
 USER_WIDE_SKILL = re.compile(r'~/\.claude/skills|skills add [^`\n]*(?:\s-g\b|--global)')
+GRAPH_WRAPPER = '~/.claude/skills/toolbox/graph/graph.py'  # ships inside this skill: the one user-wide path allowed
 
 
 def test_setup_is_per_project_never_user_wide():
@@ -84,7 +85,11 @@ def test_setup_is_per_project_never_user_wide():
         text = setup(path)
         installs = re.findall(r'claude plugin (?:install|enable|marketplace add) [^`\n]*', text)
         # a plugin at local scope, a skill in the project, or a workspace of its own beside the project
-        assert installs or '.claude/skills/' in text or BESIDE_THE_PROJECT.search(text), path.name
+        if path.stem == 'graphify':  # one install per machine, turned on per project by the wrapper's setup
+            assert f'{GRAPH_WRAPPER} setup' in text and not installs
+            text = text.replace(GRAPH_WRAPPER, '')
+        else:
+            assert installs or '.claude/skills/' in text or BESIDE_THE_PROJECT.search(text), path.name
         assert all('--scope local' in command for command in installs), (path.name, installs)
         assert not USER_WIDE_SKILL.search(text), path.name
 

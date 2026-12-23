@@ -201,9 +201,10 @@ def test_an_include_outside_the_skill_or_missing_is_refused_by_name(tmp_path):
     world.sinter_file('skills/s/skill/SKILL.md', 'S')
     world.sinter_file('mods/m/app.js', 'A')
     world.machine({'root': 'C:/Dev', 'skills': ['s'], 'rules': ['one']})
+    world.sinter_file('docs/note.md', 'note')
     for includes, said in (('{"../x.js": "mods/m/app.js"}', '../x.js'), ('{"/x.js": "mods/m/app.js"}', '/x.js'),
                            ('{"x.js": "mods/m/gone.js"}', 'mods/m/gone.js'), ('{"x.js": "../outside.js"}', '../outside.js'),
-                           ('["x.js"]', 'includes.json')):
+                           ('{"x.md": "docs/note.md"}', 'under docs/'), ('["x.js"]', 'includes.json')):
         world.sinter_file('skills/s/includes.json', includes)
         with pytest.raises(config.Refusal, match=re.escape(said)):
             config.desired(ctx(world))

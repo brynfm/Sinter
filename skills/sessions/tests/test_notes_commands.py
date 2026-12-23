@@ -379,8 +379,8 @@ def test_an_old_closed_session_shows_its_unread_notes_on_the_text_board(crewed):
 
 def test_the_command_line_takes_notes_and_note(tmp_path, monkeypatch):
     seen = []
-    monkeypatch.setattr(sessions, 'run_notes', lambda *args, **kwargs: seen.append(('notes', *args[3:])) or 0)
-    monkeypatch.setattr(sessions, 'run_note', lambda *args, **kwargs: seen.append(('note', *args[3:])) or 0)
+    monkeypatch.setattr('sessions_notes.run_notes', lambda *args, **kwargs: seen.append(('notes', *args[3:])) or 0)
+    monkeypatch.setattr('sessions_notes.run_note', lambda *args, **kwargs: seen.append(('note', *args[3:])) or 0)
     assert cli(tmp_path, 'notes') == 0 and seen[-1] == ('notes', False, None)
     assert cli(tmp_path, 'notes', '--all', '--for', 'UI') == 0 and seen[-1] == ('notes', True, 'UI')
     assert cli(tmp_path, 'note', 'n12') == 0 and seen[-1] == ('note', 12)

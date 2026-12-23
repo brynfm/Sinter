@@ -965,3 +965,68 @@ def test_a_list_holding_the_old_and_the_current_id_plans_the_current_one_once(tm
     needed = extensions.plan(config.load(world.sinter, world.env, 'home')).needed
     expected = ('anthropic.claude-code', extensions.SINTER_EXTENSION)
     assert needed == expected
+
+
+OTHER_FILES = ('In the Sinter folder: python mods/sinter-extension/install.py --part board (VS Code sinter.sinter 1.2.3 '
+               'here: same version, other files than Sinter has)')
+
+
+def sealed(world, sinter='a', installed=None, version='1.2.3', place=None):
+    """Sinter's extension at 1.2.3 and an installed copy, each with a packed.json of that sha256 (None: no file)."""
+    machine(world, needed=(extensions.SINTER_EXTENSION,))
+    board(world, '1.2.3')
+    vscode(world, **{extensions.SINTER_EXTENSION: version})
+    folder = world.home / '.vscode' / 'extensions'
+    if place is not None:
+        entries = json.loads((folder / 'extensions.json').read_text(encoding='utf-8'))
+        entries[0]['relativeLocation'] = place
+        (folder / 'extensions.json').write_text(json.dumps(entries), encoding='utf-8')
+    if sinter is not None:
+        world.sinter_file('mods/sinter-extension/packed.json', json.dumps({'version': '1.2.3', 'sha256': sinter}))
+    target = folder / (place if place == 'elsewhere' else f'sinter.sinter-{version}')
+    target.mkdir(parents=True)
+    if installed is not None:
+        (target / 'packed.json').write_text(installed if installed.startswith('{') else json.dumps(
+            {'version': version, 'sha256': installed}), encoding='utf-8')
+
+
+@pytest.mark.parametrize('copies, said', [
+    ({'installed': 'b'}, True), ({'installed': None}, True), ({'installed': 'a'}, False),
+    ({'installed': 'a', 'place': 'elsewhere'}, False), ({'installed': 'b', 'place': 'elsewhere'}, True),
+    ({'installed': 'a', 'place': '../elsewhere'}, False),  # not a plain name: <id>-<version> is read
+    ({'sinter': None}, False), ({'installed': 'b', 'version': '1.2.4'}, False), ({'installed': '{broken'}, False)])
+def test_the_same_version_with_other_files_is_said_and_stays_no_pending_work(tmp_path, copies, said):
+    world = World(tmp_path)
+    sealed(world, **copies)
+    code, out = world.run('install', '--machine', 'home')
+    assert code == 0 and (f'  note     {OTHER_FILES}' in out.splitlines()) == said
+    assert 'other files than Sinter' not in out.replace(OTHER_FILES, '')
+    planned = extensions.plan(config.load(world.sinter, world.env, 'home'))
+    assert not extensions.pending(planned)
+    assert extensions.other_files_lines(world.sinter, world.home) == ([OTHER_FILES] if said else [])
+
+
+def test_other_files_in_code_server_name_its_command_as_found(tmp_path, monkeypatch):
+    world = World(tmp_path)
+    sealed(world, installed='b')
+    folder = world.home / extensions.CODE_SERVER.list_folder
+    folder.parent.mkdir(parents=True)
+    (world.home / '.vscode').rename(folder)
+    found = str(tmp_path / 'my tools' / 'code-server')
+    monkeypatch.setattr(extensions, 'code_server_command', lambda env=None, home=None: found)
+    quoted = f'"{found}"' if os.name == 'nt' else shlex.quote(found)
+    line, = extensions.other_files_lines(world.sinter, world.home)
+    assert f'install.py --part board --code {quoted} (code-server sinter.sinter 1.2.3 here' in line
+    planned = extensions.plan(config.load(world.sinter, world.env, 'home'))
+    assert [each.note for each in planned.editors] == [line]
+
+
+def test_status_says_the_same_line(tmp_path):
+    world = World(tmp_path)
+    sealed(world, installed='b')
+    assert world.run('install', '--machine', 'home', '--apply')[0] == 0
+    code, out = world.run('status')
+    assert code == 0 and OTHER_FILES in out.splitlines()
+    (world.home / '.vscode' / 'extensions' / 'extensions.json').write_text('{broken', encoding='utf-8')
+    code, out = world.run('status')
+    assert code == 0 and 'same version' not in out

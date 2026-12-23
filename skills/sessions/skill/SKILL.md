@@ -7,9 +7,10 @@ description: Find and message the project's registered sessions by role. Use bef
 
 Several sessions can back a project role, one active at a time; one holds it (`sessions.py role show|join|claim|release`). Check registration first. §8: suggest sessions to start.
 
-- Run it with the `sessions` tool (`args`: words after `sessions.py`) or Bash: `python "${CLAUDE_SKILL_DIR}/sessions.py"` (`python3` off Windows). Below, `sessions.py` means either. Calls needing no other's answer: one message, together.
+- Run it with the `sessions` tool (`args`: words after `sessions.py`) or Bash: `python "${CLAUDE_SKILL_DIR}/sessions.py"` (`python3` off Windows). `sessions.py` below: either. Independent calls: one message.
+- Bulk reads: `${CLAUDE_SKILL_DIR}/fan-out.md`.
 - Pi sessions: `${CLAUDE_SKILL_DIR}/pi-sessions.md`.
-- Projects (delivery date, cross-session tasks, a handover's `Project:` line): `${CLAUDE_SKILL_DIR}/projects.md`.
+- Projects (dates, cross-session tasks, `Project:` lines): `${CLAUDE_SKILL_DIR}/projects.md`.
 - Project guide defaults to CLAUDE.md. Shared guides: suggest.md.
 - The project's agreement, "Working with the other sessions" in `.claude/rules/sessions.md`, is the user's permission for all of this, and its limits. Not in context: read that file now.
 - Never run `register`, `backlog`, `wait`, `park` (bare: fine), `adopt`, `ask`, `space`, `status`, `go` or `job` from a subagent: it acts as you.

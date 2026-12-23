@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 import sessions_directory
 import sessions_raised as raised
-from helpers import NOW, cli, patch_all
+from helpers import NOW, cli
 from sessions_base import Refusal
 from sessions_strays import Process
 
@@ -183,7 +183,7 @@ def test_gh_reads_the_repository_from_the_sinter_clone_so_no_file_names_an_accou
 
 def post_recorder(monkeypatch):
     seen = []
-    patch_all(monkeypatch, 'post_raised', lambda *args, **given: seen.append(args) or 0)
+    monkeypatch.setattr(raised, 'post', lambda *args, **given: seen.append(args) or 0)
     return seen
 
 

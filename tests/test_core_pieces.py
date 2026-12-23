@@ -82,7 +82,8 @@ def test_a_retired_extension_id_counts_as_the_sinter_extension():
 
 def context(**machine):
     base = {'skills': ALL_SKILLS, 'settings': FULL_SETTINGS, 'vscode_extensions': ['sinter.sinter']}
-    return SimpleNamespace(harness=config.CLAUDE, machine={**base, **machine}, shared={}, values={})
+    return SimpleNamespace(harness=config.CLAUDE, machine={**base, **machine}, shared={}, values={},
+                           level_settings=None)
 
 
 def test_a_files_only_install_counts_skills_alone():

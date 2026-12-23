@@ -9,6 +9,7 @@ import time
 
 import pytest
 import testing_turn
+import testing_turn_wait
 from testing_budget import Gate
 from conftest import NO_WINDOW, SKILL
 from test_run import project, run_lines, script, with_one  # noqa: F401  (the fixture)
@@ -738,7 +739,7 @@ def wait_turn(where, now, key='w', during=None, env=None):
         if during is not None:
             during(naps)
 
-    code = testing_turn.wait_turn(env or {**ONE_SLOT, 'SINTER_TEST_QUEUE_DIR': str(where)}, key, 'p', said.append, clock=clock,
+    code = testing_turn_wait.wait_turn(env or {**ONE_SLOT, 'SINTER_TEST_QUEUE_DIR': str(where)}, key, 'p', said.append, clock=clock,
                                   sleep=sleep, now_ns=lambda: now[0])
     return code, said, naps
 

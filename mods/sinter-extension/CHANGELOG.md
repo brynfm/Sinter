@@ -7,6 +7,22 @@ Versions 1.2.0 to 1.10.0 were written up afterwards from the commit history, so 
 
 ## Unreleased
 
+## 1.13.2 (2026-12-22)
+
+### Changed
+
+- The line about an extension with other files than Sinter's now says to run its command in the Sinter folder, and
+  names code-server's command where it was found.
+
+## 1.13.1 (2026-12-22)
+
+### Added
+
+- `sinter.py install` and `sinter.py status` say when the extension here has the same version as Sinter's but other
+  files, and name the command that puts Sinter's copy in place. A changed extension now always gets a new version.
+
+## 1.13.0 (2026-12-22)
+
 ### Added
 
 - Sinter Workspace shows a Roles section: who holds each role, with one "Continue in" entry per chat. "Copy command" copies the lines to paste in a terminal; "Copy prompt", shown when the role has a handoff note, copies the prompt to paste in the chat. A chat whose app cannot hold a role yet says so and has no command to copy. Nothing is run or sent.
@@ -14,6 +30,9 @@ Versions 1.2.0 to 1.10.0 were written up afterwards from the commit history, so 
   "Sinter update" item appears in the status bar, a notice offers it at most once a week, and the session board shows
   an Update Sinter button. Each one asks VS Code to confirm first, then runs the update in a terminal where you see
   what it does. When the update ends, VS Code offers to reload the window, or says it did not finish.
+- The session board shows your usage level: `L1` to `L4` beside the clock, and a Level row first under Accounts with a
+  button for each level. A button asks VS Code to confirm first, then changes the level in a terminal where you see
+  what it does. When your largest tracked plan fits another level, the row says so until you change or keep yours.
 
 ### Removed
 

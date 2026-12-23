@@ -2,6 +2,24 @@
 
 An agent's model follows what its work steers: documents that drive work (spec, plan) get the strongest; the narrower the job, the cheaper. Efficient, never at accuracy's cost. One row set, by the profile rule's plan tier; the rest is shared.
 
+`extended` tier (several accounts, API credits): Sessions run the newest Opus (`opus`; `opus[1m]` hides the VS Code panel's effort control) at high effort.
+
+| Agent | Model | Effort to pass |
+|---|---|---|
+| Review of a spec or plan (brainstorming, writing-plans) | `opus` | `high` |
+| Final whole-branch review | `opus` | risky work (areas: Review rounds): `xhigh`; else `high` |
+| Review of one feature (its tasks' whole diff), small or large | `opus` | `high` |
+| Review of one risky task | `opus` | `high` |
+| Review of screenshots, mockups or charts (websites, dashboards) | `opus` | `high` |
+| Re-review of a fix: only when it changed a design or interface, is in a risky area, or its report says partly | `opus` | `medium` |
+| Read-only search or lookup | `haiku`; `sonnet` when large | `low` |
+| Build | small or simple -> Opus, in the session (or an `opus` agent when the session's context is long); bounded and fully specified -> `opus`; complex, cross-cutting or underspecified -> `opus` | by task, below |
+| Other work | `sonnet` or `opus`, by task as above | by task, below |
+
+Fable: an agent runs it only when the coordinator (none: the user) names it for that job; first `sessions.py fable` (`--unattended` when no person is there); headless: never. That command says `opus`, or Fable refuses -> `opus`, same brief and effort, never reworded for Fable; say it fell back.
+
+Autonomous project: the table; a stand-in answering for the user runs `opus` `high` (`xhigh` when irreversible or hard to see); `opus` refuses -> `sessions.py ask --job jN`.
+
 `full` tier (Max 20x, Team premium, Enterprise, API): Sessions run the newest Opus (`opus`; `opus[1m]` hides the VS Code panel's effort control) at high effort.
 
 | Agent | Model | Effort to pass |
@@ -39,7 +57,7 @@ Effort by task; pass it on every agent, never inherit:
   signatures, tests; model as the Build row), re-reviews. Mechanical edits only: `haiku` when it ends under its price
   break (pricing page: prompts up to 100k), else `sonnet`.
 - `low`: read-only search and lookups only; never work that writes.
-- Never `max` by default (never Sonnet at `max`: costlier per build than Opus `xhigh`).
+- `max`: only when the user asks, any model (far costlier than `xhigh`, little gain).
 - Unsure -> the higher.
 
 Review rounds:

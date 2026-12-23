@@ -1,6 +1,8 @@
 """Tickets that order the runs waiting for the test turn: one file per run in <queue>/waiting/, named
 <created_ns:020d>-<token>.json, holding JSON {key, touched_ns, expected_s, slots, reserve_bytes, record_folder,
-units, urgent}: the middle four = the run's slot need (slots null or missing = every slot); urgent missing = no. Order comes from the name only. A
+units, urgent, settle}: slots to units = the run's slot need (slots null or missing = every slot); settle = the
+smaller share it takes instead ([slots, reserve_bytes, seconds]; null or missing = none); urgent missing = no. A field an
+older runner does not know it ignores, one it did not write reads as the safe side. Order comes from the name only. A
 ticket whose owner holds its OS lock is present; an absent one is a reservation: it blocks others for RESERVE_S after its
 written touched_ns, its key may adopt it, and once untouched for LITTER_S any run deletes it. turn.lock stays the only
 truth of who holds the turn: a queue failure loses order, never adds a holder. No pid, no mtime in any decision."""
@@ -19,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple, TypeVar
 
-from testing_slots import ALL, Need
+from testing_slots import ALL, Need, Settle
 
 if sys.platform == 'win32':
     import msvcrt
@@ -58,6 +60,10 @@ class Ticket:
     record_folder: str = ''
     units: tuple[str, ...] = ()
     urgent: bool = False    # a run asked with --full: placed before every waiting ticket that is not urgent
+    settle: Settle | None = None
+
+    def need(self) -> Need:
+        return Need(self.slots, self.reserve_bytes, self.record_folder, self.units, self.settle)
 
 
 class Fields(NamedTuple):
@@ -70,15 +76,27 @@ class Fields(NamedTuple):
     record_folder: str
     units: tuple[str, ...]
     urgent: bool
+    settle: Settle | None
 
 
 def _set_need(ticket: Ticket, need: Need) -> None:
     ticket.slots, ticket.reserve_bytes = need.slots, need.reserve_bytes
-    ticket.record_folder, ticket.units = need.record_folder, tuple(need.units)
+    ticket.record_folder, ticket.units, ticket.settle = need.record_folder, tuple(need.units), need.settle
 
 
 def _plain_int(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _settle(value: object, slots: int | None) -> Settle | None:
+    """A ticket's `settle` list; None unless whole and smaller than the slots asked for."""
+    if slots is None or not isinstance(value, list) or len(value) != 3:
+        return None
+    share, reserve, seconds = value
+    if not (_plain_int(share) and 1 <= share < slots and _plain_int(reserve) and reserve >= 0):
+        return None
+    plain = isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and 0 <= seconds < float('inf')
+    return Settle(share, reserve, float(seconds)) if plain else None
 
 
 def _lock_at(descriptor: int) -> None:
@@ -187,11 +205,12 @@ def _fields(data: bytes, created_ns: int, now: int) -> Fields:
     else:
         touched_ns = 0 if created_ns > ahead else created_ns
     units_ok = isinstance(units, list) and all(isinstance(unit, str) for unit in units)
-    return Fields(key if isinstance(key, str) else '', touched_ns, expected_s,
-                  slots if _plain_int(slots) and slots >= 1 else ALL.slots,
+    slots = slots if _plain_int(slots) and slots >= 1 else ALL.slots
+    return Fields(key if isinstance(key, str) else '', touched_ns, expected_s, slots,
                   reserve if _plain_int(reserve) and reserve >= 0 else ALL.reserve_bytes,
                   folder if isinstance(folder, str) else ALL.record_folder,
-                  tuple(units) if units_ok else ALL.units, found.get('urgent') is True)
+                  tuple(units) if units_ok else ALL.units, found.get('urgent') is True,
+                  _settle(found.get('settle'), slots))
 
 
 def _write(descriptor: int, ticket: Ticket) -> bool:
@@ -201,10 +220,11 @@ def _write(descriptor: int, ticket: Ticket) -> bool:
     as needing every slot, so the key and time still read."""
     fields = {'key': ticket.key, 'touched_ns': ticket.touched_ns, 'expected_s': ticket.expected_s,
               'slots': ticket.slots, 'reserve_bytes': ticket.reserve_bytes, 'record_folder': ticket.record_folder,
-              'units': list(ticket.units) if ticket.slots is not None else [], 'urgent': ticket.urgent}
+              'units': list(ticket.units) if ticket.slots is not None else [], 'urgent': ticket.urgent,
+              'settle': list(ticket.settle) if ticket.settle is not None else None}
     data = json.dumps(fields).encode('utf-8')
     if len(data) > READ_LIMIT:
-        data = json.dumps({**fields, 'slots': ALL.slots, 'units': []}).encode('utf-8')
+        data = json.dumps({**fields, 'slots': ALL.slots, 'units': [], 'settle': None}).encode('utf-8')
     try:
         os.lseek(descriptor, 0, os.SEEK_SET)
         written = 0
@@ -368,13 +388,15 @@ class Queue:
         finally:
             _release(descriptor)
 
-    def order(self, own: Ticket) -> tuple[Ticket | None, int, int]:
+    def order(self, own: Ticket, aside: Callable[[Ticket], bool] | None = None) -> tuple[Ticket | None, int, int]:
         """One listing, at most one probe per ticket: the head (oldest blocking ticket: only it may try the turn), own
-        place among the blocking tickets (1 = head) and their count; own counts even when not blocking."""
+        place among the blocking tickets (1 = oldest) and their count; own counts even when not blocking. `aside`:
+        whether an older ticket steps aside for own now; it keeps its place and is passed over as head."""
         now, head, ranked = self.now_ns(), None, []
         for ticket in self._ordered(own):
             blocks = self.blocking(ticket, now)
-            head = ticket if blocks and head is None else head
+            if blocks and head is None and (ticket is own or aside is None or not aside(ticket)):
+                head = ticket
             if blocks or ticket is own:
                 ranked.append(ticket)
         return head, ranked.index(own) + 1, len(ranked)
@@ -466,7 +488,8 @@ class Queue:
                     mine.remove(ticket)
                 elif found is not None and found.key == key:
                     ticket.fd = descriptor
-                    _set_need(ticket, Need(found.slots, found.reserve_bytes, found.record_folder, found.units))
+                    _set_need(ticket, Need(found.slots, found.reserve_bytes, found.record_folder, found.units,
+                                           found.settle))
                     return ticket
                 else:
                     _release(descriptor)

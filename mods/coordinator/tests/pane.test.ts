@@ -147,6 +147,13 @@ test('the coordinator: its day in place of a row, its own stuck line, a pause in
   expect(unlimited[1].text).toBe('Day (normal): 8 done, 3 running, unlimited') // j364
 })
 
+test('the heading ends with the usage level; L– with none recorded or read, nothing in older data', () => {
+  const level = { name: 'full', number: 3, names: ['economy', 'standard', 'full', 'extended'], suggested: null, hint: null, scope: 'x' }
+  const heading = (over: Partial<Here>) => paneLines(here(over), new Set())[0].text
+  expect([heading({ level }), heading({ level: { ...level, name: null, number: null } }), heading({ level: null }), heading({})])
+    .toEqual(['guns · idle 4 min · L3', 'guns · idle 4 min · L–', 'guns · idle 4 min · L–', 'guns · idle 4 min'])
+})
+
 test('a job waiting on someone says so in the warning colour', () => {
   const lines = paneLines(here({ jobs: [job(2, { current: true, waiting: 'you' })] }), new Set())
   expect(lines.find(line => line.job === 2)).toEqual({ text: '+ j2 intake · 30 min · waiting on you · Job 2', tone: 'warning', job: 2,

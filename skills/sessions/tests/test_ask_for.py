@@ -255,7 +255,7 @@ def test_also_goes_only_with_for_and_why(project, extra):
 
 def test_the_command_line_takes_for_and_also(project, monkeypatch):
     seen = {}
-    monkeypatch.setattr(sessions, 'run_ask', lambda *args, **kwargs: seen.update(kwargs) or 0)
+    monkeypatch.setattr('sessions_ask.run_ask', lambda *args, **kwargs: seen.update(kwargs) or 0)
     assert cli(project, 'ask', '--for', 'gates & perf', '--why', QUESTION, '--also',
                **me(project, sid=SID_C, pid=102)) == 0
     assert seen['for_session'] == 'gates & perf' and seen['also'] is True

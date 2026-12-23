@@ -62,6 +62,7 @@ from sessions_setup import read_settings
 from sessions_mode import ATTENDED, read_day_start, read_mode
 from sessions_claude_md import mode_label
 from sessions_accounts import accounts_path, board_entries, load as load_accounts
+from sessions_level import add_levels
 from sessions_other_usage import board_other_tools
 from sessions_state import env_value, state_dir
 from sessions_fable import board_guard, board_marks
@@ -525,6 +526,7 @@ def board_data(root: Path, caller: Caller, directory: Directory, files: Mapping[
     data['accounts'] = board_entries(registry, now, {anchor: dataclasses.asdict(item) for anchor, item in
                                                      spend_advice(registry, now, week_days).items()})
     data['otherTools'] = board_other_tools(os.environ if env is None else env, now)  # j707: indication only, never holds
+    add_levels(data, os.environ if env is None else env, registry)
     data['fableGuard'] = board_guard(os.environ if env is None else env, now)  # j116 D8: the attended verdict
     data['sinter_update'] = update_notice(os.environ if env is None else env)  # the dashboard's line and button
     # j108 D3: the marker of each key session (autonomous project); {} otherwise

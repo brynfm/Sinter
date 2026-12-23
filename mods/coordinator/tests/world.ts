@@ -708,7 +708,7 @@ export const logOf = (w: { writes: Map<string, string> }) => w.writes.get(DATA) 
 export const projectMode = (mode: string) => ({ projectMode: { mode, dayStart: '06:00', label: mode } })
 export const autonomousQuiet = () => ({ ...quiet(), ...projectMode('autonomous') })
 export const ROLL = { rolled: true, day: '2026-10-14T04:00:00Z', dropped: ['j1', 'j3'] }
-export const ROLLED = "Heartbeat (coordinator mod): day rolled; 2 pending items dropped: j1, j3; rebuild today's plan. Act per coordinator.md §7."
+export const ROLLED = 'Heartbeat (coordinator mod): day rolled; the plan carried over: check it still fits. Act per coordinator.md §7.'
 
 export type Kit = Parameters<Parameters<typeof test>[1]>[0]
 

@@ -103,6 +103,20 @@ def test_a_packing_run_takes_the_slots_its_units_need_together_not_every_slot():
     assert two.reserve_bytes == 2 * GIB  # two units go at once: their reserves add (one worker's share each)
     assert testing_slots.run_need(small, [], {}, False, 'f').reserve_bytes == GIB  # not packing: the largest
 
+def test_a_packing_run_settles_for_its_largest_units_share_and_reserves_what_its_units_took():
+    small, two = [('a', PYTEST_4), ('b', PYTEST_4)], {'SINTER_TEST_SLOTS': '2', 'SINTER_TEST_RESERVE_THREADS': '1'}
+    if testing_slots.slot_count(two, testing_slots.machine_threads()) < 2:
+        pytest.skip('a machine of one slot: nothing smaller to settle for')
+    peaks = [peak_line(unit, peak=GIB) for unit in ('a', 'b') for _ in range(testing_slots.FLOORLESS_PEAKS)]
+    alone = testing_slots.unit_reserve(peaks, 'a', PYTEST_4, floor=False)
+    packed = testing_slots.run_need(small, peaks, two, False, 'f', pack=True)
+    assert packed.reserve_bytes == 2 * alone and packed.settle == testing_slots.Settle(1, alone)
+    assert testing_slots.run_need(small, peaks, two, True, 'f', pack=True).settle is None  # the full tier: every slot
+    assert testing_slots.run_need(small, peaks, two, False, 'f').settle is None
+    wide = [('a', PYTEST_4), ('c', ['python', '-m', 'pytest', '-n', '8'])]
+    assert testing_slots.run_need(wide, peaks, two, False, 'f', pack=True).settle is None  # one unit needs both
+
+
 def test_memory_short_uses_the_busy_gates_room(monkeypatch):
     reading = lambda: Memory(20.0, 9.0)  # noqa: E731 - room 9 / 1.5 - 2 = 4 GiB
     assert testing_slots.memory_short(3 * GIB, [3 * GIB], reading) == 'memory 4.0 GiB room < 6.0 GiB needed'

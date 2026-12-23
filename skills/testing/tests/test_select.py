@@ -2,6 +2,7 @@
 import json
 import sys
 
+import pytest
 import testing_select
 
 CONFTEST = "import sys, pathlib\nsys.path.insert(0, str(pathlib.Path(__file__).parent.parent / 'pkg'))\n"
@@ -61,6 +62,138 @@ def test_a_narrowed_run_records_its_files_and_is_never_reused_as_the_whole_targe
     assert 'committed_tree' not in run and status['full_by_head'] == {}, status  # a narrowed run proves no head
 
 
+def two_targets(repo, monkeypatch, code='0'):
+    """Target t narrows, target u is one command that exits `code`; then a commit of job j7 that feeds both. The base."""
+    monkeypatch.delenv('SINTER_JOB', raising=False)
+    project(repo)
+    command = ['{python}', '-c', f'import os; raise SystemExit({code})']
+    repo.write_map({**MAP, 'targets': [*MAP['targets'], {'name': 'u', 'paths': ['pkg/**'], 'command': command}]})
+    repo.write('.gitignore', '__pycache__/\n')
+    base = repo.commit()
+    repo.write('pkg/core.py', 'VALUE = 1  # edited\n')
+    repo.commit(message='j7: edit')
+    return base
+
+
+def job_lines(repo, job):
+    record = next((repo.path.parent / 'records').rglob('runs.jsonl')).read_text(encoding='utf-8')
+    return [line for line in map(json.loads, record.splitlines()) if line.get('job') == job]
+
+
+def test_a_run_paused_part_way_keeps_the_narrowed_targets_that_passed(repo, monkeypatch):
+    base = two_targets(repo, monkeypatch, "75 if os.environ.get('MACHINE_BUSY') else 0")
+    monkeypatch.setenv('MACHINE_BUSY', '1')
+    assert repo.cli('run', '--since', base, '--job', 'j7').code == 75
+    monkeypatch.delenv('MACHINE_BUSY')
+    again = repo.cli('run', '--since', base, '--job', 'j7')
+    assert again.code == 0 and '1 to run, 1 reused' in again.out, again.out
+    assert repo.cli('covered', base, 'HEAD').code == 0
+
+
+def test_a_jobs_first_run_that_reuses_every_target_is_its_run(repo, monkeypatch):
+    base = two_targets(repo, monkeypatch)
+    assert repo.cli('run', '--since', base, '--job', 'none').code == 0
+    assert repo.cli('run', '--files', 'pkg/core.py', '--job', 'j7').code == 0 and not job_lines(repo, 'j7')  # no base
+    repo.write('.claude/note.txt', 'x\n')
+    repo.git('add', '.claude/note.txt')
+    assert repo.cli('run', '--since', base, '--job', 'j7').code == 0 and not job_lines(repo, 'j7')  # uncommitted work
+    repo.git('rm', '-q', '-f', '.claude/note.txt')
+    assert repo.cli('covered', base, 'HEAD').code == 1
+    for _ in range(2):  # the second adds nothing
+        reused = repo.cli('run', '--since', base, '--job', 'j7')
+        assert reused.code == 0 and '0 to run, 2 reused' in reused.out, reused.out
+        assert len(job_lines(repo, 'j7')) == 1
+    assert repo.cli('covered', base, 'HEAD').code == 0
+
+
+def test_a_failed_job_stays_failed_whatever_passes_it_reuses(repo, monkeypatch):
+    base = two_targets(repo, monkeypatch, '1')
+    assert repo.cli('run', '--since', base, '--job', 'j7').code == 1
+    for pick in (['--since', base, '--only', 't'], ['--target', 't'], ['--files', 'tests/test_core.py']):
+        repo.cli('run', *pick, '--job', 'j7')
+        assert job_lines(repo, 'j7')[-1]['failed'] == {'u': []}, pick
+    assert repo.cli('covered', base, 'HEAD').code == 1
+
+
+def test_a_commit_landing_during_an_all_reused_run_is_not_in_its_line(repo, monkeypatch):
+    import testing_lanes
+    base = two_targets(repo, monkeypatch)
+    assert repo.cli('run', '--since', base, '--job', 'none').code == 0
+    run_units = testing_lanes.run_units
+
+    def commit_first(*args, **kwargs):
+        repo.write('pkg/core.py', 'VALUE = 2\n')
+        repo.commit(message='j7: more')
+        return run_units(*args, **kwargs)
+
+    monkeypatch.setattr(testing_lanes, 'run_units', commit_first)
+    assert repo.cli('run', '--since', base, '--job', 'j7').code == 0 and not job_lines(repo, 'j7')
+
+
+def test_a_run_of_one_target_leaves_the_jobs_run_to_come(repo, monkeypatch):
+    base = two_targets(repo, monkeypatch, '1')
+    for name, code in (('t', 0), ('u', 1)):
+        assert repo.cli('run', '--since', base, '--only', name, '--job', 'j7').code == code
+        assert not job_lines(repo, 'j7') and repo.cli('covered', base, 'HEAD').code == 1
+    assert repo.cli('run', '--since', base, '--job', 'j7').code == 1  # u runs again, and fails
+
+
+FAILS = ['{python}', '-c', 'raise SystemExit(1)']
+
+
+@pytest.mark.parametrize('pick, command, code', [
+    (['--target', 't'], FAILS, 1), (['--files', 'pkg/leaf.py'], FAILS, 1), (['--since', 'HEAD~1'], FAILS, 1),
+    (['--since', 'HEAD~2'], ['no-such-program'], 3)])
+def test_a_fix_run_after_a_run_that_proved_less_takes_the_whole_range(repo, monkeypatch, pick, command, code):
+    base = two_targets(repo, monkeypatch)
+    repo.write_map({**MAP, 'targets': [*MAP['targets'], {'name': 'u', 'paths': ['pkg/core.py'], 'command': command}]})
+    repo.write('pkg/leaf.py', FILES['pkg/leaf.py'] + '# edited\n')
+    repo.commit(message='j7: leaf')
+    assert repo.cli('run', *pick, '--job', 'j7').code == (3 if code == 3 else 0) and job_lines(repo, 'j7')
+    repo.write('pkg/leaf.py', FILES['pkg/leaf.py'] + '# edited again\n')
+    repo.commit(message='j7: review fix')
+    fixed = repo.cli('run', '--since', base, '--fix', '--job', 'j7')
+    assert fixed.code == code and repo.cli('covered', base, 'HEAD').code == 1, fixed.out
+
+
+def test_an_uncovered_path_gives_a_reused_run_no_line(repo, monkeypatch):
+    base = two_targets(repo, monkeypatch)
+    repo.write('elsewhere/x.txt', 'x\n')
+    repo.commit(message='j7: a path no target reads')
+    repo.cli('run', '--since', base, '--job', 'none')
+    assert repo.cli('run', '--since', base, '--job', 'j7').code == 2 and not job_lines(repo, 'j7')
+
+
+def reuses(repo, *picks):
+    return ' 1 reused' in repo.cli('run', '--plan', *picks).out
+
+
+def test_a_narrowed_pass_counts_only_for_its_files_and_content(repo, monkeypatch):
+    monkeypatch.delenv('SINTER_JOB', raising=False)
+    project(repo)
+    repo.write('.gitignore', '__pycache__/\n')
+    repo.write('pkg/core.py', 'VALUE = 1  # edited\n')
+    repo.write('pkg/leaf.py', FILES['pkg/leaf.py'] + '# edited\n')
+    assert repo.cli('run', '--files', 'pkg/core.py', '--job', 'none').code == 0
+    assert reuses(repo, '--files', 'pkg/core.py')
+    assert not reuses(repo, '--files', 'pkg/core.py', 'pkg/leaf.py') and not reuses(repo, '--target', 't')
+    repo.write('pkg/leaf.py', FILES['pkg/leaf.py'])
+    assert not reuses(repo, '--files', 'pkg/core.py')  # other content
+    repo.write('pkg/leaf.py', FILES['pkg/leaf.py'] + '# edited\n')
+    repo.write_map({**MAP, 'targets': [{**MAP['targets'][0], 'command': [*COMMAND, '-q']}]})
+    assert not reuses(repo, '--files', 'pkg/core.py')  # another command
+
+
+def test_a_narrowed_pass_never_outranks_a_failure_on_the_same_content(repo, monkeypatch):
+    monkeypatch.delenv('SINTER_JOB', raising=False)
+    project(repo)
+    repo.write('.gitignore', '__pycache__/\n')
+    repo.write('tests/test_other.py', 'def test_other():\n    assert False\n')
+    assert repo.cli('run', '--target', 't', '--job', 'none').code == 1
+    assert repo.cli('run', '--files', 'pkg/core.py', '--job', 'none').code == 0
+    assert not reuses(repo, '--files', 'pkg/core.py')
+
+
 def test_a_narrowed_run_executes_only_its_files(repo, monkeypatch):
     monkeypatch.delenv('SINTER_JOB', raising=False)
     project(repo)
@@ -102,6 +235,14 @@ def test_a_file_read_by_glob_or_through_a_module_picks_those_tests(repo):
                           'tests/test_app.py': 'import app\ndef test_app():\n    assert app.STYLE\n'})
     assert narrow('pkg/rules/a.md').files == ('tests/test_rules.py',)
     assert narrow('pkg/style.css').files == ('tests/test_app.py',)
+
+
+def test_a_module_globbed_by_part_of_its_name_picks_that_test_too(repo):
+    glob = "import pathlib\nPARTS = (pathlib.Path('.') / 'pkg').glob('{}')\ndef test_parts():\n    assert PARTS\n"
+    narrow = extra(repo, {'pkg/part_one.py': 'X = 1\n', 'tests/test_one.py': 'import part_one\n',
+                          'tests/test_types.py': glob.format('part*.py'), 'tests/test_every.py': glob.format('*.py'),
+                          'tests/test_others.py': glob.format('other*.py')})
+    assert narrow('pkg/part_one.py').files == ('tests/test_one.py', 'tests/test_types.py')
 
 
 def test_a_dotfile_named_in_a_test_picks_it(repo):

@@ -192,8 +192,8 @@ def test_account_list_prints_each(tmp_path, capsys):
     first, second = tracked_pair(tmp_path)
     capsys.readouterr()
     assert account_run(tmp_path) == 0
-    lines = capsys.readouterr().out.splitlines()
-    assert len(lines) == 2
+    level, *lines = capsys.readouterr().out.splitlines()
+    assert level.startswith('Level: not recorded.') and len(lines) == 2
     by_key = {line.split()[0]: line for line in lines}
     assert set(by_key) == {accounts.account_key(first.anchor), accounts.account_key(second.anchor)}
     line = by_key[accounts.account_key(first.anchor)]
@@ -203,13 +203,13 @@ def test_account_list_prints_each(tmp_path, capsys):
     assert in_use == [by_key[accounts.account_key(second.anchor)]]  # the newer reading
     capsys.readouterr()
     assert account_run(tmp_path, 'list') == 0
-    assert len(capsys.readouterr().out.splitlines()) == 2
+    assert len(capsys.readouterr().out.splitlines()) == 3
 
 
 def test_account_list_with_no_account_says_so(tmp_path, capsys):
     crew(tmp_path)
     assert account_run(tmp_path) == 0
-    assert capsys.readouterr().out.startswith('No account')
+    assert capsys.readouterr().out.splitlines()[1].startswith('No account')
 
 
 def written(root):

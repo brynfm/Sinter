@@ -1,15 +1,17 @@
 """Adopt this machine's edits into Sinter or mark files as local in the install record."""
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 
 from sinterlib import config, list_overlay
 from sinterlib import contribute as contributing
 from sinterlib import plan as planning
 from sinterlib import settings as owned_settings
-from sinterlib.config import (CLAUDE, CLAUDE_MD, CLAUDE_ONLY, LOCAL, NAME, PROFILE_HEADING, PROFILE_RULE, Refusal,
+from sinterlib.config import (CLAUDE, CLAUDE_MD, CLAUDE_ONLY, LOCAL, NAME, OWN_PART, PROFILE_HEADING, PROFILE_RULE, Refusal,
                               check_own_rules, context_list_label, desired, desired_settings, harness_flag, ignored,
-                              list_holding, own_rules, posix, read_json, render_profile, split_parts, unexpand)
+                              list_holding, own_rules, posix, read_json, render_profile, rule_parts, split_parts,
+                              unexpand)
 
 # Text an Antigravity install wrote: adopt under antigravity refuses a file holding one (plus the plugin's own path).
 ANTIGRAVITY_PATH_MARKS = ('~/.gemini', '.gemini/config/plugins/sinter', '.gemini/sinter/')
@@ -21,7 +23,8 @@ def _slug(heading: str) -> str:
 
 def _adopt_claude_md(ctx, live: bytes) -> list:
     """The machine's rules become the live file's parts, in its order: a changed part rewritten, a new heading a new
-    part, a deleted one dropped from this machine's list (its file stays: another machine may use it)."""
+    part, a deleted one dropped from this machine's list (its file stays: another machine may use it). Changed = against
+    the text this machine's level renders; a rule the level alters is never written: its file holds every level's."""
     from sinterlib import apply as applying  # local here and below: apply re-exports adopt and keep_local
     text = live.replace(b'\r\n', b'\n').decode('utf-8')
     contributing_on, rules = contributing.without_rule(ctx.machine.get('rules', []))  # j376: never in the saved order
@@ -32,26 +35,32 @@ def _adopt_claude_md(ctx, live: bytes) -> list:
     if own is not None:
         check_own_rules(own, own_text)
     own_headings = {heading for heading, _ in split_parts(own_text) if heading}
-    own_chunks = []
-    by_heading = {}
-    # Every part's first heading; this machine's parts last, so they win a heading two parts share.
+    own_chunks, placed = [], []  # placed: (heading, chunk, the part that takes it, the rule standing before it)
+    sections = split_parts(text)
+    headings_of, by_heading = {}, {}
+    # Every part's headings; this machine's parts last, so they win a heading two parts share.
     others = sorted(path.stem for path in folder.glob('*.md') if path.stem not in rules) if folder.is_dir() else []
     for name in others + rules:
         path = folder / f'{name}.md'
-        parts = split_parts(path.read_text(encoding='utf-8')) if path.is_file() else []
-        if parts:
-            by_heading[parts[0][0]] = name
-        shared = sorted({heading for heading, _ in parts if heading in own_headings}) if name in rules else []
+        headings = [heading for heading, _ in split_parts(path.read_text(encoding='utf-8'))] if path.is_file() else []
+        headings_of[name] = headings
+        by_heading.update(dict.fromkeys(headings, name))
+        shared = sorted(set(headings) & own_headings) if name in rules else []
         if shared:  # review M1: that section would leave the rule for own.md, and the rule this machine's list
             raise Refusal(f'{posix(own)} and rule {name} share the heading "{shared[0]}": rename it in own.md, '
                           f'then adopt again. Nothing was written.')
-    out, order = [], []
-    for heading, chunk in split_parts(text):
+    here = {heading for heading, _ in sections}
+    # Another machine's rule takes a section only when its first one is here too: else its file would lose the rest.
+    by_heading = {heading: name for heading, name in by_heading.items() if name in rules or
+                  (headings_of[name][0] in here and by_heading[headings_of[name][0]] == name)}
+    out, joined, latest = [], {}, None  # joined: part name -> its sections' text, in the machine's new order
+    for heading, chunk in sections:
         if heading in own_headings:
             own_chunks.append(chunk)
+            placed.append((heading, chunk, OWN_PART, latest))
             continue
-        if heading == PROFILE_HEADING and PROFILE_RULE not in order:  # A-F9: rendered from the list, never a rules/ file
-            order.append(PROFILE_RULE)
+        if heading == PROFILE_HEADING and PROFILE_RULE not in joined:  # A-F9: rendered from the list, no rules/ file
+            joined[PROFILE_RULE] = chunk
             if chunk.encode('utf-8') != render_profile(ctx):  # review M5: a local list on top holds the profile
                 holder = posix(ctx.overlay_path) if ctx.overlay_path is not None else context_list_label(ctx)
                 out.append(f'Not adopted: the {PROFILE_HEADING} section is rendered from "profile" in '
@@ -60,17 +69,17 @@ def _adopt_claude_md(ctx, live: bytes) -> list:
         if heading == contributing.HEADING:
             contributing_chunks.append(chunk)
             continue
-        name = by_heading.get(heading)
-        if name is None or name in order:
+        name = latest if heading in headings_of.get(latest, ()) else by_heading.get(heading)
+        if name is None:
             name = _slug(heading)
-            while name in order or (folder / f'{name}.md').is_file():  # never another part's file
+            while name in joined or (folder / f'{name}.md').is_file():  # never another part's file
                 name += '-2'
             out.append(f'New part: rules/{name}.md')
-        order.append(name)
-        path = folder / f'{name}.md'
-        if not path.is_file() or path.read_text(encoding='utf-8') != chunk:
-            applying.write_bytes(path, chunk.encode('utf-8'))
-            out.append(f'Updated: rules/{name}.md')
+        placed.append((heading, chunk, name, latest))
+        latest = name if heading in headings_of.get(name, ()) else latest
+        joined[name] = joined.get(name, '') + chunk
+    order = list(joined)
+    out += _write_parts(ctx, folder, {name: part for name, part in joined.items() if name != PROFILE_RULE}, placed)
     if own is not None and ''.join(own_chunks) != own_text:
         applying.write_bytes(own, ''.join(own_chunks).encode('utf-8'))
         out.append(f'Updated: {posix(own)}')
@@ -85,6 +94,44 @@ def _adopt_claude_md(ctx, live: bytes) -> list:
                                         if key not in ('rules_add', 'rules_remove')},
                                      'rules': order})
     return out
+
+
+def _write_parts(ctx, folder: Path, joined: dict, placed: list) -> list:
+    """Each part of the live CLAUDE.md that differs from what this machine renders, into its rules/ file. Refused
+    before the first write when a level's text would leave its rule with one of `placed`."""
+    from sinterlib import apply as applying
+    listed = ctx.machine.get('rules', [])
+    names = [name for name in [*(each for each in joined if each not in listed), *listed]
+             if name == PROFILE_RULE or (folder / f'{name}.md').is_file()]
+    rendered = {name: data.decode('utf-8') for name, data in
+                rule_parts(replace(ctx, machine={**ctx.machine, 'rules': names}))}
+    out, writes, left = [], {}, set()  # left: rules the level alters, edited here
+    for name, part in joined.items():
+        path = folder / f'{name}.md'
+        shipped = path.read_text(encoding='utf-8') if path.is_file() else None
+        if part in (shipped, rendered.get(name)):
+            continue
+        if shipped is not None and rendered[name].rstrip('\n') != shipped.rstrip('\n'):  # own.md after it adds one
+            out.append(f"Not adopted: rules/{name}.md holds every level's text: edit it there; install puts Sinter's "
+                       'text back.')
+            left.add(name)
+            continue
+        writes[path] = part
+        out.append(f'Updated: rules/{name}.md')
+    for heading, chunk, name, before in placed:
+        if before in left and name != before and _taken(chunk, rendered[before], rendered.get(name, '')):
+            raise Refusal(f'The heading "{heading}" stands inside the text of rules/{before}.md, which holds every '
+                          "level's text and is never adopted: move the heading and your own text out of that section, "
+                          'for example to the end of CLAUDE.md, then adopt again. Nothing was written.')
+    for path, part in writes.items():
+        applying.write_bytes(path, part.encode('utf-8'))
+    return out
+
+
+def _taken(chunk: str, rule: str, own: str) -> bool:
+    """`chunk` (heading line first) holds a line of `rule` that its `own` part does not have."""
+    held = {line for line in chunk.splitlines()[1:] if line.strip()}
+    return bool(held & set(rule.splitlines()) - set(own.splitlines()))
 
 
 def _holds_list(key: str):
@@ -157,6 +204,26 @@ def _refuse_generated(ctx, item_id: str, wants: dict, files: list) -> None:
                           'install rewrites them; edit the file in Sinter instead. Nothing was written.')
 
 
+def _refuse_between_levels(ctx, record, entry_id: str | None = None) -> None:
+    """CLAUDE.md, or setting `entry_id` when a level sets it, while the list names another level than the installed
+    one: what is live would be read as the list's level and go into the wrong place."""
+    from sinterlib import levels  # here: a stopped update may hold this module before that one
+    listed = ctx.machine.get('profile', {}).get('tier')
+    if not record.level or record.level == listed:
+        return
+    if entry_id is not None:
+        files = [name for name in (levels.settings_file(record.level), levels.settings_file(listed)) if name]
+        if not any(entry_id in owned_settings.owned(read_json(ctx.sinter / name, "The level's settings"))
+                   for name in files):
+            return
+    flag = harness_flag(ctx)
+    install = (f' To take the level the list names instead: python sinter.py profile --tier {listed} --apply{flag}.'
+               if listed else '')
+    raise Refusal(f'The level {record.level} is installed, but the list names {listed or "none"}, so adopt cannot tell '
+                  f'your edit from the level\'s own text. To keep the edit, set the list back first: python sinter.py '
+                  f'profile --tier {record.level}{flag}, then adopt again.{install} Nothing was written.')
+
+
 def adopt(ctx, record, item_id: str) -> list:
     from sinterlib import apply as applying
     if not item_id.startswith('settings:'):
@@ -176,6 +243,8 @@ def adopt(ctx, record, item_id: str) -> list:
         value = owned_settings.read(owned_settings.load(ctx.claude / 'settings.json'), live_entry)
         if value is owned_settings.MISSING:
             raise Refusal(f'{entry_id} is not in this machine\'s settings.')
+        if entry_id not in machine_entries:
+            _refuse_between_levels(ctx, record, entry_id)
         if entry_id in machine_entries or ctx.machine_name == LOCAL:  # local: its own list, never shared.json (I1)
             target, data, label = list_holding(
                 ctx, lambda own: entry_id in owned_settings.owned(own.get('settings', {})))
@@ -183,8 +252,11 @@ def adopt(ctx, record, item_id: str) -> list:
             if entry_id == 'permissions.deny' and target == ctx.overlay_path:
                 list_overlay.refuse_kind_deny_dropped(ctx, data, value, label)
         else:
-            target, label = ctx.sinter / 'settings' / 'shared.json', 'settings/shared.json'
-            data = read_json(target, 'The shared settings')
+            from sinterlib import levels  # here: a stopped update may hold this module before that one
+            by_level = entry_id in owned_settings.owned(ctx.level_settings or {})
+            label = levels.settings_file(ctx.machine['profile']['tier']) if by_level else 'settings/shared.json'
+            target = ctx.sinter / label
+            data = read_json(target, "The level's settings" if by_level else 'The shared settings')
             holder = data
         held = owned_settings.read(holder, live_entry)  # its own lines keep their spelling (unexpand's keep)
         keep = frozenset(line for line in held if isinstance(line, str)) if isinstance(held, list) else frozenset()
@@ -204,6 +276,7 @@ def adopt(ctx, record, item_id: str) -> list:
                           f"Sinter's CLAUDE.md: install --apply --discard CLAUDE.md{harness_flag(ctx)} (this one goes to "
                           "the backup folder first); carry any text you keep into "
                           f"{posix(ctx.data)}/sinter/own.md (install adds it to CLAUDE.md) or a project's CLAUDE.md.")
+        _refuse_between_levels(ctx, record)
         out = _adopt_claude_md(ctx, live_path.read_bytes())
         # The live bytes as they are (CRLF too): the next install then reads `replace` and writes LF; recording the
         # LF form would read `edited` forever (plan review I2).

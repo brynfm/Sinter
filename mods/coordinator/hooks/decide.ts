@@ -301,13 +301,11 @@ export const decide = (inputs: Inputs): Decision => {
     })
   }
 
-  // j68: an autonomous day rolled; the coordinator rebuilds its plan. Kept raised, sig the day id: one wake per day,
-  // told again after a refused wake.
+  // An autonomous day rolled, its plan carried over; the coordinator checks it. Kept raised, sig the day id:
+  // one wake per day, told again after a refused wake.
   if (inputs.roll) memory.rolled = inputs.roll
   if (memory.rolled) {
-    const { day: rolledDay, dropped } = memory.rolled
-    const list = dropped.length === 0 ? 'none' : dropped.join(', ')
-    reasons.push({ key: 'dayroll', text: `day rolled; ${dropped.length} pending items dropped: ${list}; rebuild today's plan`, sig: rolledDay })
+    reasons.push({ key: 'dayroll', text: 'day rolled; the plan carried over: check it still fits', sig: memory.rolled.day })
   }
 
   // A key no longer raised is forgotten, unless its session is absent from this board altogether: a record caught

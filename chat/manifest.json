@@ -820,6 +820,16 @@
           "action": "copy"
         },
         {
+          "path": "testing_aside.py",
+          "source": "skills/testing/skill/testing_aside.py",
+          "action": "copy"
+        },
+        {
+          "path": "testing_turn_wait.py",
+          "source": "skills/testing/skill/testing_turn_wait.py",
+          "action": "copy"
+        },
+        {
           "path": "testing_launch.py",
           "source": "skills/testing/skill/testing_launch.py",
           "action": "copy"

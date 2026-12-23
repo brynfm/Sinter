@@ -262,6 +262,9 @@ def test_a_run_warns_when_commit_subjects_name_another_job(repo, monkeypatch):
     assert testing_once.subject_warning(repo.path, 'j550', base) is None
     assert testing_once.subject_warning(repo.path, 'j760', None) is None
     assert testing_once.subject_warning(repo.path, 'j760', 'HEAD') is None  # an empty range
+    repo.write('a/more.txt', 'y')
+    repo.commit(message='Close (j760 review M1)')
+    assert testing_once.subject_warning(repo.path, 'j760', 'HEAD~1') is None
 
 
 def test_a_fix_run_whose_targets_were_all_reused_still_writes_the_line(repo, monkeypatch):
