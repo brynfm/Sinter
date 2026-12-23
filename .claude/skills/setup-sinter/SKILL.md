@@ -5,11 +5,12 @@ description: Use when the user asks to set up or install Sinter on this machine,
 
 # setup-sinter: install Sinter on this machine, guided
 
+For Claude Code. Another tool: follow `<sinter>/AGENTS.md` instead.
 Session folder holds `sinter.py` -> `<sinter>` = it; else read `elsewhere.md` beside this file first (where Sinter is,
-location, sandbox stop). Asked to update, upgrade or pull: `## Update`. Doctor fields are jq-style: `.claude_dir.record_machine` = that key of `doctor --json`.
+location, sandbox stop). Asked to update, upgrade or pull: `## Update`. Doctor fields (dotted) = keys of `doctor --json`.
 
-Talking to the user: plain words, short; ONE decision per message (4e's preferences: one list), each with a
-recommendation and why (from the probe). Every path quoted in commands (`"<sinter>"`, `"<root>"`: a space is likely).
+To the user: plain words, short; ONE decision per message (4e: one list), each with a recommendation and why. Every path
+quoted in commands (`"<sinter>"`, `"<root>"`: a space is likely).
 
 Never: write `settings.json` or anything under `~/.claude` by hand (only `sinter.py` writes there); make, move or
 delete a folder without a yes; touch an existing repo. `adopt` on a `local` machine writes a setting into the local

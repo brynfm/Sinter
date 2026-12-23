@@ -54,6 +54,7 @@ from testing_argv import cannot_start_reason as _cannot_start_reason
 import testing_budget
 import testing_lanes
 import testing_peak
+import testing_rerun
 import testing_turn
 import testing_turn_wait
 from testing_launch import (FAIL_CONTEXT_LINES, FAIL_MARKS, FAIL_SHOWN_LINES, NO_WINDOW, PAUSED_EXIT, POSIX_NICE,
@@ -231,9 +232,53 @@ def antigravity_data_dir(here: Path | None = None) -> Path | None:
     return None
 
 
-def config_root(env: Mapping[str, str]) -> Path:
-    value = _env_get(env, 'CLAUDE_CONFIG_DIR')
-    return Path(value) if value else Path.home() / '.claude'
+def has_record(folder: Path) -> bool:
+    """Whether config folder `folder` holds an install record: `sinter`'s, or an old install's in `cide` until the state
+    move marked it left. Unreadable, or a link whose target is away -> OSError: never read as "no record", which would
+    move the root."""
+    def there(*parts: str) -> bool:
+        try:
+            os.stat(folder.joinpath(*parts))
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        return True
+
+    if there('sinter', 'installed.json') or (there('cide', 'installed.json') and not there('sinter', '.migrated')):
+        return True
+    if os.path.lexists(folder) and not os.path.exists(folder):
+        raise OSError(f'{folder} is a link whose target cannot be reached')
+    return False
+
+
+def account_folders(home: Path) -> list[Path]:
+    """Each account's `.claude-<name>` in the home folder with a record, by name. Lists it; unreadable -> OSError."""
+    names = sorted(name for name in os.listdir(home) if os.path.normcase(name).startswith('.claude-'))
+    return [home / name for name in names if has_record(home / name)]
+
+
+def own_root(home: Path) -> Path | None:
+    """Home's `.sinter` when Sinter is recorded there and in no Claude folder, else None."""
+    own = home / '.sinter'
+    return own if config_root({}, home) == own else None
+
+
+def config_root(env: Mapping[str, str], home: Path | None = None) -> Path:
+    """The folder Sinter works from: CLAUDE_CONFIG_DIR; home's `.sinter` when only it has a record; else home's
+    `.claude`, also when an account's `.claude-<name>` has a record (it may be a hand copy: never picked here) or a
+    folder is unreadable. Copied into every script that runs alone (source: sinterlib/roots.py);
+    tests/test_sinter_data_dir.py keeps the copies equal."""
+    value = env.get('CLAUDE_CONFIG_DIR')
+    if value is None and os.name == 'nt' and env is not os.environ:  # a plain dict may hold the name in another case
+        value = next((found for name, found in env.items() if name.upper() == 'CLAUDE_CONFIG_DIR'), None)
+    if value:
+        return Path(value)
+    home = Path.home() if home is None else home
+    claude, own = home / '.claude', home / '.sinter'
+    try:  # the home folder is listed last: only a machine with an own record pays for it
+        alone = not has_record(claude) and has_record(own) and not account_folders(home)
+    except OSError:
+        return claude
+    return own if alone else claude
 
 
 def record_base(env: Mapping[str, str]) -> Path:
@@ -944,10 +989,14 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
                 if getattr(args, 'only', None):  # one target of the selection, narrowed as in the whole run
                     not_running.update({n: 'not named by --only' for n in names if n not in args.only})
                     names = [n for n in names if n in args.only]
+                if (new_work := getattr(args, 'new_work', None)) is not None:  # --failed: only these paths pick targets
+                    wanted = set(select(config, new_work).targets)
+                    names = [n for n in names if n in wanted or config.target(n).always]
                 uncovered = selection.uncovered
                 if uncovered:
                     scope += f'; {len(uncovered)} not covered by any target'
-                picks = {n: [p for p in touched if matches(config.target(n).inputs, p)] for n in names}
+                picks = {n: [p for p in touched if matches(config.target(n).inputs, p)
+                             and (new_work is None or p in new_work or config.target(n).always)] for n in names}
                 narrowed = testing_select.narrow(root, {n: (config.target(n).command, config.target(n).paths)
                                                         for n in names}, picks,
                                                  {n: [p for p in picks[n] if not matches(config.target(n).paths, p)]
@@ -1097,7 +1146,7 @@ def build_parser() -> argparse.ArgumentParser:
     pick.add_argument('--main', action='store_true', help="the main tier: the map's targets with main: true (a push's top seams)")
     pick.add_argument('--one', nargs=2, metavar=('TARGET', 'TEST'),
                       help="one named test through the target's `one` command: never escalates, reuses and records nothing")
-    pick.add_argument('--failed', action='store_true', help="only what the job's one targeted run failed")
+    pick.add_argument('--failed', action='store_true', help="what the job's one targeted run failed, plus what the fix newly touches")
     run.add_argument('--job', metavar='ID', help='the job this targeted run is for (else SINTER_JOB, the branch, '
                      'the commits since REF); "none": not a job\'s run')
     run.add_argument('--fresh', action='store_true', help='reuse nothing')
@@ -1282,7 +1331,7 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
     records = with_shared(read_records(folder), os.environ)
     now = now_utc()
     if getattr(args, 'failed', False):
-        return _run_failed(config, root, args, report, records, folder)
+        return testing_rerun.run_failed(config, root, args, report, records, folder, turn, sys.modules[__name__])
     if args.fix and (args.target or args.files or args.main or args.full or not args.since):
         message = 'REFUSED: --fix needs --since BASE and no --target, --files, --main or --full'
         print(message, file=sys.stderr)
@@ -1612,101 +1661,6 @@ def _plan_unproven(config: Config, root: Path, plan: RunPlan, base: str | None) 
 def _untargeted(config: Config, uncovered: Sequence[str], forced: Sequence[str]) -> Sequence[str]:
     """The changed paths nothing tests: beside a full_on path too, unless a full command (it may read them) ran."""
     return uncovered or (() if config.full.command is not None else forced)
-
-
-def _run_failed(config: Config, root: Path, args: argparse.Namespace, report: _Report,
-                records: Sequence[Mapping[str, Any]], folder: Path) -> int:
-    """`run --failed`: only what the job's one targeted run failed; writes the job's next line with what still fails."""
-    job = testing_once.job_id(root, args.job, None, os.environ)
-    if job is None:  # no id to go by: this session's last targeted run
-        mine = _who()['session']
-        job = next((r.get('job') for r in reversed(records) if r.get('kind') == testing_once.JOB_KIND
-                    and (r.get('who') or {}).get('session') == mine), None)
-    last = None if job is None else testing_once.last_run(records, job)
-    if last is None:
-        print('--failed: no targeted run is recorded for this job (pass --job ID)', file=sys.stderr)
-        return 2
-    failed = dict(last.get('failed') or {})
-    report.data.update(scope=f'failed tests of {job} (--failed)', full=False, selected=list(failed), not_running={})
-    if not failed:
-        report.say(f'testing.py run: {job}: nothing failed, nothing to rerun')
-        return report.finish(0)
-    report.say(f'testing.py run: {job}: only what failed, in {", ".join(failed)}')
-    words: list[str] = []
-    still: dict[str, list[str]] = {}
-    gone: dict[str, list[str]] = {n: list(t) for n, t in (last.get('gone') or {}).items()}  # kept: a vanished test is never a quiet pass
-    tested = tree_entries(root)
-
-    def vanished(name: str, ids: Sequence[str], why: str) -> None:
-        gone[name] = list(dict.fromkeys([*gone.get(name, []), *ids]))
-        report.say(f'{"GONE":<11}{name}  ({why}): {", ".join(ids)}')
-
-    with tempfile.TemporaryDirectory(prefix='sinter-tests-') as temp:
-        work = Path(temp)
-        for sub in ('logs', 'junit'):
-            (work / sub).mkdir(exist_ok=True)
-        for name, tests in failed.items():
-            command, junit = _unit_command(config, name)
-            if tests:
-                lost = [t for t in tests if not testing_once.still_there(root, t)]
-                if lost:
-                    vanished(name, lost, 'renamed or removed')
-                    tests = [t for t in tests if t not in lost]
-                    if not tests:
-                        continue
-            one = None if name == 'full' else config.target(name).one
-            for attempt in range(2):  # a second pass runs the ids left after pytest named a removed one
-                argv = testing_once.rerun_argv(command, one, tests)
-                outcome = run_command(name, argv, root, work, _timeout(config, name), junit and argv == list(command))
-                report.result(outcome, keep_log=False)
-                lost = testing_once.missing_tests(outcome.log, tests, root) if outcome.word == 'FAIL' and attempt == 0 else []
-                if not lost:
-                    break
-                vanished(name, lost, 'not found: removed by the fix')
-                tests = [t for t in tests if t not in lost]
-                if not tests:
-                    outcome = None
-                    break
-            if outcome is None:
-                continue
-            words.append(outcome.word)
-            if outcome.word == 'FAIL':
-                still[name] = testing_once.failed_tests(outcome.log) or tests
-            elif outcome.word != 'PASS':
-                still[name] = tests
-    base = last.get('base') if isinstance(last.get('base'), str) and last.get('base') else None
-    changed = None if base is None else _changed_since(root, base)  # the fix may have brought a path without a target
-    selected = select(config, changed or ())
-    head, why = _unproven(config, root, tested, base,
-                          selected.uncovered or (() if 'full' in failed else selected.forced_full_by),
-                          'full' in failed or selected.full and config.full.command is not None)
-    if why is None and (last.get('committed_tree') is not True or base is not None and changed is None):
-        why = testing_once.FIRST_RUN  # its passes count too, however many reruns lie between
-    if why is None and not _same_map(root, str(last.get('head'))):
-        why = testing_once.OTHER_MAP
-    proven = why is None
-    # `covered` trusts a fixed job (the failures all pass on this rerun) only when the first run had nothing but
-    # PASS and FAIL units, a known base, HEAD's own content rerun and no vanished test; a `--target` run has no
-    # base and never counts.
-    # Only the failed tests rerun on the fixed head (the decision of 2026-12-17: a fixed job is covered); the first
-    # run must itself have run on committed work, else its passes prove nothing about the commits.
-    fixed = (last.get('only_failed') is True and proven and base is not None
-             and not still and not gone
-             and bool(words) and all(word == 'PASS' for word in words))
-    line = {'kind': testing_once.JOB_KIND, 'job': job, 'head': head,
-            'time': stamp(now_utc()), 'failed': still, 'who': _who(), 'base': base, 'committed_tree': proven,
-            'only_failed': last.get('only_failed') is True, 'clean': fixed, **({'gone': gone} if gone else {}),
-            **({'fix': True} if last.get('fix') is True else {})}  # the fix lineage stays marked
-    if not _append_lines(folder, [line]):
-        report.note(f'not recorded: the record folder cannot be written ({folder})')
-    if why is None and last.get('only_failed') is not True:
-        why = testing_once.NOT_STARTED
-    if base is not None and not still and gone:
-        report.note(testing_once.gone_text(gone))
-    if base is not None and not still and why:
-        report.note(testing_once.unproven_note(why))
-    return report.finish(1 if 'FAIL' in words else 3 if 'CANNOT RUN' in words
-                         else PAUSED_EXIT if 'PAUSED' in words else 0)
 
 
 def _place_kept(turn: testing_turn.Turn) -> str:

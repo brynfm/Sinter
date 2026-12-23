@@ -8,6 +8,7 @@ from sinterlib.old_install import recorded
 CLAUDE, ANTIGRAVITY, CODEX = 'claude', 'antigravity', 'codex'  # harness: what Sinter installs into (j56)
 HARNESSES = (CLAUDE, ANTIGRAVITY, CODEX)  # parser choices and list validation only; loops walk SWEPT_HARNESSES
 CODEX_PREFIXES = ('.codex/sinter/', '.agents/skills/')  # codex ids under home: only these folders (plus codex's ids)
+SHARED_SKILL_RECORD = '.agents/sinter/installed.json'  # one more codex id: the shared skill record
 
 
 @dataclass(frozen=True)
@@ -31,7 +32,7 @@ HARNESS_TRAITS = {
     CODEX: HarnessTraits(swept=False, owns_settings=False, settings_backup=False, retires_claude_files=False,
                          plugin_tree=False, write_prefixes=CODEX_PREFIXES,
                          link_seeds=('.codex', '.codex/sinter', '.codex/sinter/backup', '.codex/sinter/guard',
-                                     '.agents', '.agents/skills'),
+                                     '.agents', '.agents/skills', '.agents/sinter'),
                          commands=('install', 'uninstall', 'profile')),
 }
 

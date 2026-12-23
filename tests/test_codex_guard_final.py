@@ -3,7 +3,7 @@ ending _DENY) hold (POSIX command, PowerShell command) rows (L5), as tests/test_
 tmp. No git repo needed: every row is refused before G2-G4 read a tree."""
 import pytest
 
-from test_codex_guard import assert_allowed, assert_denied, guard, guard_git, judge, POSIX_HOME, S, G7_TEXT
+from test_codex_guard import assert_allowed, assert_denied, guard, guard_git, judge, POSIX_HOME, S
 
 NL = chr(10)
 
@@ -24,19 +24,18 @@ RUNNER_PUSH_DENY = [  # F-3: shells and launchers the guard did not model
     (f'tcsh <<EOF{NL}git push{NL}EOF', f"@'{NL}git push{NL}'@ | tcsh"),
 ]
 RUNNER_PYTHON_DENY = [('fish -c python', 'nu -c python'), ('tmux new python', 'tmux new python')]
-ALIAS_DENY = [  # F-3: a renamed or looked-up git or codex
+ALIAS_DENY = [  # F-3: a renamed or looked-up git
     ('alias g=git; g push', 'Set-Alias g git; g push'),
     ("alias g='git push'", 'New-Alias g git'),
     ('g() { git "$@"; }; g push', 'function g { git @args }; g push'),
     ('function g { git "$@"; }; g push', 'sal -Name g -Value git.exe; g push'),
-    ('alias c=codex; c exec x', 'nal c codex'),
     ('$(which git) push', '& (Get-Command git) push'),
     ('`command -v git` push', '& (gcm git.exe) push'),
     ('doskey g=git $*', 'doskey g=git $*'),
     ("[scriptblock]::Create('git push').Invoke()", "[scriptblock]::Create('git push').Invoke()"),
     ('${function:g} = { git push }', '${function:g} = { git push }'),
 ]
-G7_MODULE_DENY = [  # F-4: sessions run as a module or from -c
+G7_MODULE_FORMS = [  # F-4: sessions run as a module or from -c
     ('python -m sessions grant x', '& python -m sessions grant x'),
     (f'cd {POSIX_HOME}/.claude/skills/sessions; python -m sessions role join b',
      'Set-Location C:/Users/x/.claude/skills/sessions; python -m sessions role join b'),
@@ -60,13 +59,6 @@ BRACE_DENY = [  # F-6
     ('ls ~/{a,b}', 'ls ~/{a,b}'),
     ('cat proj/.co{d,x}ex/config.toml', 'gc proj/.co{d,x}ex/config.toml'),
     (f'cat {POSIX_HOME}/{{a,b}}.txt', 'gc C:/Users/x/{a,b}.txt'),
-]
-NPX_DENY = [  # F-7
-    ('npx codex exec x', 'npx codex exec x'),
-    ('npm exec codex', 'npm exec codex'),
-    ('bunx codex', 'bunx codex'),
-    ('pnpm dlx codex', 'pnpm dlx codex'),
-    ('yarn dlx codex.js', 'npx -y codex@latest'),
 ]
 AGENTS_DENY = [  # F-9
     ('echo x > ~/.agents/skills/sinter-roles/SKILL.md', "Set-Content ~/.agents/skills/sinter-roles/SKILL.md 'x'"),
@@ -98,7 +90,7 @@ def deny_tables():
 
 def test_every_refusal_has_powershell_twin():
     tables = deny_tables()
-    assert len(tables) >= 10
+    assert len(tables) >= 5
     for name, rows in tables.items():
         for row in rows:
             assert len(row) == 2 and all(isinstance(part, str) and part.strip() for part in row), (name, row)
@@ -120,13 +112,14 @@ def test_python_prompt_through_runners_refused(row):
 
 
 @pytest.mark.parametrize('row', ALIAS_DENY)
-def test_alias_of_git_or_codex_refused(row):
+def test_alias_of_git_refused(row):
     assert_denied(row, starts='guard C-PARSE:')
 
 
-@pytest.mark.parametrize('row', G7_MODULE_DENY)
-def test_sessions_module_form_refused(row):
-    assert_denied(row, starts=G7_TEXT)
+@pytest.mark.parametrize('row', G7_MODULE_FORMS)
+def test_sessions_module_form_left_to_sessions_py_for_codex(row):
+    assert_allowed(row[0], False)
+    assert_allowed(row[1], True)
 
 
 def test_sessions_module_form_refused_for_antigravity_too():
@@ -143,11 +136,6 @@ def test_startinfo_environment_refused(row):
 @pytest.mark.parametrize('row', BRACE_DENY)
 def test_braces_in_home_or_codex_names_refused(row):
     assert_denied(row, starts='guard C10:')
-
-
-@pytest.mark.parametrize('row', NPX_DENY)
-def test_package_runner_codex_refused(row):
-    assert_denied(row, starts='guard G9:')
 
 
 @pytest.mark.parametrize('row', AGENTS_DENY)

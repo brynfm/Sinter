@@ -10,27 +10,36 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from functools import lru_cache
+from itertools import combinations, product
 from pathlib import Path
 
 WINDOWS = os.name == 'nt'  # globs case-blind there, as testing.py's
 
-TASK_HEADING = re.compile(r'### Task(?![A-Za-z0-9_])')  # a `### Task` heading, id parsed or refused
-TASK_ID = re.compile(r'### Task (\d+[a-z]?)(?::|\s|$)')
+# a `### Task` or `### T<digit>` heading, id parsed or refused
+TASK_HEADING = re.compile(r'### (?:Task(?![A-Za-z0-9_])|(?P<short>T)(?=\d))')
+TASK_ID = re.compile(r'### (?:Task |T)(\d+[a-z]?)(?::|\.(?=\s|$)|\s|$)')
 HEADING = re.compile(r'#{1,3}(?:\s|$)')  # ends a task section
 FENCE = re.compile(r'[ \t]*(`{3,}|~{3,})(.*)')  # a fence run and the rest of its line
-MARK = re.compile(r'Batch: Task (\d+[a-z]?)((?:, Task \d+[a-z]?)*)')
+MARK = re.compile(r'Batch: (?:Task |T)(\d+[a-z]?)((?:, (?:Task |T)\d+[a-z]?)*)')
 MARK_MEMBER = re.compile(r'\d+[a-z]?')
 # reads as a mark once indent, a quote, a bullet and bold are stripped, any case: refused unless it starts `Batch:`
 NEAR_MARK = re.compile(r'[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?[*_ \t]*(?i:batch)[*_ \t]*:')
 SPAN = re.compile(r'`([^`]+)`')
 VERB = re.compile(r'\b(Create|Modify|Test|Delete|Move)\b')
-AS_MODIFY = {'Delete': 'Modify', 'Move': 'Modify'}
+ANY_VERB = re.compile(r'\b(Create|Modify|Tests?|Delete|Move)\b', re.IGNORECASE)  # in a plain `Files:` block
+PLAIN_FILES = 'Files:'  # starts its line; `**Files:**` stands anywhere in one
+BRACES = re.compile(r'\{([^{}]*)\}')
+READ_AS = {'Delete': 'Modify', 'Move': 'Modify', 'Tests': 'Test'}
 LINE_SUFFIX = re.compile(r':\d+(?:-\d+)?$')
 TOP_BULLET = re.compile(r'(?:[-*+]|\d+\.)\s')  # at column 0: a new list item, the verb does not carry into it
 BULLET = re.compile(r'\s*(?:[-*+]|\d+\.)\s')
 STEP = re.compile(r'\s*[-*+]\s+\[[ xX]\]')
+RISKY_LINE = re.compile(r'\s*(?:(?:[-*+]|\d+\.|#{1,6})\s+)?[*_]*risky(?![A-Za-z0-9_])', re.IGNORECASE)
+RISKY = re.compile(RISKY_LINE.pattern + r'[*_]*:[*_\s]*(yes|no)(?![A-Za-z0-9])', re.IGNORECASE)  # any reason after it
+PATH_WORD = re.compile(r'[\w.*-]*(?:[/.][\w.*-]+)+')
 DECORATOR = re.compile(r'@[\w.]+(?:\([^)]*\))?\s*')
 NAME_END = re.compile(r'[(\s:=\[]')
 NAME_LEAST = 4
@@ -40,7 +49,14 @@ BEFORE_PAREN = re.compile(r'([A-Za-z_][A-Za-z0-9_]*)[ \t]*$')  # the identifier 
 KEYWORDS = ('class', 'def', 'async', 'function', 'export', 'default', 'const', 'let', 'var', 'fn', 'pub', 'struct',
             'enum', 'trait', 'interface', 'type', 'static', 'impl', 'public', 'private', 'protected', 'abstract')
 LEADING_KEYWORD = re.compile(r'(?:' + '|'.join(KEYWORDS) + r')(?:[(][^)]*[)])?[ \t]+')  # `pub(crate) fn` too
-CONSUMES = re.compile(r'\s*(?:[-*+]|\d+\.)\s+(?:\*\*)?Consumes')  # a Consumes bullet ends a Produces block
+LABEL = r'\s*(?:(?:[-*+]|\d+\.)\s+)?[*_]*'  # before a label word: a bullet, bold
+INTERFACES = r'interfaces(?=\s*[:,(—–]|\s+-|\*\*|__)'  # the label, never the word in prose
+CONSUMES = re.compile(r'\s*(?:[-*+]|\d+\.)\s+(?:(?:\*\*)?Consumes'  # a Consumes bullet ends a Produces block
+                      r'|(?i:[*_]*' + INTERFACES + r'(?!.*\bproduces\b).*\bconsumes\b))')
+PRODUCES = re.compile(r'.*Produces|(?i:' + LABEL + r'(?:produces\b|' + INTERFACES + r'.*\bproduces\b))')
+INTERFACE_LINE = re.compile(LABEL + r'(?:produces\b|consumes\b|' + INTERFACES + ')', re.IGNORECASE)
+SLASHED = re.compile(r'[^\s()]*/[^\s()]*')
+RISKY_HEADING = re.compile(r'#.*[(\[]risky', re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -57,6 +73,11 @@ class PlanTask:
     section: str  # heading through the line before the next level 1-3 heading, LF-joined, fences kept
     files: tuple[FileSpan, ...]
     produces: tuple[str, ...]  # names, in plan order, each once
+    # read by `batch --ready` only:
+    risky: bool = False  # `Risky: yes`, or `(risky` or `[risky` in the heading
+    unread: bool = False  # its Files hold a refused line
+    loose: tuple[str, ...] = ()  # words of its Files outside backticks with a `/` or `.` inside
+    code_names: bool = False  # a code block follows a produces label: its names are not read
 
 
 @dataclass(frozen=True)
@@ -103,6 +124,62 @@ def has_mark(text: str) -> bool:
     lines = _lines(text)
     return any(line.startswith('Batch:') or NEAR_MARK.match(line)
                for line, fenced in zip(lines, _fenced(lines)) if not fenced)
+
+
+def risky_lists(text: str, first_line: int) -> tuple[set[str], list[str]]:
+    """The tasks `Risky` lines and headings name, and those lines not surely read whole (`Line <n>: ...`). A section's
+    `Risky: yes` and `no` are its task's own; another line in it may mean that task, so it is reported too, unless the
+    task is done (its heading stands before `first_line`)."""
+    lines = _lines(text)
+    fenced = _fenced(lines)
+    tasks = parse_plan(text)[0]
+    held: set[str] = set()
+    unread: list[str] = []
+    for number, line in enumerate(lines, 1):
+        if fenced[number - 1] or not RISKY_LINE.match(line):
+            continue
+        inside = next((task for task in tasks if task.line <= number <= task.line + task.section.count(chr(10))), None)
+        found = RISKY.match(line)
+        if inside is not None and found is not None:
+            continue
+        whole = False
+        if found is None or found.group(1).lower() == 'yes':
+            named, whole = _risky_named(lines, fenced, number, tasks)
+            held |= named
+        if not whole or (inside is not None and inside.line >= first_line):
+            unread.append(f'Line {number}: {line.strip()}')
+    return held, unread
+
+
+def _risky_named(lines: list[str], fenced: list[bool], number: int, tasks: list[PlanTask]) -> tuple[set[str], bool]:
+    """The tasks the list from line `number` names, and whether that is surely all: at least one, no range, no unknown
+    id, none by place, no bare id left over, no code block straight after. The list: its paragraph, and past a blank
+    line while a bullet or an indented line follows (after a heading: any line)."""
+    end = number
+    heading = lines[number - 1].startswith('#')
+    while end < len(lines) and not fenced[end] and not HEADING.match(lines[end]):
+        if not lines[end].strip():
+            after = next((line for line in lines[end:] if line.strip()), '')
+            if not (BULLET.match(after) or after[:1].isspace() or (end == number and heading)):
+                break
+        end += 1
+    paragraph = PlanTask('', number, chr(10).join(lines[number - 1:end]), (), ())
+    text = chr(10).join(line for _number, line in _joined_lines(paragraph))
+    named: set[str] = set()
+    whole = RELATIVE.search(text) is None and not (end < len(lines) and fenced[end])
+    for reference in _references(paragraph):
+        named |= {task.id for task in tasks if _names(reference, task.id)}
+        known = all(any(_names(replace(reference, names=(name,)), task.id) for task in tasks)
+                    for name in reference.names)
+        ranged = any(low != high for low, high, _letter in reference.names)
+        whole = whole and reference.fault is None and known and not ranged
+        text = text.replace(reference.text, ' ', 1)
+    return named, whole and bool(named) and BARE_ID.search(text) is None
+
+
+def without_lines(text: str, first: int, last: int) -> str:
+    """The plan with lines first..last blanked, the numbers of the others kept."""
+    return chr(10).join('' if first <= number <= last else line for number, line in enumerate(_lines(text), 1))
 
 
 def glob_match(pattern: str, path: str) -> bool:
@@ -230,11 +307,13 @@ def _mark(line: str, number: int, line_number: int, refusals: list[tuple[int, st
 
 
 def _task_id(line: str, line_number: int, refusals: list[tuple[int, str]]) -> str | None:
-    if not TASK_HEADING.match(line):
+    heading = TASK_HEADING.match(line)
+    if heading is None:
         return None
     found = TASK_ID.match(line)
     if found is None:
-        refusals.append((line_number, f'Line {line_number}: a task heading reads "### Task <number>[letter]": '
+        form = '### T<number>[letter]:' if heading['short'] else '### Task <number>[letter]'
+        refusals.append((line_number, f'Line {line_number}: a task heading reads "{form}": '
                                       f'{line.strip()}'))
         return None
     return found.group(1)
@@ -244,18 +323,39 @@ def _task(task_id: str, lines: list[str], fenced: list[bool], start: int, end: i
           refusals: list[tuple[int, str]]) -> PlanTask:
     files: list[FileSpan] = []
     produces: list[str] = []
+    refused: list[tuple[int, str]] = []
+    loose: list[str] = []
+    code_names = False
     index = start + 1
     while index < end:
         line = lines[index]
         if fenced[index]:
             index += 1
-        elif '**Files:**' in line:
-            index = _files_block(task_id, lines, fenced, index, end, files, refusals)
-        elif 'Produces' in line:
+        elif '**Files:**' in line or line.startswith(PLAIN_FILES):
+            block = index
+            index = _files_block(task_id, lines, fenced, block, end, files, refused)
+            loose += [word.rstrip('.') for text in lines[block:index]
+                      for word in PATH_WORD.findall(SPAN.sub(' ', text))]
+        elif PRODUCES.match(line):
             index = _produces_block(lines, fenced, index, end, produces)
+            code_names = code_names or _code_follows(lines, fenced, index, end)
         else:
             index += 1
-    return PlanTask(task_id, start + 1, '\n'.join(lines[start:end]), tuple(files), tuple(dict.fromkeys(produces)))
+    refusals += refused
+    marks = [RISKY.match(lines[index]) for index in range(start + 1, end) if not fenced[index]]
+    risky = RISKY_HEADING.match(lines[start]) is not None or any(
+        mark is not None and mark.group(1).lower() == 'yes' for mark in marks)
+    return PlanTask(task_id, start + 1, '\n'.join(lines[start:end]), tuple(files), tuple(dict.fromkeys(produces)),
+                    risky, bool(refused), tuple(loose), code_names)
+
+
+def _code_follows(lines: list[str], fenced: list[bool], index: int, end: int) -> bool:
+    """Whether the text at `index`, a produces label's wrapped rest and blank lines passed over, is a code block."""
+    while index < end and not fenced[index] and not _block_ends(lines[index]) and not BULLET.match(lines[index]):
+        index += 1
+    while index < end and not lines[index].strip():
+        index += 1
+    return index < end and fenced[index]
 
 
 def _block_ends(line: str) -> bool:
@@ -265,41 +365,64 @@ def _block_ends(line: str) -> bool:
 
 def _files_block(task_id: str, lines: list[str], fenced: list[bool], start: int, end: int, files: list[FileSpan],
                  refusals: list[tuple[int, str]]) -> int:
-    """Reads the block from its `**Files:**` line; returns the index after it."""
+    """Reads the block from its `**Files:**` or plain `Files:` line; returns the index after it. A plain one ends at an
+    INTERFACE_LINE too, a path in that line's bullet still counted; the bold one reads on, as the plans already proven
+    with it."""
+    plain = '**Files:**' not in lines[start]
     verb: str | None = None
     index = start
     while index < end:
         line = lines[index]
         if index == start:
-            text = line.split('**Files:**', 1)[1]
+            text = line.split(PLAIN_FILES if plain else '**Files:**', 1)[1]
         elif fenced[index] or _block_ends(line):
+            break
+        elif plain and INTERFACE_LINE.match(line):
+            if BULLET.match(line):
+                files += [FileSpan('Modify', _file_path(path), index + 1) for span in SPAN.findall(line)
+                          if SLASHED.fullmatch(span.strip()) for path in _braces_out(span.strip())]
             break
         else:
             text = line
             if TOP_BULLET.match(line):
                 verb = None
-        verb = _spans_with_verbs(task_id, text, verb, index + 1, files, refusals)
+        verb = _spans_with_verbs(task_id, text, verb, index + 1, files, refusals, plain)
         index += 1
     return index
 
 
 def _spans_with_verbs(task_id: str, text: str, verb: str | None, line_number: int, files: list[FileSpan],
-                      refusals: list[tuple[int, str]]) -> str | None:
-    """Adds each backticked span on one line with the last verb word before it; returns the verb carried on."""
+                      refusals: list[tuple[int, str]], plain: bool) -> str | None:
+    """Adds each backticked span on one line with the last verb word before it; returns the verb carried on. A plain
+    block takes verbs in either case and one path per word of a `{a,b}`."""
     position = 0
     for found in SPAN.finditer(text):
-        words = VERB.findall(text[position:found.start()])
-        if words:
-            verb = AS_MODIFY.get(words[-1], words[-1])
+        verb = _last_verb(text[position:found.start()], plain) or verb
         position = found.end()
         span = found.group(1).strip()
         if verb is None:
             refusals.append((line_number, f'Line {line_number}: Task {task_id}\'s Files name {span} with no '
                                           f'Create, Modify, Test, Delete or Move word before it'))
             continue
-        files.append(FileSpan(verb, _file_path(span), line_number))
-    words = VERB.findall(text[position:])
-    return AS_MODIFY.get(words[-1], words[-1]) if words else verb
+        files += [FileSpan(verb, _file_path(path), line_number) for path in (_braces_out(span) if plain else [span])]
+    return _last_verb(text[position:], plain) or verb
+
+
+def _last_verb(text: str, plain: bool) -> str | None:
+    words = (ANY_VERB if plain else VERB).findall(text)
+    if not words:
+        return None
+    word = words[-1].capitalize()
+    return READ_AS.get(word, word)
+
+
+def _braces_out(span: str) -> list[str]:
+    """`pkg/{a,b}.py` -> `pkg/a.py`, `pkg/b.py`: left whole it would meet no other task's file."""
+    found = BRACES.search(span)
+    if found is None or ',' not in found.group(1):
+        return [span]
+    return [path for word in found.group(1).split(',')
+            for path in _braces_out(span[:found.start()] + word.strip() + span[found.end():])]
 
 
 def _file_path(span: str) -> str:
@@ -308,7 +431,7 @@ def _file_path(span: str) -> str:
 
 
 def _produces_block(lines: list[str], fenced: list[bool], start: int, end: int, produces: list[str]) -> int:
-    """Reads the line holding `Produces` and the bullet lines after it; returns the index after them."""
+    """Reads the line PRODUCES matches and the bullet lines after it; returns the index after them."""
     index = start
     while index < end:
         line = lines[index]
@@ -399,6 +522,10 @@ RELATIVE = re.compile(r'(?<![A-Za-z0-9_])(?i:(?:previous|prior|preceding|next|fo
                       r'|tasks?[ \t]+(?:above|below))(?![A-Za-z0-9_])')  # a task named by its place (review N5)
 
 
+# what references leave over that may be a task: `5` in `T3 (with T4), 5.`, `t5`, the `b` of `T2a: locks, b`
+BARE_ID = re.compile(r'(?<!\w)(?<!\d\.)t?\d+[a-z]?(?!\w|\.\w)|[,;/&+]\s*[b-z](?!\w)')
+
+
 @dataclass(frozen=True)
 class _Reference:
     text: str  # the token as written, tail included
@@ -458,54 +585,53 @@ def _mark_problems(batch: Batch, batches: list[Batch], tasks: list[PlanTask]) ->
     return problems
 
 
+def shared_paths(members: list[PlanTask]) -> Iterator[tuple[PlanTask, FileSpan, PlanTask, FileSpan]]:
+    """B1 by pair: two members' spans that can name one file."""
+    for first, second in combinations(members, 2):
+        for a, b in product(first.files, second.files):
+            if globs_overlap(a.path, b.path):
+                yield first, a, second, b
+
+
 def _overlaps(prefix: str, members: list[PlanTask]) -> list[str]:
-    """B1: two members' spans that can name one file."""
-    problems: list[str] = []
-    for position, first in enumerate(members):
-        for second in members[position + 1:]:
-            for a in first.files:
-                for b in second.files:
-                    if globs_overlap(a.path, b.path):
-                        problem = (f"{prefix}: Task {first.id}'s {_code(a.path)} (line {a.line}) and "
-                                   f"Task {second.id}'s {_code(b.path)} (line {b.line}) can name the same file.")
-                        if problem not in problems:
-                            problems.append(problem)
-    return problems
+    return list(dict.fromkeys(
+        f"{prefix}: Task {first.id}'s {_code(a.path)} (line {a.line}) and Task {second.id}'s {_code(b.path)} "
+        f"(line {b.line}) can name the same file." for first, a, second, b in shared_paths(members)))
 
 
 def _dependencies(prefix: str, members: list[PlanTask]) -> list[str]:
-    """B2: a member's section naming another member (a task named by its place refuses too), or using a name another
-    member produces."""
-    problems: list[str] = []
+    return list(dict.fromkeys(f'{prefix}: {words}' for *_pair, words in dependencies(members)))
+
+
+def dependencies(members: list[PlanTask]) -> Iterator[tuple[str, str | None, bool, str]]:
+    """B2 by pair: (member, the other, whether the other produces a name the member uses, the refusal's words). A
+    member's section naming another member, or using a name another produces; other None = a reference that names no
+    id (by place, unreadable)."""
     for member in members:
         named: set[str] = set()
         for reference in _references(member):
             if reference.fault is not None:
-                problem = (f"{prefix}: Task {member.id}'s section line {reference.line}: {_code(reference.text)} "
-                           f"{reference.fault}")
-                if problem not in problems:
-                    problems.append(problem)
+                yield member.id, None, False, (f"Task {member.id}'s section line {reference.line}: "
+                                               f"{_code(reference.text)} {reference.fault}")
                 continue
             for other in members:
                 if other.id != member.id and other.id not in named and _names(reference, other.id):
                     named.add(other.id)
-                    problems.append(f"{prefix}: Task {member.id}'s section names Task {other.id} at line "
-                                    f"{reference.line} ({_code(reference.text)}).")
+                    yield member.id, other.id, False, (f"Task {member.id}'s section names Task {other.id} at line "
+                                                       f"{reference.line} ({_code(reference.text)}).")
         for line_number, line in _joined_lines(member):
             for found in RELATIVE.finditer(line):
-                problem = (f"{prefix}: Task {member.id}'s section line {line_number}: {_code(found.group(0))} names a "
-                           f"task by its place; name the task by its id.")
-                if problem not in problems:
-                    problems.append(problem)
+                yield member.id, None, False, (f"Task {member.id}'s section line {line_number}: "
+                                               f"{_code(found.group(0))} names a task by its place; name the task "
+                                               f"by its id.")
     for producer in members:
         for name in producer.produces:
             word = re.compile(r'(?<![A-Za-z0-9_])' + re.escape(name) + r'(?![A-Za-z0-9_])')
             for user in members:
-                line = next((number for number, text in _scanned_lines(user) if word.search(text)), None)
-                if user is not producer and line is not None:
-                    problems.append(f"{prefix}: Task {user.id}'s section uses {_code(name)} at line {line}, which "
-                                    f"Task {producer.id} produces.")
-    return problems
+                used = next((number for number, text in _scanned_lines(user) if word.search(text)), None)
+                if user is not producer and used is not None:
+                    yield user.id, producer.id, True, (f"Task {user.id}'s section uses {_code(name)} at line {used}, "
+                                                       f"which Task {producer.id} produces.")
 
 
 def _scanned_lines(task: PlanTask) -> list[tuple[int, str]]:
@@ -650,11 +776,11 @@ def _span_fault(span: FileSpan, tracked: set[str], files: set[str], folders: set
 SHARED = '; a structural check over every test file: mark its target `batch_shared: true` in .claude/tests.json.'
 
 
-def _target_problems(prefix: str, members: list[PlanTask], test_paths: list[list[str]] | None) -> list[str]:
-    """B5: two members' spans under one test target's paths; a target whose paths hold the exact pattern `**` is a
-    catch-all check, not a component, and is skipped (`dir/**` is a component; review I1).
+def shared_targets(members: list[PlanTask], test_paths: list[list[str]] | None
+                   ) -> Iterator[tuple[list[str], PlanTask, FileSpan, PlanTask, FileSpan]]:
+    """B5 by pair: two members' spans under one test target's paths; a target whose paths hold the exact pattern `**`
+    is a catch-all check, not a component, and is skipped (`dir/**` is a component; review I1).
     No map -> nothing checked (the caller says so)."""
-    problems: list[str] = []
     for patterns in test_paths or []:
         if '**' in patterns:
             continue
@@ -662,9 +788,11 @@ def _target_problems(prefix: str, members: list[PlanTask], test_paths: list[list
                  for span in [next((span for span in member.files
                                     if any(globs_overlap(span.path, pattern) for pattern in patterns)), None)]
                  if span is not None]
-        listed = ', '.join(_code(pattern) for pattern in patterns)
-        for position, (first, a) in enumerate(under):
-            for second, b in under[position + 1:]:
-                problems.append(f"{prefix}: Task {first.id}'s {_code(a.path)} (line {a.line}) and Task {second.id}'s "
-                                f"{_code(b.path)} (line {b.line}) fall under one test target (paths {listed}){SHARED}")
-    return problems
+        for (first, a), (second, b) in combinations(under, 2):
+            yield patterns, first, a, second, b
+
+
+def _target_problems(prefix: str, members: list[PlanTask], test_paths: list[list[str]] | None) -> list[str]:
+    return [f"{prefix}: Task {first.id}'s {_code(a.path)} (line {a.line}) and Task {second.id}'s {_code(b.path)} "
+            f"(line {b.line}) fall under one test target (paths {', '.join(map(_code, patterns))}){SHARED}"
+            for patterns, first, a, second, b in shared_targets(members, test_paths)]

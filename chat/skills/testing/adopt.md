@@ -59,7 +59,8 @@ Goal: `.claude/tests.json` committed, `check-map` clean, the full run measured, 
    only when no other target matches that path; its paths still count as mapped.
    A check every change needs (secret scan, licence header) takes `"always": true`: any changed path it reads
    (`paths`, default all, plus `inputs`) selects it; it never counts as mapping a path, so check-map still lists
-   unmapped files. Never `paths: ["**"]` for this.
+   unmapped files. Never `paths: ["**"]` for this. Name the paths it reads: on all paths, `covered` asks a run of
+   every docs-only commit too.
    Seams first: a target per module seam (its interface tests); internals' tests in their own target with
    `tier: full` once stable.
 9. CLAUDE.md "Done" and gates lines: targeted per task (the testing skill's `run --since <BASE>`), full at key gates

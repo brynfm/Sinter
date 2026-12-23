@@ -1510,5 +1510,5 @@ def test_a_job_whose_target_said_it_cannot_run_reruns_it_through_failed(project)
     project.repo.write('a/t.py', script('a'))
     project.repo.commit(message='j9: machine fixed')
     again = project.repo.cli('run', '--failed', '--job', 'j9')
-    assert again.code == 0 and 'only what failed, in a' in again.out, again.out + again.err
+    assert again.code == 0 and 'what failed, in a' in again.out, again.out + again.err
     assert project.repo.cli('covered', base + '~1', 'HEAD').code == 0

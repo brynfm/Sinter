@@ -372,6 +372,15 @@ def narrow(root: Path, targets: Mapping[str, tuple[Sequence[str], Sequence[str]]
     return result
 
 
+def reached(root: Path, paths: Sequence[str], tests: Collection[str]) -> set[str]:
+    """Those of `paths` that a test file of `tests` is, imports or mentions, at any depth (tests_for's own reach)."""
+    files = _repo_files(root)
+    if files is None or not tests:
+        return set()
+    graph = Graph(root, list(dict.fromkeys([*files, *paths])))  # a deleted path too: its name still has readers
+    return {path for path in paths if graph.tests_for(path, set(tests))}
+
+
 def warning(narrowed: Mapping[str, Narrowed], picks: Mapping[str, Sequence[str]], units: Sequence[str],
             expected: float | None) -> list[str]:
     """One WARNING block when the run takes more than WARN_TEST_FILES test files or WARN_SECONDS; [] otherwise."""

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from sessions_accounts import (
     Account, accounts_path, antigravity_data_dir, load, load_for_write, PLAN_LABELS, Registry, REGISTRY_BUSY, _save)
-from sessions_base import config_root, PLAN_SIZES
+from sessions_base import config_root, own_root, PLAN_SIZES
 from sessions_coordination import file_lock
 from sessions_raised import sinter_folder
 from sessions_state import state_dir
@@ -51,9 +51,11 @@ def _folder_key(folder: Path) -> str:
 
 
 def several_folders(home: Path, state: Path) -> bool:
-    """Whether this machine has a config folder per account: `state`'s folder is not ~/.claude, or another holds an
-    install. The accounts registry is machine-wide and does not say which folder an account uses."""
-    return (_folder_key(state.parent) != _folder_key(home / '.claude')
+    """Whether this machine has a config folder per account: `state`'s folder is neither ~/.claude nor Sinter's
+    own root, or another holds an install. The accounts registry is machine-wide and does not say which folder an
+    account uses."""
+    single = {_folder_key(home / '.claude'), _folder_key(own_root(home) or home / '.claude')}
+    return (_folder_key(state.parent) not in single
             or any(home.glob('.claude-*/sinter/installed.json')))
 
 

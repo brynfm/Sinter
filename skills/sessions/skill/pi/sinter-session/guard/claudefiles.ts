@@ -26,7 +26,7 @@
 // command's words past its program, resolved against the folder it runs in (`cd ~/.claude && cat history.jsonl`); a
 // bare word (no dot or slash: `git log -- history`) is no path; a recursive search (grep -r, rg, ag, ack, findstr /s,
 // Select-String -Recurse) of the home config folder names the login file (claudeWords). `.` and `..` folded first, a
-// segment's trailing dots and spaces dropped (Windows does).
+// segment's trailing dots and spaces dropped (Windows does); each path read by every name it may open (names.ts).
 // Accepted false positives: a commit message or search pattern holding such a path: reword it; a glob in
 // the home config folder matching the file (`ls ~/.claude/*.json`, `cd ~/.claude && ls *`): list the folder instead;
 // `history.jsonl` in any `.claude*` folder, a test fixture too (`.claude/worktrees/x/tests/fixtures/history.jsonl`).
@@ -34,11 +34,12 @@
 // plain path, to a recursive search from inside the config folder naming no folder (`cd ~/.claude && rg x`), to
 // recursive readers outside the grep family (`find ~/.claude -exec cat`, `| xargs cat`, `gci ~\.claude | gc`,
 // `tar cf - ~/.claude`, `git grep`, `grep -d recurse`), to home globs reading the account file (`Get-Content ~\*.json`,
-// `cat ~/.c*`), to Windows `::$DATA` names, to bash's brace form (`{.credentials.json,x}`), to a
-// config folder and the history name joined with no home named (`open('.claude' + '/history.jsonl')`). The raw half
+// `cat ~/.c*`), to bash's brace form (`{.credentials.json,x}`), to a config folder
+// and the history name joined with no home named (`open('.claude' + '/history.jsonl')`). The raw half
 // cuts a quoted home path holding a space (`"/home/robin smith/.claude.json"`); the words half refuses it on POSIX hosts.
 
 import { bashSpelling } from './ansic.ts'
+import { isAscii, namesOn, opened } from './names.ts'
 import { cmdName, fileHint, resolvePath, type Command, type Parsed } from './shell.ts'
 
 export type ClaudeFile = 'login' | 'history' | 'account'
@@ -168,6 +169,9 @@ export const folded = (path: string): string => {
   }
   return lead + kept.join('')
 }
+
+// Every reading of `path` (names.ts), folded.
+const readAs = (path: string): string[] => [...new Set(opened(path).map(folded))]
 
 // `name` (global, starting at a separator) under a config folder at any depth.
 const underConfig = (name: RegExp, text: string): boolean => {
@@ -347,7 +351,14 @@ const backedUp = (text: string, patterns: HomePatterns): boolean => {
 
 // Which Claude file `path` names, if any; `home`: the session's home folder (its account file).
 export const claudeFile = (path: string, home?: string): ClaudeFile | null => {
-  const text = folded(path)
+  for (const text of readAs(path)) {
+    const kind = namedFile(text, home)
+    if (kind) return kind
+  }
+  return null
+}
+
+const namedFile = (text: string, home?: string): ClaudeFile | null => {
   const patterns = homePatterns(home)
   if (underConfig(LOGIN_NAME, text)) return 'login'
   if (patterns.history.test(text) || underConfig(HISTORY_NAME, text)) return 'history'
@@ -371,7 +382,7 @@ const textRefusal = (raw: string, home?: string): string | null => {
     if (kind) return claudeFileRefusal(piece, kind)
   }
   // I1: the folder and the name in separate pieces (`Join-Path $HOME .claude .credentials.json`).
-  const plain = pieces.map(folded)
+  const plain = pieces.flatMap(readAs)
   const homeNamed = HOME_WORD.test(visible)
   const { root } = homePatterns(home)
   // R2: one leading separator run dropped first (`'~/.claude' + '/.credentials.json'`).
@@ -390,7 +401,9 @@ const textRefusal = (raw: string, home?: string): string | null => {
 }
 
 // `word` as an absolute path, a wildcard in its last segment kept (`*.json` in the folder it runs in); null: unknown.
-export const resolved = (dir: string | null, word: string, home?: string): string | null => {
+export const resolved = (dir: string | null, typed: string, home?: string): string | null => {
+  const drive = namesOn() && /^[/\\]/.test(typed) ? (/^[a-z]:/i.exec(dir ?? '')?.[0] ?? '') : '' // `/x`: on its drive
+  const word = /^[/\\](?:cygdrive[/\\])?[a-z](?:[/\\]|$)/i.test(typed) ? typed : drive + typed // `/c/x` names one
   const cut = Math.max(word.lastIndexOf('/'), word.lastIndexOf('\\'))
   const last = word.slice(cut + 1)
   if (!WILDCARD.test(last)) return resolvePath(dir, word, home)
@@ -418,8 +431,12 @@ const RECURSIVE_SEARCHES = new Map<string, RegExp | null>([
 // the word and, for a `~` word, home: when none holds `claude`, it names no Claude file and is not resolved (a long
 // cd walk is not resolved again per word). Pinned by claudefiles.test.ts (j441).
 const CLAUDE = /claude/i
+const odd = (word: string): boolean => namesOn() && !isAscii(word) // its ANSI spelling may name one
 const mayName = (cmd: Command, word: string, home?: string): boolean =>
-  cmd.dirHoldsClaude !== false || CLAUDE.test(word) || (word.startsWith('~') && home !== undefined && CLAUDE.test(home))
+  cmd.dirHoldsClaude !== false ||
+  CLAUDE.test(word) ||
+  (word.startsWith('~') && home !== undefined && CLAUDE.test(home)) ||
+  odd(word)
 
 const searchedRoot = (cmd: Command, home?: string): string | undefined => {
   const program = cmdName(cmd.argv[0] ?? '')
@@ -430,23 +447,60 @@ const searchedRoot = (cmd: Command, home?: string): string | undefined => {
   const { root } = homePatterns(home)
   return words.find(word => {
     if (!mayName(cmd, word, home)) return false
-    const full = resolved(cmd.dir, word, home)
-    return root.test(folded(word)) || (full !== null && root.test(folded(full)))
+    const full = opened(word).map(reading => resolved(cmd.dir, reading, home))
+    return [word, ...full].some(path => path !== null && readAs(path).some(text => root.test(text)))
   })
 }
 
-// G10's words half: each command's words past its program, resolved against the folder it runs in.
-export const claudeWords = (parsed: Parsed): string | null => {
+// The readings of `word`, and of each part a `;` or `,` cuts (curl's `@file;type=x`).
+const wordReadings = (word: string): Set<string> => {
+  const parts = namesOn() ? word.split(/[;,]/) : []
+  return new Set([word, ...(parts.length > 1 ? parts : [])].filter(part => part !== '').flatMap(opened))
+}
+
+const wordKind = (dir: string | null, word: string, home?: string): ClaudeFile | null => {
+  for (const reading of wordReadings(word)) {
+    const full = BARE_WORD.test(reading) ? null : resolved(dir, reading, home)
+    const kind = full === null ? null : claudeFile(full, home)
+    if (kind) return kind
+  }
+  return null
+}
+
+const REDIRECTED = /[<>][&|]?[ \t]*((?:'[^']*'|"[^"]*"|[^\s;|&<>()'"])+)/g
+const TARGET_NAMED = /creden|histor|\.claude|claude~/i
+const TARGETS_MOST = 64 // each is resolved against every folder of the line
+
+// The targets of a line's redirections (every parse drops them from the words) that may name a G10 file, the ones
+// holding part of its name first, then TARGETS_MOST wildcards (a program's `-> list[str]` is one here).
+const redirectTargets = (raw: string): string[] => {
+  const found = [...new Set([...raw.matchAll(REDIRECTED)].map(([, target = '']) => target.replace(/['"]/g, '')))]
+  const named = new Set(found.filter(target => opened(target).some(name => TARGET_NAMED.test(name))))
+  return [...named, ...found.filter(target => WILDCARD.test(target) && !named.has(target)).slice(0, TARGETS_MOST)]
+}
+
+// G10's words half: each command's words past its program, and the line's redirect targets (cmd's `more < ..\x`), each
+// resolved against the folder it runs in. Too many targets: refused unread.
+export const claudeWords = (parsed: Parsed, raw = ''): string | null => {
+  const targets = namesOn() ? redirectTargets(raw) : []
+  if (targets.length > 2 * TARGETS_MOST) return claudeFileRefusal(targets[0], 'login')
+  const seen = new Set<string | null>() // folders the targets were resolved against
   for (const cmd of parsed.commands) {
     const searched = searchedRoot(cmd, parsed.home)
     if (searched !== undefined) return claudeFileRefusal(searched, 'login')
     for (const word of cmd.argv.slice(1)) {
       if (BARE_WORD.test(word) || !mayName(cmd, word, parsed.home)) continue
       // j477: the same segment argument applies to file fragments. A recursive root was checked separately above.
-      if (cmd.dirFileHint === false && !fileHint(word) && !(word.startsWith('~') && fileHint(parsed.home))) continue
-      const full = resolved(cmd.dir, word, parsed.home)
-      const kind = full === null ? null : claudeFile(full, parsed.home)
+      const homeHinted = word.startsWith('~') && fileHint(parsed.home)
+      if (cmd.dirFileHint === false && !odd(word) && !fileHint(word) && !homeHinted) continue
+      const kind = wordKind(cmd.dir, word, parsed.home)
       if (kind) return claudeFileRefusal(word, kind)
+    }
+    if (targets.length === 0 || seen.has(cmd.dir)) continue // hashing a long folder per command costs
+    seen.add(cmd.dir)
+    for (const target of targets) {
+      const kind = BARE_WORD.test(target) ? null : wordKind(cmd.dir, target, parsed.home)
+      if (kind) return claudeFileRefusal(target, kind)
     }
   }
   return null

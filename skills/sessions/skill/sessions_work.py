@@ -47,7 +47,7 @@ from sessions_handed import FLAG_WITH_DONE, BUILD_SAID, check_handed_to, close_d
 from sessions_handover import _ids_of, _queued_handle, _refuse_unbuilt
 from sessions_park import park_key
 from sessions_sender_verbs import sender_line  # j325 Q1: a sender title hides its body
-from sessions_decisions import print_decisions
+from sessions_decisions import print_decision_count
 from sessions_workload import session_work
 
 # spec D3: a peer's filing proves its sender by process and conversation; outside agents send instead
@@ -170,7 +170,7 @@ def run_queue(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     if joins is not None:
         print(_linked_line(number, joins, None if phase in (None, 'none') else phase))
     sessions_labels.warn(caller.root, filing, f'j{number}')
-    once_saved(lambda: print_decisions(caller.root, env, line))  # never changes the queue
+    once_saved(lambda: print_decision_count(caller.root, env, line))  # never changes the queue
     return 0
 
 
@@ -235,7 +235,7 @@ def _queue_for_peer(root: Path, env: Mapping[str, str], now: datetime, caller: C
     if joins is not None:
         print(_linked_line(number, joins, None if phase in (None, 'none') else phase))
     sessions_labels.warn(caller.root, filing, f'j{number}')
-    once_saved(lambda: print_decisions(caller.root, env, line))  # never changes the queue
+    once_saved(lambda: print_decision_count(caller.root, env, line))  # never changes the queue
     return 0
 
 

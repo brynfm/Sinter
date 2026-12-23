@@ -1,7 +1,8 @@
 """`sinter.py packs` (the user, 2026-10-29): is each copy in third-party/ still its source's current text?"""
+import hashlib
 import json
 import subprocess
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -160,6 +161,64 @@ def test_a_documented_file_whose_unmarked_text_changed_upstream_is_behind(tmp_pa
     assert not ok and 'BEHIND' in lines[0]
 
 
+REPLACED_LINE = 'See references/page.md for more.'
+UPSTREAM_TEXT = f'Step one.\n\n{REPLACED_LINE}\n\nStep two.\n'
+REPLACING_COPY = ('Step one.\n\nSee https://example.com/page (Sinter local change: a link).\n\nStep two.\n\n'
+                  '<!-- Sinter local change --> Confine the test.\n')
+DELETION = 'Deleted: `brainstorming/references/page.md`\n'
+REPLACEMENT = (f'Replaced in `brainstorming/SKILL.md`: sha256 {hashlib.sha256(REPLACED_LINE.encode()).hexdigest()}\n')
+
+
+@pytest.mark.parametrize('case, current', [
+    ({}, True),
+    ({'text': UPSTREAM_TEXT.replace('for more', 'first')}, False),  # upstream edits the replaced line
+    ({'text': UPSTREAM_TEXT.replace(REPLACED_LINE + '\n\n', '')}, False),  # upstream removes it
+    ({'text': f'{UPSTREAM_TEXT}\n{REPLACED_LINE}\n'}, False),  # upstream adds a second one
+    ({'text': UPSTREAM_TEXT.replace('two', 'three')}, False),  # another upstream line changes
+    ({'text': f'{UPSTREAM_TEXT}\nUpstream names a Sinter local change.\n'}, False),
+    ({'notes': REPLACEMENT}, False),  # deletion not documented
+    ({'copy': UPSTREAM_TEXT}, False),  # the replacement lost in a refresh
+    ({'extra': 'brainstorming/references/page.md'}, False),  # the deleted file back in the copy
+])
+def test_a_documented_deletion_and_replaced_line_are_current_and_any_other_difference_behind(tmp_path, case, current):
+    world = World(tmp_path)
+    plugin(world, case.get('text', UPSTREAM_TEXT), version='7.0.2')
+    references = world.home / 'plugin-cache/superpowers/7.0.2/skills/brainstorming/references'
+    references.mkdir()
+    (references / 'page.md').write_text('Page.\n', encoding='utf-8')
+    plugin_pack(world, case.get('copy', REPLACING_COPY),
+                local=LOCAL_CHANGE + '\n' + case.get('notes', DELETION + REPLACEMENT))
+    if 'extra' in case:
+        world.sinter_file(f'third-party/superpowers/{case["extra"]}', 'Page.\n')
+    lines, ok = check(world)
+    assert ok is current and ('BEHIND' in lines[0]) is not current
+    assert ('re-apply SOURCE.md\'s "Local changes"' in lines[0]) is not current
+
+
+def test_a_source_note_inside_a_skill_upstream_is_compared_like_any_file(tmp_path):
+    world = World(tmp_path)
+    plugin(world, 'Text.\n')
+    plugin_pack(world, 'Text.\n')
+    (world.home / 'plugin-cache/superpowers/1.0.0/skills/brainstorming/SOURCE.md').write_text('New.\n', encoding='utf-8')
+    lines, ok = check(world)
+    assert not ok and 'BEHIND' in lines[0]
+
+
+def test_the_cli_hands_copy_plugins_its_from_rows(tmp_path):
+    world = World(tmp_path)
+    plugin(world, 'Installed.\n')
+    plugin_pack(world, 'Old.\n')
+    given = tmp_path / 'given'
+    for rel, text in {'skills/brainstorming/SKILL.md': 'Given.\n', 'LICENSE': 'MIT\n',
+                      '.claude-plugin/plugin.json': '{"name": "superpowers"}'}.items():
+        (given / rel).parent.mkdir(parents=True, exist_ok=True)
+        (given / rel).write_text(text, encoding='utf-8')
+    code, out = world.run('copy-plugins', '--from', 'superpowers', str(given), '7.0.3', 'c' * 40, now=NOW)
+    pack = world.sinter / 'third-party' / 'superpowers'
+    assert code == 0 and out == 'superpowers: superpowers@claude-plugins-official 7.0.3, 1 skill(s).\n'
+    assert (pack / 'brainstorming' / 'SKILL.md').read_text(encoding='utf-8') == 'Given.\n'
+
+
 def test_a_plugin_pack_with_the_installed_plugins_text_is_current_whatever_its_label(tmp_path):
     world = World(tmp_path)
     plugin(world, 'Use superpowers:brainstorming first.\n', version='7.0.0')
@@ -263,26 +322,27 @@ def test_a_record_that_cannot_be_written_is_said_and_the_lines_kept(tmp_path):
     assert not ok and lines[-1].startswith('Could not record this check')
 
 
-# -- the record of the last check, and install's reminder
+# -- the record of the last check, and install's reminder of the weekly batch
 
-def test_a_check_records_its_date_and_install_reminds_only_when_a_week_has_passed(tmp_path):
+def test_a_check_records_its_date_and_result(tmp_path):
     world = World(tmp_path)
-    assert packs.reminder(world.claude, NOW) == [
-        'Third-party copies never checked against their sources here: python sinter.py packs.']
     check(world)
-    stamp = json.loads((world.claude / 'sinter' / 'packs-checked.json').read_text(encoding='utf-8'))
-    assert stamp['checked'] == NOW.isoformat(timespec='seconds') and stamp['ok'] is True
-    assert packs.reminder(world.claude, NOW + timedelta(days=packs.STALE_DAYS)) == []
-    assert packs.reminder(world.claude, NOW + timedelta(days=packs.STALE_DAYS, hours=1)) == [
-        'Third-party copies last checked against their sources 7 days ago: python sinter.py packs.']
+    stamp = json.loads(packs.stamp_path(world.claude).read_text(encoding='utf-8'))
+    assert stamp == {'checked': NOW.isoformat(timespec='seconds'), 'ok': True}
 
 
-def test_a_failed_check_is_reminded_at_once(tmp_path):
+@pytest.mark.parametrize('listed, reports, last', [
+    (False, [], ''), (True, [], 'none'), (True, ['2026-10-23'], ''), (True, ['2026-10-22'], '2026-10-22'),
+    (True, ['2026-10-01', '2026-10-25', 'notes'], ''), (True, ['notes'], 'none'),
+])
+def test_the_weekly_batch_is_due_seven_days_after_its_last_report_only_where_it_can_run(tmp_path, listed, reports, last):
     world = World(tmp_path)
-    git_pack(world, tmp_path / 'no-such-repo', 'a' * 40)
-    check(world)
-    assert packs.reminder(world.claude, NOW) == [
-        'Third-party copies: the last check found one behind or unchecked: python sinter.py packs.']
+    if listed:
+        world.sinter_file('docs/third-party/sources.json', '{}')
+    for name in reports:
+        world.sinter_file(f'docs/evidence/package-batch/{name}.md', '')
+    line = f'Weekly package batch due (last: {last}): queue routine package-batch.'
+    assert packs.reminder(world.sinter, NOW) == ([line] if last else [])
 
 
 def test_the_cli_prints_each_pack_and_fails_when_one_is_behind(tmp_path):
@@ -320,8 +380,10 @@ def test_the_path_list_ends_at_the_next_field_and_may_wrap():
 
 def test_install_shows_the_reminder_in_its_plan(tmp_path):
     world = World(tmp_path)
+    assert 'Weekly package batch' not in world.run('install', '--machine', 'home', now=NOW)[1]  # a clone without docs/
+    world.sinter_file('docs/third-party/sources.json', '{}')
     code, out = world.run('install', '--machine', 'home', now=NOW)
-    assert code == 0 and 'Third-party copies never checked against their sources here' in out
+    assert code == 0 and 'Weekly package batch due (last: none): queue routine package-batch.' in out
 
 
 HOLDER = ('import subprocess, sys, time\n'

@@ -38,7 +38,7 @@ def test_a_pack_holds_the_skills_rewritten_the_binaries_as_they_were_the_licence
     (plugin / 'LICENSE').write_text('MIT\n', encoding='utf-8')
     out = tmp_path / 'fake'
     out.mkdir()
-    assert copy.build_pack(plugin, 'fake@market', '1.2.0', out, '2026-10-19') == ['build', 'plan']
+    assert copy.build_pack(plugin, 'fake@market', '1.2.0', '', out, '2026-10-19') == ['build', 'plan']
     assert (out / 'plan' / 'SKILL.md').read_text(encoding='utf-8') == 'Then build.\n'
     assert (out / 'plan' / 'scripts' / 'start').read_bytes() == b'#!/usr/bin/env bash\necho plan\n'
     assert (out / 'build' / 'shot.png').read_bytes() == b'\x89PNG\xff\xfe fake:plan'
@@ -46,6 +46,10 @@ def test_a_pack_holds_the_skills_rewritten_the_binaries_as_they_were_the_licence
     assert (out / 'LICENSE').read_text(encoding='utf-8') == 'MIT\n'
     source = (out / 'SOURCE.md').read_text(encoding='utf-8')
     assert 'plugin `fake@market`, version 1.2.0' in source and 'Skills: build, plan.' in source
+    assert '\nUpstream commit unknown\n' in source
+
+
+COMMITS = {'1.2.0': 'a' * 40, '1.3.0': 'b' * 40}
 
 
 def copy_world(tmp_path, version):
@@ -57,7 +61,8 @@ def copy_world(tmp_path, version):
     claude = tmp_path / 'claude'
     (claude / 'plugins').mkdir(parents=True)
     (claude / 'plugins' / 'installed_plugins.json').write_text(json.dumps(
-        {'plugins': {'fake@market': [{'installPath': str(plugin), 'version': version}]}}), encoding='utf-8')
+        {'plugins': {'fake@market': [{'installPath': str(plugin), 'version': version,
+                                         'gitCommitSha': COMMITS[version]}]}}), encoding='utf-8')
     third_party = tmp_path / 'third-party'
     third_party.mkdir()
     return claude, third_party
@@ -85,7 +90,77 @@ def test_copy_plugins_updates_the_source_header_on_a_new_version_and_keeps_its_l
     copy.copy_all(claude, third_party, '2026-11-26')
     text = source.read_bytes().decode('utf-8')
     assert '\r\n' not in text and 'version 1.3.0' in text and 'on 2026-11-26 by' in text
+    assert f'\nUpstream commit {COMMITS["1.3.0"]}\n' in text and COMMITS['1.2.0'] not in text
     assert text.endswith('Skills: plan.\n\n## Local changes\n\n- `plan/SKILL.md`: a line.\n')
+
+
+def tree(folder):
+    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob('*') if path.is_file()}
+
+
+def three_packs(tmp_path, monkeypatch):
+    """copy_world with three packs in place, and a newer plugin folder given by hand."""
+    monkeypatch.setattr(copy, 'PACKS', {'one': 'one@market', 'fake': 'fake@market', 'two': 'two@market'})
+    claude, third_party = copy_world(tmp_path, '1.2.0')
+    for pack in ('one', 'fake', 'two'):
+        (third_party / pack / 'plan').mkdir(parents=True)
+        (third_party / pack / 'plan' / 'SKILL.md').write_bytes(b'Old.\r\n')
+        (third_party / pack / 'SOURCE.md').write_bytes(b'# old\n\n## Local changes\n\nNone.\n')
+    given = tmp_path / 'given'
+    (given / 'skills' / 'plan').mkdir(parents=True)
+    (given / '.claude-plugin').mkdir()
+    (given / '.claude-plugin' / 'plugin.json').write_text('{"name": "fake"}', encoding='utf-8')
+    (given / 'skills' / 'plan' / 'SKILL.md').write_bytes(b'Given.\n')
+    (given / 'LICENSE').write_bytes(b'MIT\n')
+    return claude, third_party, given
+
+
+def test_copy_plugins_from_a_folder_rebuilds_only_the_pack_named(tmp_path, monkeypatch):
+    claude, third_party, given = three_packs(tmp_path, monkeypatch)
+    others = {pack: tree(third_party / pack) for pack in ('one', 'two')}
+    copy.copy_all(claude, third_party, '2026-11-26', [['fake', str(given), '1.4.0', 'c' * 40]])
+    assert (third_party / 'fake' / 'plan' / 'SKILL.md').read_bytes() == b'Given.\n'
+    source = (third_party / 'fake' / 'SOURCE.md').read_text(encoding='utf-8')
+    assert 'version 1.4.0' in source and f'\nUpstream commit {"c" * 40}\n' in source
+    assert source.endswith('\n## Local changes\n\nNone.\n')
+    assert {pack: tree(third_party / pack) for pack in ('one', 'two')} == others
+
+
+@pytest.mark.parametrize('pack, folder, commit, said', [
+    ('two', 'given', 'c' * 7, 'not a full commit'),
+    ('two', 'given', 'main', 'not a full commit'),
+    ('other', 'given', 'c' * 40, 'at most once'),
+    ('two', 'given', 'c' * 40, 'not the folder of plugin two'),
+    ('two', '', 'c' * 40, 'not the folder of plugin two'),
+])
+def test_copy_plugins_from_a_bad_row_writes_nothing(tmp_path, monkeypatch, pack, folder, commit, said):
+    claude, third_party, given = three_packs(tmp_path, monkeypatch)
+    here = tmp_path / 'here'  # an empty folder argument must not mean the current folder, even one that fits
+    (here / '.claude-plugin').mkdir(parents=True)
+    (here / '.claude-plugin' / 'plugin.json').write_text('{"name": "two"}', encoding='utf-8')
+    (here / 'skills').mkdir()
+    (here / 'LICENSE').write_bytes(b'MIT\n')
+    monkeypatch.chdir(here)
+    before = tree(third_party)
+    with pytest.raises(copy.config.Refusal, match=said):  # the good row beside it is not applied either
+        copy.copy_all(claude, third_party, '2026-11-26', [['fake', str(given), '1.4.0', 'c' * 40],
+                                                          [pack, folder and str(given), '1.4.0', commit]])
+    assert tree(third_party) == before
+
+
+def test_a_pack_that_fails_to_build_leaves_every_old_pack_and_no_half_built_folder(tmp_path, monkeypatch):
+    claude, third_party, given = three_packs(tmp_path, monkeypatch)
+    broken = tmp_path / 'broken'  # a skills folder with no files
+    (broken / 'skills').mkdir(parents=True)
+    (broken / '.claude-plugin').mkdir()
+    (broken / '.claude-plugin' / 'plugin.json').write_text('{"name": "two"}', encoding='utf-8')
+    (broken / 'LICENSE').write_bytes(b'MIT\n')
+    before = tree(third_party)
+    with pytest.raises(OSError):
+        copy.copy_all(claude, third_party, '2026-11-26', [['fake', str(given), '1.4.0', 'c' * 40],
+                                                          ['two', str(broken), '1.4.0', 'c' * 40]])
+    assert tree(third_party) == before
+    assert sorted(path.name for path in third_party.iterdir()) == ['fake', 'one', 'two']
 
 
 def test_each_committed_pack_has_its_licence_its_source_and_no_prefixed_reference_left():

@@ -65,7 +65,7 @@ script in this folder, run as SKILL.md says. Examples: SFX + VFX -> `effects`.
 - Advised: fresh window named NEW; reads merged note, backlog, sources' handoff notes. A source's transcript is
   re-read every turn: dry run's `first window:` shows each transcript's and handoff note's size.
 - Apply prints `first prompt, for a fresh window named effects:`: paste it there. It reads own row (`sessions.py
-  list`), sources' stored lines (`merge --check`), `sessions.py backlog`, handoff note paths, then `sessions.py go`.
+  list`), sources' stored lines (`merge --check`), `sessions.py backlog`, handoff note paths, then `sessions.py go --entry j<id>`.
 - Source tab still open: listed `merged into effects: close this tab`; its writes refused.
 
 ## After: old names

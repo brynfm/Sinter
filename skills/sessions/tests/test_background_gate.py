@@ -69,6 +69,15 @@ def test_claude_code_in_an_antigravity_terminal_still_saves(tmp_path, monkeypatc
     assert saved(tmp_path)[1] is True
 
 
+@pytest.mark.parametrize('env, above, saves', [
+    ({'CODEX_THREAD_ID': 't1'}, set(), False), ({}, {'codex', 'claude'}, False),
+    ({'CODEX_THREAD_ID': 't1'}, {'claude'}, True)], ids=['codex shell', 'codex above', 'claude from a codex shell'])
+def test_a_codex_chat_saves_nothing(tmp_path, monkeypatch, env, above, saves):
+    scene(tmp_path)
+    assert run_as(tmp_path, monkeypatch, env, above) == 0
+    assert saved(tmp_path)[1] is saves
+
+
 def test_a_pi_worker_saves_nothing(tmp_path, monkeypatch):
     scene(tmp_path)
     monkeypatch.setattr(sessions_pi_identity, 'worker_refusal', lambda env, *a, **k: 'worker')

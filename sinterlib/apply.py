@@ -8,7 +8,9 @@ import stat
 import subprocess
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import Callable
 
 from sinterlib import config
 from sinterlib import plan as planning
@@ -400,6 +402,15 @@ def prune_folders(claude: Path, removed: list, whole: bool = False) -> list:
     return failed
 
 
+@dataclass(frozen=True)
+class FirstPart:
+    """Files another record owns (Codex: the shared skills): written and removed before the rest, then
+    `save` writes that record (`label` names it in a stop line); this install's record never lists them."""
+    owns: Callable[[str], bool]
+    save: Callable[[], None]
+    label: str
+
+
 class Stopped(Refusal):
     """An OSError stopped an apply part way (D1): the lines so far and its Check: FAIL line; exit 1."""
 
@@ -443,9 +454,10 @@ def check_blocked(ctx, items: list, discard: list) -> None:
                       (' ' + planning.own_route(ctx, blocked) if planning.own_route(ctx, blocked) else ''))
 
 
-def run(ctx, record, items: list, discard: list, now, sandbox: bool = False) -> tuple:
+def run(ctx, record, items: list, discard: list, now, sandbox: bool = False,
+        first_part: FirstPart | None = None) -> tuple:
     """(lines, the backup folder this apply made or None). `sandbox`: install --sandbox (a local list takes the rule
-    here, review I1)."""
+    here, review I1). `first_part`: files written, removed and recorded before the rest (FirstPart)."""
     check_blocked(ctx, items, discard)
     changing = [item for item in items if item.action in planning.CHANGES]
     listed = planning.local_list_item(ctx)  # install --machine-file: the copy, shown in the plan (review M4)
@@ -496,15 +508,22 @@ def run(ctx, record, items: list, discard: list, now, sandbox: bool = False) -> 
             if carried:
                 out.append(f'Finishing the install stopped part way ({posix(stopped[0])}): one rollback undoes both.')
         live_next = True
-        for item in adds:
-            at = item.id
-            write_bytes(ctx.claude / item.id, item.new)
-        for item in removals:
-            at = item.id
-            (ctx.claude / item.id).unlink(missing_ok=True)
-        at = 'removed folders'
-        out += [f'Not removed (in use?): {posix(folder)}; delete it by hand.'
-                for folder in prune_folders(ctx.claude, [item.id for item in removals])]
+        owned = first_part.owns if first_part is not None else (lambda item_id: False)
+        for part in ((True, False) if first_part is not None else (False,)):
+            for item in adds:
+                if owned(item.id) == part:
+                    at = item.id
+                    write_bytes(ctx.claude / item.id, item.new)
+            part_removals = [item for item in removals if owned(item.id) == part]
+            for item in part_removals:
+                at = item.id
+                (ctx.claude / item.id).unlink(missing_ok=True)
+            at = 'removed folders'
+            out += [f'Not removed (in use?): {posix(folder)}; delete it by hand.'
+                    for folder in prune_folders(ctx.claude, [item.id for item in part_removals])]
+            if part:
+                at = first_part.label
+                first_part.save()
         if entries:
             at = 'settings.json'
             # Read again (review M1): another session's change while the files were written stays; the early read
@@ -531,7 +550,7 @@ def run(ctx, record, items: list, discard: list, now, sandbox: bool = False) -> 
         record.harness = ctx.harness if ctx.harness != CLAUDE else ''
         record.level = ctx.machine.get('profile', {}).get('tier', '')
         record.files = {item.id: planning.sha(item.new) for item in items
-                        if item.entry is None and item.new is not None}
+                        if item.entry is None and item.new is not None and not owned(item.id)}
         record.settings = {item.entry.id: {'path': list(item.entry.path), 'hook': item.entry.hook, 'value': item.new}
                            for item in items if item.entry is not None and item.new is not None}
         at = posix(record_file.relative_to(ctx.data))

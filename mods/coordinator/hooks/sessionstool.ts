@@ -12,7 +12,26 @@ export const SESSIONS_TOOL_SPEC = {
   name: 'sessions',
   description:
     'Runs the /sessions script (sessions.py) with no shell: the same commands and output as `sessions.py ARGS`. ' +
-    'Use it instead of Bash for sessions.py.',
+    'Use it instead of Bash for sessions.py. Forms:' +
+    // sessions_forms.py CARD, line for line (test_forms.py)
+    '\nstatus --doing "<line>" --next j<id>' +
+    '\ngo --entry j<id>' +
+    '\njob j<id> done' +
+    '\njob new "<title>"' +
+    '\njobs --all' +
+    '\nbacklog' +
+    '\nbacklog show j<id>' +
+    '\nbacklog add --from <session> --job "<line>" --work --text "<message>"' +
+    '\nbacklog done j<id>' +
+    '\nqueue <session> --job "<line>" --work --text "<message>"' +
+    '\ngrant <session> --count 1 --tasks "j<id>"' +
+    '\nplan add <session> --count 1 --tasks "j<id>"' +
+    '\nask --why "<question>" --detail "<options>"' +
+    '\nask --run "<command>"' +
+    '\nask --done a<id>' +
+    '\ndecided "<what>" --where <file> --job j<id>' +
+    '\nnote n<id>' +
+    '\nland --branch <branch> --commit <sha>',
   inputSchema: {
     type: 'object',
     properties: {

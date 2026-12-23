@@ -58,7 +58,7 @@ Two readers, two styles.
 ## Tests
 
 - No test runs while building. One run of the tests a change can affect, when the job is finished; after a failure
-  only what failed. Write a test only where a break hurts (data, security, money, timing).
+  what failed, plus what the fix newly touches. Write a test only where a break hurts (data, security, money, timing).
 - The whole suite only at a key moment: before a release or going to production, or
   when the user asks for the full suite by name. One named test is targeted. Cannot tell what a change affects -> the whole suite. Docs-only change -> none, unless a test
   reads the doc.

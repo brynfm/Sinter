@@ -55,7 +55,8 @@ floor rules are not waivable: no eyebrow labels, tracked caps, middle dots).
 
 Check passed and Node present. From the project root, on the user's yes:
 - `git clone https://github.com/Nutlope/hallmark <scratch>/hallmark` (a scratch folder outside the project), then
-  `git -C <scratch>/hallmark checkout 04977e1` (the commit checked; another needs its own check)
+  `git -C <scratch>/hallmark checkout 04977e15f3dfd6ee4b74c887dac3eb52665d6c92` (the commit checked;
+  another needs its own check)
 - `python -c "import shutil; shutil.copytree(r'<scratch>/hallmark/skills/hallmark', '.claude/skills/hallmark', ignore=shutil.ignore_patterns('fixtures', 'install-hook.mjs', 'lint-hook.mjs', 'install.mjs', 'imagegen.mjs'))"`
   (writes `.claude/skills/hallmark/` without the scripts L3 and L4 forbid), then delete the clone
 - write `.claude/rules/hallmark.md` (no frontmatter: every session loads it, so the limits are in front of the model

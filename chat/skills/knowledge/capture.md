@@ -59,7 +59,7 @@ What this project decided and why.
 ```
 
 Decision note: `python <skill folder>/knowledge.py decide --title T --tags a,b --decision W --why W [--where P]... [--supersedes|--amends PATH]
-[--deferred --reopen-when R]` (or `--body-file F` holding the sections) prints the new path. Title states the decision;
+[--deferred --reopen-when R]` (or `--body-file F`, inside the project, holding the sections) prints the new path. Title states the decision;
 body <= 40 lines:
 
 ```

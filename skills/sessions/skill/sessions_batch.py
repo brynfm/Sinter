@@ -45,11 +45,7 @@ def check_plan(folder: Path, plan: Path) -> PlanCheck:
     """Read the plan and git's file lists and the test map, expand each task by the lane rules, check B1-B5.
     Raises _Stop: not a repo, unreadable plan, bad `.claude/tests.json` or `.claude/lane-rules.json`."""
     top = _top(folder)
-    plan_path = plan if plan.is_absolute() else folder / plan
-    try:
-        text = plan_path.read_bytes().decode('utf-8')
-    except (OSError, UnicodeDecodeError) as error:
-        raise _Stop(f'Cannot read the plan {plan}: {error}') from None
+    plan_path, text = _plan_text(folder, plan)
     rules = _rules(top)
     parsed, batches, parse_refusals = parse_plan(text)
     tasks = [with_derived(task, rules) for task in parsed]
@@ -59,6 +55,15 @@ def check_plan(folder: Path, plan: Path) -> PlanCheck:
     test_paths = _test_paths(top)
     problems = batch_problems(tasks, batches, tracked, ignored, test_paths)
     return PlanCheck(top, plan_path, text, tasks, batches, parse_refusals, problems, test_paths, rules)
+
+
+def _plan_text(folder: Path, plan: Path) -> tuple[Path, str]:
+    plan_path = plan if plan.is_absolute() else folder / plan
+    try:
+        text = plan_path.read_bytes().decode('utf-8')
+    except (OSError, UnicodeDecodeError) as error:
+        raise _Stop(f'Cannot read the plan {plan}: {error}') from None
+    return plan_path, text
 
 
 def _rules(top: Path) -> LaneRules:
@@ -96,11 +101,19 @@ def run_batch(folder: Path, plan: Path) -> int:
 
 
 LANE_USAGE = 'Usage: sessions.py batch --lane-paths <plan.md> <task id> <base>..<head> [--repo <path>]'
+READY_USAGE = 'Usage: sessions.py batch <plan.md> --ready [--from <task id>]'
 
 
 def run_batch_command(folder: Path, plan: Path, lane_paths: bool, task_id: str | None, range_text: str | None,
-                      repo: str | None) -> int:
-    """The `batch` dispatch: `--lane-paths` -> run_lane_paths, else run_batch; extra words or `--repo` without it = 2."""
+                      repo: str | None, ready: bool = False, from_task: str | None = None) -> int:
+    """The `batch` dispatch: `--ready` -> run_batch_ready, `--lane-paths` -> run_lane_paths, else run_batch; a word or
+    option of another form = 2."""
+    if ready or from_task is not None:
+        if not ready or lane_paths or task_id or range_text or repo:
+            print(READY_USAGE)
+            return 2
+        from sessions_batch_ready import run_batch_ready  # call time: it sits above this part
+        return run_batch_ready(folder, plan, from_task)
     if lane_paths:
         return run_lane_paths(folder, plan, task_id or '', range_text or '', Path(repo) if repo else None)
     if task_id or range_text or repo:
@@ -125,11 +138,7 @@ def run_lane_paths(folder: Path, plan: Path, task_id: str, range_text: str, repo
         print(LANE_USAGE)
         return 2
     try:
-        plan_path = plan if plan.is_absolute() else folder / plan
-        try:
-            text = plan_path.read_bytes().decode('utf-8')
-        except (OSError, UnicodeDecodeError) as error:
-            raise _Stop(f'Cannot read the plan {plan}: {error}') from None
+        text = _plan_text(folder, plan)[1]
         found = [task for task in parse_plan(text)[0] if task.id == task_id]
         if not found:
             raise _Stop(f'Task {task_id} is not in the plan {plan}.')
@@ -229,13 +238,21 @@ def procedure(batch: Batch, plan: Path, main_tree: Path | None = None, workspace
         f'5. Close the batch in the main tree once every lane is landed or given up: `sessions.py land --close '
         f'{plan_argument} {batch.number}`; each lane given up adds its flag (`sessions.py land --close {plan_argument} '
         f'{batch.number} --given-up <task id>`, once per lane). The close line goes into progress.md; it holds no '
-        f'landing lines (the record goes with it): copy them first. Then per lane `sessions.py worktrees '
+        f"landing lines (the record goes with it): copy them first. A batch that is not the plan's last goes "
+        f"on without a test run, its lane trees kept. After the plan's last task or batch, the job's one combined run "
+        f"in the main tree: `testing.py run --since <the job's BASE> --job j<id>` (main before the job's first commit, "
+        f"not step 1's BASE). A failure: the builder whose files fail "
+        f'rebases its own branch onto main (a merge is refused), fixes and commits there; `sessions.py land '
+        f'--branch worktree-agent-<agent id> --commit <sha>` lands it (the full 40-digit id; protected paths: '
+        f"the coordinator's recorded ok, as the refusal prints; refused while a batch is open), then "
+        f'`testing.py run --failed --job j<id>`. Only after the combined run passed and no review fix will resume the '
+        f'builder, per lane `sessions.py worktrees '
         f'--clean agent-<agent id>`. The next task or batch starts once every member is closed; never two batches at '
         f'once (B2 reads one batch). A lane given up: its task is rebuilt in order after the batch; then `git worktree '
         f'unlock` and `remove`, and `git branch -D worktree-agent-<agent id>` after `git log main..worktree-agent-'
         f'<agent id>` shows only the given-up commits (a progress.md line names the lane and why it was given up). '
-        f'Builder gone without a report: resume it (usage-limit rule); else a fresh builder in the same tree. After the '
-        f"batch closes: the project's push step.",
+        f'Builder gone without a report: resume it (usage-limit rule); else a fresh builder in the same tree. After '
+        f"the combined run passed: the project's push step.",
         '6. After a controller compaction, `sessions.py land --status` shows the open batch and its lanes: never '
         're-dispatch. During a batch the controller commits nothing to main but landings.',
     ]

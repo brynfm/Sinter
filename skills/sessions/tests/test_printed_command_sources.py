@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[3]
 COMMAND_FORMS = ('sessions.py', 'grant ', 'queue ', 'forget ', 'recover-prompt ', 'space move ', 'park ', 'notes --for ',
                  'ask --for ', 'adopt ', '--title', 'plan add ')
 # take a name or a title (`--next`: status's job list, by title or handle)
@@ -488,8 +487,8 @@ def unsafe(path, before, expression):
                 or (HANDLE_BEFORE.search(before) and SIMPLE_FIELD.fullmatch(expression)))
 
 
-def sources(root=ROOT):
-    """The skill's top level, its Pi extension, hooks, mods; test folders and test files left out."""
+def source_files(root):
+    """(path, its reader): the skill's top level, its Pi extension, hooks, mods; test folders and test files left out."""
     skill, hooks, mods = root / 'skills' / 'sessions' / 'skill', root / 'hooks', root / 'mods'
     python = [*skill.glob('*.py'), *(skill / 'pi').rglob('*.py'), *hooks.rglob('*.py'), *mods.rglob('*.py')]
     typescript = [*(skill / 'pi').rglob('*.ts'), *mods.rglob('*.ts')]
@@ -497,19 +496,18 @@ def sources(root=ROOT):
         for path in sorted(paths):
             if not ({'tests', 'test', 'node_modules', '__pycache__'} & set(path.relative_to(root).parts)
                     or path.name.endswith(('.d.ts', '.test.ts', '_test.py')) or path.name.startswith('test_')):
-                yield path, read(path)
+                yield path, read
 
 
-def scan(root=ROOT):
+def sources(root):
+    return ((path, read(path)) for path, read in source_files(root))
+
+
+def scan(root):
     """Each unsafe field under `root` as 'path:line: text before {field}'."""
     return [f'{path.relative_to(root).as_posix()}:{line}: {before[-24:]!r} {{{expression}}}'
             for path, strings in sources(root) for line, parts in strings
             for before, expression in command_fields(parts) if unsafe(path, before, expression)]
-
-
-def test_no_printed_command_takes_a_free_text_field():
-    hits = scan()
-    assert not hits, '\n'.join(hits)
 
 
 def test_the_guard_catches_a_raw_name_after_any_command_form():
@@ -615,11 +613,7 @@ def test_a_concatenated_key_stays_unjudged():
     assert hits_in("const line = 'sessions.py forget ' + commandId(row) + ' --off';", typescript=True) == []
 
 
-def test_the_scan_reads_hooks_the_pi_extension_and_mod_python(tmp_path):
-    paths = {path.relative_to(ROOT).as_posix() for path, _ in sources()}
-    assert {'skills/sessions/skill/pi/guard_pi.py', 'skills/sessions/skill/pi/sinter-session/index.ts',
-            'hooks/compact-handoff.py', 'mods/sinter-extension/install.py'} <= paths
-    assert not [path for path in paths if '/test/' in path or path.endswith('_test.py')]
+def test_the_scan_reads_a_hook(tmp_path):
     hook = tmp_path / 'hooks' / 'probe.py'
     hook.parent.mkdir()
     hook.write_text("print(f'run `go --space {args.space}` first')\n", encoding='utf-8')

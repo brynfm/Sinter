@@ -34,7 +34,7 @@ def test_a_second_targeted_run_is_refused_and_failed_reruns_only_the_failure(rep
     (repo.path / 'a/broken').unlink()
     again = repo.cli('run', '--failed')
     assert again.code == 0, again.out + again.err
-    assert 'only what failed' in again.out and '1 passed' not in again.err
+    assert 'what failed, in a' in again.out and '1 passed' not in again.err
     assert 'nothing failed' in repo.cli('run', '--failed').out
     repo.write('a/test_a.py', TEST_FILE + '# more\n')  # a change a test reads: a targeted run would run it
     assert 'it passed' in repo.cli('run', '--since', base).err

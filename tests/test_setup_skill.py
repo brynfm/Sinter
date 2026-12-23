@@ -12,6 +12,7 @@ SKILL_LIMIT = 13798  # characters: the skill loads whole on every setup; detail 
 OTHER_FLAGS = {'--dry-run', '--task', '--config', '--scope', '--part', '--publish', '--loop', '--title', '--body-file', '--install',
                '--text-file', '--post', '--strict', '--user-data-dir',  # --user-data-dir: VS Code's (INSTALL.md second account)
                '--version',  # `claude --version` (AGENTS.md: is Claude Code here)
+               '--model',  # claude's (INSTALL.md, Codex: the Fable rule)
                '--full',  # testing.py's (WHY.md "What is advice")
                '--hook',  # sessions.py's, in INSTALL.md's generated hook table
                '--prune',  # `git fetch --prune origin` (UPDATING.md: an origin/good left from a replaced history)

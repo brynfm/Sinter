@@ -43,7 +43,7 @@ def take_apply_lock(env, now: datetime) -> Path | None:
         lock.parent.mkdir(parents=True, exist_ok=True)
     except OSError:
         return None
-    return lock if _take_lock(lock, now, STALE_APPLY_SECONDS) else None
+    return lock if take_lock(lock, now, STALE_APPLY_SECONDS) else None
 
 
 def _same_path(one, other) -> bool:
@@ -64,7 +64,7 @@ def _fresh(path: Path, clone: Path, now: datetime, max_age_hours: float) -> bool
     return same_clone and timedelta(0) <= age < timedelta(hours=max_age_hours)
 
 
-def _take_lock(lock: Path, now: datetime, stale_seconds: float = STALE_LOCK_SECONDS) -> bool:
+def take_lock(lock: Path, now: datetime, stale_seconds: float = STALE_LOCK_SECONDS) -> bool:
     """Create the lock exclusively. Held under stale_seconds -> False; older -> unlink and try once more (another
     run winning that race -> False)."""
     for attempt in range(2):
@@ -128,7 +128,7 @@ def check(clone: Path, env, now: datetime, max_age_hours: float = DAILY_MAX_AGE_
         path.parent.mkdir(parents=True, exist_ok=True)
     except OSError:
         return 0
-    if not _take_lock(lock, now):
+    if not take_lock(lock, now):
         return 0
     try:
         if not _fresh(path, clone, now, max_age_hours):  # another check may have finished between the read and the lock

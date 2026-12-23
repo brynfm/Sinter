@@ -1,16 +1,18 @@
-"""sinter.py uninstall --harness codex (j636 spec §Uninstall; plan review I4, M6). From the record alone, in order:
+"""sinter.py uninstall --harness codex. From the record alone, in order:
 hooks.json (first: a hook naming a missing script may block every command), the guard folder, AGENTS.md (own.md's
-current bytes back, else deleted), the recorded skill folders, ~/.codex/sinter (record, backups, own.md, proof, log).
+current bytes back, else deleted), the shared skill folders no other tool uses, the shared skill record without Codex
+(removed with the last tool), ~/.codex/sinter (record, backups, own.md, proof, log).
 Every check runs before the first removal; any failure refuses, nothing removed. A failed step stops the run: later
 steps not run, the record kept, so the same command finishes the job. Never removed: ~/.codex, ~/.agents,
-~/.agents/skills, nor anything else in ~/.codex (config.toml, auth.json, history, sessions, worktrees)."""
+~/.agents/skills, another tool's skill folders, nor anything else in ~/.codex (config.toml, auth.json, history,
+sessions, worktrees)."""
 import dataclasses
 import shutil
 import types
 from pathlib import Path
 
 from sinterlib import apply as applying
-from sinterlib import codex, codex_checks, config
+from sinterlib import codex, codex_checks, config, shared_skills
 from sinterlib import plan as planning
 from sinterlib.config import Refusal, posix
 
@@ -18,9 +20,10 @@ STATE = '.codex/sinter'  # the install's own folder: step 5 removes it whole
 GUARD = codex.GUARD_DIR.rstrip('/')
 SKILLS = codex.SKILLS_DIR.rstrip('/')
 KNOWN_STATE = ('installed.json', 'machine.json', 'own.md', 'guard-proven.json', 'guard-log', 'guard-stdin.jsonl',
-               'backup', 'guard')  # every name the install, the adapter or the owner's opt-in puts in STATE
+               'backup', 'guard', 'launched.json',
+               codex.VERDICTS_ID.rsplit('/', 1)[1])  # every name the install, the hook or the owner's opt-in puts here
 RECORD_NAME, BACKUP_NAME = 'installed.json', 'backup'  # step 5 removes these last, the record very last (T7-2)
-REMOVE, RESTORE = 'remove', 'restore'
+REMOVE, RESTORE, RELEASE = 'remove', 'restore', 'release'
 NOTHING = 'Nothing was removed.'
 NOT_INSTALLED = 'Sinter for Codex is not installed here: no install record at {path}. ' + NOTHING
 EMPTY = 'The Codex install record at {path} names no files: nothing to uninstall safely. ' + NOTHING
@@ -35,11 +38,16 @@ UNKNOWN_STATE = ("{folder} holds files the install never writes: {names}. Uninst
 LINK_TAIL = ('then install.', 'then uninstall. ' + NOTHING)  # codex.refuse_links' text is the install's
 KEPT = ('Kept: ~/.codex and what Codex keeps there (config.toml, auth.json, history, sessions, worktrees); '
         '~/.agents/skills and ~/.agents, even when empty.')
+KEPT_FOR = ' Kept for {tools}: the shared skills they use ({names}) and their record, {record}.'
+LAST_TOOL = (' Codex was the last tool using the shared skills, so their folders and their record ({record}) are '
+             'removed.')
 STOPPED = 'Uninstall stopped'
+KNOWN_STATE += (codex.GUARD_OFF_ID.rsplit('/', 1)[1],)  # the hook's guard-off record (codex_hook.record_off)
 
 
 def _skill_folders(record) -> list[str]:
-    """Each recorded skill's folder (`.agents/skills/<name>`), sorted: only what the record lists."""
+    """Each recorded skill's folder (`.agents/skills/<name>`), sorted: only what the record lists (with_shared: the
+    folders Codex releases)."""
     return sorted({'/'.join(item_id.split('/')[:3]) for item_id in record.files
                    if item_id.startswith(codex.SKILLS_DIR) and item_id.count('/') >= 3})
 
@@ -47,8 +55,51 @@ def _skill_folders(record) -> list[str]:
 def steps(home: Path, record) -> list[tuple[str, Path]]:
     """(action, path) in the spec's order. Step 3 is RESTORE when own.md exists (its bytes go to AGENTS.md)."""
     agents_action = RESTORE if (home / codex.OWN_FILE).is_file() else REMOVE
+    shared = home / shared_skills.SHARED_SKILL_RECORD
     return [(REMOVE, home / codex.HOOKS), (REMOVE, home / GUARD), (agents_action, home / codex.AGENTS),
-            *((REMOVE, home / folder) for folder in _skill_folders(record)), (REMOVE, home / STATE)]
+            *((REMOVE, home / folder) for folder in _skill_folders(record)),
+            *([(RELEASE, shared)] if shared.is_file() else []), (REMOVE, home / STATE)]
+
+
+def with_shared(home: Path, data: Path, record):
+    """The record uninstall works from: Codex's own ids, plus the files of the shared skill folders Codex
+    releases (shared_skills.release: no other tool lists them), from the shared record and from a stopped apply
+    (stopped_files, live bytes matching); a folder another tool lists is left out, so never touched."""
+    shared = shared_skills.load(home)
+    rest = shared_skills.SharedRecord(dict(shared.tools), dict(shared.files))
+    released = set(shared_skills.release(rest, config.CODEX))
+    stopped = {**codex_checks.stopped_files(data), **record.files}
+    stopped = {item_id: sha for item_id, sha in stopped.items() if shared_skills.folder_of(item_id) is not None
+               and (item_id in record.files or codex_checks.live_sha(home, item_id) == sha)}
+    released |= {shared_skills.folder_of(item_id) for item_id in stopped
+                 if not shared_skills.held(rest, shared_skills.folder_of(item_id))}
+    files = {item_id: sha for item_id, sha in record.files.items() if shared_skills.folder_of(item_id) is None}
+    files.update({item_id: sha for item_id, sha in {**shared.files, **stopped}.items()
+                  if shared_skills.folder_of(item_id) in released})
+    return dataclasses.replace(record, files=files)
+
+
+def kept_line(home: Path) -> str:
+    """KEPT, then what stays for other tools, or that Codex was the last one (read before the release step)."""
+    shared = shared_skills.load(home)
+    if not shared.tools:
+        return KEPT
+    shared_skills.release(shared, config.CODEX)
+    record = posix(home / shared_skills.SHARED_SKILL_RECORD)
+    if not shared.tools:
+        return KEPT + LAST_TOOL.format(record=record)
+    names = sorted({name for names in shared.tools.values() for name in names})
+    return KEPT + KEPT_FOR.format(tools=', '.join(sorted(shared.tools)), names=', '.join(names), record=record)
+
+
+def _release(home: Path) -> None:
+    """The shared record without Codex; no tool left -> removed. Already done -> unchanged."""
+    shared = shared_skills.load(home)
+    shared_skills.release(shared, config.CODEX)
+    if shared.tools:
+        shared_skills.save(home, shared)
+    else:
+        shared_skills.remove(home)
 
 
 def _agents_done(home: Path) -> bool:
@@ -153,8 +204,10 @@ def _restore(path: Path, data: bytes) -> None:
 
 
 def _label(home: Path, action: str, path: Path) -> str:
-    is_file = path in (home / codex.HOOKS, home / codex.AGENTS)  # every other step is a folder
-    rel = path.relative_to(home).as_posix() + ('' if is_file else '/')
+    is_file = path in (home / codex.HOOKS, home / codex.AGENTS, home / shared_skills.SHARED_SKILL_RECORD)
+    rel = path.relative_to(home).as_posix() + ('' if is_file else '/')  # every other step is a folder
+    if action == RELEASE:
+        return f'  {RELEASE:<8} {rel} (Codex leaves the shared skill record; removed when no tool is left)'
     if action == RESTORE:
         return f'  {RESTORE:<8} {rel} (from {codex.OWN_FILE}: your text, as it is now)'
     if rel == STATE + '/':
@@ -165,7 +218,7 @@ def _label(home: Path, action: str, path: Path) -> str:
 def _plan(home: Path, record, found: list) -> list[str]:
     which = f'machine "{record.machine}", from {record.sinter}' if record.machine else 'a first install that stopped'
     return ([f'Uninstall Sinter for Codex ({which}) from {posix(home)}:'] +
-            [_label(home, action, path) for action, path in found] + [KEPT] +
+            [_label(home, action, path) for action, path in found] + [kept_line(home)] +
             [f'Remove it: python sinter.py uninstall --harness codex --apply (a backup of every file it removes goes '
              f'to {posix(home / STATE)}/backup/ first; the last step removes it too).'])
 
@@ -183,6 +236,7 @@ def _backup(home: Path, data: Path, record, now) -> Path:
 
 def run(home: Path, data: Path, record, now) -> list[str]:
     found = steps(home, record)
+    kept = kept_line(home)  # before the release step changes the shared record
     folder = _backup(home, data, record, now)
     out = []  # no Backup: line: step 5 removes the folder; a stop names it
     for index, (action, path) in enumerate(found):
@@ -192,6 +246,8 @@ def run(home: Path, data: Path, record, now) -> list[str]:
                 own = (home / codex.OWN_FILE).read_bytes()
                 if not _agents_done(home):
                     _restore(path, own)
+            elif action == RELEASE:
+                _release(home)
             else:
                 _remove(path)
         except OSError as error:
@@ -201,13 +257,14 @@ def run(home: Path, data: Path, record, now) -> list[str]:
                        f'python sinter.py uninstall --harness codex --apply again.')
             return out
         out.append(label)
-    return out + ['Uninstalled Sinter for Codex. ' + KEPT]
+    return out + ['Uninstalled Sinter for Codex. ' + kept]
 
 
 def main(home: Path, data: Path, record, apply: bool, now) -> list[str]:
     """Plan (default) or apply. A refusal raises Refusal; a failed step ends the lines with STOPPED (exit 1)."""
     if not planning.record_path(data).is_file():
         record = with_stopped(data, record)
+    record = with_shared(home, data, record)
     check(home, data, record)
     if not apply:
         return _plan(home, record, steps(home, record))

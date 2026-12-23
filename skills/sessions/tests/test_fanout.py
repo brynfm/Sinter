@@ -355,7 +355,7 @@ def test_go_offers_fan_out_at_extended_only(tmp_path, capsys):
         assert go(tmp_path, capsys) == (0, 'Go (no coordinator here).\n'), name
     at_level(tmp_path, 'extended')
     assert go(tmp_path, capsys) == (0, 'Go (no coordinator here).\n'
-                                       'Large reading job? fan-out.md: many cheap agents at once.\n')
+                                       'Large reading job, or a plan with independent parts? fan-out.md\n')
 
 
 def test_a_stop_offers_nothing(tmp_path, capsys):

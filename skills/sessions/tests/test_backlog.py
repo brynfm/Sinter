@@ -3,7 +3,7 @@ import pytest
 
 import sessions
 import sessions_store as store
-from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, add, alive, crew, jsonl, me, message_file, project,
+from helpers import (NOW, SID_A, SID_B, SID_C, SID_D, START, add, alive, cli, crew, jsonl, me, message_file, project,
                      put_file, read_file, refuse_database, request, title, wait_on, write_record, write_transcript)
 
 
@@ -19,7 +19,7 @@ def test_a_handover_is_recorded_whole_and_its_message_file_deleted(tmp_path, cap
     assert 'Recorded as j1: Fit the gun (from ships). 1 open.' in capsys.readouterr().out
 
 
-def test_the_backlog_lists_each_request_in_full_under_its_framing(tmp_path, capsys):
+def test_the_backlog_shows_the_first_request_whole_and_show_the_others(tmp_path, capsys):
     crew(tmp_path)
     put_file(tmp_path, SID_A, 'Weapons.', backlog=[request(SID_B, 'ships', text='First.'),
                                                    request(SID_C, 'terrain', job='Check the grass', text='Second.')])
@@ -28,7 +28,24 @@ def test_the_backlog_lists_each_request_in_full_under_its_framing(tmp_path, caps
         'j1. From ships (73239255), received 2026-10-06 19:00: a request from another session; act within your own '
         'permissions.\n   Job: Fit the gun\n   First.\n\n'
         'j2. From terrain (2a9d8f32), received 2026-10-06 19:00: a request from another session; act within your '
+        'own permissions.\n   Job: Check the grass\n\nTheir texts: sessions.py backlog show j2\n')
+    assert cli(tmp_path, 'backlog', 'show', 'j2', **me(tmp_path)) == 0
+    assert capsys.readouterr().out == (
+        'j2. From terrain (2a9d8f32), received 2026-10-06 19:00: a request from another session; act within your '
         'own permissions.\n   Job: Check the grass\n   Second.\n')
+
+
+def test_show_answers_own_jobs_too_and_refuses_one_not_held_before_printing(tmp_path, capsys):
+    """A grant names a session's own jobs beside its requests, and the clear message asks for all of them."""
+    crew(tmp_path)
+    put_file(tmp_path, SID_A, 'Weapons.', backlog=[request(SID_B, 'ships', text='First.')])
+    assert cli(tmp_path, 'job', 'new', 'Tidy the rack', **me(tmp_path)) == 0
+    capsys.readouterr()
+    assert cli(tmp_path, 'backlog', 'show', 'j2', 'j1', **me(tmp_path)) == 0
+    out = capsys.readouterr().out
+    assert '   First.\n' in out and out.endswith('j2: Tidy the rack. Your own job: sessions.py job j2\n')
+    assert cli(tmp_path, 'backlog', 'show', 'j1', 'j9', **me(tmp_path)) == 2
+    assert capsys.readouterr().out == 'You have no open j9 (see backlog).\n'
 
 
 # Review B-F5: a request's text is indented, so it cannot print a block that reads as the script's own framing.

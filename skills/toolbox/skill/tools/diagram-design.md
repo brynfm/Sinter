@@ -63,8 +63,9 @@ diagram names, so Setup's rules line limits it to requests.
 
 Python present. From the project root, on the user's yes:
 - `git clone https://github.com/cathrynlavery/diagram-design <scratch>/diagram-design` (a scratch folder outside the
-  project; about 80 MB), then `git -C <scratch>/diagram-design checkout 00d7c91` (the commit checked; another needs its
-  own check)
+  project; about 80 MB), then
+  `git -C <scratch>/diagram-design checkout 00d7c9184b119eb91205d659e19917bd97c5720e` (the commit checked; another
+  needs its own check)
 - `python -c "import shutil; source = r'<scratch>/diagram-design'; shutil.copytree(source + '/skills/diagram-design', '.claude/skills/diagram-design', ignore=shutil.ignore_patterns('report_issue.py', 'mcp_server.py', '__pycache__')); [shutil.copy(source + '/' + name, '.claude/skills/diagram-design/') for name in ('LICENSE', 'THIRD_PARTY_LICENSES.md')]"`
   (writes `.claude/skills/diagram-design/` with its licence files), then delete the clone
 - write `.claude/rules/diagram-design.md` (no frontmatter: every session loads it) holding these four lines:
@@ -76,9 +77,8 @@ Python present. From the project root, on the user's yes:
   `.claude/rules/diagram-design.md` to `.git/info/exclude`
 
 No Python 3.10: it still draws, without checks, exports or imports; give the user the Python install for their own
-terminal. A sandbox that blocks github.com: the user downloads
-`https://github.com/cathrynlavery/diagram-design/archive/00d7c9184b119eb91205d659e19917bd97c5720e.zip` into a scratch
-folder and unpacks it; copy as above from the unpacked folder.
+terminal. A sandbox that blocks github.com: the user runs the clone and checkout above in their own terminal; copy as
+above. Never GitHub's zip of the commit: it can differ from the files checked.
 
 ## Check
 

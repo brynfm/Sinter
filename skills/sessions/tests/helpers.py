@@ -437,6 +437,7 @@ def jobs_of(root):
 
 DECISION_HEADER = ('Decisions on this (work that redoes or contradicts one -> ask the user first; '
                    'knowledge.py show <path>):')
+DECISION_COUNT = 'Decisions on this: 1 (knowledge.py find --decisions shows them).'
 
 
 def decision_note(folder, name='2026-11-20-logo-fox', title='Logo uses the blue fox', tags=('logo', 'branding')):

@@ -24,7 +24,8 @@ the coordinator's notes (.md). Design: docs/ in the source folder.
     sessions.py register --note TEXT [--coordinator] [--role coordinator|pm|tests|security|backup] [--join ROLE]
     sessions.py ready [--json]                        is the setup in place: coordinator, core roles, board page
     sessions.py decline [--undo] ROLE                 record a declined session role in the agreement (ready counts it)
-    sessions.py backlog                               this session's open requests, in full
+    sessions.py backlog                               this session's open requests, the first whole
+    sessions.py backlog show j<id> ...                those requests, whole
     sessions.py notes [--all] [--for SESSION]         unread notes, marked read; --for: the coordinator, a closed one's
     sessions.py note n<id>                            one note, whole
     sessions.py relabel j<N>|n<N> --work|--note|--into j<M>   a job made a note or a note a job, text kept
@@ -211,7 +212,7 @@ keeps check and dispatch, and imports a verb's part in that verb's branch: loadi
     sessions_ready              ready: the full setup's items and their fixes (j387)
     sessions_roadmap            roadmap: the page's data and files
     sessions_go                 go
-    sessions_decisions          the owner's decisions go, grant and queue print: knowledge.py's lookup (j194)
+    sessions_decisions          the owner's decisions: go prints them, grant and queue their count
     sessions_advance            plan, advance
     sessions_spaces             space, survey
     sessions_hosting            hosting signs, hosting.json cache, the brief's platform lines (j780)
@@ -250,12 +251,14 @@ keeps check and dispatch, and imports a verb's part in that verb's branch: loadi
     sessions_outside            outside harness verbs (Harness record, AG): caller check, row id, join, leave (Pi I10)
     sessions_outside_verbs      outside harness working verbs: status, inbox, go, done, send (split from sessions_outside)
     sessions_ag                 ag: an Antigravity chat's board row: caller check, row id, join..done (go_decision)
+    sessions_codex_gate         which forms a Codex chat may run: caller test, allowlist (_dispatch, _terminal_only)
     sessions_ag_text            Antigravity text: the rewrite table, the leftover check, the size cap (install and bridge)
     sessions_codex_text         Codex text: Claude paths in Sinter's .md -> absolute paths (the Codex install)
     sessions_bridge             bridge: Claude rules -> .agents/rules, unsafe lines dropped; join's missing/stale check
     sessions_export             export --json: projects and jobs as one versioned object for outside readers (j199)
     sessions_lanes              batch: parses a plan's batch marks, task Files and Produces for `sessions.py batch` (j207)
     sessions_batch              batch: the command; its pass lines, run-and-land steps, --lane-paths (j207)
+    sessions_batch_ready        batch --ready: which neighbouring tasks are free of each other, what ties the rest
     sessions_land_tests         land: the test run's setting (--tests on|off, its default and reason)
     sessions_land_state         land: git runner, main tree, batch record, landing lock, lane trees (j208)
     sessions_land_run           land: one lane landed: recovery, main, rebase, owned, names, tests, merge (j208)
@@ -326,6 +329,7 @@ keeps check and dispatch, and imports a verb's part in that verb's branch: loadi
     sessions_sender_check       sender checks: free text only to readers the rule trusts; code-made titles (j325)
     sessions_parts              every part in import order, where sessions.<name> looks a name up
     sessions_parser             the commands and flags
+    sessions_forms              the common forms, misspelled reads accepted, the error reply naming the right form
     sessions_sender_verbs       sender checks in verbs: text table, the _dispatch gate, named delivery check (j325)
 """
 
@@ -362,9 +366,11 @@ import sessions_pi_caller
 import sessions_pi_identity
 import sessions_sender_verbs
 from sessions_base import config_root, Refusal
+from sessions_codex_gate import codex_allowed, codex_caller, CODEX_VERBS
 from sessions_directory import (
     antigravity_caller, build_directory, OUTSIDE_VERBS, outside_allowed, pi_allowed, pi_context, _terminal_only, _utf8_output)
 from sessions_files import _in_scope, project_root
+from sessions_forms import accepted
 from sessions_parser import build_parser
 
 
@@ -395,7 +401,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
     if args.command == 'harnesses':  # j530 D6: read-only table, before the Pi and AG gates
         from sessions_harness_verb import run_harnesses
         return run_harnesses(args.json)
-    markers = functools.cache(sessions_directory._markers_above)  # one ancestor walk for the Pi and AG gates
+    markers = functools.cache(sessions_directory._markers_above)  # one ancestor walk for the Pi, AG and Codex gates
     pi = pi_context(env, markers)  # j353 D2: agy above, then Pi, then ANTIGRAVITY_, then Claude Code
     if not pi_allowed(args, pi):
         raise Refusal(pi.reason)
@@ -403,6 +409,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         sessions_pi_caller.require_extension_listing(env, pi.session_id or '', now)
     if pi.kind == 'none' and not outside_allowed(args) and antigravity_caller(env, markers):  # j215 D3
         raise Refusal(OUTSIDE_VERBS)
+    if codex_caller(env, markers) and not codex_allowed(args):  # whatever Pi or AG marks the chat's shell also holds
+        raise Refusal(CODEX_VERBS)
     sessions_sender_verbs.sender_gate(args, env, now, pi, markers)  # j325 R20: before any verb, one walk
     if args.command in (None, 'all'):
         directory = build_directory(root, env, now, everything=args.command == 'all')
@@ -437,7 +445,7 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         from sessions_labels import flags_of
         return run_backlog(root, env, now, args.action, getattr(args, 'sender', None),
                            getattr(args, 'job', None), getattr(args, 'text_file', None),
-                           getattr(args, 'number', None), project=getattr(args, 'project', None),
+                           getattr(args, 'number', None), numbers=getattr(args, 'numbers', ()), project=getattr(args, 'project', None),
                            phase=getattr(args, 'phase', None), text=getattr(args, 'text', None),
                            note_file=getattr(args, 'note_file', None), replaces=getattr(args, 'replaces', None),
                            handed_to=getattr(args, 'handed_to', None), **flags_of(args))
@@ -667,7 +675,8 @@ def _dispatch(args: argparse.Namespace, root: Path, env: Mapping[str, str], now:
         return run_seen(root, env, now, args.session)
     if args.command == 'batch':
         from sessions_batch import run_batch_command
-        return run_batch_command(Path.cwd(), Path(args.plan), args.lane_paths, args.task, args.range, args.repo)
+        return run_batch_command(Path.cwd(), Path(args.plan), args.lane_paths, args.task, args.range, args.repo,
+                                 args.ready, args.from_task)
     if args.command == 'land':
         from sessions_land import run_land
         return run_land(Path.cwd(), args, env, now)
@@ -831,6 +840,7 @@ def _main(argv: list[str], env: Mapping[str, str] | None, now: datetime | None) 
     _utf8_output()
     env = os.environ if env is None else env
     now = now or datetime.now(timezone.utc)
+    argv = accepted(argv)
     parser = build_parser(argv[0] if argv else None)
     args = parser.parse_args(argv)
     if args.command == 'setup' and args.staged_roles and '--staged-roles' not in argv:

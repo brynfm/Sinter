@@ -3,11 +3,13 @@ F-10, F-11).
 
 Confined: every home root under tmp_path, CODEX_HOME and CLAUDE_CONFIG_DIR unset; writes fail by a patched writer, never
 by touching real folders. Never the real ~/.codex, ~/.agents or ~/.claude."""
+import json
 import re
 
 import pytest
 
-from sinterlib import antigravity, codex
+from sinterlib import antigravity, codex, shared_skills
+from sinterlib import plan as planning
 from sinterlib import apply as applying
 from test_codex_install import HEAD, INTERPRETER, MINE, NOW, ROOT_VARIABLES, agents_md, codex_world, install, live, \
     plant, snapshot
@@ -20,6 +22,7 @@ def confined(tmp_path, monkeypatch):
     monkeypatch.delenv('CODEX_HOME', raising=False)
     monkeypatch.delenv('CLAUDE_CONFIG_DIR', raising=False)
     monkeypatch.setattr(codex, 'find_interpreter', lambda command: INTERPRETER)
+    monkeypatch.setattr(codex, 'interpreter_present', lambda path: True)  # INTERPRETER is a stand-in path
     monkeypatch.setattr(antigravity, 'validate', lambda root: [])
 
 
@@ -50,6 +53,12 @@ def stop_at(monkeypatch, when) -> None:
 
 AFTER_FIRST = lambda path, count: count == 2  # noqa: E731 (the first live write lands, the second stops)
 AT_AGENTS = lambda path, count: path.name == 'AGENTS.md'  # noqa: E731 (hooks.json, guard, skills all written)
+# j614 D10 write order: skill files -> shared record -> Codex files -> Codex record; a stop after each part
+AT_SHARED_RECORD = lambda path, count: path.as_posix().endswith('.agents/sinter/installed.json')  # noqa: E731
+AT_CODEX_FILES = lambda path, count: '.codex' in path.parts  # noqa: E731 (the shared record is written)
+AT_CODEX_RECORD = lambda path, count: path.as_posix().endswith('.codex/sinter/installed.json')  # noqa: E731
+STOPS = (AFTER_FIRST, AT_AGENTS, AT_SHARED_RECORD, AT_CODEX_FILES, AT_CODEX_RECORD)
+STOP_IDS = ('after-first-write', 'at-agents-md', 'after-skill-files', 'after-shared-record', 'after-codex-files')
 
 
 def stopped_first_apply(world, monkeypatch, when) -> None:
@@ -60,7 +69,18 @@ def stopped_first_apply(world, monkeypatch, when) -> None:
     assert not live(world, '.codex/sinter/installed.json').exists()
 
 
-@pytest.mark.parametrize('when', (AFTER_FIRST, AT_AGENTS), ids=('after-first-write', 'at-agents-md'))
+def owned_once(world, skills: list) -> None:
+    """D10: the shared record owns every skill file, live as recorded; Codex's record none (no folder doubly owned)."""
+    record = planning.load_record(world.home / '.codex')
+    assert record.files and not any(item_id.startswith('.agents/') for item_id in record.files)
+    shared = shared_skills.load(world.home)
+    assert shared.tools == {'codex': sorted(skills)}
+    assert {item_id.split('/')[2] for item_id in shared.files} == set(skills)
+    assert all(planning.sha(live(world, item_id).read_bytes()) == sha for item_id, sha in shared.files.items())
+    assert {path.name for path in live(world, '.agents/skills').iterdir()} == set(skills)  # none orphaned
+
+
+@pytest.mark.parametrize('when', STOPS, ids=STOP_IDS)
 def test_rerun_after_stopped_first_apply_completes(tmp_path, monkeypatch, when):
     world = codex_world(tmp_path)
     plant(world, codex.AGENTS, MINE)
@@ -70,6 +90,7 @@ def test_rerun_after_stopped_first_apply_completes(tmp_path, monkeypatch, when):
     agents = live(world, codex.AGENTS).read_bytes()
     assert agents.startswith(HEAD.split(b'\n')[0]) and agents.endswith(MINE) and agents.count(MINE) == 1
     assert live(world, codex.OWN_FILE).read_bytes() == MINE and live(world, '.codex/sinter/installed.json').is_file()
+    owned_once(world, ['knowledge', 'sinter-check', 'sinter-roles'])
 
 
 def test_rerun_after_two_stops_completes(tmp_path, monkeypatch):
@@ -78,9 +99,66 @@ def test_rerun_after_two_stops_completes(tmp_path, monkeypatch):
     stopped_first_apply(world, monkeypatch, AT_AGENTS)  # lists only what it changed: the first stop's file is still known
     code, out = install(world, '--apply')
     assert code == 0 and out.rstrip().endswith('Check: pass'), out
+    owned_once(world, ['knowledge', 'sinter-check', 'sinter-roles'])
 
 
-@pytest.mark.parametrize('when', (AFTER_FIRST, AT_AGENTS), ids=('after-first-write', 'at-agents-md'))
+EXTRA = b'---\nname: extra\ndescription: An extra skill for the stop tests\n---\n\n# extra\n'
+
+
+def stopped_reinstall_adding_a_skill(tmp_path, monkeypatch, when):
+    """An install, then a reinstall that adds skill `extra`, stopped at `when`: the new folder holds its file."""
+    world = codex_world(tmp_path)
+    code, out = install(world, '--apply')
+    assert code == 0, out
+    world.sinter_file('skills/extra/skill/SKILL.md', EXTRA)
+    listing = world.sinter.parent / 'codex.json'
+    listed = {**json.loads(listing.read_text(encoding='utf-8')), 'skills': ['knowledge', 'extra']}
+    listing.write_text(json.dumps(listed), encoding='utf-8')
+    with monkeypatch.context() as patch:
+        stop_at(patch, when)
+        code, out = install(world, '--apply')
+    assert code == 1 and 'Check: FAIL: stopped at' in out, out
+    assert live(world, '.agents/skills/extra/SKILL.md').read_bytes() == EXTRA
+    return world
+
+
+@pytest.mark.parametrize('when', (AT_SHARED_RECORD, AT_CODEX_FILES, AT_CODEX_RECORD), ids=STOP_IDS[2:])
+def test_rerun_after_stopped_reinstall_completes(tmp_path, monkeypatch, when):
+    world = stopped_reinstall_adding_a_skill(tmp_path, monkeypatch, when)
+    code, out = install(world, '--apply')
+    assert code == 0 and out.rstrip().endswith('Check: pass'), out
+    owned_once(world, ['knowledge', 'extra', 'sinter-check', 'sinter-roles'])
+
+
+@pytest.mark.parametrize('when', (AT_SHARED_RECORD, AT_CODEX_FILES, AT_CODEX_RECORD), ids=STOP_IDS[2:])
+def test_uninstall_after_stopped_reinstall_removes_new_folder(tmp_path, monkeypatch, when):
+    world = stopped_reinstall_adding_a_skill(tmp_path, monkeypatch, when)
+    code, out = uninstall(world, '--apply')
+    assert code == 0, out
+    assert not live(world, '.agents/skills/extra').exists() and not live(world, '.agents/sinter').exists()
+    assert not any(live(world, '.agents/skills').iterdir()) and not live(world, '.codex/sinter').exists()
+
+
+def test_uninstall_stopped_twice_after_stopped_reinstall_removes_new_folder(tmp_path, monkeypatch):
+    """Review T1-3: the stopped uninstall's own backup folder must not hide the stopped reinstall's manifest."""
+    world = stopped_reinstall_adding_a_skill(tmp_path, monkeypatch, AT_SHARED_RECORD)
+    module, real = uninstall_module(), uninstall_module()._remove
+
+    def remove(path):
+        if path.name == 'hooks.json':
+            raise OSError('locked: hooks.json')
+        real(path)
+    with monkeypatch.context() as patch:
+        patch.setattr(module, '_remove', remove)
+        code, out = uninstall(world, '--apply')
+    assert code == 1 and 'locked' in out, out
+    code, out = uninstall(world, '--apply')
+    assert code == 0, out
+    assert not live(world, '.agents/skills/extra').exists() and not live(world, '.agents/sinter').exists()
+    assert not any(live(world, '.agents/skills').iterdir()) and not live(world, '.codex/sinter').exists()
+
+
+@pytest.mark.parametrize('when', STOPS, ids=STOP_IDS)
 def test_uninstall_after_stopped_first_apply_removes_it(tmp_path, monkeypatch, when):
     world = codex_world(tmp_path)
     plant(world, codex.AGENTS, MINE)

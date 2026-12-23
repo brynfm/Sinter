@@ -8,7 +8,7 @@ import pytest
 import sessions
 import sessions_place_full as place_full
 import sessions_store as store
-from helpers import (DECISION_HEADER, NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated, coordinator_file,
+from helpers import (DECISION_COUNT, NOW, SID_A, SID_B, SID_C, SID_D, START, alive, cli, coordinated, coordinator_file,
                      crew, decision_note, jsonl, me, project, put_file, title, triaged, wait_on, write_record,
                      write_transcript)
 
@@ -62,7 +62,7 @@ def states(root):
 
 def send(name, jobs):
     return (f'Send {name} (acme-{dict(guns=100, ships=101, UI=103)[name] % 256:02x}): Cleared from terrain '
-            f"({SID_C}): {jobs}; sessions.py jobs lists them; backlog has queued ones' text.")
+            f"({SID_C}): {jobs}; texts: sessions.py backlog show {jobs.replace(',', '')}")
 
 
 # -- plan --------------------------------------------------------------------------------------------------------
@@ -81,14 +81,13 @@ def test_plan_adds_lists_and_drops_items_and_never_reuses_an_id(tmp_path, capsys
 def test_plan_add_prints_the_decisions_for_its_tasks_and_list_and_drop_none(tmp_path, capsys):
     # j194 final review I1: plan add + advance is the coordinator's main grant path
     setting(tmp_path)
-    path = decision_note(project(tmp_path))
+    decision_note(project(tmp_path))
     capsys.readouterr()
     assert plan(tmp_path, 'add', 'guns', 1, 'j1 redraw the logo') == 0
     out = capsys.readouterr().out.splitlines()
-    assert out[:2] == ['Added p1: guns, 1 task: j1 redraw the logo.', DECISION_HEADER]
-    assert len(out) == 3 and out[2].startswith(f'{path} -- ')
+    assert out == ['Added p1: guns, 1 task: j1 redraw the logo.', DECISION_COUNT]
     assert plan(tmp_path) == 0 and plan(tmp_path, 'drop', item='p1') == 0
-    assert DECISION_HEADER not in capsys.readouterr().out
+    assert 'Decisions on this' not in capsys.readouterr().out
 
 
 def test_plan_add_before_an_item_goes_ahead_of_it_and_an_unknown_one_is_refused(tmp_path, capsys):
@@ -465,7 +464,7 @@ def test_the_json_shape(tmp_path, capsys):
     out = advance(tmp_path, capsys, as_json=True)
     assert out == {'released': [], 'needs': [], 'sends': [{
         'sessionId': SID_A, 'name': 'guns', 'address': 'acme-64',
-        'text': f"Cleared from terrain ({SID_C}): j1, j2; sessions.py jobs lists them; backlog has queued ones' text."}],
+        'text': f"Cleared from terrain ({SID_C}): j1, j2; texts: sessions.py backlog show j1 j2"}],
         'cleared': [{'sessionId': SID_A, 'name': 'guns', 'address': 'acme-64', 'left': 2,
                      'open': ['j1', 'j2']}]}
     close(tmp_path, 1)

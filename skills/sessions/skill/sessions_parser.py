@@ -10,6 +10,7 @@ import sessions_bridge
 import sessions_rename_names
 import sessions_lanes
 import sessions_calls
+from sessions_forms import Parser
 from sessions_role import add_role_parser
 from sessions_harness_verb import add_harnesses_parser
 from sessions_harness import add_resume_parser
@@ -19,12 +20,12 @@ from sessions_setup import STYLE_FLAGS
 
 def build_parser(verb: str | None = None) -> argparse.ArgumentParser:
     """sessions.py's commands and flags; `main` parses with it, tests check skill text against it. `verb`: the command
-    line's first word; a verb whose flags need heavy parts is then left out unless it is the one asked (`wanted`), and
-    an unknown word or an error gets the whole parser, so no message shows a short list."""
+    line's first word; a verb whose flags need heavy parts is then left out unless it is the one asked (`wanted`);
+    any other word (`--help` too) gets the whole parser."""
     def wanted(*verbs: str) -> bool:
         return verb is None or verb in verbs
 
-    parser = argparse.ArgumentParser(
+    parser: argparse.ArgumentParser = Parser(
         prog='sessions.py',
         description='The Claude sessions on this project, by name, with the address to message each at today.')
     commands = parser.add_subparsers(dest='command')
@@ -75,7 +76,7 @@ def build_parser(verb: str | None = None) -> argparse.ArgumentParser:
                                                   '"Declined roles:" line; ready counts it')
     decline.add_argument('role', help='a core role (' + ', '.join(CORE_ROLES) + ") or a role the agreement names")
     decline.add_argument('--undo', action='store_true', help='take the decline back')
-    backlog = commands.add_parser('backlog', help="this session's open requests")
+    backlog = commands.add_parser('backlog', help="this session's open requests: the first whole, the rest one line each")
     actions = backlog.add_subparsers(dest='action')
     add = actions.add_parser('add', help='record a request')
     add.add_argument('--from', dest='sender', required=True, help='the session it came from: name, or id start')
@@ -90,6 +91,8 @@ def build_parser(verb: str | None = None) -> argparse.ArgumentParser:
     add.add_argument('--phase', help='its phase in that project: analysis, design, build, rollout')
     sessions_labels.add_label_flags(add)
     sessions_fold.add_replaces_flag(add)
+    showing = actions.add_parser('show', help='open requests whole, by handle')
+    showing.add_argument('numbers', nargs='+', metavar='j<id>', help='the jobs')
     done = actions.add_parser('done', help='remove a finished request, after handing it back')
     done.add_argument('number', help='the finished job, by its handle (j7)')
     done.add_argument('--note-file', help='what you did, for a job from a Pi session (needed then): it reaches its '
@@ -400,6 +403,10 @@ def build_parser(verb: str | None = None) -> argparse.ArgumentParser:
     batching.add_argument('--lane-paths', action='store_true',
                           help="list a lane's changed paths, refuse any outside the task's Files: "
                                '<plan> <task id> <base>..<head>')
+    batching.add_argument('--ready', action='store_true',
+                          help='which neighbouring tasks are free of each other, and what ties the rest (no mark needed)')
+    batching.add_argument('--from', dest='from_task', metavar='TASK',
+                          help='with --ready: the first task still to build; earlier ones left out')
     batching.add_argument('task', nargs='?', help='with --lane-paths: the task id')
     batching.add_argument('range', nargs='?', help='with --lane-paths: <base>..<head>')
     batching.add_argument('--repo', help='with --lane-paths: the repo (default: the current one)')
@@ -710,9 +717,4 @@ def build_parser(verb: str | None = None) -> argparse.ArgumentParser:
                                                          'must exist), then write; none: the default')
     placing.add_argument('--where', action='store_true', help="print the file's path and write nothing")
     sessions_calls.known_verbs(commands.choices)  # the call log names only these verbs
-    if verb is None:
-        return parser
-    if verb not in commands.choices:
-        return build_parser()
-    parser.error = lambda message: build_parser().error(message)  # type: ignore[method-assign]
-    return parser
+    return parser if verb is None or verb in commands.choices else build_parser()

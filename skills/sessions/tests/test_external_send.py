@@ -334,6 +334,7 @@ def _said(capsys, call, *args, **options):
 
 UNSEEN = {  # what the target hears of an uncleared job: as of a job that is not there
     'backlog': 'Nothing open.',
+    'backlog show': 'You have no open j{number} (see backlog).',
     'status --next': '--next j{number}: not an open job of yours (sessions.py jobs lists them); name the task in words.',
     'here': 'no current task',
     'go --entry': 'You have no open j{number} (see backlog).',
@@ -350,6 +351,8 @@ def _views(root, capsys, number):
     guns = me(root, sid=SID_A, pid=100)
     return {
         'backlog': _said(capsys, sessions.run_backlog, root, guns, NOW, None, state_of=alive),
+        'backlog show': _said(capsys, sessions.run_backlog, root, guns, NOW, 'show', numbers=[f'j{number}'],
+                              state_of=alive),
         'status --next': _said(capsys, sessions.run_status, root, guns, NOW, None, [f'j{number}'], None,
                                state_of=alive),
         'here': _said(capsys, sessions.run_here, root, guns, NOW, state_of=alive),

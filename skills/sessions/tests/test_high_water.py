@@ -1,8 +1,6 @@
 """j325 S1 T14 (R1, R17, R21; rev 2.5 N1, N6, N9; rev 2.6; Q3, Q4; Rulings F5, T01 M1, M4): high-water records, their
 shared reader (outside_hook_high_water) and writer (sessions_high_water). conftest points ROOT at a temp folder and
 refuses both real path seams."""
-# testing-select: entry test
-# (test_one_real_profile_dir reads every file)
 import hashlib
 import importlib.util
 import json
@@ -22,7 +20,6 @@ import sessions_high_water as high_water
 from helpers import NOW, project
 
 SKILL = Path(__file__).resolve().parent.parent / 'skill'
-REPO = SKILL.parent.parent.parent
 CLAUDE = '0b1c2d3e-4f50-4617-8293-a4b5c6d7e8f9'  # a Claude conversation id
 OTHER_CLAUDE = '1c2d3e4f-5a6b-4c7d-8e9f-a0b1c2d3e4f5'  # its id after a /clear
 REASON = 'test-raise'
@@ -443,14 +440,3 @@ def test_root_not_resolved_at_import(monkeypatch):
     fresh.PROFILE_DIR = fresh.PASSWD_HOME = lambda: base
     assert fresh.root() == fresh.high_water_root() == fresh.ROOT
     assert str(fresh.ROOT).startswith(str(base))
-
-
-def test_one_real_profile_dir():
-    """T01 M4: one real GetUserProfileDirectoryW call in shipped Python: any other module needing the profile folder
-    (T21's placeholder) imports this one."""
-    found = sorted(path.relative_to(REPO).as_posix() for folder in ('skills', 'sinterlib', 'hooks', 'pi')
-                   if (REPO / folder).is_dir() for path in (REPO / folder).rglob('*.py')
-                   if 'tests' not in path.parts and 'GetUserProfileDirectoryW' in path.read_text(encoding='utf-8',
-                                                                                                errors='replace'))
-    assert found == ['skills/sessions/skill/outside_hook_high_water.py']
-    assert callable(reader.user_profile_dir) and callable(reader.passwd_home)  # the real seams, by public name

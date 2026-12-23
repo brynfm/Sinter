@@ -159,6 +159,21 @@ def test_update_skips_codex(tmp_path, capsys):
     assert update.CODEX_NOT_UPDATED in out
 
 
+def test_update_ignores_codex_record_of_other_clone(tmp_path, capsys):
+    (tmp_path / 'repos').mkdir()
+    repos = Repos(tmp_path / 'repos')
+    clone = repos.clone()
+    write_record(clone)
+    record(environment(), config.CODEX, {'machine': 'home', 'sinter': config.posix(tmp_path / 'elsewhere')})
+    repos.commit('second')
+    installs = Installs()
+    code = update_move.apply(clone, environment(), run_install=installs, now=lambda: NOW)
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert installs.harnesses == [config.CLAUDE]
+    assert update.CODEX_NOT_UPDATED not in out
+
+
 def test_migrate_roots_skip_codex(tmp_path, monkeypatch, confined_home):
     env = environment()
     record(env, config.CODEX)

@@ -73,6 +73,15 @@ def test_refuses_codex_ancestor():
     assert codex_above(OWN, chain('node.exe', 'node.exe C:/tools/codexlike/cli.js')) is None
 
 
+def test_refuses_codex_env():
+    """The process list can be unreadable in Codex's sandbox: its variables alone refuse, empty too."""
+    for name in ('CODEX_THREAD_ID', 'CODEX_SESSION_ID'):
+        refused({name: 't1'})
+        refused({name: ''})
+        with pytest.raises(Refusal):
+            _terminal_only({name: ''}, processes=lambda: None, pid=OWN)
+
+
 def test_harness_markers_names_each_harness_above():
     assert harness_markers(OWN, chain('codex.exe')) == {'codex'}
     assert harness_markers(OWN, chain('agy.exe')) == {'agy'}

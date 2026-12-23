@@ -180,6 +180,12 @@ def runs_pi_cli(arguments: Sequence[str]) -> bool:
     return script is not None and PI_CLI.search(script) is not None
 
 
+def runs_codex_cli(arguments: Sequence[str]) -> bool:
+    """node's command line runs a script inside Codex's npm package (as `runs_pi_cli`)."""
+    script = node_script(arguments)
+    return script is not None and CODEX_PACKAGE + '/' in script.replace('\\', '/').lower()
+
+
 def node_script(arguments: Sequence[str]) -> str | None:
     """node's script: the first argument after `argv[0]` that is no node option nor an option's value, or the one
     after `--`; None when -e/-p give the code, or none follows."""
@@ -225,8 +231,7 @@ def is_codex(row: Process) -> bool:
     the package layout only."""
     if _short_name(row.name) != 'node':
         return _short_name(row.name) == 'codex'  # pin data, checked against harnesses.json by the pin test
-    script = node_script(command_arguments(row.command))
-    return script is not None and CODEX_PACKAGE + '/' in script.replace('\\', '/').lower()
+    return runs_codex_cli(command_arguments(row.command))
 
 
 def codex_above(pid: int, rows: list[Process]) -> int | None:

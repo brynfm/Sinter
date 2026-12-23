@@ -3,6 +3,9 @@
 For a person, or an agent asked to judge this repository. The checks in the table name the file that does each one,
 so you can read it before installing anything.
 
+Sinter works with several AI tools, and Claude Code has the most of it today. This page's checks and measurements are
+from Claude Code unless a line names another tool. [Where it runs](README.md#where-it-runs) lists what each tool gets.
+
 ## What code enforces
 
 These act whatever the model decides. The first three exist because of a recorded failure.
@@ -17,8 +20,10 @@ These act whatever the model decides. The first three exist because of a recorde
 | Install | Shows a plan and changes nothing until `--apply`; backs up what it replaces; ends with `Check: pass` or `Check: FAIL`; `uninstall` puts your own files back | | `sinter.py` |
 | Releases | This repository receives only versions that one test machine installed with `Check: pass` first | | `sinterlib/proven.py` |
 
-The first four need the guard mod, which loads as a Claude Code plugin. A sandboxed session that cannot load plugins
-runs without them. The guard reads the command's text: what it cannot read, such as a path held in a variable, passes.
+In Claude Code the first four need the guard mod, which loads as a plugin. A sandboxed session that cannot load plugins
+runs without them. Antigravity, Codex and Pi have a guard of their own for the first two and the login-file check, on
+shell commands. In Antigravity nobody has checked it live yet, in Codex it runs once you trust its hook, and in
+Pi once the session has joined a project's board. The guard reads the command's text: what it cannot read, such as a path held in a variable, passes.
 The context cap lets a call through when the cap's own check fails. The handover is only as good as the note the
 model wrote.
 
@@ -40,13 +45,18 @@ nothing forces a session to call it.
 
 ## What install changes
 
-Install writes into your Claude config folder: a global `CLAUDE.md` built from the rules, the skills, the hooks, an
+For Claude Code, install writes into your Claude config folder: a global `CLAUDE.md` built from the rules, the skills, the hooks, an
 agent definition and settings values. It adds Sinter's plugins, where VS Code is present its extensions, and where
 the Pi coding agent is present its session extension. A Windows logon task that reopens sessions exists only if you
 ask for it. The plan lists every file and setting before anything changes, and your own `CLAUDE.md` and replaced
 settings are backed up. `uninstall` puts those back and lists what is left for you to remove: the plugins,
-marketplaces, VS Code extensions and the logon task. It needs Git, Claude Code and Python 3 (the minimum version is the check at the top of `sinter.py`). The licence
-is Apache 2.0.
+marketplaces, VS Code extensions and the logon task.
+
+For Antigravity, install writes one plugin folder and Sinter's record under `~/.gemini`. For Codex it writes an
+`AGENTS.md`, a hook file, the guard and a few skills; [INSTALL.md](INSTALL.md#openai-codex) lists them.
+
+Every install needs Git and Python 3 (the minimum version is the check at the top of `sinter.py`), and the tool it
+installs into. Codex and Pi also need Sinter for Claude Code on the same machine for now. The licence is Apache 2.0.
 
 ## What it costs
 
@@ -59,7 +69,7 @@ Preliminary measurements, taken on the author's machine. Their methods are not i
   all use (7 days to 2026-12-08, six projects). The rules scale them with risk; you can run fewer.
 - Coordinator sessions: about 8% of all use (same window).
 
-No controlled comparison with plain Claude Code has been run yet. `benchmark/` (in a clone, not a zip) holds a kit
+No controlled comparison with the same tool without Sinter has been run yet. `benchmark/` (in a clone, not a zip) holds a kit
 that runs the same tasks with and without Sinter; it has no results so far.
 
 ## What the session team costs and buys
@@ -78,13 +88,15 @@ Existing projects keep their team when you install an update.
 
 ## What works in a single chat
 
-The guard, the handover across compaction, the test runner, the knowledge skill and the install's plan, backup and
-uninstall need no coordinator and no second session. The board, the coordinator and work passing between sessions need
-the team.
+In Claude Code, the guard, the handover across compaction, the test runner, the knowledge skill and the install's plan,
+backup and uninstall need no coordinator and no second session. The board, the coordinator and work passing between
+sessions need the team.
 
 ## Limits
 
 - Plugins do not load in a sandboxed session or in Claude Code on the web, so the guard is missing there, and the
   web has no session team at all ([Where it runs](README.md#where-it-runs) in the README).
+- The session team and its board need Claude Code today. Codex, Pi and Antigravity chats can join
+  a team there; for Antigravity that is not yet checked live.
 - The session team needs you to open each session, and it uses more tokens in total than one chat.
 - The numbers above come from one machine and a few projects.

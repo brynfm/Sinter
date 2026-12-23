@@ -24,7 +24,7 @@ COMMAND_FILE = 'session-command.json'  # pi/sinter-session/config.ts CONFIG; pi_
 PREFIX_COPY = 'pi-command.json'  # beside sessions.py: sinter.py install writes it (plan R6); sessions_outside reads it
 GUARD_FOLDER = 'guard'  # index.ts GUARD: the copies pi_guard_copies.copy_list() names (a sessions test checks they agree)
 GUARD = ('ansic.ts', 'brackets.ts', 'broadpytest.ts', 'claudefiles.ts', 'command.ts', 'crash.ts', 'drivesearch.ts',
-         'folders.ts', 'heredocs.ts', 'refs.ts', 'rules.ts', 'shell.ts', 'typed.ts')
+         'folders.ts', 'heredocs.ts', 'names.ts', 'refs.ts', 'rules.ts', 'shell.ts', 'typed.ts')
 JOINS = 'joins.ts'  # index.ts imports it with the guard copies: what joins a shell line's commands
 EXTENSION_PARTS = ('config.ts', 'board.ts', 'woken.ts')  # index.ts imports each: config, board events, woken check
 SOURCES = {'outside_hook_core.py': 'outside_hook_core.py', 'outside_hook_paths.py': 'outside_hook_paths.py',

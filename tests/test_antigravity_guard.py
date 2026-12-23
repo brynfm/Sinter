@@ -1510,6 +1510,7 @@ def test_j524_r2_i2_the_reader_pass_stops_at_its_budget(home, monkeypatch):
     shape = 'bash -c "bash -c @"' + times('$(x) | ', 14000) + 'true@""'
     reader_only = NEWLINE.join(['cat <<EOF', '$(python)', 'EOF'])
     monkeypatch.setattr(guard, 'READER_BUDGET_SECONDS', 0)
+    monkeypatch.setattr(guard, 'then_names', lambda _, written, named: written())  # the names pass has its own time
     assert hook_reason(reader_only, home) is None  # budget spent at once: the plain pass's verdict
     started = time.perf_counter()
     assert hook_reason(shape, home) is None

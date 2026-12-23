@@ -1,7 +1,7 @@
 """Tests for `grants` (j55 D5): the standing grants, the parks and the recent take-backs, read-only."""
 import sessions
 from sessions_when import when_text  # j478 F4: a park or pause stamp's date when not today
-from helpers import (DECISION_HEADER, NOW, cli, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew,
+from helpers import (DECISION_COUNT, NOW, cli, SID_A, SID_B, SID_C, START, alive, coordinated, coordinator_file, crew,
                      decision_note, me, project, read_coordinator, refuse_database, triaged)
 
 DAY = {'id': '2026-10-06T09:00:00Z', 'closed': None, 'mode': 'normal', 'atOnce': 3, 'total': None}
@@ -92,15 +92,14 @@ def test_grant_prints_the_decisions_for_its_tasks(tmp_path, capsys):  # j194 D4:
     crew(tmp_path)
     coordinated(tmp_path)
     coordinator_file(tmp_path, SID_C, 102, START + 102, day=DAY, triage=triaged())  # j478 T: no first-task line
-    path = decision_note(project(tmp_path))
+    decision_note(project(tmp_path))
     terrain = me(tmp_path, sid=SID_C, pid=102)
     assert sessions.run_queue(tmp_path, terrain, NOW, 'guns', job='Redraw the logo', state_of=alive, work=True) == 0
     capsys.readouterr()
     assert sessions.run_grant(tmp_path, terrain, NOW, 'guns', 1, 'j1', state_of=alive) == 0
     out = capsys.readouterr().out.splitlines()
-    assert out[:2] == ['guns is cleared for its next task: j1. Send it the handover now.', DECISION_HEADER]
-    assert len(out) == 3 and out[2].startswith(f'{path} -- ')
+    assert out == ['guns is cleared for its next task: j1. Send it the handover now.', DECISION_COUNT]
     assert sessions.run_grant(tmp_path, terrain, NOW, 'guns', 2, 'j9, the fox mark', state_of=alive) == 0
-    assert capsys.readouterr().out.splitlines()[1:2] == [DECISION_HEADER]  # j9 names no job: the rest still looks up
+    assert capsys.readouterr().out.splitlines()[1:] == [DECISION_COUNT]  # j9 names no job: the rest still looks up
     assert sessions.run_grant(tmp_path, terrain, NOW, 'guns', 0, None, state_of=alive) == 0  # a take-back: none
-    assert DECISION_HEADER not in capsys.readouterr().out
+    assert 'Decisions on this' not in capsys.readouterr().out

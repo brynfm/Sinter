@@ -94,6 +94,20 @@ def test_setup_is_per_project_never_user_wide():
         assert not USER_WIDE_SKILL.search(text), path.name
 
 
+MCP_ROUTE = 'not pinned: the plugin starts `@playwright/mcp@latest`; Sinter does not check it'
+
+
+def test_every_page_pins_what_it_fetches():
+    for path in entries():
+        text = path.read_text(encoding='utf-8')
+        if path.stem == 'playwright-cli':  # the plugin names its own version: said, since Sinter cannot pin it
+            assert MCP_ROUTE in text
+            text = text.replace(MCP_ROUTE, '')
+        assert '@latest' not in text, path.name
+        targets = re.findall(r'git (?:-C \S+ )?checkout ([^\s`]+)', text)
+        assert all(re.fullmatch(r'[0-9a-f]{40}|<new', target) for target in targets), (path.name, targets)
+
+
 def test_no_machine_path():
     for path in [SKILL / 'SKILL.md', *entries()]:
         assert not MACHINE_PATH.search(path.read_text(encoding='utf-8')), path.name

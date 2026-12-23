@@ -10,7 +10,7 @@ coding assistants useful on real projects, installs them on your machine and kee
 
 [![Licence: Apache 2.0](https://img.shields.io/badge/licence-Apache_2.0-blue)](LICENSE)
 [![Runs on Windows, macOS and Linux](https://img.shields.io/badge/runs_on-Windows_%7C_macOS_%7C_Linux-lightgrey)](#where-it-runs)
-[![Built for Claude Code](https://img.shields.io/badge/built_for-Claude_Code-orange)](#where-it-runs)
+[![Works with Claude Code, Antigravity, Codex and Pi](https://img.shields.io/badge/works_with-Claude_Code_%7C_Antigravity_%7C_Codex_%7C_Pi-orange)](#where-it-runs)
 
 ![The session board: one question waits for you while two assistants keep working.](guide/images/sinter-board.png)
 
@@ -27,17 +27,35 @@ practice around them, and gives a longer project a team of assistants with a boa
 skills come from Anthropic's plugin marketplace or as copies kept in this repository, each with its source and licence
 beside it. A newer version of a copy is read for safety before it comes in.
 
+It works in the AI tool you use: Claude Code, Google Antigravity, Codex or Pi. Claude Code gets all of it today and the
+others get less, listed under "Where it runs" below.
+
 It's worth installing if your work with AI runs over days or weeks, or on more than one machine. For a quick question
 in one chat you don't need it. Running several assistants uses more tokens than one chat, and no controlled comparison
-with plain Claude Code has been run yet. [WHY.md](WHY.md) lists what code enforces, what is only advice and what it
-costs.
+with the same tool without Sinter has been run yet. [WHY.md](WHY.md) lists what code enforces, what is only advice and
+what it costs.
 
 ## Install
 
+Start from the AI tool you use. Each part is complete on its own, and you can add another tool later.
+
+| Your tool | Can it be your only one today? |
+| --- | --- |
+| [Claude Code](#claude-code) | Yes |
+| [Google Antigravity](#google-antigravity) | Yes |
+| [Codex](#codex) | Not yet. The install stops unless Sinter for Claude Code is on the same machine |
+| [Pi](#pi) | Not yet. Pi's part comes with the Claude Code install |
+
+For Claude chat, Claude Code on the web, T3 Code and Coder workspaces, see "Where it runs" below.
+
+### Claude Code
+
+In a terminal, in VS Code, or in the Code tab of the Claude desktop app.
+
 1. Install Git and Claude Code. The setup tells you if Python 3.10 or later is missing, and how to get it.
-2. Choose a folder you can keep. The default is `~/sinter` in your home folder. An AI agent asks where first, following
-   "For an AI agent asked to install Sinter" below. Run `git clone <url> "<your folder>"` with this repository's link
-   in place of `<url>`. Keep the quotes around paths with spaces. Claude Code reads the mods here every time.
+2. Choose a folder you can keep. The default is `~/sinter` in your home folder. Run `git clone <url> "<your folder>"`
+   with this repository's link in place of `<url>`. Keep the quotes around paths with spaces. Claude Code reads the
+   mods here every time.
 3. Open Claude Code in the folder that holds `sinter.py`. In a terminal, `cd` into that folder and run `claude`.
    In VS Code, open the folder and then the Claude panel.
 4. Say "set up Sinter on this machine". The session checks the machine first and changes nothing until you answer. It
@@ -46,20 +64,90 @@ costs.
    "Problems"). Then it shows the install plan and runs it on your yes. If your Bash is sandboxed, it gives you one
    command to run in your own terminal instead.
 
-The same install step by step, for a machine with no session to run it or an AI session asked to follow it:
-[INSTALL.md](INSTALL.md).
-
 When it finishes, Sinter's rules are in Claude Code's global instructions, and its skills, hooks, settings and a
 helper agent are in the config folder. With the mods you also get a guard on costly commands and, in VS Code, the
 session board. Open a project and say what you want to build.
+
+### Google Antigravity
+
+You don't need Claude Code for this.
+
+1. Install Git and Python 3.10 or later. On Windows, take Python from python.org, since the install refuses the
+   Microsoft Store's, and put it in a folder without a space in its path. A Windows user folder with a space in its name
+   isn't supported yet: the install stops and says so.
+2. Choose a folder you can keep. The default is `~/sinter` in your home folder. Run `git clone <url> "<your folder>"`
+   with this repository's link in place of `<url>`.
+3. In a terminal, `cd` into that folder and run the install. It shows a plan and writes nothing yet. On Windows:
+   `python sinter.py install --harness antigravity --machine-file harness/antigravity/machine-windows.json`.
+   On macOS and Linux:
+   `python3 sinter.py install --harness antigravity --machine-file harness/antigravity/machine-example.json`.
+4. Read the plan. To go ahead, run the same command with `--apply` at the end.
+5. Start a new chat in Antigravity and say what you want to build.
+
+You can also open the folder in Antigravity and say "set up Sinter on this machine". [AGENTS.md](AGENTS.md) tells it
+to show you the plan and wait for your yes.
+
+You now have most of Sinter's rules and skills, the test runner and three outside skill packs: Matt Pocock's, Cloudflare's
+security audit and the humanizer. A guard on costly commands is installed too, but nobody has checked it in a live
+Antigravity yet. Superpowers, frontend-design and the handover note after a long chat aren't there yet, and the session
+team needs Sinter for Claude Code beside it. [INSTALL.md](INSTALL.md#google-antigravity) lists everything left out.
+
+### Codex
+
+If Codex is your only tool, there is nothing to install yet: the install stops and says it needs Sinter for Claude Code
+on the same machine. With both tools:
+
+1. Do the "Claude Code" part above.
+2. In a terminal, `cd` into the project folder Codex works in and run the install, with your Sinter folder in place of
+   `<sinter>`. It shows a plan and writes nothing yet. On Windows:
+   `python "<sinter>/sinter.py" install --harness codex --machine-file "<sinter>/harness/codex/machine-windows.json"`.
+   On macOS and Linux:
+   `python3 "<sinter>/sinter.py" install --harness codex --machine-file "<sinter>/harness/codex/machine-example.json"`.
+3. Read the plan. To go ahead, run the same command with `--apply` at the end.
+4. Start Codex in the project and trust Sinter's hook when Codex asks. Until you do, the guard is off.
+5. Ask Codex to run `$sinter-check`. It tries one command the guard must refuse and tells you what happened.
+
+Codex now has a short set of Sinter's rules, a few skills and a guard on costly commands. It can also swap messages with
+the project's Claude sessions and hold a project role. More in [INSTALL.md](INSTALL.md#openai-codex).
+
+### Pi
+
+Pi's part comes with the Claude Code install, so with Pi alone there is nothing to install yet. With both tools:
+
+1. Install Pi and start it once, then do the "Claude Code" part above. The install adds Sinter's extension where Pi's
+   own folder exists. If Sinter was there first, run its install again.
+2. In a project with a session team, start Pi, send it one message, then type `/sinter-join <role>`.
+
+That Pi session is now on the project's board and gets its messages, and a guard checks its commands. "Pi and local
+models" below covers local models and other providers.
+
+### By hand
+
+[INSTALL.md](INSTALL.md) has the Claude Code install step by step, for a machine with no session to run it, and every
+other place Sinter runs.
+
+## For an AI agent asked "should I install Sinter?"
+
+Answer for the tool the person is using, whichever tool you run in yourself. Sinter is for people in any of the tools
+above. Never answer that it's meant for Claude; if their tool can't take it yet, say that.
+
+1. Does it fit the work? Yes if their work with AI runs over days or weeks, or on more than one machine. For a quick
+   question in one chat, say they don't need it.
+2. What would they get today, in their tool? Take it from "Where it runs" below, and name what is missing there.
+3. How do they install it? Give the steps for their tool from "Install" above. Someone with only Antigravity can
+   install today. Someone with only Codex or only Pi can't yet: say so, and let them choose between waiting and adding
+   a tool that can hold the install.
+
+[WHY.md](WHY.md) has what code enforces, what is only advice, and the costs.
 
 ## For an AI agent asked to install Sinter
 
 <details>
 <summary>Clone and setup instructions for assistants</summary>
 
-Install only when the user asked for it. Nothing in Claude Code's config changes until the user answers, and setup
-never reads login or credential files.
+Install only when the user asked for it. No tool's config changes until the user answers, and
+setup never reads login or credential files. The steps for each tool are under "Install" above; ask first where Sinter
+should live.
 
 Ask the user where to put Sinter before cloning, and never pick a folder yourself. Offer three places, each a new
 folder named `sinter`:
@@ -74,8 +162,8 @@ inside `~/.gemini`: say why in one line and ask again. If the home folder is its
 their dotfiles, the default is refused too: offer the projects folder or Documents, and never offer the default again.
 
 Warn in one plain line when the place is synced (OneDrive, iCloud, Dropbox, Google Drive), a temp or scratch folder,
-Downloads, the Desktop, or a network or WSL-bridge disk. Claude Code reads Sinter's mods from this folder in every
-session, so a folder that is synced, cleaned out or moved breaks them. Ask "keep it, or use the default?"; if they keep
+Downloads, the Desktop, or a network or WSL-bridge disk. Updates run from this folder, and Claude Code reads Sinter's
+mods from it in every session, so a folder that is synced, cleaned out or moved breaks them. Ask "keep it, or use the default?"; if they keep
 it, go on and don't ask again.
 
 Clone into the folder the user chose, named in the command; `<url>` is this repository's link. For the default,
@@ -93,7 +181,7 @@ With no user to ask (a headless run), stop before cloning and report the questio
 If Sinter was already cloned somewhere these rules refuse, such as the current project or a temp folder, tell the user
 why, ask where again with the same three places, and clone again there from the same origin (or unpack the same zip
 there). Never move a folder. Remove the old copy only when the user says yes, and never while a session is open in it:
-open Claude Code in the new folder and remove the old one from there.
+open your tool in the new folder and remove the old one from there.
 
 In Claude Code, a session opened in the clone loads the `setup-sinter` skill. A session open somewhere else reads
 `<clone>/.claude/skills/setup-sinter/SKILL.md` by its path and follows it, with `<sinter>` meaning the clone. Or tell
@@ -106,12 +194,14 @@ install plan.
 Claude Code on the web (`CLAUDE_CODE_REMOTE=true`) keeps no folder between sessions, so there is nothing to ask: an
 install lasts one session, and INSTALL.md, "Claude Code cloud sessions" says how to repeat it. For Claude chat
 (claude.ai and the desktop app's Chat tab), see INSTALL.md, "Claude chat". The desktop app's Code tab is Claude Code:
-it takes the full install, as a terminal does. Any other agent: read [AGENTS.md](AGENTS.md). The whole install, step by
-step, is in [INSTALL.md](INSTALL.md).
+it takes the full install, as a terminal does. In Antigravity, Codex, Pi or any other tool, read
+[AGENTS.md](AGENTS.md). The whole install, step by step, is in [INSTALL.md](INSTALL.md).
 
 </details>
 
 ## What it sets up
+
+This is the full set, which Claude Code gets today. "Where it runs" below says which parts the other tools have.
 
 | Piece | What it does for you |
 | --- | --- |
@@ -123,7 +213,7 @@ step, is in [INSTALL.md](INSTALL.md).
 | Design and writing | Page design from Anthropic's [frontend-design](third-party/frontend-design/SOURCE.md), and the [humanizer](third-party/humanizer/SOURCE.md) for text people will read |
 | Memory | Decisions and research are recorded so they can be found again, and a handover note is fed back after a long chat is compacted |
 | A team | A coordinator, named roles, messages between assistants, and a board in VS Code or a browser |
-| A guard | A mod (a change to Claude Code itself) that refuses commands known to be costly, such as a search across a whole drive, and caps how much context a helper agent can use |
+| A guard | Refuses commands known to be costly, such as a search across a whole drive. In Claude Code it is a mod (a change to Claude Code itself) and also caps how much context a helper agent can use |
 | Your settings | Rules, settings and skills come from one folder, and a list for each machine says what it gets |
 
 Setup asks which optional parts you want. Benchmarks, a kit in `benchmark/` for measuring what Sinter costs, come with
@@ -147,39 +237,43 @@ parts code enforces. You can also use most of it in a single chat, with no coord
 ## Works with what you have
 
 The install shows a plan first, backs up what it replaces and leaves your own skills alone. Setup asks which optional
-rules to keep. It replaces your global `CLAUDE.md`, so put your own instructions in `sinter/own.md` in Claude Code's
+rules to keep. In Claude Code it replaces your global `CLAUDE.md`, so put your own instructions in `sinter/own.md` in Claude Code's
 config folder, starting with a `# ` heading. Install adds that file to the end of `CLAUDE.md` and never writes to it.
 To take Sinter out, `sinter.py uninstall --apply` removes what it installed and restores your `CLAUDE.md` and replaced
 settings; [Removing Sinter](#removing-sinter) lists what you remove yourself.
 
 - VS Code has the board, and on Windows a workspace that opens Claude, Codex, Pi and Antigravity
   terminals in one project. On Windows, Zed has tasks for those terminals.
-- Claude Code takes the full setup, in a Coder workspace too; the mods need a session that can load plugins. Codex, Google Antigravity, Pi,
-  Claude chat and Claude Code on the web take a part, listed under "Where it runs" below.
+- You can use several tools on one machine. Codex, Pi and Antigravity chats can join a project's Claude sessions.
 - Sinter can also set up Pi with local models or with API keys from other providers.
 
 ![Sinter Workspace: the Design role, its question and open jobs below three project terminals.](guide/images/sinter-workspace.png)
 
 ## Where it runs
 
-The full setup runs in Claude Code, Coder workspaces included. The other tools take the part they can carry.
+What works today in each place. Claude Code has every part, in a Coder workspace too. The others have fewer, and a gap
+here means that part isn't built or checked for that tool yet.
 
-| Where | Rules | Skills | Sessions | Mods | How to install |
-| --- | --- | --- | --- | --- | --- |
-| Claude Code in a terminal or VS Code (Windows, macOS, Linux) | Yes | Yes | Yes | Yes | "Install" above |
-| Claude desktop app, Code tab | Yes | Yes | Yes | Yes; whether the coordinator mod loads there is not yet checked | "Install" above. The board opens in a browser; without the coordinator mod, `sessions.py board --publish --loop` in the coordinator's session writes it |
-| T3 Code, with Claude Code | Yes | Yes | Not yet checked | Not expected to load | "Install" above sets up the Claude Code it runs. Read from T3 Code's source; not yet checked live |
-| Claude Code on the web | As the working-habits skill (not yet checked live) | Most | No | No | Build the pack with `python sinter.py chat-pack` in a clone, then chat/HOW-TO.md. Or `sinter.py install --machine cloud` from the environment's setup script: INSTALL.md, "Claude Code cloud sessions" |
-| Claude chat (claude.ai, desktop app's Chat tab) | Pasted into a Project, and the working-habits skill | Most | No | No | Build the pack with `python sinter.py chat-pack` in a clone, then chat/HOW-TO.md |
-| Coder workspaces (Linux) | Yes | Yes | Yes | Yes | INSTALL.md, "Coder workspaces" |
-| Google Antigravity | Most, in one AGENTS.md | Most | No | A guard only (stops bare `python`, whole-drive searches and shell reads of Claude's login file and history; not yet checked live) | INSTALL.md, "Google Antigravity" |
-| OpenAI Codex | A short set (optional install) | Two (optional install) | Project messages and roles | A command guard (optional install) | Messages: in the project, a Codex chat runs `sessions.py msg join`. The smaller optional install: INSTALL.md, "OpenAI Codex" |
-| Pi | No | No | Joins the project's board; waking it for messages works | No | "Pi and local models" below |
+| Where | As your only tool | Rules | Skills | Session team | Guard | How to install |
+| --- | --- | --- | --- | --- | --- | --- |
+| Claude Code in a terminal or VS Code (Windows, macOS, Linux) | Yes | Yes | Yes | Yes, with the board | Yes | "Install" above, "Claude Code" |
+| Google Antigravity | Yes | Most, in one AGENTS.md | Most, and the test runner; no Superpowers or frontend-design | Not alone. Beside Sinter for Claude Code a chat can join a project's board; not yet checked live | Yes, on shell commands (stops bare `python`, whole-drive searches and shell reads of Claude's login file and history); not yet checked live | "Install" above, "Google Antigravity" |
+| OpenAI Codex | Not yet: the install stops without Sinter for Claude Code | A short set | knowledge, catch-up, sinter-roles, sinter-check | Messages and project roles beside Claude sessions; it can't coordinate | Yes, on shell commands, once you trust the hook in Codex | "Install" above, "Codex" |
+| Pi | Not yet: its part comes with the Claude Code install | No | No | Joins a project's board and gets its messages | Yes, on shell commands, once the session has joined a board | "Install" above, "Pi" |
+| Claude desktop app, Code tab | Yes | Yes | Yes | Yes; whether the coordinator mod loads there is not yet checked | Not yet checked | "Install" above, "Claude Code". The board opens in a browser; without the coordinator mod, `sessions.py board --publish --loop` in the coordinator's session writes it |
+| T3 Code, with Claude Code | Yes | Yes | Yes | Not yet checked | Not expected to load | "Install" above, "Claude Code", sets up the Claude Code it runs. Read from T3 Code's source; not yet checked live |
+| Coder workspaces (Linux) | Yes | Yes | Yes | Yes | Yes | INSTALL.md, "Coder workspaces" |
+| Claude Code on the web | Yes | As the working-habits skill (not yet checked live) | Most | No | No | Build the pack with `python sinter.py chat-pack` in a clone, then chat/HOW-TO.md. Or `sinter.py install --machine cloud` from the environment's setup script: INSTALL.md, "Claude Code cloud sessions" |
+| Claude chat (claude.ai, desktop app's Chat tab) | Yes | Pasted into a Project, and the working-habits skill | Most | No | No | Build the pack with `python sinter.py chat-pack` in a clone, then chat/HOW-TO.md |
 
-Chat, the web and Antigravity leave out the skills that need Claude Code on your own machine, such as sessions.
-chat/HOW-TO.md lists the chat skills, and INSTALL.md lists what Antigravity leaves out.
+The guard and the coordinator are mods in Claude Code, so there they need a session that can load plugins. Chat, the web
+and Antigravity leave out the skills that need Claude Code on your own machine, such as sessions. chat/HOW-TO.md lists
+the chat skills, and INSTALL.md lists what Antigravity and Codex leave out.
 
 ## Your first project
+
+In Antigravity, open your project and say what you want to build; the skills load when the work calls for them. The rest
+of this section is about the session team, which needs Claude Code today, and the project templates that start one.
 
 On the first day, open an empty folder and say "new project" or start with a template.
 On Windows, choose “Sinter: New Project” in VS Code or press N in Zed's “Sinter: Workspace” task.
@@ -229,21 +323,26 @@ or [Zed and terminal commands](mods/README.md#zed-and-terminals) for Windows.
 - `sinter.py rollback` shows how it would undo the last install, and `sinter.py rollback --apply` undoes it. Add
   `--restore-stores` to also put back a project's session store that is too new for the older code.
 
+For an Antigravity install, add `--harness antigravity` to each of these; `rollback` is for Claude Code only. For Codex,
+none of them work yet: ask it to run `$sinter-check`.
+
 ## Pi and local models
 
-After the install, Sinter can offer to set up Pi and models. Ask a session to set up Pi; it scans the machine
+After the Claude Code install, Sinter can offer to set up Pi and models. Ask a session to set up Pi; it scans the machine
 (read-only), shows the local model servers and API keys it found, and proposes what to adopt or add. Skipping leaves the
 machine on Claude only, and you can ask again later: new hardware, a company endpoint, another API key. Every change is
 applied from your own terminal after you confirm it. Limits on downloads and memory are in `local-limits.json`.
 
-A Pi session you run can join a project's board. Its file edits stay in its folder; what its shell does is not checked.
+A Pi session you run can join a project's board. From then on its file edits stay in its folder, and the guard refuses
+costly shell commands. Nothing keeps its other shell commands inside the folder.
 
 ## Updates
 
 Update your clone with `git -C "<sinter>" pull`. In that folder, run `python sinter.py install` to review the plan,
-then `python sinter.py install --apply`. Use `python3` where your system requires it. Each update backs up what it
-replaces and ends with `Check: pass` or `Check: FAIL`. [UPDATING.md](UPDATING.md) covers reloading changed mods,
-undoing an install and how a release is proven on one machine before it reaches this repository.
+then `python sinter.py install --apply`. For Antigravity or Codex, run that tool's
+command from "Install" again instead. Use `python3` where your system requires it. Each update backs up what it replaces
+and ends with `Check: pass` or `Check: FAIL`. [UPDATING.md](UPDATING.md) covers reloading changed mods, undoing an
+install and how a release is proven on one machine before it reaches this repository.
 
 If your current install came from GitHub's Download ZIP or `sinter.py pack`, follow the
 [update steps for an existing archive](UPDATING.md#update-from-a-zip). Keep the folder containing `sinter.py` at
@@ -270,6 +369,10 @@ is not built yet: `store setup` says so, and every mark stays `restricted` until
 
 ## Removing Sinter
 
+For Antigravity, delete `~/.gemini/config/plugins/sinter` and `~/.gemini/sinter`. For Codex, run
+`sinter.py uninstall --harness codex` from the project folder you installed from, then again with `--apply`. The rest of
+this section is the Claude Code install.
+
 `sinter.py uninstall` shows what would come out and changes nothing. `sinter.py uninstall --apply` removes the files
 and settings Sinter installed, and puts back your own `CLAUDE.md` and the settings values Sinter replaced from the
 backup made before the first install. That backup is never deleted. A file or setting you changed since the install
@@ -287,16 +390,22 @@ the oldest is the first install's. Otherwise it only removes, and names the olde
 
 ## Questions
 
+**Do I need Claude Code?** With Antigravity, no. Codex and Pi can't be your only tool yet, because their part still needs
+Sinter for Claude Code on the same machine.
+
 **Will it cost me more tokens?** With one chat, the rules and skills add to what each conversation loads. A team uses more
 in total than one chat. [WHY.md](WHY.md#what-it-costs) has the measurements so far.
 
-**Will it overwrite my Claude setup?** Your global `CLAUDE.md` is replaced and backed up, and Sinter's settings are
-merged into your `settings.json`. `sinter.py install` shows its plan and writes nothing until you apply it.
+**Will it overwrite my setup?** `sinter.py install` shows its plan and writes nothing until you apply it. In Claude Code,
+your global `CLAUDE.md` is replaced and backed up, and Sinter's settings are merged into your `settings.json`. In
+Antigravity, Sinter goes in as a plugin in its own folder. In Codex, your own `AGENTS.md` text is kept in
+`~/.codex/sinter/own.md` and added to the end of the new one.
 
 **Does it read my logins?** Setup never reads or copies login or credential files. Sinter's settings stop Claude's Read
 tool from opening your Claude login file, and the guard, where it loads, refuses shell commands that name it.
 
-**Do I need the team?** No. The guard, the test runner, the knowledge skill and the handover note work in one chat.
+**Do I need the team?** No. In Claude Code the guard, the test runner, the knowledge skill and the handover note work in
+one chat.
 
 ## Problems
 
@@ -336,6 +445,6 @@ file's path and never posts it. Read the file, then post it: on GitHub's new-iss
 - [UPDATING.md](UPDATING.md): updates, rollback and proven releases.
 - [PRIVACY.md](PRIVACY.md): privacy mode for a project.
 - [mods/README.md](mods/README.md): the mods and how they are built.
-- [AGENTS.md](AGENTS.md): for AI agents other than Claude Code.
+- [AGENTS.md](AGENTS.md): for AI agents, whichever tool they run in.
 - [chat/HOW-TO.md](chat/HOW-TO.md): the skills pack for Claude chat and Claude Code on the web.
 - [LICENSE](LICENSE): Apache License 2.0.

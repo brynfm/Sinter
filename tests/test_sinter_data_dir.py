@@ -33,10 +33,13 @@ ENV_COPIES = (ROOT / 'skills' / 'testing' / 'skill' / 'testing_argv.py', SCRIPTS
               OUTSIDE_HOOK_CORE)
 STATE_PIECES = ('STATE_NAME', 'OLD_STATE_NAME', 'MIGRATED_MARK', 'state_dir')
 ENV_PIECES = ('ENV_PREFIX', 'OLD_ENV_PREFIX', '_NOTED_OLD_ENV', 'env_value')
-# knowledge_budget_place reads CLAUDE_CONFIG_DIR as testing does (config_root's raw `_env_get`, not env_value): its own
-# copy set, pinned against its sources.
-GET_PIECES = ('WINDOWS', '_env_get')
-TESTING_PIECES = ('record_key', 'config_root')
+TESTING_PIECES = ('record_key',)
+# The root block: sinterlib/roots.py's, in every script that runs alone and in Codex's run.py.
+ROOTS = ROOT / 'sinterlib' / 'roots.py'
+ROOT_COPIES = (SCRIPTS[0], SCRIPTS[1], KNOWLEDGE_PLACE, ROOT / 'harness' / 'codex' / 'run.py',
+               *(ROOT / 'skills' / 'sessions' / 'skill' / name
+                 for name in ('sessions_base.py', 'role_identity.py', 'privacy_scan.py')))
+ROOT_PIECES = ('has_record', 'account_folders', 'own_root', 'config_root')
 NOTICE_PIECES = ('PROJECT_MARKER', 'OLD_PROJECT_MARKER', 'WALK_LEVELS', 'markers')
 SINTER_NOTICE = ROOT / 'hooks' / 'sinter-notice.py'
 
@@ -132,8 +135,9 @@ def test_copies_equal():
     first_env = pieces(ENV_COPIES[0], ENV_PIECES)
     for path in ENV_COPIES[1:]:
         assert pieces(path, ENV_PIECES) == first_env, path.name
-    assert pieces(KNOWLEDGE_PLACE, GET_PIECES) == pieces(ENV_COPIES[0], GET_PIECES)
     assert pieces(KNOWLEDGE_PLACE, TESTING_PIECES) == pieces(SCRIPTS[0], TESTING_PIECES)
+    for path in ROOT_COPIES:
+        assert pieces(path, ROOT_PIECES) == pieces(ROOTS, ROOT_PIECES), path.name
 
 
 def test_the_budget_place_markers_and_walk_equal_sinter_notices():

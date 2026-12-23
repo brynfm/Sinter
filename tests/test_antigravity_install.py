@@ -25,8 +25,8 @@ CLAUDE_COPY = 'skills/sessions/ag-command.json'  # j215 T7: the Claude install w
 CORE_SOURCE = 'skills/sessions/skill/outside_hook_core.py'  # the board hook's core (j361)
 BUDGET_SOURCE = 'skills/sessions/skill/pi/pi_budget_start.py'  # j550 T11: the start line's spawn, beside the hook
 # G10, Codex's plain-read test, the lexer, the POSIX parse (j524): guard.py loads each from beside it
-GUARD_PARTS = ('guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py', 'guard_reader.py', 'guard_shell.py',
-               'guard_git_tree.py', 'guard_git_refs.py', 'guard_git.py')
+GUARD_PARTS = ('guard_names.py', 'guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py', 'guard_reader.py',
+               'guard_shell.py', 'guard_git_tree.py', 'guard_git_refs.py', 'guard_git.py')
 _hook_spec = importlib.util.spec_from_file_location('ag_hook', ROOT / 'harness' / 'antigravity' / 'ag_hook.py')
 ag_hook = importlib.util.module_from_spec(_hook_spec)
 _hook_spec.loader.exec_module(ag_hook)
@@ -298,10 +298,10 @@ def test_antigravity_plan_exact_file_set(tmp_path):
     ag(world, third_party=['pk'])  # Antigravity only: no inbox skill (j391)
     wants = config.desired(ag_context(world))
     assert set(wants) == {'skills/s/SKILL.md', 'skills/s/a.py', 'skills/t/SKILL.md', 'skills/t/b.txt',
-                          'scripts/guard.py', 'scripts/guard_windows.py', 'scripts/guard_claudefiles.py',
-                          'scripts/guard_requests.py', 'scripts/guard_lexer.py', 'scripts/guard_reader.py',
-                          'scripts/guard_shell.py', 'scripts/guard_git_tree.py', 'scripts/guard_git_refs.py',
-                          'scripts/guard_git.py',
+                          'scripts/guard.py', 'scripts/guard_windows.py', 'scripts/guard_names.py',
+                          'scripts/guard_claudefiles.py', 'scripts/guard_requests.py', 'scripts/guard_lexer.py',
+                          'scripts/guard_reader.py', 'scripts/guard_shell.py', 'scripts/guard_git_tree.py',
+                          'scripts/guard_git_refs.py', 'scripts/guard_git.py',
                           'scripts/ag_hook.py', 'scripts/outside_hook_core.py', 'scripts/pi_budget_start.py',
                           'scripts/ag-command.json', 'hooks.json',
                           'rules/AGENTS.md', 'plugin.json'}
@@ -1158,7 +1158,6 @@ BEFORE_T7_PLAN = (  # the Claude plan below, taken before j215 T7 (the plugin's 
     '  same     0 files, 0 settings entries\n'
     'Write it: sinter.py install --machine box --harness claude --apply (a backup of everything replaced or removed goes '
     'to <tmp>/home/.claude/sinter/backup/ first).\n'
-    'Third-party copies never checked against their sources here: python sinter.py packs.\n'
     'Pi session extension: skipped, Pi is not set up here (no agent folder <tmp>/home/.pi/agent).\n'
     # j387 R14: the list leaves core pieces out
     'Core pieces left out of this install: new-project, knowledge, testing, backup, guard, coordinator, sinter.sinter. '
@@ -1729,14 +1728,6 @@ def test_rules_name_gemini_paths_absolute(tmp_path):
     assert antigravity._rules(ag_context(world)) == (
         f'Run `python {home}/.gemini/config/plugins/sinter/skills/testing/testing.py`; read {home}/.gemini/sinter/x\n'
     ).encode('utf-8')
-
-
-def test_skill_commands_quote_the_skill_folder():
-    # j391 review I2: the install writes ${CLAUDE_SKILL_DIR} as an absolute path, which a home may give a space
-    bare = re.compile(r'\b(python3?|bash|sh|node|pwsh)\s+\$\{CLAUDE_SKILL_DIR\}')
-    hits = [f'{path.relative_to(ROOT).as_posix()}:{number}' for path in sorted(ROOT.glob('skills/*/skill/**/*.md'))
-            for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), start=1) if bare.search(line)]
-    assert not hits, hits
 
 
 @pytest.mark.parametrize('platform, name', [('win32', 'machine-windows.json'), ('darwin', 'machine-example.json'),

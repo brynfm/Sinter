@@ -45,3 +45,11 @@ def test_the_rest_group_leaves_out_exactly_what_the_parts_run():
         run = {p for t in parts for w in t.command if w.startswith('python_files=') for p in w.split('=', 1)[1].split()}
         left_out = {w.split('=*/', 1)[1] for w in targets[rest].command if w.startswith('--ignore-glob=*/')}
         assert run == left_out, f'{rest}: its --ignore-glob list and its parts\' python_files differ'
+
+
+def test_a_guide_page_and_an_agent_text_share_no_component_target():
+    """`batch` ties two tasks under one target, a whole-repository check too unless it is marked `batch_shared`."""
+    targets = json.loads((ROOT / '.claude' / 'tests.json').read_text(encoding='utf-8'))['targets']
+    tying = [target['name'] for target in targets if not target.get('batch_shared') and '**' not in target['paths']
+             and all(testing.matches(target['paths'], path) for path in ('guide/source.md', 'agents/lean-worker.md'))]
+    assert tying == [], 'mark a whole-repository check `batch_shared: true` in .claude/tests.json'

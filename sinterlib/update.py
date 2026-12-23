@@ -43,7 +43,10 @@ OTHER_CLONE = ('Refused: Sinter here was installed from {recorded}, not this fol
                'this one first.')
 UP_TO_DATE = 'Sinter is up to date ({short}).'
 AHEAD = 'This clone is ahead of the proven line; nothing to update.'
-CODEX_NOT_UPDATED = 'Codex install not updated: run python sinter.py install --harness codex (plan), then --apply.'
+# The one spot for the Codex-on-update choice: a reinstall changes the launched guard bytes, so Codex asks trust again.
+# To reinstall Codex on update instead, drop this line and add the Codex install in update_move._apply.
+CODEX_NOT_UPDATED = ('Codex install not updated: a reinstall asks Codex trust again, so reinstall it when you are ready: '
+                     'python sinter.py install --harness codex (plan), then --apply, then $sinter-check on each surface.')
 DIVERGED = 'Refused: this clone has {count} commit(s) of its own not on origin: {subjects}. Nothing changed.'
 OWN_ON_BRANCH = ('Refused: branch {branch} has {count} commit(s) of its own not on origin: {subjects}. Keep them on a '
                  'branch of their own: git branch my-work {branch}; then point {branch} at origin: git branch -f '

@@ -20,7 +20,15 @@
                                               (--restore-stores: also put back session stores too new for it)
     python sinter.py restore-stores [--apply]   put back session stores newer than the installed code; plan first
     python sinter.py copy-plugins               refresh third-party/ from the installed marketplace plugins
+                                              (--from PACK FOLDER VERSION COMMIT: only that pack, from that folder)
     python sinter.py packs                      is each third-party/ copy still its source's current text?
+    python sinter.py packs --batch <folder> [--only <name>] [--large <name>]
+                                                every outside source's change, sorted, in packets for a reader
+    python sinter.py packs --settle <folder> [--only <name>] [--record]
+                                                what the readers and security said of that batch, one verdict per source;
+                                                --record writes the verdicts into the list of sources
+    python sinter.py packs --moved <folder> --only <name>
+                                                before a move's commit: the settled version, and no ban of ours lost?
     python sinter.py pack [--out DIR]           a zip of Sinter for a colleague (no docs, no tests), with VERSION
     python sinter.py chat-pack [--out DIR]      Sinter's skills for Claude chat: a plugin zip, skill zips, instructions
     python sinter.py new [TEMPLATE]            list project templates or see the proposed roles and checks
@@ -91,6 +99,9 @@ from sinterlib import migrate_install  # noqa: E402
 from sinterlib import migrate_plan  # noqa: E402
 from sinterlib import notice  # noqa: E402
 from sinterlib import old_install  # noqa: E402
+from sinterlib import outside_batch  # noqa: E402
+from sinterlib import outside_moved  # noqa: E402
+from sinterlib import outside_settle  # noqa: E402
 from sinterlib import pack as packing  # noqa: E402
 from sinterlib import packs  # noqa: E402
 from sinterlib import pi_session  # noqa: E402
@@ -237,8 +248,18 @@ def build_parser(sinter_dir=HERE) -> argparse.ArgumentParser:
         storing.add_argument('--include-elsewhere', action='store_true',
                              help='also restore a store with no upgrade record here (another machine may have '
                                   'upgraded it; its writes since are lost from the store)')
-    sub.add_parser('copy-plugins', help='refresh third-party/ from the installed marketplace plugins')
-    sub.add_parser('packs', help="is each third-party/ copy still its source's current text?")
+    sub.add_parser('copy-plugins', help='refresh third-party/ from the installed marketplace plugins').add_argument(
+        '--from', dest='sources', nargs=4, action='append', metavar=('PACK', 'FOLDER', 'VERSION', 'COMMIT'),
+        help='rebuild only this pack, from this plugin folder (repeatable)')
+    asking = sub.add_parser('packs', help="is each third-party/ copy still its source's current text?")
+    asking.add_argument('--batch', metavar='FOLDER', help='collect every outside source\'s change into this new folder, '
+                        'sorted, for a reader (development repository only)')
+    asking.add_argument('--only', metavar='NAME', help='with --batch, --settle or --moved: this source alone')
+    asking.add_argument('--moved', metavar='FOLDER', help='before a move\'s commit: is it the version this batch settled, with every ban of ours?')
+    asking.add_argument('--settle', metavar='FOLDER', help='read the replies and rulings put into this batch folder: one verdict '
+                        'per source, 0 only when nothing is open')
+    asking.add_argument('--record', action='store_true', help='with --settle: write the verdicts, only when no source is held')
+    asking.add_argument('--large', metavar='NAME', help='with --batch: the large source whose turn it is')
     sub.add_parser('admin-kit', help="a zip an organization's admin reads to approve Sinter's mods").add_argument(
         '--out', help='the folder for the zip; default: the folder holding this clone')
     sub.add_parser('pack', help='a zip of Sinter for a colleague').add_argument(
@@ -508,7 +529,7 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
                     lines += validated
                     more += statusing.validate_causes(validated)
                 if full:
-                    lines += packs.reminder(config.config_dir(env), now)  # before the extensions' closing lines
+                    lines += packs.reminder(sinter_dir, now)  # before the extensions' closing lines
                 if not args.skip_editor_extensions:
                     added, installed = extensions.apply(context, vscode, args.remove_extension)
                     lines += added
@@ -517,7 +538,7 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
             else:
                 lines = planning.format_plan(context, items, vscode, _install_flags(args, context))
                 if full:
-                    lines += packs.reminder(config.config_dir(env), now)
+                    lines += packs.reminder(sinter_dir, now)
                 lines += devmachine.plan_lines(context, sinter_dir)  # an offer only; Windows only
             if args.skip_editor_extensions:
                 lines.append('Editor extensions left unchanged for this install. This run cannot advance good.')
@@ -608,7 +629,8 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
             claude_dir, data = config.harness_dirs(env, choice.name)
             lines, failed = store_restore.main(claude_dir, data, args.apply, args.include_elsewhere, now)
         elif args.command == 'copy-plugins':
-            lines = plugin_copies.copy_all(config.config_dir(env), sinter_dir / 'third-party', now.date().isoformat())
+            lines = plugin_copies.copy_all(config.config_dir(env), sinter_dir / 'third-party', now.date().isoformat(),
+                                           args.sources)
         elif args.command == 'pack':
             lines = packing.pack(sinter_dir, Path(args.out) if args.out else sinter_dir.parent, now)
         elif args.command == 'admin-kit':
@@ -617,6 +639,16 @@ def main(argv=None, env=None, sinter_dir=None, now=None, python_ok=None, opener=
         elif args.command == 'chat-pack':
             lines = chat_pack.build(sinter_dir, Path(args.out) if args.out else sinter_dir.parent, now,
                                     admin_kit.find_claude())
+        elif args.command == 'packs' and args.moved:
+            if args.settle or args.record or args.batch or args.large:
+                raise config.Refusal('--moved FOLDER takes --only alone.')
+            return outside_moved.run(sinter_dir, args.moved, args.only)
+        elif args.command == 'packs' and (args.settle or args.record):
+            if not args.settle or args.batch or args.large:
+                raise config.Refusal('--settle FOLDER takes --only and --record alone.')
+            return outside_settle.run(sinter_dir, args.settle, args.only, args.record)
+        elif args.command == 'packs' and (args.batch or args.only or args.large):
+            return outside_batch.run(sinter_dir, args.batch, args.only, args.large)
         elif args.command == 'packs':
             lines, current = packs.check_all(config.config_dir(env), sinter_dir / 'third-party', now)
             print('\n'.join(lines))

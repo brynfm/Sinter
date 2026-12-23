@@ -14,8 +14,8 @@ from helpers import ROOT
 
 HARNESS = ROOT / 'harness' / 'antigravity'
 # j524: lexer, POSIX parse; j590: the parse's text pass; j784: the git half (G2-G4, shared with Codex)
-PARTS = ('guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py', 'guard_reader.py', 'guard_shell.py',
-         'guard_git_tree.py', 'guard_git_refs.py', 'guard_git.py')
+PARTS = ('guard_names.py', 'guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py', 'guard_reader.py',
+         'guard_shell.py', 'guard_git_tree.py', 'guard_git_refs.py', 'guard_git.py')
 REINSTALL = 'python sinter.py install --harness antigravity --apply'
 
 

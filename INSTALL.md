@@ -1,12 +1,20 @@
 # Installing Sinter by hand
 
-The [README](README.md) covers the guided install, where a Claude session runs these steps for you. This page is the
-same install done by hand, followed by the other places Sinter runs. `"<sinter>"` stands for the folder that holds
-`sinter.py`, wherever you put it; keep the quotes.
+Sinter installs into the AI tool you use. Go to its part of this page:
+
+- Claude Code: "Steps", below. The [README](README.md#claude-code) covers the guided install, where a Claude session runs
+  these steps for you.
+- Google Antigravity: [its section](#google-antigravity). It doesn't need Claude Code.
+- OpenAI Codex: [its section](#openai-codex). It can't be the only tool yet: it needs Sinter for Claude Code on the same
+  machine.
+- Pi: start it once, then follow "Steps". Its part comes with the Claude Code install, and step 9 adds models.
+- Claude chat, Claude Code on the web and Coder workspaces: their own sections, below.
+
+`"<sinter>"` stands for the folder that holds `sinter.py`, wherever you put it; keep the quotes.
 
 The install shows a plan first and writes nothing until you run it again with `--apply`. It backs up each file it
-replaces, and `sinter.py rollback` or `sinter.py uninstall` undoes it (README, "Removing Sinter"). "What the install
-writes", after the steps, lists every file, setting, hook, marketplace and plugin it adds.
+replaces. In Claude Code, `sinter.py rollback` or `sinter.py uninstall` undoes it (README, "Removing Sinter"), and "What
+the install writes", after the steps, lists every file, setting, hook, marketplace and plugin it adds.
 
 Terms used on this page:
 
@@ -19,6 +27,8 @@ Terms used on this page:
   you.
 
 ## Steps
+
+These are the steps for Claude Code.
 
 1. Install Git, Python 3 and Claude Code. `sinter.py` refuses a Python older than the minimum in its version check at
    the top of the file, and its message names that version. Add VS Code if you want the side bar.
@@ -360,7 +370,9 @@ Sinter can install into Google Antigravity (CLI and IDE) as a plugin. Each syste
 once to see the plan, then again with `--apply`. Add `--contribute yes` or `--contribute no` to the `--apply` command
 to answer the plan's question about contributing back (step 3).
 
-An Antigravity-only install needs Git and Python 3 (the same minimum as step 1), and does not need Claude Code. On macOS, open a new Terminal window after
+An Antigravity-only install needs Git and Python 3 (the same minimum as step 1), and does not need Claude Code. On
+Windows, take Python from python.org: the install refuses the Microsoft Store's, and a Python in a folder with a space
+in its path. It also stops when your Windows user folder has a space in its name, which isn't supported yet. On macOS, open a new Terminal window after
 installing Python, so `python3` finds the new version.
 
 macOS and Linux, in Terminal:
@@ -399,8 +411,11 @@ guard stops a bare `python` and searches of a whole drive or your home folder, s
 or `Get-ChildItem -Recurse C:\` and `dir /s C:\` on Windows. It also stops any command naming Claude's login file,
 history or `~/.claude.json`. The guard is not yet checked live in Antigravity.
 
-What does not work: mods (side bar, coordinator), the statusline, Claude Code's own hooks, the sessions
-skill, token-audit, new-project, a project's `CLAUDE.md` and `.claude/rules` (Antigravity reads `AGENTS.md` and
+What is left out: Superpowers, frontend-design and code-simplifier, which Claude Code gets as plugins, and the skills
+sessions, new-project, token-audit, design-systems, private-data, redesign-page and routine.
+
+What does not work: mods (side bar, coordinator), the statusline, Claude Code's own hooks, the handover note after a
+compaction, a project's `CLAUDE.md` and `.claude/rules` (Antigravity reads `AGENTS.md` and
 `.agents/rules`), knowledge rule files, and the project-level installs of the toolbox skill (its `.claude/skills/` steps
 are Claude's layout).
 
@@ -436,11 +451,12 @@ Problems: open an issue on this repository, and leave out private details.
 
 ## OpenAI Codex
 
-A Codex chat can exchange messages with a project's Claude sessions and hold project roles. For messages it runs
-`sessions.py msg join` in the project, and the project's `AGENTS.md` can tell it to.
+A Codex chat can exchange messages with a project's Claude sessions and hold project roles. Its `msg` commands
+(`sessions.py msg join`, `inbox`, `send`) work from Codex; the external inbox works too.
 
-This section is the optional install, smaller than Claude Code's and Antigravity's. Sinter can give OpenAI Codex a short set of its rules, two skills (knowledge and sinter-roles) and a command guard. It
-needs Sinter installed for Claude Code on the same machine first.
+Codex can't be Sinter's only tool yet: the install below stops unless Sinter is installed for Claude Code on the same
+machine. It gives Codex a short set of Sinter's rules, the knowledge, catch-up, sinter-roles and sinter-check skills, and
+a command guard.
 
 Run every command from the project folder Codex will work in, not from the Sinter folder: the plan checks that
 project's `AGENTS.md` files against Codex's size cap for them. In the commands, `<sinter>` is your Sinter folder and
@@ -462,27 +478,47 @@ python3 "<sinter>/sinter.py" install --harness codex --machine-file "<sinter>/ha
 
 Steps:
 
-1. Run the command and read the plan. It ends with `Guard: not proven`.
+1. Run the command and read the plan. It ends with `Guard: not proven` and `Sandbox: not proven`.
 2. Run the same command with `--apply` added.
-3. Start `codex` in the project. Codex asks you to trust Sinter's hook: trust it. Until you do, the guard does not run.
-4. In Codex, ask it to run `python` with no arguments. The guard should refuse it: that refusal proves the hook runs, and that Codex honours a hook's refusal. Run step 1's command again: it now shows `Guard: proven` with the time. If Codex runs `python` instead, the hook is not running: stop and report it.
+3. Start `codex` in the project. Codex asks you to trust Sinter's hook: trust it each time it asks. Until you do, the guard does not run.
+4. In each Codex surface you use (terminal, VS Code extension, Codex app), ask Codex to run `$sinter-check`. It tries one command the guard must refuse and writes one file outside the project, and reports what happened. A refusal proves the hook runs, and that Codex honours a hook's refusal. If Codex runs the command instead, the hook is not running on that surface: stop and report it.
+5. Run step 1's command again and read the proof lines, two per surface: `Guard on <surface>: proven` with the time, and `Sandbox on <surface>: holds`. `does NOT hold` means a chat wrote outside its workspace: check that surface's sandbox setting. `probe did not run` means run `$sinter-check` there again. A surface you have not checked is not listed. The next `--apply` removes the two probe files.
+
+If the plan says Codex runs without its sandbox, your Codex settings turn the sandbox off and the guard stops accidents only. A command-line flag or the app's full-access mode is not in the settings files; `$sinter-check` shows those.
 
 Set `PYTHON_BASIC_REPL=1` in your shell profile as a backstop: a bare `python` then exits at once instead of waiting.
 
-Applying writes `~/.codex/AGENTS.md`, `~/.codex/hooks.json` (Sinter's guard is its only hook), the guard scripts in
-`~/.codex/sinter/guard/`, the two skills in `~/.agents/skills/`, and Sinter's record and backups in `~/.codex/sinter/`.
+Each new chat gets a line from Sinter that says whether the guard is on; the chat's model reads it, and Codex may not
+show it on your screen. If Codex tells you Sinter's hooks did not run, the guard is not running in that chat: run
+`$sinter-check`, and install again if it fails.
+
+If a guard script goes missing or breaks, Codex runs the command without the guard. The
+model is then told `Sinter guard OFF` with the reason, so ask it if you want to know; Codex does not
+print the warning in `codex exec`, and we have not checked its interactive screen. While the guard's loader,
+`codex_guard.py`, still loads, commands naming the login file or history of Claude or Codex are
+still refused. After the first command that runs this way, each new chat starts with `Sinter guard OFF since` and the
+time, and the install plan shows `Codex guard off`. Install again to fix it.
+
+Applying writes `~/.codex/AGENTS.md`, `~/.codex/hooks.json` (its only hook is Sinter's hook launcher, for PreToolUse
+and SessionStart), the guard scripts in `~/.codex/sinter/guard/`, the skills in `~/.agents/skills/`, and
+Sinter's record and backups in `~/.codex/sinter/`.
 If you already have a `~/.codex/AGENTS.md`, its text moves to `~/.codex/sinter/own.md` and the new file ends with it;
 edit `own.md` and install again to change it. If you have a `~/.codex/AGENTS.override.md`, Codex reads it instead of
 `AGENTS.md`, so the plan warns you: move its text into `own.md` and the file aside. The install never writes Codex's
 `config.toml` or `auth.json`. It refuses when you have a `hooks.json` of your own or hooks in `config.toml`: move them
 aside first.
 
-What works: the rules, in one `AGENTS.md`; the knowledge and sinter-roles skills; the guard on shell commands. The
-guard stops a bare `python`, searches of a whole drive or your home folder, any command naming Claude's login file or
-history, Codex's `auth.json` or history, and changes to Codex's `hooks.json`, `config.toml`, `AGENTS.md` or Sinter's
-folder there. It stops `sessions.py` verbs other than `role show`, `inbox --external`, `send --external` and a bare
-`external`; any `codex` command; any command naming `SINTER_ROLE_FENCE`, and commands that print the whole
-environment; git commands that would change a shared checkout, and `git push` in the forms it reads.
+What works: the rules, in one `AGENTS.md`; the knowledge, catch-up, sinter-roles and sinter-check skills; the guard on shell
+commands. The guard stops:
+
+- a bare `python`;
+- searches of a whole drive or your home folder;
+- any command naming Claude's login file or history, or Codex's `auth.json` or history;
+- changes to Codex's `hooks.json`, `config.toml`, `AGENTS.md` or Sinter's folder there;
+- `claude` run without a model that is surely not Fable (`--model opus`, `sonnet` or `haiku`);
+- any command naming `SINTER_ROLE_FENCE`, and commands that print the whole environment;
+- git commands that would change a shared checkout;
+- `git push` in the forms it reads, and Sinter's own commands that push or land work.
 
 Testing is left out: the testing skill and rule keep their run record outside the project, where Codex's sandbox
 cannot write. The session that lands the work runs the tests.
@@ -510,26 +546,22 @@ The guard is a useful guardrail, not a complete enforcement boundary. It does no
 - subagent tool calls (not yet known whether the hook sees them);
 - project-level hooks in a trusted project's `.codex/config.toml` or `.codex/hooks.json`;
 - anything while the hook is untrusted, turned off or failing open (step 4 shows it runs);
-- a hook that runs past its timeout (not yet known what Codex does: see the probe below);
+- a hook that cannot start, for example because Python is missing, or that runs past its timeout (`timeout` in
+  `~/.codex/hooks.json`): Codex runs the command and says nothing (measured with codex-cli 0.178.0). The slowest commands
+  we measured took the guard a third of that time;
 - sessions in `danger-full-access` or with `--dangerously-bypass-approvals-and-sandbox`, where the agent could edit `hooks.json`;
+- a command you approve to run outside the sandbox: not yet probed whether the guard sees it first;
 - a forged proof: an agent allowed escalated writes could write `~/.codex/sinter/guard-proven.json` itself.
 
-Whether Codex passes the guard's refusal reason to the model is not yet known.
+When the guard refuses a command, the model gets the reason, so it can choose another way or tell you.
 
-Trust: Codex asks you to trust each hook, bound to its hash, so an install cannot add or change a hook without you
-seeing it. If that trust covers only the hook line (not yet known), a later guard update applies with no prompt; if it
-covers the scripts too, each guard update asks again, and the plan says so. The install never edits Codex's trust.
+Trust: Codex asks you to trust each hook, so an install cannot add a hook or change its command without you seeing it.
+The trust covers the command line only, not the scripts it runs: a later guard update applies without a new question.
+The install never edits Codex's trust.
 
 To see what the guard receives from Codex, create the file `~/.codex/sinter/guard-log`. The guard then records each
 call in `~/.codex/sinter/guard-stdin.jsonl`. That file grows without limit and may hold command text, so delete both
 files when you are done.
-
-To learn what Codex does with a hook past its timeout, use a scratch project, never your real install:
-
-1. Make an empty scratch folder and copy `<sinter>/harness/codex/hooks.json` into a `.codex` folder inside it.
-2. In that copy, replace `{command}` with `python <sinter>/harness/codex/probes/slow_hook.py`, written with forward slashes. The probe sleeps past the hook's timeout, then allows the command.
-3. Start `codex` in the scratch folder, trust the hook, and ask it to run one command, such as `echo hi`.
-4. Note whether Codex refused the command, ran it, or showed an error, and tell a Claude session so it can be recorded. Then delete the scratch folder and remove its trust in Codex.
 
 Uninstall, from the same project folder (plan first, then `--apply`):
 
@@ -539,7 +571,7 @@ python "<sinter>\sinter.py" uninstall --harness codex --apply
 ```
 
 It removes `~/.codex/hooks.json`, the guard folder, `~/.codex/AGENTS.md` (or puts your `own.md` text back as
-`AGENTS.md`, edits included), the two skill folders, and then `~/.codex/sinter/`. It refuses, removing nothing, when a
+`AGENTS.md`, edits included), the skill folders it recorded, and then `~/.codex/sinter/`. It refuses, removing nothing, when a
 file Sinter wrote has changed or a folder it would remove holds files of yours. It never touches Codex's
 `config.toml`, `auth.json`, history, sessions or worktrees. After uninstalling: a later reinstall of the same hook may
 run without a new trust prompt (UNCONFIRMED: depends on what Codex's trust hash covers); remove the trust in Codex if

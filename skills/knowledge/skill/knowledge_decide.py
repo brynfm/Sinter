@@ -100,8 +100,10 @@ def _quoted_list(items: list[str]) -> str:
 
 def project_path(root: Path, text: str) -> str | None:
     """`text` (`/` or `\\`, from the project root or absolute) as a POSIX path from `root`; None when it leaves the
-    project. Lives here, not in knowledge.py (CLI side): no import cycle."""
+    project or names a server. Lives here, not in knowledge.py (CLI side): no import cycle."""
     path = Path(text.strip().replace('\\', '/'))
+    if str(path)[:2] in ('//', '\\\\') and str(root)[:2] != str(path)[:2]:  # resolving it would call that server
+        return None
     try:
         return (path if path.is_absolute() else root / path).resolve().relative_to(root).as_posix()
     except (ValueError, OSError):

@@ -56,11 +56,12 @@ Each machine gets these, except where a note says otherwise. A skill is a writte
 
 ## Where it runs
 
-- Use the session team with Claude Code in a terminal or VS Code on Windows, macOS or Linux. Linux Coder workspaces also support the team.
-- The desktop app's Code tab opens the board in a browser. We haven't verified that the coordinator plugin loads there.
-- Claude chat and Claude Code on the web can use a pack of skills. The session team needs a local or workspace setup.
+- Claude Code in a terminal or VS Code, on Windows, macOS or Linux, has every part, the session team included. Linux Coder workspaces do too.
+- Google Antigravity can be your only tool. It gets most of the skills and rules. Its guard still needs a live check.
+- Codex and Pi need Sinter for Claude Code on the same machine for now. The session team needs it too, and chats in the other tools can join.
+- The Claude desktop app's Code tab opens the board in a browser. We haven't verified that the coordinator plugin loads there.
+- Claude chat and Claude Code on the web can use a pack of skills, without the team.
 - In VS Code on Windows, open one trusted local folder. Select Sinter in the Activity Bar, then Open Workspace for the project overview.
-- Antigravity also supports many skills and rules. Its guard still needs a live check.
 
 See [Where it runs](../README.md#where-it-runs) for the features and setup steps in each place.
 
@@ -80,10 +81,14 @@ Open the trusted local folder. Without a handoff, use your tool’s session list
 
 ## Installing
 
+Start from the AI tool you use. In Claude Code:
+
 1. Install Git and Claude Code. Setup tells you if Python is missing.
 1. Clone Sinter into a folder you can keep. Claude Code reads the mods there every time.
 1. Open Claude Code in that folder and say "set up Sinter on this machine".
 1. Answer its questions one at a time, read the plan it shows, and say yes.
+
+For [Google Antigravity](../README.md#google-antigravity), you clone the same folder and run one command. You don't need Claude Code. [Codex](../README.md#codex) and [Pi](../README.md#pi) have their own steps too.
 
 Step by step, for a machine with no session to run it: [INSTALL.md](../INSTALL.md).
 

@@ -242,6 +242,24 @@ def _punctuation_title(root, put):
     return short('?! -- ...'), 'title: "?! -- ..." needs ASCII letters or digits for its file name'
 
 
+def test_body_file_outside_the_project_is_refused_unread(library, capsys, tmp_path_factory):
+    outside = tmp_path_factory.mktemp('elsewhere') / 'body.md'
+    outside.write_text('## Decision\n\nKeep C.\n\n## Why\n\nCheap.\n', encoding='utf-8')
+    before = snapshot(library)
+    for given in (str(outside), '../' + outside.parent.name + '/body.md'):
+        code, out = run(capsys, '--title', 'Keep C', '--tags', 'alpha', '--body-file', given, '--date', DAY)
+        assert code == 1 and out == [f'body file: {given} is outside the project; write it in the project (temp/)']
+    assert snapshot(library) == before
+
+
+def test_a_server_path_leaves_the_project_without_being_resolved(library, monkeypatch):
+    def refuse(self, strict=False):
+        raise AssertionError(f'resolved {self}')
+
+    monkeypatch.setattr(Path, 'resolve', refuse)
+    assert knowledge_decide.project_path(library, '//server/share/body.md') is None
+
+
 def _non_ascii_title(root, put):  # review T2-m5: its letters fold to nothing
     return short('\u041b\u043e\u0433\u043e'), ('title: "\u041b\u043e\u0433\u043e" needs ASCII letters or digits '
                                        'for its file name')

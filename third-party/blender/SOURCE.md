@@ -44,6 +44,7 @@ Unfixed upstream: `blender-asset-qa/scripts/review_shots.py` wire mode leaves `o
 ## Refresh
 
 `sinter.py packs` says when upstream changed a copied path. Then: clone upstream, check out the new commit, security-read
-the diff of the three folders, `git archive <commit> skills/blender-core skills/blender-asset-qa
-skills/blender-export-pipelines LICENSE` into a scratch folder, copy over, re-apply the local changes, update the
-commit above, run `tests/test_third_party.py` and `skills/toolbox/tests`.
+the diff of the three folders, copy `skills/blender-core`, `skills/blender-asset-qa`,
+`skills/blender-export-pipelines` and `LICENSE` over from that checkout (never from an archive of the commit: it can
+hold text the commit's files do not), re-apply the local changes, update the commit above, run
+`tests/test_third_party.py` and `skills/toolbox/tests`.

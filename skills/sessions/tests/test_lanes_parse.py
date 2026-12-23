@@ -200,6 +200,35 @@ def test_unparsable_task_heading_refused():
     assert refusals[1].startswith('Line 3:')
 
 
+def test_short_headings_and_marks_read_as_the_long_ones():
+    text = plan('Batch: T1, Task 2a', '### T1: first', '**Files:** Modify ' + code('a.py') + ', create ' + code('b.py'),
+                '### Task 2a: second', 'Files: ' + code('c.py'), '### T3. third',
+                'Files: modify ' + code('d.py'), 'Produces: ' + code('make_part()'),
+                '### T4.1: fourth', '### Tests', '## T5: outside')
+    tasks, batches, refusals = parse_plan(text)
+    assert [(task.id, task.section.count(chr(10))) for task in tasks] == [('1', 1), ('2a', 1), ('3', 2)]
+    assert spans(tasks[0]) == [('Modify', 'a.py'), ('Modify', 'b.py')]  # the bold form keeps to capital verbs
+    assert batches == [Batch(1, 1, ('1', '2a'))]
+    assert len(refusals) == 2 and 'c.py' in refusals[0] and refusals[1].endswith('### T4.1: fourth')
+    assert (spans(tasks[2]), tasks[2].produces) == ([('Modify', 'd.py')], ('make_part',))
+    assert parse_plan('Batch: T1 and T2')[2] and parse_plan('**Batch:** T1, T2')[2]
+
+
+def test_interfaces_as_a_word_ends_no_block_and_a_labelled_path_is_kept():
+    text = plan('### T1: a piece', 'Files: modify ' + code('a.py'), '- Produces: ' + code('out/gen.json'),
+                '- interfaces the CLI consumes: ' + code('beta_two()'),
+                '- Interfaces, consumes: ' + code('other_one()'))
+    task = only_task(text)
+    assert (spans(task), task.produces) == ([('Modify', 'a.py'), ('Modify', 'out/gen.json')], ('beta_two',))
+
+
+def test_plain_files_line_takes_verbs_in_either_case():
+    text = plan('### T1: a piece', 'Files: create ' + code('a.py') + ', ' + code('b.py') + '; Modify ' + code('c.py:3') + ';',
+                'tests ' + code('t/{d,e}.py') + '; delete ' + code('f.py') + '.', '', 'See ' + code('g.py'))
+    assert spans(only_task(text)) == [('Create', 'a.py'), ('Create', 'b.py'), ('Modify', 'c.py'), ('Test', 't/d.py'),
+                                      ('Test', 't/e.py'), ('Modify', 'f.py')]
+
+
 def test_malformed_mark_refused():
     text = plan(
         '### Task 1: a',

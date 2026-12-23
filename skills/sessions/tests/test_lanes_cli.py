@@ -157,7 +157,13 @@ def test_procedure_pins_each_step(tmp_path, capsys, repo):
     assert "the landing line's `<land_base>..<tip>`; its fix rounds resume the lane's builder" in four
     assert 'Else the feature review follows by that rule.' in four
     assert 'resume' in four and 'resume' in five
-    assert five.index('sessions.py land --close plan.md 1') < five.index('worktrees --clean agent-')
+    order = [five.index(words) for words in (  # j824: close, combined run, a fix on its lane, only then the cleaning
+        'sessions.py land --close plan.md 1', "testing.py run --since <the job's BASE> --job j<id>",
+        'sessions.py land --branch worktree-agent-<agent id> --commit <sha>',
+        'testing.py run --failed --job j<id>', 'Only after the combined run passed', 'worktrees --clean agent-')]
+    assert order == sorted(order)
+    assert "After the plan's last task or batch" in five and 'goes on without a test run' in five
+    assert "After the combined run passed: the project's push step." in five
     assert '--given-up <task id>' in five
     assert five.startswith('5. Close the batch in the main tree ')  # T5-m4
     assert '`sessions.py land --close plan.md 1 --given-up <task id>`' in five  # T5-m5: the whole form, parsed below
@@ -274,7 +280,8 @@ def test_printed_land_commands_parse(tmp_path, capsys, repo):
         assert words[:2] == ['sessions.py', 'land']
         arguments = sessions.build_parser().parse_args(words[1:])
         assert arguments.command == 'land', span
-        mode = next((name for name in sessions_land.MODES if getattr(arguments, name)), 'lane')
+        mode = next((name for name in sessions_land.MODES if getattr(arguments, name)),
+                    'branch' if arguments.branch else 'lane')
         assert sessions_land._usage(mode, arguments) is not None, span  # the words the mode takes, as run_land checks
 
 

@@ -11,6 +11,7 @@ text forms), never a sessions module: hooks run it by path and sinterlib loads i
 from __future__ import annotations
 
 import functools
+import os
 import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -99,14 +100,60 @@ class Finding:
 
 # -- lists (D3, P15) -------------------------------------------------------------------------------------------------
 
+def has_record(folder: Path) -> bool:
+    """Whether config folder `folder` holds an install record: `sinter`'s, or an old install's in `cide` until the state
+    move marked it left. Unreadable, or a link whose target is away -> OSError: never read as "no record", which would
+    move the root."""
+    def there(*parts: str) -> bool:
+        try:
+            os.stat(folder.joinpath(*parts))
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        return True
+
+    if there('sinter', 'installed.json') or (there('cide', 'installed.json') and not there('sinter', '.migrated')):
+        return True
+    if os.path.lexists(folder) and not os.path.exists(folder):
+        raise OSError(f'{folder} is a link whose target cannot be reached')
+    return False
+
+
+def account_folders(home: Path) -> list[Path]:
+    """Each account's `.claude-<name>` in the home folder with a record, by name. Lists it; unreadable -> OSError."""
+    names = sorted(name for name in os.listdir(home) if os.path.normcase(name).startswith('.claude-'))
+    return [home / name for name in names if has_record(home / name)]
+
+
+def own_root(home: Path) -> Path | None:
+    """Home's `.sinter` when Sinter is recorded there and in no Claude folder, else None."""
+    own = home / '.sinter'
+    return own if config_root({}, home) == own else None
+
+
+def config_root(env: Mapping[str, str], home: Path | None = None) -> Path:
+    """The folder Sinter works from: CLAUDE_CONFIG_DIR; home's `.sinter` when only it has a record; else home's
+    `.claude`, also when an account's `.claude-<name>` has a record (it may be a hand copy: never picked here) or a
+    folder is unreadable. Copied into every script that runs alone (source: sinterlib/roots.py);
+    tests/test_sinter_data_dir.py keeps the copies equal."""
+    value = env.get('CLAUDE_CONFIG_DIR')
+    if value is None and os.name == 'nt' and env is not os.environ:  # a plain dict may hold the name in another case
+        value = next((found for name, found in env.items() if name.upper() == 'CLAUDE_CONFIG_DIR'), None)
+    if value:
+        return Path(value)
+    home = Path.home() if home is None else home
+    claude, own = home / '.claude', home / '.sinter'
+    try:  # the home folder is listed last: only a machine with an own record pays for it
+        alone = not has_record(claude) and has_record(own) and not account_folders(home)
+    except OSError:
+        return claude
+    return own if alone else claude
+
+
 def lists_dir(env: Mapping[str, str]) -> Path:
-    """`<claude config>/sinter`: CLAUDE_CONFIG_DIR, else `<home>/.claude` (USERPROFILE first on Windows)."""
-    given = env.get('CLAUDE_CONFIG_DIR')
-    if given:
-        return Path(given) / LISTS_FOLDER
+    """`<config root>/sinter`, the home folder read from `env` (USERPROFILE first on Windows)."""
     names = ('USERPROFILE', 'HOME') if sys.platform == 'win32' else ('HOME', 'USERPROFILE')
     home = next((env[name] for name in names if env.get(name)), None)
-    return (Path(home) if home else Path.home()) / '.claude' / LISTS_FOLDER
+    return config_root(env, Path(home) if home else None) / LISTS_FOLDER
 
 
 LISTS_DIR_OF: Callable[[Mapping[str, str]], Path] = lists_dir  # seam: tests point it at a temp folder

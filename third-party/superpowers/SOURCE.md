@@ -2,6 +2,7 @@
 
 Origin: plugin `superpowers@claude-plugins-official`, version 7.0.2, copied from an installed plugin on 2026-11-26 by
 `sinter.py copy-plugins`: its skills and its licence only (no hooks, commands, agents or MCP servers).
+Upstream commit 22f0b463e7a5e579904dd6211a520321035526f7
 Licence: LICENSE beside this file.
 For machines that cannot reach the marketplace (their `third_party` lists this pack); elsewhere the plugin itself
 stays current. `superpowers:<skill>` references are rewritten to `<skill>`: a personal skill has no plugin prefix.
@@ -14,3 +15,6 @@ Skills: brainstorming, diagnosing-superpowers, dispatching-parallel-agents, exec
   for its text. `writing-skills/SKILL.md` ("Official guidance" line) links to
   https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices instead, marked `Sinter local change`.
   A fresh `sinter.py copy-plugins` brings the file back: delete it again and re-apply the link by hand.
+
+Deleted: `writing-skills/references/anthropic-best-practices.md`
+Replaced in `writing-skills/SKILL.md`: sha256 bd68691152572bd6e9559cb386e34275ba3c4cafcb83697113238e3b49ba9bc0

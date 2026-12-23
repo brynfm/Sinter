@@ -12,6 +12,7 @@ import type { SharedHead } from './refs.ts'
 import { typedKeys } from './typed.ts'
 import { driveTool } from './drivesearch.ts'
 import { claudeText, claudeWords } from './claudefiles.ts'
+import { lineNamed, withNames } from './names.ts'
 
 export { gitDirs } from './rules.ts'
 export { parse, type Command, type Parsed, type Shell } from './shell.ts'
@@ -204,6 +205,8 @@ const folder = (raw: string | null | undefined): string | undefined =>
 // call's matches land; the caller consumes them only once it allows the call.
 export type Owner = { text: string; consumed: ReadonlySet<string>; used: Set<string> }
 
+const NAMES_MS = 1000 // the names pass's time
+
 // A shell command's refusal, or null to let it run. cwd, home: raw, as the host gives them (null/undefined: unknown).
 // onError hears each disk lookup that failed open; its own failure changes nothing. parseCommand: a test's seam (R7).
 export const judgeCommand = async (
@@ -238,10 +241,14 @@ export const judgeCommand = async (
   // j667: the bash52 reading twice, as j591 left it and with the j667 rules, so neither loses what the other refuses;
   // j668: a fourth, the j667 reading plus the j668 rules (shell.ts), judged last (only adds refusals)
   const passes: Reading[] = shell === 'bash' ? [false, true, 'j667', 'j668'] : [false]
+  const read: { bash52: Reading; parsed: Parsed }[] = []
   for (const bash52 of passes) {
     if (readings !== 'both' && (bash52 !== false) !== (readings === 'bash52')) continue
-    const judged = () =>
-      judgeParsed(fs, parseCommand(command, shell, where, bash52), command, home, report, { projects, heads, typed })
+    const judged = () => {
+      const parsed = parseCommand(command, shell, where, bash52)
+      read.push({ bash52, parsed })
+      return judgeParsed(fs, parsed, command, home, report, { projects, heads, typed })
+    }
     if (!bash52) {
       const deny = await judged()
       if (deny) return deny
@@ -256,7 +263,18 @@ export const judgeCommand = async (
       // dropped, unlogged: not a crash
     }
   }
-  return null
+  // G10 again, by every name Windows may open for a path and with the line's redirect targets: last and on its own
+  // time, so it only adds refusals.
+  return withNames(NAMES_MS, () => {
+    const line = lineNamed(command)
+    const text = claudeText(line, folder(home))
+    if (text) return text
+    for (const { bash52, parsed } of read) {
+      const deny = claudeWords(line === command ? parsed : parseCommand(line, shell, where, bash52), line)
+      if (deny) return deny
+    }
+    return null
+  })
 }
 
 // Which Bash readings judgeCommand judges: both (the one before bash52 first), or one (register.ts Monitor: every

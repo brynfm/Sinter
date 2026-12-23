@@ -36,6 +36,7 @@ from sessions_outside_rows import (AG, ag_rows, ended_since_seen, is_outside, KI
                                    PI)
 from sessions_agreement import _coordinator_part, _heading_at
 from sessions_strays import harness_markers, Process, read_processes
+from sessions_codex_gate import codex_env
 from sessions_pi_caller import (  # noqa: F401 - re-exported: spec D2 puts it beside antigravity_decision
     PiContext, pi_allowed, pi_context, pi_env_marked, pi_project, project_main_tree)
 from sessions_coordination import (
@@ -603,7 +604,7 @@ def antigravity_env(env: Mapping[str, str]) -> bool:
 
 
 def _markers_above() -> set[str]:
-    """Which of 'agy', 'claude' and 'pi' run above this process (the cheap walk); none found when unreadable. The seam
+    """Which of 'agy', 'claude', 'pi' and 'codex' run above this process (the cheap walk); none found when unreadable. The seam
     tests replace (conftest: none found, in every test)."""
     return sessions_process_chain.markers_here()
 
@@ -649,8 +650,8 @@ def _terminal_only(env: Mapping[str, str], processes: Callable[[], list[Process]
                    pid: int | None = None) -> None:
     """Refuses a command only the user's terminal may run: CLAUDE_CODE_SESSION_ID, set by a session (and the
     coordinator mod's sessions tool), present-but-empty too (a stripped value is still a session's shell); Pi's env
-    marks (`pi_env_marked`); (F2) a Claude Code, Pi or Codex process above this one (`harness_markers`): a child can
-    drop the variables, not its parents; an Antigravity caller by `antigravity_decision` on the same rows (refused
+    marks (`pi_env_marked`); Codex's (`codex_env`); (F2) a Claude Code, Pi or Codex process above this one
+    (`harness_markers`): a child can drop the variables, not its parents; an Antigravity caller by `antigravity_decision` on the same rows (refused
     with OUTSIDE_VERBS, first). Linux Bash sandbox (j729 review I1): refused, its process list cut at the sandbox's
     pid 1. List unreadable (a sandbox, no `ps`) -> the variables alone. Limit: a process whose
     parent has exited is cut off from the tree. The lister runs by fixed path with its own PATH: a caller's PATH or
@@ -659,7 +660,7 @@ def _terminal_only(env: Mapping[str, str], processes: Callable[[], list[Process]
     markers: set[str] = set() if rows is None else harness_markers(os.getpid() if pid is None else pid, rows)
     if antigravity_decision(env, markers):
         raise Refusal(OUTSIDE_VERBS)
-    if ('CLAUDE_CODE_SESSION_ID' in env or pi_env_marked(env) or markers & {'claude', 'pi', 'codex'}
+    if ('CLAUDE_CODE_SESSION_ID' in env or pi_env_marked(env) or codex_env(env) or markers & {'claude', 'pi', 'codex'}
             or sessions_base.PID_NAMESPACE_NESTED()):
         raise Refusal(TERMINAL_ONLY)
 

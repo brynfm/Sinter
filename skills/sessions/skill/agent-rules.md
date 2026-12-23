@@ -8,8 +8,9 @@ The always-loaded agents rule keeps the model table, effort, review rounds and t
 - A plan's batch (`Batch:` line, `sessions.py batch <plan>` passes) counts as at once: run and land it as that command
   prints. Overrides subagent-driven-development's no-parallel-builders line for a passed batch only; inline execution
   and surfaces without agents or worktrees run the tasks in order. A batch runs up to 3 builders, inside one session's place, not
-  counted against the day's at-once limit. Plan writers: mark a batch only on disjoint files and no dependency; the
-  plan review checks independence (symbols, shared modules, generated files).
+  counted against the day's at-once limit. Plan writers: mark a batch only on disjoint files and no dependency
+  (`batch <plan> --ready` shows what is free; how to write one: `fan-out.md`, Building); the plan review checks
+  independence (symbols, shared modules, generated files).
 - Parallel builds of a compiled project share one build folder (Rust: one `CARGO_TARGET_DIR` in every brief), else say
   the disk each takes before starting.
 - An agent in a worktree commits before it reports.

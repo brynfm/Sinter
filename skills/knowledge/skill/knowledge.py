@@ -57,7 +57,7 @@ import knowledge_budget_fix
 import knowledge_budget_place
 import knowledge_budget_start
 from knowledge_check import MAX_LINES, check
-from knowledge_decide import DecideFailed, DecideRefusal, DecideRequest, decide, writing_session
+from knowledge_decide import DecideFailed, DecideRefusal, DecideRequest, decide, project_path, writing_session
 from knowledge_notes import (INDEX, UnsafePath, write_inside, NO_FRONTMATTER, UNCLOSED, Note, blocks, load_notes, project_root, read_note,
                              read_text)
 from knowledge_search import (DECISION_LIMIT, FIND_LIMIT, STALE_DAYS, find_decisions, render_index, search,
@@ -252,6 +252,9 @@ def run_decide(root: Path, args: argparse.Namespace) -> int:
         return 1
     body = None
     if args.body_file is not None:
+        if project_path(root, os.path.abspath(args.body_file)) is None:  # a note never carries an outside file's text
+            emit(f'body file: {args.body_file} is outside the project; write it in the project (temp/)')
+            return 1
         try:
             body = Path(args.body_file).read_bytes().decode('utf-8')
         except OSError as error:
@@ -318,8 +321,8 @@ def build_parser() -> argparse.ArgumentParser:
     decide_command.add_argument('--title', default='', help='the decision in words, at most 80 characters; '
                                 'names the file')
     decide_command.add_argument('--tags', default='', help='topic words a later request would use, comma-separated')
-    decide_command.add_argument('--body-file', metavar='FILE', help='the body below the H1: ## Decision and ## Why '
-                                'required; at most 40 lines with the H1')
+    decide_command.add_argument('--body-file', metavar='FILE', help='the body below the H1, a file inside the '
+                                'project: ## Decision and ## Why required; at most 40 lines with the H1')
     decide_command.add_argument('--decision', metavar='TEXT', help='short form, with --why: writes those two sections')
     decide_command.add_argument('--why', metavar='TEXT')
     decide_command.add_argument('--description', metavar='TEXT', help='the search and index line, at most 160 '

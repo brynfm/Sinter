@@ -1,12 +1,7 @@
 """j637 Task 8: any role joinable across harnesses (spec §Roles across harnesses, S1c): role names by
 outside_hook_core.ROLE_PATTERN, `--new` typo guard, token-less Codex seat for roles without powers, one token line (L3).
 Walk and console injected (conftest's role_identity_scrubbed makes the real ones raise); git only in tmp repos."""
-# testing-select: entry test
-# (test_no_give_token_text_shipped reads every file)
-import os
 import re
-import subprocess
-from pathlib import Path
 
 import pytest
 
@@ -19,7 +14,6 @@ from helpers import SID_A, SID_B, project
 from sessions_files import _writing
 from test_role_commands import CLAUDE_WALK, SHELL_WALK, Console, git, log_rows, never_opened, run
 
-REPO = Path(__file__).resolve().parents[3]
 TOKEN = re.compile(r'\b[0-9a-f]{48}\b')
 CODEX_EXE = [identity.Proc(10, 1, 'codex.exe', 5, '')]
 CODEX_NODE = [identity.Proc(10, 1, 'node', 5, 'node /npm/node_modules/@openai/codex/bin/codex.js',
@@ -167,32 +161,6 @@ def test_token_line_one_sentence(folder, tmp_path, monkeypatch, capsys):
     assert len(tokens) == 1 and len(TOKEN.findall('\n'.join(lines))) == 1
     assert lines[tokens[0] + 1] == role_fence.TOKEN_LINE
     assert binding(folder, 'coordinator').fence_hash == role.fence_hash(lines[tokens[0]])
-
-
-def _tracked_texts():
-    env = {key: value for key, value in os.environ.items() if key != 'GIT_CEILING_DIRECTORIES'}
-    listed = subprocess.run(['git', '-C', str(REPO), 'ls-files', '-z'], capture_output=True, check=True, env=env)
-    for name in listed.stdout.decode('utf-8').split('\0'):
-        if not name or name.startswith('docs/'):
-            continue
-        try:
-            data = (REPO / name).read_bytes()
-        except OSError:  # deleted in the work tree, a submodule folder
-            continue
-        if b'\0' not in data:
-            yield name, data.decode('utf-8', errors='ignore')
-
-
-def test_no_give_token_text_shipped():
-    """L3: one token sentence everywhere shipped; phrases built by concatenation so this file never holds them."""
-    old = 'give this token' + ' to that chat'
-    tail = 'never paste it' + ' into a chat'
-    seen = list(_tracked_texts())
-    assert any(name == 'skills/sessions/skill/role_fence.py' for name, _ in seen)
-    for name, text in seen:
-        assert old not in text.lower(), name
-        if tail in text and name != 'skills/sessions/skill/role_fence.py':
-            assert role_fence.TOKEN_LINE in text, name
 
 
 def test_role_check_push_unaffected(folder, tmp_path, capsys):

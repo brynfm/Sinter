@@ -21,7 +21,7 @@ from sessions_background import is_working, TESTING_IN_BACKGROUND
 from sessions_directory import build_directory, Directory, _holder_name, _mine, Row, send_address
 from sessions_outside_rows import OUTSIDE_KINDS, seen_minutes
 from sessions_resolve import resolve_session
-from sessions_decisions import print_decisions
+from sessions_decisions import print_decision_count
 from sessions_day import (_clearance_of, _coordinating, _grant_left, _grant_row, _grant_words, _ids_of, _item_row,
                           _jobs, machine_counts, machine_over_line, _no_longer_cleared, past_share, _releases,
                           _releases_kept, _spoken, _started_today, _take_back, _working)
@@ -115,7 +115,7 @@ def run_plan(root: Path, env: Mapping[str, str], now: datetime, action: str = 'l
         _save_coordinator(caller, {**data, 'plan': items, 'planLast': number}, f'add p{number}', now)
         place = '' if at is None else f' before {before}'
         print(f'Added p{number}{place}: {who.name}, {count} task{"s" if count > 1 else ""}: {line}.')
-        once_saved(lambda: print_decisions(caller.root, env, _grant_words(caller.root, line)))  # final review I1
+        once_saved(lambda: print_decision_count(caller.root, env, _grant_words(caller.root, line)))  # final review I1
         return 0
 
 
@@ -287,6 +287,7 @@ def _advance(root: Path, env: Mapping[str, str], now: datetime,
             if spent is not None:
                 _settle_spent(items, entry, spent, row, directory)
             line = _handles(open_jobs)
+            handles = ' '.join(f'j{number}' for number in open_jobs)
             grants[row.session_id] = {'name': name, 'count': count, 'tasks': line, 'granted': stamp,
                                       'pid': row.record.pid, 'procStart': str(row.record.proc_start)
                                       if row.record.proc_start is not None else None}
@@ -294,8 +295,8 @@ def _advance(root: Path, env: Mapping[str, str], now: datetime,
             entry['state'], changed = 'granted', True
             current = _coordinator_from({**data, 'grants': grants}) or current
             sends.append({'sessionId': row.session_id, 'name': name, 'address': address_of(row),
-                          'text': f'Cleared from {coordinator_name} ({caller.session_id}): {line}; sessions.py jobs '
-                                  "lists them; backlog has queued ones' text."})
+                          'text': f'Cleared from {coordinator_name} ({caller.session_id}): {line}; texts: '
+                                  f"sessions.py backlog show {handles}"})
 
         # 4. Needs you: a place free that no pending item can take, while a running session is ready. None ready
         # (j191): an item waiting on the user (an ask, a stuck line) raises `blocked:`, as only a person lifts it; the

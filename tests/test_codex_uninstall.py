@@ -4,6 +4,7 @@ first removal; a refusal removes nothing. Confined: home, Claude config and CODE
 import json
 import re
 import shutil
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -12,7 +13,7 @@ from helpers import ROOT
 from sinterlib import antigravity, codex, config
 from sinterlib import apply as applying
 from sinterlib import plan as planning
-from test_codex_install import INTERPRETER, NOW, ROOT_VARIABLES, codex_world, install, make_link, snapshot
+from test_codex_install import INTERPRETER, NOW, ROOT_VARIABLES, SURFACE, codex_world, install, make_link, snapshot
 
 MINE = b'# Mine\n\nMy own Codex text.\n'
 OUTSIDE = ('.claude/settings.json', '.codex/../.ssh/x', 'C:/x', '/etc/x', '.codex\\..\\x', '.codex/worktrees/a/x')
@@ -25,6 +26,7 @@ def confined(tmp_path, monkeypatch):
     monkeypatch.delenv('CODEX_HOME', raising=False)
     monkeypatch.delenv('CLAUDE_CONFIG_DIR', raising=False)
     monkeypatch.setattr(codex, 'find_interpreter', lambda command: INTERPRETER)
+    monkeypatch.setattr(codex, 'interpreter_present', lambda path: True)  # INTERPRETER is a stand-in path
     monkeypatch.setattr(antigravity, 'validate', lambda root: [])
 
 
@@ -77,11 +79,14 @@ def relative(world, calls) -> list:
 
 def test_uninstall_order(tmp_path, monkeypatch):
     world = installed(tmp_path)
+    assert (world.home / codex.LAUNCHED_ID).is_file()  # S1 install state: the launcher's hash record
     calls = calls_recorded(monkeypatch)
     code, out = uninstall(world, '--apply')
     assert code == 0, out
+    assert not (world.home / codex.LAUNCHED_ID).exists()
     assert relative(world, calls) == [('remove', '.codex/hooks.json'), ('remove', '.codex/sinter/guard'),
                                       ('remove', '.codex/AGENTS.md'), ('remove', '.agents/skills/knowledge'),
+                                      ('remove', '.agents/skills/sinter-check'),
                                       ('remove', '.agents/skills/sinter-roles'), ('remove', '.codex/sinter')], out
     assert [path.relative_to(world.home).as_posix() for _, path in module().steps(world.home, planning.Record(
         files={'.agents/skills/knowledge/SKILL.md': 'x', codex.HOOKS: 'x'}))] == [
@@ -110,6 +115,19 @@ def test_no_own_md_deletes_agents(tmp_path):
     assert all(path.read_bytes() == f'{rel} of yours\n'.encode() for rel, path in kept.items())
     skills = world.home / '.agents' / 'skills'
     assert skills.is_dir() and not any(skills.iterdir())
+
+
+def test_uninstall_after_sandbox_verdict(tmp_path):
+    """$sinter-check ran, a later --apply kept its sandbox verdict: uninstall still removes ~/.codex/sinter whole."""
+    world = installed(tmp_path)
+    marks = {SURFACE: {'tried': datetime.now().astimezone().isoformat(), 'cwd': str(tmp_path)}}
+    plant(world, codex.PROOF_ID, json.dumps({'surfaces': {}, 'sandbox': marks}).encode('utf-8'))
+    plant(world, codex.PROBE_HOME_FILE, b'sinter')  # the probe wrote outside its workspace: "does NOT hold"
+    code, out = install(world, '--apply')
+    assert code == 0 and (world.home / codex.VERDICTS_ID).is_file(), out
+    code, out = uninstall(world, '--apply')
+    assert code == 0, out
+    assert not (world.home / '.codex' / 'sinter').exists()
 
 
 def test_failed_step_stops(tmp_path, monkeypatch):
@@ -244,7 +262,7 @@ def codex_section() -> str:
 
 def test_install_md_step_4_is_proof():
     step = next(line for line in codex_section().splitlines() if line.startswith('4. '))
-    assert '`python`' in step and 'no arguments' in step, step
+    assert '`$sinter-check`' in step and 'refus' in step, step  # the probe skill proves the hook per surface
 
 
 def test_install_md_codex_lines():

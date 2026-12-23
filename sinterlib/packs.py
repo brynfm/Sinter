@@ -2,13 +2,15 @@
 
 Plugin packs (plugin_copies.PACKS): rebuilt from the plugin installed here and compared, SOURCE.md aside; a plugin
 not installed here is not checked. A file SOURCE.md's "Local changes" names is compared with its lines marked
-`Sinter local change` left out (blank runs as one): the documented change reads current, any other difference behind. Git packs: SOURCE.md names the origin, the pinned commit and the upstream paths
+`Sinter local change` left out (blank runs as one), upstream's lines given there by hash left out too, files given
+there as deleted not expected: the documented change reads current, any other difference behind. Git packs: SOURCE.md names the origin, the pinned commit and the upstream paths
 copied; upstream's head is compared with the pin over those paths only (a blobless clone, read-only). Each run
-records its date and result beside the install record; `install` reminds when that is a week old or found a pack
-behind.
+records its date and result beside the install record. `install` reminds of the weekly batch, never of this look.
 """
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import os
 import re
@@ -17,13 +19,17 @@ import stat
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime
 from pathlib import Path
+from typing import Callable
 
 from sinterlib import plugin_copies, process
 
 STALE_DAYS = 7
+SOURCES = 'docs/third-party/sources.json'  # only the development repository holds docs/
+REPORTS = 'docs/evidence/package-batch'  # <date>.md per batch
 GIT_TIMEOUT_S = 300
 GIT_COMMAND = ('git',)  # a test puts a stand-in here
 COMMIT = re.compile(r'[Uu]pstream commit ([0-9a-f]{40})')
@@ -31,6 +37,15 @@ ORIGIN = re.compile(r'^Origin: (\S+)', re.MULTILINE)
 FIELD = re.compile(r'^[A-Z][A-Za-z ]*: ')
 LOCAL_MARK = b'Sinter local change'
 NAMED_PATH = re.compile(r'`([^`\s]+/[^`\s]+)`')
+DELETED = re.compile(r'^Deleted: `([^`\s]+/[^`\s]+)`\s*$', re.MULTILINE)
+REPLACED = re.compile(r'^Replaced in `([^`\s]+/[^`\s]+)`: sha256 ([0-9a-f]{64})\s*$', re.MULTILINE)
+
+
+@dataclass
+class LocalChanges:
+    paths: set[str]
+    deleted: set[str]
+    replaced: dict[str, list[str]]  # path -> sha256 per upstream line replaced, as build_pack writes it, stripped
 
 
 @dataclass
@@ -74,7 +89,7 @@ def _first_line(text: str) -> str:
     return next((line.strip() for line in text.splitlines() if line.strip()), 'no message')
 
 
-def _remove(path: Path) -> None:
+def remove_tree(path: Path) -> None:
     """rmtree that also takes git's read-only object files on Windows."""
     def writable(function, target, _info):
         os.chmod(target, stat.S_IWRITE)
@@ -124,37 +139,57 @@ def check_git_pack(name: str, source: Source) -> tuple[bool, str]:
         return True, (f'{name}: current; upstream moved {moved} ({commits} commit{"s" if commits != "1" else ""}), '
                       'nothing copied changed.')
     finally:
-        _remove(work)
+        remove_tree(work)
 
 
 def _files(folder: Path) -> dict[str, bytes]:
     # Line endings aside: git may check text out with CRLF while the plugin cache holds LF.
     return {path.relative_to(folder).as_posix(): path.read_bytes().replace(b'\r\n', b'\n')
             for path in sorted(folder.rglob('*'))
-            if path.is_file() and path.name != 'SOURCE.md' and not plugin_copies.SKIPPED & set(path.parts)}
+            if path.is_file() and path != folder / 'SOURCE.md' and not plugin_copies.SKIPPED & set(path.parts)}
 
 
-def local_change_paths(source: str) -> set[str]:
-    """Pack-relative paths (`dir/file`, backticked) named under SOURCE.md's `## Local changes`."""
-    _, found, rest = source.partition('\n## Local changes')
-    return set(NAMED_PATH.findall(rest.split('\n## ', 1)[0])) if found else set()
+def local_changes(source: str) -> LocalChanges:
+    """What SOURCE.md's `## Local changes` documents; paths are pack-relative (`dir/file`, backticked)."""
+    section = source.partition('\n## Local changes')[2].split('\n## ', 1)[0]
+    replaced: dict[str, list[str]] = {}
+    for path, digest in REPLACED.findall(section):
+        replaced.setdefault(path, []).append(digest)
+    return LocalChanges(set(NAMED_PATH.findall(section)), set(DELETED.findall(section)), replaced)
 
 
-def _unmarked(data: bytes) -> bytes:
-    """The text less its `Sinter local change` lines, each run of blank lines as one."""
+def _line_hash(line: bytes) -> str:
+    return hashlib.sha256(line.strip()).hexdigest()
+
+
+def _without(data: bytes, left_out: Callable[[bytes], bool]) -> bytes:
+    """The text less the lines `left_out` picks, each run of blank lines as one."""
     kept: list[bytes] = []
     for line in data.split(b'\n'):
-        if LOCAL_MARK in line or (not line.strip() and kept and not kept[-1].strip()):
+        if left_out(line) or (not line.strip() and kept and not kept[-1].strip()):
             continue
         kept.append(line)
     return b'\n'.join(kept)
 
 
-def _same(built: dict[str, bytes], copy: dict[str, bytes], documented: set[str]) -> bool:
-    if built.keys() != copy.keys():
+def _same(built: dict[str, bytes], copy: dict[str, bytes], changes: LocalChanges) -> bool:
+    """Whether only documented changes differ. Limit: a replaced line upstream only moves is not seen (no new text)."""
+    # A documented deletion back in the copy is behind; so is a hash not matching one upstream line per listing.
+    if built.keys() - changes.deleted != copy.keys():
         return False
-    return all(data == copy[path] or (path in documented and _unmarked(data) == _unmarked(copy[path]))
-               for path, data in built.items())
+    for path, digests in changes.replaced.items():
+        found = Counter(map(_line_hash, built.get(path, b'').split(b'\n')))
+        if any(found[digest] != count for digest, count in Counter(digests).items()):
+            return False
+
+    def same_file(path: str, data: bytes) -> bool:
+        replaced = changes.replaced.get(path, [])
+        if not replaced and built[path] == data:
+            return True
+        # Marked lines are left out of the copy only: one in upstream's text is upstream's.
+        return path in changes.paths and (_without(built[path], lambda line: _line_hash(line) in replaced)
+                                          == _without(data, lambda line: LOCAL_MARK in line))
+    return all(same_file(path, data) for path, data in copy.items())
 
 
 def _version(text: str) -> tuple[int, ...] | None:
@@ -164,18 +199,19 @@ def _version(text: str) -> tuple[int, ...] | None:
 
 def check_plugin_pack(name: str, key: str, claude: Path, folder: Path) -> tuple[bool, str]:
     try:
-        source, version = plugin_copies.installed(claude, key)
+        source, version, commit = plugin_copies.installed(claude, key)
     except (OSError, ValueError, KeyError, IndexError):
         return True, f'{name}: {key} is not installed here: not checked.'
+    changes = local_changes(_read(folder / 'SOURCE.md'))
     work = Path(tempfile.mkdtemp(prefix='sinter-packs-'))
     try:
         built = work / name
-        plugin_copies.build_pack(source, key, version, built, 'today')
-        same = _same(_files(built), _files(folder), local_change_paths(_read(folder / 'SOURCE.md')))
+        plugin_copies.build_pack(source, key, version, commit, built, 'today')
+        same = _same(_files(built), _files(folder), changes)
     except (OSError, ValueError) as error:  # a recorded install folder since removed, a plugin with no skills/
         return False, f'{name}: the installed plugin {key} {version} could not be read ({error}): not checked.'
     finally:
-        _remove(work)
+        remove_tree(work)
     if same:
         return True, f'{name}: current (plugin {key} {version}).'
     copied = re.search(r'version (\S+?),', _read(folder / 'SOURCE.md'))
@@ -184,7 +220,10 @@ def check_plugin_pack(name: str, key: str, claude: Path, folder: Path) -> tuple[
     if installed and copy and installed < copy:  # the copy came from a newer install elsewhere: never copy over it
         return False, (f'{name}: the installed plugin {key} {version} is older than the copy ({label}): '
                        f'claude plugin update {key}, then check again.')
-    return False, f'{name}: BEHIND the installed plugin {key} {version}: python sinter.py copy-plugins.'
+    refresh = 'python sinter.py copy-plugins'
+    if changes.paths:  # right after a copy the same line comes again: only the second half is left to do
+        refresh += ' (unless just run), then re-apply SOURCE.md\'s "Local changes" by hand'
+    return False, f'{name}: BEHIND the installed plugin {key} {version}: {refresh}.'
 
 
 def _read(path: Path) -> str:
@@ -200,7 +239,7 @@ def stamp_path(claude: Path) -> Path:
 
 
 def check_all(claude: Path, third_party: Path, now: datetime) -> tuple[list[str], bool]:
-    """One line per pack and whether all are current; the result is recorded for install's reminder."""
+    """One line per pack and whether all are current; the result is recorded."""
     lines, ok = [], True
     folders = sorted(path for path in third_party.iterdir() if path.is_dir() and not path.name.startswith(
         ('.', '_'))) if third_party.is_dir() else []
@@ -220,22 +259,21 @@ def check_all(claude: Path, third_party: Path, now: datetime) -> tuple[list[str]
         stamp.parent.mkdir(parents=True, exist_ok=True)
         stamp.write_text(json.dumps({'checked': now.isoformat(timespec='seconds'), 'ok': ok}) + '\n',
                          encoding='utf-8')
-    except OSError as error:  # the lines still stand; install keeps reminding from the older record
-        lines.append(f'Could not record this check ({error}): install keeps reminding.')
+    except OSError as error:  # the lines still stand; the older record stays
+        lines.append(f'Could not record this check ({error}).')
         ok = False
     return lines, ok
 
 
-def reminder(claude: Path, now: datetime) -> list[str]:
-    """install's line when the last check is older than STALE_DAYS, found one behind, or never ran here."""
-    try:
-        record = json.loads(stamp_path(claude).read_text(encoding='utf-8'))
-        checked = datetime.fromisoformat(record['checked'])
-    except (OSError, ValueError, KeyError, TypeError):
-        return ['Third-party copies never checked against their sources here: python sinter.py packs.']
-    if not record.get('ok', False):
-        return ['Third-party copies: the last check found one behind or unchecked: python sinter.py packs.']
-    if now - checked > timedelta(days=STALE_DAYS):
-        return [f'Third-party copies last checked against their sources {(now - checked).days} days ago: '
-                'python sinter.py packs.']
-    return []
+def reminder(sinter_dir: Path, now: datetime) -> list[str]:
+    """install's line when the last weekly batch's report is STALE_DAYS old or there is none; only where the batch can run."""
+    if not (sinter_dir / SOURCES).is_file():
+        return []
+    dates = []
+    for report in (sinter_dir / REPORTS).glob('*.md'):
+        with contextlib.suppress(ValueError):
+            dates.append(date.fromisoformat(report.stem))
+    last = max(dates, default=None)
+    if last and (now.date() - last).days < STALE_DAYS:
+        return []
+    return [f'Weekly package batch due (last: {last or "none"}): queue routine package-batch.']

@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from sessions_base import (
-    FIVE_HOUR_PLANS, LIMIT_PERCENT, OLD_PLANS, PLAN_SIZES, _parse_moment, Refusal, _stamp, WINDOW_SLACK)
+    FIVE_HOUR_PLANS, LIMIT_PERCENT, OLD_PLANS, own_root, PLAN_SIZES, _parse_moment, Refusal, _stamp, WINDOW_SLACK)
 from sessions_coordination import file_lock
 from sessions_files import write_atomic
 
@@ -167,10 +167,17 @@ def antigravity_data_dir(here: Path | None = None) -> Path | None:
 
 
 def accounts_path(env: Mapping[str, str] | None = None) -> Path:
-    """The machine-wide registry (D2): never under config_root, so a config folder per account cannot split it.
-    `SINTER_ACCOUNTS` moves it (tests set it); inside an Antigravity plugin: ~/.gemini/sinter/accounts.json."""
+    """The machine-wide registry (D2): never under config_root, so a config folder per account cannot split it:
+    under `~/.claude`, or Sinter's own root where no Claude folder holds an install (none named by CLAUDE_CONFIG_DIR
+    either: that may be Claude's in any place). `SINTER_ACCOUNTS` moves it (tests set it); inside an Antigravity plugin:
+    ~/.gemini/sinter/accounts.json."""
     chosen = env_value(env or {}, 'ACCOUNTS') or env_value(os.environ, 'ACCOUNTS')
-    return Path(chosen) if chosen else (antigravity_data_dir() or state_dir(Path.home() / '.claude')) / 'accounts.json'
+    if chosen:
+        return Path(chosen)
+    home = Path.home()
+    named = (env or {}).get('CLAUDE_CONFIG_DIR') or os.environ.get('CLAUDE_CONFIG_DIR')
+    own = None if named else own_root(home)
+    return (antigravity_data_dir() or state_dir(own or home / '.claude')) / 'accounts.json'
 
 
 def _anchor(value: object) -> int | None:

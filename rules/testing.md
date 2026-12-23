@@ -15,7 +15,7 @@ release stage may demand more. Runner: `python ~/.claude/skills/testing/testing.
   testing role owns it, owner gets a weekly line.
 - A job gets ONE targeted run, when finished (the runner enforces it): `testing.py run --since <BASE> --job j<id>` (or
   its branch or commit subjects name it), by whoever wrote the code; a builder's run counts. After a failure: fix,
-  then `run --failed`, only what failed. Your own run: the turn's last step, `run_in_background`, `cd <tree> && python
+  then `run --failed`: what failed, plus what the fix newly touches (the runner picks it). Your own run: the turn's last step, `run_in_background`, `cd <tree> && python
   <testing.py> run ... --queue > <file> 2>&1`; end the turn; its end wakes you: read the file's tail; `reserved` ->
   again. Builder agents, or no background tasks (Pi, Codex, chat): foreground.
   No map -> the touched files' own tests, once. Never `--files <a test file>` (selects every reader). Nobody re-runs a
@@ -26,7 +26,7 @@ release stage may demand more. Runner: `python ~/.claude/skills/testing/testing.
   a quick check (builds, starts, the change used once) and its tests run behind; a reported failure -> the session
   that landed it fixes first, else reverts.
 - Engine runs, netchecks, builds used as checks and project gate scripts are test runs: once per job or push, never
-  per step; a caller running one per step is a defect: change it.
+  per step; a caller doing so: change it.
 - Three tiers: the job run (above); the main run (publish, a playtest, others the project's CLAUDE.md names, before
   irreversible work such as history rewrites or data migrations, or the user asks): top seam tests, at most half of
   all (`main: true` targets in tests.json; none: full); the full run, every test, only before production:
@@ -34,7 +34,7 @@ release stage may demand more. Runner: `python ~/.claude/skills/testing/testing.
   run (`testing.py covered`); an uncovered range needs the main run and a targeted run of what it touches,
   passed on a clean tree at the tip, run by the coordinator, else the pushing session. None per job, plan, landing, merge. Failures go to the
   commit's session.
-- A project has a test-count ceiling scaled to its size (the project's record); past it, delete before adding.
+- Test-count ceiling scaled to the project's size (the project's record); past it, delete before adding.
 - A job that changes what a person sees or runs ends with one real run of that use (`run` skill, command or
   page), its result quoted; tests alone do not close it. Cannot run here -> unverified, and why.
 - A test of a bug that deletes, overwrites or writes outside the test: confine it (temp working folder, every root

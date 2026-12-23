@@ -44,7 +44,6 @@ SETTINGS = REPO / 'settings' / 'shared.json'
 UNKNOWN = 'nonharness'  # a process and harness name no table row holds
 ANY = '*'  # the harness part of a message when the code holds an entry no table row has
 CLAUDE = 'claude'  # settings/shared.json is Claude Code's settings; restore resumes Claude Code
-PROCESS_CHAIN_GAP = frozenset({'codex'})  # _marker does not see Codex (spec F2, stated gap): recorded, no code edit
 PREFIXED_ID = 'a1b2c3d4'  # a harness id after a row prefix
 # Claude Code's hook events -> Sinter's hook names (harness_table.HOOK_NAMES); None: no Sinter name
 CLAUDE_EVENTS = {'SessionStart': 'session_start', 'SessionEnd': 'session_end', 'UserPromptSubmit': 'turn_start',
@@ -167,12 +166,11 @@ def check_identity_marker() -> None:
 
 
 def check_process_chain_marker() -> None:
-    """sessions_process_chain._marker(name, pid, arguments): each process name -> itself, Codex None (the gap)."""
+    """sessions_process_chain._marker(name, pid, arguments): each process name -> itself."""
     where = 'sessions_process_chain.py:_marker'
     for name, harness in harnesses().items():
         for process in harness.process_names:
-            expected = None if name in PROCESS_CHAIN_GAP else process
-            assert sessions_process_chain._marker(process, 2, None) == expected, disagree(name, 'process_names', where)
+            assert sessions_process_chain._marker(process, 2, None) == process, disagree(name, 'process_names', where)
     assert sessions_process_chain._marker(UNKNOWN, 2, None) is None, disagree(ANY, 'process_names', where)
 
 

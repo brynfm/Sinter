@@ -227,7 +227,7 @@ def test_first_prompt_lines(tmp_path, monkeypatch, capsys):
         f"    2. Read each source's stored note, wait, stuck lines and set-aside jobs: {script} merge --check",
         f'    3. Read your backlog: {script} backlog',
         f"    4. Read the sources' handoff notes: {note.as_posix()} (VFX)",
-        f'    5. Then: {script} go']
+        f'    5. Then: {script} go --entry j<id>, the job you take']
 
 
 def test_first_prompt_without_handoff_notes(tmp_path, monkeypatch, capsys):

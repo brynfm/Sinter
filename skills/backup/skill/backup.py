@@ -121,10 +121,64 @@ def antigravity_data_dir(here: Path | None = None) -> Path | None:
     return None
 
 
+def has_record(folder: Path) -> bool:
+    """Whether config folder `folder` holds an install record: `sinter`'s, or an old install's in `cide` until the state
+    move marked it left. Unreadable, or a link whose target is away -> OSError: never read as "no record", which would
+    move the root."""
+    def there(*parts: str) -> bool:
+        try:
+            os.stat(folder.joinpath(*parts))
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        return True
+
+    if there('sinter', 'installed.json') or (there('cide', 'installed.json') and not there('sinter', '.migrated')):
+        return True
+    if os.path.lexists(folder) and not os.path.exists(folder):
+        raise OSError(f'{folder} is a link whose target cannot be reached')
+    return False
+
+
+def account_folders(home: Path) -> list[Path]:
+    """Each account's `.claude-<name>` in the home folder with a record, by name. Lists it; unreadable -> OSError."""
+    names = sorted(name for name in os.listdir(home) if os.path.normcase(name).startswith('.claude-'))
+    return [home / name for name in names if has_record(home / name)]
+
+
+def own_root(home: Path) -> Path | None:
+    """Home's `.sinter` when Sinter is recorded there and in no Claude folder, else None."""
+    own = home / '.sinter'
+    return own if config_root({}, home) == own else None
+
+
+def config_root(env: Mapping[str, str], home: Path | None = None) -> Path:
+    """The folder Sinter works from: CLAUDE_CONFIG_DIR; home's `.sinter` when only it has a record; else home's
+    `.claude`, also when an account's `.claude-<name>` has a record (it may be a hand copy: never picked here) or a
+    folder is unreadable. Copied into every script that runs alone (source: sinterlib/roots.py);
+    tests/test_sinter_data_dir.py keeps the copies equal."""
+    value = env.get('CLAUDE_CONFIG_DIR')
+    if value is None and os.name == 'nt' and env is not os.environ:  # a plain dict may hold the name in another case
+        value = next((found for name, found in env.items() if name.upper() == 'CLAUDE_CONFIG_DIR'), None)
+    if value:
+        return Path(value)
+    home = Path.home() if home is None else home
+    claude, own = home / '.claude', home / '.sinter'
+    try:  # the home folder is listed last: only a machine with an own record pays for it
+        alone = not has_record(claude) and has_record(own) and not account_folders(home)
+    except OSError:
+        return claude
+    return own if alone else claude
+
+
 def machine_record_path(env: Mapping[str, str] | None = None) -> Path:
     """The machine record (D2): machine-local, never in a repository."""
-    chosen = env_value(os.environ if env is None else env, 'BACKUP_MACHINE')
-    return Path(chosen) if chosen else (antigravity_data_dir() or state_dir(Path.home() / '.claude')) / 'backup-machine.md'
+    env = os.environ if env is None else env
+    chosen = env_value(env, 'BACKUP_MACHINE')
+    if chosen:
+        return Path(chosen)
+    home = Path.home()  # machine-wide: `~/.claude` whatever account runs, unless Sinter is only in its own folder
+    own = None if env.get('CLAUDE_CONFIG_DIR') else own_root(home)  # a named folder may be Claude's in any place
+    return (antigravity_data_dir() or state_dir(own or home / '.claude')) / 'backup-machine.md'
 
 
 # ---- finders ---------------------------------------------------------------------------------------------------------

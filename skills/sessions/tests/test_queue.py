@@ -6,7 +6,7 @@ from datetime import timedelta
 import pytest
 
 import sessions
-from helpers import DECISION_HEADER, NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew, \
+from helpers import DECISION_COUNT, NOW, SID_A, SID_B, SID_C, SID_D, START, alive, coordinated, coordinator_file, crew, \
     decision_note, jobs_of, me, project, put_file, read_file, request, triaged, wait_on, write_record
 
 
@@ -205,8 +205,8 @@ def test_the_backlog_lists_own_entries_then_the_queued_work_by_handle(tmp_path, 
     out = capsys.readouterr().out
     assert out.startswith('j10. From ships (73239255), received 2026-10-06 19:00')
     assert ('\n\nQueued by the coordinator (each only when go says go):\n\n'
-            'j7. Queued 2026-10-06 20:00.\n   Job: Sights\n   Box reflex first.\n\n'
-            'j9. Queued 2026-10-06 20:00.\n   Job: Barrels\n') in out
+            'j7. Queued 2026-10-06 20:00.\n   Job: Sights\n\n'
+            'j9. Queued 2026-10-06 20:00.\n   Job: Barrels\n') in out + '\n'
 
 
 def test_queued_work_follows_a_clear_and_a_write_under_the_new_id(tmp_path, capsys):
@@ -223,10 +223,12 @@ def test_queued_work_follows_a_clear_and_a_write_under_the_new_id(tmp_path, caps
 def test_go_entry_by_handle_starts_the_queued_job_under_a_grant(tmp_path, capsys):
     guns_queued(tmp_path, grants={SID_A: GRANT})
     assert go(tmp_path, 'j7') == 0
-    assert capsys.readouterr().out == 'Go: 1 more cleared after this one. Think which of your skills fit it, then start.\n'
+    hint = 'Its text: sessions.py backlog show j7\n'  # the bare backlog showed only the first request's
+    assert capsys.readouterr().out == (
+        'Go: 1 more cleared after this one. Think which of your skills fit it, then start.\n' + hint)
     assert read_file(tmp_path)['status']['doing'] == 'Sights'
     assert go(tmp_path, 'j7') == 0  # asked again for the task it is doing: spends nothing
-    assert capsys.readouterr().out == 'Go (already started: Sights).\n'
+    assert capsys.readouterr().out == 'Go (already started: Sights).\n' + hint
 
 
 def test_go_on_a_queued_job_without_a_grant_waits_for_the_coordinator(tmp_path):
@@ -637,18 +639,18 @@ def test_the_jobs_listing_and_the_boards_jobs_name_a_peers_item_as_from_its_send
 
 def test_queue_prints_the_decisions_for_its_job(tmp_path, capsys):  # j194 D4: coordinator and peer alike
     coordinated_crew(tmp_path)
-    path = decision_note(project(tmp_path))
+    decision_note(project(tmp_path))
     assert queue(tmp_path, 'guns', 'Redraw the logo') == 0
     out = capsys.readouterr().out.splitlines()
-    assert out[0].startswith('Queued for guns as j1: ') and out[1] == DECISION_HEADER and out[2].startswith(f'{path} -- ')
+    assert out[0].startswith('Queued for guns as j1: ') and out[1:] == [DECISION_COUNT]
     assert peer(tmp_path, 'ships', 'Redraw the logo') == 0
     out = capsys.readouterr().out.splitlines()
-    assert out[0].startswith('Queued for ships as j') and out[1] == DECISION_HEADER and len(out) == 3
+    assert out[0].startswith('Queued for ships as j') and out[1:] == [DECISION_COUNT]
     assert queue(tmp_path, 'guns') == 0  # listing: none
-    assert DECISION_HEADER not in capsys.readouterr().out
+    assert 'Decisions on this' not in capsys.readouterr().out
     assert queue(tmp_path, 'guns', drop='j1') == 0  # a drop: none (review Minor 4)
     out = capsys.readouterr().out
-    assert out.startswith('Dropped j1 for guns: ') and DECISION_HEADER not in out
+    assert out.startswith('Dropped j1 for guns: ') and 'Decisions on this' not in out
 
 
 def test_backlog_done_handed_to_on_queued_work_closes_it_and_records_the_hand_over(tmp_path, capsys):

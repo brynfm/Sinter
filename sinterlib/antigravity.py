@@ -20,8 +20,8 @@ GUARD, HOOKS, RULES, PLUGIN = 'scripts/guard.py', 'hooks.json', 'rules/AGENTS.md
 GUARD_WINDOWS = 'scripts/guard_windows.py'  # guard.py imports it: written before guard.py (final review F1)
 # G10, Codex's plain-read test, the lexer, the POSIX parse (j524), the git half (G2-G4): guard.py loads each by
 # path and denies every call without one: written before it, removed after
-GUARD_PARTS = ('guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py', 'guard_reader.py', 'guard_shell.py',
-               'guard_git_tree.py', 'guard_git_refs.py', 'guard_git.py')
+GUARD_PARTS = ('guard_names.py', 'guard_claudefiles.py', 'guard_requests.py', 'guard_lexer.py', 'guard_reader.py',
+               'guard_shell.py', 'guard_git_tree.py', 'guard_git_refs.py', 'guard_git.py')
 BOARD_HOOK, PREFIX_FILE = 'scripts/ag_hook.py', 'scripts/ag-command.json'  # the hook reads only this copy, beside it
 BOARD_CORE = 'scripts/outside_hook_core.py'  # ag_hook imports it from beside itself (j361): written before the hook
 BOARD_BUDGET = 'scripts/pi_budget_start.py'  # j550 T11: the start line's spawn and parse, shared with the Pi hook

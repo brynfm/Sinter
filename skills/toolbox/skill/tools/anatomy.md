@@ -44,7 +44,8 @@ every request, and its smallest figure takes 30 to 90 minutes. A figure nobody a
 
 Node present. From the project root, on the user's yes:
 - `git clone https://github.com/wheresryan22/anatomy <scratch>/anatomy` (a scratch folder outside the project), then
-  `git -C <scratch>/anatomy checkout 1482e84` (the commit checked; another needs its own check)
+  `git -C <scratch>/anatomy checkout 1482e8469b0a9e0d8cc18ea2740a01423d29ae80` (the commit checked;
+  another needs its own check)
 - `python -c "import shutil; shutil.copytree(r'<scratch>/anatomy', '.claude/skills/anatomy', ignore=shutil.ignore_patterns('.git', '.github', 'evals', 'tests', 'agents', '*.test.mjs', '*.pdf', '*.html', 'publish.mjs', 'publish.md', 'session.mjs'))"`
   (writes `.claude/skills/anatomy/`), then delete the clone
 - write `.claude/rules/anatomy.md` (no frontmatter: every session loads it) holding these two lines:
@@ -54,7 +55,8 @@ Node present. From the project root, on the user's yes:
   to `.git/info/exclude`
 
 No Node: it cannot run; give the user the Node install for their own terminal. A sandbox that blocks github.com: the
-user downloads the commit's zip from GitHub into a scratch folder; copy as above.
+user runs the clone and checkout above in their own terminal; copy as above. Never GitHub's zip of the commit: it can
+differ from the files checked.
 
 ## Check
 

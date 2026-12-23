@@ -7,14 +7,14 @@
     "catch-up"
   ],
   "rules": [
+    "working-with-the-user",
     "profile",
+    "budget",
+    "heavy-work",
     "python",
     "writing",
     "values",
-    "budget",
     "attribution",
-    "languages",
-    "heavy-work",
-    "working-with-the-user"
+    "languages"
   ]
 }

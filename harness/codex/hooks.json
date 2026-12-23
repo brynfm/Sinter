@@ -3,7 +3,14 @@
     "PreToolUse": [
       {
         "hooks": [
-          {"type": "command", "command": "{command}", "timeout": 5}
+          {"type": "command", "command": "{command}", "timeout": 30}
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {"type": "command", "command": "{command}", "timeout": 10}
         ]
       }
     ]

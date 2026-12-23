@@ -32,7 +32,7 @@ UTF16_MARKS = (b'\xff\xfe', b'\xfe\xff')
 RESULT_BYTES_MAX = 4_000_000
 SHOWN_MAX = 20  # refused or ignored entries named one by one
 
-GO_LINE = 'Large reading job? fan-out.md: many cheap agents at once.'
+GO_LINE = 'Large reading job, or a plan with independent parts? fan-out.md'
 RUN_FILE = 'split.json'
 RUN_PIECE = re.compile(r'split\.json|(?:redo-)?(?:part|result)-\d+\.(?:txt|json)|redo-\d+\.(?:txt|json)', re.IGNORECASE)
 PROVES = ('Proves: each proven file was opened in two places and each of its quotes exists. Does not prove full reading '

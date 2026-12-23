@@ -246,7 +246,7 @@ def first_prompt(plan: MergePlan, facts: PlanFacts) -> list[str]:
             f"2. Read each source's stored note, wait, stuck lines and set-aside jobs: {run} merge --check",
             f'3. Read your backlog: {run} backlog',
             f"4. Read the sources' handoff notes: {'; '.join(notes)}" if notes else '4. No source left a handoff note.',
-            f'5. Then: {run} go']
+            f'5. Then: {run} go --entry j<id>, the job you take']
 
 
 def _tabs(plan: MergePlan, facts: PlanFacts) -> list[str]:

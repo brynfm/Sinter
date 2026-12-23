@@ -99,7 +99,7 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('register',): {'note': FREE, 'role': CHOICE, 'join': HANDLE}, ('decline',): {'role': HANDLE},
     ('backlog', 'add'): {'sender': HANDLE, 'job': FREE, 'text': FREE, 'text_file': FREE, 'project': HANDLE,
                          'phase': PHASE},
-    ('backlog', 'done'): {'number': JOB, 'note_file': FREE, 'handed_to': JOB},
+    ('backlog', 'show'): {'numbers': JOB}, ('backlog', 'done'): {'number': JOB, 'note_file': FREE, 'handed_to': JOB},
     ('wait',): {'on': HANDLE, 'job': FREE, 'then': FREE},
     ('status',): {'doing': FREE, 'upcoming': FREE, 'stuck': FREE, 'on': HANDLE, 'job': JOB, 'job_done': JOB,
                 'handed_to': JOB},
@@ -174,7 +174,7 @@ TEXT_ARGUMENTS: dict[tuple[str, ...], dict[str, Validator]] = {
     ('notes',): {'for_session': HANDLE}, ('note',): {'handle': _shape(r'n[0-9]{1,9}')},
     ('relabel',): {'handle': _shape(r'[jn][0-9]{1,9}'), 'into': _shape(r'[jJ]?[0-9]{1,9}')},
     ('triage',): {'words': FREE, 'why': FREE}, ('close-ask',): _SESSION, ('seen',): _SESSION,
-    ('batch',): {'plan': FREE, 'task': HANDLE, 'range': HANDLE, 'repo': FREE},
+    ('batch',): {'plan': FREE, 'task': HANDLE, 'range': HANDLE, 'repo': FREE, 'from_task': HANDLE},
     ('land',): {'plan': FREE, 'item': HANDLE, 'pairs': FREE, 'given_up': HANDLE, 'branch': FREE, 'commit': SHA,
                 'ok': _shape(r'd[0-9]{1,9}'), 'tests': CHOICE},
     ('push-main',): {'protected_ok': _shape(r'd[0-9]{1,9}'), 'unproven_tests': _shape(r'd[0-9]{1,9}'),  # decided ids

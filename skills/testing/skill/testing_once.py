@@ -1,5 +1,5 @@
 """One targeted run per job (owner 2026-12-16): a completed targeted run is written down as a `job-run` line; a second
-one for the same job is refused, and `run --failed` reruns only what failed. A job's id comes from --job, SINTER_JOB,
+one for the same job is refused, and `run --failed` (testing_rerun) reruns what failed. A job's id comes from --job, SINTER_JOB,
 a branch named after the job, or the one job the commits since BASE name; none found -> not limited. --full and --one are not
 limited. `job-run` lines sit in runs.jsonl beside the run lines."""
 from __future__ import annotations
@@ -23,6 +23,7 @@ OUTSIDE = ("BASE is not in HEAD's history (name the commit the branch starts fro
            '`git fetch --unshallow`)')
 FIRST_RUN = 'the first run did not prove the commits'
 NOT_STARTED = 'a target of the first run could not start'
+FIX_UNKNOWN = 'git cannot tell what changed since the failed run'
 FRESH = '--fresh would rerun what passed on this head: leave it out'
 NO_LIMIT = 'none'  # --job / SINTER_JOB value: not a job's run (the landing gate's run on the landing tree)
 ARGV_ROOM = 24_000
@@ -117,7 +118,7 @@ def gone_text(gone: Mapping[str, Sequence[str]]) -> str:
 def refusal(job: str, record: Mapping[str, Any], base: str | None = None) -> str:
     head = str(record.get('head') or '?')[:8]
     failed = record.get('failed') or {}
-    then = (f'it failed in {", ".join(failed)}: fix, then `testing.py run --failed` (only the failed tests)' if failed
+    then = (f'it failed in {", ".join(failed)}: fix, then `testing.py run --failed` (what failed, plus what the fix newly touches)' if failed
             else gone_text(record['gone']) if record.get('gone')
             else "it passed, but did not prove BASE..HEAD: `testing.py run --since BASE --fix` (reuses passes)"
             if base is not None and fix_start(record, base) is None
@@ -188,8 +189,11 @@ def job_line(job: str, head: str | None, outcomes: Mapping[str, Any], time: str,
 
 
 def still_there(root: Path, test: str) -> bool:
-    """False for a failed pytest test since renamed or deleted: asking for it would fail for ever."""
+    """False for a failed pytest test since renamed or deleted: asking for it would fail for ever. A test file on its
+    own (a file the rerun added) stands while it exists."""
     path, _, rest = test.partition('::')
+    if not rest:
+        return (root / path).is_file()
     name = rest.split('[', 1)[0].rsplit('::', 1)[-1]
     try:
         text = (root / path).read_text(encoding='utf-8', errors='replace')

@@ -16,7 +16,8 @@ from typing import NamedTuple
 
 import sessions_store as store
 import sessions_tokens
-from sessions_base import DATABASE, RecordsUnavailable, Refusal, State, load_records, record_state, this_machine_stamp
+from sessions_base import (
+    DATABASE, RecordsUnavailable, Refusal, State, config_root, load_records, record_state, this_machine_stamp)
 from sessions_tokens_jobs import project_key_of
 
 ORDER = ('Order: 1 rename the folder (yours, done)  2 this command  3 restart every Claude session in the project.')
@@ -34,9 +35,8 @@ def testing_module(env: Mapping[str, str]) -> ModuleType:
     """testing.py, for its record key and folder (no copy of its rules): installed beside this skill, the Sinter repo's,
     else the config folder's."""
     here = Path(os.path.abspath(__file__)).parent  # `..` folded: a parent is lexical; never resolved (linked skills)
-    config = Path(env.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude')
     for path in (here.parent / 'testing' / 'testing.py', here.parent.parent / 'testing' / 'skill' / 'testing.py',
-                 config / 'skills' / 'testing' / 'testing.py'):
+                 config_root(env) / 'skills' / 'testing' / 'testing.py'):
         if path.is_file():
             spec = importlib.util.spec_from_file_location('sinter_testing_for_rename', path)
             assert spec is not None and spec.loader is not None

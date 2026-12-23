@@ -40,7 +40,7 @@ from sessions_park import park_found, park_key, park_of, parks, parks_data
 from sessions_workload import _ids_of  # j161: moved there, beside the work counts it serves
 from sessions_reopen import reopen_pending  # j427 review m5: the reopen readers
 from sessions_mode import AUTONOMOUS, read_day_start, read_mode, read_share, SHARE_SPENT
-from sessions_decisions import print_decisions
+from sessions_decisions import print_decision_count
 
 
 TASK_HANDLE = re.compile(r'\bj(\d+)\b')  # a job named in grant's --tasks (coordinator.md: by j<id>)
@@ -519,7 +519,7 @@ def _grant_to(root: Path, env: Mapping[str, str], now: datetime, session: str | 
     once_saved(lambda: _print_machine(env, caller.root, at_once, held, now))  # j497: never changes the grant
     import sessions_triage  # triage imports handover, which in turn imports this module
     once_saved(lambda: sessions_triage.grant_line(caller.root, directory, coordinator, who.session_id, who.name, now))
-    once_saved(lambda: print_decisions(caller.root, env, _grant_words(caller.root, line)))  # never changes the grant
+    once_saved(lambda: print_decision_count(caller.root, env, _grant_words(caller.root, line)))  # never changes the grant
     return 0
 
 

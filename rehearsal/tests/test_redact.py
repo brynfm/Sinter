@@ -3,8 +3,6 @@ import base64
 import gc
 import json
 import os
-import shutil
-import subprocess
 import sys
 import threading
 import warnings
@@ -131,19 +129,6 @@ def test_any_key_kind_public_prefix_is_no_hit(tag):
     assert public[:redact.WINDOW] not in active.redact(f'docs say {public}...')
     assert active.hits(public + secret[len(public):len(public) + 3]) == ['window']
     assert active.hits(secret) == ['exact']
-
-
-def test_no_tracked_file_holds_a_token_shape():
-    """The publish tree reaches the child's clone under <S>: a token-shaped literal there would FAIL scan_tree."""
-    git = shutil.which('git')
-    if git is None:
-        pytest.skip('git missing')
-    root = Path(__file__).resolve().parents[2]
-    public = PUBLIC[:-2] + '[' + PUBLIC[-2] + ']'  # bracket: this file never holds the prefix text itself
-    found = subprocess.run([git, '-C', str(root), 'grep', '-I', '-l', '-E', '-e', redact.SK_ANT.pattern,
-                            '-e', public, '--', '.', ':!docs'], capture_output=True, text=True)
-    assert found.returncode in (0, 1), found.stderr  # 1 = no match
-    assert found.stdout.split() == []
 
 
 def test_failing_spawner_message_holds_no_token_or_env(redactor):

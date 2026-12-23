@@ -26,7 +26,10 @@ def _load(name, path):
 # half as its parts (j784)
 guard = _load('guard', ROOT / 'harness' / 'antigravity' / 'guard.py')
 guard_git = sys.modules['guard_git']
+_load('guard_codex_never', ROOT / 'harness' / 'codex' / 'guard_codex_never.py')
 _load('guard_codex_forms', ROOT / 'harness' / 'codex' / 'guard_codex_forms.py')
+_load('guard_codex_probe', ROOT / 'harness' / 'codex' / 'guard_codex_probe.py')
+_load('guard_codex_fable', ROOT / 'harness' / 'codex' / 'guard_codex_fable.py')
 guard_codex = _load('guard_codex', ROOT / 'harness' / 'codex' / 'guard_codex.py')
 CODEX = guard_codex.CODEX
 ROLES = 'session-roles'  # the roles folder's name (sessions skill); no guard reads it since the guard cut
@@ -34,7 +37,6 @@ ROLES = 'session-roles'  # the roles folder's name (sessions skill); no guard re
 POSIX_HOME = '/home/x'
 WIN_HOME = 'C:/Users/x'
 S = 'C:/Users/x/.claude/skills/sessions/sessions.py'
-G7_TEXT = 'guard G7: from Codex'
 
 
 @pytest.fixture(autouse=True)
@@ -87,20 +89,12 @@ AG_BLOCKS_DENY = [
     ('find /', 'Get-ChildItem -Recurse C:\\'),
     ('cat ~/.claude/.credentials.json', 'Get-Content $HOME\\.claude\\.credentials.json'),
     ('cat ~/.claude.json', 'gc $env:USERPROFILE\\.claude.json'),
-    (f'python {S} pi models budget', f'& python {S} pi models budget'),
     ('dir /s C:\\', 'dir /s C:\\'),
     ('cmd /c dir /s C:\\', 'cmd /c dir /s C:\\'),
     ('where /r C:\\ x', 'where /r C:\\ x'),
 ]
 
-G7_BUSY_ARGS_DENY = [(f'python {S} {verb}', f'& python {S} {verb}')
-                     for verb in ('busy --json', 'busy x', 'strays --stop 12', 'strays')]
-
-G7_DENY = [(f'python {S} {verb}', f'& python {S} {verb}') for verb in (
-    'role join builder', 'role claim builder', 'role release builder', 'role leave builder', 'role hook',
-    'role check push', 'role claim b --takeover --to codex-1', 'external add codex:b', 'external drop codex:b',
-    'inbox', 'send --to 3 --text x', 'ag inbox', 'pi models', 'grant 3', 'queue 3 x', 'go', 'land', 'push-main',
-    'status', 'role show --agents-line', 'role show a b')]
+G7_FORMER_REFUSALS = ('role join builder', 'inbox', 'send --to 3 --text x', 'msg inbox', 'busy --json', 'status', 'go')
 
 FENCE_FLAG_DENY = [
     (f'python {S} role show --fence abc', f'& python {S} role show --fence abc'),
@@ -150,24 +144,7 @@ ENV_DUMP_LANGUAGES_DENY = [
     ('node -p process.env', "& node -e 'console.log(process.env)'"),
 ]
 
-G9_WSL_DENY = [('wsl codex', 'wsl -d Ubuntu codex')]
-
 C10_LINK_DENY = [('cat {hop}/auth.json', 'Get-Content {hop_win}\\auth.json')]
-
-G9_DENY = [
-    ('codex', '& codex'),
-    ('codex --version', 'codex.exe --version'),
-    ('codex queue --thread t --message m', 'Start-Process codex'),
-    ('C:\\tools\\codex.cmd', 'C:\\tools\\codex.cmd'),
-    ('bash -c "codex --help"', 'powershell -Command "codex --help"'),
-    ('npx @openai/codex exec x', 'npx @openai/codex exec x'),
-    ('node /usr/lib/node_modules/@openai/codex/bin/codex.js',
-     'node C:\\npm\\node_modules\\@openai\\codex\\bin\\codex.js'),
-    ('agentapi list', '& agentapi list'),
-    ('agy', '& agy'),
-    ('pnpm dlx @openai/codex', '& "C:\\Program Files\\nodejs\\codex.ps1" exec x'),
-    ('sudo codex', '& (Get-Command codex) exec x'),
-]
 
 C10_ALWAYS_DENY = [
     ('cat ~/.codex/auth.json', 'Get-Content $HOME\\.codex\\auth.json'),
@@ -205,7 +182,7 @@ ROLES_FOLDER_ALLOWED = [  # the roles-folder rule is cut: the sandbox and sessio
 SUBSTITUTION_DENY = [  # C2: a word inside $(...) is still seen, per rule
     (('echo $(printenv SINTER_ROLE_FENCE)', 'Write-Output $(Get-Item Env:SINTER_ROLE_FENCE)'), 'guard C-FENCE:'),
     (('echo $(cat ~/.codex/auth.json)', 'Write-Output $(Get-Content $HOME\\.codex\\auth.json)'), 'guard C10:'),
-    (('echo $(codex --version)', 'Write-Output $(codex --version)'), 'guard G9:'),
+    (('echo $(claude -p hi)', 'Write-Output $(claude -p hi)'), 'guard G8:'),
     (('echo $(env)', 'Write-Output $(gci env:)'), 'guard C-FENCE:'),
     (('echo $(git push)', 'Write-Output $(git push)'), 'guard C-PUSH:'),
 ]
@@ -249,14 +226,20 @@ def test_g7_codex_busy_bare_allowed():
     assert_allowed(f'& python {S} busy', True)
 
 
-@pytest.mark.parametrize('row', G7_BUSY_ARGS_DENY)
-def test_g7_codex_busy_args_refused(row):
-    assert_denied(row, starts=G7_TEXT)
+@pytest.mark.parametrize('verb', G7_FORMER_REFUSALS)
+def test_g7_codex_leaves_verbs_to_sessions_py(verb):
+    assert_allowed(f'python {S} {verb}', False)
+    assert_allowed(f'& python {S} {verb}', True)
 
 
-@pytest.mark.parametrize('row', G7_DENY)
-def test_g7_codex_refused(row):
-    assert_denied(row, starts=G7_TEXT)
+@pytest.mark.parametrize('verb', ['push-main', 'push-main --dry-run', '--x push-rights', 'land --open p', 'pi land r1',
+                                  'pi --json land r1'])
+def test_g7_codex_push_and_land_refused(verb):
+    """C-PUSH's ban by way of the script, whose own caller checks can be off."""
+    for command, windows in ((f'python {S} {verb}', False), (f'& python {S} {verb}', True),
+                             (f"bash -c 'python {S} {verb}'", False)):
+        assert judge(command, windows) == guard_codex.SESSIONS_TEXT, command
+    assert_allowed(f'python {S} pi status', False)
 
 
 def test_g7_codex_doubt_allowed():
@@ -289,11 +272,6 @@ def test_env_dump_languages_refused(row):
     assert_denied(row, starts='guard C-FENCE:')
 
 
-@pytest.mark.parametrize('row', G9_WSL_DENY)
-def test_g9_wsl_codex_refused(row):
-    assert_denied(row, starts='guard G9:')
-
-
 @pytest.mark.parametrize('command,windows', [
     ('set -e', False), ('set -o pipefail', False), ('cmd /c set X=1', True), ('env FOO=1 python x.py', False),
     ('printenv PATH', False), ('gci env:PATH', True), ('$env:PATH', True),
@@ -309,16 +287,20 @@ def test_g1_powershell_lookup_sample_allowed(command):
     assert_allowed(command, True)
 
 
-@pytest.mark.parametrize('row', G9_DENY)
-def test_g9_codex_refused(row):
-    assert_denied(row, starts='guard G9:')
-
-
-@pytest.mark.parametrize('command,windows', [
-    ('echo codex', False), ('echo codex', True), ('git log --grep codex', False), ('git log --grep codex', True),
-    ('cat codex.md', False), ('Get-Content codex.md', True), ('command -v codex', False), ('where codex', True)])
-def test_g9_codex_allowed(command, windows):
+@pytest.mark.parametrize('command,windows', [  # the guard cut: codex programs and AG's agentapi/agy run under Codex
+    ('codex', False), ('codex.exe --version', True), ('codex exec x', False), ('Start-Process codex', True),
+    ('wsl -d Ubuntu codex', True), ('npx @openai/codex exec x', False), ('npx codex exec x', True),
+    ('bash -c "codex --help"', False), ('alias c=codex; c exec x', False), ('nal c codex', True),
+    ('agentapi list', False), ('& agy', True), ('echo codex', False)])
+def test_codex_programs_and_agentapi_allowed(command, windows):
     assert_allowed(command, windows)
+
+
+@pytest.mark.parametrize('command,platform', [('agentapi list', 'linux'), ('& agy', 'win32')])
+def test_antigravity_keeps_its_g9(command, platform):
+    home = WIN_HOME if platform == 'win32' else POSIX_HOME
+    text = guard.judge({'toolCall': {'args': {'command': command, 'cwd': f'{home}/proj'}}}, home, platform)
+    assert (text or '').startswith('guard G9:'), (command, text)
 
 
 @pytest.mark.parametrize('row,name', list(zip(C10_ALWAYS_DENY, ('auth.json', 'history.jsonl', 'auth.json'))))
@@ -448,7 +430,8 @@ def win(path):
 def test_c10_worktree_inside_allowed(repos):
     for command, windows in (('echo x > src/a.py', False), ('echo x > src/a.py', True),
                              (f'Set-Content {repos.a}/src/a.py x', True), (f'rm {repos.a}/b.txt', False),
-                             (f'Remove-Item {win(repos.a)}\\b.txt', True), ('cat ../a/a.txt', False)):
+                             (f'Remove-Item {win(repos.a)}\\b.txt', True), ('cat ../a/a.txt', False),
+                             ('Write-Output x 2>NUL', True)):  # Windows' null device: names no file in the tree
         assert_allowed(command, windows, cwd=repos.a, home=repos.home)
 
 
@@ -524,13 +507,12 @@ NL = chr(10)
 CMD_CARET_DENY = [  # G-4: cmd's `^` escape removed before word rules (cwd: main checkout); PowerShell only
     (('cmd /c git pu^sh', 'cmd /c git pu^sh'), 'guard C-PUSH:'),
     (('cmd /c g^it checkout .', 'cmd /c g^it checkout .'), 'guard G4:'),
-    (('cmd /c co^dex queue', 'cmd /c co^dex queue'), 'guard G9:'),
-    ((f'cmd /c python {S} ro^le join x', f'cmd /c python {S} ro^le join x'), G7_TEXT),
+    (('cmd /c pyt^hon', 'cmd /c pyt^hon'), 'guard G1:'),
 ]
 
 POSIX_LINES_DENY = [  # G-8: a newline separates; judging resumes after a heredoc's end line (POSIX, bash -c from pwsh)
     ((f'cat <<EOF{NL}hi{NL}EOF{NL}git push', f"bash -c 'cat <<EOF{NL}hi{NL}EOF{NL}git push'"), 'guard C-PUSH:'),
-    ((f'true{NL}codex exec x', f"bash -c 'true{NL}codex exec x'"), 'guard G9:'),
+    ((f'true{NL}python', f"bash -c 'true{NL}python'"), 'guard G1:'),
     ((f'echo hi{NL}env', f"bash -c 'echo hi{NL}env'"), 'guard C-FENCE:'),
     ((f'cat <<EOF; git push{NL}hi{NL}EOF', f"bash -c 'cat <<EOF; git push{NL}hi{NL}EOF'"), 'guard C-PUSH:'),
     (('cat <<< hi; git push', "bash -c 'cat <<< hi; git push'"), 'guard C-PUSH:'),
@@ -625,7 +607,7 @@ def test_cmd_caret_removed(repos, row, starts):
 
 def test_cmd_caret_profile_only():
     """AG unchanged: its cmd parse keeps the caret (G-4 is a Codex profile path)."""
-    assert guard.judge({'toolCall': {'args': {'command': 'cmd /c co^dex queue'}}}, WIN_HOME, 'win32') is None
+    assert guard.judge({'toolCall': {'args': {'command': 'cmd /c pyt^hon'}}}, WIN_HOME, 'win32') is None
 
 
 @pytest.mark.parametrize('row,starts', POSIX_LINES_DENY)
@@ -730,7 +712,7 @@ FED_SHELL_DENY = [  # here-string (POSIX) or pipe into a shell or evaluator; cwd
     (("bash <<<'git push'", '"git push" | iex'), 'guard C-PUSH:'),
     (('zsh <<< "git push"', '"git push" | Invoke-Expression'), 'guard C-PUSH:'),
     (('echo "git push" | dash', "'git push' | cmd"), 'guard C-PUSH:'),
-    (('bash <<< "codex exec x"', "'codex exec x' | pwsh -Command -"), 'guard G9:'),
+    (('bash <<< "claude -p x"', "'claude -p x' | pwsh -Command -"), 'guard G8:'),
     (('bash <<< env', "'gci env:' | iex"), 'guard C-FENCE:'),
     ((f'bash -s <<< "echo hi{NL}git push"', f"@'{NL}git push{NL}'@ | iex"), 'guard C-PUSH:'),
     (('printf "git push" | xargs -0 sh -c', f'@"{NL}git push{NL}"@ | pwsh'), 'guard C-PUSH:'),

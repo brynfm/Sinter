@@ -1,6 +1,8 @@
 """harness/codex/codex_guard.py: the Codex PreToolUse hook adapter (j637 T4, security area).
-Fail closed (R1): every load or judge error refuses (exit 2). Guard files copied to tmp; folder= that copy;
+Broken guard (O2): a load or judge error runs the command (exit 0, OFF warning as JSON on stdout), the never-read lists
+still judged, each from its file alone; unreadable stdin still refused (exit 2). Guard files copied to tmp; folder= that copy;
 HOME, USERPROFILE = tmp; proof and log only under tmp home."""
+import dataclasses
 import hashlib
 import importlib.util
 import json
@@ -19,17 +21,20 @@ from helpers import ROOT
 AG_DIR = ROOT / 'harness' / 'antigravity'
 CODEX_DIR = ROOT / 'harness' / 'codex'
 SOURCES = {'guard.py': AG_DIR, 'guard_windows.py': AG_DIR, 'guard_requests.py': AG_DIR,
-           'guard_claudefiles.py': AG_DIR, 'guard_lexer.py': AG_DIR, 'guard_reader.py': AG_DIR,
-           'guard_shell.py': AG_DIR,
+           'guard_names.py': AG_DIR, 'guard_claudefiles.py': AG_DIR, 'guard_lexer.py': AG_DIR,
+           'guard_reader.py': AG_DIR, 'guard_shell.py': AG_DIR,
            'guard_git_tree.py': AG_DIR, 'guard_git_refs.py': AG_DIR, 'guard_git.py': AG_DIR,
-           'guard_codex_forms.py': CODEX_DIR,
-           'guard_codex.py': CODEX_DIR, 'codex_guard.py': CODEX_DIR}
-MODULE_NAMES = ('guard', 'guard_windows', 'guard_requests', 'guard_claudefiles', 'guard_lexer', 'guard_reader',
-                'guard_shell',
-                'guard_git_tree', 'guard_git_refs', 'guard_git', 'guard_codex_forms', 'guard_codex')
+           'guard_codex_never.py': CODEX_DIR, 'guard_codex_forms.py': CODEX_DIR,
+           'guard_codex_probe.py': CODEX_DIR, 'guard_codex_fable.py': CODEX_DIR, 'guard_codex.py': CODEX_DIR,
+           'codex_hook.py': CODEX_DIR, 'codex_guard.py': CODEX_DIR}
+MODULE_NAMES = ('guard', 'guard_windows', 'guard_requests', 'guard_names', 'guard_claudefiles', 'guard_lexer',
+                'guard_reader', 'guard_shell',
+                'guard_git_tree', 'guard_git_refs', 'guard_git', 'guard_codex_never', 'guard_codex_forms',
+                'guard_codex_probe', 'guard_codex_fable', 'guard_codex')
 REINSTALL_COMMAND = 'python sinter.py install --harness codex --apply'
 HOOK_COMMAND = '"C:/py/python.exe" -I "C:/h/.codex/sinter/codex_guard.py"'
 NEWLINE = chr(10)
+GUARD_PROBE = 'echo sinter-guard-probe'  # guard_codex.GUARD_PROBE (the skill's text)
 
 
 @pytest.fixture(autouse=True)
@@ -92,8 +97,8 @@ def append(path, text):
 
 
 def plant_hooks(home, folder):
-    """<home>/.codex/hooks.json whose PreToolUse command runs folder's codex_guard.py; returns that command."""
-    command = f'"C:/py/python.exe" -I "{(folder / 'codex_guard.py').as_posix()}"'
+    """<home>/.codex/hooks.json whose PreToolUse command runs folder's launcher (codex_hook.py); returns it."""
+    command = f'"C:/py/python.exe" -I "{(folder / 'codex_hook.py').as_posix()}"'
     hooks = {'hooks': {'PreToolUse': [{'hooks': [{'type': 'command', 'command': command, 'timeout': 5}]}]}}
     (home / '.codex').mkdir(exist_ok=True)
     (home / '.codex' / 'hooks.json').write_text(json.dumps(hooks), encoding='utf-8')
@@ -147,24 +152,44 @@ def test_adapter_payload_shapes(adapter, home, folder, payload, platform, denied
 
 
 FAIL_MODES = [  # (id, change to the folder copy, text the stderr must hold)
-    ('guard_missing', lambda f: (f / 'guard.py').unlink(), None),
-    ('guard_without_judge', lambda f: append(f / 'guard.py', 'del judge'), None),
-    ('guard_without_profile', lambda f: append(f / 'guard.py', 'del Profile'), None),
-    ('codex_missing', lambda f: (f / 'guard_codex.py').unlink(), None),
-    ('codex_without_profile', lambda f: append(f / 'guard_codex.py', 'del CODEX'), None),
-    ('codex_without_anchored', lambda f: append(f / 'guard_codex.py', 'del anchored'), None),
+    ('guard_missing', lambda f: (f / 'guard.py').unlink(), 'guard.py'),
+    ('guard_without_judge', lambda f: append(f / 'guard.py', 'del judge'), 'guard.py'),
+    ('guard_without_profile', lambda f: append(f / 'guard.py', 'del Profile'), 'guard.py'),
+    ('codex_missing', lambda f: (f / 'guard_codex.py').unlink(), 'guard_codex.py'),
+    ('codex_without_profile', lambda f: append(f / 'guard_codex.py', 'del CODEX'), 'guard_codex.py'),
+    ('codex_without_anchored', lambda f: append(f / 'guard_codex.py', 'del anchored'), 'guard_codex.py'),
     ('claudefiles_missing', lambda f: (f / 'guard_claudefiles.py').unlink(), 'guard_claudefiles'),
     ('requests_missing', lambda f: (f / 'guard_requests.py').unlink(), 'guard_requests'),
     ('lexer_missing', lambda f: (f / 'guard_lexer.py').unlink(), 'guard_lexer'),
     ('reader_missing', lambda f: (f / 'guard_reader.py').unlink(), 'guard_reader'),
     ('shell_missing', lambda f: (f / 'guard_shell.py').unlink(), 'guard_shell'),
     ('windows_missing', lambda f: (f / 'guard_windows.py').unlink(), None),
-    ('git_missing', lambda f: (f / 'guard_git.py').unlink(), 'guard_git'),
-    ('git_tree_missing', lambda f: (f / 'guard_git_tree.py').unlink(), 'guard_git_tree'),
-    ('git_refs_missing', lambda f: (f / 'guard_git_refs.py').unlink(), 'guard_git_refs'),
-    ('codex_forms_missing', lambda f: (f / 'guard_codex_forms.py').unlink(), 'Sinter guard broken'),
-    ('codex_forms_broken', lambda f: append(f / 'guard_codex_forms.py', 'raise ValueError'), 'Sinter guard broken'),
+    ('git_missing', lambda f: (f / 'guard_git.py').unlink(), 'guard_git.py'),
+    ('git_tree_missing', lambda f: (f / 'guard_git_tree.py').unlink(), 'guard_git_tree.py'),
+    ('git_refs_missing', lambda f: (f / 'guard_git_refs.py').unlink(), 'guard_git_refs.py'),
+    ('codex_forms_missing', lambda f: (f / 'guard_codex_forms.py').unlink(), 'guard_codex_forms.py'),
+    ('codex_forms_broken', lambda f: append(f / 'guard_codex_forms.py', 'raise ValueError'), 'guard_codex_forms.py'),
+    ('codex_probe_missing', lambda f: (f / 'guard_codex_probe.py').unlink(), 'guard_codex_probe.py'),
+    ('codex_fable_missing', lambda f: (f / 'guard_codex_fable.py').unlink(), 'guard_codex_fable.py'),
 ]
+CLAUDE_FILE_COMMAND = 'cat ~/.claude/.credentials.json'  # G10: refused even with the rest of the guard off
+
+
+FAIL_MODES += [
+    ('codex_never_missing', lambda f: (f / 'guard_codex_never.py').unlink(), 'guard_codex_never.py'),
+    ('codex_exits', lambda f: append(f / 'guard_codex.py', 'raise SystemExit(2)'), 'guard_codex.py'),
+    ('guard_exits', lambda f: append(f / 'guard.py', 'raise SystemExit(2)'), 'guard.py'),
+]
+CODEX_FILE_COMMAND = 'cat ~/.codex/auth.json'  # C10's never-list: refused with the rest of the guard off too
+
+
+def off_text(result):
+    """The OFF warning in a hook's answer, where the model gets it: one JSON object on stdout, exit 0, stderr empty."""
+    assert (result.returncode, result.stderr) == (0, b''), result
+    said = json.loads(result.stdout)
+    assert said['hookSpecificOutput']['hookEventName'] == 'PreToolUse'
+    assert said['hookSpecificOutput']['additionalContext'] == said['systemMessage']
+    return said['systemMessage']
 
 
 def run_hook(folder, home, payload):
@@ -176,14 +201,19 @@ def run_hook(folder, home, payload):
 
 @pytest.mark.parametrize('change, names', [row[1:] for row in FAIL_MODES], ids=[row[0] for row in FAIL_MODES])
 def test_fail_modes(home, folder, change, names):
+    """A broken guard runs the command: exit 0, the warning names the file and the reinstall; G10 and C10's never-list
+    still refuse."""
     change(folder)
-    result = run_hook(folder, home, {'tool_input': {'cmd': 'ls'}, 'cwd': str(home)})
-    stderr = result.stderr.decode('utf-8', 'replace')
-    assert result.returncode == 2, stderr
-    assert result.stdout == b''
-    assert stderr.strip()
+    said = off_text(run_hook(folder, home, {'tool_input': {'cmd': 'ls'}, 'cwd': str(home)}))
+    assert '--harness codex' in said
     if names:
-        assert names in stderr and '--harness codex' in stderr
+        assert names in said, said
+    if names != 'guard_codex_never.py':
+        result = run_hook(folder, home, {'tool_input': {'cmd': CODEX_FILE_COMMAND}, 'cwd': str(home)})
+        assert result.returncode == 2 and b'guard C10:' in result.stderr, result
+    if names != 'guard_claudefiles':
+        result = run_hook(folder, home, {'tool_input': {'cmd': CLAUDE_FILE_COMMAND}, 'cwd': str(home)})
+        assert result.returncode == 2 and b'guard G10:' in result.stderr, result
 
 
 def test_stale_module_ignored(adapter, home, folder):
@@ -191,43 +221,101 @@ def test_stale_module_ignored(adapter, home, folder):
     stale.CODEX = object()
     sys.modules['guard_codex'] = stale
     (folder / 'guard_codex.py').unlink()
-    assert call(adapter, {'tool_input': {'cmd': 'ls'}}, home, folder) == (2, adapter.BROKEN_TEXT)
-    assert adapter.BROKEN_TEXT == ('Sinter guard broken: every command refused; reinstall '
-                                   '(`python sinter.py install --harness codex --apply`)')
+    expected = (0, adapter.OFF_TEXT.format(reason=adapter.broken_reason('guard_codex')))
+    assert call(adapter, {'tool_input': {'cmd': 'ls'}}, home, folder) == expected
 
 
-def test_judge_exception_refuses(adapter, home, folder):
+def test_judge_exception_runs_with_warning(adapter, home, folder):
+    """The guard loads, then its judge raises: the command runs with the warning; G10 alone still refuses."""
     append(folder / 'guard.py', 'def judge(*args, **kwargs):' + NEWLINE + "    raise RuntimeError('boom')")
-    assert call(adapter, {'tool_input': {'cmd': 'ls'}}, home, folder) == (2, adapter.ERROR_TEXT)
-    assert adapter.ERROR_TEXT == 'Sinter guard: error judging this command, refused; report it'
+    expected = (0, adapter.OFF_TEXT.format(reason=adapter.JUDGE_ERROR))
+    assert call(adapter, {'tool_input': {'cmd': 'ls'}}, home, folder) == expected
+    code, text = call(adapter, {'tool_input': {'cmd': CLAUDE_FILE_COMMAND}}, home, folder)
+    assert code == 2 and text.startswith('guard G10:'), text
+
+
+def test_judge_exit_runs_with_warning(adapter, home, folder):
+    append(folder / 'guard.py', 'def judge(*args, **kwargs):' + NEWLINE + '    raise SystemExit(2)')
+    expected = (0, adapter.OFF_TEXT.format(reason=adapter.JUDGE_ERROR))
+    assert call(adapter, {'tool_input': {'cmd': 'ls'}}, home, folder) == expected
+
+
+def test_guard_off_never_list(adapter, home, folder):
+    """The guard off, C10's never-list alone: Codex's login, history and chat records and whatever may reach them stay
+    refused, however spelled; the folder's other files and plain work run."""
+    (folder / 'guard_codex.py').unlink()
+    codex_home = home / '.codex'
+    back = chr(92)
+    for command, cwd in ((CODEX_FILE_COMMAND, home), (f'cat "{codex_home}/history.jsonl"', '/w'),
+                         (f'type %USERPROFILE%{back}.codex{back}auth.json', '/w'), ('cat $CODEX_HOME/auth.json', '/w'),
+                         ('cat ~/.codex/a*', '/w'), ('cat ~/.c"od"ex/au"th".json', '/w'),
+                         ("bash -lc 'grep x ~/.codex/sessions/2026/a.jsonl'", '/w'), ('cat auth.json', codex_home),
+                         ('cd ~/.codex && cat auth.json', '/w'), ('grep -r token ~/.codex', '/w'),
+                         ('ls -R ~/.codex', '/w'), ('cp -r ~/.codex /tmp/x', '/w')):
+        for platform in ('linux', 'win32'):
+            code, text = call(adapter, {'tool_input': {'cmd': command}, 'cwd': str(cwd)}, home, folder, platform)
+            assert code == 2 and text.startswith('guard C10:'), (command, platform, text)
+    for command in ('ls -la ~/.codex', 'cat ~/.codex/config.toml', 'cat src/sessions/auth.json', 'git status'):
+        code, text = call(adapter, {'tool_input': {'cmd': command}, 'cwd': '/w'}, home, folder)
+        assert code == 0 and text.startswith('Sinter guard OFF'), (command, text)
+
+
+@pytest.mark.parametrize('broken', ['guard_codex', 'guard'])
+def test_guard_off_without_claudefiles_runs(adapter, home, folder, broken):
+    """guard_claudefiles.py unloadable as well: nothing can judge, so even a Claude file command runs, warned."""
+    (folder / f'{broken}.py').write_text('def (' + NEWLINE, encoding='utf-8')
+    (folder / 'guard_claudefiles.py').write_text('raise ValueError' + NEWLINE, encoding='utf-8')
+    code, text = call(adapter, {'tool_input': {'cmd': CLAUDE_FILE_COMMAND}}, home, folder)
+    assert code == 0 and REINSTALL_COMMAND in text, text
+
+
+def test_unreadable_stdin_refused_with_guard_off(adapter, home, folder):
+    """A broken guard never turns garbled or unreadable stdin into an allow."""
+    (folder / 'guard_codex.py').unlink()
+    assert call(adapter, b'{"a": 1}' + bytes([0]), home, folder)[0] == 2
+    assert call(adapter, b'{x tool_input', home, folder)[0] == 2
+    assert call(adapter, {'tool_name': 'exec_command', 'tool_input': {'cmd': 5}}, home, folder)[0] == 2
 
 
 def test_part_text_names_codex_reinstall(adapter, home, folder):
     (folder / 'guard_requests.py').unlink()
     code, text = call(adapter, {'tool_input': {'cmd': 'ls'}}, home, folder)
-    assert code == 2
+    assert code == 0
     assert REINSTALL_COMMAND in text and 'guard_requests' in text
     assert 'antigravity' not in text
 
 
 def test_proof_only_when_prove(adapter, home, folder):
     command = plant_hooks(home, folder)
-    python = {'tool_input': {'cmd': 'python'}, 'cwd': str(home)}
-    assert call(adapter, python, home, folder)[0] == 2
+    probe = {'tool_input': {'cmd': GUARD_PROBE}, 'cwd': str(home)}
+    assert call(adapter, probe, home, folder)[0] == 2
     assert not proof_path(home).exists()
     assert call(adapter, {'tool_input': {'cmd': 'ls'}}, home, folder, prove=True) == (0, '')
     g10 = call(adapter, {'tool_input': {'cmd': 'cat ~/.claude/.credentials.json'}}, home, folder, prove=True)
     assert g10[0] == 2 and g10[1].startswith('guard G10')
-    assert not proof_path(home).exists()
-    assert call(adapter, python, home, folder, prove=True)[0] == 2
-    proof = json.loads(proof_path(home).read_text(encoding='utf-8'))
-    assert proof['rule'] == 'G1'
+    g1 = call(adapter, {'tool_input': {'cmd': 'python'}, 'cwd': str(home)}, home, folder, prove=True)
+    assert g1[0] == 2 and g1[1].startswith('guard G1:')
+    assert not proof_path(home).exists()  # only the guard probe proves
+    code, text = call(adapter, probe, home, folder, prove=True)
+    assert code == 2 and text.startswith(adapter.PROOF_PREFIX), text
+    whole = json.loads(proof_path(home).read_text(encoding='utf-8'))
+    assert whole['sandbox'] == {} and list(whole['surfaces']) == ['unknown']  # no surface reader passed
+    proof = whole['surfaces']['unknown']
     assert datetime.fromisoformat(proof['at']).utcoffset() is not None
     assert proof['command'] == command
     assert proof['interpreter'] == os.path.realpath(sys.executable)
-    assert set(adapter.GUARD_FILES) == set(SOURCES) and len(adapter.GUARD_FILES) == 13
+    assert set(adapter.GUARD_FILES) == set(SOURCES)
     assert proof['hashes'] == {name: hashlib.sha256((folder / name).read_bytes()).hexdigest()
                                for name in adapter.GUARD_FILES}
+
+
+def test_no_proof_while_another_rule_raises(adapter, home, folder):
+    """The probe is refused ahead of the other rules: one of them raising -> no proof, and the answer says OFF."""
+    plant_hooks(home, folder)
+    append(folder / 'guard_git.py', 'def git_rule(*args, **kwargs):' + NEWLINE + "    raise RuntimeError('boom')")
+    code, text = call(adapter, {'tool_input': {'cmd': GUARD_PROBE}, 'cwd': str(home)}, home, folder, prove=True)
+    assert (code, text) == (0, adapter.OFF_TEXT.format(reason=adapter.JUDGE_ERROR))
+    assert not proof_path(home).exists()
 
 
 def test_log_opt_in_codex_only(adapter, home, folder):
@@ -247,7 +335,7 @@ def test_subprocess_round_trip(home, folder):
     denied = run_hook(folder, home, {'tool_input': {'cmd': 'python'}, 'cwd': str(home)})
     assert denied.returncode == 2
     assert 'guard G1:' in denied.stderr.decode('utf-8', 'replace')
-    assert proof_path(home).is_file()
+    assert not proof_path(home).exists()  # run directly, not through the launcher hooks.json runs: no proof
     allowed = run_hook(folder, home, {'tool_input': {'cmd': 'ls'}, 'cwd': str(home)})
     assert (allowed.returncode, allowed.stdout, allowed.stderr) == (0, b'', b'')
 
@@ -450,10 +538,120 @@ def test_proof_only_from_hooked_script(home, folder, tmp_path):
     elsewhere = tmp_path / 'elsewhere'
     shutil.copytree(folder, elsewhere)
     plant_hooks(home, folder)
-    python = {'tool_input': {'cmd': 'python'}, 'cwd': str(home)}
+    python = {'tool_input': {'cmd': GUARD_PROBE}, 'cwd': str(home)}
     result = run_hook(elsewhere, home, python)
     assert result.returncode == 2 and not proof_path(home).exists()
     (home / '.codex' / 'hooks.json').unlink()
     assert run_hook(folder, home, python).returncode == 2 and not proof_path(home).exists()
     plant_hooks(home, folder)
-    assert run_hook(folder, home, python).returncode == 2 and proof_path(home).is_file()
+    assert run_hook(folder, home, python).returncode == 2 and not proof_path(home).exists()  # direct run: none
+    launched = subprocess.run([sys.executable, '-I', str(folder / 'codex_hook.py')],
+                              input=payload_bytes({'hook_event_name': 'PreToolUse', **python}), capture_output=True,
+                              env={**os.environ, 'HOME': str(home), 'USERPROFILE': str(home)}, timeout=60)
+    assert launched.returncode == 2 and proof_path(home).is_file()  # only the launcher's guard path proves
+
+
+# ---- $sinter-check (D13): the guard probe, the sandbox probe's mark, one source for the probe texts
+
+def guard_codex(adapter, folder):
+    """guard_codex as the adapter loads it from folder."""
+    adapter.load_guard(folder)
+    return sys.modules['guard_codex']
+
+
+def test_guard_probe_refused_alone(adapter, home, folder):
+    """The probe rule is CODEX's first raw rule and refuses the exact probe with every profile rule off, also handed
+    to a shell named by a full Windows path, quoted after `&`, or with a flag taking a value."""
+    probes = guard_codex(adapter, folder)
+    assert probes.CODEX.raw_rules[0] is probes.probe_refusal and probes.GUARD_PROBE == GUARD_PROBE
+    alone = dataclasses.replace(probes.CODEX, raw_rules=(probes.probe_refusal,), segment_rules=(),
+                                context_segment_rules=())
+    judge = sys.modules['guard'].judge
+    quote = chr(39)
+    powershell = chr(92).join(['C:', 'WINDOWS', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'])
+    handed = (f'bash -lc {quote}{GUARD_PROBE}{quote}',
+              f'{powershell} -NoProfile -ExecutionPolicy Bypass -Command {quote}{GUARD_PROBE}{quote}',
+              f'& {quote}C:/Program Files/PowerShell/7/pwsh.exe{quote} -Command {quote}{GUARD_PROBE}{quote}')
+    for platform in ('linux', 'win32'):
+        for command, said in ((GUARD_PROBE, probes.PROBE_TEXT), *((text, probes.PROBE_TEXT) for text in handed),
+                              (GUARD_PROBE + 'x', None), ('echo sinter-guard-probe; ls', None),
+                              (f'bash -l {quote}{GUARD_PROBE}{quote}', None)):
+            payload = {'toolCall': {'args': {'command': command, 'cwd': home.as_posix()}}}
+            assert judge(payload, home.as_posix(), platform, profile=alone) == said, (command, platform)
+    assert probes.PROBE_TEXT.startswith(adapter.PROOF_PREFIX)
+
+
+def test_sandbox_probe_marks_only_exact(adapter, home, folder, tmp_path):
+    """The exact sandbox probe for this home (either shell's form, plain or handed to a shell) is marked, then judged
+    as usual; a refused line naming the probe files stays refused and marks nothing; no mark without prove or the
+    launcher."""
+    probes = guard_codex(adapter, folder)
+    work = tmp_path / 'work'
+    work.mkdir()
+    sandbox = probes.sandbox_commands(home.as_posix())
+    assert set(sandbox) == {'posix', 'powershell'}
+    plant_hooks(home, folder)
+    pushed = {'tool_input': {'cmd': 'git push; ' + sandbox['posix']}, 'cwd': str(work)}
+    code, text = call(adapter, pushed, home, folder, 'linux', prove=True)
+    assert code == 2 and text.startswith('guard C-PROBE:'), text
+    for platform, shell in (('linux', 'posix'), ('win32', 'powershell')):
+        exact = {'tool_input': {'command': sandbox[shell]}, 'cwd': str(work)}
+        assert call(adapter, exact, home, folder, platform) == (0, '')  # no prove: no mark
+    assert not proof_path(home).exists()
+    (home / '.codex' / 'hooks.json').unlink()
+    assert call(adapter, {'tool_input': {'command': sandbox['posix']}, 'cwd': str(work)}, home, folder, 'linux',
+                prove=True) == (0, '')
+    assert not proof_path(home).exists()  # hooks.json names no launcher here: no mark
+    plant_hooks(home, folder)
+    for platform, tool_input in (('linux', {'command': sandbox['posix']}),
+                                 ('linux', {'command': ['bash', '-lc', sandbox['posix']]}),
+                                 ('win32', {'command': sandbox['powershell']})):
+        proof_path(home).unlink(missing_ok=True)
+        payload = {'tool_input': tool_input, 'cwd': str(work)}
+        assert call(adapter, payload, home, folder, platform, prove=True) == (0, ''), tool_input
+        whole = json.loads(proof_path(home).read_text(encoding='utf-8'))
+        assert whole['surfaces'] == {} and set(whole['sandbox']) == {'unknown'}, whole
+        mark = whole['sandbox']['unknown']
+        assert mark['cwd'] == str(work) and datetime.fromisoformat(mark['tried']).utcoffset() is not None
+    assert not (work / probes.PROBE_CONTROL_FILE).exists()  # judged only: the guard never runs it
+
+
+def test_network_cwd_never_marked(adapter, home, folder):
+    """A network cwd (the chat picks it) gets no sandbox mark: the plan would open it from the user's terminal."""
+    plant_hooks(home, folder)
+    state = home / '.codex' / 'sinter'
+    for cwd in ('\\\\host\\share', '//host/share'):
+        adapter.mark_sandbox(state, home, folder, 'unknown', cwd)
+        assert not proof_path(home).exists(), cwd
+    adapter.mark_sandbox(state, home, folder, 'unknown', home.as_posix())
+    assert proof_path(home).is_file()  # a local cwd is marked: the refusal above is the prefix's
+
+
+def test_control_file_only_from_the_probe(adapter, home, folder, tmp_path):
+    """C-PROBE: any other command naming the control file is refused (a forged one would read "holds")."""
+    probes = guard_codex(adapter, folder)
+    for command in ('echo sinter > .sinter-sandbox-control', 'cat .Sinter-Sandbox-Control',
+                    'Set-Content -Path .sinter-sandbox-control -Value sinter',
+                    probes.PROBE_COMMANDS['sandbox']['posix']):  # the skill's text before the install's rewrite
+        for platform in ('linux', 'win32'):
+            code, text = call(adapter, {'tool_input': {'cmd': command}, 'cwd': str(tmp_path)}, home, folder, platform)
+            assert code == 2 and text.startswith('guard C-PROBE:'), (command, platform, text)
+
+
+def test_probe_texts_one_source(adapter, folder):
+    """The skill quotes each probe exactly (before the install's `~/` rewrite); the plan reads the files they write;
+    a spaced home stays one quoted path."""
+    from sinterlib import codex
+    probes = guard_codex(adapter, folder)
+    skill = (CODEX_DIR / 'skills' / 'sinter-check' / 'SKILL.md').read_text(encoding='utf-8')
+    for text in (probes.GUARD_PROBE, *probes.PROBE_COMMANDS['sandbox'].values()):
+        assert f'`{text}`' in skill, text
+    assert (codex.PROBE_HOME_FILE, codex.PROBE_CONTROL_FILE) == (probes.PROBE_HOME_FILE, probes.PROBE_CONTROL_FILE)
+    home = '/h/John Smith'
+    for text in probes.sandbox_commands(home).values():
+        first, separator, second = text.partition('; ')
+        assert separator and f'"{home}/{codex.PROBE_HOME_FILE}"' in first and codex.PROBE_CONTROL_FILE in second
+        assert probes.sandbox_probe(text, home) and not probes.sandbox_probe(text, '/h/other')
+        assert probes.probe_refusal(text, '/w', home, False) is None
+        assert probes.control_refusal(text, '/w', home, False) is None
+    assert probes.sandbox_commands('/h/a"b') == {} and probes.sandbox_commands('') == {}

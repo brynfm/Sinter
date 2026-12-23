@@ -76,8 +76,8 @@ If Node is missing, give the user the Node install for their own terminal.
 
 ## Update
 
-Check `.claude/skills/archify/skill-release.json`. Use a newer version only after Sinter reviews its release notes
-and updates the tag and SHA-256 together. On the user's yes, follow Setup through verification and unpacking.
+Only Sinter moves the tag and SHA-256 together, after its safety read; no newer version before that. Installed
+version: `.claude/skills/archify/skill-release.json`. On the user's yes, follow Setup through verification and unpacking.
 Check the staged files, then replace the old skill folder, restart the session and run Check.
 
 ## Remove

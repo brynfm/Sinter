@@ -1,5 +1,5 @@
-"""The owner's recorded decisions that match a piece of work (j194 D4): go, grant, plan add and queue print them
-under one header once the command is saved (sessions_files.once_saved). The lookup is the knowledge skill's
+"""The owner's recorded decisions that match a piece of work: go prints them under one header once the
+command is saved (sessions_files.once_saved); grant, plan add and queue only how many. The lookup is the knowledge skill's
 (knowledge_search.find_decisions), loaded from knowledge.py's folder; no copy of its rules here. A knowledge error
 never changes the calling command's result: no lines, nothing printed."""
 from __future__ import annotations
@@ -11,6 +11,8 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import ModuleType
 
+from sessions_base import config_root
+
 DECISIONS_HEADER = ('Decisions on this (work that redoes or contradicts one -> ask the user first; '
                     'knowledge.py show <path>):')
 _SKILL_FOLDER = Path(os.path.abspath(__file__)).parent  # `..` folded lexically, never resolved (linked skills)
@@ -18,15 +20,11 @@ SEARCH_MODULE = 'sinter_knowledge_search_for_sessions'
 SIBLING = 'knowledge_notes'  # knowledge_search's own import: found in sys.modules while it loads
 
 
-def _config_folder(env: Mapping[str, str]) -> Path:
-    return Path(env.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude')
-
-
 # Where knowledge.py may be, first found wins: installed beside this skill, the Sinter repo's layout, the config folder's.
 KNOWLEDGE_CANDIDATES: list[Callable[[Mapping[str, str]], Path]] = [
     lambda env: _SKILL_FOLDER.parent / 'knowledge' / 'knowledge.py',
     lambda env: _SKILL_FOLDER.parent.parent / 'knowledge' / 'skill' / 'knowledge.py',
-    lambda env: _config_folder(env) / 'skills' / 'knowledge' / 'knowledge.py',
+    lambda env: config_root(env) / 'skills' / 'knowledge' / 'knowledge.py',
 ]
 
 
@@ -70,6 +68,12 @@ def decision_lines(project: Path, env: Mapping[str, str], words: str) -> list[st
         raise
     except BaseException:  # noqa: BLE001 - go runs before every task: a broken lookup, SystemExit too, never stops one
         return []
+
+
+def print_decision_count(project: Path, env: Mapping[str, str], words: str) -> None:
+    """How many there are, for the coordinator, who does not do the work; nothing when none."""
+    if lines := decision_lines(project, env, words):
+        print(f'Decisions on this: {len(lines)} (knowledge.py find --decisions shows them).')
 
 
 def print_decisions(project: Path, env: Mapping[str, str], words: str) -> None:

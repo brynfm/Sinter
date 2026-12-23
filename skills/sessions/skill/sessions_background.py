@@ -66,19 +66,20 @@ def hook_main(env: Mapping[str, str] | None = None, now: datetime | None = None)
 
 def claude_code_caller(env: Mapping[str, str]) -> bool:
     """j571 (j461 S-I1): the hook runs before the parser, so `_dispatch`'s gates never judged it. True only for a caller
-    they count as a Claude Code session: no Pi worker, no Pi context, no Antigravity caller; one ancestor walk (env keys
-    dropped: the process above still tells). Lazy imports: only a set-up project's Stop pays. Any error -> False."""
+    they count as a Claude Code session: no Pi worker, no Pi context, no Antigravity or Codex caller; one ancestor walk
+    (env keys dropped: the process above still tells). Lazy imports: only a set-up project's Stop pays. Any error -> False."""
     try:
         import functools
         import sessions_directory
         import sessions_pi_caller
         import sessions_pi_identity
+        from sessions_codex_gate import codex_caller
         if sessions_pi_identity.worker_refusal(env):
             return False
         markers = functools.cache(sessions_directory._markers_above)
         if sessions_pi_caller.pi_context(env, markers).kind != 'none':
             return False
-        return not sessions_directory.antigravity_caller(env, markers)
+        return not (sessions_directory.antigravity_caller(env, markers) or codex_caller(env, markers))
     except Exception:  # noqa: BLE001 - an unknown caller saves nothing
         return False
 

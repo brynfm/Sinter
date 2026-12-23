@@ -7,7 +7,7 @@ once for both key and HEAD (one cache operation, one `.git` state); `project_key
 Any read failing or text malformed -> None (no key, no HEAD: no cache entry matches). Part of knowledge.py.
 
 Copies (a script runs alone, without the testing skill or the hooks): testing's `record_key`, `state_dir` and its
-names, `antigravity_data_dir`, `config_root`, testing_argv's `_env_get`; sinter-notice's `markers()`, its marker names
+names, `antigravity_data_dir`; sinterlib/roots.py's block (`config_root`); sinter-notice's `markers()`, its marker names
 and WALK_LEVELS. tests/test_sinter_data_dir.py keeps every copy equal to its source.
 """
 
@@ -28,7 +28,6 @@ HEX_ID = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')  # sha-1 or sha-256 object id
 # characters (space, joiners, word joiner, invisible operators, BOM) and tag characters (hidden text).
 UNSAFE = re.compile(r'[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff'
                     r'\U000e0000-\U000e007f]')
-WINDOWS = os.name == 'nt'
 
 # --- copies of sinter-notice's (hooks/sinter-notice.py) ------------------------------------------------------------
 PROJECT_MARKER = '.sinter'  # a project folder this product set up (new-project skill)
@@ -42,7 +41,7 @@ def markers() -> tuple[str, ...]:
                                 OLD_PROJECT_MARKER)))
 
 
-# --- copies of testing's (skills/testing/skill/testing.py, testing_argv.py) ----------------------------------------
+# --- copies of testing's (skills/testing/skill/testing.py) and of sinterlib/roots.py's block ----------------------
 def record_key(main: Path) -> str:
     return re.sub(r'[^A-Za-z0-9]', '-', os.path.normcase(os.path.realpath(main)))
 
@@ -76,19 +75,53 @@ def antigravity_data_dir(here: Path | None = None) -> Path | None:
     return None
 
 
-def _env_get(env: Mapping[str, str], key: str) -> str | None:
-    if key in env:
-        return env[key]
-    if WINDOWS:  # Windows names are case-insensitive; a plain dict may hold `Path`
-        for name, value in env.items():
-            if name.upper() == key.upper():
-                return value
-    return None
+def has_record(folder: Path) -> bool:
+    """Whether config folder `folder` holds an install record: `sinter`'s, or an old install's in `cide` until the state
+    move marked it left. Unreadable, or a link whose target is away -> OSError: never read as "no record", which would
+    move the root."""
+    def there(*parts: str) -> bool:
+        try:
+            os.stat(folder.joinpath(*parts))
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        return True
+
+    if there('sinter', 'installed.json') or (there('cide', 'installed.json') and not there('sinter', '.migrated')):
+        return True
+    if os.path.lexists(folder) and not os.path.exists(folder):
+        raise OSError(f'{folder} is a link whose target cannot be reached')
+    return False
 
 
-def config_root(env: Mapping[str, str]) -> Path:
-    value = _env_get(env, 'CLAUDE_CONFIG_DIR')
-    return Path(value) if value else Path.home() / '.claude'
+def account_folders(home: Path) -> list[Path]:
+    """Each account's `.claude-<name>` in the home folder with a record, by name. Lists it; unreadable -> OSError."""
+    names = sorted(name for name in os.listdir(home) if os.path.normcase(name).startswith('.claude-'))
+    return [home / name for name in names if has_record(home / name)]
+
+
+def own_root(home: Path) -> Path | None:
+    """Home's `.sinter` when Sinter is recorded there and in no Claude folder, else None."""
+    own = home / '.sinter'
+    return own if config_root({}, home) == own else None
+
+
+def config_root(env: Mapping[str, str], home: Path | None = None) -> Path:
+    """The folder Sinter works from: CLAUDE_CONFIG_DIR; home's `.sinter` when only it has a record; else home's
+    `.claude`, also when an account's `.claude-<name>` has a record (it may be a hand copy: never picked here) or a
+    folder is unreadable. Copied into every script that runs alone (source: sinterlib/roots.py);
+    tests/test_sinter_data_dir.py keeps the copies equal."""
+    value = env.get('CLAUDE_CONFIG_DIR')
+    if value is None and os.name == 'nt' and env is not os.environ:  # a plain dict may hold the name in another case
+        value = next((found for name, found in env.items() if name.upper() == 'CLAUDE_CONFIG_DIR'), None)
+    if value:
+        return Path(value)
+    home = Path.home() if home is None else home
+    claude, own = home / '.claude', home / '.sinter'
+    try:  # the home folder is listed last: only a machine with an own record pays for it
+        alone = not has_record(claude) and has_record(own) and not account_folders(home)
+    except OSError:
+        return claude
+    return own if alone else claude
 
 
 # --- small reads -----------------------------------------------------------------------------------------------------

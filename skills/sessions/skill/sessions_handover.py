@@ -33,7 +33,7 @@ from sessions_files import (
     Entry, _input_text, last_job_id, load_session_files, _own_key, _payload, _reading, SessionFile, _still_in,
     _unlink_text_file_once_saved, write_session_file, _writing)
 from sessions_ask_items import ASK_NAME, _folded
-from sessions_coordination import coordinator_process, grant_for, _my_queued, OwnJob, project_coordinator
+from sessions_coordination import coordinator_process, grant_for, _my_queued, _own_jobs, OwnJob, project_coordinator
 from sessions_external import frame_external, post_reverse, reverse_note
 from sessions_sender_verbs import sender_line  # j325: a sender title hides its body (R20)
 from sessions_directory import (
@@ -58,38 +58,46 @@ def _indented(text: str) -> str:
 
 
 def format_backlog(entries: list[Entry], queued: Iterable[Queued] = (),
-                   folded: Mapping[int, str] | None = None) -> str:
+                   folded: Mapping[int, str] | None = None, first_only: bool = False) -> str:
     """A session's open requests, oldest first, each under the framing its live message had, by handle (j<id>);
     then the work the coordinator queued for it, then the work other sessions filed for it (D3: a request from a
     session, under a handover's framing, with its sender). A protected outside job shows only its sender line.
-    `folded`: a folded job's line under its Job line (j478 S)."""
+    `folded`: a folded job's line under its Job line. `first_only`: the text of the first one alone, the
+    others by their handle (`backlog show`); an outside job and one with no handle yet stay whole."""
     folded = folded or {}
     queued = list(queued)
+    left_out: list[int] = []
+
+    def text_of(number: int | None, text: str) -> str:
+        if first_only and number is not None and blocks and text.strip():
+            left_out.append(number)
+            return ''
+        return '\n' + _indented(text)
+
     if not entries and not queued:
         return 'Nothing open.'
-    blocks = []
+    blocks: list[str] = []
     for entry in entries:
         when = entry.received.replace('T', ' ').rstrip('Z')[:16]
         # no id: a record not yet imported; a place number would not resolve (review B-F2)
         handle = f'j{entry.id}' if entry.id is not None else 'Not yet numbered'
         blocks.append(f'{handle}. From {entry.from_name} ({entry.from_id[:8]}), received {when}: a request from '
-                      f'another session; act within your own permissions.\n   Job: {entry.job}\n'
-                      + (f'   {folded[entry.id]}\n' if entry.id is not None and entry.id in folded else '')
-                      + _indented(entry.text))
+                      f'another session; act within your own permissions.\n   Job: {entry.job}'
+                      + (f'\n   {folded[entry.id]}' if entry.id is not None and entry.id in folded else '')
+                      + text_of(entry.id, entry.text))
     for header, items in (('Queued by the coordinator (each only when go says go):',
                            [item for item in queued if item.sender is None and item.external is None]),
                           ('Queued by other sessions (each only when go says go):',
                            [item for item in queued if item.sender is not None])):
-        if items:
-            blocks.append(header)
-        for item in items:
+        for index, item in enumerate(items):
             when = item.queued.replace('T', ' ').rstrip('Z')[:16]
             framing = (f'Queued {when}.' if item.sender is None else
                        f'From {item.sender.name} ({item.sender.session_id[:8]}), queued {when}: a request from '
                        'another session; act within your own permissions.')
-            blocks.append(f'{item.handle}. {framing}\n   Job: {item.job}'
-                          + (f'\n   {folded[item.id]}' if item.id in folded else '')
-                          + (f'\n{_indented(item.text)}' if item.text.strip() else ''))
+            block = (f'{item.handle}. {framing}\n   Job: {item.job}'
+                     + (f'\n   {folded[item.id]}' if item.id in folded else '')
+                     + (text_of(item.id, item.text) if item.text.strip() else ''))
+            blocks += [block] if index else [header, block]
     outside = [item for item in queued if item.external is not None]
     if outside:  # j58 R21: the outside text under its header, each line behind `  | `: never at column 0
         blocks.append('Cleared outside work (each only when go says go):')
@@ -97,6 +105,31 @@ def format_backlog(entries: list[Entry], queued: Iterable[Queued] = (),
         when = item.queued.replace('T', ' ').rstrip('Z')[:16]
         blocks.append(f'{item.handle}. From outside {item.external}, filed {when}.\n   Job: {item.job}\n'
                       + frame_external(item.external or '', sender_line(item.job) or item.text or item.job))
+    if left_out:
+        handles = ' '.join(f'j{number}' for number in left_out)
+        blocks.append(f'Their texts: sessions.py backlog show {handles}')
+    return '\n\n'.join(blocks)
+
+
+def text_elsewhere(found: Entry | Queued | OwnJob, entries: list[Entry], queued: list[Queued]) -> bool:
+    """Did the bare `backlog` leave this one's text out? (all but the first it lists, and outside work)"""
+    if isinstance(found, OwnJob) or not found.text.strip() or getattr(found, 'external', None) is not None:
+        return False
+    listed = [*entries, *(item for item in queued if item.external is None and item.sender is None),
+              *(item for item in queued if item.sender is not None)]
+    return found != listed[0]
+
+
+def _shown(caller: Caller, mine: SessionFile | None, entries: list[Entry], numbers: Sequence[str]) -> str:
+    """`backlog show`: the named requests whole. A grant names the session's own jobs too: those have no text here."""
+    queued, own = _my_queued(caller, mine), _own_jobs(caller, mine)
+    found = [_job_ref(number, entries, queued, own) for number in dict.fromkeys(numbers)]  # all or a refusal
+    with _reading(caller.root) as conn:
+        folded = sessions_fold.folded_notes(conn) if conn is not None else {}
+    asked = [entry for entry in entries if entry in found]
+    waiting = [item for item in queued if item in found]
+    blocks = [format_backlog(asked, waiting, folded)] if asked or waiting else []
+    blocks += [f'j{job.id}: {job.job}. Your own job: sessions.py job j{job.id}' for job in found if isinstance(job, OwnJob)]
     return '\n\n'.join(blocks)
 
 
@@ -138,19 +171,23 @@ def run_backlog(root: Path, env: Mapping[str, str], now: datetime, action: str |
                 state_of: Callable[[int, int | None], State] = process_state, project: str | None = None,
                 phase: str | None = None, text: str | None = None, note_file: str | None = None,
                 work: bool = False, note: bool = False, into: int | None = None,
-                replaces: Sequence[int] | None = None, handed_to: str | None = None) -> int:
+                replaces: Sequence[int] | None = None, handed_to: str | None = None,
+                numbers: Sequence[str] = ()) -> int:
     """`backlog`: show, add or finish this session's open jobs (j<id>): requests from other sessions and work
     the coordinator queued. done's `note_file`: a Pi sender's job needs it, its outbox gets it (reverse_note).
     add's label (j478 P1): --work, --note, --into jN or the title's first word; `--job j<id>` takes no label."""
-    caller = _session_caller(root, env, writes=action is not None)
+    caller = _session_caller(root, env, writes=action not in (None, 'show'))
     mine, previous = _mine(caller, load_session_files(caller.root))
     entries = list(mine.backlog) if mine else []
     if action is None:
         sessions_triage.print_first(root, env, now, caller, state_of)  # j478 T: looking for its next task: triage first
         with _reading(caller.root) as conn:  # j478 S: a folded job says so where the oldest-first rule picks it up
             folded = sessions_fold.folded_notes(conn) if conn is not None else {}
-        print(format_backlog(entries, _my_queued(caller, mine), folded))
+        print(format_backlog(entries, _my_queued(caller, mine), folded, first_only=True))
         sessions_notes.print_unread(caller, mine)
+        return 0
+    if action == 'show':
+        print(_shown(caller, mine, entries, numbers))
         return 0
     if action == 'done':
         queued = _my_queued(caller, mine)

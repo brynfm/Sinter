@@ -1,8 +1,8 @@
 # Playwright CLI: a real browser the session drives from the shell
 
 github `microsoft/playwright-cli`, Apache-2.0, Microsoft. npm package `@playwright/cli` (command `playwright-cli`;
-pre-1.0, moves fast) + its skill `playwright-cli`, which `install --skills` copies into the project. The other route,
-plugin `playwright@claude-plugins-official` = Playwright MCP (`npx @playwright/mcp@latest`): off by default
+pre-1.0, moves fast; Sinter last read 0.1.25) + its skill `playwright-cli`, which `install --skills` copies into the
+project. The other route, plugin `playwright@claude-plugins-official` = Playwright MCP: off by default
 everywhere since 2026-10-29 (the user: the CLI is leaner; Microsoft's README: CLI + skill for coding agents, MCP for
 long exploratory loops that re-read the page each step).
 
@@ -32,11 +32,17 @@ Node). Pages behind the user's sign-in, unless they agree: the CLI keeps a profi
 - Microsoft-maintained. The browser runs with the user's permissions and reaches whatever site it is sent to: a page
   from an unknown site is untrusted input.
 - MCP route: one Node process per session plus its tool schemas in every turn's context.
+- MCP route, not pinned: the plugin starts `@playwright/mcp@latest`; Sinter does not check it.
 
 ## Setup
 
-Node and npm present. The CLI is a program on the machine, like git (no session pays for it until called): on the
-user's yes, `npm install -g @playwright/cli@latest`. Then from the project root:
+Node and npm present. The CLI is a program on the machine, like git (no session pays for it until called).
+- first `npm view @playwright/cli@0.1.25 dist.integrity`: must print
+  `sha512-v1qjq3/ssK2lf9z/+Cu0gHGXm2uDgAQwq5fWPCBM1SxkJqcB0FOyvbbsTrpPn4j4WJey8bLTYT4tEB8o4FbwBw==`;
+  anything else: do not install, tell the user
+- on the user's yes, `npm install -g @playwright/cli@0.1.25`
+
+Then from the project root:
 - `playwright-cli install --skills` (writes `.claude/skills/playwright-cli/`)
 - keep both out of commits unless the project wants them: add `.claude/skills/playwright-cli/` and `.playwright-cli/`
   to `.git/info/exclude`
@@ -54,9 +60,9 @@ New session: `playwright-cli --version` exits 0; the skill `playwright-cli` is l
 
 ## Update
 
-`npm install -g @playwright/cli@latest`, then `playwright-cli install --skills` in each project that has it (the CLI
-warns when a project's skill copy is older than itself). MCP route: `npx @playwright/mcp@latest` fetches the newest
-at each start.
+Only to the version Setup names: Setup's integrity check and install, then `playwright-cli install --skills` in each
+project that has it (the CLI warns when a project's skill copy is older than itself). MCP route: nothing to do, the
+plugin fetches the newest at each start.
 
 ## Remove
 

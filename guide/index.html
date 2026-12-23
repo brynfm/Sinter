@@ -645,11 +645,12 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <div class="slide">
 <h2>Where it runs</h2>
 <ul>
-<li>Use the session team with Claude Code in a terminal or VS Code on Windows, macOS or Linux. Linux Coder workspaces also support the team.</li>
-<li>The desktop app&#x27;s Code tab opens the board in a browser. We haven&#x27;t verified that the coordinator plugin loads there.</li>
-<li>Claude chat and Claude Code on the web can use a pack of skills. The session team needs a local or workspace setup.</li>
+<li>Claude Code in a terminal or VS Code, on Windows, macOS or Linux, has every part, the session team included. Linux Coder workspaces do too.</li>
+<li>Google Antigravity can be your only tool. It gets most of the skills and rules. Its guard still needs a live check.</li>
+<li>Codex and Pi need Sinter for Claude Code on the same machine for now. The session team needs it too, and chats in the other tools can join.</li>
+<li>The Claude desktop app&#x27;s Code tab opens the board in a browser. We haven&#x27;t verified that the coordinator plugin loads there.</li>
+<li>Claude chat and Claude Code on the web can use a pack of skills, without the team.</li>
 <li>In VS Code on Windows, open one trusted local folder. Select Sinter in the Activity Bar, then Open Workspace for the project overview.</li>
-<li>Antigravity also supports many skills and rules. Its guard still needs a live check.</li>
 </ul>
 <p>See <a href="../README.md#where-it-runs">Where it runs</a> for the features and setup steps in each place.</p>
 </div>
@@ -677,12 +678,14 @@ html.slides .slide-title { display: block; color: var(--text-muted); }
 <section id="installing">
 <div class="slide">
 <h2>Installing</h2>
+<p>Start from the AI tool you use. In Claude Code:</p>
 <ol>
 <li>Install Git and Claude Code. Setup tells you if Python is missing.</li>
 <li>Clone Sinter into a folder you can keep. Claude Code reads the mods there every time.</li>
 <li>Open Claude Code in that folder and say &quot;set up Sinter on this machine&quot;.</li>
 <li>Answer its questions one at a time, read the plan it shows, and say yes.</li>
 </ol>
+<p>For <a href="../README.md#google-antigravity">Google Antigravity</a>, you clone the same folder and run one command. You don&#x27;t need Claude Code. <a href="../README.md#codex">Codex</a> and <a href="../README.md#pi">Pi</a> have their own steps too.</p>
 <p>Step by step, for a machine with no session to run it: <a href="../INSTALL.md">INSTALL.md</a>.</p>
 </div>
 </section>

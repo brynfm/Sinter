@@ -55,10 +55,13 @@ def _patch_ids(main: Path, *log_args: str) -> dict[str, str]:
 
 
 def counter(main: Path) -> Callable[[str], bool] | None:
-    """The map's own test of "this path can need a test" (False: a no_tests path); None when the map cannot be read."""
+    """The map's own test of "this path can need a test" (False: a no_tests path no target reads, an `always` one
+    included); None when the map cannot be read."""
     import testing  # noqa: PLC0415  testing.py imports this module: imported when called, never at load
     try:
-        return testing._counted(testing.load_config(main))
+        config = testing.load_config(main)
+        counted, always = testing._counted(config), tuple(p for t in config.targets if t.always for p in t.inputs)
+        return lambda path: counted(path) or testing.matches(always, path)
     except Exception:  # noqa: BLE001  a missing or broken map: every commit needs a run, as before
         return None
 

@@ -1,15 +1,37 @@
 """Command guard G10 for Antigravity (j415), split from guard.py (j436): a command naming Claude's login file,
 history or account file. guard.py loads this file by path and re-exports its public names; guard_requests.py imports
-its glob and fold helpers. Imports nothing of guard.py's. The raw half (claude_text_refusal) needs re alone; the words
-half imports guard_windows.py's path helpers at call time, so a missing dialect file never stops the raw half (M4)."""
+its glob and fold helpers. Of guard.py's parts the raw half (claude_text_refusal) uses guard_names.py alone, and
+judges without it; the words half imports guard_windows.py's path helpers at call time, so a missing dialect file
+never stops the raw half (M4)."""
+import importlib.util
 import re
+import sys
+from pathlib import Path
+
+
+def _names_part():
+    """guard_names' readers (opened, names_on, line_named, then_names): the part loaded before this file, else (this
+    file judging alone, the guard broken) read from beside it; without it each path only as written."""
+    part = sys.modules.get('guard_names')
+    try:
+        if part is None:
+            beside = Path(__file__).with_name('guard_names.py')
+            spec = importlib.util.spec_from_file_location('guard_names_alone', beside)
+            part = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(part)
+        return part.opened, part.names_on, part.line_named, part.then_names
+    except Exception:
+        return lambda path: [path], lambda: False, lambda command: command, lambda _, written, named: written()
+
+
+opened, names_on, line_named, then_names = _names_part()  # then_names: codex_guard.py's, when this file judges alone
 
 
 # G10 (j415): a command naming Claude's login file, history or account file. Port of mods/guard/hooks/claudefiles.ts
 # (its header holds the rule): same matching, same texts (a test holds the texts to the mod's). Blind, as the mod:
 # recursive readers outside the grep family (`find ~/.claude -exec cat`, `| xargs cat`, `gci ~\.claude | gc`,
 # `tar cf - ~/.claude`, `git grep`, `grep -d recurse`), home globs reading the account file (`Get-Content ~\*.json`,
-# `cat ~/.c*`), Windows `::$DATA` names, bash's brace form (`{.credentials.json,x}`), a config folder
+# `cat ~/.c*`), bash's brace form (`{.credentials.json,x}`), a config folder
 # and the history name joined with no home named (`open('.claude' + '/history.jsonl')`). The raw half cuts a quoted
 # home path holding a space (`"/home/robin smith/.claude.json"`); the words half refuses it on POSIX hosts.
 CLAUDE_FILE_TEXTS = {
@@ -116,6 +138,11 @@ def _folded(path):
         names.append(name)
         kept.append(token)
     return path[:lead] + ''.join(kept)
+
+
+def _read_as(path):
+    """Every reading of path (guard_names.py), folded."""
+    return dict.fromkeys(_folded(reading) for reading in opened(path))
 
 
 def _under_config(name, text):
@@ -305,7 +332,10 @@ def _backed_up(text, backups):
 
 def claude_file(path, home=None):
     """Which Claude file path names ('login', 'history', 'account'), or None; home: the session's home folder."""
-    text = _folded(path)
+    return next((kind for text in _read_as(path) if (kind := _named_file(text, home))), None)
+
+
+def _named_file(text, home):
     account, history, root, backups = _home_patterns(home)
     if _under_config(_LOGIN_NAME, text):
         return 'login'
@@ -468,6 +498,7 @@ def bash_for_shlex(command):
 def claude_text_refusal(command, home):
     """G10's raw half: the text as written, then as bash spells it (j510: bash_spelling); either naming a file
     refuses. Needs no parse and no guard_windows.py: hook_output runs it first (M4)."""
+    command = line_named(command)
     spelled = bash_spelling(command)
     return _text_refusal(command, home) or (None if spelled == command else _text_refusal(spelled, home))
 
@@ -481,7 +512,7 @@ def _text_refusal(command, home):
         kind = claude_file(piece, home)
         if kind:
             return claude_file_refusal(piece, kind)
-    plain = [_folded(piece) for piece in pieces]
+    plain = [text for piece in pieces for text in _read_as(piece)]
     home_named = bool(_HOME_WORD.search(visible))
     root = _home_patterns(home)[2]
     names = [_LEADING_SEPARATORS.sub('', piece) for piece in plain]  # R2: `'~/.claude' + '/.credentials.json'`
@@ -543,8 +574,8 @@ def _searched_root(argv, cwd, home, may_name):
     for word in argv[1:]:
         if not may_name(word):
             continue
-        full = _resolved(word, cwd, home)
-        if root.search(_folded(word)) or (full is not None and root.search(_folded(full))):
+        paths = [word, *(_resolved(reading, cwd, home) for reading in opened(word))]
+        if any(root.search(text) for path in paths if path is not None for text in _read_as(path)):
             return word
     return None
 
@@ -581,6 +612,33 @@ def folder_named_after(argv, before, after, named, home, test=names_claude):
     return named or any(test(word) for word in argv)
 
 
+def _word_readings(word):
+    """opened(word), and of each part a `;` or `,` cuts (curl's `@file;type=x`)."""
+    parts = re.split('[;,]', word) if names_on() else [word]
+    return dict.fromkeys(name for part in ([word] if len(parts) == 1 else [word, *parts]) if part
+                         for name in opened(part))
+
+
+_REDIRECTED = re.compile(r"""[<>][&|]?[ \t]*((?:'[^']*'|"[^"]*"|[^\s;|&<>()'"])+)""")
+_TARGET_NAMED = re.compile(r'creden|histor|\.claude|claude~', re.I)
+TARGETS_MOST = 64  # each is resolved against every folder of the line
+
+
+def redirect_targets(command):
+    """The targets of a line's redirections (every parse drops them from the words) that may name a G10 file, the ones
+    holding part of its name first, then TARGETS_MOST wildcards (a program's `-> list[str]` is one here)."""
+    found = dict.fromkeys(re.sub('[\'"]', '', target) for target in _REDIRECTED.findall(command))
+    named = [target for target in found if any(_TARGET_NAMED.search(name) for name in opened(target))]
+    return named + [target for target in found if _WILDCARD.search(target) and target not in named][:TARGETS_MOST]
+
+
+def claude_redirect_refusal(targets, cwd, home):
+    """G10 on redirect_targets() from the folder a command runs in (cmd's `more < ..\\x`); too many: refused unread."""
+    if len(targets) > 2 * TARGETS_MOST:
+        return claude_file_refusal(targets[0], 'login')
+    return claude_words_refusal(['<', *targets], cwd, home) if targets else None
+
+
 def claude_words_refusal(argv, cwd, home, folder_named=None, folder_hint=None):
     """G10's words half: a command's words past its program, resolved against the folder it runs in (`cd ~/.claude;
     cat x`); a bare word is no path (M6); a recursive search of the home config folder names the login file (M2).
@@ -591,8 +649,11 @@ def claude_words_refusal(argv, cwd, home, folder_named=None, folder_hint=None):
         folder_named = names_claude(cwd)
     home_named = names_claude(home)
 
+    def odd(word):  # its ANSI spelling may name one
+        return names_on() and not word.isascii()
+
     def may_name(word):
-        return folder_named or names_claude(word) or (home_named and word.startswith('~'))
+        return folder_named or names_claude(word) or (home_named and word.startswith('~')) or odd(word)
 
     searched = _searched_root(argv, cwd, home, may_name)
     if searched is not None:
@@ -600,10 +661,12 @@ def claude_words_refusal(argv, cwd, home, folder_named=None, folder_hint=None):
     for word in argv[1:]:
         if _BARE_WORD.search(word) or not may_name(word):
             continue
-        if folder_hint is False and not file_hint(word) and not (word.startswith('~') and file_hint(home)):
+        if folder_hint is False and not odd(word) and not file_hint(word) and not (
+                word.startswith('~') and file_hint(home)):
             continue
-        full = _resolved(word, cwd, home)
-        kind = claude_file(full, home) if full else None
-        if kind:
-            return claude_file_refusal(word, kind)
+        for reading in _word_readings(word):
+            full = None if _BARE_WORD.search(reading) else _resolved(reading, cwd, home)
+            kind = claude_file(full, home) if full else None
+            if kind:
+                return claude_file_refusal(word, kind)
     return None

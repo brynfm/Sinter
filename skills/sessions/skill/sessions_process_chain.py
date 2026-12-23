@@ -1,5 +1,5 @@
 """The process tree above this process (j260 D1a, j215 D3): the caller's chain as a tri-state (`chain_state`), the
-walk the Pi worker mark reuses (`walk_chain`), and the cheap walk for agy, Claude Code or Pi above (`markers_here`).
+walk the Pi worker mark reuses (`walk_chain`), and the cheap walk for agy, Claude Code, Pi or Codex above (`markers_here`).
 Readers only: no gate decides here. Part of sessions.py, one module per area (j207)."""
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from typing import Any
 
 from sessions_base import PS, PS_ENV
 from sessions_process_arguments import process_arguments
-from sessions_strays import runs_pi_cli, _short_name
+from sessions_strays import runs_codex_cli, runs_pi_cli, _short_name
 
 CHAIN_HOPS_MAX = 64  # parent walk stops here: a loop or a deep tree is never the caller's own chain
 
@@ -173,7 +173,7 @@ def in_process_chain(pid: int) -> bool:
         return False
 
 
-# -- the nearest agy or Claude Code above this process (j215 D3 gate): one cheap walk, never the full lister ---------
+# -- the nearest harness above this process: one cheap walk, never the full lister ---------
 Hop = Callable[[int], 'tuple[int, str, int | None] | None']  # pid -> (parent pid, exe name, creation time | None)
 MAC_PS_SECONDS = 2
 
@@ -235,20 +235,24 @@ def _marker(name: str, pid: int, arguments: Callable[[int], list[str] | None] | 
     # Claude Code by name only: the snapshot, /proc stat and ps comm hold no command line, so a `node` running Claude
     # Code (npm install) is not seen; with ANTIGRAVITY_ keys such a session stays refused (the safe side). A renamed
     # binary may pass as `claude`: under ruling (c) that cancels only the env test, never an `agy` above. Pi: `pi` by
-    # name, or `node` whose command line (read for node only: the walk stays cheap) runs Pi's cli.js
+    # name, or `node` whose command line (read for node only: the walk stays cheap) runs Pi's cli.js. Codex: `codex*`,
+    # its app's helper exes too (as role_identity.marker), or `node` running its npm package
     short = _short_name(name)
     if short in ('agy', 'claude', 'pi'):
         return short
-    if short == 'node' and arguments is not None and runs_pi_cli(arguments(pid) or ()):
-        return 'pi'
+    if short.startswith('codex'):
+        return 'codex'
+    if short == 'node' and arguments is not None:
+        command_line = arguments(pid) or ()
+        return 'pi' if runs_pi_cli(command_line) else 'codex' if runs_codex_cli(command_line) else None
     return None
 
 
 def markers_above(start: int, hop: Hop, check_created: bool,
                   arguments: Callable[[int], list[str] | None] | None = None) -> set[str]:
-    """Which of 'agy', 'claude' and 'pi' run anywhere above `start` (itself excluded), up to where the chain ends:
+    """Which of 'agy', 'claude', 'pi' and 'codex' run anywhere above `start` (itself excluded), up to where the chain ends:
     `start` unknown, a parent unreadable or (`check_created`) created after its child, a loop, CHAIN_HOPS_MAX hops.
-    What was seen below a break is kept. `arguments` (a pid's command line) None: a `node` is never Pi."""
+    What was seen below a break is kept. `arguments` (a pid's command line) None: a `node` is no harness."""
     found: set[str] = set()
     current = hop(start)
     seen = {start}

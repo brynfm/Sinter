@@ -2,7 +2,8 @@
 
 github `morluto/rea`, MIT, one maintainer, fast-rising. Claude Code plugin `rea@rea` (marketplace `rea`, in that
 repo) = npm package `rea-agents`: its skill `reverse-engineer-anything` + an MCP server `rea`; the same package is a
-CLI (`rea`, or `npx -y rea-agents@latest`). Per-target abilities and needs: the repo README, "What you can analyze".
+CLI (`rea`, or `npx -y rea-agents@6.10.1`, the version Sinter last read). Per-target abilities and needs: the repo
+README, "What you can analyze".
 
 ## Use when
 
@@ -34,13 +35,22 @@ not own or may not examine; cracked or unlicensed commercial engines (the repo's
 
 ## Setup
 
-Machine that may use marketplaces (not a sandboxed work machine), Node and npm present, from the project root:
-- `claude plugin marketplace add morluto/rea --scope local --sparse .claude-plugin` (clones only the catalog: 2.5 MB, 2026-10-27)
+Either route, first `npm view rea-agents@6.10.1 dist.integrity`: must print
+`sha512-3AWrfFEXppvC98FWhZR2Tzulnqs5xJQrSKmAub6+QME/I58Pr3h8pHqqwM30z2DvlnIx/8Hsu8woMngfi4SNyg==`;
+anything else: do not install, tell the user.
+
+Machine that may use marketplaces (not a sandboxed work machine), Node and npm present, Claude Code v2.1.324 or later
+(older: no commit pin, use the CLI below), from the project root:
+- marketplace `rea` added here before without the pin: first `claude plugin marketplace remove rea` (adding it again
+  may keep the old one)
+- `claude plugin marketplace add "morluto/rea#8bb01b514ac766c0c3ecc8f362bd38186eaec9c2" --scope local --sparse .claude-plugin`
+  (the 6.10.1 release's commit, whose catalog names npm version 6.10.1; quoted: a shell can take `#` for a comment;
+  clones only the catalog: 2.5 MB, 2026-10-27)
 - `claude plugin install rea@rea --scope local`
 
 Marketplace blocked by policy (`strictKnownMarketplaces`; Sinter `docs/linux-team-sandbox.md`) but npm reaches its
-registry: no plugin. The CLI per command, `npx -y rea-agents@latest <command> --json` (the skill's CLI fallback; its
-skill text is in the package at `skills/reverse-engineer-anything/`, `npm pack rea-agents@latest` in a scratch folder
+registry: no plugin. The CLI per command, `npx -y rea-agents@6.10.1 <command> --json` (the skill's CLI fallback; its
+skill text is in the package at `skills/reverse-engineer-anything/`, `npm pack rea-agents@6.10.1` in a scratch folder
 to read it). An MCP registration there is the user's to make from their own terminal (README, "manual MCP
 registration"; not `--scope project`, which writes a committed `.mcp.json`); a policy that refuses it stands.
 
@@ -50,12 +60,12 @@ Neither: REA cannot run on this machine; say why.
 
 New session: `claude plugin list` shows `rea@rea` enabled; `/mcp` shows `rea` connected. Tools still absent: the
 plugin's skill, `references/connection-and-recovery.md`, "REA installed as a client plugin" (never `rea setup` on a
-plugin install: it adds a second server). CLI route: `npx -y rea-agents@latest --help` exits 0.
+plugin install: it adds a second server). CLI route: `npx -y rea-agents@6.10.1 --help` exits 0.
 
 ## Update
 
-The marketplace pins the npm version and moves it each release: `claude plugin marketplace update rea`, then
-`claude plugin update rea@rea --scope local`, then restart the session.
+Only to the version and commit Setup names. The marketplace stays on its commit: Remove, then Setup with the new
+commit, then restart the session. CLI route: the new version in the command, after Setup's integrity check.
 
 ## Remove
 

@@ -34,6 +34,7 @@ import sessions_ask_record
 import sessions_handover
 import sessions_ask
 import sessions_fold
+import sessions_forms
 import sessions_labels
 import sessions_work
 import sessions_adopt
@@ -95,6 +96,7 @@ import sessions_rename_names
 import sessions_export
 import sessions_lanes
 import sessions_batch
+import sessions_batch_ready
 import sessions_land_tests
 import sessions_land_state
 import sessions_land_run
@@ -152,7 +154,8 @@ PARTS = (outside_hook_process, sessions_base, sessions_transcript, sessions_proc
          sessions_notes, sessions_relabel, sessions_spaces, sessions_merge_files, sessions_style, sessions_check,
          sessions_worktrees, sessions_rename, sessions_rename_names, sessions_speed, sessions_speed_roles,
          sessions_calls, sessions_export,
-         sessions_lanes, sessions_batch, sessions_land_tests, sessions_land_state, sessions_land_run, sessions_land,
+         sessions_lanes, sessions_batch, sessions_batch_ready, sessions_land_tests, sessions_land_state,
+         sessions_land_run, sessions_land,
          sessions_merge, sessions_merge_fold, sessions_merge_check, sessions_merge_text, sessions_merge_apply,
          sessions_pi_state, sessions_pi_identity, sessions_pi_models, sessions_pi_job, sessions_pi_runner,
          sessions_pi_clone, sessions_room, sessions_outside_takeover, sessions_pi_session, sessions_pi_land,

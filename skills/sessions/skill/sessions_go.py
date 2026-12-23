@@ -27,7 +27,7 @@ from sessions_directory import (build_directory, Caller, Directory, _holder_name
                                 _session_caller, _waits_on)
 from sessions_day import past_share, _releases
 from sessions_decisions import print_decisions
-from sessions_handover import _job_ref, _write_own
+from sessions_handover import _job_ref, text_elsewhere, _write_own
 from sessions_mode import SHARE_SPENT
 from sessions_here import _caller_grant
 from sessions_park import Park, park_of
@@ -76,11 +76,12 @@ def run_go(root: Path, env: Mapping[str, str], now: datetime, task: str | None =
         print(sessions_halt.stop_line(halt))
         return STOP
     mine, previous = _mine(caller, load_session_files(caller.root))
-    sender, number = '', None
+    sender, number, elsewhere = '', None, False
     if entry is not None:
         held = list(mine.backlog) if mine is not None else []
         found = _job_ref(entry, held, _my_queued(caller, mine), _own_jobs(caller, mine))
         number = found.id
+        elsewhere = text_elsewhere(found, held, _my_queued(caller, mine))
         if isinstance(found, Queued):
             line = found.job or f'queued {found.handle}'
             sender = found.sender.session_id if found.sender is not None else ''  # the coordinator's: no one waits
@@ -119,6 +120,8 @@ def run_go(root: Path, env: Mapping[str, str], now: datetime, task: str | None =
         print(unchecked)
     if code == 0:
         _go_job(caller, mine, now, line, number)
+        if elsewhere:
+            print(f'Its text: sessions.py backlog show j{number}')
         once_saved(lambda: print_decisions(caller.root, env, line))  # after the start is saved; never changes `code`
         _print_fanout(root)
     return code

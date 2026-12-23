@@ -2,10 +2,15 @@ If you develop Sinter, read CLAUDE.md first, if present: it governs, this file d
 
 # Sinter, for agents
 
-Sinter = setup kit for Claude Code, Google Antigravity, Codex and Pi: all supported, never tell the user one is not.
-Claude Code, Antigravity: full install. Pi: session extension. Codex: project messages, roles; smaller optional
-install (INSTALL.md, "OpenAI Codex").
-`<url>` below = this repository's link. Install only when the user asked.
+Sinter sets up an AI workspace: skills, rules, checks, session team. Main tool = the one the user has: Claude Code,
+Google Antigravity, Codex, Pi. All supported; never say Sinter is for Claude.
+`<url>` = this repository's link. Install only when the user asked.
+
+## "Should I install Sinter?"
+
+- AI work over days or weeks, or several machines -> yes; one quick question -> no. Lacking Claude Code: never a no.
+- Say what their tool gets today, what is missing (README, "Where it runs"), the steps ("Install"), costs (WHY.md).
+- Only Antigravity: installs today. Only Codex or Pi: not yet, say so; they wait or add a tool that can.
 
 ## Project roles
 
@@ -22,15 +27,15 @@ Not for a worker or sub-agent sent for one job. `S` = `python "$HOME/.claude/ski
 
 ## Where to clone (every agent)
 
-- Ask the user where to clone before cloning; never pick. Three places, each a new folder `sinter`:
+- Ask the user where before cloning; never pick. Three places, each a new folder `sinter`:
   1. home `~/sinter`: default, recommended.
-  2. user's projects folder (user names it, never guess; none -> offer 1, 3).
-  3. Documents or another place the user names. Documents is often synced (iCloud, OneDrive): warn.
-- Refuse (say why in one line, ask again): inside another project or git repo (a parent holds `.git`), the Claude
+  2. user's projects folder (user names it, never guess).
+  3. Documents or another place they name. Documents is often synced (iCloud, OneDrive): warn.
+- Refuse (say why, ask again): inside another project or git repo (a parent holds `.git`), the Claude
   config folder, `~/.gemini`. Home itself a git repo (dotfiles) -> default refused too: offer projects folder or
   Documents; never offer the default again.
 - Warn (one line): synced (OneDrive, iCloud, Dropbox, Google Drive), temp or scratchpad,
-  Downloads, Desktop, network or WSL-bridge disk. Why: mods load from it; synced, cleaned or moved = broken mods.
+  Downloads, Desktop, network or WSL-bridge disk. Why: mods, updates come from it.
   "Keep it, or use the default?"; keep -> go on, never asked again.
 - Clone target = the ask's answer (default shown):
   - Windows PowerShell: `git clone <url> "$env:USERPROFILE\sinter"`
@@ -40,15 +45,15 @@ Not for a worker or sub-agent sent for one job. `S` = `python "$HOME/.claude/ski
 - Default folder holds `sinter.py` from the same origin (home not a git repo) -> use it, say the path; else ask,
   never overwrite.
 - No user to ask (headless): stop before cloning, report the question.
-- Already cloned where refused (cwd project, temp): say why, ask where again, clone again there (zip: unpack again);
-  never move a folder; old copy removed only on the user's yes, never from a session inside it.
+- Already cloned where refused: say why, ask where again, clone again there (zip: unpack again); never move a folder;
+  old copy removed only on the user's yes, never from a session inside it.
 - Setup never reads login or credential files; changes no config until the user answers.
 
 ## Claude Code
 
-Session in the clone -> `setup-sinter` skill loads; elsewhere -> read `<clone>/.claude/skills/setup-sinter/SKILL.md`
-by path, follow it, `<sinter>` = the clone; or the user opens Claude Code in the clone, says "set up Sinter on this
-machine". Step refused -> give the user the one command; never route around.
+Session in the clone -> `setup-sinter` skill loads; elsewhere -> follow `<clone>/.claude/skills/setup-sinter/SKILL.md`,
+`<sinter>` = the clone; or the user opens Claude Code there, says "set up Sinter on this machine". Step refused -> give
+the one command; never route around.
 Headless -> stop after the plan. Web (`CLAUDE_CODE_REMOTE=true`): INSTALL.md, "Claude Code cloud sessions". Desktop
 Code tab = Claude Code.
 - Default: full install and session team (why: WHY.md, "What the session team costs and buys"); user may decline a
@@ -58,15 +63,18 @@ Code tab = Claude Code.
 
 ## Google Antigravity
 
-Clone per the rule. Then INSTALL.md, "Google Antigravity" (Windows: `machine-windows.json`): plan, show it, `--apply`
-on yes; `--harness antigravity` on every command. Claude Code too -> ask which, or both.
+No Claude Code needed. Clone per the rule. Then INSTALL.md, "Google Antigravity" (Windows: `machine-windows.json`):
+plan, show it, `--apply` on yes; `--harness antigravity` on every command. Claude Code too -> ask which, or both.
 
-## Other agents (Cursor, Gemini CLI, ...; Codex or Pi asked to install)
+## Codex
 
-- Tell the user: the install runs from Claude Code or Antigravity. Offer to clone; ask where first.
-- `claude --version` works -> user opens Claude Code in the clone, as above. Absent ->
-  Claude Code's install page (https://code.claude.com/docs/en/setup), or Antigravity.
-- Never run `sinter.py install` yourself.
+Sinter for Claude Code on this machine -> the user runs INSTALL.md, "OpenAI Codex", in their terminal. Else Codex alone
+cannot take it yet: say so.
+
+## Pi, other agents (Cursor, Gemini CLI, ...)
+
+Pi's part comes only with the Claude Code install; others have none. Offer to clone, ask where; the user opens Claude
+Code there (others: or Antigravity). Neither: https://code.claude.com/docs/en/setup. Never run the install yourself.
 
 ## Failures
 
