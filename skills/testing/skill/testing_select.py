@@ -4,7 +4,8 @@ Static scan, no coverage: edges = Python imports (bare module names resolve to t
 skill folder's own module wins) + mentions (a file's text names another file's basename: tests run scripts and read
 files by name). Per selected pytest target, from each changed path that selected it: the target's test files that
 import or mention it; none -> one level up (the modules that import or mention it), on until a level holds tests; a
-conftest.py met on the way (or changed) -> its folder's tests. A changed test file selects itself. A non-Python file
+conftest.py met on the way (or changed) -> its folder's tests; for a Python file outside the target's own `paths` only
+the near and the entry tests (ENTRY_TEST), when it has both. A changed test file selects itself. A non-Python file
 also picks the tests that glob its folder for its suffix, a Python file those that glob it by part of its name.
 Doubt runs more, never nothing (owner rule). Runs whole: a non-pytest command, a command or pytest ini this cannot
 read, -k/-m filters, a path glob of `**` (reads every file), a changed path that no longer exists, a non-Python file
@@ -18,7 +19,7 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Mapping, Sequence
+from typing import Collection, Mapping, Sequence
 
 WARN_TEST_FILES = 40   # a targeted run choosing more test files than this prints a WARNING naming what picked them
 WARN_SECONDS = 120     # same for an expected time above this; warn only, never blocks
@@ -46,6 +47,8 @@ IMPORT_STATEMENT = re.compile(r'^[ \t]*(?:from[ \t]+(?P<dots>\.*)(?P<module>[\w.
                               r'(?P<names>\([^)]*\)|[^\n#;]+)|import[ \t]+(?P<plain>[\w., \t]+))', re.MULTILINE)
 GLOB_CALL = re.compile(r'\b(?:r?glob|iterdir|walk|listdir|scandir)\(')
 NAMED_GLOB = re.compile(r'[\'"](?:[^\'"\n]*/)?([^\'"\n*/]+\*[^\'"\n/]*\.py)[\'"]')  # 'part*.py', never a bare '*.py'
+# Marks a test file that goes through the program's own main, or reads every file: any Python input may break it.
+ENTRY_TEST = re.compile(r'^# testing-select: entry test$', re.MULTILINE)
 DYNAMIC_IMPORT = re.compile(r'(?:import_module|__import__)\(\s*[\'"]([\w.]+)[\'"]')
 
 
@@ -285,10 +288,17 @@ class Graph:
         return {t for t in tests if posix.parent.name and posix.parent.name in self.words.get(t, ()) and GLOB_CALL.search(self.texts[t])
                 and any(fnmatch.fnmatchcase(posix.name, glob) for glob in NAMED_GLOB.findall(self.texts[t]))}
 
-    def tests_for(self, path: str, tests: set[str]) -> set[str] | None:
+    def _entry_tests(self, tests: set[str]) -> set[str]:
+        return {test for test in tests if ENTRY_TEST.search(self.texts.get(test, ''))}
+
+    def _conftest_tests(self, conftest: str, tests: set[str], near: set[str]) -> set[str]:
+        folder = _folder_tests(conftest, tests)
+        return near & folder and self._entry_tests(folder) or folder
+
+    def tests_for(self, path: str, tests: set[str], outside: bool = False) -> set[str] | None:
         """The tests (of `tests`) nearest to `path`: itself, its folder's (conftest), the first level of
-        importers or mentioners holding any (a conftest on that level: its folder's). None: a non-Python file no
-        test reaches, so the whole target runs."""
+        importers or mentioners holding any (a conftest on that level: its folder's). `outside`: not in the target's
+        paths. None: a non-Python file no test reaches, so the whole target runs."""
         if path in tests:
             return {path}
         if PurePosixPath(path).name == 'conftest.py':
@@ -298,10 +308,12 @@ class Graph:
         frontier, seen = {path}, {path}
         while frontier:
             level = set().union(*(self.dependents.get(f, set()) for f in frontier)) - seen
-            found = (level & tests).union(*(_folder_tests(f, tests) for f in level
-                                            if PurePosixPath(f).name == 'conftest.py'))
+            near = level & tests
+            found = near.union(*(self._conftest_tests(f, tests, near if python and outside else set())
+                                 for f in level if PurePosixPath(f).name == 'conftest.py'))
             if found:
-                return hits | found
+                beside = {PurePosixPath(t).parent for t in near} if python and outside else set()
+                return hits | found | self._entry_tests({t for t in tests if PurePosixPath(t).parent in beside})
             seen |= level
             frontier = {f for f in level if not TEST_NAME.match(PurePosixPath(f).name)}
         return hits if hits or python else None
@@ -313,9 +325,11 @@ def _folder_tests(conftest: str, tests: set[str]) -> set[str]:
 
 
 def narrow(root: Path, targets: Mapping[str, tuple[Sequence[str], Sequence[str]]],
-           picks: Mapping[str, Sequence[str]]) -> dict[str, Narrowed]:
+           picks: Mapping[str, Sequence[str]], outside: Mapping[str, Collection[str]] | None = None,
+           ) -> dict[str, Narrowed]:
     """targets: name -> (command, path globs) of each selected target; picks: name -> the changed paths that
-    selected it. Result per target: the test files to run, or None (whole) with why."""
+    selected it; outside: those only its inputs match. Result per target: the test files to run, or None (whole)
+    with why."""
     result: dict[str, Narrowed] = {}
     specs: dict[str, tuple[_Pytest, list[str]]] = {}
     for name, (command, globs) in targets.items():
@@ -342,7 +356,7 @@ def narrow(root: Path, targets: Mapping[str, tuple[Sequence[str], Sequence[str]]
         picked: dict[str, list[str]] = {}
         unreached = None
         for path in picks.get(name, ()):
-            hits = graph.tests_for(path, tests)
+            hits = graph.tests_for(path, tests, path in (outside or {}).get(name, ()))
             if hits is None:
                 unreached = path
                 break

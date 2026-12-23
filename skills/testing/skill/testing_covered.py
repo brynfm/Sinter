@@ -123,11 +123,14 @@ def command(args: argparse.Namespace) -> int:
     from testing_records import read_records  # noqa: PLC0415
     root = testing.repo_root(Path.cwd()) or Path.cwd()
     main, folder = testing.main_root(root), testing.record_dir(root, os.environ)
+    shas = []
     for word in (args.start, args.to):
-        if _git(main, 'rev-parse', '--verify', '--quiet', f'{word}^{{commit}}').returncode != 0:
+        found = _git(root, 'rev-parse', '--verify', '--quiet', f'{word}^{{commit}}')  # HEAD: this worktree's
+        if found.returncode != 0:
             print(f'covered: {word} is not a commit here')
             return 2
-    missing = untested(main, args.start, args.to, read_records(folder), counter(main))
+        shas.append(found.stdout.decode('ascii', 'replace').strip())
+    missing = untested(main, *shas, read_records(folder), counter(main))
     print('covered: every commit had a passed job run' if not missing
           else f'covered: {len(missing)} commit(s) with no passed job run, first {missing[0][:10]}')
     return 1 if missing else 0

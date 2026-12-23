@@ -265,6 +265,37 @@ def test_a_module_only_conftest_imports_picks_the_conftest_folder(repo):
     assert len(narrow('pkg/fixture.py').files) == 4
 
 
+MARK = '# testing-select: entry ' + 'test\n'
+
+
+@pytest.mark.parametrize('files, changed, picked_files', [
+    ({}, ['lib/tool.py'], ('tests/test_entry.py', 'tests/test_near.py')),  # an input: the near test and the entry test
+    ({}, ['lib/tool.py', 'tests/conftest.py'], None),  # a changed conftest: its whole folder
+    ({}, ['lib/tool.json'], None),  # not Python: what reads it is less sure
+    ({'pkg/core.py': 'import tool\n'}, ['pkg/core.py'], None),  # the target's own path
+    ({'tests/test_near.py': 'def test_near():\n    pass\n'}, ['lib/tool.py'], None),  # no near test
+    ({'tests/test_entry.py': 'def test_entry():\n    pass\n'}, ['lib/tool.py'], None),  # no entry test
+    ({'tests/conftest.py': CONFTEST}, ['lib/tool.py'], ('tests/test_entry.py', 'tests/test_near.py')),  # conftest not met
+    ({'tests/sub/conftest.py': "READS = 'tool.py'\n", 'tests/sub/test_sub.py': 'def test_sub():\n    pass\n',
+      'tests/sub/test_sub_entry.py': MARK + 'def test_sub_entry():\n    pass\n'}, ['lib/tool.py'],  # sub: no near test
+     ('tests/sub/test_sub.py', 'tests/sub/test_sub_entry.py', 'tests/test_entry.py', 'tests/test_near.py')),
+])
+def test_an_input_that_reaches_conftest_picks_its_near_tests_and_the_entry_tests(repo, files, changed, picked_files):
+    project(repo)
+    for path, text in {
+            'lib/tool.py': 'X = 1\n', 'lib/tool.json': '{}\n', 'pkg/core.py': 'VALUE = 1\n',
+            'tests/conftest.py': CONFTEST + "import core\nREADS = 'tool.py', 'tool.json'\n",
+            'tests/test_near.py': "def test_near():\n    assert 'tool.py', 'tool.json'\n",
+            'tests/test_entry.py': MARK + 'def test_entry():\n    pass\n', **files}.items():
+        repo.write(path, text)
+    target = {**MAP['targets'][0], 'inputs': ['lib/**']}
+    repo.write_map({**MAP, 'targets': [target]})
+    repo.commit()
+    plan = json.loads(repo.cli('run', '--plan', '--json', '--files', *changed).out)
+    everything = sorted(path.relative_to(repo.path).as_posix() for path in repo.path.glob('tests/test_*.py'))
+    assert sorted(plan['files']['t']) == (everything if picked_files is None else list(picked_files))
+
+
 def test_an_import_after_a_byte_order_mark_counts(repo):
     narrow = extra(repo, {'pkg/marked.py': 'X = 1\n', 'tests/test_marked.py': '﻿import marked\n'})
     assert narrow('pkg/marked.py').files == ('tests/test_marked.py',)

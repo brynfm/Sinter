@@ -1,4 +1,6 @@
 """rename-project (j187): after a project folder rename, Sinter's stores follow. Every root is under tmp_path."""
+# testing-select: entry test
+# (keep one test here that goes through sessions.main and loads the real testing.py)
 import sqlite3
 import sys
 

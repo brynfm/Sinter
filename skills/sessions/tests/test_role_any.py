@@ -1,6 +1,8 @@
 """j637 Task 8: any role joinable across harnesses (spec §Roles across harnesses, S1c): role names by
 outside_hook_core.ROLE_PATTERN, `--new` typo guard, token-less Codex seat for roles without powers, one token line (L3).
 Walk and console injected (conftest's role_identity_scrubbed makes the real ones raise); git only in tmp repos."""
+# testing-select: entry test
+# (test_no_give_token_text_shipped reads every file)
 import os
 import re
 import subprocess

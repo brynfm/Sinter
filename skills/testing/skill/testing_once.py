@@ -13,6 +13,17 @@ from typing import Any, Mapping, Sequence
 from testing_launch import NO_WINDOW
 
 JOB_KIND = 'job-run'
+NESTED = ('git cannot read the content: a submodule with changes or untracked files (`git -C PATH status`), a nested '
+          'repository (ignore it or move it away), or a file another program holds')
+NOT_HEAD = ('what ran is not what HEAD holds: an uncommitted or untracked file (git status: commit, remove or ignore '
+            'it), a commit that landed meanwhile, or a path the tests read that is not checked out '
+            '(`git submodule update --init`, `git sparse-checkout disable`)')
+OTHER_MAP = "the test map changed since the job's run read it"
+OUTSIDE = ("BASE is not in HEAD's history (name the commit the branch starts from; in a shallow clone "
+           '`git fetch --unshallow`)')
+FIRST_RUN = 'the first run did not prove the commits'
+NOT_STARTED = 'a target of the first run could not start'
+FRESH = '--fresh would rerun what passed on this head: leave it out'
 NO_LIMIT = 'none'  # --job / SINTER_JOB value: not a job's run (the landing gate's run on the landing tree)
 ARGV_ROOM = 24_000
 JOB_ID = re.compile(r'j\d+')
@@ -74,30 +85,49 @@ def last_run(records: Sequence[Mapping[str, Any]], job: str) -> Mapping[str, Any
     return next((r for r in reversed(records) if r.get('kind') == JOB_KIND and r.get('job') == job), None)
 
 
-def fix_allowed(done: Mapping[str, Any] | None, head: str) -> bool:
+def fix_allowed(done: Mapping[str, Any] | None, head: str, base: str | None) -> bool:
     """`run --fix`: one more run per changed head after a job's passed run (a review fix, a final-review fix pass); its
     line covers the new head. Targets unchanged since reuse, so each run costs only what changed. Not after a failed
-    run (`--failed` is that path), not on the same head."""
-    return done is not None and not done.get('failed') and done.get('head') != head
+    run (`--failed` is that path), not on the same head unless its run did not prove base..head."""
+    return done is not None and not done.get('failed') and (
+        done.get('head') != head or fix_start(done, base) is None and not done.get('gone'))
 
 
-def fix_start(last: Mapping[str, Any] | None, base: str) -> str | None:
+def fix_start(last: Mapping[str, Any] | None, base: str | None) -> str | None:
     """The head a --fix run selects from: the last run's when that proved base..head whole; None = the whole range."""
     proved = last is not None and last.get('clean') is True and last.get('committed_tree') is True \
-        and last.get('base') == base
+        and base is not None and last.get('base') == base
     return last['head'] if proved and isinstance(last.get('head'), str) else None
 
 
-def refusal(job: str, record: Mapping[str, Any]) -> str:
+def no_target(paths: Sequence[str]) -> str | None:
+    return f'no target reads {", ".join(paths[:3])}{", ..." if len(paths) > 3 else ""} (map it)' if paths else None
+
+
+def unproven_note(why: str, failed: bool = False) -> str:
+    return (f"not the job's proof: {why}. Then {'fix, run --failed, then ' if failed else ''}"
+            'run --since BASE --fix (reuses passes)')
+
+
+def gone_text(gone: Mapping[str, Sequence[str]]) -> str:
+    names = ', '.join(test for tests in gone.values() for test in tests)
+    return f'{names}: failed, then renamed or removed, so never seen to pass. After the next commit: run --since BASE --fix'
+
+
+def refusal(job: str, record: Mapping[str, Any], base: str | None = None) -> str:
     head = str(record.get('head') or '?')[:8]
     failed = record.get('failed') or {}
     then = (f'it failed in {", ".join(failed)}: fix, then `testing.py run --failed` (only the failed tests)' if failed
+            else gone_text(record['gone']) if record.get('gone')
+            else "it passed, but did not prove BASE..HEAD: `testing.py run --since BASE --fix` (reuses passes)"
+            if base is not None and fix_start(record, base) is None
             else 'it passed: no more targeted runs for this job (one named test: `testing.py run --one TARGET TEST`)')
     return f'REFUSED: {job} already had its one targeted run (head {head}); {then}'
 
 
-def fix_refusal(job: str, record: Mapping[str, Any]) -> str:
-    why = ('its last run failed: use `testing.py run --failed`' if record.get('failed') else
+def fix_refusal(job: str, record: Mapping[str, Any], head: str, blocked: str | None = None) -> str:
+    why = blocked or ('its last run failed: use `testing.py run --failed`' if record.get('failed') else
+           gone_text(record['gone']) if record.get('gone') and record.get('head') == head else
            'the code has not changed since its run or the tree is dirty (commit first)')
     return f'REFUSED: {job} --fix: {why} (head {str(record.get("head") or "?")[:8]})'
 
@@ -141,7 +171,8 @@ def job_line(job: str, head: str | None, outcomes: Mapping[str, Any], time: str,
              who: Mapping[str, Any], base: str | None = None, committed_tree: bool = False,
              fix: bool = False) -> dict[str, Any] | None:
     """The completed run's line; None when no test ran (CANNOT RUN only: the job still has its run). No outcomes =
-    every target reused: those passes are its proof."""
+    every target reused: those passes are its proof. `committed_tree`: it ran what `head` holds, no changed path
+    without a target."""
     if outcomes and not any(o.word in ('PASS', 'FAIL') for o in outcomes.values()):
         return None
     # A target that ran and said it cannot run (exit set) is rerun whole by `--failed`, like a failure; a start failure

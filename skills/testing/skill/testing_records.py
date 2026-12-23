@@ -247,12 +247,13 @@ def proven_heads(records: Sequence[Mapping[str, Any]]) -> frozenset[str]:
 
 def committed_tree(git: Callable[..., str | None], root: Path, tested_id: str | None,
                    hidden: Callable[[Path], Mapping[str, bool] | None],
-                   content_id: Callable[[Mapping[str, str]], str]) -> tuple[str | None, bool]:
+                   content_id: Callable[[Mapping[str, str]], str],
+                   needed: Callable[[str], bool] = lambda path: True) -> tuple[str | None, bool]:
     """HEAD now, and whether the run tested its committed tree (a full line's committed_tree; tested_id None: no full
     line, nothing read). True when the tested full id equals the id of HEAD's tree alone, so no counted path differed
     (a tracked edit or deletion, an untracked file the id counts; ignored and no_tests-only paths are not in the id),
     and no file the id takes from HEAD is missing from the disk: a skip-worktree path absent (sparse checkout) or a
-    submodule with no checkout. Unknown: False."""
+    submodule with no checkout (asked of the `needed` paths alone, a submodule as `path/`). Unknown: False."""
     found = git(root, 'rev-parse', '-q', '--verify', 'HEAD^{commit}')
     text = found.rstrip('\r\n') if found is not None else ''
     head = text if text and '\n' not in text else None
@@ -260,12 +261,13 @@ def committed_tree(git: Callable[..., str | None], root: Path, tested_id: str | 
         return head, False
     listing, skipped = git(root, 'ls-tree', '-r', '-z', '--full-tree', head), hidden(root)
     if listing is None or skipped is None \
-            or any(skip and not os.path.lexists(os.path.join(root, path)) for path, skip in skipped.items()):
+            or any(skip and needed(path) and not os.path.lexists(os.path.join(root, path))
+                   for path, skip in skipped.items()):
         return head, False
     tree: dict[str, str] = {}
     for meta, _, path in (item.partition('\t') for item in listing.split('\0') if item):
         _mode, kind, object_id = meta.split(' ', 2)
-        if kind == 'commit' and not os.path.lexists(os.path.join(root, path, '.git')):
+        if kind == 'commit' and needed(f'{path}/') and not os.path.lexists(os.path.join(root, path, '.git')):
             return head, False
         tree[path] = object_id
     return head, content_id(tree) == tested_id

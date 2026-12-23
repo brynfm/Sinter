@@ -321,6 +321,17 @@ def _hidden_paths(root: Path) -> dict[str, bool] | None:
     return hidden
 
 
+def _absent(root: Path) -> tuple[str, ...] | None:
+    """What HEAD holds and the disk does not, by choice: a sparse checkout's files, a submodule with no checkout
+    (`path/`). None: git cannot say."""
+    hidden, listing = _hidden_paths(root), _git(root, 'ls-files', '-s', '-z')
+    if hidden is None or listing is None:
+        return None
+    modules = [record.partition('\t')[2] for record in _nul_split(listing) if record.startswith('160000 ')]
+    return (*(path for path, skip in hidden.items() if skip and not os.path.lexists(os.path.join(root, path))),
+            *(f'{path}/' for path in modules if not os.path.lexists(os.path.join(root, path, '.git'))))
+
+
 def _possibly_edited(root: Path, hidden: Mapping[str, bool]) -> set[str]:
     return {path for path, skip in hidden.items() if not skip or os.path.lexists(os.path.join(root, path))}
 
@@ -898,6 +909,7 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
     not_running: dict[str, str] = {}
     narrowed: dict[str, testing_select.Narrowed] = {}
     picks: dict[str, list[str]] = {}
+    entries = tree_entries(root)  # before the changed paths: a commit landing between is then unproven, never missed
     if args.full:
         scope = 'full tier (--full)'
     elif getattr(args, 'main', False) or getattr(args, 'target', None):
@@ -937,10 +949,11 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
                     scope += f'; {len(uncovered)} not covered by any target'
                 picks = {n: [p for p in touched if matches(config.target(n).inputs, p)] for n in names}
                 narrowed = testing_select.narrow(root, {n: (config.target(n).command, config.target(n).paths)
-                                                        for n in names}, picks)
+                                                        for n in names}, picks,
+                                                 {n: [p for p in picks[n] if not matches(config.target(n).paths, p)]
+                                                  for n in names})
                 not_running.update({n: testing_select.NO_TEST_READS for n in names if narrowed[n].files == ()})
                 names = [n for n in names if narrowed[n].files != ()]
-    entries = tree_entries(root)
     if args.plan and config.tool_versions:  # a dry run runs none of a project's commands; the id needs their output
         notes.append('tool_versions not checked: --plan runs no command, so no id and nothing shows as reused')
         identified = None
@@ -949,6 +962,11 @@ def plan_run(config: Config, root: Path, records: Sequence[Mapping[str, Any]], a
     extras = extras_text(config, root) if identified is not None else ''
     fid = full_id(config, identified, extras) if identified is not None else None
     tids = {t.name: target_id(config, t, identified, extras) if identified is not None else None for t in config.targets}
+    if identified is not None and (absent := _absent(root)) != ():  # their ids look the same with the path there
+        blind = [t.name for t in config.targets
+                 if absent is None or any(_may_read(t.inputs + t.keys + config.full_on, path) for path in absent)]
+        tids.update(dict.fromkeys(blind))
+        fid = None if blind or config.full.command is not None else fid
     if entries is None:
         notes.append('no content id (git failed, or a submodule or nested repository changed): nothing is reused')
     reuse = not args.fresh
@@ -1271,11 +1289,12 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
         if args.json:
             print(json.dumps({'exit': 2, 'error': message}))
         return 2
+    # One reading of the ref: it may move while this run waits or its tests run, and the job's line names this base.
+    base = args.select_since = resolve_commit(root, args.since) if args.since else None
     if args.fix:  # selects from the change since the job's last run
         fixed_job = testing_once.job_id(root, args.job, args.since, os.environ)
         last = None if fixed_job is None else testing_once.last_run(records, fixed_job)
-        base = testing_once._git(root, 'rev-parse', '--verify', '--quiet', f'{args.since}^{{commit}}').strip()
-        if start := testing_once.fix_start(last, base):
+        if (start := testing_once.fix_start(last, base)) and _same_map(root, start):  # else the whole range again
             args.select_since = start
     plan = plan_run(config, root, records, args, now)
     if plan.error is not None:
@@ -1307,15 +1326,22 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
         done = None if job is None else testing_once.last_run(records, job)
         head_now = testing_once._git(root, 'rev-parse', 'HEAD').strip()
         dirty = bool(testing_once._git(root, 'status', '--porcelain', '--untracked-files=no').strip())
-        fixing = bool(args.fix and done is not None and not dirty and testing_once.fix_allowed(done, head_now))
+        why = _plan_unproven(config, root, plan, base)[1] if job is not None and base and not args.only else None
+        if why:  # known before the tests: they would only have to run again
+            report.note(f"will not be the job's proof: {why}")
+        fixing = bool(args.fix and done is not None and not dirty and testing_once.fix_allowed(done, head_now, base))
+        blocked = None
+        if fixing and done.get('head') == head_now:  # the same head again: only a run that can prove it, once
+            blocked = why or (testing_once.FRESH if args.fresh else None)
+            fixing = blocked is None
         if args.fix and done is not None and not fixing:
-            message = testing_once.fix_refusal(job, done)
+            message = testing_once.fix_refusal(job, done, head_now, blocked)
             print(message, file=sys.stderr)
             if args.json:
                 print(json.dumps({'exit': 2, 'error': message}))
             return 2
         if done is not None and not fixing and any(unit not in plan.reused for unit in plan.units):
-            message = testing_once.refusal(job, done)
+            message = testing_once.refusal(job, done, base)
             print(message, file=sys.stderr)
             if args.json:
                 print(json.dumps({'exit': 2, 'error': message}))
@@ -1453,15 +1479,16 @@ def _run_turn(args: argparse.Namespace, turn: testing_turn.Turn) -> int:
         lines = _run_fields(_record_lines(config, root, plan, ran.started, outcomes, report, fresh=args.fresh,
                                           ran=ran), turn)
         if job is not None and not args.only:  # --only: a part, the job's run is still to come
-            head = testing_once._git(root, 'rev-parse', 'HEAD').strip()
-            base = testing_once._git(root, 'rev-parse', '--verify', '--quiet', f'{args.since}^{{commit}}').strip() if args.since else None
-            tree_clean = not testing_once._git(root, 'status', '--porcelain', '--untracked-files=no').strip()
-            line = testing_once.job_line(job, head, outcomes, stamp(now_utc()), _who(), base or None, tree_clean,
+            head, why = _plan_unproven(config, root, plan, base)
+            line = testing_once.job_line(job, head, outcomes, stamp(now_utc()), _who(), base, why is None,
                                          fix=fixing)
-            # all reused: never a line after an earlier one but --fix's (it would hide a failure or a vanished test)
-            first = done is None and base and tree_clean and head == head_now
-            if line and (outcomes or (first or fixing) and not plan.uncovered):
+            # all reused: never a line that would hide an earlier failure or vanished test, or repeat a proof
+            news = done is None or not (done.get('failed') or done.get('gone')) \
+                and testing_once.fix_start(done, base) != head
+            if line and (outcomes or why is None and base and (fixing or news)):
                 lines = [*lines, line]
+            if base and why:
+                report.note(testing_once.unproven_note(why, bool(line and line['failed'])))
 
     main_folder = main_root(root)
     if recordable and (not lines or _append_lines(folder, lines)):
@@ -1521,6 +1548,72 @@ def _run_one(config: Config, root: Path, args: argparse.Namespace, report: _Repo
                          else PAUSED_EXIT if outcome.word == 'PAUSED' else 0)
 
 
+def _same_map(root: Path, commit: str) -> bool:
+    """Whether the test map is as `commit` holds it: another map may give an earlier change of the job another target.
+    False too for a commit git no longer knows."""
+    return _git(root, 'diff', '--name-only', commit, '--', MAP_PATH) == ''
+
+
+def _may_read(patterns: Sequence[str], path: str) -> bool:
+    """Whether a pattern matches `path`; for a submodule (`a/b/`), whether one matches it or could match a path in it."""
+    if not path.endswith('/'):
+        return matches(patterns, path)
+    folder = path[:-1].split('/')
+
+    def reaches(pattern: str) -> bool:
+        parts = pattern.split('/')
+        for part, name in zip(parts, folder):
+            if part == '**':
+                return True
+            if not matches((part,), name):
+                return False
+        return len(parts) >= len(folder)
+
+    return any(map(reaches, patterns))
+
+
+def _unproven(config: Config, root: Path, tested: Mapping[str, str] | None, base: str | None,
+              untargeted: Sequence[str], whole: bool) -> tuple[str | None, str | None]:
+    """HEAD now, and why a run that started on the content `tested` does not prove base..HEAD (None: it does). It does
+    when `base` is in HEAD's history (else a commit of the range may hold what `base` had already, and was never
+    selected), every path that needs a test is the same in HEAD's tree (an untracked file, or a commit landed
+    meanwhile, differs there), no tracked file has an uncommitted edit now (made while the tests ran, they may have
+    read it; one undone before their end is not seen), and no changed path is `untargeted`. `whole`: the full command
+    ran, which may read any path."""
+    counted = _counted(config)
+    patterns = config.full_on + tuple(p for target in config.targets for p in target.inputs + target.keys)
+
+    def read(path: str) -> bool:
+        return whole or _may_read(patterns, path)
+
+    def content(entries: Mapping[str, str]) -> str:
+        return _content_id(entries, lambda path: counted(path) or read(path), '')
+
+    ran_on = None if tested is None else content(tested)
+    head, same = committed_tree(_git, root, ran_on, _hidden_paths, content, read)
+    if tested is None:
+        return head, testing_once.NESTED
+    if head is not None and base is not None and _git(root, 'merge-base', '--is-ancestor', base, head) is None:
+        return head, testing_once.OUTSIDE
+    if not same or _git(root, 'status', '--porcelain', '--untracked-files=no') != '':
+        return head, testing_once.NOT_HEAD
+    try:
+        same_map = load_config(root) == config  # read at the start, before any wait for a turn
+    except ConfigError:
+        same_map = False
+    return head, testing_once.no_target(untargeted) if same_map else testing_once.OTHER_MAP
+
+
+def _plan_unproven(config: Config, root: Path, plan: RunPlan, base: str | None) -> tuple[str | None, str | None]:
+    return _unproven(config, root, plan.entries, base, _untargeted(config, plan.uncovered, plan.forced),
+                     'full' in plan.units)
+
+
+def _untargeted(config: Config, uncovered: Sequence[str], forced: Sequence[str]) -> Sequence[str]:
+    """The changed paths nothing tests: beside a full_on path too, unless a full command (it may read them) ran."""
+    return uncovered or (() if config.full.command is not None else forced)
+
+
 def _run_failed(config: Config, root: Path, args: argparse.Namespace, report: _Report,
                 records: Sequence[Mapping[str, Any]], folder: Path) -> int:
     """`run --failed`: only what the job's one targeted run failed; writes the job's next line with what still fails."""
@@ -1542,6 +1635,7 @@ def _run_failed(config: Config, root: Path, args: argparse.Namespace, report: _R
     words: list[str] = []
     still: dict[str, list[str]] = {}
     gone: dict[str, list[str]] = {n: list(t) for n, t in (last.get('gone') or {}).items()}  # kept: a vanished test is never a quiet pass
+    tested = tree_entries(root)
 
     def vanished(name: str, ids: Sequence[str], why: str) -> None:
         gone[name] = list(dict.fromkeys([*gone.get(name, []), *ids]))
@@ -1580,22 +1674,37 @@ def _run_failed(config: Config, root: Path, args: argparse.Namespace, report: _R
                 still[name] = testing_once.failed_tests(outcome.log) or tests
             elif outcome.word != 'PASS':
                 still[name] = tests
-    tree_clean = not testing_once._git(root, 'status', '--porcelain', '--untracked-files=no').strip()
     base = last.get('base') if isinstance(last.get('base'), str) and last.get('base') else None
+    changed = None if base is None else _changed_since(root, base)  # the fix may have brought a path without a target
+    selected = select(config, changed or ())
+    head, why = _unproven(config, root, tested, base,
+                          selected.uncovered or (() if 'full' in failed else selected.forced_full_by),
+                          'full' in failed or selected.full and config.full.command is not None)
+    if why is None and (last.get('committed_tree') is not True or base is not None and changed is None):
+        why = testing_once.FIRST_RUN  # its passes count too, however many reruns lie between
+    if why is None and not _same_map(root, str(last.get('head'))):
+        why = testing_once.OTHER_MAP
+    proven = why is None
     # `covered` trusts a fixed job (the failures all pass on this rerun) only when the first run had nothing but
-    # PASS and FAIL units, a known base, a clean tree now and no vanished test; a `--target` runs carry no
-    # job and never count.
+    # PASS and FAIL units, a known base, HEAD's own content rerun and no vanished test; a `--target` run has no
+    # base and never counts.
     # Only the failed tests rerun on the fixed head (the decision of 2026-12-17: a fixed job is covered); the first
     # run must itself have run on committed work, else its passes prove nothing about the commits.
-    fixed = (last.get('only_failed') is True and last.get('committed_tree') is True and base is not None
-             and tree_clean and not still and not gone
+    fixed = (last.get('only_failed') is True and proven and base is not None
+             and not still and not gone
              and bool(words) and all(word == 'PASS' for word in words))
-    line = {'kind': testing_once.JOB_KIND, 'job': job, 'head': testing_once._git(root, 'rev-parse', 'HEAD').strip(),
-            'time': stamp(now_utc()), 'failed': still, 'who': _who(), 'base': base, 'committed_tree': tree_clean,
+    line = {'kind': testing_once.JOB_KIND, 'job': job, 'head': head,
+            'time': stamp(now_utc()), 'failed': still, 'who': _who(), 'base': base, 'committed_tree': proven,
             'only_failed': last.get('only_failed') is True, 'clean': fixed, **({'gone': gone} if gone else {}),
             **({'fix': True} if last.get('fix') is True else {})}  # the fix lineage stays marked
     if not _append_lines(folder, [line]):
         report.note(f'not recorded: the record folder cannot be written ({folder})')
+    if why is None and last.get('only_failed') is not True:
+        why = testing_once.NOT_STARTED
+    if base is not None and not still and gone:
+        report.note(testing_once.gone_text(gone))
+    if base is not None and not still and why:
+        report.note(testing_once.unproven_note(why))
     return report.finish(1 if 'FAIL' in words else 3 if 'CANNOT RUN' in words
                          else PAUSED_EXIT if 'PAUSED' in words else 0)
 

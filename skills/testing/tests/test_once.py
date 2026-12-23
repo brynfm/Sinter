@@ -94,6 +94,7 @@ def gone_lines(repo):
 def test_a_removed_parameter_is_named_gone_and_the_rest_still_rerun(repo, monkeypatch):
     monkeypatch.delenv('SINTER_JOB', raising=False)
     repo.write_map(MAP)
+    repo.write('.gitignore', '__pycache__/\n')
     repo.write('a/test_a.py', PARAM_FILE)
     base = repo.commit()
     repo.write('a/broken')
@@ -101,12 +102,17 @@ def test_a_removed_parameter_is_named_gone_and_the_rest_still_rerun(repo, monkey
     assert repo.cli('run', '--since', base).code == 1
     (repo.path / 'a/broken').unlink()
     repo.write('a/test_a.py', PARAM_FILE.replace('[1, 2, 3]', '[1, 2]'))
+    repo.commit(message='j7: fewer')
+    repo.write('a/untracked.txt', 'x')
     again = repo.cli('run', '--failed')
     assert again.code == 0, again.out + again.err
     assert 'GONE' in again.out and 'test_p[3]' in again.out
+    assert 'After the next commit' in again.out
     assert any('test_p[1]' in line and 'GONE' in line for line in again.out.splitlines()) is False
     assert 'nothing failed' in repo.cli('run', '--failed').out
     assert any('test_p[3]' in str(line['gone']) for line in gone_lines(repo))
+    refused = repo.cli('run', '--since', base, '--fix')  # no quiet pass for it on the same head
+    assert refused.code == 2 and 'After the next commit' in refused.err, refused.out + refused.err
 
 
 def test_every_parameter_removed_is_gone_not_a_failure(repo, monkeypatch):

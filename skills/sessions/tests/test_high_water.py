@@ -1,6 +1,8 @@
 """j325 S1 T14 (R1, R17, R21; rev 2.5 N1, N6, N9; rev 2.6; Q3, Q4; Rulings F5, T01 M1, M4): high-water records, their
 shared reader (outside_hook_high_water) and writer (sessions_high_water). conftest points ROOT at a temp folder and
 refuses both real path seams."""
+# testing-select: entry test
+# (test_one_real_profile_dir reads every file)
 import hashlib
 import importlib.util
 import json

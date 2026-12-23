@@ -1,10 +1,13 @@
 """speed: delivery time per finished job, weekly trend. Compute on plain rows; gather from synthetic stores in
 tmp_path."""
+# testing-select: entry test
+# (test_speed_json_with_nothing_recorded: loading the real testing.py prints nothing)
 
 import argparse
 import json
 import os
 import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -295,7 +298,9 @@ def test_commit_rows_from_main_with_their_paths(tmp_path):
     assert speed.commit_rows(tmp_path / 'no-repo') is None
 
 
-def test_speed_json_with_nothing_recorded(tmp_path, capsys):
+def test_speed_json_with_nothing_recorded(tmp_path, capsys, monkeypatch):
+    for name in [n for n in sys.modules if n.split('_')[0] == 'testing']:  # loaded anew: what it prints then counts
+        monkeypatch.delitem(sys.modules, name)
     project = tmp_path / 'work' / 'demo'
     project.mkdir(parents=True)
     code = speed.run_speed(tmp_path / 'claude', os.environ, NOW, argparse.Namespace(weeks=None, jobs=False, json=True),
